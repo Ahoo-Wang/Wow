@@ -3,9 +3,9 @@
 Optional Google Cloud infrastructure that accelerates Wow's heavy GitHub Actions jobs using:
 
 1. **Shared Gradle Remote Build Cache (`gradle/build-cache-node`)** on a dedicated `us-central1` GCE VM (`e2-small` + 100 GB `pd-balanced`), eliminating GitHub Actions' 10 GB cache eviction pressure.
-2. **Ephemeral Spot VM GitHub Actions Runners (`c3d-standard-16` / `c3d-standard-8`)** launched on demand via a scale-to-zero Cloud Run webhook dispatcher, using a pre-baked Golden Image (Temurin JDK 21 & 25, Node 24, Docker, pinned Testcontainers images, and pre-warmed Gradle dependencies).
+2. **Ephemeral Spot VM GitHub Actions Runners (`c3d-standard-16` / `c3d-standard-8`)** launched on demand via a scale-to-zero Cloud Run webhook dispatcher, using a pre-baked Golden Image (Node 24, Docker, pinned Testcontainers images, and pre-warmed Gradle dependencies; `actions/setup-java` brings the JDK).
 3. **Artifact Registry Remote Repositories** proxying Docker Hub and GHCR in `us-central1` (`$0` intra-region egress, no Docker Hub rate limits).
-4. **Automatic Monthly Budget Circuit Breaker** that clears the GitHub runner variables if monthly gross spend reaches 90% of your budget, falling back seamlessly to free GitHub-hosted `ubuntu-latest` runners.
+4. **Automatic Monthly Budget Circuit Breaker** that clears the GitHub runner variables if monthly gross spend reaches 90% of your budget, falling back seamlessly to free GitHub-hosted `ubuntu-latest` runners. It is no cap on the bill: machines already started run on until their job or their time limit ends, and the cache node keeps running.
 
 Everything in this repository stays **100% compatible with GitHub-hosted `ubuntu-latest` runners**. Acceleration activates only when repository variables are set; removing them reverts CI to standard GitHub-hosted execution immediately.
 

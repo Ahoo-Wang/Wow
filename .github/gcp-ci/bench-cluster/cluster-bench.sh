@@ -135,6 +135,18 @@ ensure_intra_ssh_key() {
   fi
 }
 
+# Tells what an `up` that did not finish leaves behind: it is billed, and only the machines have a time limit.
+report_left_running() {
+  local left
+  left="$(cd "$SCRIPT_DIR" && terraform state list | awk '/^google_compute_(instance|disk)\./')" ||
+    left="unknown: Terraform could not list its state"
+  [ -n "$left" ] || return 0
+  log "up did not finish. Still in Terraform's state, and billed for as long as they exist:"
+  printf '%s\n' "$left" | sed 's/^/  /' >&2
+  log "Remove them now: $0 down"
+  log "Else the time limit (--max-run-seconds, 3 h by default) deletes the machines; a data disk can outlive it."
+}
+
 shell_quote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
@@ -297,6 +309,9 @@ cmd_up() {
   if [ -n "$zone_override" ]; then
     tf_extra_vars+=("-var=zone=${zone_override}")
   fi
+  # From here on, a step that fails (terraform apply too) leaves something that is billed.
+  # shellcheck disable=SC2064
+  trap "rm -rf '${tmpdir}'; report_left_running" EXIT
   (
     cd "$SCRIPT_DIR"
     terraform init -input=false >/dev/null
@@ -859,6 +874,8 @@ EOF
     sudo -u wowbench -H ssh -i /home/wowbench/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null 'wowbench@${app_ips[0]}' true
   "
 
+  # shellcheck disable=SC2064
+  trap "rm -rf '${tmpdir}'" EXIT
   log "Cluster UP! Targets: $(printf 'http://%s:18080,' "${app_ips[@]}" | sed 's/,$//')"
 }
 
