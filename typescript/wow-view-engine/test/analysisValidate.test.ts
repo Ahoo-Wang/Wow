@@ -293,16 +293,25 @@ describe('validateAnalysis', () => {
   });
 
   // `descending` is no `desc`: read as ascending, a top 10 is the ten smallest.
-  it.each(['descending', 'DESC', undefined])(
+  // An address may hold what no string can be made of: refused as well.
+  it.each([
+    ['descending', 'descending'],
+    ['DESC', 'DESC'],
+    ['missing', undefined],
+    ['no text', { toString: 1, valueOf: 1 }],
+  ])(
     'refuses a sort whose direction is %s, neither way it knows',
-    direction => {
+    (_, direction) => {
       expect(
         validateAnalysis(
           definition(),
           config({
             sort: [
               { alias: 'wh', direction: SortDirection.ASC },
-              { alias: 'orders', direction: direction as SortDirection },
+              {
+                alias: 'orders',
+                direction: direction as unknown as SortDirection,
+              },
             ],
           }),
           builtinFieldKindRegistry,
@@ -312,7 +321,7 @@ describe('validateAnalysis', () => {
           code: 'analysis.sort.direction-invalid',
           severity: 'error',
           path: ['sort', 1, 'direction'],
-          params: { alias: 'orders', direction: String(direction) },
+          params: { alias: 'orders' },
         },
       ]);
     },

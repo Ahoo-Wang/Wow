@@ -61,7 +61,6 @@ export function validateSortAndColumns(
       issues.push(
         issue('analysis.sort.direction-invalid', ['sort', index, 'direction'], {
           alias: sort.alias,
-          direction: String(sort.direction),
         }),
       );
   });
