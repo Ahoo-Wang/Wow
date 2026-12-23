@@ -66,6 +66,7 @@ src/
   analysis/     Analysis：校验、编译到 AggregationQuery、结果投影为图表或表格数据
   dashboard/    Dashboard：校验、面板绑定解析、全局筛选合并
   runtime/      ViewRuntime、DashboardRuntime、RequestRunner、ViewEngine、命令、validateDefinition
+    reading/    一个值怎么读：时刻、选项的名字、引用的名字、声明的数字格式、币种，以及文件用到的几个词
   store/        ViewStore 端口；MemoryViewStore
   react/        钩子与无样式控制器
   ui/           shadcn 组件、默认视图、工作台、主题边界
@@ -76,7 +77,7 @@ src/
 1. `model` 不 import 任何目录。
 2. `filter` 只 import `model`。
 3. `record`、`analysis`、`dashboard` 只 import `model` 和 `filter`，彼此不引用。
-4. `runtime` 只 import `model`、`filter`、`record`、`analysis`、`dashboard`、`store` 的端口类型；不 import `react`、`ui`。
+4. `runtime` 只 import `model`、`filter`、`record`、`analysis`、`dashboard`、`store` 的端口类型；不 import `react`、`ui`。其中 `runtime/reading` 只 import `model`、`filter` 与引用名的读取端口（类型）：屏幕与不经界面写文件的一方（`wow-ai-tools`）读同一份，所以它不带进运行时，也不需要 React。列表、嵌套结构与单元格的样子仍在 `ui`。
 5. `store` 只 import `model`。
 6. `react` 不 import `ui`；`ui` 可以 import 除 `testing`、`react-router` 以外的一切。
 

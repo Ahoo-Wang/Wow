@@ -56,8 +56,8 @@ import {
   useViewsInAddress,
 } from './workbench/ViewEngineProvider.js';
 import { inRowCurrency } from './kit/currency.js';
-import { optionLabel } from './kit/badges.js';
-import { effectiveOptions, type DisplayContext } from './kit/display.js';
+import { effectiveOptions, optionLabel } from '../runtime/reading/options.js';
+import type { DisplayContext } from '../runtime/reading/display.js';
 import { useSurfaceDisplay } from './kit/ViewSurface.js';
 import type { EntityBinding } from './workbench/entityBindings.js';
 import { cellValue } from './record/cells.js';

@@ -15,11 +15,11 @@ import type { AxisSpec, NumberFormat, ValueFormat } from '../../model/index.js';
 import { writesExactly } from '../kit/band.js';
 import { wordsFor } from '../kit/estimated.js';
 import type { CartesianPlan } from './cartesianPlan.js';
+import { compactFormat } from '../kit/numbers.js';
 import {
-  compactFormat,
   formatNumber,
   numberFormatter,
-} from '../kit/numbers.js';
+} from '../../runtime/reading/numbers.js';
 
 /**
  * A number as the spec asks for it, in the surface's language — through the
