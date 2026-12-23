@@ -25,11 +25,16 @@ import { drawnResultIssues } from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisColumnView,
   AnalysisProjection,
+  AnalysisViewConfig,
   AnalysisViewRuntime,
   ViewEngine,
 } from '@ahoo-wang/wow-view-engine';
 import type { AnalysisInspectOutput, ViewInspectBase } from './inspectTypes.js';
-import { chartInsightsShown } from './insights.js';
+import {
+  chartInsightsShown,
+  PERIODS_WITHHELD,
+  withholdsPeriods,
+} from './insights.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { projectAnalysisView } from './projectedView.js';
 import type { WithholdsPath } from './withheldConditions.js';
@@ -101,11 +106,13 @@ function unfinishedOf(
 /**
  * In what an analysis's answer is not whole or not exact, for a summary that
  * lists no columns: the estimated metrics by alias, and each date's period
- * still under way.
+ * still under way, or that the periods are withheld.
  */
 export function analysisMarks(
   view: AnalysisProjection,
+  config: AnalysisViewConfig,
   withholdsAlias: WithholdsPath,
+  withheldScope: ReadonlySet<string>,
 ): ToolJsonObject {
   const approximate = view.columns
     .filter(column => isEstimated(column, view.approximate))
@@ -119,9 +126,11 @@ export function analysisMarks(
     atLimit: view.atLimit ?? null,
     ...(view.narrowed ? { narrowed: true } : {}),
     ...(approximate.length > 0 ? { approximate } : {}),
-    ...(unfinished.length > 0
-      ? { unfinished: Object.fromEntries(unfinished) }
-      : {}),
+    ...(withholdsPeriods(config, withheldScope)
+      ? { periodsWithheld: PERIODS_WITHHELD }
+      : unfinished.length > 0
+        ? { unfinished: Object.fromEntries(unfinished) }
+        : {}),
   });
 }
 
@@ -141,6 +150,7 @@ function collectAnalysisWarnings(params: {
     }[];
     readonly approximate?: readonly string[];
   } | null;
+  readonly arePeriodsWithheld: boolean;
   readonly redactedResult?: {
     readonly rows: readonly ToolJsonObject[];
     readonly totals: ToolJsonObject | null;
@@ -175,6 +185,7 @@ function collectAnalysisWarnings(params: {
     if (params.resultView.columns.some(col => isEstimated(col, approximate))) {
       warnings.push('One or more analysis metric columns are approximate.');
     }
+    if (params.arePeriodsWithheld) warnings.push(PERIODS_WITHHELD);
   }
   if (params.draftIssueCount > 0) {
     warnings.push(
@@ -325,6 +336,7 @@ export function buildAnalysisInspect({
         )
       : undefined;
 
+  const arePeriodsWithheld = withholdsPeriods(snap.applied, withheldScope);
   const drawnIssues = drawnResultIssues(snap);
   const result =
     include.has('data') && resultView
@@ -338,7 +350,9 @@ export function buildAnalysisInspect({
                 col.role === 'metric'
                   ? isEstimated(col, resultView.approximate)
                   : undefined,
-              unfinished: unfinishedOf(col, projected.withholdsAlias),
+              unfinished: arePeriodsWithheld
+                ? undefined
+                : unfinishedOf(col, projected.withholdsAlias),
             }),
           ),
           rowCount: resultView.rows.length,
@@ -386,6 +400,7 @@ export function buildAnalysisInspect({
     drawnIssueCount: drawnIssues.length,
     rowLimit,
     resultView,
+    arePeriodsWithheld,
     redactedResult: result,
   });
 

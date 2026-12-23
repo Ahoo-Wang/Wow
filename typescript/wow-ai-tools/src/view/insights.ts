@@ -22,6 +22,7 @@ import { stageValue } from '@ahoo-wang/wow-view-engine/spi';
 import { stepValue } from '@ahoo-wang/wow-view-engine/spi';
 import { maskMetricLabel, type WithholdsPath } from './withheldConditions.js';
 import { toToolJson, toToolJsonObject } from './text.js';
+import { AggregationGroupTypes } from './wire.js';
 
 const MAX_ITEMS = 10;
 
@@ -293,24 +294,51 @@ function familyInsights(chart: ChartData): ToolJsonObject {
 /**
  * The insights a tool may show of an analysis's chart: none, only that they
  * are withheld, where a group or metric of the chart is over a withheld field,
- * since categories, series and values would show it. A card's period tells the
- * dates asked for: it is `null` where a board withholds a condition on the
- * panel (`withheldScope`, by `withheldOnPanel`).
+ * since categories, series and values would show it; and no period where
+ * {@link withholdsPeriods} holds, for the caller to say so.
  */
 export function chartInsightsShown(
   chart: ChartData | undefined,
   config: AnalysisViewConfig,
   withholdsAlias: WithholdsPath,
-  withheldScope?: ReadonlySet<string>,
+  withheldScope: ReadonlySet<string> | undefined,
 ): ToolJsonObject | undefined {
   if (!chart) return undefined;
   if (chartShowsSensitive(config, withholdsAlias))
     return toToolJsonObject({ type: chart.type, withheld: WITHHELD });
   const insights = extractChartInsights(chart);
-  return insights?.period && withheldScope?.size
-    ? { ...insights, period: null }
+  return insights && withholdsPeriods(config, withheldScope)
+    ? {
+        ...insights,
+        period: null,
+        trendPoints: null,
+        unfinished: null,
+        partial: null,
+      }
     : insights;
 }
+
+/**
+ * Whether the periods of an analysis's dates are withheld: which one a card's
+ * headline is, how many its trend runs over, which are cut short and which is
+ * under way are read off the conditions on the date grouped by, so they tell
+ * one that a board withholds (`withheldScope`, by `withheldOnPanel`). A
+ * condition on another field says nothing of them.
+ */
+export function withholdsPeriods(
+  config: AnalysisViewConfig,
+  withheldScope: ReadonlySet<string> | undefined,
+): boolean {
+  return config.groups.some(
+    group =>
+      group.type === AggregationGroupTypes.DATE_HISTOGRAM &&
+      withheldScope?.has(group.field) === true,
+  );
+}
+
+/** What is said in place of the periods {@link withholdsPeriods} holds back. */
+export const PERIODS_WITHHELD =
+  'The board withholds the dates: a headline may be one period, not the whole, and a period may be cut short or under way.';
 
 /** Why a chart's figures are not shown. */
 export const WITHHELD =

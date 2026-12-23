@@ -227,6 +227,8 @@ export async function handleOpenAdHoc(
               data.view.chart,
               config,
               withheldAnalysisAliases(def, config),
+              // None: a scope the board withholds is not carried here.
+              undefined,
             ),
           }
         : {}),

@@ -81,6 +81,34 @@ const TOLD_BY_CHART: ReadonlySet<string> = new Set([
   'pie',
 ]);
 
+/**
+ * What a panel leaves out of a chart's insights: the type, as `chartType` says
+ * it, and the figures of a listed value that the values beside it give.
+ */
+const LEFT_TO_DETAIL: ReadonlySet<string> = new Set(['type', 'share', 'drop']);
+
+/**
+ * A chart's insights as a panel tells them, short enough that a full board of
+ * charts fits the byte limit: of a list, whose length a count says, the first
+ * five and a pie's folded rest.
+ */
+function insightsOfPanel(insights: ToolJsonObject = {}): ToolJsonObject {
+  const short = (told: ToolJsonObject) =>
+    Object.fromEntries(
+      Object.entries(told).filter(([name]) => !LEFT_TO_DETAIL.has(name)),
+    );
+  return Object.fromEntries(
+    Object.entries(short(insights)).map(([name, value]) => [
+      name,
+      Array.isArray(value)
+        ? (value as readonly ToolJsonObject[])
+            .filter((item, at) => at < MAX_PANEL_ANALYSIS_ROWS || item.other)
+            .map(short)
+        : value,
+    ]),
+  );
+}
+
 function summarizeLoadedPanel(
   childRuntime: ViewRuntime<DataViewConfig>,
   withheldScope: ReadonlySet<string>,
@@ -112,14 +140,7 @@ function summarizeLoadedPanel(
     const overall = view.overall
       ? redactRecordCells(view.overall, withholdsAlias)
       : undefined;
-    const marks = analysisMarks(
-      view,
-      // A card lists no date, so the one under way would tell, as its period
-      // does, of the dates a board withholds.
-      chart?.type === 'metric' && withheldScope.size > 0
-        ? () => true
-        : withholdsAlias,
-    );
+    const marks = analysisMarks(view, applied, withholdsAlias, withheldScope);
 
     // A drawn chart's figures name its categories and values whole: none
     // where it shows a withheld field. Its masked table rows still are.
@@ -142,7 +163,9 @@ function summarizeLoadedPanel(
       return toToolJsonObject({
         kind: 'analysis',
         chartType: chart.type,
-        ...chartInsightsShown(chart, applied, withholdsAlias, withheldScope),
+        ...insightsOfPanel(
+          chartInsightsShown(chart, applied, withholdsAlias, withheldScope),
+        ),
         ...marks,
       });
     }
