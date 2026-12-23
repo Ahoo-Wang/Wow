@@ -268,14 +268,15 @@ class MongoNineXEventSourceTest {
         stored(latest.createTime.toDouble())
         source.lastCommitted(order).assert().isEqualTo(latest)
         // Cut to a whole one, it would bound a tail's pass before the very stream it came from.
-        mapOf<Any, String>(latest.createTime + 0.5 to "${latest.createTime + 0.5}", "now" to "\"now\"")
-            .forEach { (createTime, printed) ->
-                stored(createTime)
-                assertThrows<MigrationException> { source.lastCommitted(order) }.message.assert()
-                    .isEqualTo(
-                        "9.x stream ${latest.streamId} has createTime $printed, not a whole number a Long holds."
-                    )
-            }
+        stored(latest.createTime + 0.5)
+        val refusal = "9.x stream ${latest.streamId} has createTime"
+        assertThrows<MigrationException> { source.lastCommitted(order) }.message.assert()
+            .isEqualTo("$refusal ${latest.createTime + 0.5}, not a whole number a Long holds.")
+        // A text bounds nothing: it is no commit time, and is refused as a stream in no range.
+        stored("now")
+        checkNotNull(source.lastCommitted(order)).createTime.assert().isLessThan(latest.createTime)
+        assertThrows<MigrationException> { source.unplaced(order, 10, emptySet()) }.message.assert()
+            .isEqualTo("$refusal \"now\", not a whole number a Long holds.")
     }
 
     @Test

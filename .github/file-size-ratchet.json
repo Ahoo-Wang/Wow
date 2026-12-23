@@ -90,7 +90,6 @@
     "typescript/wow-view-engine/src/ui/charts/cartesianPlan.ts": 738,
     "typescript/wow-view-engine/src/ui/dashboard/DashboardGrid.tsx": 692,
     "typescript/wow-view-engine/src/ui/dashboard/DashboardPanelCard.tsx": 618,
-    "typescript/wow-view-engine/src/ui/kit/display.ts": 664,
     "typescript/wow-view-engine/src/ui/workbench/OpenViewColumn.tsx": 631,
     "typescript/wow-view-engine/src/ui/workbench/RecordParts.tsx": 632
   }

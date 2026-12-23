@@ -74,7 +74,7 @@ export const clicksMessages = {
   'label.click.board-list-none': 'No dashboard matches.',
   'label.click.board-values': 'Its filters',
   'label.click.board-values-hint':
-    'For each, the value of one dimension of the group pressed, what one of this dashboard’s filters holds, or nothing; one not carried starts at its default.',
+    'For each, the value of one dimension of the group pressed, what one of this dashboard’s filters holds, or nothing; one not carried starts at its default. Where a page locks or hides a filter of this dashboard’s with a value, that filter has to go to one of these, or a press there opens nothing.',
   'label.click.board-value': 'This group’s {dimension}',
   'label.click.board-skip': 'Not carried',
   'label.click.board-tab': 'Opens on',
@@ -82,7 +82,7 @@ export const clicksMessages = {
   'label.click.board-no-source':
     'Neither a dimension of this panel nor a filter of this dashboard’s fits it.',
   'label.click.board-no-filters':
-    'That dashboard has no filters: a press opens it as it is.',
+    'That dashboard has no filters: a press opens it as it is, or not at all where a page locks or hides a filter of this dashboard’s with a value.',
   'label.click.board-loading': 'Reading its filters…',
   'label.click.board-unreadable':
     'That dashboard was deleted, or you may not open it.',
@@ -111,7 +111,7 @@ export const clicksMessages = {
   'dashboard.click.destination-unavailable':
     'The view a press goes to was deleted, or you may not open it.',
   'dashboard.click.scope-not-carried':
-    'The view a press goes to cannot be limited by {fields} as this board is here, so it would open over more than the board shows; it is not opened.',
+    'What a press opens cannot be limited by {fields} as this board is here, and may show more than the board does; it is not opened.',
   'dashboard.click.destination-unsupported':
     'A view destination is a record or an analysis view; for a dashboard, choose “Dashboard”.',
   'dashboard.click.view-unknown':

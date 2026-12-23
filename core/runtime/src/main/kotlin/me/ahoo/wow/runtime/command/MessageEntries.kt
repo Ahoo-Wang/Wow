@@ -16,12 +16,13 @@ package me.ahoo.wow.runtime.command
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.map
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.runtime.subscription.EntrySource
+import me.ahoo.wow.runtime.subscription.PassedOverMessage
 import me.ahoo.wow.runtime.subscription.SourcedEntry
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.UndecodableMessage
@@ -38,6 +39,7 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeKind
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
 
@@ -92,7 +94,7 @@ internal class MessageEntries private constructor(
         require(partition in 0 until partitions) { "Topic $topic has $partitions partitions." }
 
     override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> =
-        source.read(topic, partition, after ?: 0L).mapNotNull { entryOf(partition, it) }
+        source.read(topic, partition, after ?: 0L).map { entryOf(partition, it) }
 
     override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = when (start) {
         SubscriptionStart.End -> source.offsets(topic, partition).end
@@ -100,6 +102,9 @@ internal class MessageEntries private constructor(
     }
 
     override suspend fun headOf(partition: Int): Long = source.offsets(topic, partition).end
+
+    override suspend fun offsetsOf(partitions: Collection<Int>): Map<Int, PartitionOffsets> =
+        source.offsets(topic, partitions)
 
     override suspend fun partitionOf(ref: AggregateRef): Int = partitioner(ref)
 
@@ -126,7 +131,7 @@ internal class MessageEntries private constructor(
         val key = ref.toString()
         return source.read(topic, partition, fromPosition, offsets.end)
             .filter { it.key == key }
-            .mapNotNull { entryOf(partition, it) }
+            .map { entryOf(partition, it) }
             .filter { it.stream.ref == ref }
     }
 
@@ -134,11 +139,12 @@ internal class MessageEntries private constructor(
 
     /**
      * The entry [message] holds, or what a message this version cannot read is: the entry of an [UndecodableMessage]
-     * when its key names an aggregate, else null. Building the entry is part of reading it (#8127): a field the
-     * entry's stream refuses (a blank command type) makes it undecodable, never a failure of the partition's read.
+     * when its key names an aggregate, else of a [PassedOverMessage]. Building the entry is part of reading it (#8127):
+     * a field the entry's stream refuses (a blank command type) makes it undecodable, never a failure of the
+     * partition's read.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever cannot be decoded is parked, or passed over.
-    private fun entryOf(partition: Int, message: SourceMessage): SourcedEntry? = try {
+    private fun entryOf(partition: Int, message: SourceMessage): SourcedEntry = try {
         EnvelopeCodec.checkHeaders(message.headers, kind)
         val envelope = EnvelopeCodec.decode(message.value)
         require(envelope.kind == kind) { "It holds a ${envelope.kind}, not a $kind." }
@@ -172,22 +178,18 @@ internal class MessageEntries private constructor(
         )
     }
 
-    /** The entry of an undecodable [message] when its key names an aggregate; null when it is passed over. */
-    private fun undecodable(partition: Int, message: SourceMessage, failure: Exception): SourcedEntry? {
+    /** The entry of an undecodable [message]: its aggregate's when its key names one, else a [PassedOverMessage]'s. */
+    private fun undecodable(partition: Int, message: SourceMessage, failure: Exception): SourcedEntry {
         val ref = UndecodableMessage.refOf(message.key)
         observer.observed(ObservedEvent.Undecodable(topic, partition, message.offset, parked = ref != null))
         val at = "offset ${message.offset} of partition $partition of $topic"
+        val position = LogPosition(partition, message.offset + 1)
         if (ref == null) {
             logger.error(failure) { "Passing over $at: it holds no $kind this version reads, nor a key." }
-            return null
+            return PassedOverMessage.entryOf(position, message.leaderEpoch)
         }
         logger.error(failure) { "Parking $ref at $at: it holds no $kind this version reads." }
-        return UndecodableMessage.entryOf(
-            ref,
-            LogPosition(partition, message.offset + 1),
-            failure,
-            leaderEpoch = message.leaderEpoch,
-        )
+        return UndecodableMessage.entryOf(ref, position, failure, leaderEpoch = message.leaderEpoch)
     }
 
     companion object {

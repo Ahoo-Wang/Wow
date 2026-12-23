@@ -18,15 +18,18 @@ import { metricReferenceText } from '../src/analysis/formula.js';
 import { bandText } from '../src/ui/kit/band.js';
 import {
   cellText,
+  csvCell,
   csvCellText,
-  displayValue,
   heldReading,
   valueText,
-  type DisplayField,
   columnTitle,
 } from '../src/ui/kit/display.js';
+import {
+  displayValue,
+  type DisplayField,
+} from '../src/runtime/reading/display.js';
 import { isoDay } from '../src/ui/kit/displayTime.js';
-import { formatNumber } from '../src/ui/kit/numbers.js';
+import { formatNumber } from '../src/runtime/reading/numbers.js';
 import { badgeEntries } from '../src/ui/kit/badges.js';
 import { summaryText } from '../src/ui/kit/summary.js';
 import { en } from '../src/ui/messages/en.js';
@@ -38,6 +41,7 @@ import {
   AggregationMetricType,
   ComparisonOperator,
   FilterOperator,
+  TimeUnit,
 } from '@ahoo-wang/wow-client/dsl';
 
 /**
@@ -688,6 +692,63 @@ describe('csvCellText', () => {
     expect(csvCellText(true, { kind: 'boolean' }, words, context)).toBe(
       cellText(true, { kind: 'boolean' }, words, context),
     );
+  });
+
+  const PRIORITY = [
+    { value: 1, label: 'Low' },
+    { value: 2, label: 'High' },
+  ];
+  /** Every number, or text of digits, that the screen reads as something else. */
+  const READ: [string, unknown, DisplayField][] = [
+    ['a time in milliseconds', INSTANT, { kind: 'datetime' }],
+    [
+      'a time kept in seconds',
+      Math.floor(INSTANT / 1000),
+      { kind: 'datetime', timeUnit: TimeUnit.SECONDS },
+    ],
+    [
+      'a date kept in seconds',
+      Math.floor(INSTANT / 1000),
+      { kind: 'date', timeUnit: TimeUnit.SECONDS },
+    ],
+    ['a time as text of digits', String(INSTANT), { kind: 'datetime' }],
+    [
+      'a choice whose value is a number',
+      1,
+      { kind: 'enum', options: PRIORITY },
+    ],
+    [
+      'a choice whose value is text of digits',
+      '1',
+      { kind: 'enum', options: [{ value: '1', label: 'Low' }] },
+    ],
+    ['a choice of a number field', 1, { kind: 'number', options: PRIORITY }],
+  ];
+
+  it.each(READ)('writes %s as the screen reads it', (_what, value, field) => {
+    const file = csvCellText(value, field, words, context);
+    expect(file).toBe(cellText(value, field, words, context));
+    expect(file).not.toBe(String(value));
+  });
+
+  it('joins the labels of several choices as the screen does, in the catalogue’s way', () => {
+    const chinese: MessageFormatters = {
+      ...words,
+      label: key => formatMessage(zhCN, key),
+    };
+    const tags = { kind: 'array', options: PRIORITY };
+    expect(csvCellText([1, 2], tags, chinese, context)).toBe('Low、High');
+    expect(cellText([1, 2], tags, chinese, context)).toBe('Low、High');
+  });
+
+  it('holds a label for text, whatever number it stands for', () => {
+    // So a label that a spreadsheet reads as a formula is neutralized.
+    const field = { kind: 'enum', options: [{ value: 1, label: '=1+1' }] };
+    expect(csvCell(1, field, words, context)).toEqual({
+      value: 1,
+      text: '=1+1',
+      numeric: false,
+    });
   });
 });
 

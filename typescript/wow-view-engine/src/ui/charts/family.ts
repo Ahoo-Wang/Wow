@@ -27,14 +27,11 @@ import {
 import { inCurrency } from '../../model/currency.js';
 import type { PickAnchor } from '../kit/anchor.js';
 import { bandText } from '../kit/band.js';
-import {
-  columnTitle,
-  displayValue,
-  missingText,
-  valueText,
-} from '../kit/display.js';
+import { columnTitle, missingText, valueText } from '../kit/display.js';
+import { displayValue } from '../../runtime/reading/display.js';
 import { typedOr } from '../kit/estimated.js';
-import { compactFormat, formatNumber, formatPoints } from '../kit/numbers.js';
+import { compactFormat, formatPoints } from '../kit/numbers.js';
+import { formatNumber } from '../../runtime/reading/numbers.js';
 import {
   useViewMessages,
   type MessageFormatters,

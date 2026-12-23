@@ -47,7 +47,8 @@ import me.ahoo.wow.manifest.AccessAttributeManifest
  *   whose instances are all in one tenant other than the default one (`(0)`) is a warning: 9.x may have fixed it
  *   (`@StaticTenantId`), and V10 then serves them to that tenant's callers only;
  * - every mapping target is in the Manifest, whether or not the store uses it;
- * - every 9.x `PrepareKey` the store holds ([prepareKeys], keys by name) is mapped to a V10 reservation namespace, once;
+ * - every 9.x `PrepareKey` the store holds ([prepareKeys], keys by name) is mapped to a V10 reservation namespace, once,
+ *   and no key of a mapped one has a `ttlAt` that is no date, which the import refuses ([check]'s `undated`);
  * - every 9.x processor function with unresolved executions in the 9.x compensation service ([compensation]), of a
  *   context this map migrates, maps to a V10 subscription of the Manifest, each processor once (.4); an
  *   execution whose subscription cannot park its aggregate (not imported by this map, or not read from the log) is a
@@ -82,6 +83,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
         ownersOf: (NineXAggregate) -> Map<NineXInstanceOwner, Long> = { emptyMap() },
         idOwned: (NineXAggregate) -> Set<NineXAggregateId> = { emptySet() },
         outsideTenant: (NineXAggregate, String) -> Map<NineXAggregateId, Long> = { _, _ -> emptyMap() },
+        undated: (String) -> Map<String, String> = { emptyMap() },
     ): MappingReport {
         val problems = mapProblems().toMutableList()
         val warnings = mutableListOf<String>()
@@ -114,6 +116,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             }
         }
         reservationProblems(prepareKeys, problems, warnings)
+        problems += plan.reservations.keys.mapNotNull { store.undatedProblem(it, undated(it)) }
         compensationProblems(compensation, problems, warnings)
         plan.map.exceptions.forEach { warnings += "the draft's exception, for a person to resolve and delete: $it" }
         commitTimeIndexes.forEach { (collection, create) ->
@@ -586,8 +589,8 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             "tenant is fixed: if 9.x fixed it (@StaticTenantId), fix it in the host " +
             "(wow.aggregates.[$target].tenant: $tenant) and in migrate-data.json (tenants)"
     }
-    private companion object {
-        /** The instances a problem lists by name at most; it counts the others. */
+    companion object {
+        /** The instances, or keys, a problem lists by name at most; it counts the others. */
         const val LISTED = 20
     }
 }

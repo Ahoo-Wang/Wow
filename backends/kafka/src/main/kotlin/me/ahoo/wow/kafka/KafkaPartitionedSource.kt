@@ -48,8 +48,10 @@ import kotlin.time.toJavaDuration
  * The [PartitionedSource] over Kafka consumers: made by [create] from [KafkaOptions],
  * consumers without a group that commit nothing, since the runtime assigns the partitions and keeps the offsets.
  *
- * - [partitions] and [offsets] ask one consumer of their own ([consumers] makes it on the first call), one call at a
- *   time, since a Kafka consumer is not safe for concurrent use.
+ * - [partitions] and [offsets] of one partition ask one consumer of their own ([consumers] makes it on the first call),
+ *   one call at a time, since a Kafka consumer is not safe for concurrent use.
+ * - [incarnation] and [offsets] of several partitions ask [admin], whose calls do not wait for each other and end when
+ *   they are cancelled: a topic that does not answer holds up no other's.
  * - [partitionOf] is the producer's default partitioner: murmur2 of the key over the partition count.
  * - [read] of a partition the source does not read yet joins the topic's shared consumer ([SharedTopicConsumer]): the
  *   tails of every partition of a topic this node owns go through one consumer, assigned those partitions by hand.
@@ -82,8 +84,11 @@ class KafkaPartitionedSource(
     val offsetGap: OffsetGapPolicy = OffsetGapPolicy.FAIL,
     /** The node's observer, told of every offset gap a read meets. */
     observer: Observer = Observer.NONE,
-    /** The id the broker gives a topic (KIP-516), its [incarnation]; none by default. */
-    private val topicIds: suspend (String) -> String? = { null },
+    /**
+     * Tells a topic's id (KIP-516), its [incarnation], and how far its partitions reach; without it, the source tells no
+     * incarnation, and asks for one partition after the other.
+     */
+    private val admin: KafkaTopicAdmin? = null,
 ) : PartitionedSource, AutoCloseable {
 
     private val gaps = OffsetGaps(offsetGap, observer)
@@ -106,7 +111,7 @@ class KafkaPartitionedSource(
     private var closed = false
 
     /** The topic's id, which the broker gives each creation of it: another once it is deleted and created again. */
-    override suspend fun incarnation(topic: String): String? = topicIds(topic)
+    override suspend fun incarnation(topic: String): String? = admin?.topicId(topic)
 
     override suspend fun partitions(topic: String): List<Int> = metadata { consumer ->
         // Empty for a topic the broker does not know.
@@ -131,6 +136,11 @@ class KafkaPartitionedSource(
         val start = consumer.beginningOffsets(target).values.single()
         val end = consumer.endOffsets(target).values.single()
         PartitionOffsets.of(start, end)
+    }
+
+    override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
+        check(!closed) { CLOSED }
+        return admin?.offsets(topic, partitions) ?: super.offsets(topic, partitions)
     }
 
     override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
@@ -332,20 +342,20 @@ class KafkaPartitionedSource(
 
         /**
          * A source whose consumers have [options]' configuration, its reads meeting an offset gap as [offsetGap] says
-         * and telling [observer] of it, each topic's incarnation the id [topicIds] gives.
+         * and telling [observer] of it, each topic's incarnation the id [admin] reads.
          */
         fun create(
             options: KafkaOptions,
             offsetGap: OffsetGapPolicy,
             observer: Observer = Observer.NONE,
-            topicIds: suspend (String) -> String? = { null },
+            admin: KafkaTopicAdmin? = null,
         ): KafkaPartitionedSource = KafkaPartitionedSource(
             { clientId -> KafkaConsumer<String, ByteArray>(options.consumerConfig(clientId)) },
             options.pollTimeout,
             VirtualThreads.dispatcher,
             offsetGap,
             observer,
-            topicIds,
+            admin,
         )
     }
 }

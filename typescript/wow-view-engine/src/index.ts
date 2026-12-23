@@ -403,6 +403,7 @@ export {
   defineView,
 } from './runtime/define/defineView.js';
 export {
+  type DatasetFieldSpec,
   type DefineDatasetSpec,
   defineDataset,
 } from './runtime/define/defineDataset.js';

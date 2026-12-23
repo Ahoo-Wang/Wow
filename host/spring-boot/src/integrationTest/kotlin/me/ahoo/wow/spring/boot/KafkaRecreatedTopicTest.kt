@@ -216,7 +216,7 @@ class KafkaRecreatedTopicTest {
             KafkaOptions(options.bootstrapServers, options.properties, options.pollTimeout, 200.milliseconds),
             offsetGap,
             Observer.NONE,
-            topicAdmin::topicId,
+            topicAdmin,
         )
         return TopicSubscriptions(
             service = SERVICE,
