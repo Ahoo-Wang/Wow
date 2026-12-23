@@ -103,7 +103,7 @@ The body is a query of the [Query Language](../reference/query-language): a buye
 
 `wow.query.dataset.max-concurrent` (8) bounds how many dataset queries a node runs at once, under a bulkhead of their own, so analytics never take the warehouse the sink is writing to; a query beyond it waits briefly, then answers `429 wow.query.busy`. A dataset that is served but cannot be queried now, such as one whose publication from a subscribed catalog asks for a protection this node cannot read, answers `409 wow.query.dataset-unavailable`, and an unknown one `404 wow.query.dataset-not-found`.
 
-A float column may hold `NaN` or an infinity, which is no number an answer can carry. A query that returns one, in a record, a group, a metric or the position of a cursor, fails with `500 wow.query.failed`; it is never answered as `null`. To serve such rows, read them through a view that turns the value into `NULL`, `ifNotFinite(ratio, NULL) AS ratio` on ClickHouse, and declare the column `"nullable": true`.
+A float column may hold `NaN` or an infinity, which is no number an answer can carry. A query that returns one, in a record, a `terms` group, a metric or the position of a cursor, fails with `500 wow.query.failed` instead of answering `null`. A value computed from one is no value on ClickHouse, as [one beyond a double's range](../reference/query-language#search-and-expressions) is, and so is its `histogram` bucket; on PostgreSQL both fail the query. To serve such rows, read them through a view that turns the value into `NULL`, `ifNotFinite(ratio, NULL) AS ratio` on ClickHouse, and declare the column `"nullable": true`.
 
 ## Datasets across services
 

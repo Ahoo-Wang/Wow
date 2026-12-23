@@ -103,7 +103,7 @@ id 列是 `String` 列，聚合必须是本服务的聚合：绑定到本服务�
 
 `wow.query.dataset.max-concurrent`（8）限制一个节点同时运行的数据集查询数量，它们在自己的舱壁下运行，所以分析永远不会占满 Sink 正在写入的数仓；超出的查询会短暂等待，然后返回 `429 wow.query.busy`。已提供但当前无法查询的数据集（例如订阅的目录所发布的保护，本节点无法读取）返回 `409 wow.query.dataset-unavailable`，未知的数据集返回 `404 wow.query.dataset-not-found`。
 
-浮点列可能持有 `NaN` 或无穷大，它们不是答复能携带的数字。返回这种值的查询，无论它在记录、分组、指标还是游标的位置里，都以 `500 wow.query.failed` 失败，从不答成 `null`。要提供这样的行，就通过一个把该值变成 `NULL` 的视图来读，在 ClickHouse 上是 `ifNotFinite(ratio, NULL) AS ratio`，并把该列声明为 `"nullable": true`。
+浮点列可能持有 `NaN` 或无穷大，它们不是答复能携带的数字。返回这种值的查询，无论它在记录、`terms` 分组、指标还是游标的位置里，都以 `500 wow.query.failed` 失败，而不是答成 `null`。由它计算出的值在 ClickHouse 上没有值，与[超出双精度范围的值](../reference/query-language#search-and-expressions)一样，它的 `histogram` 桶也是如此；在 PostgreSQL 上两者都使查询失败。要提供这样的行，就通过一个把该值变成 `NULL` 的视图来读，在 ClickHouse 上是 `ifNotFinite(ratio, NULL) AS ratio`，并把该列声明为 `"nullable": true`。
 
 ## 跨服务的数据集 {#datasets-across-services}
 

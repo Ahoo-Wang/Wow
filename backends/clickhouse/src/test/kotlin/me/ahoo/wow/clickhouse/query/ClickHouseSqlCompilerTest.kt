@@ -593,7 +593,7 @@ class ClickHouseSqlCompilerTest {
             "maxScore",
         )
         compileHaving(maxScore, ComparisonOperator.EQ, 0.1).assert()
-            .contains("maxOrNull(toFloat64(`score`)) AS __m0")
+            .contains("maxOrNull(if(isNaN(toFloat64(`score`)), inf, toFloat64(`score`))) AS __m0")
             .contains("`maxScore` = toFloat64(0.1)")
 
         val maxUnsigned = AggregationMetric.Numeric(
