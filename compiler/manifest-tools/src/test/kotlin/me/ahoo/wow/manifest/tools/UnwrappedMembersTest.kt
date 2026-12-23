@@ -339,6 +339,9 @@ class UnwrappedMembersTest {
                 Arguments.of(NuFieldReader("i", held), false),
                 Arguments.of(NuElementReader("i", listOf(held)), false),
                 Arguments.of(NuHandRead("i", held), false),
+                Arguments.of(NuReadThenConverted("i", held), false),
+                Arguments.of(NuToldHolder("s", null), false),
+                Arguments.of(NuKindHolder("s", null), true),
                 Arguments.of(NuComputedHolder("i"), false),
                 Arguments.of(NuFlatConverted("s", null), false),
                 Arguments.of(NuGivenConverted("s", NuHome("a", "b")), false),
@@ -369,6 +372,8 @@ class UnwrappedMembersTest {
                 row(NuInner::class.java, getter),
                 row(NuElements::class.java, getter),
                 row(NuSubtype::class.java, NuShape.Flat::class.java),
+                row(NuInOptional::class.java, getter),
+                row(NuRecursive::class.java, getter),
                 // Whatever schema is declared: the payload's, the value's, the member's, its holder's.
                 row(getter, declared = arrayOf(getter.name)),
                 row(getter, declared = arrayOf(NuHome::class.java.name)),

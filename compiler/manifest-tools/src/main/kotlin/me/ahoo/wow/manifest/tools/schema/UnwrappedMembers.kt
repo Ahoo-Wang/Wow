@@ -233,9 +233,10 @@ internal class UnwrappedMembers(
     }
 
     /** Drops what [schema], and each inlined `allOf` part of it, requires. */
-    private fun requireNothing(schema: JsonNode, context: SchemaGenerationContext) {
-        (schema as? ObjectNode)?.remove(context.getKeyword(SchemaKeyword.TAG_REQUIRED))
-        (schema.get(context.getKeyword(SchemaKeyword.TAG_ALLOF)) as? ArrayNode)?.forEach { requireNothing(it, context) }
+    private fun requireNothing(schema: ObjectNode, context: SchemaGenerationContext) {
+        schema.remove(context.getKeyword(SchemaKeyword.TAG_REQUIRED))
+        (schema.get(context.getKeyword(SchemaKeyword.TAG_ALLOF)) as? ArrayNode)
+            ?.filterIsInstance<ObjectNode>().orEmpty().forEach { requireNothing(it, context) }
     }
 
     /**

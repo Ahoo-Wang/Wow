@@ -23,6 +23,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.util.StdConverter
+import java.util.Optional
 
 // The payloads of [UnwrappedMembersTest] with an unwrapped member that may be null (#10409), and those let through.
 
@@ -81,6 +82,11 @@ class NuSubtype(val id: String, val shape: NuShape)
 
 class NuHolder(val id: String, val held: NuGetter)
 
+class NuInOptional(val id: String, val held: Optional<NuGetter>)
+
+/** Held at every level of a type that holds itself. */
+class NuRecursive(val id: String, val held: NuGetter, val next: List<NuRecursive>)
+
 /** One of an interface Jackson reads as a class, which is unwrapped too. */
 @JsonDeserialize(`as` = NuNamed::class)
 interface NuName {
@@ -119,6 +125,32 @@ class NuHolderReader : ValueDeserializer<NuHandRead>() {
         val tree = ctxt.readTree(p)
         return NuHandRead(tree.path("id").asString(), getterOf(tree.path("held")))
     }
+}
+
+/** Read by a deserializer the property names, whose value a converter is given then. */
+data class NuReadThenConverted(
+    val id: String,
+    @JsonDeserialize(using = NuGetterReader::class, converter = NuGetterTidied::class) val held: NuGetter,
+)
+
+/** One of a class with a reader of its own, which reads no names from its owner's place. */
+data class NuToldHolder(val sku: String, @get:JsonUnwrapped val told: NuTold?)
+
+@JsonDeserialize(using = NuToldReader::class)
+data class NuTold(val text: String)
+
+class NuToldReader : ValueDeserializer<NuTold>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NuTold =
+        NuTold(ctxt.readTree(p).path("text").asString())
+}
+
+/** One of a type its reader tells by a type id, which Jackson does not unwrap. */
+data class NuKindHolder(val sku: String, @get:JsonUnwrapped val kind: NuKind?)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+@JsonSubTypes(JsonSubTypes.Type(NuKind.One::class, name = "one"))
+sealed interface NuKind {
+    data class One(val text: String) : NuKind
 }
 
 /** What a converter reads is read by the properties of the class it converts from, before the converter runs. */

@@ -410,17 +410,12 @@ internal object WrittenModelRefusals {
 
         private fun walkNode(model: WrittenModel, node: Node, path: String) {
             when (node) {
-                is Node.Bean -> walkObject(model, model.objectOf(node), path)
-                is Node.Object -> walkObject(model, node, path)
                 is Node.Array -> walkNode(model, node.element, "$path[]")
                 is Node.Map -> walkNode(model, node.value, "$path{}")
                 is Node.Reference -> walkNode(model, node.content, path)
-                is Node.Union -> node.branches.forEach { branch ->
-                    val leaf = branch.node.type.rawClass
-                    val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
-                    walkNode(model, branch.node, branchPath)
-                }
-                is Node.Unknown, is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+                is Node.Union ->
+                    node.branches.forEach { walkNode(model, it.node, "$path<${it.node.type.rawClass.simpleName}>") }
+                else -> model.objectOf(node)?.let { walkObject(model, it, path) }
             }
         }
 

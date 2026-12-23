@@ -275,15 +275,14 @@ internal fun membersOf(definition: BeanPropertyDefinition): List<AnnotatedMember
 
 /** The member the reader sets the property [internalName] of those Jackson [reads] by; null where it reads none. */
 internal fun mutatorOf(internalName: String, reads: List<BeanPropertyDefinition>): AnnotatedMember? =
-    reads.firstOrNull { it.internalName == internalName }?.let { attempt { it.mutator } }
+    attempt { reads.firstOrNull { it.internalName == internalName }?.mutator }
 
 /**
- * Whether the value of [type] that [member] holds, the property [internalName] of those Jackson [reads], may be null, by
+ * Whether the value [member] holds, the property [internalName] of those Jackson [reads], unwrapped, may be null, by
  * the rule of any other property ([Requiredness.takesNull]): a Kotlin property's by its type; a Java member's by the
- * parameter of the Kotlin creator that takes it, else always, but for a primitive.
+ * parameter of the Kotlin creator that takes it, else always: a primitive, which never is, Jackson does not unwrap.
  */
 internal fun mayBeNull(
-    type: JavaType,
     member: AnnotatedMember?,
     internalName: String,
     reads: List<BeanPropertyDefinition>,
@@ -291,9 +290,9 @@ internal fun mayBeNull(
     val members = listOfNotNull(member) + reads.filter { it.internalName == internalName }.flatMap(::membersOf)
     val declared = members.firstNotNullOfOrNull { KotlinMembers.propertyOf(it.member)?.returnType }
         ?: members.filterIsInstance<AnnotatedParameter>()
-            .firstOrNull { it.declaringClass.isAnnotationPresent(Metadata::class.java) }
-            ?.let { KotlinCreators.parameterOf(it)?.type }
-    return declared?.let(KotlinMembers::takesNull) ?: !type.isPrimitive
+            .filter { it.declaringClass.isAnnotationPresent(Metadata::class.java) }
+            .firstNotNullOfOrNull(KotlinCreators::parameterOf)?.type
+    return declared == null || KotlinMembers.takesNull(declared)
 }
 
 /**
