@@ -38,6 +38,7 @@ import {
   DatasetPlaza,
   DatasetWorkbench,
   EmbeddedDashboard,
+  EmbeddedView,
   type WowViewApp,
 } from '../src/ui/index.js';
 import {
@@ -126,16 +127,18 @@ describe('a dataset held from an upstream the listing misses', () => {
     },
   );
 
-  it('stays once both have listed, though the other was down in between', async () => {
+  it.each([
+    ['though the other was down in between', [[], ['catalog'], ['ordering']]],
+    ['though the other was down at first', [['catalog'], [], ['ordering']]],
+  ])('stays once both have listed, %s', async (_when, refreshes) => {
     const bff = datasetBff({ ordering: [ID], catalog: [ID] });
     const app = appOf(bff);
-    await app.refreshDatasets();
-    bff.down.add('catalog');
-    await app.refreshDatasets();
-    bff.down.clear();
-    bff.down.add('ordering');
-    await app.refreshDatasets();
-    expect(columnOf(app)).toBe('ordering_column');
+    for (const down of refreshes) {
+      bff.down.clear();
+      for (const upstream of down) bff.down.add(upstream);
+      await app.refreshDatasets();
+      expect(columnOf(app)).toBe('ordering_column');
+    }
   });
 
   it('stays when no upstream lists at all, and the refresh fails', async () => {
@@ -231,21 +234,20 @@ describe('the screen over a listing that misses an upstream', () => {
   });
 });
 
+const counted = analysisConfig({
+  groups: [],
+  metrics: [{ alias: 'orders', type: AggregationMetricType.COUNT }],
+});
+const saved = savedInstance({ id: 'saved', definitionId: ID, config: counted });
+
 describe('a dashboard over a dataset of an upstream the listing misses', () => {
   it.each([
     [
       'an analysis the board owns',
-      {
-        owned: {
-          definitionId: ID,
-          config: analysisConfig({
-            groups: [],
-            metrics: [{ alias: 'orders', type: AggregationMetricType.COUNT }],
-          }),
-        },
-      },
+      { owned: { definitionId: ID, config: counted } },
     ],
     ['a view the dataset declares', { instanceId: `system:${ID}:detail` }],
+    ['a saved view', { instanceId: 'saved' }],
   ])(
     'does not say that %s is gone, and runs it once listed',
     async (_what, shows) => {
@@ -270,7 +272,7 @@ describe('a dashboard over a dataset of an upstream the listing misses', () => {
         fetcher: bff.fetcher,
         datasets: true,
         resources: [{ definition: overviewDefinition() }],
-        store: { kind: 'ephemeral', seed: [board] },
+        store: { kind: 'ephemeral', seed: [board, saved] },
       });
       await app.ready();
       render(<EmbeddedDashboard engine={app.engine} instanceId="board" />);
@@ -290,6 +292,32 @@ describe('a dashboard over a dataset of an upstream the listing misses', () => {
       );
     },
   );
+});
+
+describe('a saved view embedded over a dataset of an upstream the listing misses', () => {
+  it('does not say that its data is gone, and opens on a retry once listed', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: ['crm.members'] });
+    bff.down.add('ordering');
+    const app = createWowViewApp({
+      fetcher: bff.fetcher,
+      datasets: true,
+      store: { kind: 'ephemeral', seed: [saved] },
+    });
+    await app.ready();
+    render(<EmbeddedView engine={app.engine} instanceId="saved" />);
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain(
+      'No definition named shop.orders is served here now.',
+    );
+
+    bff.down.clear();
+    await app.refreshDatasets();
+    act(() => screen.getByRole('button', { name: 'Try again' }).click());
+    await waitFor(() =>
+      expect(bff.requests).toContain(`POST ${at('ordering')}`),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });
 
 describe('the directory shared by the widgets of a page', () => {

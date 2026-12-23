@@ -602,7 +602,7 @@ export type IssuePath = (string | number)[];
 | `view.config.too-large` | 这个视图太大，存不下：{size} KB，上限是 {max} KB。 |
 | `view.create.forbidden` | 你不能在这里创建视图。 |
 | `view.definition.invalid` | {id} 定义有 {issues} 个问题，无法打开。 |
-| `view.definition.not-found` | 没有名为 {id} 的定义。 |
+| `view.definition.not-found` | 这里现在没有提供名为 {id} 的定义。 |
 | `view.definition.unlisted` | 清单里没有名为 {id} 的数据集，但 {services} 没有给出清单，它可能在那里。 |
 | `view.delete.failed` | 这个视图删不掉。 |
 | `view.delete.forbidden` | 你不能删除这个视图，请联系它的归属人。 |

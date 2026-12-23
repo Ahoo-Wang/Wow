@@ -79,9 +79,11 @@ export interface OpenViewState {
 /**
  * Whether a failure to open may go away by itself, so trying again is worth
  * offering: the store could not be reached or could not answer
- * (`view.open.failed.unavailable`, `….server`), or what failed said nothing
- * the engine knows (`view.open.failed`). A view that is gone, refused or of
- * another kind answers the same the next time.
+ * (`view.open.failed.unavailable`, `….server`), what failed said nothing the
+ * engine knows (`view.open.failed`), or the view's definition is not registered
+ * now (`view.definition.not-found`), as a dataset's is not while its service
+ * gives no listing. A view that is gone, refused or of another kind answers the
+ * same the next time.
  */
 export function retryableOpen(issue: Issue | null): boolean {
   if (!issue) return false;
@@ -90,7 +92,8 @@ export function retryableOpen(issue: Issue | null): boolean {
     issue.code === 'view.open.failed.unavailable' ||
     issue.code === 'view.open.failed.unavailable.server' ||
     issue.code === 'runtime.dataset.unavailable' ||
-    issue.code === 'view.definition.unlisted'
+    issue.code === 'view.definition.unlisted' ||
+    issue.code === 'view.definition.not-found'
   );
 }
 
