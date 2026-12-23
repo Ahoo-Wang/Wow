@@ -55,6 +55,10 @@ class MongoReservationRaceTest {
     private val other = order.ref(TENANT, "o-2")
 
     private fun store(collection: MongoCollection<Document>): MongoReservationStore {
+        // The oldest reservation, which the store reads as it opens the collection: there is none.
+        every { collection.find() } returns mockk {
+            every { sort(any()) } returns mockk { every { first() } returns null }
+        }
         val formats: MongoCollection<Document> = mockk {
             val empty: FindIterable<Document> = mockk { every { first() } returns null }
             every { find(any<Bson>()) } returns empty

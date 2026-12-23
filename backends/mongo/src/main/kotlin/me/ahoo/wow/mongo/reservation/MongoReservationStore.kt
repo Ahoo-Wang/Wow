@@ -18,6 +18,7 @@ import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.ReturnDocument
+import com.mongodb.client.model.Sorts
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -53,10 +54,11 @@ import kotlin.time.Duration
  * its reservations follow its log's store), created with its format record on the type's first use. One
  * document per reserved key, `{_id: {t: tenant_id, n: namespace, k: key_digest}, tenant_id, key_digest,
  * aggregate: {tenant_id, id}, expires_at, holds, version}`: the key, by its digest ([ReservationScope.digestOf]), is the
- * `_id` (the system tenant is the empty string), its tenant and digest also plain fields, the shard key's; the owner is of the collection's type. A null `expires_at` marks a confirmed
- * reservation, `version` the owner's fact that last confirmed it; a pending one expires at that epoch millisecond and
- * is held by the attempts in `holds`, without a version. Every operation finds a reservation by its key, so the
- * collection has no index but the `_id`'s (and the shard key's when sharded). The layout is format [FORMAT].
+ * `_id` (the system tenant is the empty string), its tenant and digest also plain fields, the shard key's; the owner is
+ * of the collection's type. A null `expires_at` marks a confirmed reservation, `version` the owner's fact that last
+ * confirmed it; a pending one expires at that epoch millisecond and is held by the attempts in `holds`, without a
+ * version. Every operation finds a reservation by its key, so the collection has no index but the `_id`'s (and the
+ * shard key's when sharded). The layout is format [FORMAT].
  *
  * **Sharded cluster**: with [MongoSharding.AUTO] on a mongos, each collection is sharded by
  * `(tenant_id, hashed key_digest)`, as the snapshots are. Every write's filter names the `_id` and the shard key's two fields,
@@ -112,12 +114,27 @@ class MongoReservationStore(
         val name = MongoNames.of(PREFIX, type.context, type.name)
         MongoFormat.claim(database, name, FORMAT, ddl)
         database.getCollection(name).also { collection ->
+            refuseKeysAsText(collection)
             if (sharded) {
                 // Sharded by tenant, then the hash of the key's digest, so the keys of a tenant spread over the shards.
                 MongoShards.shardReservations(client, database, collection)
             } else if (ddl.checks) {
                 MongoShards.checkReservations(database, collection)
             }
+        }
+    }
+
+    /**
+     * Refuses reservations a release candidate of Wow 10 wrote, in this format's number, with their keys as text: none
+     * is found by its digest, so a key held there would be given to another. The oldest document tells, the first in
+     * natural order, so the read costs the same however many there are.
+     */
+    private fun refuseKeysAsText(reservations: MongoCollection<Document>) {
+        val oldest = reservations.find().sort(Sorts.ascending(NATURAL)).first() ?: return
+        check(KEY_TEXT !in oldest || KEY_DIGEST in oldest) {
+            "${reservations.namespace.collectionName} holds reserved keys as text, as a release candidate of Wow 10 " +
+                "wrote them. This version finds a key by its digest, so a key held there would look free. What a " +
+                "release candidate stored is not carried over: start from an empty database."
         }
     }
 
@@ -484,6 +501,10 @@ class MongoReservationStore(
         const val K = "k"
         const val TENANT_ID = "tenant_id"
         const val KEY_DIGEST = "key_digest"
+
+        /** What a release candidate stored a key as, instead of [KEY_DIGEST]: its text. */
+        const val KEY_TEXT = "key"
+        const val NATURAL = "\$natural"
 
         /** The aggregate holding the key, `{tenant_id, id}`. */
         const val OWNER = "aggregate"

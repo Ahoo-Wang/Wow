@@ -216,9 +216,9 @@ internal class UnstorableTextsStoreTest {
             """{ "excluded": [
               { "aggregate": "example-service.order", "stream": "y", "reason": "U+0000" },
               { "aggregate": "example-service.order", "stream": "z\u0000b", "reason": "U+0000" }],""",
-        )
+        ).let(::reserving)
         postgresLog()
-        val config = config(nineX.name, reserving(map), """"checkpoint": "target:orders", "pageSize": 1, "readParallelism": 1,""")
+        val config = config(nineX.name, map, """"checkpoint": "target:orders", "pageSize": 1, "readParallelism": 1,""")
         run("check", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
         // Stopped after every third page it imports, the import resumes until it is done: after one page alone it would
         // read an instance whose position is cut before U+0000 again for ever.
@@ -250,6 +250,7 @@ internal class UnstorableTextsStoreTest {
         val nineX = NineXMongoStore.example()
         val owner = Document("orderId", NineXExample.stream("order-stream-v1.json").aggregateId.id)
         NineXMongoStore.prepare(nineX, "order_no", OverlongIdsTest.text(3000), owner, NineXPreparedKey.TTL_FOREVER)
+        postgresLog()
         // The import's own record of the key, its text, is in the target too.
         val config = config(nineX.name, reserving(NineXExample.MAP_TEXT), """"checkpoint": "target:orders",""")
         listOf("check", "import", "compare").forEach { command ->

@@ -474,6 +474,7 @@ class MongoFrozenShapeGuardTest {
         var capturedPipeline: List<Bson>? = null
         val colName = MongoNames.of("wow_reservation", CONTEXT, AGGREGATE)
         val resCollection = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { find() } returns mockk { every { sort(any()) } returns mockk { every { first() } returns null } }
             every {
                 findOneAndUpdate(any<Bson>(), any<List<Bson>>(), any<FindOneAndUpdateOptions>())
             } answers {

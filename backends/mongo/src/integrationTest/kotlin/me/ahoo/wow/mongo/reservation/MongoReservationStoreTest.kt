@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
@@ -26,6 +27,7 @@ import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.tck.reservation.ReservationStoreSpec
+import org.bson.Document
 import org.junit.jupiter.api.Test
 import java.time.Clock
 
@@ -70,6 +72,36 @@ class MongoReservationStoreTest : ReservationStoreSpec() {
     }
 
     @Test
+    fun `reservations that hold their keys as text, as a release candidate wrote them, are refused`(): Unit =
+        runBlocking {
+            val type = AggregateType("reservation_text", "user")
+            val scope = names(type)
+            // This version's own reservation is no such one, to a store that opens the collection after it.
+            store().confirm(scope, scope.digestOf("bob"), type.ref("t", "u-2"), 1)
+            store().find(scope, scope.digestOf("bob"))?.owner.assert().isEqualTo(type.ref("t", "u-2"))
+
+            val name = MongoNames.of("wow_reservation", type.context, type.name)
+            val collection = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(name)
+            collection.deleteMany(Document())
+            collection.insertOne(
+                Document("_id", Document("t", "t").append("n", "names").append("k", "alice"))
+                    .append("tenant_id", "t").append("key", "alice")
+                    .append("aggregate", Document("tenant_id", "t").append("id", "u-1"))
+                    .append("expires_at", null).append("holds", emptyList<Document>()).append("version", 1),
+            )
+            Ddl.entries.forEach { ddl ->
+                val store = MongoReservationStore(MongoLogFixture.client, MongoLogFixture.DATABASE, ddl = ddl)
+                assertThrownBy<IllegalStateException> {
+                    runBlocking {
+                        store.reserve(scope, scope.digestOf("alice"), type.ref("t", "u-2"), ATTEMPT, TTL)
+                    }
+                }.hasMessageContaining(name).hasMessageContaining("start from an empty database")
+                    .hasMessageNotContaining("alice")
+            }
+            collection.countDocuments().assert().isEqualTo(1)
+        }
+
+    @Test
     fun `an owner, a key and a hold that look like field paths are stored as they are`(): Unit = runBlocking {
         val store = store()
         val type = AggregateType("ctx", "\$aggregate")
@@ -100,4 +132,8 @@ class MongoReservationStoreTest : ReservationStoreSpec() {
     }
 
     private fun names(type: AggregateType) = ReservationScope(type, "t", "names")
+
+    private companion object {
+        val ATTEMPT = ReservationAttempt.of("h", "r-h", 1)
+    }
 }

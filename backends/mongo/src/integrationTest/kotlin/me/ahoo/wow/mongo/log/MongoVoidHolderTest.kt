@@ -16,8 +16,10 @@ package me.ahoo.wow.mongo.log
 import com.mongodb.client.model.Filters
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.CountedMongo
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.RequestLookup
@@ -72,5 +74,18 @@ class MongoVoidHolderTest : MongoLogFixtures() {
                 reads.map { it.readConcern }.assert().containsExactly("majority", "linearizable")
                 reads.last().maxTimeMS.assert().isNotNull()
             }
+        }
+
+    @Test
+    fun `a holder that a failover rolled back since it refused the void leaves the void to be tried again`(): Unit =
+        runBlocking {
+            other.append(stream("a", 1, requestId = "gone", aggregate = order))
+            // No read finds it any more, neither the majority's nor the one that waits for a majority.
+            val hidden = Filters.ne(MongoEventLog.REQUEST_ID, "gone")
+            val client = faulty(slowed = { Filters.and(it, hidden) })
+            val log = MongoEventLog(client, MongoLogFixture.DATABASE, logContext, 1)
+            assertThrownBy<StorageBusyException> {
+                runBlocking { log.voidRequest(order.ref("tenant", "a"), "gone") }
+            }.hasMessageContaining("retry later")
         }
 }

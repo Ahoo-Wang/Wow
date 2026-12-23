@@ -145,14 +145,7 @@ class ComponentRun(
         onMeasure: (Boolean) -> Unit = {},
     ): Map<String, Any?> = runBlocking(Dispatchers.Default) {
         val seedStarted = System.nanoTime()
-        loop(accounts) { index ->
-            val open = OpenAccount("owner-${index % OWNERS}", BALANCE)
-            client.wait(
-                CommandRequest.builder(ACCOUNT_TYPE.ref(TENANT, accountId(index)), open).wait(WaitPlan.SNAPSHOT).build()
-            )
-            // Every account holds its key before the first operation, however few of them warm up.
-            if (scenario == E1_KEY) operation(client, index)
-        }
+        loop(accounts) { index -> open(client, index) }
         val seedSeconds = (System.nanoTime() - seedStarted) / NANOS_PER_SECOND
         val next = AtomicInteger()
         loop(warmUpOps) { operation(client, next.getAndIncrement()) }
@@ -204,6 +197,15 @@ class ComponentRun(
             "note" to "Closed loop in one JVM: counts are the result, timings only indicate; the store's round trips " +
                 "include the node's background work (tails, snapshots, leases) over the measured phase.",
         )
+    }
+
+    /** Opens account [index]; under [E1_KEY] it holds its key then, however few operations warm up. */
+    private suspend fun open(client: CommandClient, index: Int) {
+        val open = OpenAccount("owner-${index % OWNERS}", BALANCE)
+        client.wait(
+            CommandRequest.builder(ACCOUNT_TYPE.ref(TENANT, accountId(index)), open).wait(WaitPlan.SNAPSHOT).build(),
+        )
+        if (scenario == E1_KEY) operation(client, index)
     }
 
     /** Operation [index] of the scenario, a command of the account it falls on. */

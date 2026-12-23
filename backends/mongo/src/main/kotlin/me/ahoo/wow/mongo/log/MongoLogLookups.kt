@@ -31,6 +31,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VOID
 import me.ahoo.wow.mongo.mongo
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
@@ -120,7 +121,11 @@ internal class MongoLogLookups(private val partitions: Int, private val document
                 requestId,
                 deadline.of(primary),
             )
-            ?: throw MongoException("The request key of $requestId refused a void of $ref, and no read found its holder.")
+            // Rolled back by a failover since it refused the void: nothing holds the key, and a void of it can stand.
+            ?: throw StorageBusyException(
+                "What refused a void of the request $requestId of $ref is gone again, as a failover rolls back " +
+                    "what no majority held; retry later.",
+            )
     }
 
     /**
