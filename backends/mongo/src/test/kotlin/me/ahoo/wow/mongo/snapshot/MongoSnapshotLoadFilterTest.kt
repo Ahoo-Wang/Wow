@@ -90,6 +90,64 @@ class MongoSnapshotLoadFilterTest {
         }
     }
 
+    @Test
+    fun `loadAll filters by _id alone on replica set and includes tenant_id and aggregate_id on sharded clusters`():
+        Unit = runBlocking {
+        val ref2 = type.ref("tenant-1", "order-2")
+        val refOtherTenant = type.ref("tenant-2", "order-3")
+        val id2 = BsonDocument("t", BsonString("tenant-1")).append("a", BsonString("order-2"))
+        val idOther = BsonDocument("t", BsonString("tenant-2")).append("a", BsonString("order-3"))
+
+        // Replica set: `_id: { $in: [...] }` alone.
+        val (rsStore, rsFilter) = harness(
+            Case(Document("setName", "rs0"), ClusterType.REPLICA_SET, Ddl.NONE, MongoSharding.NONE),
+        )
+        rsStore.loadAll(listOf(ref, ref2)).assert().isEmpty()
+        rsFilter.captured.toBsonDocument(Document::class.java, CODEC_REGISTRY).assert().isEqualTo(
+            Filters.`in`(MongoSnapshotStore.ID, listOf(expectedId, id2))
+                .toBsonDocument(Document::class.java, CODEC_REGISTRY),
+        )
+
+        // Sharded single ref: exact keyFilter (`_id`, `tenant_id`, `aggregate_id`).
+        val (shardedSingle, singleFilter) = harness(
+            Case(Document("msg", "isdbgrid"), ClusterType.SHARDED, Ddl.NONE, MongoSharding.NONE),
+        )
+        shardedSingle.loadAll(listOf(ref)).assert().isEmpty()
+        singleFilter.captured.toBsonDocument(Document::class.java, CODEC_REGISTRY).assert().isEqualTo(
+            Filters.and(
+                Filters.eq(MongoSnapshotStore.ID, expectedId),
+                Filters.eq(MongoSnapshotStore.TENANT_ID, "tenant-1"),
+                Filters.eq(MongoSnapshotStore.AGGREGATE_ID, "order-1"),
+            ).toBsonDocument(Document::class.java, CODEC_REGISTRY),
+        )
+
+        // Sharded single-tenant batch: `_id $in`, `tenant_id == t`, `aggregate_id $in`.
+        val (shardedTenant, tenantFilter) = harness(
+            Case(Document("msg", "isdbgrid"), ClusterType.SHARDED, Ddl.NONE, MongoSharding.NONE),
+        )
+        shardedTenant.loadAll(listOf(ref, ref2)).assert().isEmpty()
+        tenantFilter.captured.toBsonDocument(Document::class.java, CODEC_REGISTRY).assert().isEqualTo(
+            Filters.and(
+                Filters.`in`(MongoSnapshotStore.ID, listOf(expectedId, id2)),
+                Filters.eq(MongoSnapshotStore.TENANT_ID, "tenant-1"),
+                Filters.`in`(MongoSnapshotStore.AGGREGATE_ID, listOf("order-1", "order-2")),
+            ).toBsonDocument(Document::class.java, CODEC_REGISTRY),
+        )
+
+        // Sharded multi-tenant batch: `_id $in`, `tenant_id $in`, `aggregate_id $in`.
+        val (shardedMulti, multiFilter) = harness(
+            Case(Document("msg", "isdbgrid"), ClusterType.SHARDED, Ddl.NONE, MongoSharding.NONE),
+        )
+        shardedMulti.loadAll(listOf(ref, refOtherTenant)).assert().isEmpty()
+        multiFilter.captured.toBsonDocument(Document::class.java, CODEC_REGISTRY).assert().isEqualTo(
+            Filters.and(
+                Filters.`in`(MongoSnapshotStore.ID, listOf(expectedId, idOther)),
+                Filters.`in`(MongoSnapshotStore.TENANT_ID, listOf("tenant-1", "tenant-2")),
+                Filters.`in`(MongoSnapshotStore.AGGREGATE_ID, listOf("order-1", "order-3")),
+            ).toBsonDocument(Document::class.java, CODEC_REGISTRY),
+        )
+    }
+
     private fun harness(case: Case): Pair<MongoSnapshotStore, CapturingSlot<Bson>> {
         val capturedFilter = slot<Bson>()
         val database = mockDatabase(capturedFilter, sharded = case.hello.getString("msg") == "isdbgrid")

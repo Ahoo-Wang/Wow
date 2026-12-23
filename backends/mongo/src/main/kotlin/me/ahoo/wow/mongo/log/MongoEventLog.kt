@@ -309,7 +309,10 @@ class MongoEventLog(
             }
             appender.appendNow(stream, transport, exact, AppendDeadline(appendMillis))
         }.also { outcome ->
-            if (outcome is AppendOutcome.Committed) pacer.committed(outcome.position.partition)
+            if (outcome is AppendOutcome.Committed) {
+                tailReads.markActive(collections.logNameOf(stream.ref.type.name), outcome.position.partition)
+                pacer.committed(outcome.position.partition)
+            }
         }
     }
 
@@ -384,8 +387,15 @@ class MongoEventLog(
                 HeldStoreCallMarks.release(marks)
             }
         }.also { outcomes ->
-            outcomes.filterIsInstance<AppendOutcome.Committed>().map { it.position.partition }.distinct()
-                .forEach { pacer.committed(it) }
+            val committedPartitions = LinkedHashSet<Int>()
+            outcomes.forEachIndexed { index, outcome ->
+                if (outcome is AppendOutcome.Committed) {
+                    val partition = outcome.position.partition
+                    tailReads.markActive(collections.logNameOf(streams[index].stream.ref.type.name), partition)
+                    committedPartitions += partition
+                }
+            }
+            committedPartitions.forEach { pacer.committed(it) }
         }
     }
 

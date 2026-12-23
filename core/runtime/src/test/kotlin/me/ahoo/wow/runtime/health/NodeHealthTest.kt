@@ -25,7 +25,9 @@ import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.NODE_SERVICE
 import me.ahoo.wow.runtime.node.PlacedStores
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.log.EventLog
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -319,4 +321,39 @@ class NodeHealthTest : NodeHealthFixtures() {
             org.junit.jupiter.api.assertThrows<IllegalArgumentException> { options() }
         }
     }
+
+    @Test
+    fun `a healthy sampled log should skip redundant head(0) probes while a failing or idle log still probes`(): Unit =
+        runBlocking {
+            val singleHeadCalls = AtomicInteger()
+            val countingLog = object : EventLog by log {
+                override suspend fun head(partition: Int): Long? {
+                    singleHeadCalls.incrementAndGet()
+                    return log.head(partition)
+                }
+            }
+            val node = node(
+                backends = BackendFactory { backends.backends(it).copyWith(log = countingLog) },
+            )
+            val health = health(node, HealthOptions(storeDownAfter = Duration.ZERO))
+            node.start()
+            eventually { health.readiness().status == HealthStatus.UP }
+
+            // Reset after startup partition-opening head reads.
+            singleHeadCalls.set(0)
+            // Healthy sample: NodeSampler.heads() already proved the log healthy -> zero redundant head(0) calls!
+            health.sample()
+            health.sample()
+            singleHeadCalls.get().assert().isZero()
+            health.readiness().status.assert().isEqualTo(HealthStatus.UP)
+
+            // Failing log: NodeSampler reports unreadHeads -> NodeHealth probes head(0) and marks store DOWN.
+            log.down = true
+            health.sample()
+            singleHeadCalls.get().assert().isEqualTo(1)
+            health.readiness().status.assert().isEqualTo(HealthStatus.DOWN)
+            log.down = false
+            health.sample()
+            health.readiness().status.assert().isEqualTo(HealthStatus.UP)
+        }
 }

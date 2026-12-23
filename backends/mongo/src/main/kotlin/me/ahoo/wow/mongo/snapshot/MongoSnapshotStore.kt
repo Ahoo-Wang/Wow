@@ -15,6 +15,7 @@ package me.ahoo.wow.mongo.snapshot
 
 import com.mongodb.ErrorCategory
 import com.mongodb.MongoBulkWriteException
+import com.mongodb.MongoException
 import com.mongodb.MongoWriteException
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
@@ -211,7 +212,12 @@ class MongoSnapshotStore(
     override suspend fun save(snapshot: SnapshotRecord): Boolean = dispatcher.mongo {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
         val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo false
-        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { saveNow(snapshots, snapshot) }
+        try {
+            MongoFailures.refusing("the snapshot of ${snapshot.ref}") { saveNow(snapshots, snapshot) }
+        } catch (failure: MongoException) {
+            tables.invalidateIndexCheck(collectionName(context, snapshot.ref.type.name))
+            throw failure
+        }
     }
 
     /** The version-guarded save of [snapshot]; a refused one marks a higher state revision stale. */
@@ -474,12 +480,18 @@ class MongoSnapshotStore(
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.mongoRead {
         require(ref.type.context == context) { "$ref is not in context $context." }
-        collectionOf(ref.type.name)?.find(loadFilter(ref))?.first()?.let { snapshotOf(ref.type, it) }
+        try {
+            collectionOf(ref.type.name)?.find(loadFilter(ref))?.first()?.let { snapshotOf(ref.type, it) }
+        } catch (failure: MongoException) {
+            tables.invalidateIndexCheck(collectionName(context, ref.type.name))
+            throw failure
+        }
     }
 
     /**
-     * The snapshots of [refs] with one `find` a type: `_id` in the batch's keys, each document kept only for a ref asked,
-     * as [load]'s filter checks its tenant and id.
+     * The snapshots of [refs] with one `find` a type: `_id` in the batch's keys, carrying the shard-key fields
+     * (`tenant_id`, `aggregate_id`) on sharded topologies so `mongos` routes to owning shards instead of
+     * scatter-gathering, each document kept only for a ref asked.
      */
     override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
         dispatcher.mongoRead {
@@ -488,9 +500,14 @@ class MongoSnapshotStore(
                 require(type.context == context) { "$type is not in context $context." }
                 val collection = collectionOf(type.name) ?: return@forEach
                 val asked = theirs.toSet()
-                collection.find(Filters.`in`(ID, theirs.map(::keyOf))).forEachClosing { document ->
-                    val ref = type.ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID))
-                    if (ref in asked) snapshotOf(type, document)?.let { found[ref] = it }
+                try {
+                    collection.find(loadAllFilter(theirs)).forEachClosing { document ->
+                        val ref = type.ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID))
+                        if (ref in asked) snapshotOf(type, document)?.let { found[ref] = it }
+                    }
+                } catch (failure: MongoException) {
+                    tables.invalidateIndexCheck(collectionName(context, type.name))
+                    throw failure
                 }
             }
             found
@@ -503,6 +520,32 @@ class MongoSnapshotStore(
      */
     internal fun loadFilter(ref: AggregateRef): Bson =
         if (sharded || isShardedTopology()) keyFilter(ref) else Filters.eq(ID, keyOf(ref))
+
+    /**
+     * The filter of a batch [loadAll]: `_id: { $in: [...] }` alone on replica sets/standalone, and with `tenant_id`
+     * and `aggregate_id` shard-key predicates on sharded topologies so `mongos` targets owning shards instead of
+     * scatter-gathering across the cluster.
+     */
+    internal fun loadAllFilter(refs: Collection<AggregateRef>): Bson {
+        val unique = refs.toList()
+        if (!sharded && !isShardedTopology()) {
+            return Filters.`in`(ID, unique.map(::keyOf))
+        }
+        if (unique.size == 1) {
+            return keyFilter(unique.single())
+        }
+        val tenants = unique.map { it.tenantId }.distinct()
+        val tenantFilter = if (tenants.size == 1) {
+            Filters.eq(TENANT_ID, tenants.single())
+        } else {
+            Filters.`in`(TENANT_ID, tenants)
+        }
+        return Filters.and(
+            Filters.`in`(ID, unique.map(::keyOf)),
+            tenantFilter,
+            Filters.`in`(AGGREGATE_ID, unique.map { it.id }.distinct()),
+        )
+    }
 
     private fun isShardedTopology(): Boolean {
         val type = client.clusterDescription.type

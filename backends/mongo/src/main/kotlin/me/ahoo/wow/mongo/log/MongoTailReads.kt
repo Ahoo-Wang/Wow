@@ -40,8 +40,12 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
 import me.ahoo.wow.spi.log.LogEntry
 import org.bson.Document
 import org.bson.conversions.Bson
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -67,6 +71,10 @@ internal class MongoTailReads(
     private val placeholders: MongoLogPlaceholders = MongoLogPlaceholders(sequencer, collections),
     /** Maximum `$unionWith` branches per aggregation, keeping every pipeline below MongoDB's 1,000-stage limit (#8872). */
     private val maxUnions: Int = UNIONS,
+    /** How long an empty `(collection, partition)` `distinct` result is cached while its counter sequence is unchanged. */
+    private val inactiveCacheTtl: Duration = DEFAULT_INACTIVE_CACHE_TTL,
+    /** Monotonic time source for [recentlyInactive]; replaceable in unit tests. */
+    private val time: TimeSource = TimeSource.Monotonic,
 ) {
     init {
         require(maxUnions >= 1) { "At least one union per batch is required." }
@@ -77,6 +85,30 @@ internal class MongoTailReads(
 
     /** When this log last warned that a half-sealed done block could not be sealed under `ddl: none` (#7650). */
     private val doneSealRefusedWarned = ConcurrentHashMap<String, TimeMark>()
+
+    /**
+     * Partitions already proven to hold at least one committed stream (`version >= 1`) per collection name. Because an
+     * event log is append-only, once a `(collection, partition)` becomes active it stays active forever and never
+     * needs another `ReadConcern.MAJORITY` `distinct("partition")` probe.
+     */
+    private val knownActive = ConcurrentHashMap<String, MutableSet<Int>>()
+
+    /**
+     * Recently observed empty `(collection, partition)` checks keyed by `(collectionName, partition)`: valid only
+     * while the partition counter's reserved sequence is unchanged and within [inactiveCacheTtl].
+     */
+    private val recentlyInactive = ConcurrentHashMap<Pair<String, Int>, InactiveCheck>()
+
+    /** In-flight single-flight coalescing of concurrent [headsOf] calls for identical sorted partition sets. */
+    private val inFlightHeads = ConcurrentHashMap<List<Int>, CompletableFuture<Map<Int, Long?>>>()
+
+    /** Records that [collectionName] now holds a committed stream in [partition], skipping future `distinct` probes. */
+    fun markActive(collectionName: String, partition: Int) {
+        knownActive.computeIfAbsent(collectionName) { ConcurrentHashMap.newKeySet() }.add(partition)
+        recentlyInactive.remove(collectionName to partition)
+    }
+
+    private class InactiveCheck(val counterSequence: Long, val at: TimeMark)
 
     /**
      * One read of the tail after [last]: the counter of [partition], then each aggregate collection's entries and
@@ -495,11 +527,43 @@ internal class MongoTailReads(
         if (uniquePartitions.isEmpty()) {
             return emptyMap()
         }
+        val key = uniquePartitions.sorted()
+        while (true) {
+            val existing = inFlightHeads[key]
+            if (existing != null) {
+                val result = awaitHeads(existing)
+                return partitions.associateWithTo(LinkedHashMap<Int, Long?>(uniquePartitions.size)) { result[it] }
+            }
+            val flight = CompletableFuture<Map<Int, Long?>>()
+            if (inFlightHeads.putIfAbsent(key, flight) != null) {
+                continue
+            }
+            @Suppress("TooGenericExceptionCaught") // Every failure completes the shared flight before rethrowing.
+            return try {
+                val computed = computeHeads(uniquePartitions, partitions)
+                flight.complete(computed)
+                computed
+            } catch (failure: Throwable) {
+                flight.completeExceptionally(failure)
+                throw failure
+            } finally {
+                inFlightHeads.remove(key, flight)
+            }
+        }
+    }
+
+    private fun awaitHeads(flight: CompletableFuture<Map<Int, Long?>>): Map<Int, Long?> = try {
+        flight.get()
+    } catch (failure: ExecutionException) {
+        throw failure.cause ?: failure
+    }
+
+    private fun computeHeads(uniquePartitions: List<Int>, requested: Collection<Int>): Map<Int, Long?> {
         val counters = readCounters(uniquePartitions)
         val missing = uniquePartitions.filter { it !in counters }
         check(missing.isEmpty()) { "The log of $context has no counter of partition ${missing.min()}." }
 
-        val heads = partitions.associateWithTo(LinkedHashMap<Int, Long?>()) { null }
+        val heads = requested.associateWithTo(LinkedHashMap<Int, Long?>()) { null }
         val nonEmpty = LinkedHashMap<Int, Long?>()
         for (partition in uniquePartitions) {
             val reserved = counters[partition]
@@ -514,7 +578,7 @@ internal class MongoTailReads(
         if (known.isEmpty()) {
             return heads
         }
-        val activeByCollection = activePartitionsByCollection(known, nonEmpty.keys)
+        val activeByCollection = activePartitionsByCollection(known, nonEmpty)
         if (activeByCollection.isEmpty()) {
             return heads
         }
@@ -566,28 +630,79 @@ internal class MongoTailReads(
     }
 
     /**
-     * For each collection in [known], returns the subset of [candidates] holding at least one committed stream
-     * (`version >= 1`, answered as a covered `DISTINCT_SCAN` on `version_key` with zero documents examined).
+     * For each collection in [known], returns the subset of [nonEmpty] partitions holding at least one committed stream
+     * (`version >= 1`). Partitions already proven active in [knownActive] are returned immediately without a MongoDB
+     * `distinct` call; remaining partitions recently proven empty at the exact same counter sequence (within
+     * [inactiveCacheTtl]) are skipped; only unknown or changed partitions execute a covered `DISTINCT_SCAN` on
+     * `version_key`.
      */
     private fun activePartitionsByCollection(
         known: List<AggregateCollection>,
-        candidates: Set<Int>,
+        nonEmpty: Map<Int, Long?>,
     ): List<Pair<AggregateCollection, List<Int>>> {
-        val partitionFilter = if (candidates.size == 1) {
-            Filters.eq(PARTITION, candidates.single())
-        } else {
-            Filters.`in`(PARTITION, candidates)
-        }
-        val filter = Filters.and(partitionFilter, Filters.gte(VERSION, 1))
+        val candidates = nonEmpty.keys
         return buildList {
             for (collection in known) {
-                val active = collection.committed.distinct(PARTITION, filter, Int::class.javaObjectType)
-                    .filterTo(ArrayList()) { it in candidates }
-                if (active.isNotEmpty()) {
-                    add(collection to active)
+                val activeSet = knownActive[collection.name]
+                val resolved = ArrayList<Int>()
+                val toQuery = ArrayList<Int>()
+                for (partition in candidates) {
+                    if (activeSet != null && partition in activeSet) {
+                        resolved += partition
+                    } else if (!isRecentlyInactive(collection.name, partition, nonEmpty[partition])) {
+                        toQuery += partition
+                    }
+                }
+                if (toQuery.isNotEmpty()) {
+                    val found = queryActivePartitions(collection, toQuery)
+                    if (found.isNotEmpty()) {
+                        val set = knownActive.computeIfAbsent(collection.name) { ConcurrentHashMap.newKeySet() }
+                        found.forEach { partition ->
+                            set.add(partition)
+                            recentlyInactive.remove(collection.name to partition)
+                            resolved += partition
+                        }
+                    }
+                    val now = time.markNow()
+                    toQuery.forEach { partition ->
+                        if (partition !in found) {
+                            val seq = nonEmpty[partition]
+                            if (seq != null && inactiveCacheTtl.isPositive()) {
+                                recentlyInactive[collection.name to partition] = InactiveCheck(seq, now)
+                            }
+                        }
+                    }
+                }
+                if (resolved.isNotEmpty()) {
+                    add(collection to resolved)
                 }
             }
         }
+    }
+
+    private fun isRecentlyInactive(collectionName: String, partition: Int, counterSequence: Long?): Boolean {
+        if (counterSequence == null || !inactiveCacheTtl.isPositive()) {
+            return false
+        }
+        val key = collectionName to partition
+        val cached = recentlyInactive[key] ?: return false
+        if (cached.counterSequence != counterSequence || cached.at.elapsedNow() >= inactiveCacheTtl) {
+            recentlyInactive.remove(key, cached)
+            return false
+        }
+        return true
+    }
+
+    private fun queryActivePartitions(collection: AggregateCollection, toQuery: List<Int>): Set<Int> {
+        val partitionFilter = if (toQuery.size == 1) {
+            Filters.eq(PARTITION, toQuery.single())
+        } else {
+            Filters.`in`(PARTITION, toQuery)
+        }
+        val filter = Filters.and(partitionFilter, Filters.gte(VERSION, 1))
+        val target = toQuery.toHashSet()
+        return collection.committed.distinct(PARTITION, filter, Int::class.javaObjectType)
+            .filterTo(LinkedHashSet()) { it in target }
     }
 
     /**
@@ -818,6 +933,9 @@ internal const val UNIONS = 500
 
 /** How often a log warns again of one collection an open block names that the registry does not list. */
 private val UNLISTED_REPEAT = 1.minutes
+
+/** Default TTL for caching empty `(collection, partition)` `distinct` checks while the counter sequence is unchanged. */
+internal val DEFAULT_INACTIVE_CACHE_TTL: Duration = 5.seconds
 
 /** Causally consistent session options used on a mongos to order a confirming read after its main read (#7619). */
 private val CAUSAL_SESSION: ClientSessionOptions = ClientSessionOptions.builder().causallyConsistent(true).build()

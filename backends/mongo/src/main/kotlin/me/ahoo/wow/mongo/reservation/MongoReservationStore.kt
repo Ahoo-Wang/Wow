@@ -19,7 +19,9 @@ import com.mongodb.client.model.Filters
 import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.ReturnDocument
 import com.mongodb.client.model.Updates
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -45,7 +47,12 @@ import me.ahoo.wow.spi.schema.EnsuredOnce
 import org.bson.Document
 import org.bson.conversions.Bson
 import java.time.Clock
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ThreadLocalRandom
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The [ReservationStore] on MongoDB (documentation/designs/01-programming-model.md §7): one collection
@@ -101,6 +108,33 @@ class MongoReservationStore(
     private val ensured = EnsuredOnce<String, MongoCollection<Document>>()
 
     /**
+     * In-flight single-flight deduplication for concurrent [confirm] and [release] calls of the exact same
+     * `(scope, key, owner, version, kind)`: eliminates the in-process race where `AttemptScope.afterAppend()` and
+     * `ReservationSubscription.apply()` simultaneously send identical `findOneAndUpdate`/`updateOne` writes to the
+     * same `_id` under `w: majority`.
+     */
+    private val inFlightConfirms = ConcurrentHashMap<OperationKey, CompletableDeferred<ConfirmOutcome>>()
+    private val inFlightReleases = ConcurrentHashMap<OperationKey, CompletableDeferred<Boolean>>()
+
+    /**
+     * Short-lived bounded cache of keys recently confirmed or released by this store instance, invalidated immediately
+     * on any local mutation ([reserve], [takeOver], [abandon], [confirm], [release]) of `(scope, key)`. Avoids a
+     * redundant MongoDB round trip when `ReservationSubscription.apply()` arrives shortly after
+     * `AttemptScope.afterAppend()` already settled the exact `(owner, version)`.
+     */
+    private val settled = ConcurrentHashMap<CacheKey, Settled>()
+
+    /** Monotonic time source for [settled] expiration; replaceable in unit tests. */
+    @Volatile
+    internal var timeSource: TimeSource = TimeSource.Monotonic
+
+    /** Bounded jittered backoff between contention retries; replaceable in unit tests. */
+    @Volatile
+    internal var retryBackoff: suspend (Int) -> Unit = { attempt ->
+        delay(jitteredBackoffMillis(attempt))
+    }
+
+    /**
      * Nothing to create up front: each aggregate type's collection is created on its first use, since the store does
      * not know the aggregate types. Kept for the host, which calls it at startup.
      */
@@ -129,11 +163,15 @@ class MongoReservationStore(
     ): ReserveOutcome {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
         requireOwnType(scope, owner)
+        settled.remove(CacheKey(scope, key))
         return dispatcher.mongo {
             val reservations = reservationsOf(scope.type)
             val options = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
             // Refused without upsert because an abandon, release or confirm changed the key in between: reserve again.
-            repeat(WRITE_ATTEMPTS) {
+            repeat(WRITE_ATTEMPTS) { retry ->
+                if (retry > 0) {
+                    retryBackoff(retry)
+                }
                 val now = clock.millis()
                 val take = takePipeline(owner, ReservationHold(attempt, now + ttl.inWholeMilliseconds))
                 val taken = conditionalUpsert { upsert ->
@@ -166,6 +204,7 @@ class MongoReservationStore(
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
         requireOwnType(scope, owner)
         val expiresAt = expired.expiresAt ?: return null
+        settled.remove(CacheKey(scope, key))
         return dispatcher.mongo {
             val now = clock.millis()
             if (expiresAt > now) {
@@ -289,8 +328,9 @@ class MongoReservationStore(
         key: String,
         owner: AggregateRef,
         attempt: ReservationAttempt,
-    ): Boolean =
-        dispatcher.mongo {
+    ): Boolean {
+        settled.remove(CacheKey(scope, key))
+        return dispatcher.mongo {
             val reservations = reservationsOf(scope.type)
             val ofOwner = Filters.and(keyFilter(scope, key), ownerFilter(owner))
             val pulled = reservations.updateOne(
@@ -303,6 +343,7 @@ class MongoReservationStore(
             }
             pulled
         }
+    }
 
     override suspend fun confirm(
         scope: ReservationScope,
@@ -311,29 +352,123 @@ class MongoReservationStore(
         version: Int,
     ): ConfirmOutcome {
         requireOwnType(scope, owner)
-        return dispatcher.mongo {
-            val reservations = reservationsOf(scope.type)
-            val confirm = confirmPipeline(owner, version)
-            // A holder that went away between the upsert and the read is retried: the next upsert takes the key.
-            repeat(WRITE_ATTEMPTS) {
-                val now = clock.millis()
-                val confirmable =
-                    Filters.and(keyFilter(scope, key), Filters.or(ownerFilter(owner), Filters.lte(EXPIRES_AT, now)))
-                val confirmed = conditionalUpsert { upsert ->
-                    val options = FindOneAndUpdateOptions().upsert(upsert).returnDocument(ReturnDocument.AFTER)
-                    reservations.findOneAndUpdate(confirmable, confirm, options)
-                }
-                if (confirmed != null) {
-                    return@mongo ConfirmOutcome.Confirmed
-                }
-                val holder = reservations.find(keyFilter(scope, key)).first()?.let { reservationOf(scope, key, it) }
-                if (holder != null && holder.owner != owner && holder.isLive(now)) {
-                    return@mongo ConfirmOutcome.Taken(holder)
-                }
+        val cacheKey = CacheKey(scope, key)
+        if (isSettled(cacheKey, SettledKind.CONFIRM, owner, version)) {
+            return ConfirmOutcome.Confirmed
+        }
+        val opKey = OperationKey(scope, key, owner, version)
+        while (true) {
+            inFlightConfirms[opKey]?.let { existing ->
+                return existing.await()
             }
-            error("Confirming $key in $scope for $owner kept racing other writers.")
+            val flight = CompletableDeferred<ConfirmOutcome>()
+            if (inFlightConfirms.putIfAbsent(opKey, flight) != null) {
+                continue
+            }
+            @Suppress("TooGenericExceptionCaught") // Every failure completes the shared flight before rethrowing.
+            return try {
+                val outcome = confirmNow(scope, key, owner, version)
+                if (outcome is ConfirmOutcome.Confirmed) {
+                    recordSettled(cacheKey, SettledKind.CONFIRM, owner, version)
+                } else {
+                    settled.remove(cacheKey)
+                }
+                flight.complete(outcome)
+                outcome
+            } catch (failure: Throwable) {
+                settled.remove(cacheKey)
+                flight.completeExceptionally(failure)
+                throw failure
+            } finally {
+                inFlightConfirms.remove(opKey, flight)
+            }
         }
     }
+
+    /**
+     * Runs [confirm] against MongoDB without writing on an already-confirmed document:
+     * 1. `findOneAndUpdate(needsConfirm, upsert = false)` updates pending, lower-version, hold-bearing, or expired
+     *    another-owner documents in one round trip with no `DuplicateKeyError`.
+     * 2. When nothing matched, reads the document: an already-confirmed owner at `>= version` with no holds at
+     *    `<= version` answers [ConfirmOutcome.Confirmed] with zero writes and zero oplog entries; another owner's live
+     *    reservation answers [ConfirmOutcome.Taken].
+     * 3. Only when the document is absent (never reserved, or deleted concurrently) does it fall back to
+     *    [conditionalUpsert] with `upsert = true`.
+     */
+    private suspend fun confirmNow(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        version: Int,
+    ): ConfirmOutcome = dispatcher.mongo {
+        val reservations = reservationsOf(scope.type)
+        val confirm = confirmPipeline(owner, version)
+        val noUpsert = FindOneAndUpdateOptions().upsert(false).returnDocument(ReturnDocument.AFTER)
+        // A holder that went away between the update and the read is retried with bounded jittered backoff.
+        repeat(WRITE_ATTEMPTS) { retry ->
+            if (retry > 0) {
+                retryBackoff(retry)
+            }
+            val now = clock.millis()
+            val needsConfirm = needsConfirmFilter(scope, key, owner, version, now)
+            if (reservations.findOneAndUpdate(needsConfirm, confirm, noUpsert) != null) {
+                return@mongo ConfirmOutcome.Confirmed
+            }
+            val holder = reservations.find(keyFilter(scope, key)).first()?.let { reservationOf(scope, key, it) }
+            if (holder != null) {
+                if (holder.alreadyConfirmed(owner, version)) {
+                    return@mongo ConfirmOutcome.Confirmed
+                }
+                if (holder.owner != owner && holder.isLive(now)) {
+                    return@mongo ConfirmOutcome.Taken(holder)
+                }
+                // Same owner changed in between or expired another-owner doc appeared: loop and update.
+                return@repeat
+            }
+            val confirmable =
+                Filters.and(keyFilter(scope, key), Filters.or(ownerFilter(owner), Filters.lte(EXPIRES_AT, now)))
+            val inserted = conditionalUpsert { upsert ->
+                val options = FindOneAndUpdateOptions().upsert(upsert).returnDocument(ReturnDocument.AFTER)
+                reservations.findOneAndUpdate(confirmable, confirm, options)
+            }
+            if (inserted != null) {
+                return@mongo ConfirmOutcome.Confirmed
+            }
+        }
+        error("Confirming $key in $scope for $owner kept racing other writers.")
+    }
+
+    /**
+     * Filter matching only a document that [confirm] must actually modify: the owner's document while pending, at a
+     * lower/missing version, or still holding attempts at `<= version`; or another owner's expired pending document.
+     */
+    private fun needsConfirmFilter(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        version: Int,
+        now: Long,
+    ): Bson = Filters.and(
+        keyFilter(scope, key),
+        Filters.or(
+            Filters.and(
+                ownerFilter(owner),
+                Filters.or(
+                    Filters.ne(EXPIRES_AT, null),
+                    Filters.lt(VERSION, version),
+                    Filters.eq(VERSION, null),
+                    Filters.elemMatch(HOLDS, Filters.lte(VERSION, version)),
+                ),
+            ),
+            Filters.lte(EXPIRES_AT, now),
+        ),
+    )
+
+    private fun Reservation.alreadyConfirmed(owner: AggregateRef, version: Int): Boolean =
+        this.owner == owner &&
+            confirmed &&
+            this.version >= version &&
+            holds.none { it.attempt.version <= version }
 
     /**
      * The owner's reservation confirmed at the greater of its version and [version]: of the owner's own, the holds of
@@ -357,7 +492,43 @@ class MongoReservationStore(
         )
     }
 
-    override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
+    override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean {
+        val cacheKey = CacheKey(scope, key)
+        if (version != ReservationStore.ANY_VERSION && isSettled(cacheKey, SettledKind.RELEASE, owner, version)) {
+            return false
+        }
+        val opKey = OperationKey(scope, key, owner, version)
+        while (true) {
+            inFlightReleases[opKey]?.let { existing ->
+                // Coalesce with the concurrent release; at most one caller reports true for the same release.
+                existing.await()
+                return false
+            }
+            val flight = CompletableDeferred<Boolean>()
+            if (inFlightReleases.putIfAbsent(opKey, flight) != null) {
+                continue
+            }
+            @Suppress("TooGenericExceptionCaught") // Every failure completes the shared flight before rethrowing.
+            return try {
+                val released = releaseNow(scope, key, owner, version)
+                if (released && version != ReservationStore.ANY_VERSION) {
+                    recordSettled(cacheKey, SettledKind.RELEASE, owner, version)
+                } else {
+                    settled.remove(cacheKey)
+                }
+                flight.complete(released)
+                released
+            } catch (failure: Throwable) {
+                settled.remove(cacheKey)
+                flight.completeExceptionally(failure)
+                throw failure
+            } finally {
+                inFlightReleases.remove(opKey, flight)
+            }
+        }
+    }
+
+    private suspend fun releaseNow(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
         dispatcher.mongo {
             val reservations = reservationsOf(scope.type)
             val ofOwner = Filters.and(keyFilter(scope, key), ownerFilter(owner))
@@ -396,6 +567,43 @@ class MongoReservationStore(
             }
             released
         }
+
+    private fun isSettled(key: CacheKey, kind: SettledKind, owner: AggregateRef, version: Int): Boolean {
+        val cached = settled[key] ?: return false
+        if (cached.at.elapsedNow() >= SETTLED_TTL) {
+            settled.remove(key, cached)
+            return false
+        }
+        return cached.kind == kind && cached.owner == owner && cached.version >= version
+    }
+
+    private fun recordSettled(key: CacheKey, kind: SettledKind, owner: AggregateRef, version: Int) {
+        if (settled.size >= MAX_SETTLED) {
+            settled.entries.removeIf { it.value.at.elapsedNow() >= SETTLED_TTL }
+            if (settled.size >= MAX_SETTLED) {
+                settled.clear()
+            }
+        }
+        settled[key] = Settled(kind, owner, version, timeSource.markNow())
+    }
+
+    private enum class SettledKind { CONFIRM, RELEASE }
+
+    private data class CacheKey(val scope: ReservationScope, val key: String)
+
+    private data class OperationKey(
+        val scope: ReservationScope,
+        val key: String,
+        val owner: AggregateRef,
+        val version: Int,
+    )
+
+    private class Settled(
+        val kind: SettledKind,
+        val owner: AggregateRef,
+        val version: Int,
+        val at: TimeMark,
+    )
 
     override suspend fun find(scope: ReservationScope, key: String): Reservation? = dispatcher.mongo {
         reservationsOf(scope.type).find(
@@ -445,6 +653,15 @@ class MongoReservationStore(
         /** The version of this layout: the collection has no owner index. */
         const val FORMAT = 1
         const val WRITE_ATTEMPTS = 8
+        const val MAX_SETTLED = 16_384
+        val SETTLED_TTL: Duration = 30.seconds
+        const val MAX_BACKOFF_MILLIS = 25L
+
+        /** Exponential backoff with full jitter in `[base, base * 2]`, bounded to `[1, 50]` ms. */
+        fun jitteredBackoffMillis(retry: Int): Long {
+            val base = (1L shl (retry - 1).coerceAtMost(5)).coerceAtMost(MAX_BACKOFF_MILLIS)
+            return base + ThreadLocalRandom.current().nextLong(base + 1)
+        }
         const val PREFIX = "wow_reservation"
         const val ID_FIELD = "_id"
         const val T = "t"
