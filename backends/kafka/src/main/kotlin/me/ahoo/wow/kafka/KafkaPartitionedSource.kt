@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.kafka
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -104,16 +102,6 @@ class KafkaPartitionedSource(
     @Volatile
     private var metadata: Consumer<String, ByteArray>? = null
 
-    /** Guards [offsetRequests] and [offsetDrainScheduled] for leader-follower batching of [offsets]. */
-    private val offsetRequestsLock = Any()
-    private val offsetRequests = ArrayList<OffsetRequest>()
-    private var offsetDrainScheduled = false
-
-    private class OffsetRequest(
-        val partition: TopicPartition,
-        val result: CompletableDeferred<PartitionOffsets?> = CompletableDeferred(),
-    )
-
     /** Guards [shared] and the setting of [closed], so that no shared consumer is made once the source is closed. */
     private val sharing = Any()
     private val shared = HashMap<String, SharedTopicConsumer>()
@@ -140,131 +128,21 @@ class KafkaPartitionedSource(
         return Utils.toPositive(Utils.murmur2(key.toByteArray(Charsets.UTF_8))) % count
     }
 
-    override suspend fun offsets(topic: String, partition: Int): PartitionOffsets {
-        val target = TopicPartition(topic, partition)
-        while (true) {
-            val request = OffsetRequest(target)
-            val becomeLeader = synchronized(offsetRequestsLock) {
-                check(!closed) { CLOSED }
-                offsetRequests += request
-                if (!offsetDrainScheduled) {
-                    offsetDrainScheduled = true
-                    true
-                } else {
-                    false
-                }
-            }
-            if (becomeLeader) {
-                runOffsetBatch()
-            }
-            try {
-                val outcome = request.result.await()
-                if (outcome != null) {
-                    return outcome
-                }
-            } catch (cancelled: CancellationException) {
-                synchronized(offsetRequestsLock) { offsetRequests.remove(request) }
-                throw cancelled
-            }
-        }
-    }
-
-    /** Number of callers currently queued waiting for the next coalesced [offsets] drain; used as a test gate. */
-    internal fun pendingOffsetRequests(): Int = synchronized(offsetRequestsLock) { offsetRequests.size }
-
-    /**
-     * Drains all pending [offsets] requests under [metadata] in one `assign` + `beginningOffsets` + `endOffsets`
-     * round trip, avoiding per-partition serialization across the shared metadata consumer. If a multi-topic batch
-     * fails, falls back to per-topic queries so one missing or unauthorized topic never fails healthy topics.
-     */
-    @Suppress("TooGenericExceptionCaught") // Every failure is propagated to the affected waiters in the batch.
-    private suspend fun runOffsetBatch() {
-        var batch: List<OffsetRequest> = emptyList()
-        try {
-            metadata { consumer ->
-                batch = synchronized(offsetRequestsLock) {
-                    offsetDrainScheduled = false
-                    offsetRequests.toList().also { offsetRequests.clear() }
-                }
-                if (batch.isNotEmpty()) {
-                    queryBatchOrByTopic(consumer, batch)
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            val remaining = releaseUnclaimedBatch(batch)
-            (batch + remaining).forEach { it.result.complete(null) }
-            throw cancelled
-        } catch (failure: Exception) {
-            val remaining = releaseUnclaimedBatch(batch)
-            (batch + remaining).forEach { it.result.completeExceptionally(failure) }
-        } catch (error: Error) {
-            val remaining = releaseUnclaimedBatch(batch)
-            (batch + remaining).forEach { it.result.completeExceptionally(error) }
-            throw error
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught") // Falls back per topic when a multi-topic batch fails.
-    private fun queryBatchOrByTopic(consumer: Consumer<String, ByteArray>, batch: List<OffsetRequest>) {
-        val byTopic = batch.groupBy { it.partition.topic() }
-        try {
-            queryOffsets(consumer, batch)
-        } catch (woken: WakeupException) {
-            throw woken
-        } catch (failure: Exception) {
-            if (byTopic.size == 1) {
-                throw failure
-            }
-            queryOffsetsByTopic(consumer, byTopic.values)
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught") // Isolates per-topic failures after a multi-topic batch failure.
-    private fun queryOffsetsByTopic(
-        consumer: Consumer<String, ByteArray>,
-        groups: Collection<List<OffsetRequest>>,
-    ) {
-        for (topicBatch in groups) {
-            try {
-                queryOffsets(consumer, topicBatch)
-            } catch (woken: WakeupException) {
-                throw woken
-            } catch (topicFailure: KafkaException) {
-                val translated = KafkaFailures.translate(topicFailure)
-                topicBatch.forEach { it.result.completeExceptionally(translated) }
-            } catch (topicFailure: Exception) {
-                topicBatch.forEach { it.result.completeExceptionally(topicFailure) }
-            }
-        }
-    }
-
-    private fun queryOffsets(consumer: Consumer<String, ByteArray>, requests: List<OffsetRequest>) {
-        val targets = requests.map { it.partition }.distinct()
-        // Assigned while it asks: the client takes the reply's offsets for assigned partitions, and
+    override suspend fun offsets(topic: String, partition: Int): PartitionOffsets = metadata { consumer ->
+        val target = listOf(TopicPartition(topic, partition))
+        // Assigned while it asks: the client takes the reply's offsets for an assigned partition, and
         // logs a warning for each one it does not hold.
-        consumer.assign(targets)
-        val starts = consumer.beginningOffsets(targets)
-        val ends = consumer.endOffsets(targets)
-        val resolved = requests.map { req ->
-            req to PartitionOffsets.of(starts.getValue(req.partition), ends.getValue(req.partition))
-        }
-        resolved.forEach { (req, offsets) -> req.result.complete(offsets) }
+        consumer.assign(target)
+        val start = consumer.beginningOffsets(target).values.single()
+        val end = consumer.endOffsets(target).values.single()
+        PartitionOffsets.of(start, end)
     }
-
-    private fun releaseUnclaimedBatch(batch: List<OffsetRequest>): List<OffsetRequest> =
-        synchronized(offsetRequestsLock) {
-            if (batch.isEmpty()) {
-                offsetDrainScheduled = false
-                offsetRequests.toList().also { offsetRequests.clear() }
-            } else {
-                emptyList()
-            }
-        }
 
     override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
         check(!closed) { CLOSED }
         return admin?.offsets(topic, partitions) ?: super.offsets(topic, partitions)
     }
+
     override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
         require(from >= 0) { "An offset is never negative." }
         val topicConsumer = synchronized(sharing) {

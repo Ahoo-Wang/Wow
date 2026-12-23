@@ -52,11 +52,10 @@ public final class me/ahoo/wow/clickhouse/sink/ClickHouseSinkOptions {
 	public static final field DEFAULT_DATABASE Ljava/lang/String;
 	public static final field DEFAULT_DEDUPLICATION_WINDOW I
 	public static final field DEFAULT_MAX_BATCH_BYTES I
-	public synthetic fun <init> (Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;IILjava/util/Map;JIZJZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;IILjava/util/Map;JIZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun aggregate (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/clickhouse/sink/AggregateSinkOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAggregates ()Ljava/util/Map;
-	public final fun getAsyncInsert ()Z
 	public final fun getBatchSize ()I
 	public final fun getDatabase ()Ljava/lang/String;
 	public final fun getDdl ()Lme/ahoo/wow/spi/Ddl;
@@ -64,19 +63,16 @@ public final class me/ahoo/wow/clickhouse/sink/ClickHouseSinkOptions {
 	public final fun getIncludeClientFacts ()Z
 	public final fun getInsertInterval-UwyO8pc ()J
 	public final fun getMaxBatchBytes ()I
-	public final fun getRecheckInterval-UwyO8pc ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/clickhouse/sink/ClickHouseSinkOptions$Companion {
 	public final fun getDEFAULT_INSERT_INTERVAL-UwyO8pc ()J
-	public final fun getDEFAULT_RECHECK_INTERVAL-UwyO8pc ()J
 }
 
 public final class me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider : me/ahoo/wow/spi/sink/SinkProvider {
 	public static final field AGGREGATES Lme/ahoo/wow/spi/config/ProviderOption;
-	public static final field ASYNC_INSERT Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field BATCH_SIZE Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field Companion Lme/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider$Companion;
 	public static final field DDL Lme/ahoo/wow/spi/config/ProviderOption;
@@ -87,7 +83,6 @@ public final class me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider : me/ahoo/
 	public static final field INCLUDE_CLIENT_FACTS Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field INSERT_INTERVAL Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field MAX_BATCH_BYTES Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
-	public static final field RECHECK_INTERVAL Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field TYPE Ljava/lang/String;
 	public fun <init> ()V
 	public fun available (Lme/ahoo/wow/spi/sink/SinkConfig;)Z

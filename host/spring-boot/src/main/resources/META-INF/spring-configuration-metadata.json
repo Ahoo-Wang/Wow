@@ -465,18 +465,12 @@
     "type" : "java.time.Duration",
     "description" : "How long a dataset table's columns and engine are reused before system.columns is read again.",
     "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider",
-    "defaultValue" : "PT5M"
+    "defaultValue" : "PT1M"
   }, {
     "name" : "wow.clickhouse.query.settings",
     "type" : "java.util.Map<java.lang.String,java.lang.String>",
     "description" : "Resource settings every dataset query runs under, such as max_memory_usage, of those the ClickHouse page lists; any other is refused, and the execution time comes from each query's budget (wow.query.budgets.http.timeout).",
     "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider"
-  }, {
-    "name" : "wow.clickhouse.sink.async-insert.enabled",
-    "type" : "java.lang.Boolean",
-    "description" : "Whether ClickHouse server-side async_insert is enabled for the Sink's inserts, always with wait_for_async_insert=1 so checkpoints never advance before rows are flushed; false by default.",
-    "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
-    "defaultValue" : false
   }, {
     "name" : "wow.clickhouse.sink.batch-size",
     "type" : "java.lang.Integer",
@@ -512,19 +506,13 @@
     "type" : "java.time.Duration",
     "description" : "The least time between the starts of two inserts of one aggregate type's Sink on a node, unless batch-size records are waiting; the commits arriving meanwhile join the next insert. At most half the subscription's handler timeout; 0 inserts as often as one returns.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
-    "defaultValue" : "PT3S"
+    "defaultValue" : "PT1S"
   }, {
     "name" : "wow.clickhouse.sink.max-batch-bytes",
     "type" : "java.lang.Integer",
     "description" : "The most bytes one insert's JSONEachRow body carries before splitting; a single record larger than this still inserts on its own.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
     "defaultValue" : 16777216
-  }, {
-    "name" : "wow.clickhouse.sink.recheck-interval",
-    "type" : "java.time.Duration",
-    "description" : "How long the Sink writes before re-checking its tables under ddl auto or validate.",
-    "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
-    "defaultValue" : "PT1H"
   }, {
     "name" : "wow.clickhouse.username",
     "type" : "java.lang.String",
@@ -651,16 +639,6 @@
     "description" : "A prefix of every index name of the store (<prefix>_wow_snapshot__<context>__<aggregate>), for a cluster several services or environments share; none when not set.",
     "sourceType" : "me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider"
   }, {
-    "name" : "wow.elasticsearch.number-of-replicas",
-    "type" : "java.lang.Integer",
-    "description" : "How many replica shards each index this store creates has (index.number_of_replicas); 0 in development mode, Elasticsearch's default (1) otherwise when not set.",
-    "sourceType" : "me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider"
-  }, {
-    "name" : "wow.elasticsearch.number-of-shards",
-    "type" : "java.lang.Integer",
-    "description" : "How many primary shards each snapshot or events index this store creates has (index.number_of_shards); Elasticsearch's default (1) when not set.",
-    "sourceType" : "me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider"
-  }, {
     "name" : "wow.elasticsearch.operation-timeout",
     "type" : "java.time.Duration",
     "description" : "How long the caller of each request of an Elasticsearch store, its writes, loads and queries alike, waits for an answer: a server that stops answering fails the caller instead of holding it. The request and its connection are the client's, freed when the server answers or at the client's own response timeout.",
@@ -672,11 +650,6 @@
     "description" : "When a write becomes visible to searches: none (the default: within the index's refresh interval, while a load by id reads it once it returns), wait-for (a snapshot is in a list or a count once its write returns, so a command that waits queryable sees its commit there; each write takes up to a refresh interval longer) or immediate (an immediate refresh, for tests).",
     "sourceType" : "me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider",
     "defaultValue" : "none"
-  }, {
-    "name" : "wow.elasticsearch.refresh-interval",
-    "type" : "java.time.Duration",
-    "description" : "How often each index this store creates refreshes for searches (index.refresh_interval); 0s disables periodic refreshes (-1), and Elasticsearch's default (1s) holds when not set.",
-    "sourceType" : "me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider"
   }, {
     "name" : "wow.elasticsearch.reindex-requests-per-second",
     "type" : "java.lang.Integer",

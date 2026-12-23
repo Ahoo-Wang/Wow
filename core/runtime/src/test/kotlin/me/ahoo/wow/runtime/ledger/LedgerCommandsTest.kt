@@ -53,13 +53,8 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -103,13 +98,7 @@ class LedgerCommandsTest {
     )
     private val ops = ParkedOps { listOf(ParkedOps.Scope.of(runtime)) }
     private val sent = CopyOnWriteArrayList<CommandWire>()
-    private val nowMillis = AtomicLong(1_000_000L)
-    private val clock = object : Clock() {
-        override fun getZone(): ZoneId = ZoneOffset.UTC
-        override fun withZone(zone: ZoneId): Clock = this
-        override fun instant(): Instant = Instant.ofEpochMilli(nowMillis.get())
-    }
-    private val publisher = LedgerPublisher("shop-service", LedgerPublishing(), ops, { sent += it }, clock)
+    private val publisher = LedgerPublisher("shop-service", LedgerPublishing(), ops, { sent += it })
     private val commands = LedgerCommands(ops, Ledger.OPS_CONTEXT) { publisher }
 
     private suspend fun parkAll(vararg ids: String, start: Boolean = true) {
@@ -259,12 +248,7 @@ class LedgerCommandsTest {
         answer.record.assert().describedAs("the entry as it was").isEqualTo(applied.record)
         answer.requestId.assert().describedAs("ops takes it as the answer, not a duplicate")
             .isNotEqualTo(applied.requestId)
-        // Immediate follow-up scans skip the unchanged delivered entry; drift reconciliation re-publishes under the
-        // request id of its first publication, which ops passes over.
-        val countBeforeScan = sent.size
-        publisher.scan()
-        sent.size.assert().isEqualTo(countBeforeScan)
-        nowMillis.addAndGet(LedgerPublisher.DEFAULT_DRIFT_RECONCILE_INTERVAL.inWholeMilliseconds)
+        // The scans publish it again under the id of its first publication, which ops passes over.
         publisher.scan()
         sent.last().requestId.assert().isEqualTo(applied.requestId)
         runtime.stop()
@@ -276,19 +260,13 @@ class LedgerCommandsTest {
         val refuse = AtomicBoolean(false)
         val refused = CopyOnWriteArrayList<CommandWire>()
         val delivered = CopyOnWriteArrayList<CommandWire>()
-        val flakyPublisher = LedgerPublisher(
-            "shop-service",
-            LedgerPublishing(),
-            ops,
-            { wire ->
-                if (refuse.get()) {
-                    refused += wire
-                    error("The broker is down.")
-                }
-                delivered += wire
-            },
-            clock,
-        )
+        val flakyPublisher = LedgerPublisher("shop-service", LedgerPublishing(), ops, { wire ->
+            if (refuse.get()) {
+                refused += wire
+                error("The broker is down.")
+            }
+            delivered += wire
+        })
         val flakyCommands = LedgerCommands(ops, Ledger.OPS_CONTEXT) { flakyPublisher }
         try {
             parkAll("x1")
@@ -312,12 +290,7 @@ class LedgerCommandsTest {
             flakyPublisher.scan()
             delivered.last().requestId.assert().isEqualTo(answerRequestId)
 
-            // Once delivered, immediate scans skip unchanged entries; drift reconciliation reverts to the entry's
-            // first publication request id.
-            val deliveredCount = delivered.size
-            flakyPublisher.scan()
-            delivered.size.assert().isEqualTo(deliveredCount)
-            nowMillis.addAndGet(LedgerPublisher.DEFAULT_DRIFT_RECONCILE_INTERVAL.inWholeMilliseconds)
+            // Once delivered, subsequent scans revert to the entry's first publication request id.
             flakyPublisher.scan()
             delivered.last().requestId.assert().isEqualTo(applied.requestId)
         } finally {

@@ -42,7 +42,7 @@ wow:
       # writes, such as `wow_sink: [ordering, payment]`. Nobody is trusted by default: no Wow table is adopted.
       trusted-writers: {}
       # How often the catalog looks for changed tables and wow_catalog rows (decision D241 ④).
-      refresh-interval: 2m
+      refresh-interval: 30s
       datasets:
         # The warehouse database the datasets' views are created in (decision D259): the catalog's account needs
         # CREATE DATABASE, CREATE VIEW and DROP VIEW there.

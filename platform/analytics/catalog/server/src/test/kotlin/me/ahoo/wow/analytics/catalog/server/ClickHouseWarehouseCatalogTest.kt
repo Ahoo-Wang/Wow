@@ -43,11 +43,10 @@ class ClickHouseWarehouseCatalogTest {
             val params = secondArg<Map<String, Any>>()
             queries += sql
             when {
-                "metadata_modification_time" in sql -> responseOf(
+                "LEFT JOIN" in sql -> responseOf(
                     """{"name":"orders","uuid":"u-orders","engine":"MergeTree",""" +
-                        """"modified":"2026-01-01 00:00:00","server_now":"2026-01-01 00:05:00"}""" + "\n",
+                        """"modified":"2026-01-01 00:00:00","columns":"123"}""" + "\n",
                 )
-                "GROUP BY table" in sql -> responseOf("""{"table":"orders","fingerprint":"123"}""" + "\n")
                 "FROM system.tables" in sql -> {
                     val table = params["table"].toString()
                     if (table.startsWith(".")) {
@@ -64,9 +63,8 @@ class ClickHouseWarehouseCatalogTest {
 
         val listed = catalog.tables("wow_finance")
         listed.map { it.name }.assert().containsExactly("orders")
-        listed.single().columns.assert().isEqualTo("123")
-        queries.first().assert().contains("NOT startsWith(name, '.')")
-        queries.first().assert().doesNotContain("'.inner'")
+        queries.last().assert().contains("NOT startsWith(name, '.')")
+        queries.last().assert().doesNotContain("'.inner'")
 
         val hidden = catalog.table("wow_finance", ".tmp.inner_id.365a65c4-1a79-4224-bf9c-000000000000")
         hidden.assert().isNull()

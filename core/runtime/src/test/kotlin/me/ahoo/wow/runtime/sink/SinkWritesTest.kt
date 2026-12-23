@@ -522,36 +522,4 @@ class SinkWritesTest {
             SinkWrites(sink, maxBatch = 8, committers = 4, catchUp = 2)
         }
     }
-
-    @Test
-    fun `a cached sink-wide refusal should stop splitting remaining runs after the first matching failure`(): Unit =
-        runBlocking {
-            val cachedRefusal = IllegalStateException("The ClickHouse tables are not the Sink's")
-            val gate = CompletableDeferred<Unit>()
-            var calls = 0
-            val refusingSink = Sink { records ->
-                calls++
-                if (records.singleOrNull()?.ref?.id == "init") {
-                    gate.await()
-                    return@Sink
-                }
-                throw cachedRefusal
-            }
-            val writes = SinkWrites(refusingSink, maxBatch = 16)
-            val first = async { writes.write(run("init", 1)) }
-            eventually { calls == 1 }
-            val waiting = (1..5).map { i -> async { writes.write(run("agg-$i", 1, 2)) } }
-            eventually { writes.waiting == 5 }
-            gate.complete(Unit)
-            first.await().done.assert().isEqualTo(1)
-
-            val results = waiting.awaitAll()
-            results.forEach {
-                it.done.assert().isEqualTo(0)
-                it.failure.assert().isSameAs(cachedRefusal)
-            }
-            // 1 init + 1 batch attempt + 1 first alone probe that sees the exact cached failure instance = 3 calls
-            // (instead of 1 + 1 + 5 alone + 10 record-by-record = 17 calls).
-            calls.assert().isEqualTo(3)
-        }
 }

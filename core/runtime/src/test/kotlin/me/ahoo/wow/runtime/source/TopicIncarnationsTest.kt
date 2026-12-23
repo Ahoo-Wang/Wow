@@ -42,12 +42,8 @@ import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
-import java.time.Clock
 import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -413,67 +409,6 @@ class TopicIncarnationsTest {
         caught.assert().isSameAs(boom)
         told.asked.get().assert().isEqualTo(1)
     }
-
-    @Test
-    fun `guarded offsets and tail reads cache matching incarnation within TTL and invalidate on error`(): Unit =
-        runBlocking {
-            val now = AtomicLong(10_000L)
-            val clock = object : Clock() {
-                override fun getZone(): ZoneId = ZoneOffset.UTC
-                override fun withZone(zone: ZoneId): Clock = this
-                override fun instant(): Instant = Instant.ofEpochMilli(now.get())
-            }
-            val cachedIncarnations = TopicIncarnations(
-                TOPIC,
-                BASE,
-                checkpoints,
-                clock = clock,
-                incarnationCacheTtl = 5.seconds,
-            )
-            var failNextOffset = false
-            var failNextBatchOffsets = false
-            val flaky = object : PartitionedSource by told {
-                override suspend fun offsets(topic: String, partition: Int) =
-                    if (failNextOffset) {
-                        failNextOffset = false
-                        throw IllegalStateException("broker blip")
-                    } else {
-                        told.offsets(topic, partition)
-                    }
-
-                override suspend fun offsets(topic: String, partitions: Collection<Int>) =
-                    if (failNextBatchOffsets) {
-                        failNextBatchOffsets = false
-                        throw IllegalStateException("batch broker blip")
-                    } else {
-                        told.offsets(topic, partitions)
-                    }
-            }
-            val guarded = cachedIncarnations.guarded(flaky, A)
-            // 8 consecutive offsets() calls within TTL issue only 1 incarnation() RPC.
-            repeat(8) { guarded.offsets(TOPIC, 0) }
-            guarded.offsets(TOPIC, listOf(0))
-            told.asked.get().assert().isEqualTo(1)
-            // Advancing past TTL refreshes the incarnation once.
-            now.addAndGet(5_000L)
-            guarded.offsets(TOPIC, 0)
-            told.asked.get().assert().isEqualTo(2)
-            // A read/offsets error immediately invalidates the cache so a recreated topic is refused on retry.
-            failNextOffset = true
-            assertThrownBy<IllegalStateException> { runBlocking { guarded.offsets(TOPIC, 0) } }
-            told.incarnation = B
-            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, 0) } }
-            told.asked.get().assert().isEqualTo(3)
-            // A multi-partition offsets() error also invalidates the cache immediately.
-            told.incarnation = A
-            guarded.offsets(TOPIC, listOf(0))
-            told.asked.get().assert().isEqualTo(4)
-            failNextBatchOffsets = true
-            assertThrownBy<IllegalStateException> { runBlocking { guarded.offsets(TOPIC, listOf(0)) } }
-            told.incarnation = B
-            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, listOf(0)) } }
-            told.asked.get().assert().isEqualTo(5)
-        }
 
     private companion object {
         const val TOPIC = "wow.sales.order.state"

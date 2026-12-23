@@ -288,7 +288,15 @@
       "derives" : [ "wow.ledger.ApplyParkedRetrySpec", "wow.ledger.MarkParkedRecoverable", "wow.ledger.RetryParked", "wow.ledger.SkipParked" ],
       "start" : "end"
     } ],
-    "published" : [ ],
+    "published" : [ {
+      "aggregate" : "parked",
+      "topic" : "wow.ops.parked.state",
+      "includeState" : true
+    }, {
+      "aggregate" : "topology",
+      "topic" : "wow.ops.topology.state",
+      "includeState" : true
+    } ],
     "errors" : [ {
       "code" : "ops.parked.invalid",
       "status" : 422,

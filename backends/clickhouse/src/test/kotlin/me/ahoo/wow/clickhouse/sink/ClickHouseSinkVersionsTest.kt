@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.clickhouse.sink
 
-import com.clickhouse.client.api.ServerException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -26,16 +25,12 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageBusyException
-import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.io.IOException
 import java.net.ConnectException
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * The Sink across versions and names: writers of two state schemas during a rolling upgrade (finding X-15), the tables
@@ -128,7 +123,6 @@ class ClickHouseSinkVersionsTest {
         val error = runCatching { old.write(listOf(recordOf(version = 4))) }.exceptionOrNull()
         error!!.message.assert().contains("shop__order__events does not exist")
         statements.create(new.schema)
-        now += ClickHouseSink.DEFAULT_REFUSAL_INITIAL_BACKOFF.inWholeMilliseconds
         old.write(listOf(recordOf(version = 4)))
         statements.inserts.size.assert().isEqualTo(5)
     }
@@ -217,9 +211,9 @@ class ClickHouseSinkVersionsTest {
     }
 
     @Test
-    fun `default recheck interval should be 1 hour and schema insert failures should trigger immediate recheck`(): Unit =
+    fun `default recheck interval should be 15 minutes and non-transient insert failures should trigger immediate recheck`(): Unit =
         runTest {
-            ClickHouseSink.DEFAULT_RECHECK.assert().isEqualTo(1.hours)
+            ClickHouseSink.DEFAULT_RECHECK.assert().isEqualTo(15.minutes)
 
             val sink = ClickHouseSink(
                 ClickHouseSinks(statements, SinkFixtures.MANIFEST).schemaOf(ORDER),
@@ -231,16 +225,11 @@ class ClickHouseSinkVersionsTest {
             sink.write(listOf(recordOf(version = 1)))
             val initialDdlCount = statements.executed.size
 
-            // Transient unavailability / busy / raw network / timeout / non-schema ServerException do NOT clear checkedAt.
+            // Transient unavailability / busy / raw network error / cancellation do NOT clear checkedAt.
             listOf<Throwable>(
                 StorageUnavailableException("unavailable"),
                 StorageBusyException("busy"),
-                StorageTimeoutException(java.time.Duration.ofSeconds(1)),
                 ConnectException("connection refused"),
-                IOException("broken pipe"),
-                ServerException(159, "TIMEOUT_EXCEEDED", 500, "q"),
-                ServerException(394, "QUERY_WAS_CANCELLED", 500, "q"),
-                ServerException(497, "ACCESS_DENIED", 403, "q"),
                 CancellationException("cancelled"),
             ).forEach { transientError ->
                 statements.failInsert = transientError
@@ -252,16 +241,16 @@ class ClickHouseSinkVersionsTest {
                 statements.executed.size.assert().isEqualTo(initialDdlCount)
             }
 
-            // A ClickHouse schema error code (e.g. 60 UNKNOWN_TABLE or 117 INCORRECT_DATA) clears checkedAt immediately.
-            statements.failInsert = ServerException(60, "UNKNOWN_TABLE", 404, "q")
+            // A non-transient insert error (e.g. table dropped / UNKNOWN_TABLE) clears checkedAt so the next write
+            // immediately runs prepare() without waiting 15 minutes.
+            statements.failInsert = IllegalStateException("UNKNOWN_TABLE")
             runCatching { sink.write(listOf(recordOf(version = 3))) }.exceptionOrNull()?.message.assert()
-                .contains("UNKNOWN_TABLE")
+                .isEqualTo("UNKNOWN_TABLE")
             statements.failInsert = null
             sink.write(listOf(recordOf(version = 3)))
-            val afterCode60 = statements.executed.size
-            afterCode60.assert().isGreaterThan(initialDdlCount)
+            statements.executed.size.assert().isGreaterThan(initialDdlCount)
 
-            // Under Ddl.VALIDATE, a schema error also forces immediate validation on the next write.
+            // Under Ddl.VALIDATE, a non-transient insert error also forces immediate validation on the next write.
             val validateSink = ClickHouseSink(
                 ClickHouseSinks(statements, SinkFixtures.MANIFEST).schemaOf(ORDER),
                 statements,
@@ -270,74 +259,11 @@ class ClickHouseSinkVersionsTest {
             )
             validateSink.write(listOf(recordOf(version = 4)))
             statements.tables.remove("default.shop__order__events")
-            statements.failInsert = ServerException(117, "Unknown field", 400, "q")
-            runCatching { validateSink.write(listOf(recordOf(version = 5))) }.exceptionOrNull().assert()
-                .isInstanceOf(ServerException::class.java)
+            statements.failInsert = IllegalStateException("UNKNOWN_TABLE")
+            runCatching { validateSink.write(listOf(recordOf(version = 5))) }.exceptionOrNull()?.message.assert()
+                .isEqualTo("UNKNOWN_TABLE")
             statements.failInsert = null
             runCatching { validateSink.write(listOf(recordOf(version = 5))) }.exceptionOrNull()?.message.assert()
                 .contains("shop__order__events does not exist")
-        }
-
-    @Test
-    fun `prepare refusals should back off exponentially without re-querying ClickHouse on every retry`(): Unit =
-        runTest {
-            var commentCalls = 0
-            val counting = object : ClickHouseStatements by statements {
-                override suspend fun comment(database: String, name: String): String? {
-                    commentCalls++
-                    return statements.comment(database, name)
-                }
-            }
-            val sink = ClickHouseSink(
-                ClickHouseSinks(counting, SinkFixtures.MANIFEST).schemaOf(ORDER),
-                counting,
-                Ddl.VALIDATE,
-                clock = { now },
-                refusalInitialBackoff = 15.seconds,
-                refusalMaxBackoff = 45.seconds,
-            )
-
-            // Attempt 1 probes once and caches the refusal for 15s.
-            val firstError = runCatching { sink.write(listOf(recordOf(version = 1))) }.exceptionOrNull()
-            firstError.assert().isInstanceOf(IllegalStateException::class.java)
-            val afterFirst = commentCalls
-            afterFirst.assert().isGreaterThan(0)
-
-            // Retries inside the 15s window rethrow the exact cached exception with zero ClickHouse queries.
-            now += 14.seconds.inWholeMilliseconds
-            val cachedError = runCatching { sink.write(listOf(recordOf(version = 1))) }.exceptionOrNull()
-            cachedError.assert().isSameAs(firstError)
-            commentCalls.assert().isEqualTo(afterFirst)
-
-            // At 15s: attempt 2 probes again and backs off 30s.
-            now += 1.seconds.inWholeMilliseconds
-            runCatching { sink.write(listOf(recordOf(version = 1))) }.exceptionOrNull().assert()
-                .isInstanceOf(IllegalStateException::class.java)
-            val afterSecond = commentCalls
-            afterSecond.assert().isGreaterThan(afterFirst)
-
-            // 29s later: still cached (0 queries).
-            now += 29.seconds.inWholeMilliseconds
-            runCatching { sink.write(listOf(recordOf(version = 1))) }.exceptionOrNull().assert()
-                .isInstanceOf(IllegalStateException::class.java)
-            commentCalls.assert().isEqualTo(afterSecond)
-
-            // At +30s: attempt 3 probes again and backs off capped at 45s (instead of 60s).
-            now += 1.seconds.inWholeMilliseconds
-            runCatching { sink.write(listOf(recordOf(version = 1))) }.exceptionOrNull().assert()
-                .isInstanceOf(IllegalStateException::class.java)
-            val afterThird = commentCalls
-            afterThird.assert().isGreaterThan(afterSecond)
-
-            // 44s later: still cached; at +45s with tables fixed, recovers and clears backoff.
-            statements.create(sink.schema)
-            now += 44.seconds.inWholeMilliseconds
-            runCatching { sink.write(listOf(recordOf(version = 1))) }.exceptionOrNull().assert()
-                .isInstanceOf(IllegalStateException::class.java)
-            commentCalls.assert().isEqualTo(afterThird)
-
-            now += 1.seconds.inWholeMilliseconds
-            sink.write(listOf(recordOf(version = 1)))
-            statements.inserts.size.assert().isEqualTo(1)
         }
 }
