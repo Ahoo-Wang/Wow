@@ -21,33 +21,7 @@
         "lines": {
           "type": "array",
           "items": {
-            "oneOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "const": "card"
-                  },
-                  "no": {
-                    "type": "integer",
-                    "format": "int64"
-                  }
-                },
-                "required": ["kind", "no"]
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "const": "named"
-                  },
-                  "code": {
-                    "type": "string"
-                  }
-                },
-                "required": ["kind", "code"]
-              }
-            ]
+            "$ref": "#/$defs/Line"
           }
         },
         "pages": {
@@ -93,6 +67,10 @@
           "properties": {
             "name": {
               "type": "string"
+            },
+            "size": {
+              "type": "integer",
+              "format": "int32"
             }
           },
           "additionalProperties": {
@@ -102,6 +80,16 @@
         },
         "tree": {
           "$ref": "#/$defs/Node"
+        },
+        "last": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Line"
+            }
+          ]
         }
       }
     },
@@ -119,6 +107,35 @@
           }
         }
       }
+    },
+    "Line": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "card"
+            },
+            "no": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "required": ["kind", "no"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "named"
+            },
+            "code": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "code"]
+        }
+      ]
     }
   },
   "cases": [
@@ -181,6 +198,16 @@
       "json": "{\"lines\":[{\"kind\":\"card\",\"no\":9007199254740993},{\"kind\":\"named\",\"code\":\"9007199254740993\"}]}"
     },
     {
+      "name": "the alternatives of a union that may be null",
+      "value": {
+        "last": {
+          "kind": "card",
+          "no": "9007199254740993"
+        }
+      },
+      "json": "{\"last\":{\"kind\":\"card\",\"no\":9007199254740993}}"
+    },
+    {
       "name": "the places of an array",
       "value": {
         "pair": [
@@ -213,11 +240,12 @@
       "value": {
         "rates": {
           "name": "7",
+          "size": 7,
           "EUR": "1.10",
           "*": "0.5"
         }
       },
-      "json": "{\"rates\":{\"name\":\"7\",\"EUR\":1.10,\"*\":0.5}}"
+      "json": "{\"rates\":{\"name\":\"7\",\"size\":7,\"EUR\":1.10,\"*\":0.5}}"
     },
     {
       "name": "a recursive type",

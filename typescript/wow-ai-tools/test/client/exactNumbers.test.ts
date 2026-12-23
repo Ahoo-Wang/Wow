@@ -45,6 +45,10 @@ const SHARED = JSON.parse(
 const DECIMAL = { type: 'number', format: 'decimal' };
 const INT64 = { type: 'integer', format: 'int64' };
 const TEXT = { type: 'string' };
+/** As the Manifest writes what may be null. */
+const nullable = (key: string) => ({
+  anyOf: [{ type: 'null' }, { $ref: `#/$defs/${key}` }],
+});
 const kindOf = (kind: string, no: object) => ({
   type: 'object',
   properties: { kind: { const: kind }, no },
@@ -91,6 +95,11 @@ const MANIFEST = {
           request: { $ref: '#/$defs/Pay' },
           response: { type: 'array', items: { $ref: '#/$defs/Pay' } },
         },
+        {
+          name: 'ship',
+          route: { method: 'POST', path: '/crm/ship' },
+          request: nullable('Address'),
+        },
       ],
     },
   ],
@@ -105,10 +114,26 @@ const MANIFEST = {
           type: 'array',
           items: { oneOf: [kindOf('card', INT64), kindOf('named', TEXT)] },
         },
+        address: nullable('Address'),
+        textFirst: { anyOf: [TEXT, INT64] },
+        // The first alternative asks for what is computed beside it.
+        due: {
+          type: 'object',
+          properties: { total: { ...DECIMAL, readOnly: true } },
+          anyOf: [
+            { type: 'object', required: ['total'], properties: { no: INT64 } },
+            { type: 'object', properties: { no: TEXT } },
+          ],
+        },
         either: { ...DECIMAL, type: ['string', 'number'] },
         total: { ...DECIMAL, readOnly: true },
         meta: { type: 'object' },
       },
+    },
+    Address: {
+      type: 'object',
+      properties: { no: INT64, price: DECIMAL, street: TEXT },
+      required: ['no', 'street'],
     },
     Count: { type: 'object', properties: { no: INT64 } },
   },
@@ -132,7 +157,7 @@ function serve(
     },
     routePolicy: {
       enabled: true,
-      allowedRoutes: ['crm:settle'],
+      allowedRoutes: ['crm:settle', 'crm:ship'],
       allowWriteMethods: true,
     },
   });
@@ -180,8 +205,8 @@ const settle = (body: ToolJsonObject, host?: Partial<WowServiceEndpoint>) =>
 
 afterEach(() => vi.unstubAllGlobals());
 
-const roundedAt = (path: string) =>
-  `Field "${path}" takes an exact number: pass its digits as a string, such as "19.90", since a JSON number may have lost some already.`;
+const roundedAt = (path: string, example = '19.90') =>
+  `Field "${path}" takes an exact number: pass its digits as a string, such as "${example}", since a JSON number may have lost some already.`;
 
 describe.each([
   ['a command', pay],
@@ -206,6 +231,16 @@ describe.each([
       },
       `{"refs":[{"kind":"card","no":${WIDE}},{"kind":"named","no":"${WIDE}"}]}`,
     ],
+    [
+      'the alternative that asks for what the service computes beside it',
+      { due: { no: WIDE } },
+      `{"due":{"no":${WIDE}}}`,
+    ],
+    [
+      'digits as text where the alternatives have a text first',
+      { textFirst: WIDE },
+      `{"textFirst":"${WIDE}"}`,
+    ],
     ['digits where a text may stand too', { either: '17' }, '{"either":17}'],
     ['a text where digits may stand too', { either: 'x' }, '{"either":"x"}'],
     ['what the service computes, as it is', { total: 19.5 }, '{"total":19.5}'],
@@ -216,22 +251,32 @@ describe.each([
     expect(request?.text).toBe(sent);
   });
 
-  it.each<[string, ToolJsonObject]>([
+  it.each<[string, ToolJsonObject, string?]>([
     ['amount', { amount: 19.5 }],
-    ['count', { count: Number(WIDE) }],
+    ['count', { count: Number(WIDE) }, '42'],
     ['either', { either: Number(WIDE) }],
-    ['lines[0].no', { lines: [{ kind: 'card', no: Number(WIDE) }] }],
-    ['pair[1].no', { pair: ['card', { no: Number(WIDE) }] }],
+    ['lines[0].no', { lines: [{ kind: 'card', no: Number(WIDE) }] }, '42'],
+    ['pair[1].no', { pair: ['card', { no: Number(WIDE) }] }, '42'],
   ])(
     'is refused before the user is asked when %s is a number that may be rounded',
-    async (path, body) => {
+    async (path, body, example) => {
       const { precheck, output, request } = await send(body);
 
-      expect(precheck).toEqual({ allowed: false, reason: roundedAt(path) });
+      expect(precheck).toEqual({
+        allowed: false,
+        reason: roundedAt(path, example),
+      });
       expect(output).toMatchObject({ ok: false, code: 'validation_failed' });
       expect(request).toBeUndefined();
     },
   );
+
+  it('says of a fraction of an integer that it is of the wrong type, and no more', async () => {
+    const { precheck } = await send({ count: 1.5 });
+    expect(precheck.reason).toMatch(
+      /^Field "count" has invalid type; expected integer( \| null)?\.$/,
+    );
+  });
 
   it("takes the host's own marks beside the Manifest's, but not against it", async () => {
     const host = (marks: object) =>
@@ -254,15 +299,18 @@ describe.each([
     );
     expect(against.request).toBeUndefined();
 
+    const either = await send({ textFirst: '17' }, host({ textFirst: true }));
+    expect(either.request?.text).toBe('{"textFirst":17}');
+
     const none = await send({ meta: 'x' }, host({ meta: true }));
     expect(none.precheck.allowed).toBe(false);
 
     const rounded = await send(
-      { amount: 19.5, meta: { size: Number(WIDE) } },
-      host({ amount: true, meta: { size: true } }),
+      { amount: 19.5, meta: { size: Number(WIDE), rate: 1.5 } },
+      host({ amount: true, meta: { size: true, rate: true } }),
     );
     expect(rounded.precheck.reason).toBe(
-      `${roundedAt('amount')} ${roundedAt('meta.size')}`,
+      `${roundedAt('amount')} ${roundedAt('meta.size', '42')} ${roundedAt('meta.rate')}`,
     );
   });
 });
@@ -273,6 +321,17 @@ it('sends the id a command names in its body as the number it is', async () => {
     aggregateId: WIDE,
   });
   expect(request?.text).toBe(`{"no":${WIDE}}`);
+});
+
+it('refuses an id that is no number where the body takes it as one', async () => {
+  const { precheck, request } = await serve(answered('{}')).ask(
+    'wow_command_execute',
+    { command: 'crm.customer.Count', aggregateId: '007' },
+  );
+  expect(precheck.reason).toBe(
+    'Field "no" has invalid type; expected integer.',
+  );
+  expect(request).toBeUndefined();
 });
 
 it.each<ToolJsonObject>([
@@ -316,6 +375,34 @@ it.each<[string, Tool, ToolJsonObject, ToolJsonObject]>([
 );
 
 describe('a route', () => {
+  /** The street is missing, which is the service's to say: a route's body is not checked. */
+  it.each<[string, (address: ToolJsonObject) => ToolJsonObject, string]>([
+    ['a member', address => settleArgs({ address }), 'address.'],
+    [
+      'its request',
+      address => ({ context: 'crm', route: 'ship', body: address }),
+      '',
+    ],
+  ])(
+    'reads the numbers of %s that may be null, whatever else is wrong with it',
+    async (_what, argsOf, at) => {
+      const digits = await serve(answered('[]')).ask(
+        'wow_service_route',
+        argsOf({ no: WIDE, price: '1.5' }),
+      );
+      expect(digits.request?.text).toContain(`{"no":${WIDE},"price":1.5}`);
+
+      const rounded = await serve(answered('[]')).ask(
+        'wow_service_route',
+        argsOf({ no: Number(WIDE), price: 1.5 }),
+      );
+      expect(rounded.precheck.reason).toBe(
+        `${roundedAt(`${at}no`, '42')} ${roundedAt(`${at}price`)}`,
+      );
+      expect(rounded.request).toBeUndefined();
+    },
+  );
+
   it.each(SHARED.cases.map(({ name, value, json }) => [name, value, json]))(
     'gives %s of its answer as its digits',
     async (_name, value, json) => {
@@ -326,9 +413,17 @@ describe('a route', () => {
   );
 
   it.each<[string, (string | number)[], string]>([
-    ['pathParams.no', [Number(WIDE)], 'text'],
-    ['query.after', ['1', Number(WIDE)], 'an exact number'],
-    ['query.after', ['1', 1.5], 'an exact number'],
+    [
+      'pathParams.no',
+      [Number(WIDE)],
+      'takes text: pass its digits as a string, such as "42"',
+    ],
+    [
+      'query.after',
+      ['1', Number(WIDE)],
+      'takes an exact number: pass its digits as a string, such as "42"',
+    ],
+    ['query.after', ['1', 1.5], 'has invalid type; expected integer.'],
   ])(
     'refuses a number of %s that may be rounded (%j)',
     async (path, [no, after], what) => {
@@ -337,7 +432,7 @@ describe('a route', () => {
         'wow_service_route',
         settleArgs({}, no, after),
       );
-      expect(precheck.reason).toContain(`Field "${path}" takes ${what}: pass`);
+      expect(precheck.reason).toContain(`Field "${path}" ${what}`);
       expect(request).toBeUndefined();
     },
   );

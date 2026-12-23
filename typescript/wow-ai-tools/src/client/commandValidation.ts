@@ -330,22 +330,23 @@ export async function validateAndResolveCommand(
 
   const { idProperty } = found.command;
   const schema = { $ref: found.command.schema };
-  const misread = schemaIssues(
-    body,
-    schema,
-    manifest.$defs,
-    aggregateId !== undefined ? idProperty : undefined,
-  );
-  const numbers = sentNumbers(
-    // As the client sends it: the id it fills in may be a number too.
+  // As the client sends it: the id it fills in may be a number too.
+  const filled =
     aggregateId === undefined || idProperty === undefined
       ? body
-      : { [idProperty]: aggregateId, ...body },
+      : { [idProperty]: aggregateId, ...body };
+  const numbers = sentNumbers(
+    filled,
     schema,
     manifest.$defs,
     serviceResolved.endpoint.bodyNumbers?.[found.fullName],
   );
-  const issues = [...misread, ...(numbers.ok ? [] : numbers.issues)];
+  const issues = [
+    ...new Set([
+      ...schemaIssues(filled, schema, manifest.$defs),
+      ...(numbers.ok ? [] : numbers.issues),
+    ]),
+  ];
   if (issues.length > 0 || !numbers.ok) {
     return {
       ok: false,

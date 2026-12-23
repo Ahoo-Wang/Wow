@@ -33,19 +33,13 @@ import {
  * an array's items and the alternatives of a value. What it does not judge
  * (any other keyword, a reference to nothing) is left to the service, which
  * reads the body itself.
- *
- * @param suppliedName - A property the caller gives outside of the body: the
- * command's id, when the path holds it
  */
 export function schemaIssues(
   body: ToolJsonObject,
   schema: unknown,
   defs: ManifestDefinitions,
-  suppliedName?: string,
 ): string[] {
-  return [
-    ...new Set(new SchemaReader(defs, suppliedName).issuesAt(body, schema, '')),
-  ];
+  return [...new Set(new SchemaReader(defs).issuesAt(body, schema, ''))];
 }
 
 export class SchemaReader {
@@ -56,14 +50,12 @@ export class SchemaReader {
    */
   private readonly answered = new WeakMap<object, Map<unknown, string[]>>();
 
-  constructor(
-    private readonly defs: ManifestDefinitions,
-    private readonly suppliedName?: string,
-  ) {}
+  constructor(readonly defs: ManifestDefinitions) {}
 
   /**
    * What holds of `value` at `path` under `schema`: its own parts, and those
-   * of the first of its alternatives that has no issue with the value.
+   * of the alternative it was meant as ({@link meantAs}), whatever else is
+   * wrong with the value.
    */
   partsAt(
     value: ToolJsonValue,
@@ -77,14 +69,10 @@ export class SchemaReader {
     const taken = parts
       .flatMap(part => [part.anyOf, part.oneOf])
       .flatMap(branches => {
-        const branch = Array.isArray(branches)
-          ? (branches as readonly unknown[]).find(
-              each =>
-                this.issuesOf(value, each, path, new Set(met), place).length ===
-                0,
-            )
+        const meant = Array.isArray(branches)
+          ? this.meantAs(value, branches, path, met, place)
           : undefined;
-        return this.partsAt(value, branch, path, new Set(met), place);
+        return this.partsAt(value, meant?.branch, path, new Set(met), place);
       });
     return [...parts, ...taken];
   }
@@ -142,8 +130,7 @@ export class SchemaReader {
   /**
    * None when `value` may be one of `branches`; that it may be several is
    * the service's to refuse, since a branch may differ in what this reader
-   * does not judge. The issues are those of the branch it was meant as: the
-   * one it does not differ from in kind, or else the closest, `null` aside.
+   * does not judge. The issues are those of the branch it was meant as.
    */
   private alternativeIssues(
     value: ToolJsonValue,
@@ -152,25 +139,43 @@ export class SchemaReader {
     met: ReadonlySet<string>,
     beside: readonly SchemaPart[],
   ): string[] {
-    const meant: string[][] = [];
-    const others: string[][] = [];
+    const meant = this.meantAs(value, branches, path, met, beside);
+    if (!meant || meant.of === 1) return meant?.issues ?? [];
+    return [
+      `${named(path)} is none of the ${meant.of} shapes it may be; of the closest: ${meant.issues.join(' ')}`,
+    ];
+  }
+
+  /**
+   * The one of `branches` that `value` was meant as, with its issues: the
+   * first that has none; or else the closest of those it does not differ from
+   * in kind, or of all, `null` aside; `of` is how many it was chosen from.
+   */
+  private meantAs(
+    value: ToolJsonValue,
+    branches: readonly unknown[],
+    path: string,
+    met: ReadonlySet<string>,
+    beside: readonly SchemaPart[],
+  ): { branch: unknown; issues: string[]; of: number } | undefined {
+    const meant: { branch: unknown; issues: string[] }[] = [];
+    const others: typeof meant = [];
     for (const branch of branches) {
       const issues = this.issuesOf(value, branch, path, new Set(met), beside);
-      if (issues.length === 0) return [];
+      if (issues.length === 0) return { branch, issues, of: 1 };
       const parts = schemaPartsOf(branch, this.defs);
       if (parts.some(part => part.type === 'null')) continue;
-      (parts.some(part => isAnother(value, part)) ? others : meant).push(
+      (parts.some(part => isAnother(value, part)) ? others : meant).push({
+        branch,
         issues,
-      );
+      });
     }
     const answers = meant.length > 0 ? meant : others;
-    if (answers.length <= 1) return answers.flat();
-    const closest = answers.reduce((best, issues) =>
-      issues.length < best.length ? issues : best,
+    if (answers.length === 0) return undefined;
+    const closest = answers.reduce((best, each) =>
+      each.issues.length < best.issues.length ? each : best,
     );
-    return [
-      `${named(path)} is none of the ${answers.length} shapes it may be; of the closest: ${closest.join(' ')}`,
-    ];
+    return { ...closest, of: answers.length };
   }
 
   private itemIssues(
@@ -214,7 +219,6 @@ export class SchemaReader {
 
     const issues: string[] = [];
     for (const name of required) {
-      if (path === '' && name === this.suppliedName) continue;
       if (ownValue(value, name) === undefined) {
         issues.push(`Missing required property "${at(name)}".`);
       }
@@ -253,7 +257,7 @@ export class SchemaReader {
 }
 
 /** That `value` is another kind of value than `part` takes, or none of its values. */
-function kindIssue(
+export function kindIssue(
   value: ToolJsonValue,
   part: SchemaPart,
   path: string,
