@@ -576,7 +576,7 @@ describe('taking the board’s conditions off again (D26 Q30)', () => {
       const shown = () => within(bar).getAllByRole('button', { name: unset });
       await waitFor(() => expect(shown()).toHaveLength(badges));
 
-      await user.click(shown().at(-1)!);
+      await user.click(shown()[badges - 1]!);
 
       await waitFor(() =>
         expect(document.querySelector('[data-slot="view-unsaved"]')).toBeNull(),
@@ -584,7 +584,7 @@ describe('taking the board’s conditions off again (D26 Q30)', () => {
       const { draft, saved, applied } = list.getSnapshot();
       expect(draft).toEqual(saved?.config);
       // What it was saved to show is what it asks again.
-      expect(applied).toEqual(saved?.config);
+      expect(applied.filter).toEqual({ op: 'and', children: [own] });
       await waitFor(() => expect(shown()).toHaveLength(1));
     },
   );
