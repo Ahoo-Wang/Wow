@@ -165,7 +165,7 @@ export class MemoryViewStore implements ViewStore {
   /**
    * Each view's place in the order views were created or seeded in, given
    * once and kept: a delete, a write undone or a reload moves no view, so a
-   * cursor can name one, and a deleted view's number goes to no other.
+   * cursor can name one, and a deleted view's id goes to no other.
    */
   private readonly places = new Map<string, number>();
 
@@ -176,9 +176,13 @@ export class MemoryViewStore implements ViewStore {
     if (options.local) this.local = true;
     this.pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
     this.snapshot = options.snapshot;
-    const { instances = [], preferences = {} } = options;
-    checkSeeds(instances, preferences);
-    this.restore(options.snapshot?.load() ?? { instances, preferences });
+    checkSeeds(options.instances ?? [], options.preferences ?? {});
+
+    const restored = options.snapshot?.load();
+    this.restore({
+      instances: restored?.instances ?? options.instances ?? [],
+      preferences: restored?.preferences ?? options.preferences ?? {},
+    });
     this.unsubscribe = options.snapshot?.subscribe?.(() => this.reload());
   }
 
@@ -235,7 +239,9 @@ export class MemoryViewStore implements ViewStore {
 
   /** A view's place in the order (`places`), given it the first time it is seen. */
   private placeOf(id: string): number {
-    const place = this.places.get(id) ?? this.places.size + 1;
+    const known = this.places.get(id);
+    if (known !== undefined) return known;
+    const place = this.places.size + 1;
     this.places.set(id, place);
     return place;
   }
@@ -268,17 +274,14 @@ export class MemoryViewStore implements ViewStore {
     this.reload();
 
     // A snapshot outlives the count, so a view kept in one is named after its
-    // create: no other gets that id, and the create sent again finds its view.
-    let id = context.requestId;
-    if (!this.snapshot)
-      do {
-        this.sequence += 1;
-        id = `${input.definitionId}-${this.sequence}`;
-      } while (this.places.has(id));
-    const made = this.instances.get(id);
-    const unfit = newIdRefusal(id, context.requestId, input, made);
+    // create; the count names it where a view had that request id before.
+    let id = this.snapshot ? context.requestId : undefined;
+    while (id === undefined || this.places.has(id)) {
+      this.sequence += 1;
+      id = `${input.definitionId}-${this.sequence}`;
+    }
+    const unfit = newIdRefusal(id, context.requestId);
     if (unfit) return Promise.reject(unfit);
-    if (made) return Promise.resolve(copy(made));
 
     // `stored` is the store's to say, never the caller's: a system view
     // created here is one it keeps, and nothing else is one.

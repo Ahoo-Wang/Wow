@@ -87,31 +87,20 @@ export function unservedRefusal(id: string): ViewStoreError | undefined {
 
 /**
  * Why no new view can have `id`: the service never serves it
- * (`unservedRefusal`); it is the create's `requestId` itself, too long for a
- * board or the preferences to name; or `held` has it, and is not the view
- * `input` asks for. Its request id was then used before, on another page load
- * say, and answering `held` would lose the new view without a word.
+ * (`unservedRefusal`), or it is the create's `requestId` itself, too long for
+ * a board or the preferences to name.
  */
 export function newIdRefusal(
   id: string,
   requestId: string,
-  input: Omit<ViewInstance, 'id' | 'revision'>,
-  held: ViewInstance | undefined,
 ): ViewStoreError | undefined {
   if (unservedRefusal(id))
     return invalid(`No view can have this id: ${JSON.stringify(id)}`);
-  if (id === requestId && id.length > MAX_VIEW_ID_LENGTH)
-    return invalid(
-      `A view is named after its request id, which is longer than ${MAX_VIEW_ID_LENGTH} characters.`,
-    );
-  if (!held) return undefined;
-  const kept = JSON.stringify([held.definitionId, held.title, held.config]);
-  const { definitionId, title, config } = input;
-  return kept === JSON.stringify([definitionId, title.trim(), config])
-    ? undefined
-    : invalid(
-        `Request id ${id} made another view before; a request id must never repeat, across page loads too.`,
-      );
+  return id === requestId && id.length > MAX_VIEW_ID_LENGTH
+    ? invalid(
+        `A view is named after its request id, which is longer than ${MAX_VIEW_ID_LENGTH} characters.`,
+      )
+    : undefined;
 }
 
 /** What a refusal said — a `DOMException` is an `Error` only in some realms. */

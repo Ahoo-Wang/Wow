@@ -205,34 +205,20 @@ describe('localStorageSnapshot: two tabs over one storage', () => {
     expect(stored().instances.map(({ title }) => title)).toEqual(['A', 'B']);
   });
 
-  it('answers a create sent again through another store with the view it made', async () => {
-    const context = { requestId: 'c-1' };
-    const made = await tab().create(board(), context);
+  // A host's `newRequestId` that counts from the start on each page load.
+  it('keeps every view saved under a request id that comes again', async () => {
+    const context = { requestId: 'save-1' };
+    const first = await tab().create(board('First'), context);
+    const second = await tab().create(board('Second'), context);
+    expect(stored().instances).toEqual([first, second]);
 
-    expect(await tab().create(board(), context)).toEqual(made);
-    expect(stored().instances).toEqual([made]);
+    // Deleted here, neither names the next view.
+    const page = tab();
+    await page.delete(first.id, '1', { requestId: 'd-1' });
+    await page.delete(second.id, '1', { requestId: 'd-2' });
+    const third = await page.create(board('Third'), context);
+    expect([first.id, second.id]).not.toContain(third.id);
   });
-
-  // A host's counter that starts again with each page load (`newRequestId`).
-  it.each<[string, Partial<ViewInstance>]>([
-    ['title', { title: 'Second' }],
-    ['config', { config: recordConfig({ pageSize: 50 }) }],
-    ['definition', { definitionId: 'returns' }],
-  ])(
-    'refuses a request id that made a view of another %s, and loses neither',
-    async (_what, other) => {
-      const context = { requestId: 'c-1' };
-      const made = await tab().create(board(), context);
-
-      await expect(
-        tab().create({ ...board(), ...other }, context),
-      ).rejects.toMatchObject({
-        code: 'INVALID',
-        message: expect.stringContaining('a request id must never repeat'),
-      });
-      expect(stored().instances).toEqual([made]);
-    },
-  );
 
   it.each(['', '.', '..', 'system:x', 'x'.repeat(257)])(
     'refuses a create whose request id %j names no view to open or show',
