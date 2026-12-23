@@ -264,6 +264,24 @@ class CompensationImporterTest {
         comparison().compare().passed.assert().isTrue()
     }
 
+    /** A 9.x before v8.9.8 stored whatever retry spec it was sent. */
+    @Test
+    fun `a restart names an execution whose retry spec V10 refuses, and resolves its entry once 9x skipped it`(): Unit =
+        runTest {
+            importStreams()
+            importer().importAll().imported.assert().isEqualTo(3)
+            val refused = NineXCompensationExample.execution(1).copy(maxRetries = -1)
+            source.update(refused)
+            assertThrows<MigrationException> {
+                importer(ImportOptions(pageSize = 2, restart = true)).importAll()
+            }.message.assert().contains("9.x execution 0VYC0mp1nA0001 holds what V10 cannot park: ")
+            ledger.isParked(cartSaga, ref).assert().isTrue()
+
+            source.update(refused.copy(deleted = true))
+            importer(ImportOptions(pageSize = 2, restart = true)).importAll().resolved.assert().isEqualTo(1)
+            ledger.parked(cartSaga, ref).assert().isNull()
+        }
+
     @Test
     fun `the restart parks an aggregate again from the execution that still holds it`(): Unit = runTest {
         importStreams()

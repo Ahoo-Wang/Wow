@@ -137,7 +137,7 @@ In the rehearsal's kind cluster, the full import of 50,000 orders took 99 second
   - it has no `commandId`, or no event;
   - its payload holds both a field the map renames and that field's V10 name, or lacks the field a lifecycle event takes;
   - its tenant, owner, space, request id or an event's name or revision is no text, a number say, or a header holds an object or an array, as only a change by hand leaves them: 9.x writes each as a text;
-  - the target is MongoDB, and an event's payload is no JSON object: V10's log there stores no other;
+  - an event's payload is no JSON object, and the target is MongoDB, whose log stores no other, or the map reads the event's tags from it;
   - the target is PostgreSQL, and it holds the character `\u0000` in a text: in an event's payload, or in its id, tenant, owner, space, command id, request id, trace id or operator. PostgreSQL's `text` and `jsonb` do not take it; MongoDB keeps it. The problem names the 9.x fields that hold the character.
 
   After a stream that lacks what the import needs, or holds no text where 9.x writes one, `check` goes on with the next instance: run it again once that stream is mended, as a later one of the same instance may not convert either.
