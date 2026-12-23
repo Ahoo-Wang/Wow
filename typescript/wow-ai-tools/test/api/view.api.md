@@ -934,7 +934,7 @@ export interface ViewInspectViewEntry {
     // (undocumented)
     readonly isCurrent: boolean;
     // (undocumented)
-    readonly isDefault: boolean;
+    readonly isDefault?: boolean;
     // (undocumented)
     readonly isSystem: boolean;
     // (undocumented)
