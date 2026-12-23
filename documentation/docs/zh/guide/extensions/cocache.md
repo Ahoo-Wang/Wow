@@ -81,7 +81,7 @@ private suspend fun orderOf(tenantId: String, orderId: String): OrderStateView? 
 - `get(key)` 与 `get(tenantId, id)` 返回视图；聚合不存在或已删除时返回 `null`。
 - `getAll(keys)` 返回存在的聚合的视图：读一次缓存，未命中的按租户各向属主查询一次，ID 放在一个 `IN` 里。
 
-缓存的一切都由视图推导：名字是 `wow.<context>.<aggregate>`，即视图的 `@StateView` 指明的聚合；键是聚合的租户与 ID，即 `<tenantId>/<id>`，两者中的 `%` 与 `/` 按聚合 ref 的方式转义为 `%25` 与 `%2F`，所以租户 `a/b` 的 ID `c` 与租户 `a` 的 ID `b/c` 是两个键；值是视图的 JSON。属主与每个读方推导出的完全相同，所以不需要任何配置让两侧对上。类路径上的契约 jar 列出的每个视图（`META-INF/wow/state-views.txt`，在契约旁，由生成视图的插件写入）都有一个 `StateViewCache<V>` bean；Spring 之外用 `StateViewCaches.of<V>()` 得到同一个缓存，由 CoCache 的 `CoCacheFactory` 创建：
+缓存的一切都由视图推导：名字是 `wow.<context>.<aggregate>`，即视图的 `@StateView` 指明的聚合；键是聚合的租户与 ID，即 `<tenantId>/<id>`，两者中的 `%` 与 `/` 按聚合 ref 的方式转义为 `%25` 与 `%2F`，所以租户 `a/b` 的 ID `c` 与租户 `a` 的 ID `b/c` 是两个键；值是视图的 JSON。属主与每个读方推导出的完全相同，所以不需要任何配置让两侧对上。需要配置的是把两份日志隔开：一个键前缀只给一份日志用。属主的两个部署各有自己的日志而共用一个 Redis 时，例如每个地域一个，或开发者自己的数据库，要各配一个 `cocache.key-prefix`，属主与它的读方相同；共用一个前缀时，两边都会因对方的提交而拒绝启动（[见下文](#after-a-restore)）。类路径上的契约 jar 列出的每个视图（`META-INF/wow/state-views.txt`，在契约旁，由生成视图的插件写入）都有一个 `StateViewCache<V>` bean；Spring 之外用 `StateViewCaches.of<V>()` 得到同一个缓存，由 CoCache 的 `CoCacheFactory` 创建：
 
 <!-- sample: fragment -->
 
@@ -155,7 +155,7 @@ curl -X DELETE "http://<node>/actuator/cocache/wow.eshop-ordering.order/<tenantI
 - 已丢失历史中的删除提交会留下更高版本的墓碑，使恢复后的日志中仍然存活的聚合被读作不存在（`null`），直到墓碑到期或被删除。
 - 普通的 `evict`（`DELETE /actuator/cocache/<cache>/<key>`）会在 Redis 中把已丢失的版本再保留十秒，其间拒绝恢复后的日志上达到或低于它的提交；恢复后清理条目时，连同版本一并删除可以立即生效。
 
-**服务遇到这样的缓存会拒绝启动。** 已发布类型的缓存在状态之外，还为日志的每个分区保存一个很小的条目 `commit:<partition>`，写明最后写到那里的是哪一次提交。属主先写它，再写它所代表的状态；它从不退回到更早的提交，也不会过期。节点在启动之前到自己的日志里查找这些提交。日志里没有其中某一次时，节点记录一条 `ERROR` 日志，写明订阅 `wow.cocache-sink.<aggregate>`、分区、那次提交以及要删除的键，然后停止。有三种情况它说得少一些：
+**服务遇到这样的缓存会拒绝启动。** 已发布类型的缓存在状态之外，还为日志的每个分区保存一个很小的条目 `commit:<partition>`，写明最后写到那里的是哪一次提交。属主先写它，再写它所代表的状态；它从不退回到更早的提交，也不会过期。节点在启动之前到自己的日志里查找这些提交。日志里没有其中某一次时，节点记录一条 `ERROR` 日志，写明订阅 `wow.cocache-sink.<aggregate>`、分区、那次提交以及要删除的键，然后停止。它分辨不出恢复过的日志与另一份日志：清空过的日志、重启之后的内存日志，以及同一键前缀下的第二个部署，都同样被拒绝。前两种清空即可；第三种需要自己的前缀。有三种情况它说得少一些：
 
 - **某个分区没有这个条目**，意思是无从知道，而不是一切正常：一行 `INFO` 日志列出这些分区。最后由不写这个条目的版本写入的缓存就是这样，升级过程中也是这样，直到属主的每个节点都已升级。
 - **启动时读不到缓存**不会让节点停下，节点用 `WARN` 说明。改为在每个分区的第一次写入之前检查。那时查出已丢失的历史，只暂停这个订阅的这一个分区：不向它写入任何东西，`subscriptions` 健康项列出它以及要清空什么，键删除之后它自行继续。
