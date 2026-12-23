@@ -81,5 +81,5 @@ internal fun Document.toStream(): NineXStream {
         val shown = RefusedIds.shown("$it (${it.javaClass.simpleName})")
         throw noText("9.x stream ${get(NineXMongoFields.ID)}", NineXMongoFields.TENANT_ID, shown)
     }
-    return NineXStream.parse(NineXBson.toNode(this))
+    return NineXStream.parse(nodeOf(this))
 }

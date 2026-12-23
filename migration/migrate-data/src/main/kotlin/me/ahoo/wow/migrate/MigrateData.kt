@@ -541,8 +541,8 @@ internal class MigrateData(
                         holds and the V10 Manifest, listing what it cannot match as exceptions; never replaces a
                         file without --force; --dry-run prints the draft and writes nothing
               check     [--decode]  checks migration-map.json against the 9.x store and the V10 Manifest, and that
-                        a PostgreSQL target keeps every text of the 9.x streams; with --decode reads every 9.x
-                        event with the V10 models; lists each that fails, and writes nothing
+                        every 9.x stream converts as import converts it; with --decode reads every 9.x event with
+                        the V10 models; lists each that fails, and writes nothing
               import    [--dry-run] [--restart | --final] [--snapshots] [--overwrite-compensation]  imports the 9.x
                         event streams into the V10 log, then writes the V10 snapshots with --snapshots; --final is
                         the final pass after 9.x stops: the tail from its checkpoint, then the reservations and

@@ -22,6 +22,7 @@ import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
@@ -57,6 +58,8 @@ class UnconvertedStreamsTest {
         NineXMongoStore.insert(database, NineXExample.resource("order-stream-v1.json")) {
             it.append("_id", "s-$id").append("aggregateId", id)
             it.append("commandId", "c-$id").append("requestId", "r-$id")
+            // Committed now, so that the tail's first page holds it.
+            it.append("createTime", System.currentTimeMillis())
             change(it)
         }
 
@@ -80,6 +83,11 @@ class UnconvertedStreamsTest {
         )
         run("import", "--config", config(excluding)).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
         output.toString().assert().contains("example-service.order done: 1 instances, 4 streams imported")
+        // What follows 9.x reads by commit time, and passes over the instance as the import did.
+        listOf(arrayOf("tail", "--once"), arrayOf("import", "--final")).forEach { command ->
+            run(*command, "--config", directory.resolve("migrate-data.json").toString()).assert()
+                .describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        }
     }
 
     @ParameterizedTest(name = "{0}")
@@ -131,8 +139,8 @@ class UnconvertedStreamsTest {
             )
         source.instancesOwnedById(order).assert().containsExactly(NineXAggregateId("b", ""))
         source.instancesOutsideTenant(order, "(0)").assert().isEqualTo(mapOf(inTenant to 1L))
-        source.changedSince(order, 0) { it.tenantId == "(0)" }.keys.assert()
-            .containsExactlyInAnyOrder(nobody, inTenant, NineXAggregateId("b", ""), NineXAggregateId(" ", ""))
+        assertThrows<MigrationException> { source.changedSince(order, 0, emptySet()) }
+            .message.assert().contains("has the tenantId ")
         source.inventory().first { it.aggregate == order }.run {
             refusedIds.assert().isEqualTo(mapOf(NineXAggregateId(" ", "") to 1L))
             instancesByTenant.assert().isEqualTo(mapOf("(0)" to 1L, "t" to 1L))

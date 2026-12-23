@@ -254,26 +254,12 @@ internal class HttpTransport(
             }
         }
 
-    /** Reads [body] up to [maxResponseBytes], answering a non-retryable 502 problem when larger (#7792). */
+    /** Reads [body] up to [maxResponseBytes], answering the problem of a larger one ([PeerProblem.tooLarge]). */
     private suspend fun readBytes(body: Publisher<List<ByteBuffer>>, kind: Exchange): Answer<ByteArray> = try {
         Answer.Ok(body.bytes(maxResponseBytes))
     } catch (tooLarge: ResponseTooLargeException) {
-        Answer.Problem(responseTooLarge(kind, tooLarge))
+        Answer.Problem(PeerProblem.tooLarge(kind, tooLarge))
     }
-
-    /** A non-retryable 502 problem for a peer answer, line, or event that exceeded the client's size bound (#7792). */
-    internal fun responseTooLarge(
-        kind: Exchange,
-        failure: ResponseTooLargeException,
-    ): PeerProblem = PeerProblem(
-        status = PeerProblem.BAD_GATEWAY,
-        code = if (kind == Exchange.QUERY) FrameworkCodes.QUERY_FAILED else FrameworkCodes.COMMAND_FAILED,
-        detail = failure.message,
-        result = null,
-        retry = RetryAdvice.NONE,
-        retryAfter = null,
-        cause = failure,
-    )
 
     /**
      * [answer] of one attempt's exchange with a target, which [send] starts, within [bound]: past it, an

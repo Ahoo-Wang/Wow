@@ -108,6 +108,17 @@ class NineXCompensationImportTest {
 
     private val printed: String get() = output.toString()
 
+    /** #10410: the import comes to the executions after every stream, and stopped there at what the check had passed. */
+    @Test
+    fun `an unresolved execution that does not read ends the check by its name, into MongoDB too`() {
+        val executions = compensation.getCollection("execution_failed_snapshot")
+        executions.updateOne(Filters.eq("_id", "0VYC0mp1nA0002"), Updates.unset("state.retryState.retryAt"))
+        val config = config("""{ "type": "mongo", "uri": "${WowContainers.mongoUrl}", "database": "$TARGET" }""")
+        run("check", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("Conversion check passed: every 9.x stream converts.")
+            .contains("FAILED 9.x execution 0VYC0mp1nA0002 has no retryState.retryAt.")
+    }
+
     @Test
     @Suppress("LongMethod") // One import, then the ledger and the ops API over it, in the order an operator meets them.
     fun `the unresolved 9x executions import into the failure ledger on MongoDB, and the ops API resumes them`(): Unit =

@@ -40,7 +40,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | 命令 | 选项 | 做什么 |
 | --- | --- | --- |
 | `draft-map` | `--out <file>`、`--force`、`--dry-run` | 根据 9.x 存储里的名字和 V10 的 Manifest 起草映射文件，并把它匹配不上的列为例外：见[起草映射文件](#draft-the-map)。 |
-| `check` | `--decode` | 对照 9.x 存储和 V10 的 Manifest 检查映射文件。随后读取已映射聚合的每条流，像 `import` 那样转换，指出每条无法转换的流，例如目标是 PostgreSQL 时文本里含 `\u0000` 的流（[检查映射文件](../migrate/data#_2-check-the-map)）。不写任何东西。 |
+| `check` | `--decode` | 对照 9.x 存储和 V10 的 Manifest 检查映射文件。随后读取已映射聚合的每条流，像 `import` 那样转换，指出每条无法转换的流，例如目标是 PostgreSQL 时文本里含 `\u0000` 的流（[检查映射文件](../migrate/data#_2-check-the-map)）。它还会读取每个预留键和每个未解决的执行，遇到读不出的就指名停下。不写任何东西。 |
 | `import` | `--dry-run`、`--restart` 或 `--final`、`--snapshots` | 先检查，然后导入每个已映射的 9.x 聚合，再导入预留键和未解决的补偿执行，从检查点续做。接着之前某次导入的检查点运行时，不论那次做没做完，都会把它开始之后 9.x 提交的事件流也导进来。 |
 | `tail` | `--once` | 追踪 9.x 在导入之后提交的内容，直到被停止。它先对照 Manifest 检查映射的目标，有问题时拒绝启动，什么也不写。 |
 | `compare` | `--sample <percent>`、`--restart` | 把每个 9.x 快照与 V10 在快照版本上从日志重建的状态比较，检查日志持有导入以来 9.x 提交的每一条流（追尾还跟着 9.x 时，到它读到的位置为止），然后比较预留和停放的条目。比对不了的实例（9.x 快照读不出来、V10 状态重建不出来，或者状态无法比较）打印为 `FAILED`，不参与比对；比对继续进行，所有聚合比对完之后命令以失败结束。完整比对完成之后，只再次比对之后两侧有变化的实例、曾有差异的实例和失败的实例，否则完整比对并说明原因（[比对](../migrate/data#_5-compare)）。 |
@@ -228,7 +228,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | --- | --- |
 | `format` | `1`。 |
 | `aggregates` | 每个 9.x 聚合一项；见下文。同一个 9.x 聚合有两项的映射文件会被拒绝，因为每个命令都只会读其中一项，另一项无人读取。 |
-| `headers` | 作为请求事实保留的 9.x 流请求头，9.x 键对应 V10 名字，每个 9.x 键对应一个自己的名字：两个键改名为同一个名字会被拒绝，因为同时记录两者的流只会保留一个值。其他请求头都被丢弃。9.x 框架请求头（`trace_id`、`upstream_id`、`upstream_name`、`command_operator`、`local_first`、等待请求头）不能列出：它们各自变成单独的字段，或被丢弃。较早的 9.x 用点号写这些请求头（`trace.id`、`upstream.id`、`upstream.name`、`command.operator`、`command.wait.*`），读作同样的请求头；它的一些流只用 `command.name` 记录命令名。 |
+| `headers` | 作为请求事实保留的 9.x 流请求头，9.x 键对应 V10 名字，每个 9.x 键对应一个自己的名字：两个键改名为同一个名字会被拒绝，因为同时记录两者的流只会保留一个值。其他请求头都被丢弃；存储里有的，除框架请求头外，检查逐个警告，并给出记录它的事件流条数。9.x 框架请求头（`trace_id`、`upstream_id`、`upstream_name`、`command_operator`、`local_first`、等待请求头）不能列出：它们各自变成单独的字段，或被丢弃。较早的 9.x 用点号写这些请求头（`trace.id`、`upstream.id`、`upstream.name`、`command.operator`、`command.wait.*`），读作同样的请求头；它的一些流只用 `command.name` 记录命令名。 |
 | `subscriptions` | 有未解决补偿执行的 9.x 处理器，映射到 V10 订阅；见下文。 |
 | `exceptions` | `draft-map` 匹配不上的内容，每行一项，由人解决后删除。检查会把它仍然找到的每一行作为警告打印出来。 |
 | `excluded` | 映射文件有意不迁移的 9.x 聚合（`aggregate`，`contextName.aggregateName`）和 `PrepareKey`（`prepareKey`），每项都要给出 `reason`（必填）。同时写有 `aggregate` 和 `stream` 的项只排除该聚合的一个实例的事件流，以其 9.x 聚合 ID 命名，覆盖所有租户：用于 V10 无法接收的实例，例如 ID 被 V10 拒绝的实例（见下文）。检查把每一项连同原因作为警告打印，而不是失败；既被映射又被排除、或被排除两次的项会使检查失败，存储中没有的项是警告，所属聚合未被映射文件导入的实例事件流也是警告。`import`、`snapshot` 和 `compare` 都不读取其中任何一项；被排除的实例什么都不导入：既不导入它的事件流，也不导入它拥有的预留键或它上面的补偿执行，每一项都以 `UNRESOLVED` 打印，并给出该项的原因。`draft-map` 从不写入它。 |
@@ -265,12 +265,12 @@ V10 中 ID 即所有者的聚合（Manifest 中 `idSource = OWNER`）的实例�
 | `fromRevision` | 这一项映射的 9.x 修订号；不写时匹配任意修订号。 |
 | `to` | V10 事件名；对退役事件，是退役的名字。 |
 | `toRevision` | 9.x 载荷在 V10 中对应的修订号，默认 1：9.x 的形状就是修订号 1，V10 的升级函数把它一路读到当前修订号。不能超过 Manifest 中的修订号。 |
-| `fields` | 重命名载荷的顶层字段，9.x 名字对应 V10 名字。用于形状由 V10 固定的系统事件，例如 9.x 的 `OwnerTransferred.toOwnerId`；领域事件的变化应放在它的升级函数里。每个 V10 名字只由一个 9.x 字段重命名而来，否则映射文件被拒绝。互换（`a` 改为 `b`、`b` 改为 `a`）也算一一对应。载荷同时含有被重命名的字段和一个已叫 V10 名字的字段的流无法转换，并点出这两个字段：`check --decode` 报告它，`import` 在它上面停下。 直接映射为 `wow.lifecycle.OwnerTransferred` 或 `SpaceTransferred` 的事件，要写出它的 `ownerId` 或 `spaceId` 来自哪个 9.x 字段（载荷里本就叫这个名字时写 `"ownerId": "ownerId"`），否则映射文件被拒绝，因为 V10 读不了这个事件。 |
+| `fields` | 重命名载荷的顶层字段，9.x 名字对应 V10 名字。用于形状由 V10 固定的系统事件，例如 9.x 的 `OwnerTransferred.toOwnerId`；领域事件的变化应放在它的升级函数里。每个 V10 名字只由一个 9.x 字段重命名而来，否则映射文件被拒绝。互换（`a` 改为 `b`、`b` 改为 `a`）也算一一对应。载荷同时含有被重命名的字段和一个已叫 V10 名字的字段的流无法转换，并点出这两个字段：`check` 报告它，`import` 在导入某个聚合的第一条流之前也会报告它。直接映射为 `wow.lifecycle.OwnerTransferred` 或 `SpaceTransferred` 的事件，要写出它的 `ownerId` 或 `spaceId` 来自哪个 9.x 字段（载荷里本就叫这个名字时写 `"ownerId": "ownerId"`），否则映射文件被拒绝，因为 V10 读不了这个事件。 |
 | `upgrade` | Skill 写的升级函数，记录下来供报告使用；工具不运行它。 |
 | `retire` | 把记录按原样以 `to` 这个名字写入，V10 聚合把这个名字列为退役，所以加载时跳过它，流也保留它的版本。`to` 在 Manifest 中没有退役时，检查失败。只用于没有改变状态的事件：退役一个删除或状态变化会把它丢掉（[代码已删除的历史](../migrate/data#_2-check-the-map)）。 |
 | `lifecycle` | `{to, fields}`：紧接着这个事件、在同一条流中写入的系统生命周期事件，用于实现了某个生命周期事件的 9.x 领域事件（`UserDeleted : AggregateDeleted`）。`to` 是 `wow.lifecycle.AggregateDeleted`、`AggregateRestored`、`OwnerTransferred` 或 `SpaceTransferred`；`fields` 从 9.x 载荷构造它的载荷，9.x 名字对应 V10 名字，后两者要给出 `ownerId` 或 `spaceId`。9.x 的 `ResourceTagsApplied` 没有对应的生命周期事件：用 `tags` 映射它。不能与 `drop` 或 `retire` 一起用。 |
 | `drop` | 把这个事件从它的流中去掉。如果一条流的事件全被丢弃，这个版本就是空的，检查会拒绝：这样的事件要用 `retire` 映射。 |
-| `tags` | 用于 9.x 的标签事件（`default_resource_tags_applied`，或实现了 `ResourceTagsApplied` 的领域事件）：它的 `tags` 变成 V10 事件 `to` 的字段，每个映射为 `APPLIED` 的键一个，以它的访问属性命名，每个值按该属性的 Manifest 条目转换。每个这样的字段都会写入，缺失的键写作 `null` 或 `[]`，就像 9.x 替换整个标签映射那样；载荷的其他字段保留，并按 `fields` 重命名。这些字段只属于标签：`fields` 把某个字段重命名为其中之一时，映射会被拒绝；载荷里有同名字段的流无法转换，因为一个值会覆盖另一个；`check --decode` 会报告它，`import` 遇到它会停止。不能与 `drop` 或 `retire` 一起用。 |
+| `tags` | 用于 9.x 的标签事件（`default_resource_tags_applied`，或实现了 `ResourceTagsApplied` 的领域事件）：它的 `tags` 变成 V10 事件 `to` 的字段，每个映射为 `APPLIED` 的键一个，以它的访问属性命名，每个值按该属性的 Manifest 条目转换。每个这样的字段都会写入，缺失的键写作 `null` 或 `[]`，就像 9.x 替换整个标签映射那样；载荷的其他字段保留，并按 `fields` 重命名。这些字段只属于标签：`fields` 把某个字段重命名为其中之一时，映射会被拒绝；载荷里有同名字段的流无法转换，因为一个值会覆盖另一个；`check` 会报告它，`import` 在导入某个聚合的第一条流之前也会报告它。不能与 `drop` 或 `retire` 一起用。 |
 
 ### 标签 {#tags}
 

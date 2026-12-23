@@ -81,7 +81,7 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
             // The intake's own checkpoints alone, never those the log subscriptions keep under the log group's name.
             warnings.messages.single { "earlier incarnations" in it }.assert()
                 .contains(COMMANDS).contains("incarnation $B").contains("by incarnation: $A: ")
-                .endsWith(" (${CommandIntake.NAME}).")
+                .endsWith(" (${CommandIntake.NAME}). They are harmless: leave them.")
             // The incarnations are recorded under the log group's name, whose report passes over Wow's own names.
             second.subscriptionsView(NodeSample.EMPTY, maxParked = 10).orphans.assert().isEmpty()
         }

@@ -185,9 +185,9 @@ class SecondWindowTest {
         insert("mixed", 9, now + 1)
         insert("broken", 1, null)
         val latest = LatestStream("mixed-10", NineXAggregateId("mixed", "(0)"), "c-mixed-10", 10, now + 2)
-        source.changedSince(aggregate, now) { it.id == "broken" }.assert()
+        source.changedSince(aggregate, now, setOf("broken")).assert()
             .isEqualTo(mapOf(latest.aggregateId to NineXChange(fromVersion = 2, streams = 3, latest)))
-        assertThrows<MigrationException> { source.changedSince(aggregate, now) { false } }.message.assert()
+        assertThrows<MigrationException> { source.changedSince(aggregate, now, emptySet()) }.message.assert()
             .isEqualTo("9.x stream broken-1 has no createTime.")
     }
 

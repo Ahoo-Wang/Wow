@@ -1196,6 +1196,11 @@ export interface DashboardWorkbenchProps {
 }
 
 // @public
+interface DatasetFieldSpec extends FieldSpec {
+    position?: number;
+}
+
+// @public
 type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
@@ -1267,7 +1272,7 @@ interface DecimalNumeric {
 // @public
 interface DefineDatasetSpec {
     fieldGroups?: FieldGroupDefinition[];
-    fields?: Readonly<Record<string, FieldSpec | string | false>>;
+    fields?: Readonly<Record<string, DatasetFieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
@@ -2963,6 +2968,7 @@ const enCatalogue: {
     'analysis.result.mixed-currency': string;
     'analysis.metric.currency-unchecked': string;
     'analysis.split.whole-failed': string;
+    'analysis.sort.direction-invalid': string;
     'analysis.sort.duplicate': string;
     'analysis.sort.root-group-first': string;
     'analysis.sort.metric-unsupported': string;

@@ -22,6 +22,8 @@ import type { DashboardSurfaceBinding, ViewToolRegistry } from './types.js';
 import { maskedPressRefusal, withheldClickRefusal } from './withheldPress.js';
 import { IN_APP_ONLY, type ContentUrlRule } from './contentUrls.js';
 import { handleDraftEdit } from './controlDashboardDraft.js';
+import { dateValueRefusal } from './filterMembers.js';
+import { isDateField } from './normalizeDateValue.js';
 import { discardRefusal, isSurfaceDirty, leaveRefusal } from './unsavedWork.js';
 import {
   buildDashboardControlSchema,
@@ -154,6 +156,14 @@ function handleSetFilter(
       },
     );
   }
+  const field = runtime
+    .getSnapshot()
+    .draft.fields.find(entry => entry.name === name);
+  const unheld =
+    field &&
+    isDateField(field) &&
+    dateValueRefusal(value, `in the value of dashboard filter "${name}"`);
+  if (unheld) return toolError('invalid_arguments', unheld);
   const issues = runtime.setFilterValue(name, value);
   if (issues.length > 0) {
     const held = issues.some(found => found.code === 'dashboard.filter.held');

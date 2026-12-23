@@ -39,9 +39,7 @@ internal class CheckCommand(
             return FAILED
         }
         val passed = if (models != null) decoding(models) else conversion(plan.aggregates.keys)
-        if (!plan.keepsNul) {
-            blocking { leftOut() }
-        }
+        blocking { leftOut() }
         return if (passed) OK else FAILED
     }
 
@@ -67,8 +65,10 @@ internal class CheckCommand(
     )
 
     /**
-     * Warns of each reserved key and each unresolved execution the target cannot hold: the import leaves them out, each
-     * by its name (`UNRESOLVED`), and goes on, so a person learns of them, and of the way out, before it starts.
+     * Reads each reserved key and each unresolved execution as the import does, which comes to them after the streams:
+     * one that does not read ends the check by its name (#10410). Warns of each the target cannot hold: the import
+     * leaves them out, each by its name (`UNRESOLVED`), and goes on, so a person learns of them, and of the way out,
+     * before it starts.
      */
     private fun leftOut() {
         val keys = connections.reservations
@@ -87,6 +87,7 @@ internal class CheckCommand(
     }
 
     private fun warnLeftOut(subject: String, reason: String, way: String) {
+        if (plan.keepsNul) return
         out.println("WARNING the ${RefusedIds.shown(subject)} will not be imported: $reason; $way before the cut-over")
     }
 
