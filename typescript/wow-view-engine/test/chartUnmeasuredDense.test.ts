@@ -457,10 +457,7 @@ describe('a bucket the source filled, in every family', () => {
       'the source answered over records that hold no value',
       (row, alias) => ({ ...row, [alias]: null, [recordCountAlias(alias)]: 2 }),
     ],
-    [
-      'with no count beside it',
-      (row, alias) => ({ ...row, [alias]: null }),
-    ],
+    ['with no count beside it', (row, alias) => ({ ...row, [alias]: null })],
   ])('a null %s', (_null, write) => {
     it.each(rowsOfTheTable)(
       '%s, %s: gives no number in %s',
