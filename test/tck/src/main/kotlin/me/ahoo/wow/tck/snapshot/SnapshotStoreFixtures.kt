@@ -75,7 +75,8 @@ abstract class SnapshotStoreFixtures internal constructor() {
     ) = SnapshotRecord(
         ref = aggregate.ref(tenant, id),
         version = version,
-        schemaFingerprint = "fingerprint-$version",
+        // As a state is stored that lacks a field of its events: a store keeps the text as it is.
+        schemaFingerprint = "fingerprint-$version without Placed:shop.Placed\$Line.discount",
         state = """{"id":"$id","version":$version,"text":"ü \" é","items":[{"sku":"a","quantity":2}],"note":null}""",
         scope = scope,
         deleted = deleted,

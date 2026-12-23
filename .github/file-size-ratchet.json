@@ -40,7 +40,6 @@
     "edge/http/src/main/kotlin/me/ahoo/wow/http/bff/FederatedDatasetBff.kt": 679,
     "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/http/PeerDiscoveries.kt": 602,
     "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/query/QueryAutoConfiguration.kt": 699,
-    "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/CompensationImporter.kt": 616,
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/MigrateData.kt": 667,
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/MigrationConfig.kt": 706,
     "migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/ReservationImporter.kt": 693,
