@@ -23,6 +23,7 @@ import {
   TimeUnit,
 } from '@ahoo-wang/wow-client/dsl';
 import { ownValue } from '../core/ownKeys.js';
+import { isZeroDuration } from '../core/zeroDuration.js';
 import type { FieldLookup } from './descriptorValidation.js';
 
 const CALENDAR_OP_TO_PRESET: Readonly<Record<string, string>> = {
@@ -105,15 +106,6 @@ function sameBound(bound: string, instant: boolean): boolean {
   return !instant || EXACT_INSTANT.test(bound);
 }
 
-/** Whether an ISO-8601 duration is zero (`PT0S`, `P0D`, `-PT0S`). */
-function isZeroDuration(text: unknown): boolean {
-  return (
-    typeof text === 'string' &&
-    /^[+-]?P(?:T)?(?:0+[YMWDHS]|T0+[HMS])*$/i.test(text) &&
-    !/[1-9]/.test(text)
-  );
-}
-
 function toIsoDateBound(raw: unknown, isSeconds: boolean): string | null {
   const scale = isSeconds ? 1000 : 1;
   if (typeof raw === 'number' && Number.isFinite(raw)) {
@@ -137,7 +129,7 @@ function toIsoDateBound(raw: unknown, isSeconds: boolean): string | null {
 /**
  * The view filter nodes `expr` means, or `null` where any part of it has no
  * view filter of the same meaning (match-none, search, an id or tenant
- * filter, a case-insensitive comparison, a strict bound on a day): a chart
+ * filter, a case-insensitive equality, a strict bound on a day): a chart
  * of a broader filter would show other numbers than the aggregate (#9878).
  */
 function convertFilterNode(
@@ -239,14 +231,30 @@ function convertFilterNode(
   if (!('field' in expr) || typeof expr.field !== 'string') {
     return null;
   }
+  const field = expr.field;
+  if (
+    expr.op === FilterOperator.CONTAINS ||
+    expr.op === FilterOperator.STARTS_WITH ||
+    expr.op === FilterOperator.ENDS_WITH
+  ) {
+    // How a view compares text is its field's to say, which only the view
+    // tools can read: said here, they refuse the filter where it is another.
+    return [
+      {
+        field,
+        operator: expr.op,
+        value: expr.value,
+        stringComparison:
+          expr.stringComparison ?? StringComparison.CASE_SENSITIVE,
+      },
+    ];
+  }
   if (
     'stringComparison' in expr &&
     expr.stringComparison === StringComparison.CASE_INSENSITIVE
   ) {
     return null;
   }
-
-  const field = expr.field;
   const fieldDesc = lookup.resolve(field, scope);
   const { temporal, isSeconds, instant, days } = temporalInfoOf(fieldDesc);
   const isEnum = Array.isArray(fieldDesc?.enum) && fieldDesc.enum.length > 0;
@@ -382,13 +390,6 @@ function convertFilterNode(
         ];
       }
     }
-    return [{ field, operator: expr.op, value: expr.value }];
-  }
-  if (
-    expr.op === FilterOperator.CONTAINS ||
-    expr.op === FilterOperator.STARTS_WITH ||
-    expr.op === FilterOperator.ENDS_WITH
-  ) {
     return [{ field, operator: expr.op, value: expr.value }];
   }
   return null;
