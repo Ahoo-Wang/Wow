@@ -317,6 +317,14 @@ internal class SubscriptionWorker(
         }
     }
 
+    /**
+     * Whether everything of [parked]'s aggregate before the entry it is parked from was taken here, so that a retry
+     * may start ([WorkerParkCoordinator.retry]): the source was read up to that entry, or holds none
+     * ([EntrySource.sequenceOf]). One parked in a partition its key left says nothing of this one: its retry refuses it.
+     */
+    suspend fun hasReadTo(parked: ParkedAggregate): Boolean =
+        parked.partition != partition || cursor >= (source.sequenceOf(parked) ?: 0L)
+
     /** Takes [entry] if there is room, without waiting; false when the in-flight bound is reached. */
     fun tryAccept(entry: SourcedEntry): Boolean {
         if (entry.position.sequence <= cursor) return true
@@ -411,9 +419,6 @@ internal class SubscriptionWorker(
     internal fun enqueueLocked(ref: AggregateRef, item: LaneItem, first: Boolean): Any? {
         val action = queued.enqueueLocked(ref, item, first)
         holds.queued(ref)
-        if (item is LaneItem.Live) {
-            parkCoordinator.wakeEarlierLocked(ref, item.entry)
-        }
         return action
     }
 
@@ -469,7 +474,8 @@ internal class SubscriptionWorker(
                         null
                     }
                 }
-                is LaneItem.Retry -> retryRun.runRetry(ref, item, lane)
+                is LaneItem.Retry ->
+                    if (parkCoordinator.wentBehindEarlier(item, lane)) null else retryRun.runRetry(ref, item, lane)
                 is LaneItem.Skip -> skipRun.runSkip(ref, item).let { null }
             }
         } finally {
@@ -533,7 +539,8 @@ internal class SubscriptionWorker(
     /**
      * Handles [ref]'s streams again from its parked version and resolves its ledger entry.
      *
-     * @return what it came to; [RetryOutcome.NOT_HERE] when the partition stopped here.
+     * @return what it came to; [RetryOutcome.NOT_HERE] when the partition stopped here, or is not read up to the parked
+     * version yet ([hasReadTo]).
      */
     suspend fun retry(ref: AggregateRef, acceptGaps: Boolean, failedAt: Long? = null): RetryOutcome =
         parkCoordinator.retry(ref, acceptGaps, failedAt)

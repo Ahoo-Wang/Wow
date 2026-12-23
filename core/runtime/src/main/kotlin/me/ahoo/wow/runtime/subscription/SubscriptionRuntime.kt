@@ -465,7 +465,7 @@ class SubscriptionRuntime internal constructor(
      * at another time, #8996).
      *
      * @return what it came to; [RetryOutcome.NOT_HERE] when the runtime does not run the aggregate's partition here
-     * (now), whose owner retries it on a request.
+     * (now), or has not read it up to the parked version: its owner retries it on a request, once it has.
      */
     suspend fun retry(subscription: String, ref: AggregateRef, failedAt: Long? = null): RetryOutcome {
         // An operator's retry: on a state topic, it accepts a version the topic did not deliver and goes on past it.

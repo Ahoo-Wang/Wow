@@ -141,7 +141,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         val runtime = scope.runner()?.takeIf { it.acts(subscription.name, ref) }
             ?: return request(scope, subscription, ref, LedgerRequest.RETRY, failedAt)
         return when (runtime.retry(subscription.name, ref, failedAt)) {
-            // The partition stopped here since it was asked: its next owner retries it.
+            // The partition stopped here since it was asked, or is not read up to the parked entry yet: a scan of its
+            // owner retries it once it is.
             RetryOutcome.NOT_HERE -> request(scope, subscription, ref, LedgerRequest.RETRY, failedAt)
             RetryOutcome.RESOLVED -> Outcome.RESOLVED
             RetryOutcome.STALE -> Outcome.STALE
@@ -254,7 +255,10 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         /** Retried here and failed again: the entry stays parked, from where it failed. */
         PARKED,
 
-        /** Left for the owner of the entry's partition, which runs it on its next scan. */
+        /**
+         * Left for the owner of the entry's partition, which runs it on its next scan; a retry, once the partition is
+         * read up to where the aggregate is parked.
+         */
         REQUESTED,
 
         /** The aggregate is not parked by the subscription. */
