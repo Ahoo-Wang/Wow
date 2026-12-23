@@ -42,6 +42,7 @@ import me.ahoo.wow.runtime.binding.DerivedCommands
 import me.ahoo.wow.runtime.call.SagaCalls
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.command.CommandIntake
+import me.ahoo.wow.runtime.node.CommandOutcomeStatus
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.schedule.ScheduleJobRuntime
 import me.ahoo.wow.runtime.subscription.RetryPolicy
@@ -86,7 +87,20 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
         evolve<Deposited> { balance += it.amount }
     }
 
-    private fun unknownStatusResult(command: Command<*>): CommandResult = CommandResult(
+    private val depositTimer = Timer(
+        id = "t-1",
+        owner = accountRef,
+        key = "deposit",
+        version = 1,
+        partition = 0,
+        rule = ScheduleRule.At(0),
+        dueAt = 0,
+        target = accountRef,
+        commandType = "bank.account.Deposit",
+        body = """{"amount":5}""",
+    )
+
+    private fun unknownStatusResult(command: Command<*>, error: ErrorInfo? = null): CommandResult = CommandResult(
         commandId = command.id,
         requestId = command.requestId,
         correlationId = command.causation?.correlationId ?: command.id,
@@ -94,19 +108,21 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
         hop = Hop.committed(command.ref.type.context),
         function = FunctionInfo(FunctionKind.COMMAND, command.ref.type.context, command.ref.type.name, "Deposit"),
         status = CommandResult.Status.UNKNOWN,
+        error = error,
         signalTime = 100L,
     )
 
     private fun coordinatorAnsweringUnknown(
         node: TestNode,
         signals: SignalSender = SignalSender.NONE,
+        error: ErrorInfo? = null,
     ): WaitCoordinator = WaitCoordinator(
         Executor(Kernel(cluster.log)),
         WaitRegistry(),
         SubscriptionDirectory.NONE,
         signals,
         Origin("bank-service", node.name),
-        router = CommandRouter { _, command, _, _ -> Settlement(unknownStatusResult(command)) },
+        router = CommandRouter { _, command, _, _ -> Settlement(unknownStatusResult(command, error)) },
     )
 
     // --- 1. M1: Unknown CommandResult.Status from a newer owner ---
@@ -125,7 +141,7 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
         Unit = runBlocking {
         val (node) = cluster.start("node-1")
         val signalled = CopyOnWriteArrayList<WaitSignal>()
-        val coordinator = coordinatorAnsweringUnknown(node) { _, signal, _ -> signalled += signal }
+        val coordinator = coordinatorAnsweringUnknown(node, { _, signal, _ -> signalled += signal })
         val derived = DerivedCommands(listOf(depositModel), coordinator, admission = admissionOf())
         val command = Command("c-1", "r-1", accountRef, Deposit(5), causation = Causation("root", "bank.order/t1/o@1"))
         val wait = WaitContext("w-1", Origin("bank-service", "node-1"), listOf(Hop.committed("bank")), Long.MAX_VALUE)
@@ -180,26 +196,35 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
         Unit = runBlocking {
         val (node) = cluster.start("node-1")
         val firer = ContextTimerFirer(listOf(depositModel), coordinatorAnsweringUnknown(node), admissionOf())
-        val timer = Timer(
-            id = "t-1",
-            owner = accountRef,
-            key = "deposit",
-            version = 1,
-            partition = 0,
-            rule = ScheduleRule.At(0),
-            dueAt = 0,
-            target = accountRef,
-            commandType = "bank.account.Deposit",
-            body = """{"amount":5}""",
-        )
 
         val failure = assertThrows<WowProblemException> {
-            firer.fire(timer)
+            firer.fire(depositTimer)
         }
         failure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         failure.status.assert().isEqualTo(503)
         failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
     }
+
+    @Test
+    fun `a manual run and a manual fire should report an unknown status as an unknown outcome (#10379)`(): Unit =
+        runBlocking {
+            val (node) = cluster.start("node-1")
+            val command = Command("c-1", "r-1", accountRef, Deposit(5))
+            // The error a newer owner sends with its status explains that status, which this node does not know.
+            listOf(null, ErrorInfo("wow.command.deferred", "Deferred.")).forEach { error ->
+                val coordinator = coordinatorAnsweringUnknown(node, error = error)
+                val run = DerivedCommands(listOf(depositModel), coordinator, admission = admissionOf())
+                    .executeDetailed(listOf(command), acting = "t1").commands.single()
+                val fired = ContextTimerFirer(listOf(depositModel), coordinator, admissionOf())
+                    .fireDetailed(depositTimer, null, 100L).command
+
+                listOf(run, fired).forEach {
+                    it.status.assert().isEqualTo(CommandOutcomeStatus.FAILED)
+                    it.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+                    it.error!!.message.assert().contains("whether it committed is unknown")
+                }
+            }
+        }
 
     @Test
     fun `ScheduleJobRuntime retries on an unknown status instead of counting the job in line (M1)`(): Unit =

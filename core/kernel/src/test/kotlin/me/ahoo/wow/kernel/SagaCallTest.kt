@@ -174,7 +174,7 @@ class SagaCallTest {
         failed.status.assert().isEqualTo(CommandCalls.FAILED_STATUS)
         failed.retryable.assert().isTrue()
         failed.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
-        // A newer target's status this node does not know is not known to have succeeded: a failure, retried.
+        // A newer target's status this node does not know says neither that it succeeded nor that it failed: retried.
         val newer = ExecutionSagaContext(
             execution,
             event,
@@ -187,6 +187,7 @@ class SagaCallTest {
         }
         unknown.result!!.status.assert().isEqualTo(CommandResult.Status.UNKNOWN)
         unknown.message!!.assert().contains("a status this node does not know")
+        unknown.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         unknown.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
         // Without a client, a call names the configuration it lacks.
         val unconfigured = ExecutionSagaContext(execution, event)
