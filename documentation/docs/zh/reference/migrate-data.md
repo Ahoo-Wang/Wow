@@ -40,7 +40,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | 命令 | 选项 | 做什么 |
 | --- | --- | --- |
 | `draft-map` | `--out <file>`、`--force`、`--dry-run` | 根据 9.x 存储里的名字和 V10 的 Manifest 起草映射文件，并把它匹配不上的列为例外：见[起草映射文件](#draft-the-map)。 |
-| `check` | `--decode` | 对照 9.x 存储和 V10 的 Manifest 检查映射文件。目标是 PostgreSQL 时，随后读取已映射聚合的每条流，指出每条文本里含 `\u0000` 的流，PostgreSQL 不接受它（[检查映射文件](../migrate/data#_2-check-the-map)）。不写任何东西。 |
+| `check` | `--decode` | 对照 9.x 存储和 V10 的 Manifest 检查映射文件。目标是 PostgreSQL 时，随后读取已映射聚合的每条流，指出每条 PostgreSQL 不接受的流：文本里含 `\u0000`，或者几个 ID 合起来太长、索引放不下（[检查映射文件](../migrate/data#_2-check-the-map)）。不写任何东西。 |
 | `import` | `--dry-run`、`--restart` 或 `--final`、`--snapshots` | 先检查，然后导入每个已映射的 9.x 聚合，再导入预留键和未解决的补偿执行，从检查点续做。接着之前某次导入的检查点运行时，不论那次做没做完，都会把它开始之后 9.x 提交的事件流也导进来。 |
 | `tail` | `--once` | 追踪 9.x 在导入之后提交的内容，直到被停止。它先对照 Manifest 检查映射的目标，有问题时拒绝启动，什么也不写。 |
 | `compare` | `--sample <percent>`、`--restart` | 把每个 9.x 快照与 V10 在快照版本上从日志重建的状态比较，检查日志持有导入以来 9.x 提交的每一条流（追尾还跟着 9.x 时，到它读到的位置为止），然后比较预留和停放的条目。比对不了的实例（9.x 快照读不出来、V10 状态重建不出来，或者状态无法比较）打印为 `FAILED`，不参与比对；比对继续进行，所有聚合比对完之后命令以失败结束。完整比对完成之后，只再次比对之后两侧有变化的实例、曾有差异的实例和失败的实例，否则完整比对并说明原因（[比对](../migrate/data#_5-compare)）。 |
@@ -228,7 +228,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | --- | --- |
 | `format` | `1`。 |
 | `aggregates` | 每个 9.x 聚合一项；见下文。同一个 9.x 聚合有两项的映射文件会被拒绝，因为每个命令都只会读其中一项，另一项无人读取。 |
-| `headers` | 作为请求事实保留的 9.x 流请求头，9.x 键对应 V10 名字，每个 9.x 键对应一个自己的名字：两个键改名为同一个名字会被拒绝，因为同时记录两者的流只会保留一个值。其他请求头都被丢弃。9.x 框架请求头（`trace_id`、`upstream_id`、`upstream_name`、`command_operator`、`local_first`、等待请求头）不能列出：它们各自变成单独的字段，或被丢弃。较早的 9.x 用点号写这些请求头（`trace.id`、`upstream.id`、`upstream.name`、`command.operator`、`command.wait.*`），读作同样的请求头；它的一些流只用 `command.name` 记录命令名。 |
+| `headers` | 作为请求事实保留的 9.x 流请求头，9.x 键对应 V10 名字，每个 9.x 键对应一个自己的名字：两个键改名为同一个名字会被拒绝，因为同时记录两者的流只会保留一个值。其他请求头都被丢弃；存储里有的，除框架请求头外，检查逐个警告，并给出记录它的事件流条数。9.x 框架请求头（`trace_id`、`upstream_id`、`upstream_name`、`command_operator`、`local_first`、等待请求头）不能列出：它们各自变成单独的字段，或被丢弃。较早的 9.x 用点号写这些请求头（`trace.id`、`upstream.id`、`upstream.name`、`command.operator`、`command.wait.*`），读作同样的请求头；它的一些流只用 `command.name` 记录命令名。 |
 | `subscriptions` | 有未解决补偿执行的 9.x 处理器，映射到 V10 订阅；见下文。 |
 | `exceptions` | `draft-map` 匹配不上的内容，每行一项，由人解决后删除。检查会把它仍然找到的每一行作为警告打印出来。 |
 | `excluded` | 映射文件有意不迁移的 9.x 聚合（`aggregate`，`contextName.aggregateName`）和 `PrepareKey`（`prepareKey`），每项都要给出 `reason`（必填）。同时写有 `aggregate` 和 `stream` 的项只排除该聚合的一个实例的事件流，以其 9.x 聚合 ID 命名，覆盖所有租户：用于 V10 无法接收的实例，例如 ID 被 V10 拒绝的实例（见下文）。检查把每一项连同原因作为警告打印，而不是失败；既被映射又被排除、或被排除两次的项会使检查失败，存储中没有的项是警告，所属聚合未被映射文件导入的实例事件流也是警告。`import`、`snapshot` 和 `compare` 都不读取其中任何一项；被排除的实例什么都不导入：既不导入它的事件流，也不导入它拥有的预留键或它上面的补偿执行，每一项都以 `UNRESOLVED` 打印，并给出该项的原因。`draft-map` 从不写入它。 |

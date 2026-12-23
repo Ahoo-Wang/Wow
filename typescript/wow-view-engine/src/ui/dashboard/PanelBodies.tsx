@@ -40,7 +40,7 @@ import {
   pickOf,
   type Pick as Pressed,
 } from '../analysis/DrillMenu.js';
-import type { DisplayContext } from '../kit/display.js';
+import type { DisplayContext } from '../../runtime/reading/display.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import {
   boardContext,

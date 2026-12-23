@@ -14,7 +14,7 @@
 import type { ReactNode } from 'react';
 import type { RecordRow } from '../../record/index.js';
 import type { RecordActions } from '../../runtime/actions.js';
-import type { DisplayField } from '../kit/display.js';
+import type { DisplayField } from '../../runtime/reading/display.js';
 import type { RecordDetailOptions } from './RecordParts.js';
 
 /** Context handed to {@link EntityBindingOptions.route}. */

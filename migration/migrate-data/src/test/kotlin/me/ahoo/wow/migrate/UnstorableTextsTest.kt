@@ -231,7 +231,9 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
         source.add(order("nul") { detail("a${NUL}b") })
         val config = config(excluding("nul")).toString()
         run("check", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
-        printed.assert().contains("Conversion check passed: every 9.x stream converts")
+        printed.assert().contains(
+            "Conversion check passed: every 9.x stream converts, and none holds a text PostgreSQL does not take.",
+        )
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         held("nul").assert().isEmpty()
         held(created.aggregateId.id).assert().hasSize(4)
@@ -507,6 +509,10 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
             Arguments.of(
                 "its tenantId holds \\u0000",
                 { s: NineXStream -> s.copy(aggregateId = s.aggregateId.copy(tenantId = "a${NUL}b")) }
+            ),
+            Arguments.of(
+                "tenantId (3000 bytes)",
+                { s: NineXStream -> s.copy(aggregateId = s.aggregateId.copy(tenantId = OverlongIdsTest.text(3000))) }
             ),
         )
     }

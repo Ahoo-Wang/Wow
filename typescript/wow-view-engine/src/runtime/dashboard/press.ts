@@ -116,6 +116,8 @@ interface PressHost {
   press(name: string, value: FilterValue | null, panelId: string): Issue[];
   /** Whether the host holds this filter, so no press can set it. */
   held(name: string): boolean;
+  /** The held filters a click onto another board leaves behind, by label. */
+  leftBehind(click: BoardClick, opened: DashboardFilters): string[];
   /**
    * A panel as the board has it now: the click in force and why a click set
    * is not (`DashboardPanelState`); `null` for no such panel.
@@ -328,11 +330,7 @@ export class PanelPresses {
     const own = kept(handed?.filter ?? null, carries);
     const lost = uncarried(handed?.scopeFilter ?? null, carries);
     if (lost.length > 0)
-      return {
-        refused: issue('dashboard.click.scope-not-carried', at, {
-          fields: labelsOf(lost, source),
-        }),
-      };
+      return { refused: notCarried(at, labelsOf(lost, source)) };
     return {
       to: {
         kind: 'view',
@@ -362,14 +360,14 @@ export class PanelPresses {
   /**
    * A press that opens another board (D23 Q17): the board read — which
    * re-judges the panel's click against it, so the state says whether the
-   * mapping still holds and, if not, why — then each filter mapped set
-   * from its source — the group's value on a
-   * dimension, in the filter's shape, or what this board's filter holds at
-   * the press (its default until a reader set another) — and the rest at
-   * the target's defaults, as a board opened without a value for them would
-   * start. A source with nothing to give — the records without a value, a
-   * filter left blank, a value the target filter refuses (several into one
-   * that takes one) — leaves that filter at its default too.
+   * mapping still holds and, if not, why — then each filter mapped set from
+   * its source — the group's value on a dimension, in the filter's shape, or
+   * what this board's filter holds at the press (its default until a reader
+   * set another) — and the rest at the target's defaults. A source with
+   * nothing to give — the records without a value, a filter left blank, a
+   * value the target filter refuses (several into one that takes one) —
+   * leaves that filter at its default too. Where that would leave behind what
+   * the page holds, the press is refused instead (#10238).
    */
   private async toDashboard(
     click: BoardClick,
@@ -400,6 +398,8 @@ export class PanelPresses {
       )
         filters.values[name] = value;
     }
+    const lost = this.host.leftBehind(click, filters);
+    if (lost.length > 0) return { refused: notCarried(at, lost.join(', ')) };
     return {
       to: {
         kind: 'dashboard',
@@ -490,6 +490,10 @@ export class PanelPresses {
   }
 }
 
+/** Why a press opens nothing: it would leave behind what the page holds. */
+const notCarried = (at: IssuePath, fields: string): Issue =>
+  issue('dashboard.click.scope-not-carried', at, { fields });
+
 /**
  * One dimension's value as the filter holds it (D22 I): a date bucket as
  * the window its conditions already are, a yes-or-no as itself, an id as
@@ -579,11 +583,8 @@ function groupTexts(
 ): Record<string, string> {
   const texts: Record<string, string> = {};
   for (const { group, value, conditions } of groups) {
-    if (
-      group.field === undefined ||
-      conditions[0]?.operator === FilterOperators.IS_NULL
-    )
-      continue;
+    // A condition without a value asks for the records that have none.
+    if (group.field === undefined || conditions[0]?.value === null) continue;
     const instant =
       group.type === AggregationGroupTypes.DATE_HISTOGRAM
         ? bucketOf(group, value, { timeZone })?.from

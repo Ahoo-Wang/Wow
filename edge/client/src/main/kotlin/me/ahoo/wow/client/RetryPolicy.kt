@@ -32,8 +32,9 @@ import kotlin.time.toKotlinDuration
  * - a connection that could not be made: nothing was sent.
  *
  * Never a 504 (`wow.wait.timeout`, whose command may have committed and goes on; `wow.query.timeout`), nor a
- * gateway's bare 502 (whether its node took the request is unknown: the caller's to send again, with the same request
- * id), nor any other problem. At most [maxAttempts] attempts in all; 1 never retries ([NONE]).
+ * gateway's bare 5xx other than a 503 (whether its node took the request is unknown: the caller's to send again, with
+ * the same request id), nor an answer too large to read, nor any other problem. At most [maxAttempts] attempts in all;
+ * 1 never retries ([NONE]).
  */
 @Poko
 class RetryPolicy private constructor(

@@ -16,6 +16,9 @@ package me.ahoo.wow.migrate
 /** Where a scan by commit time stands: the last stream read, by its `createTime` and its id. */
 internal data class NineXPosition(val createTime: Long, val streamId: String)
 
+/** Where this stream stands in a scan by commit time. */
+internal val NineXStream.position: NineXPosition get() = NineXPosition(createTime, id)
+
 /**
  * An instance of a 9.x aggregate as a page of the walk read it ([NineXEventSource.instances]): its [streams] from
  * version 1 on, in version order, all of them when [complete]; otherwise the rest follow, read with
@@ -226,7 +229,8 @@ internal interface NineXEventSource {
 
     /**
      * At most [limit] streams of [aggregate] committed at or after [from] and after [after] (from [from] when null),
-     * up to [until] included (with no end when null), in commit-time order.
+     * up to [until]'s commit time included (with no end when null), in commit-time order, but those of the [excluded]
+     * ids, which are not read. Those [unplaced] gives may be passed over.
      */
     fun committedSince(
         aggregate: NineXAggregate,
@@ -234,20 +238,32 @@ internal interface NineXEventSource {
         after: NineXPosition?,
         limit: Int,
         until: NineXPosition? = null,
+        excluded: Set<String> = emptySet(),
     ): List<NineXStream>
 
     /**
-     * The instances of [aggregate] 9.x committed to at or after [from], but those [excludes] names: one read of the
+     * The streams of [aggregate], but those of the [excluded] ids, that [committedSince] can pass over, as only a change
+     * by hand leaves them: their commit time is missing or no finite number (null, a text, a date), or their id is no
+     * text. A pass by commit time reads them each time. One that does not parse is refused by its name, and so are more
+     * than [limit].
+     */
+    fun unplaced(aggregate: NineXAggregate, limit: Int, excluded: Set<String>): List<NineXStream>
+
+    /**
+     * The instances of [aggregate] 9.x committed to at or after [from], or at no time a range holds, but those of the [excluded] ids: one read of the
      * store, in no order, so it needs no index by commit time, however much changed.
      */
     fun changedSince(
         aggregate: NineXAggregate,
         from: Long,
-        excludes: (NineXAggregateId) -> Boolean,
+        excluded: Set<String>,
     ): Map<NineXAggregateId, NineXChange>
 
-    /** Where [aggregate]'s latest committed stream stands, by commit time; null when it has none. */
-    fun lastCommitted(aggregate: NineXAggregate): NineXPosition?
+    /**
+     * Where [aggregate]'s latest committed stream but the [excluded] ids' and the [unplaced] ones stands, by commit
+     * time; null for none.
+     */
+    fun lastCommitted(aggregate: NineXAggregate, excluded: Set<String> = emptySet()): NineXPosition?
 
     /**
      * The tenants of [aggregate]'s instances whose id is [id], by their first streams, sorted: one for an instance

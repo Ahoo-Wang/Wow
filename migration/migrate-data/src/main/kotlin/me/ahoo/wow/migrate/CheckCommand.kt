@@ -64,6 +64,7 @@ internal class CheckCommand(
         connections.source::ownersOtherThanIds,
         connections.source::instancesOwnedById,
         connections.source::instancesOutsideTenant,
+        connections.reservations::undated,
     )
 
     /**
@@ -127,7 +128,7 @@ internal class CheckCommand(
         val unconverted = streams(aggregates, null).sumOf { it.unconverted }
         out.println(
             if (unconverted == 0L) {
-                "Conversion check passed: every 9.x stream converts, and none holds \\u0000 where PostgreSQL keeps none."
+                "Conversion check passed: every 9.x stream converts, and none holds a text PostgreSQL does not take."
             } else {
                 "Conversion check failed: $unconverted 9.x streams would stop the import, each named above."
             },

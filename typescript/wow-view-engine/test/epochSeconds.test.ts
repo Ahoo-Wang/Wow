@@ -15,7 +15,7 @@ import { projectRecord, type FieldDefinition } from '../src/index.js';
 import { cardField } from '../src/record/project.js';
 import { epochUnitOf } from '../src/model/fieldTemporal.js';
 import { readInstant } from '../src/filter/kinds/dateTime.js';
-import { displayValue } from '../src/ui/kit/display.js';
+import { displayValue } from '../src/runtime/reading/display.js';
 import { ordersDefinition, recordConfig } from './fixtures.js';
 import { TimeUnit } from '@ahoo-wang/wow-client/dsl';
 

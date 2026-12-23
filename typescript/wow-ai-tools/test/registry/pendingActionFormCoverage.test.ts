@@ -529,8 +529,9 @@ describe('createPendingActionHandle edge paths', () => {
     const result = await submitPromise;
     expect(result).toEqual({
       ok: false,
-      code: 'aborted',
-      message: 'Action submission was aborted.',
+      code: 'outcome_unknown',
+      message:
+        'The call was stopped after the submission was sent: whether it took is unknown.',
     });
     expect(controller.stop).toHaveBeenCalledTimes(1);
   });
