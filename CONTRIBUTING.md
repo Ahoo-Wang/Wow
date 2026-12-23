@@ -51,7 +51,7 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 | Level | Change | Review |
 |---|---|---|
 | deep | more than 300 lines of published main code; a workflow that publishes or holds a secret | a session or person that did not write it does what a quick one asks and reads every line, each failure path and each order of steps |
-| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exceptions, check scripts, the constitution, the principles | one that did not write it reads the diff, searches the repository for the same pattern and answers three questions: is the rule right, which place was missed, would the tests turn red? No answer, or a finding of medium or above, makes it a deep one |
+| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exceptions, check scripts, the constitution, the principles | one that did not write it reads the diff, searches the repository for the same pattern and answers three questions: is the rule right, which place was missed and what can go, would the tests turn red? No answer, or a finding of medium or above, makes it a deep one |
 | none | the rest | its author; the patrol samples |
 
 - *Cannot be taken back*: stored structures, message formats, REST; from 10.0.0 on also the SPI, the published API and configuration keys.
