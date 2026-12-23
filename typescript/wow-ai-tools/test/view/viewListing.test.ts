@@ -224,7 +224,14 @@ describe('catalog_discover, scope views', () => {
 
   it('says that a definition is not known, rather than that it has no views', async () => {
     const run = await setup();
+    // A host's store may know the permissions of its own definitions alone.
+    const permissions = vi
+      .spyOn(MemoryViewStore.prototype, 'permissions')
+      .mockImplementation(id => {
+        throw new Error(`No permissions of ${id}.`);
+      });
     const out = await run('catalog_discover', { ...VIEWS, definitionId: 'x' });
+    permissions.mockRestore();
     expect(out.views).toEqual([]);
     expect(out.viewListing).toEqual({
       failed: [{ definitionId: 'x', code: 'view.definition.not-found' }],

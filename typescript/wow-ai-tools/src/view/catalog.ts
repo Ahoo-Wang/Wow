@@ -305,8 +305,9 @@ async function executeCatalogList(
         failed.push({ definitionId: defId, code: listing.failed.code });
       if (listing.cut !== undefined)
         cut.push({ definitionId: defId, at: listing.cut });
+      const definition = engine.definitions.get(defId);
+      if (!definition) continue;
       const permissions = engine.permissions(defId);
-      const definition = engine.definitions.get(defId)!;
       const words = (text: Parameters<typeof resolveText>[0]) =>
         resolveText(text, deps.textWords, hostCtx.textWords, engine);
       const held = views.length;
