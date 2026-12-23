@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { fileWords } from '../../runtime/reading/words.js';
 import { actionsMessages } from './actions.js';
 import { analysisMessages } from './analysis.js';
 import { buildingMessages } from './building.js';
@@ -60,6 +61,7 @@ export const enCatalogue = {
   ...saveMessages,
   ...headerMessages,
   ...recordMessages,
+  ...fileWords.en,
   ...refreshMessages,
   ...exportMessages,
   ...filterMessages,
