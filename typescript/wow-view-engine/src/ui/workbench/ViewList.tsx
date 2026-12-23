@@ -34,7 +34,7 @@ import { LineAlert } from '../kit/alerts.js';
 import { IconButton } from '../kit/IconButton.js';
 import { NewViewControl, type NewViewCommand } from './NewView.js';
 import { SidebarItem } from '../kit/variants.js';
-import { KIND_ICON, useKindIssue, useKindWord } from '../kit/kinds.js';
+import { KIND_ICON, useKindWord } from '../kit/kinds.js';
 import { SystemMark } from '../kit/SystemMark.js';
 import { SPACE, TEXT_UI } from '../kit/layout.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -42,6 +42,7 @@ import { Skeleton } from '../components/skeleton.js';
 import { Tooltip, TooltipTrigger } from '../components/tooltip.js';
 import { TooltipContent } from '../kit/popups.js';
 import { Truncated } from '../kit/Truncated.js';
+import { useViewListStatus } from './viewListStatus.js';
 
 export interface ViewListProps {
   list: ViewListState;
@@ -245,11 +246,11 @@ function ViewListBody({
 }) {
   const messages = useViewMessages();
   const word = useKindWord();
-  const ownWord = useKindIssue();
+  const status = useViewListStatus(list);
   // The way to ask again, drawn wherever the failure is said.
   const retry = onRetry && (
     <Button variant="outline" size="xs" onClick={onRetry}>
-      {messages.label('label.manage.reload')}
+      {status.reload}
     </Button>
   );
   /**
@@ -258,22 +259,22 @@ function ViewListBody({
    * its end. A warning rather than an error: nothing on screen is broken,
    * something is missing.
    */
-  const failed = list.error && (
+  const failed = status.error && (
     <LineAlert tone="warning" frame="bare" data-slot="view-list-failed">
-      <AlertTitle>{messages.issue(ownWord(list.error))}</AlertTitle>
+      <AlertTitle>{status.error}</AlertTitle>
       {retry && <AlertAction>{retry}</AlertAction>}
     </LineAlert>
   );
   // A list the store cut short says so, under it (R2-26): the views past
   // the cut are not gone, only not listed — a link still opens one.
-  const cut = list.cut !== undefined && (
+  const cut = status.cut && (
     <p
       data-slot="view-list-cut"
       // `sidebar-foreground/70`, as the empty line beside it: the muted
       // grey falls under 4.5:1 on this column's ground.
       className={cn('fve:text-sidebar-foreground/70 fve:px-1.5', TEXT_UI)}
     >
-      {messages.label('label.view.list-cut', { limit: list.cut })}
+      {status.cut}
     </p>
   );
   if (list.status === 'loading')

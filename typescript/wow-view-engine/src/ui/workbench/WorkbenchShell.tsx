@@ -562,7 +562,11 @@ export function WorkbenchShell({
                   />
                 )}
                 {none && (
-                  <NoViews failed={list.error !== null} create={create} />
+                  <NoViews
+                    error={list.error}
+                    onRetry={list.error ? () => list.refresh() : undefined}
+                    create={create}
+                  />
                 )}
               </>
             }
