@@ -57,8 +57,8 @@ export function noValue(
  * `EQ` where the kind has it, otherwise the kind's one-of-these — an enum
  * only knows `IN`, a reference carries its label beside the id. The empty
  * string has an operator of its own: under `EQ` it reads as a condition not
- * filled in yet, which is dropped, and every record is answered (#10406). A
- * field that does not offer it refuses the view, in sight.
+ * filled in yet, which is dropped, and every record is answered (#10406).
+ * Whether this field takes it is not asked here (`asTaken`).
  */
 export function equal(
   name: string,
