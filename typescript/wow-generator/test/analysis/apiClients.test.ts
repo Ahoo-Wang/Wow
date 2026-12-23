@@ -225,6 +225,7 @@ describe('API client analysis', () => {
       name: 'body',
       required: true,
       content: { kind: 'text' },
+      contentType: 'text/plain',
     });
     expect(warnings).toEqual([
       'POST /items/{item-id} leaves out its cookie parameter(s) session: the browser sends cookies, and fetch cannot set them.',
@@ -273,17 +274,28 @@ describe('API client analysis', () => {
       name: 'body2',
       required: false,
       content: { kind: 'binary' },
+      contentType: 'application/octet-stream',
     });
   });
 
   it.each([
-    ['application/json', { kind: 'json', optionalFields: ['id'] }],
-    ['application/hal+json', { kind: 'json', optionalFields: ['id'] }],
-    ['multipart/form-data', { kind: 'formData' }],
-    ['application/x-www-form-urlencoded', { kind: 'urlEncoded' }],
-    ['text/csv', { kind: 'text' }],
-    ['application/octet-stream', { kind: 'binary' }],
-  ])('reads a %s body as %j', (contentType, content) => {
+    ['application/json', { kind: 'json', optionalFields: ['id'] }, undefined],
+    [
+      'application/hal+json',
+      { kind: 'json', optionalFields: ['id'] },
+      'application/hal+json',
+    ],
+    ['multipart/form-data', { kind: 'formData' }, undefined],
+    ['application/x-www-form-urlencoded', { kind: 'urlEncoded' }, undefined],
+    ['text/csv', { kind: 'text' }, 'text/csv'],
+    ['text/*', { kind: 'text' }, undefined],
+    [
+      'application/octet-stream',
+      { kind: 'binary' },
+      'application/octet-stream',
+    ],
+    ['*/*', { kind: 'binary' }, undefined],
+  ])('reads a %s body as %j', (contentType, content, expectedContentType) => {
     const method = methodOf({
       paths: {
         '/items': {
@@ -308,7 +320,66 @@ describe('API client analysis', () => {
         },
       },
     });
+    expect(method.body?.contentType).toBe(expectedContentType);
     expect(method.body?.content).toMatchObject(content);
+  });
+
+  it('picks the first JSON or text Content-Type among several, and omits Content-Type for multi-type binary BodyInit', () => {
+    const multiJson = methodOf({
+      paths: {
+        '/items': {
+          patch: operation({
+            requestBody: {
+              content: {
+                'application/merge-patch+json': {
+                  schema: { type: 'object' },
+                },
+                'application/problem+json': {
+                  schema: { type: 'object' },
+                },
+              },
+            },
+          }),
+        },
+      },
+    });
+    expect(multiJson.body?.contentType).toBe('application/merge-patch+json');
+
+    const multiText = methodOf({
+      paths: {
+        '/items': {
+          post: operation({
+            requestBody: {
+              content: {
+                'text/csv': { schema: { type: 'string' } },
+                'text/plain': { schema: { type: 'string' } },
+              },
+            },
+          }),
+        },
+      },
+    });
+    expect(multiText.body?.contentType).toBe('text/csv');
+
+    const multiBinary = methodOf({
+      paths: {
+        '/items': {
+          post: operation({
+            requestBody: {
+              content: {
+                'application/xml': { schema: { type: 'string' } },
+                'application/octet-stream': { schema: { type: 'string' } },
+              },
+            },
+          }),
+        },
+      },
+    });
+    expect(multiBinary.body).toEqual({
+      name: 'body',
+      required: false,
+      content: { kind: 'binary' },
+    });
   });
 
   it('reads a body through a request body reference, and refuses one that points at nothing', () => {
@@ -474,6 +545,45 @@ describe('API client analysis', () => {
         }),
       ).toEqual([]);
     });
+
+    it.each([
+      [
+        'tag',
+        { apiClients: { Catlog: { methodNames: { getItem: 'load' } } } },
+        /Catlog/,
+      ],
+      [
+        'operationId',
+        { apiClients: { Items: { methodNames: { getCatalog_1: 'load' } } } },
+        /getCatalog_1/,
+      ],
+      [
+        'path parameter',
+        { apiClients: { Items: { ignorePathParameters: ['missingParam'] } } },
+        /missingParam/,
+      ],
+    ])(
+      'warns when a configured %s matches nothing in the document',
+      (_kind, config, pattern) => {
+        const { warnings } = analysis(
+          {
+            paths: {
+              '/tenant/{tenantId}/items': {
+                get: operation({
+                  operationId: 'getItem',
+                  parameters: [
+                    { name: 'tenantId', in: 'path', required: true },
+                  ],
+                }),
+              },
+            },
+          },
+          config,
+        );
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toMatch(pattern);
+      },
+    );
   });
 
   describe('operations and tags left out', () => {
