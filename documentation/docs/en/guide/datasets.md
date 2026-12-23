@@ -103,7 +103,12 @@ The body is a query of the [Query Language](../reference/query-language): a buye
 
 `wow.query.dataset.max-concurrent` (8) bounds how many dataset queries a node runs at once, under a bulkhead of their own, so analytics never take the warehouse the sink is writing to; a query beyond it waits briefly, then answers `429 wow.query.busy`. A dataset that is served but cannot be queried now, such as one whose publication from a subscribed catalog asks for a protection this node cannot read, answers `409 wow.query.dataset-unavailable`, and an unknown one `404 wow.query.dataset-not-found`.
 
-A float column may hold `NaN` or an infinity, which is no number an answer can carry. A query that returns one, in a record, a `terms` group, a metric or the position of a cursor, fails with `500 wow.query.failed` instead of answering `null`. A value computed from one is no value on ClickHouse, as [one beyond a double's range](../reference/query-language#search-and-expressions) is, and so is its `histogram` bucket; on PostgreSQL both fail the query. To serve such rows, read them through a view that turns the value into `NULL`, `ifNotFinite(ratio, NULL) AS ratio` on ClickHouse, and declare the column `"nullable": true`.
+A float column may hold `NaN` or an infinity, which is no number an answer can carry. A query that returns one, in a record, a `terms` group, a metric or the position of a cursor, fails with `500 wow.query.failed` instead of answering `null`. A query that reads one without returning it is answered, and nothing in the answer says so:
+
+- On ClickHouse a computed value that comes to one is no value, as [one beyond a double's range](../reference/query-language#search-and-expressions) is, and its `histogram` key is `null`. `stddev` and `variance` over a column that holds one are 0. No order comparison matches a `NaN`, in a filter or in `having`, and `min`, `max` and `percentile` may pass over it.
+- On PostgreSQL a `NaN`, stored or computed, ranks above every number, in a filter, in `having`, in `min`, `max` and `percentile`. The `histogram` key of a `NaN` or an infinity is one again, which fails the query.
+
+To serve such rows, read them through a view that turns the value into `NULL`, `ifNotFinite(ratio, NULL) AS ratio` on ClickHouse, and declare the column `"nullable": true`.
 
 ## Datasets across services
 
