@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.MongoClientSettings
+import com.mongodb.MongoInterruptedException
 import com.mongodb.MongoNamespace
 import com.mongodb.ReadConcern
 import com.mongodb.WriteConcern
@@ -379,6 +380,74 @@ class MongoTailReadsHeadsTest {
         }
         harness.counterFinds.assert().hasSize(1)
         harness.distinctCalls.assert().hasSize(1)
+    }
+
+    @Test
+    fun `inactive cache never skips a collection listed in an open block of the partition counter`() {
+        val time = TestTimeSource()
+        val harness = Harness(count = 1, inactiveCacheTtl = 5.seconds, time = time)
+        val openBlock = listOf(
+            Document(MongoSequencer.NODE, "other-node")
+                .append(MongoSequencer.FROM, 1L)
+                .append(MongoSequencer.TO, 256L)
+                .append(MongoSequencer.COLLECTIONS, listOf(harness.names[0])),
+        )
+        // Call 1: counter=256 with open block listing coll0, distinct returns empty -> MUST NOT cache inactive!
+        harness.counterFindResponses += listOf(
+            Document(ID, 0).append(SEQUENCE, 256L).append(MongoSequencer.BLOCKS, openBlock),
+        )
+        harness.registryResponses.add(emptyList())
+        harness.reads.headOf(0).assert().isNull()
+        harness.distinctCalls.assert().hasSize(1)
+
+        // Call 2 (same counter=256, within TTL, another node committed seq 2 inside open block): MUST re-query distinct!
+        time += 1.seconds
+        harness.counterFindResponses += listOf(
+            Document(ID, 0).append(SEQUENCE, 256L).append(MongoSequencer.BLOCKS, openBlock),
+        )
+        harness.registryResponses.add(emptyList())
+        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            emptyList(),
+            listOf(Document(SEQUENCE, 2L)),
+        )
+        harness.reads.headOf(0).assert().isEqualTo(2L)
+        harness.distinctCalls.assert().hasSize(2)
+    }
+
+    @Test
+    fun `leader interruption during coalesced headsOf lets uncancelled waiter recompute and succeed`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val harness = Harness(
+            count = 1,
+            onCounterFind = {
+                if (calls.incrementAndGet() == 1) {
+                    entered.countDown()
+                    release.await(5, TimeUnit.SECONDS).assert().isTrue()
+                    throw MongoInterruptedException("leader timed out", InterruptedException("timeout"))
+                }
+            },
+        )
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
+        harness.registryResponses.add(emptyList())
+        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(listOf(Document(PARTITION, 0).append(SEQUENCE, 10L)))
+
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val leader = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
+            entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            val waiter = executor.submit<Map<Int, Long?>> { harness.reads.headsOf(listOf(0)) }
+            Thread.sleep(30)
+            release.countDown()
+            runCatching { leader.get(5, TimeUnit.SECONDS) }.isFailure.assert().isTrue()
+            waiter.get(5, TimeUnit.SECONDS).assert().isEqualTo(mapOf(0 to 10L))
+        } finally {
+            executor.shutdownNow()
+        }
+        calls.get().assert().isEqualTo(2)
     }
 
     private fun toBson(bson: Bson): BsonDocument =

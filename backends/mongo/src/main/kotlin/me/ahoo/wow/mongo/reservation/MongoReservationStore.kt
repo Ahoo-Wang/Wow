@@ -19,9 +19,12 @@ import com.mongodb.client.model.Filters
 import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.ReturnDocument
 import com.mongodb.client.model.Updates
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -49,6 +52,7 @@ import org.bson.conversions.Bson
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ThreadLocalRandom
+import java.util.concurrent.atomic.AtomicLongArray
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -118,11 +122,12 @@ class MongoReservationStore(
 
     /**
      * Short-lived bounded cache of keys recently confirmed or released by this store instance, invalidated immediately
-     * on any local mutation ([reserve], [takeOver], [abandon], [confirm], [release]) of `(scope, key)`. Avoids a
-     * redundant MongoDB round trip when `ReservationSubscription.apply()` arrives shortly after
-     * `AttemptScope.afterAppend()` already settled the exact `(owner, version)`.
+     * on any local mutation ([reserve], [takeOver], [abandon], [confirm], [release]) of `(scope, key)`. Guarded by
+     * striped monotonic mutation [stamps] so an in-flight `confirm`/`release` can never repopulate a stale entry after
+     * a concurrent `reserve`/`takeOver`/`abandon`/newer `release` invalidated the key.
      */
     private val settled = ConcurrentHashMap<CacheKey, Settled>()
+    private val stamps = AtomicLongArray(STAMP_STRIPES)
 
     /** Monotonic time source for [settled] expiration; replaceable in unit tests. */
     @Volatile
@@ -163,33 +168,43 @@ class MongoReservationStore(
     ): ReserveOutcome {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
         requireOwnType(scope, owner)
-        settled.remove(CacheKey(scope, key))
-        return dispatcher.mongo {
-            val reservations = reservationsOf(scope.type)
-            val options = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
-            // Refused without upsert because an abandon, release or confirm changed the key in between: reserve again.
-            repeat(WRITE_ATTEMPTS) { retry ->
-                if (retry > 0) {
-                    retryBackoff(retry)
+        val cacheKey = CacheKey(scope, key)
+        invalidateSettled(cacheKey)
+        return try {
+            dispatcher.mongo {
+                val reservations = reservationsOf(scope.type)
+                val options = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
+                // Refused without upsert because an abandon, release or confirm changed the key in between: reserve again.
+                repeat(WRITE_ATTEMPTS) { retry ->
+                    if (retry > 0) {
+                        retryBackoff(retry)
+                    }
+                    val now = clock.millis()
+                    val take = takePipeline(owner, ReservationHold(attempt, now + ttl.inWholeMilliseconds))
+                    val taken = conditionalUpsert { upsert ->
+                        reservations.findOneAndUpdate(
+                            Filters.and(keyFilter(scope, key), ownerFilter(owner)),
+                            take,
+                            options.upsert(upsert),
+                        )?.let { reservationOf(scope, key, it) }
+                    }
+                    if (taken != null) {
+                        return@mongo ReserveOutcome.Reserved(taken)
+                    }
+                    val holder = reservations.find(keyFilter(scope, key)).first()?.let { reservationOf(scope, key, it) }
+                    if (holder != null && holder.owner != owner) {
+                        val outcome = if (holder.isLive(now)) {
+                            ReserveOutcome.Held(holder)
+                        } else {
+                            ReserveOutcome.Expired(holder)
+                        }
+                        return@mongo outcome
+                    }
                 }
-                val now = clock.millis()
-                val take = takePipeline(owner, ReservationHold(attempt, now + ttl.inWholeMilliseconds))
-                val taken = conditionalUpsert { upsert ->
-                    reservations.findOneAndUpdate(
-                        Filters.and(keyFilter(scope, key), ownerFilter(owner)),
-                        take,
-                        options.upsert(upsert),
-                    )?.let { reservationOf(scope, key, it) }
-                }
-                if (taken != null) {
-                    return@mongo ReserveOutcome.Reserved(taken)
-                }
-                val holder = reservations.find(keyFilter(scope, key)).first()?.let { reservationOf(scope, key, it) }
-                if (holder != null && holder.owner != owner) {
-                    return@mongo if (holder.isLive(now)) ReserveOutcome.Held(holder) else ReserveOutcome.Expired(holder)
-                }
+                error("Reserving a key in $scope for $owner kept racing other writers.")
             }
-            error("Reserving a key in $scope for $owner kept racing other writers.")
+        } finally {
+            invalidateSettled(cacheKey)
         }
     }
 
@@ -204,27 +219,32 @@ class MongoReservationStore(
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
         requireOwnType(scope, owner)
         val expiresAt = expired.expiresAt ?: return null
-        settled.remove(CacheKey(scope, key))
-        return dispatcher.mongo {
-            val now = clock.millis()
-            if (expiresAt > now) {
-                return@mongo null
+        val cacheKey = CacheKey(scope, key)
+        invalidateSettled(cacheKey)
+        return try {
+            dispatcher.mongo {
+                val now = clock.millis()
+                if (expiresAt > now) {
+                    return@mongo null
+                }
+                // Match the reservation [expired] read on its owner, expiry and the four known fields of each hold
+                // (ignoring any extra fields a later version added to a hold).
+                val stillExpired = Filters.and(
+                    keyFilter(scope, key),
+                    ownerFilter(expired.owner),
+                    Filters.eq(EXPIRES_AT, expiresAt),
+                    knownHoldsFilter(expired.holds),
+                )
+                val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
+                val take = takeOverPipeline(owner, expired, hold)
+                reservationsOf(scope.type).findOneAndUpdate(
+                    stillExpired,
+                    take,
+                    FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
+                )?.let { reservationOf(scope, key, it) }
             }
-            // Match the reservation [expired] read on its owner, expiry and the four known fields of each hold
-            // (ignoring any extra fields a later version added to a hold).
-            val stillExpired = Filters.and(
-                keyFilter(scope, key),
-                ownerFilter(expired.owner),
-                Filters.eq(EXPIRES_AT, expiresAt),
-                knownHoldsFilter(expired.holds),
-            )
-            val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
-            val take = takeOverPipeline(owner, expired, hold)
-            reservationsOf(scope.type).findOneAndUpdate(
-                stillExpired,
-                take,
-                FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
-            )?.let { reservationOf(scope, key, it) }
+        } finally {
+            invalidateSettled(cacheKey)
         }
     }
 
@@ -329,19 +349,24 @@ class MongoReservationStore(
         owner: AggregateRef,
         attempt: ReservationAttempt,
     ): Boolean {
-        settled.remove(CacheKey(scope, key))
-        return dispatcher.mongo {
-            val reservations = reservationsOf(scope.type)
-            val ofOwner = Filters.and(keyFilter(scope, key), ownerFilter(owner))
-            val pulled = reservations.updateOne(
-                Filters.and(ofOwner, Filters.eq(HOLD_ATTEMPT, attempt.id)),
-                Updates.pull(HOLDS, Filters.eq(ATTEMPT, attempt.id)),
-            ).modifiedCount == 1L
-            if (pulled) {
-                // A pending reservation left without holds is freed; a confirmed one stays.
-                reservations.deleteOne(Filters.and(ofOwner, Filters.ne(EXPIRES_AT, null), Filters.size(HOLDS, 0)))
+        val cacheKey = CacheKey(scope, key)
+        invalidateSettled(cacheKey)
+        return try {
+            dispatcher.mongo {
+                val reservations = reservationsOf(scope.type)
+                val ofOwner = Filters.and(keyFilter(scope, key), ownerFilter(owner))
+                val pulled = reservations.updateOne(
+                    Filters.and(ofOwner, Filters.eq(HOLD_ATTEMPT, attempt.id)),
+                    Updates.pull(HOLDS, Filters.eq(ATTEMPT, attempt.id)),
+                ).modifiedCount == 1L
+                if (pulled) {
+                    // A pending reservation left without holds is freed; a confirmed one stays.
+                    reservations.deleteOne(Filters.and(ofOwner, Filters.ne(EXPIRES_AT, null), Filters.size(HOLDS, 0)))
+                }
+                pulled
             }
-            pulled
+        } finally {
+            invalidateSettled(cacheKey)
         }
     }
 
@@ -359,24 +384,32 @@ class MongoReservationStore(
         val opKey = OperationKey(scope, key, owner, version)
         while (true) {
             inFlightConfirms[opKey]?.let { existing ->
-                return existing.await()
+                try {
+                    return existing.await()
+                } catch (cancelled: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
             }
             val flight = CompletableDeferred<ConfirmOutcome>()
             if (inFlightConfirms.putIfAbsent(opKey, flight) != null) {
                 continue
             }
-            @Suppress("TooGenericExceptionCaught") // Every failure completes the shared flight before rethrowing.
+            val stamp = stampOf(cacheKey)
+            @Suppress("TooGenericExceptionCaught")
             return try {
                 val outcome = confirmNow(scope, key, owner, version)
                 if (outcome is ConfirmOutcome.Confirmed) {
-                    recordSettled(cacheKey, SettledKind.CONFIRM, owner, version)
+                    recordSettledIfUnchanged(cacheKey, stamp, SettledKind.CONFIRM, owner, version)
                 } else {
-                    settled.remove(cacheKey)
+                    invalidateSettled(cacheKey)
                 }
+                inFlightConfirms.remove(opKey, flight)
                 flight.complete(outcome)
                 outcome
             } catch (failure: Throwable) {
-                settled.remove(cacheKey)
+                invalidateSettled(cacheKey)
+                inFlightConfirms.remove(opKey, flight)
                 flight.completeExceptionally(failure)
                 throw failure
             } finally {
@@ -501,25 +534,34 @@ class MongoReservationStore(
         while (true) {
             inFlightReleases[opKey]?.let { existing ->
                 // Coalesce with the concurrent release; at most one caller reports true for the same release.
-                existing.await()
-                return false
+                try {
+                    existing.await()
+                    return false
+                } catch (cancelled: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
             }
             val flight = CompletableDeferred<Boolean>()
             if (inFlightReleases.putIfAbsent(opKey, flight) != null) {
                 continue
             }
-            @Suppress("TooGenericExceptionCaught") // Every failure completes the shared flight before rethrowing.
+            // Bump stamp before releasing so any concurrent older confirm cannot overwrite this release's cache state.
+            val stamp = invalidateSettled(cacheKey)
+            @Suppress("TooGenericExceptionCaught")
             return try {
                 val released = releaseNow(scope, key, owner, version)
                 if (released && version != ReservationStore.ANY_VERSION) {
-                    recordSettled(cacheKey, SettledKind.RELEASE, owner, version)
+                    recordSettledIfUnchanged(cacheKey, stamp, SettledKind.RELEASE, owner, version)
                 } else {
-                    settled.remove(cacheKey)
+                    invalidateSettled(cacheKey)
                 }
+                inFlightReleases.remove(opKey, flight)
                 flight.complete(released)
                 released
             } catch (failure: Throwable) {
-                settled.remove(cacheKey)
+                invalidateSettled(cacheKey)
+                inFlightReleases.remove(opKey, flight)
                 flight.completeExceptionally(failure)
                 throw failure
             } finally {
@@ -568,6 +610,16 @@ class MongoReservationStore(
             released
         }
 
+    private fun stripeOf(key: CacheKey): Int = key.hashCode() and (STAMP_STRIPES - 1)
+
+    private fun stampOf(key: CacheKey): Long = stamps.get(stripeOf(key))
+
+    private fun invalidateSettled(key: CacheKey): Long {
+        val next = stamps.incrementAndGet(stripeOf(key))
+        settled.remove(key)
+        return next
+    }
+
     private fun isSettled(key: CacheKey, kind: SettledKind, owner: AggregateRef, version: Int): Boolean {
         val cached = settled[key] ?: return false
         if (cached.at.elapsedNow() >= SETTLED_TTL) {
@@ -577,14 +629,25 @@ class MongoReservationStore(
         return cached.kind == kind && cached.owner == owner && cached.version >= version
     }
 
-    private fun recordSettled(key: CacheKey, kind: SettledKind, owner: AggregateRef, version: Int) {
+    private fun recordSettledIfUnchanged(
+        key: CacheKey,
+        expectedStamp: Long,
+        kind: SettledKind,
+        owner: AggregateRef,
+        version: Int,
+    ) {
+        if (stampOf(key) != expectedStamp) {
+            return
+        }
         if (settled.size >= MAX_SETTLED) {
             settled.entries.removeIf { it.value.at.elapsedNow() >= SETTLED_TTL }
             if (settled.size >= MAX_SETTLED) {
                 settled.clear()
             }
         }
-        settled[key] = Settled(kind, owner, version, timeSource.markNow())
+        settled.compute(key) { _, _ ->
+            if (stampOf(key) == expectedStamp) Settled(kind, owner, version, timeSource.markNow()) else null
+        }
     }
 
     private enum class SettledKind { CONFIRM, RELEASE }
@@ -654,7 +717,8 @@ class MongoReservationStore(
         const val FORMAT = 1
         const val WRITE_ATTEMPTS = 8
         const val MAX_SETTLED = 16_384
-        val SETTLED_TTL: Duration = 30.seconds
+        val SETTLED_TTL: Duration = 10.seconds
+        const val STAMP_STRIPES = 1_024
         const val MAX_BACKOFF_MILLIS = 25L
 
         /** Exponential backoff with full jitter in `[base, base * 2]`, bounded to `[1, 50]` ms. */

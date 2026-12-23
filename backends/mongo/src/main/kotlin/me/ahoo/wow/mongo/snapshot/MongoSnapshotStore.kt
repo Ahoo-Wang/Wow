@@ -280,7 +280,12 @@ class MongoSnapshotStore(
                         if (collection == null) {
                             indexes.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }
                         } else {
-                            saveRound(collection, indexes, snapshots, outcomes, marks)
+                            try {
+                                saveRound(collection, indexes, snapshots, outcomes, marks)
+                            } catch (failure: MongoException) {
+                                tables.invalidateIndexCheck(collectionName(context, aggregate))
+                                throw failure
+                            }
                         }
                     }
                 }

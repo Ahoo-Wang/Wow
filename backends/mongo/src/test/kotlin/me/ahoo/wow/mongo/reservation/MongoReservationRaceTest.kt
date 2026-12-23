@@ -24,11 +24,14 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -335,13 +338,102 @@ class MongoReservationRaceTest {
         store.release(scope, "k", owner, ReservationStore.ANY_VERSION).assert().isTrue()
         verify(exactly = 2) { collection.updateOne(any<Bson>(), any<List<Document>>()) }
 
-        // After TTL expiry, confirm hits MongoDB again.
+        // After TTL expiry (10s), confirm hits MongoDB again.
         store.confirm(scope, "k", owner, 2).assert().isEqualTo(ConfirmOutcome.Confirmed)
-        time += 31.seconds
+        time += 11.seconds
         store.confirm(scope, "k", owner, 2).assert().isEqualTo(ConfirmOutcome.Confirmed)
         verify(exactly = 3) {
             collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
         }
+    }
+
+    @Test
+    fun `cancelling the leader of a coalesced confirm does not cancel an active waiter`(): Unit = runBlocking {
+        val entered = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val confirmedDoc = document(owner.id, expiresAt = null, holds = emptyList()).append("version", 1)
+        val collection: MongoCollection<Document> = mockk {
+            every {
+                findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
+            } answers {
+                val n = calls.incrementAndGet()
+                if (n == 1) {
+                    entered.countDown()
+                    proceed.await(5, TimeUnit.SECONDS).assert().isTrue()
+                    throw CancellationException("leader cancelled on handover")
+                }
+                confirmedDoc
+            }
+        }
+        val store = MongoReservationStore(
+            mockClient(collection),
+            DATABASE,
+            clock = Clock.fixed(Instant.ofEpochMilli(NOW), ZoneId.of("UTC")),
+            dispatcher = Dispatchers.IO,
+            ddl = Ddl.NONE,
+            sharding = MongoSharding.NONE,
+        )
+
+        val waiterOutcome = coroutineScope {
+            val leader = async(Dispatchers.Default) { store.confirm(scope, "k", owner, 1) }
+            entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            val waiter = async(Dispatchers.Default) {
+                withContext(NonCancellable) { store.confirm(scope, "k", owner, 1) }
+            }
+            Thread.sleep(30)
+            proceed.countDown()
+            runCatching { leader.await() }
+            waiter.await()
+        }
+        waiterOutcome.assert().isEqualTo(ConfirmOutcome.Confirmed)
+        calls.get().assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `concurrent reserve during in-flight confirm prevents stale settled cache entry`(): Unit = runBlocking {
+        val confirmEntered = CountDownLatch(1)
+        val reserveDone = CountDownLatch(1)
+        val confirmedDoc = document(owner.id, expiresAt = null, holds = emptyList()).append("version", 1)
+        val reservedDoc = document(owner.id, expiresAt = NOW + 30_000L, holds = listOf("hold-2"))
+        val confirmCalls = java.util.concurrent.atomic.AtomicInteger()
+        val collection: MongoCollection<Document> = mockk {
+            every {
+                findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
+            } answers {
+                val upsert = thirdArg<FindOneAndUpdateOptions>().isUpsert
+                if (upsert) {
+                    reservedDoc
+                } else {
+                    if (confirmCalls.incrementAndGet() == 1) {
+                        confirmEntered.countDown()
+                        reserveDone.await(5, TimeUnit.SECONDS).assert().isTrue()
+                    }
+                    confirmedDoc
+                }
+            }
+        }
+        val store = MongoReservationStore(
+            mockClient(collection),
+            DATABASE,
+            clock = Clock.fixed(Instant.ofEpochMilli(NOW), ZoneId.of("UTC")),
+            dispatcher = Dispatchers.IO,
+            ddl = Ddl.NONE,
+            sharding = MongoSharding.NONE,
+        )
+
+        coroutineScope {
+            val confirming = async(Dispatchers.Default) { store.confirm(scope, "k", owner, 1) }
+            confirmEntered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            // Concurrent reserve mutates the key while confirm(v1) is in flight.
+            store.reserve(scope, "k", owner, ReservationAttempt.of("hold-2", "r-2", 1), 30.seconds)
+                .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+            reserveDone.countDown()
+            confirming.await().assert().isEqualTo(ConfirmOutcome.Confirmed)
+        }
+        // Because reserve mutated the key while confirm was in flight, settled cache must NOT hide the next confirm!
+        store.confirm(scope, "k", owner, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+        confirmCalls.get().assert().isEqualTo(2)
     }
 
     @Test

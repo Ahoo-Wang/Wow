@@ -19,9 +19,14 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.LogGroupBackends
 import me.ahoo.wow.runtime.node.NODE_SERVICE
 import me.ahoo.wow.runtime.node.PlacedStores
 import me.ahoo.wow.runtime.subscription.eventually
@@ -356,4 +361,49 @@ class NodeHealthTest : NodeHealthFixtures() {
             health.sample()
             health.readiness().status.assert().isEqualTo(HealthStatus.UP)
         }
+
+    @Test
+    fun `a secondary log group whose sampler read failed still probes head(0)`(): Unit = runBlocking {
+        val secondaryFlaky = FlakyLog(InMemoryEventLog(PARTITIONS))
+        val secondaryHeads = AtomicInteger()
+        val countingSecondary = object : EventLog by secondaryFlaky {
+            override suspend fun head(partition: Int): Long? {
+                secondaryHeads.incrementAndGet()
+                return secondaryFlaky.head(partition)
+            }
+        }
+        val accountType = AggregateType(BANK, "account")
+        val node = node(
+            backends = BackendFactory {
+                backends.backends(it).copyWith(
+                    groups = listOf(
+                        LogGroupBackends(
+                            store = "secondary",
+                            types = setOf(accountType),
+                            log = countingSecondary,
+                            checkpoints = InMemoryCheckpointStore(),
+                            ledger = InMemoryFailureLedger(),
+                        ),
+                    ),
+                )
+            },
+        )
+        val health = health(node, HealthOptions(storeDownAfter = Duration.ZERO))
+        node.start()
+        eventually { health.readiness().status == HealthStatus.UP }
+
+        // Healthy: NodeSampler already proved the secondary log healthy -> zero redundant head(0) calls.
+        secondaryHeads.set(0)
+        health.sample()
+        secondaryHeads.get().assert().isZero()
+
+        // Secondary log hangs/fails: unreadHeads includes the secondary group -> NodeHealth probes head(0).
+        secondaryFlaky.down = true
+        health.sample()
+        secondaryHeads.get().assert().isEqualTo(1)
+        health.readiness().status.assert().isEqualTo(HealthStatus.DOWN)
+        secondaryFlaky.down = false
+        health.sample()
+        health.readiness().status.assert().isEqualTo(HealthStatus.UP)
+    }
 }

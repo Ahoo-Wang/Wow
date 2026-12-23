@@ -239,7 +239,7 @@ class NodeHealth(
      * the log healthy.
      */
     private fun needsLogProbe(store: NodeStores.LogStore, now: Long, unread: Set<String>): Boolean {
-        if (store.activity.name in unread) {
+        if (store.activity.name in unread || store.context in unread) {
             return true
         }
         if (store.activity.failingSince != StoreActivity.NONE) {
