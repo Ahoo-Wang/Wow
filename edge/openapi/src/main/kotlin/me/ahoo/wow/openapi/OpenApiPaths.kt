@@ -64,8 +64,9 @@ internal class OpenApiPaths(
     /**
      * Adds [operation] at [path], with the host's space header ([OpenApiOptions.spaceHeader], `Wow-Space` by default)
      * among its parameters, and `Wow-Scope` when the route reads it ([scoped]): the authenticator checks the space on
-     * every route (403 for a space the caller does not act in), while a route that does not read `Wow-Scope` (a
-     * framework document or a model's descriptor) only refuses one that does not parse (400, #7528) and lists none.
+     * every route (403 for a space the caller does not act in), while a route that does not read `Wow-Scope` lists none:
+     * a framework document or a model's descriptor only refuses one that does not parse (400, #7528), an operator's
+     * route any (#10442).
      */
     private fun add(method: String, path: String, operation: Map<String, Any?>, scoped: Boolean = true) {
         @Suppress("UNCHECKED_CAST")

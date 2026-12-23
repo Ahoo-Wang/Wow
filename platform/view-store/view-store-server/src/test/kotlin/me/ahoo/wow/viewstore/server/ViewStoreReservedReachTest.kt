@@ -54,7 +54,7 @@ import java.time.Duration
 
 /**
  * A caller that names a reserved owner (`Wow-Scope`) names a target the view store reserves, and reaches nothing more
- * (#7333): the operator's routes answer it as any caller of its own tenant. The view store's callers in development,
+ * (#7333): the operator's routes read no `Wow-Scope` and refuse one (#10442). The view store's callers in development,
  * behind its reserved owners, before the parked routes and the view store's authorizer, as the node wires them.
  */
 @OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
@@ -87,9 +87,9 @@ class ViewStoreReservedReachTest {
         ledger.park(ParkedAggregate(subscription, VIEW.ref(tenant, id), 0, 1, "failed", 1L))
     }
 
-    private fun post(action: String, body: String) = client.post()
+    private fun post(action: String, body: String, caller: Map<String, String> = SYSTEM_WRITER) = client.post()
         .uri("${OpsPaths.PARKED}/$action")
-        .headers { headers -> SYSTEM_WRITER.forEach { (name, value) -> headers.add(name, value) } }
+        .headers { headers -> caller.forEach { (name, value) -> headers.add(name, value) } }
         .contentType(MediaType.APPLICATION_JSON)
         .bodyValue(body)
         .exchange()
@@ -101,7 +101,7 @@ class ViewStoreReservedReachTest {
             """"tenantId":"$tenant","id":"$id"}"""
 
     @Test
-    fun `a system writer naming the system views should list and act on the entries of its own tenant alone`() {
+    fun `a system writer should list and act on the entries of its own tenant alone, naming the system views or not`() {
         park(Caller.PLATFORM_TENANT, "v-platform")
         park("acme", "v-acme")
         runBlocking { owner.start(setOf(0, 1)) }
@@ -112,16 +112,26 @@ class ViewStoreReservedReachTest {
         // Another tenant's entry is one it does not see: as any caller of its tenant, it is told none is parked.
         post(OpsPaths.RETRY, entry("acme", "v-acme")).status.value().assert().isEqualTo(404)
         post(OpsPaths.ENTRY, entry(Caller.PLATFORM_TENANT, "v-platform")).status.value().assert().isEqualTo(200)
+        listOf(
+            OpsPaths.LIST to "{}",
+            OpsPaths.RETRY to entry("acme", "v-acme"),
+            OpsPaths.ENTRY to entry(Caller.PLATFORM_TENANT, "v-platform"),
+        ).forEach { (action, body) ->
+            val refused = post(action, body, SYSTEM_WRITER + SYSTEM_VIEWS)
+            refused.status.value().assert().describedAs(action).isEqualTo(400)
+            refused.responseBody.assert().contains("wow.request.malformed")
+        }
     }
 
     @Test
-    fun `a caller naming a reserved owner should read the node's subscriptions as a caller of its tenant, refused`() {
+    fun `a caller of one tenant should not read the node's subscriptions, naming a reserved owner or not`() {
         startViewStore("wow.http.ops.enabled" to true).use { store ->
             val alice = Who.user("alice")
-            store.get(OpsPaths.SUBSCRIPTIONS, alice.shared).assertProblem(403, "wow.auth.forbidden")
+            store.get(OpsPaths.SUBSCRIPTIONS, alice.shared).assertProblem(400, "wow.request.malformed")
             store.get(OpsPaths.SUBSCRIPTIONS, alice).assertProblem(403, "wow.auth.forbidden")
             val admin = Who.user("admin", Caller.PLATFORM_TENANT, ViewStoreRoles.SYSTEM_WRITER)
-            store.get(OpsPaths.SUBSCRIPTIONS, admin.system).assertProblem(403, "wow.auth.forbidden")
+            store.get(OpsPaths.SUBSCRIPTIONS, admin.system).assertProblem(400, "wow.request.malformed")
+            store.get(OpsPaths.SUBSCRIPTIONS, admin).assertProblem(403, "wow.auth.forbidden")
         }
     }
 
@@ -145,12 +155,16 @@ class ViewStoreReservedReachTest {
         const val LIST = """{"kind":"list","filter":{"op":"match-all"}}"""
         val VIEW = AggregateType(ViewStoreContext.NAME, "view")
 
-        /** The platform's system writer, naming the system views, as the view store's console does. */
+        /** The platform's system writer. */
         val SYSTEM_WRITER = mapOf(
             USER to "admin",
             OWNER to "admin",
             TENANT to Caller.PLATFORM_TENANT,
             ROLES to ViewStoreRoles.SYSTEM_WRITER,
+        )
+
+        /** What names the system views, as the view store's console does. */
+        val SYSTEM_VIEWS = mapOf(
             WowHeaders.SCOPE to """tenant="${Caller.PLATFORM_TENANT}", owner="${ViewStoreContext.SYSTEM_OWNER_ID}"""",
         )
     }

@@ -174,7 +174,7 @@ wow:
   - 例如，对未支付订单立即触发 `payment-grace-period` 会直接取消订单而无需等待宽限期，并原子结算该定时器，确保常规 `TimerLoop` 不会再次触发；对已支付订单触发则返回 `status: "not-found"`、`timerStatus: "cancelled"`，不做任何变更。
   - 指定 `now` 时，仅对该定时器触发命令的 `scope.now` 生效，不影响其他并发请求。
 
-两个路由均要求身份认证与运维授权（`schedule/<job>` 上的 `wow.schedule.RunJob` 与 `<aggregate>/<id>` 上的 `wow.schedule.FireTimer`）：缺少决定运维命令的授权器（`CommandAuthorizer.operational` 或 CoSec）时返回 `403 wow.auth.forbidden`。只限于一个租户的调用方请求涉及所有租户的动作时也是如此：不带 `tenantId` 运行 `SYSTEM` 或 `SHARDED` 任务，以及触发这类任务实例的定时器（[涉及所有租户的动作](../operate/security#whole-service-actions)）。普通公开命令路由永远不接受外部传入的自定义时间。
+两个路由均要求身份认证与运维授权（`schedule/<job>` 上的 `wow.schedule.RunJob` 与 `<aggregate>/<id>` 上的 `wow.schedule.FireTimer`）：缺少决定运维命令的授权器（`CommandAuthorizer.operational` 或 CoSec）时返回 `403 wow.auth.forbidden`。只限于一个租户的调用方请求涉及所有租户的动作时也是如此：不带 `tenantId` 运行 `SYSTEM` 或 `SHARDED` 任务，以及触发这类任务实例的定时器（[涉及所有租户的动作](../operate/security#whole-service-actions)）。两者都只从请求体的 `tenantId` 读取租户：任务命令（例如 `enable-job`）用 `Wow-Scope` 指明租户，而这两个路由以 400 拒绝它；请求体里路由不接收的成员（例如 `aggregateID`）也以 400 拒绝，什么也不会运行。普通公开命令路由永远不接受外部传入的自定义时间。
 
 ## 测试 {#test-it}
 
