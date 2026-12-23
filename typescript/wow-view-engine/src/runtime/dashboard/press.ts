@@ -579,7 +579,7 @@ function groupTexts(
 ): Record<string, string> {
   const texts: Record<string, string> = {};
   for (const { group, value, conditions } of groups) {
-    // A condition without a value asks for none, or for the empty string.
+    // A condition without a value asks for the records that have none.
     if (group.field === undefined || conditions[0]?.value === null) continue;
     const instant =
       group.type === AggregationGroupTypes.DATE_HISTOGRAM

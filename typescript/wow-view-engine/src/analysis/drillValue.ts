@@ -66,7 +66,7 @@ export function equal(
   if (kind?.operators.includes(FilterOperators.EQ))
     return scalar === '' &&
       isBlankLeafValue(scalar, FilterOperators.EQ, field, kind, kinds)
-      ? { field: name, operator: FilterOperators.IS_EMPTY_STRING, value: null }
+      ? { field: name, operator: FilterOperators.IS_EMPTY_STRING, value: '' }
       : { field: name, operator: FilterOperators.EQ, value: scalar };
   if (field.kind === 'reference')
     return {

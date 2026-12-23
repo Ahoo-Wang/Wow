@@ -1333,9 +1333,11 @@ describe('a dimension groupFor builds, drilled back', () => {
       expect(validateFilter(FIELDS, tree, builtinFieldKindRegistry)).toEqual(
         [],
       );
-      expect(
-        describeFilter(FIELDS, tree, builtinFieldKindRegistry),
-      ).not.toHaveLength(0);
+      // Each says what it asks, in the menu, the title and the applied bar:
+      // the field's name alone is how a condition nobody can read is said.
+      const said = describeFilter(FIELDS, tree, builtinFieldKindRegistry);
+      expect(said).not.toHaveLength(0);
+      for (const { text } of said) expect(text.trim()).not.toBe(field.label);
       for (const value of inside)
         expect(selects(conditions!, { [name]: value })).toBe(true);
       for (const value of outside)
