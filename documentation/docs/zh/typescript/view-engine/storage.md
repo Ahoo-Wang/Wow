@@ -232,7 +232,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 - 实现 `list`、`get`、`create`、`save`、`rename`、`delete`、`getPreferences` 和 `setPreferences`。`changeAudience` 和 `permissions` 是可选的。
 - 守住两条规则：过期的 revision 抛出带当前实例的 `CONFLICT`；重复的请求 ID 返回第一次的结果。
 - `list` 一页一页地答：`{ items, nextCursor }`，第一页不带 `cursor`，之后每页带上一页的 `nextCursor`，最后一页之后为 `null`。顺序跨页不变（系统、共享、个人，各按最早创建的在前）。每个读都收 `{ signal }`，每个写都收 `{ requestId, signal }`；把 signal 交给请求。
-- 绝不签发以 `system:` 开头的 id。
+- 绝不签发以 `system:` 开头的 id，也不把已删除视图的 id 给别的视图：看板和偏好仍引用着它，会在原处显示新的视图。
 - 不是你签发的列表游标或 revision 以 `INVALID` 拒绝：它是格式错误，而不是过期。
 - 把后端的失败映射到引擎认识的错误码：
 

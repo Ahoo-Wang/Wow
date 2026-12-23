@@ -28,7 +28,7 @@ A map can start as a draft: `draft-map` writes the renames its names give from t
 | `reservations` | Each 9.x `PrepareKey` name to its V10 namespace and `tenancy` (`TENANT` or `SYSTEM`, the one the V10 code reserves with), and the path of the owner's id in the value |
 | `subscriptions` | Each 9.x processor with unresolved executions to its V10 subscription (`<processor>.<function>`) |
 | `state` | Only for `compare`: 9.x state field renames, and fields one side has by design (`ignore`), each of which is an explained difference |
-| `headers` | The 9.x headers kept as request facts, by their V10 names; every other header is dropped |
+| `headers` | The 9.x headers kept as request facts, by their V10 names; every other header is dropped, and `check` warns of each but the 9.x framework's, with the number of its streams: settle with the user which to keep before the import |
 
 Map every event the 9.x code can still produce, not only those the store holds today: one that first appears after the import (online, while `tail` runs) stops it there. An event V10 does not need is mapped, not left out: retired when it changed no state, else as below.
 

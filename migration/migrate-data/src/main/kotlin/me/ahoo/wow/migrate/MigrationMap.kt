@@ -63,7 +63,7 @@ import java.nio.file.Path
  * - [headers] lists the 9.x stream headers kept as request facts, by their 9.x key, with their V10 name, one 9.x key
  *   each, as two would keep one value of a stream recording both. Every other header is dropped: 9.x framework
  *   headers ([NineXHeaders.FRAMEWORK]) become fields of their own or go, and a request fact not listed here is not
- *   recorded.
+ *   recorded: the check warns of each the store holds.
  * - [subscriptions] maps the 9.x processors whose failed executions the 9.x compensation service still holds to the
  *   V10 subscriptions that park them ([SubscriptionMapping]).
  * - [exceptions] are what `draft-map` could not match ([MapDrafter]), one line each, for a person to resolve and then

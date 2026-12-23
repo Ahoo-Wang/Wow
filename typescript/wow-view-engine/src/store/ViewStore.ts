@@ -55,6 +55,10 @@ export interface ViewStore {
    * a store that keeps no system views refuses it (`FORBIDDEN` or
    * `INVALID`). Publishing is a copy: the view it was made from is not
    * touched. The engine never sends `stored` itself; the store sets it.
+   *
+   * The id it answers is never another view's, not even a deleted one's: the
+   * boards that show a deleted view and the preferences keep naming it, and
+   * would show the new view in its place.
    */
   create(
     input: Omit<ViewInstance, 'id' | 'revision'>,

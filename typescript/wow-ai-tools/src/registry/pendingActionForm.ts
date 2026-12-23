@@ -37,6 +37,30 @@ export interface PendingSubmitWaiter {
   readonly cleanupAbort: () => void;
 }
 
+/**
+ * What a submission nobody waits for any more answers. A waiter is there from
+ * the moment the run starts, so what it sent is under way.
+ */
+function unanswered(why: string): FormSubmitResult {
+  return {
+    ok: false,
+    code: 'outcome_unknown',
+    message: `${why} after the submission was sent: whether it took is unknown.`,
+  };
+}
+
+/** Settles the waiter, if there is one, of a submission nobody waits for any more. */
+export function abandonSubmitWaiter(
+  waiterRef: { current: PendingSubmitWaiter | null },
+  why: string,
+): void {
+  const waiter = waiterRef.current;
+  if (!waiter) return;
+  waiterRef.current = null;
+  waiter.cleanupAbort();
+  waiter.resolve(unanswered(why));
+}
+
 export interface PendingActionHandleRefs {
   readonly controllerRef: { readonly current: RecordActionsController | null };
   readonly waiterRef: { current: PendingSubmitWaiter | null };
@@ -384,11 +408,7 @@ export function createPendingActionHandle(
             refs.waiterRef.current = null;
           }
           refs.controllerRef.current?.stop();
-          resolve({
-            ok: false,
-            code: 'aborted',
-            message: 'Action submission was aborted.',
-          });
+          resolve(unanswered('The call was stopped'));
         };
         signal.addEventListener('abort', onAbort, { once: true });
         refs.waiterRef.current = {
@@ -401,6 +421,50 @@ export function createPendingActionHandle(
         current.confirm();
       });
     },
+  };
+}
+
+/** What a run came to, told whole: no record is left out of what it lists. */
+function resultOf(
+  outcome: NonNullable<RecordActionsController['outcome']>,
+): FormSubmitResult {
+  const { succeeded, failed, refused, unknown, skipped } = outcome;
+  const reasonsOf = (records: typeof failed) =>
+    records.map(({ key, reason }) => ({ key, reason }));
+  const data = {
+    doneCount: succeeded.length,
+    doneKeys: [...succeeded],
+    ...(failed.length > 0 ? { failed: reasonsOf(failed) } : {}),
+    ...(refused.length > 0 ? { refused: reasonsOf(refused) } : {}),
+    ...(unknown.length > 0 ? { unknown: reasonsOf(unknown) } : {}),
+    ...(skipped.length > 0 ? { notStarted: [...skipped] } : {}),
+  };
+  if (unknown.length > 0)
+    return {
+      ok: false,
+      code: 'outcome_unknown',
+      message: unknown[0].reason,
+      data,
+    };
+  if (skipped.length > 0)
+    return {
+      ok: false,
+      code: 'aborted',
+      message: `Action run was stopped: done for ${succeeded.length} record(s), not started for ${skipped.length}.`,
+      data,
+    };
+  const [first] = [...failed, ...refused];
+  if (first !== undefined)
+    return {
+      ok: false,
+      code: 'failed',
+      message: first.reason || 'Action execution failed.',
+      data,
+    };
+  return {
+    ok: true,
+    message: `Completed for ${succeeded.length} record(s).`,
+    data,
   };
 }
 
@@ -449,43 +513,15 @@ export function settlePendingSubmitWaiter(
   if (outcomeChanged) {
     waiterRef.current = null;
     waiter.cleanupAbort();
-    if (outcome.skipped.length > 0 && outcome.succeeded.length === 0) {
-      waiter.resolve({
-        ok: false,
-        code: 'aborted',
-        message: 'Action run was stopped.',
-      });
-      return;
-    }
-    if (
-      outcome.failed.length === 0 &&
-      outcome.refused.length === 0 &&
-      outcome.unknown.length === 0
-    ) {
-      waiter.resolve({
-        ok: true,
-        message: `Completed for ${outcome.succeeded.length} record(s).`,
-        data: {
-          doneCount: outcome.succeeded.length,
-          doneKeys: [...outcome.succeeded],
-        },
-      });
-      return;
-    }
-    const firstFailure =
-      outcome.failed[0]?.reason ??
-      outcome.refused[0]?.reason ??
-      outcome.unknown[0]?.reason ??
-      'Action execution failed.';
-    waiter.resolve({
-      ok: false,
-      code: 'failed',
-      message: firstFailure,
-    });
+    waiter.resolve(resultOf(outcome));
     return;
   }
 
-  if (waiter.sawRunning || !hasOpenForm) {
+  if (waiter.sawRunning) {
+    abandonSubmitWaiter(waiterRef, 'The run ended without an outcome');
+    return;
+  }
+  if (!hasOpenForm) {
     waiterRef.current = null;
     waiter.cleanupAbort();
     waiter.resolve({
