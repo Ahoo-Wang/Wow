@@ -36,8 +36,9 @@ import java.io.File
  *
  * [STORED] leave the service's own history unreadable, which no version allows: each with the path it is reported at
  * and the text that names its fix. [BOTH] of them break a client too. [WIRE] break a client alone, which a later major
- * may; so do [READABLE], the shapes the service still reads (Wow's JSON ignores a name the class does not have, and a
- * snapshot that does not read is replayed from the log).
+ * may; so do [READABLE], the shapes the service still reads (a field its class names as given up or reads as another
+ * property, and a state, whose snapshot that does not read is replayed from the log). [LOST] are the fields an event's
+ * class no longer reads and does not name (#10338): no version and no flag lets them pass.
  */
 internal object HistoryRows {
     const val EVENT = "$CART.events[ItemAdded]"
@@ -81,12 +82,29 @@ internal object HistoryRows {
         .def("shop.Card", CARD)
         .def("shop.Wallet", WALLET)
 
-    /** `ItemAdded` with [changes] to its properties (null removes one), requiring [required]. */
-    private fun Manifest.event(vararg changes: Pair<String, Any?>, required: List<String> = REQUIRED): Manifest {
+    /** `ItemAdded` with [changes] to its properties (null removes one), requiring [required], and saying [names]. */
+    private fun Manifest.event(
+        vararg changes: Pair<String, Any?>,
+        required: List<String> = REQUIRED,
+        names: Map<String, Any?> = emptyMap(),
+    ): Manifest {
         val properties = PROPERTIES.toMutableMap()
         changes.forEach { (name, schema) -> if (schema == null) properties.remove(name) else properties[name] = schema }
-        return def("shop.ItemAdded", schema(*properties.toList().toTypedArray(), required = required))
+        return def("shop.ItemAdded", schema(*properties.toList().toTypedArray(), required = required) + names)
     }
+
+    private fun givenUp(vararg names: String) = mapOf("x-wow-given-up" to names.toList())
+
+    private fun readAs(property: String, vararg names: String) =
+        mapOf("x-wow-json-alias" to mapOf(property to names.toList()))
+
+    /** A payment told by its type id, `kind`, so that a field one of its subtypes loses is told as that subtype's. */
+    private fun told(card: Map<String, Any?>): Manifest = HISTORY
+        .def("shop.Card", card)
+        .def("shop.Wallet", schema("kind" to mapOf("const" to "wallet"), required = listOf("kind")))
+    private val KIND = "kind" to mapOf("const" to "card")
+    private val TOLD_CARD = schema(KIND, "number" to STRING, "holder" to STRING, required = listOf("kind", "number"))
+    private val CARD_LESS = schema(KIND, "number" to STRING, required = listOf("kind", "number"))
 
     /** One change: its [name], the Manifest built after it, where it is reported and what its text names. */
     class Row(
@@ -269,16 +287,40 @@ internal object HistoryRows {
 
     /** What reads still: the readers' break alone, each kept as it was (#8431). */
     val READABLE = listOf(
-        Row("an event's field removed", HISTORY.event("note" to null), "$EVENT.schema.note", "field removed"),
         Row(
-            "an event's open object closed at the same revision",
-            HISTORY,
-            "$EVENT.schema{}",
-            "no value accepted any more",
-            baseline = HISTORY.def("shop.ItemAdded", ITEM_ADDED + ("additionalProperties" to true)),
+            "an event's field removed, given up by its class",
+            HISTORY.event("note" to null, names = givenUp("note")),
+            "$EVENT.schema.note",
+            "field removed",
         ),
         Row(
-            "an alternative's field removed",
+            "an event's field renamed, read under its former name too",
+            HISTORY.event("note" to null, "remark" to NOTE, names = readAs("remark", "note")),
+            "$EVENT.schema.note",
+            "field removed",
+        ),
+        Row(
+            "a nested value's field removed, given up by the value's class",
+            HISTORY.def("shop.Line", schema("sku" to STRING, required = listOf("sku")) + givenUp("qty")),
+            "$EVENT.schema.line.qty",
+            "field removed",
+        ),
+        Row(
+            "a subtype's field removed, given up by the subtype",
+            told(CARD_LESS + givenUp("holder")),
+            "$EVENT.schema.payment.anyOf[0]",
+            "alternative no longer accepted",
+            baseline = told(TOLD_CARD),
+        ),
+        Row(
+            "a field removed at a raised revision",
+            HISTORY.itemAdded { it.copyWith(revision = 3) }.event("note" to null),
+            "$EVENT.schema.note",
+            "field removed",
+        ),
+        // A union whose subtypes no type id tells apart is not entered (#10491).
+        Row(
+            "a field removed of a subtype no type id tells",
             HISTORY.def("shop.Card", schema("number" to STRING, required = listOf("number"))),
             "$EVENT.schema.payment.anyOf[0]",
             "alternative no longer accepted",
@@ -294,6 +336,79 @@ internal object HistoryRows {
             HISTORY.def("shop.CartState", schema("items" to mapOf("type" to "array", "items" to INTEGER))),
             "$CART.state.items[]",
             "type narrowed",
+        ),
+    )
+
+    /** Fields an event's class no longer reads and does not name, each a readers' break beside or none (#10338). */
+    val LOST = listOf(
+        Row(
+            "an event's field removed",
+            HISTORY.event("note" to null),
+            "$EVENT.schema.note",
+            "@JsonAlias(\"note\") on the property that takes the value over, or @JsonIgnoreProperties(\"note\")",
+        ),
+        Row(
+            "an event's field renamed in place",
+            HISTORY.event("note" to null, "remark" to NOTE),
+            "$EVENT.schema.note",
+            "has no field 'note' any more, and Wow's JSON leaves out a name the class does not have",
+        ),
+        Row(
+            "a field removed beside one the class gives up already",
+            HISTORY.event("note" to null, "label" to null, names = givenUp("label")),
+            "$EVENT.schema.note",
+            "@JsonIgnoreProperties(\"label\", \"note\")",
+        ),
+        Row(
+            "two fields removed, told with one line to copy",
+            HISTORY.event("note" to null, "label" to null),
+            "$EVENT.schema.label",
+            "@JsonIgnoreProperties(\"label\", \"note\")",
+        ),
+        Row(
+            "a field that became computed",
+            HISTORY.event("note" to NOTE + ("readOnly" to true)),
+            "$EVENT.schema.note",
+            "@JsonIgnoreProperties(value = [\"note\"], allowGetters = true)",
+        ),
+        Row(
+            "a field renamed, read as a property that does not take what was stored",
+            HISTORY.event("note" to null, "remark" to INTEGER, names = readAs("remark", "note")),
+            "$EVENT.schema.note",
+            "remark (@JsonAlias) reads field 'note'",
+        ),
+        Row(
+            "a field lost inside the value another property takes over",
+            HISTORY.event("line" to null, "row" to mapOf("\$ref" to ref("shop.Row")), names = readAs("row", "line"))
+                .def("shop.Row", schema("sku" to STRING, required = listOf("sku"))),
+            "$EVENT.schema.row.qty",
+            REVISED,
+        ),
+        Row(
+            "a nested value's field removed",
+            HISTORY.def("shop.Line", schema("sku" to STRING, required = listOf("sku"))),
+            "$EVENT.schema.line.qty",
+            REVISED,
+        ),
+        Row(
+            "a subtype's field removed",
+            told(CARD_LESS),
+            "$EVENT.schema.payment.anyOf[0].holder",
+            "@JsonIgnoreProperties(\"holder\")",
+            baseline = told(TOLD_CARD),
+        ),
+        Row(
+            "an event's open object closed",
+            HISTORY,
+            "$EVENT.schema{}",
+            "only a new revision keeps them. $REVISED",
+            baseline = HISTORY.def("shop.ItemAdded", ITEM_ADDED + ("additionalProperties" to true)),
+        ),
+        Row(
+            "a map turned into a class of properties",
+            HISTORY.event("counts" to schema("total" to INT64)),
+            "$EVENT.schema.counts{}",
+            "only a new revision keeps them. $REVISED",
         ),
     )
 

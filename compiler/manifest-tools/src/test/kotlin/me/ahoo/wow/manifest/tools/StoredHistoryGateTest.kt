@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.HistoryRows.BOTH
+import me.ahoo.wow.manifest.tools.HistoryRows.LOST
 import me.ahoo.wow.manifest.tools.HistoryRows.OWNER
 import me.ahoo.wow.manifest.tools.HistoryRows.READABLE
 import me.ahoo.wow.manifest.tools.HistoryRows.Row
@@ -92,6 +93,19 @@ class StoredHistoryGateTest {
                 row.fix,
                 "record it with -Pwow.manifest.discardHistory.",
             )
+            Baseline.read(baseline).assert().isEqualTo(Baseline.of(row.baseline, 10))
+        }
+
+    @TestFactory
+    fun `a field an event's class no longer reads and does not name should fail on every line, and no flag record it`() =
+        table(LOST) { row, version ->
+            given(row, version)
+            val told = arrayOf(" field(s) of its stored events that no class reads any more, ", "  - ${row.path}: ", row.fix)
+            assertThrows<IllegalStateException> { gate() }.message.assert().contains("The Manifest of $OWNER has ", *told)
+                .doesNotContain("discardHistory")
+            assertThrows<IllegalStateException> {
+                ManifestTools.recordBaseline(current, baseline, true, recordReport, OWNER, discardHistory = true)
+            }.message.assert().contains("$OWNER refuses to record ", *told).doesNotContain("discardHistory")
             Baseline.read(baseline).assert().isEqualTo(Baseline.of(row.baseline, 10))
         }
 
