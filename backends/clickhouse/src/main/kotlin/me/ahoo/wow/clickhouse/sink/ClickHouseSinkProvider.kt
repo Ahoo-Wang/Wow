@@ -212,7 +212,7 @@ class ClickHouseSinkProvider : SinkProvider {
          */
         @JvmField
         val ASYNC_INSERT: ProviderOption.Defaulted<Boolean> = ProviderOption.boolean(
-            "sink.async-insert",
+            "sink.async-insert.enabled",
             "whether ClickHouse server-side async_insert is enabled for the Sink's inserts, always with " +
                 "wait_for_async_insert=1 so checkpoints never advance before rows are flushed; false by default.",
             false,

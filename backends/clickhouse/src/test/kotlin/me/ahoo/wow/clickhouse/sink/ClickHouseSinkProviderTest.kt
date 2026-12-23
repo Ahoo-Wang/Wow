@@ -90,10 +90,10 @@ class ClickHouseSinkProviderTest {
         assertThrows<WowConfigurationException> {
             ClickHouseSinkProvider.options(config("sink.recheck-interval" to "0s"))
         }.key.assert().isEqualTo("wow.clickhouse.sink.recheck-interval")
-        ClickHouseSinkProvider.options(config("sink.async-insert" to "true")).asyncInsert.assert().isTrue()
+        ClickHouseSinkProvider.options(config("sink.async-insert.enabled" to "true")).asyncInsert.assert().isTrue()
         assertThrows<WowConfigurationException> {
-            ClickHouseSinkProvider.options(config("sink.async-insert" to "maybe"))
-        }.key.assert().isEqualTo("wow.clickhouse.sink.async-insert")
+            ClickHouseSinkProvider.options(config("sink.async-insert.enabled" to "maybe"))
+        }.key.assert().isEqualTo("wow.clickhouse.sink.async-insert.enabled")
         assertThrows<WowConfigurationException> {
             ClickHouseSinkProvider.options(config("sink.include-client-facts" to "maybe"))
         }.key.assert().isEqualTo("wow.clickhouse.sink.include-client-facts")

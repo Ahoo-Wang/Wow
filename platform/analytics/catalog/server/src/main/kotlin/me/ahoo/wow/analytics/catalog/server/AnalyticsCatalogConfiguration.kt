@@ -27,7 +27,6 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -323,10 +322,11 @@ class AnalyticsCatalogConfiguration {
      * Elects a single active watcher across multi-replica deployments by gating warehouse polling on partition 0
      * ownership of `analytics-catalog`; single-node deployments and standalone tests without a context node stay active.
      */
-    @OptIn(InternalWowApi::class)
     private fun watcherLeaderOf(node: ObjectProvider<ServiceNode>): () -> Boolean = {
-        val context = node.ifAvailable?.contexts?.get(AnalyticsCatalogContext.NAME)
-        context == null || 0 in context.ownership.owned
+        val serviceNode = node.ifAvailable
+        serviceNode == null ||
+            AnalyticsCatalogContext.NAME !in serviceNode.hostedContexts ||
+            0 in serviceNode.ownedPartitions(AnalyticsCatalogContext.NAME)
     }
 
     /** The settings under `wow.clickhouse`, keys relative to it, as the Sink and the dataset backend read them. */

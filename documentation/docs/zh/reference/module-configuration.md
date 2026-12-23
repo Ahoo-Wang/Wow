@@ -32,7 +32,7 @@ The analytics catalog service's settings, `wow.analytics.catalog.*`: the warehou
 | --- | --- | --- | --- |
 | `wow.analytics.catalog.connection` | `String` | `default` | The name of the warehouse connection, the first part of each source's id. |
 | `wow.analytics.catalog.databases` | `List<String>` |  | The databases whose tables and views are sources; `wow.clickhouse.database` when empty. |
-| `wow.analytics.catalog.refresh-interval` | `Duration` | `PT30S` | How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date. |
+| `wow.analytics.catalog.refresh-interval` | `Duration` | `PT2M` | How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date. |
 | `wow.analytics.catalog.require-publication-approval` | `Boolean` | `false` | Whether every publication takes an approver (`ApproveDatasetPublication`); a publication that reads sensitive values other than into a column that masks them, joins a source without its access policy (`REFERENCE_ONLY`), or lowers a protection, takes one either way. |
 | `wow.analytics.catalog.require-source-approval` | `Boolean` | `false` | Whether a dataset reads only the sources an approver approved (`ApproveSource`). |
 | `wow.analytics.catalog.trusted-writers` | `Map<String,List<String>>` |  | By warehouse account, the contexts whose tables the `wow_catalog` rows of that account are trusted to describe: the account each context's Sink inserts as. Nobody is trusted by default. |

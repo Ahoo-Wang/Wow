@@ -114,6 +114,7 @@ class ElasticsearchSnapshotStore internal constructor(
         removedUnder = ::removedUnder,
     )
     private val documents = ElasticsearchGuardedDocuments(client, refresh, indexes::forget)
+    private val registry = ElasticsearchSnapshotRegistry(names, context, store, indexes, documents)
 
     /**
      * Nothing to create up front: each aggregate type's index is created on its first use, since the store does not
@@ -534,139 +535,22 @@ class ElasticsearchSnapshotStore internal constructor(
         }
     }
 
-    override suspend fun table(type: AggregateType): SnapshotTable? {
-        require(type.context == context) { "$type is not in context $context." }
-        val index = indexes.tables()
-        val id = names.snapshots(context, type.name)
-        val stored = documents.read(index, id) ?: return null
-        val table = ElasticsearchSnapshotTables.tableOf(stored.source, id, index, store)
-        // A record says removed whatever is behind the alias now: an index put back is not served.
-        if (table.removed) {
-            indexes.removed(type.name)
-            return table
-        }
-        // Renewed, by this node or another: served again.
-        indexes.served(type.name)
-        // Its index is made sure of once it has a record: one found missing records it removed.
-        val asked = !indexes.ensured(type.name)
-        if (indexes.of(type.name) == null) return table.copyWith(removed = true)
-        // The alias asked, a removal mark that lost to a renewal meanwhile leaves the renewed record: read again.
-        return if (asked) table(type) else table
-    }
+    override suspend fun table(type: AggregateType): SnapshotTable? = registry.table(type)
 
-    override suspend fun claim(type: AggregateType, revision: Int, fill: SnapshotFill, lower: Boolean): SnapshotTable {
-        require(type.context == context) { "$type is not in context $context." }
-        require(revision >= 1) { "A state revision starts at 1." }
-        // The index before the record: an index missing under a record was removed, not yet created.
-        indexes.of(type.name)
-        val index = indexes.tables()
-        val id = names.snapshots(context, type.name)
-        documents.decide(index, id, refresh = Refresh.False) { stored ->
-            when {
-                stored == null -> {
-                    val created = SnapshotTable(revision, rebuilding = revision != 1, backfilled = false, fill = fill)
-                    Decision.Write(ElasticsearchSnapshotTables.document(stored, created), true)
-                }
-                else -> {
-                    val claimed = ElasticsearchSnapshotTables.tableOf(stored.source, id, index, store)
-                    val changes = if (lower) claimed.revision != revision else claimed.revision < revision
-                    if (changes) {
-                        val raised = claimed.copyWith(revision = revision, rebuilding = true)
-                        Decision.Write(ElasticsearchSnapshotTables.document(stored, raised), true)
-                    } else {
-                        Decision.Keep(true)
-                    }
-                }
-            }
-        }
-        return ElasticsearchSnapshotTables.tableOf(checkNotNull(documents.read(index, id)).source, id, index, store)
-    }
+    override suspend fun claim(type: AggregateType, revision: Int, fill: SnapshotFill, lower: Boolean): SnapshotTable =
+        registry.claim(type, revision, fill, lower)
 
-    /**
-     * Makes [type]'s index when it is missing, then resets its record while its generation is below [generation]
-     * (`SnapshotRebuildStore.renew`), guarded by the read as every write of the registry is; the record after, or null
-     * when it has none.
-     */
-    override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? {
-        require(type.context == context) { "$type is not in context $context." }
-        val index = indexes.tables()
-        val id = names.snapshots(context, type.name)
-        val recorded = documents.read(index, id)?.source?.let {
-            ElasticsearchSnapshotTables.tableOf(it, id, index, store)
-        } ?: return null
-        if (recorded.generation >= generation) {
-            return recorded
-        }
-        // The index before the record, as at a first claim: a reset record never stands over a missing index.
-        indexes.make(type.name)
-        documents.decide(index, id, refresh = Refresh.False) { stored ->
-            val table = stored?.source?.let { ElasticsearchSnapshotTables.tableOf(it, id, index, store) }
-            if (table == null || table.generation >= generation) {
-                Decision.Keep(true)
-            } else {
-                val renewed = table.copyWith(
-                    backfilled = false,
-                    fill = SnapshotFill.BACKFILL,
-                    removed = false,
-                    generation = generation,
-                )
-                Decision.Write(ElasticsearchSnapshotTables.document(stored, renewed), true)
-            }
-        }
-        indexes.served(type.name)
-        return ElasticsearchSnapshotTables.tableOf(checkNotNull(documents.read(index, id)).source, id, index, store)
-    }
+    override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = registry.renew(type, generation)
 
-    /** Marks [type]'s table backfilled while its record is at [revision] and [generation], guarded by the read. */
-    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? {
-        require(type.context == context) { "$type is not in context $context." }
-        val index = indexes.tables()
-        val id = names.snapshots(context, type.name)
-        var marked: SnapshotTable? = null
-        documents.decide(index, id, refresh = Refresh.False) { stored ->
-            val claimed = stored?.source?.let { ElasticsearchSnapshotTables.tableOf(it, id, index, store) }
-            val changed = claimed?.takeIf { it.revision == revision && it.generation == generation }
-                ?.copyWith(backfilled = true)
-            marked = changed
-            when {
-                changed == null -> Decision.Keep(false)
-                changed == claimed -> Decision.Keep(true)
-                else -> Decision.Write(ElasticsearchSnapshotTables.document(stored, changed), true)
-            }
-        }
-        return marked
-    }
+    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+        registry.markBackfilled(type, revision, generation)
 
     override suspend fun mark(
         type: AggregateType,
         revision: Int,
         rebuilding: Boolean?,
         backfilled: Boolean?,
-    ): SnapshotTable? {
-        require(type.context == context) { "$type is not in context $context." }
-        val index = indexes.tables()
-        val id = names.snapshots(context, type.name)
-        var marked: SnapshotTable? = null
-        documents.decide(index, id, refresh = Refresh.False) { stored ->
-            val claimed = stored?.source?.let { ElasticsearchSnapshotTables.tableOf(it, id, index, store) }
-            if (claimed == null || claimed.revision != revision) {
-                marked = null
-                Decision.Keep(false)
-            } else {
-                val changed = claimed.copyWith(
-                    rebuilding = rebuilding ?: claimed.rebuilding,
-                    backfilled = backfilled ?: claimed.backfilled,
-                )
-                marked = changed
-                if (changed == claimed) {
-                    Decision.Keep(true)
-                } else {
-                    Decision.Write(ElasticsearchSnapshotTables.document(stored, changed), true)
-                }
-            }
-        }
-        return marked
-    }
+    ): SnapshotTable? = registry.mark(type, revision, rebuilding, backfilled)
 
     /** The snapshots a rebuild at state [revision] has to rewrite: of another state revision, or marked stale. */
     private fun pendingAt(revision: Int): Query = Query.of { query ->

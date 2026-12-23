@@ -63,7 +63,7 @@ internal class MongoSnapshotTables(
      * Steady-state interval between `listIndexes()` checks of a healthy collection under [checked]: starts short
      * (`5s`, `30s`) after startup, renewal, or invalidation, then settles to this cap (`5m` by default) so steady-state
      * maintenance rounds do not flood `mongos`/shards with `listIndexes()` every 5 seconds while preserving bounded
-     * D497 dropped-collection detection.
+     * dropped-collection detection.
      */
     private val indexCheckInterval: Duration = DEFAULT_INDEX_CHECK_INTERVAL,
     private val time: TimeSource = TimeSource.Monotonic,

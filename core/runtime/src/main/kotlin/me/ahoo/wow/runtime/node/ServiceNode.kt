@@ -299,6 +299,12 @@ class ServiceNode @InternalWowApi constructor(
     /** The names of the bounded contexts the node hosts. */
     val hostedContexts: Set<String> get() = contexts.keys
 
+    /**
+     * The log partitions of [context] that this node currently owns, or an empty set when this node does not host
+     * [context] or holds none of its partitions.
+     */
+    fun ownedPartitions(context: String): Set<Int> = contexts[context]?.ownership?.owned ?: emptySet()
+
     /** The node's clock: every wall time the node reads, its timers', leases' and waits' alike. */
     val clock: Clock get() = assembly.clock
 

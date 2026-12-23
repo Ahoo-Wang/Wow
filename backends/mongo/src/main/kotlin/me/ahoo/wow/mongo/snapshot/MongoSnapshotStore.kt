@@ -31,13 +31,11 @@ import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
 import com.mongodb.client.model.Updates
-import com.mongodb.connection.ClusterType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoDatabases
@@ -45,9 +43,7 @@ import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoNames
-import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.MongoPoolGauge
-import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoStoreProvider
@@ -62,7 +58,6 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
-import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
@@ -79,7 +74,6 @@ import org.bson.BsonMinKey
 import org.bson.BsonString
 import org.bson.Document
 import org.bson.conversions.Bson
-import tools.jackson.core.JacksonException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 
@@ -523,90 +517,27 @@ class MongoSnapshotStore(
      * `_id` fast path instead of `IXSCAN` + `FETCH`, and with `tenant_id` and `aggregate_id` on a sharded cluster so
      * `mongos` targets one shard (#8930).
      */
-    internal fun loadFilter(ref: AggregateRef): Bson =
-        if (sharded || isShardedTopology()) keyFilter(ref) else Filters.eq(ID, keyOf(ref))
+    internal fun loadFilter(ref: AggregateRef): Bson = MongoSnapshotDocuments.loadFilter(ref, sharded, client)
 
     /**
      * The filter of a batch [loadAll]: `_id: { $in: [...] }` alone on replica sets/standalone, and with `tenant_id`
      * and `aggregate_id` shard-key predicates on sharded topologies so `mongos` targets owning shards instead of
      * scatter-gathering across the cluster.
      */
-    internal fun loadAllFilter(refs: Collection<AggregateRef>): Bson {
-        val unique = refs.toList()
-        if (!sharded && !isShardedTopology()) {
-            return Filters.`in`(ID, unique.map(::keyOf))
-        }
-        if (unique.size == 1) {
-            return keyFilter(unique.single())
-        }
-        val tenants = unique.map { it.tenantId }.distinct()
-        val tenantFilter = if (tenants.size == 1) {
-            Filters.eq(TENANT_ID, tenants.single())
-        } else {
-            Filters.`in`(TENANT_ID, tenants)
-        }
-        return Filters.and(
-            Filters.`in`(ID, unique.map(::keyOf)),
-            tenantFilter,
-            Filters.`in`(AGGREGATE_ID, unique.map { it.id }.distinct()),
-        )
-    }
+    internal fun loadAllFilter(refs: Collection<AggregateRef>): Bson =
+        MongoSnapshotDocuments.loadAllFilter(refs, sharded, client)
 
-    private fun isShardedTopology(): Boolean {
-        val type = client.clusterDescription.type
-        return type == ClusterType.SHARDED || type == ClusterType.LOAD_BALANCED
-    }
+    private fun keyFilter(ref: AggregateRef): Bson = MongoSnapshotDocuments.keyFilter(ref)
 
-    private fun keyFilter(ref: AggregateRef): Bson = Filters.and(
-        Filters.eq(ID, keyOf(ref)),
-        Filters.eq(TENANT_ID, ref.tenantId),
-        Filters.eq(AGGREGATE_ID, ref.id),
-    )
-
-    /**
-     * The snapshot of [document], or null when its schedules hold a rule or misfire this version of Wow cannot read
-     * (a later version's): warned of once per value and skipped whole so the caller replays from the log instead of
-     * poisoning a batch or overwriting the schedule.
-     */
-    internal fun snapshotOf(type: AggregateType, document: Document): SnapshotRecord? {
-        val schedules = document.get(SCHEDULES, Document::class.java)?.let { stored ->
-            try {
-                stored.keys.associateWith { key ->
-                    val rule = stored.get(key) as? Document ?: run {
-                        unknown.warn(SCHEDULES, "unexpected")
-                        return null
-                    }
-                    MongoRules.of(rule)
-                }
-            } catch (failure: JacksonException) {
-                val (field, value) = MongoRules.unreadableForWarning(failure, SCHEDULES)
-                unknown.warn(field, value)
-                return null
-            }
-        }.orEmpty()
-        return SnapshotRecord(
-            ref = type.ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID)),
-            version = document.getInteger(VERSION),
-            schemaFingerprint = document.getString(SCHEMA_FINGERPRINT),
-            state = ExactBson.json(document.get(STATE, Document::class.java)),
-            scope = Scope(document.getString(OWNER_ID), document.getString(SPACE_ID)),
-            deleted = document.getBoolean(DELETED),
-            firstEventTime = document.getLong(FIRST_EVENT_TIME),
-            lastEventTime = document.getLong(LAST_EVENT_TIME),
-            access = AccessValues.normalized(document.get(ACCESS, Document::class.java)),
-            operator = MongoOperators.of(document.get(OPERATOR, Document::class.java)),
-            firstOperator = MongoOperators.of(document.get(FIRST_OPERATOR, Document::class.java)),
-            schedules = schedules,
-            stateRevision = document.getInteger(STATE_REVISION),
-        )
-    }
+    internal fun snapshotOf(type: AggregateType, document: Document): SnapshotRecord? =
+        MongoSnapshotDocuments.snapshotOf(type, document)
 
     internal companion object {
         /** The version of this layout. */
         const val FORMAT = 1
 
         /** The schedule values of a later version this JVM's snapshot stores read, each warned of once. */
-        internal val unknown = UnknownStoredValues("the snapshots")
+        internal val unknown: UnknownStoredValues get() = MongoSnapshotDocuments.unknown
 
         /** [catchUpWritesInFlight] with a pool of 64 connections or more, or an unknown one. */
         const val CATCH_UP_WRITES_IN_FLIGHT = 16

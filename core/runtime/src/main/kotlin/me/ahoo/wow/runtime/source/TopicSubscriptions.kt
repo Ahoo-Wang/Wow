@@ -596,13 +596,3 @@ class TopicSubscriptions internal constructor(
         val logger = KotlinLogging.logger {}
     }
 }
-
-/**
- * Refusal to join [topic] when its partition count ([partitions]) is not a valid Wow partition count
- * ([Partitioner.isValidPartitions]): most likely auto-created by the broker at `num.partitions`.
- */
-internal class InvalidTopicPartitionsException(val topic: String, val partitions: Int) : IllegalStateException(
-    "Topic $topic has $partitions partitions, which is not a valid Wow partition count " +
-        "(a power of two dividing ${Partitioner.SLOTS}): probably created by the broker's topic auto-creation " +
-        "(auto.create.topics.enable / num.partitions). Alter or recreate the topic with a valid Wow partition count.",
-)
