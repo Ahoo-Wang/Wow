@@ -406,10 +406,15 @@ internal class SchemaCompatibility(
             }
         }
 
-        /** A [property] added at [path], [required] or not ([rollout]), beside an [unwrapped] member or not. */
+        /**
+         * A [property] added at [path], [required] or not ([rollout]), beside an [unwrapped] member or not. Snapshots that
+         * stay without a required one are told of as of an optional one: most states are classes whose body declares their
+         * properties, and the schema requires each of those that is never null (#7706, #10332).
+         */
         private fun added(path: String, property: Any?, required: Boolean, unwrapped: Boolean) = when {
             !required -> rollout(path, property, unwrapped)
             commandBody -> narrowed(path, "required field added: $REQUIRED_ROLLOUT")
+            rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
             else -> narrowed(path, "required field added")
         }
 

@@ -154,10 +154,12 @@ private fun Changes.compareState(
         }
 
         else -> list += schemaChanges.map {
-            if (it.kind != ChangeKind.BREAKING) {
-                it
-            } else {
-                it.copy(
+            when {
+                it.kind != ChangeKind.BREAKING -> it
+                // It names the state revision to write, for the snapshots: the change is a break at that one too.
+                SNAPSHOTS_STAY in it.description ->
+                    it.copy(description = "${it.description}; the change stays breaking, as $readers read the state")
+                else -> it.copy(
                     description = "${it.description}: $readers read the state, which a new state revision " +
                         "does not change",
                 )
@@ -167,12 +169,12 @@ private fun Changes.compareState(
     readerBreaks("$path.state", baseline.state.schema, current.state.schema, schemaChanges, exposure.state)
 }
 
-/** The mark of [snapshotsStay] in an additive change: [BaselineGate] warns of each one it records. */
+/** The mark of [snapshotsStay] in a change, additive or breaking: [BaselineGate] warns of each one it records. */
 internal const val SNAPSHOTS_STAY = "stored snapshots stay without it"
 
 /**
- * What a state's field leaves behind when it is added without a new state revision, and is never null or computed: for
- * how long, what a query makes of it, and the [stateRevision] to write to have the snapshots written again.
+ * What a state's field leaves behind when it is added without a new state revision, and is never null, required or
+ * computed: for how long, what a query makes of it, and the [stateRevision] to write to have the snapshots written again.
  */
 internal fun snapshotsStay(stateRevision: Int): String =
     "$SNAPSHOTS_STAY until their aggregates commit again, and a query takes it as null there: one by its value misses " +

@@ -116,7 +116,7 @@ internal fun Comparison.compareAlternatives(
         val matches = newAlternatives.indices.mapNotNull { candidate ->
             val at = "$path.$keyword[$candidate]"
             trial(at, alternative, newAlternatives[candidate])?.let { candidate to it }
-        }
+        }.ifEmpty { gained("$path.$keyword", alternative, newAlternatives) }
         val match = matches.firstOrNull { it.second.unchanged } ?: matches.firstOrNull()
         if (match == null) {
             // A stored value a current alternative still reads, a name it lost aside, reads (#8431).
@@ -138,6 +138,20 @@ internal fun Comparison.compareAlternatives(
     if (keyword == ONE_OF) {
         compareExclusive(path, newAlternatives, newAlternatives.indices.filter { matched[it] != true })
     }
+}
+
+/**
+ * The place among the current [alternatives] of the baseline's [alternative], still written as it was, whose class only
+ * gained fields that the stored snapshots stay without ([snapshotsStay]), with its comparison, or none: each such
+ * field is named, breaking as it is, rather than the alternative reported as no longer accepted (#10332).
+ */
+private fun Comparison.gained(path: String, alternative: Any?, alternatives: List<*>): List<Pair<Int, Comparison>> {
+    val index = alternatives.indexOf(alternative)
+    if (rewriteRevision == null || index < 0) return emptyList()
+    val same = schemas.Comparison(direction, commandBody, comparing.toMutableSet(), rewriteRevision)
+    same.compare("$path[$index]", alternative, alternative, null)
+    val named = same.changes.all { it.kind == ChangeKind.ADDITIVE || SNAPSHOTS_STAY in it.description }
+    return if (named) listOf(index to same) else emptyList()
 }
 
 /**

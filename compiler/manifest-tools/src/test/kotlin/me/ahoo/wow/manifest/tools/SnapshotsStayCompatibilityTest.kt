@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SnapshotManifest
@@ -24,6 +26,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
@@ -33,8 +36,8 @@ import java.io.File
 
 /**
  * A state gains a field while its state revision stays: the stored snapshots stay without it, and a query takes it as
- * null there, until their aggregates commit again. The check says so of a field that is never null and of a computed
- * one; a nullable field nobody has set is null (#10332).
+ * null there, until their aggregates commit again. The check says so of a field that is never null, whether the schema
+ * requires it or not, and of a computed one; a nullable field nobody has set is null (#10332).
  */
 class SnapshotsStayCompatibilityTest {
     private val nullable = mapOf("type" to listOf("string", "null"))
@@ -66,6 +69,13 @@ class SnapshotsStayCompatibilityTest {
         "ADDITIVE $CART.state.$path: optional field added: stored snapshots stay without it until their aggregates " +
             "commit again, and a query takes it as null there: one by its value misses them; write " +
             "@AggregateRoot(stateRevision = $revision) to have them written again"
+
+    /** A field the schema requires: a break at any state revision, whose snapshots lack it all the same. */
+    private fun breaks(path: String): String =
+        "BREAKING $CART.state.$path: required field added: stored snapshots stay without it until their aggregates " +
+            "commit again, and a query takes it as null there: one by its value misses them; write " +
+            "@AggregateRoot(stateRevision = 2) to have them written again; the change stays breaking, as the state " +
+            "read's clients and the snapshot query's clients and the subscribers of its published stream read the state"
 
     private fun plain(path: String): String = "ADDITIVE $CART.state.$path: optional field added"
 
@@ -109,6 +119,11 @@ class SnapshotsStayCompatibilityTest {
                 listOf(plain("urgent")),
             ),
             Triple(
+                "with snapshots until now",
+                before to service("urgent" to urgent).snapshots(enabled = false),
+                listOf(plain("urgent")),
+            ),
+            Triple(
                 "with snapshots from now on",
                 before.snapshots(enabled = false) to service("urgent" to urgent),
                 listOf(plain("urgent")),
@@ -116,6 +131,82 @@ class SnapshotsStayCompatibilityTest {
         ).map { (name, sides, expected) ->
             dynamicTest(name) {
                 changesOfState(sides.first, sides.second).assert().containsExactlyInAnyOrderElementsOf(expected)
+            }
+        }
+    }
+
+    /** A state as most are written: its properties in the class body, each of which Wow's JSON always writes. */
+    class BodyState {
+        var checkouts: Int = 0
+            private set
+
+        var urgent: Boolean = false
+            private set
+
+        var note: String? = null
+            private set
+    }
+
+    /** A state read through its constructor, whose parameter without a default no stored snapshot may lack. */
+    data class ConstructorState(val checkouts: Int = 0, val urgent: Boolean = false, val opened: Boolean)
+
+    data class Price(val amount: Long, val currency: String, val rounded: Boolean = false)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(Payment.Card::class, name = "card"),
+        JsonSubTypes.Type(Payment.Transfer::class, name = "transfer"),
+    )
+    sealed interface Payment {
+        data class Card(val price: Price?) : Payment
+
+        data class Transfer(val account: String) : Payment
+    }
+
+    class HoldingState {
+        var total: Price = Price(0, "EUR")
+        var parts: List<Price> = emptyList()
+        var discount: Price? = null
+        var payment: Payment = Payment.Transfer("a")
+    }
+
+    /** A service whose cart has the state [type], its schema as the build writes it. */
+    private fun generated(type: Class<*>): Manifest {
+        val written = SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(type))
+        return BASELINE.copyWith(defs = BASELINE.defs + written.defs)
+            .def("shop.CartState", SchemaIntrospectorFixtures.defOf(written, type))
+    }
+
+    /** This service before [type] had [property]. */
+    private fun Manifest.without(type: Class<*>, property: String): Manifest {
+        val def = SchemaIntrospectorFixtures.defOf(this, type)
+
+        @Suppress("UNCHECKED_CAST")
+        val properties = def.getValue("properties") as Map<String, Any?>
+        properties.keys.assert().contains(property)
+        val before = def + mapOf(
+            "properties" to properties - property,
+            "required" to (def["required"] as? List<*>).orEmpty() - property,
+        )
+        return copyWith(defs = defs.mapValues { (_, schema) -> if (schema == def) before else schema })
+    }
+
+    @TestFactory
+    fun `a field added to a state's class names the state revision to write, whatever the schema makes of it`(): List<DynamicTest> {
+        val held = listOf("total", "parts[]", "discount", "payment.anyOf[0].price")
+        return listOf(
+            Triple(BodyState::class.java, BodyState::class.java to "urgent", listOf(breaks("urgent"))),
+            Triple(BodyState::class.java, BodyState::class.java to "note", listOf(plain("note"))),
+            Triple(ConstructorState::class.java, ConstructorState::class.java to "urgent", listOf(stays("urgent"))),
+            Triple(ConstructorState::class.java, ConstructorState::class.java to "opened", listOf(breaks("opened"))),
+            Triple(HoldingState::class.java, Price::class.java to "rounded", held.map { stays("$it.rounded") }),
+            Triple(HoldingState::class.java, Price::class.java to "currency", held.map { breaks("$it.currency") }),
+        ).map { (state, added, expected) ->
+            val (type, property) = added
+            dynamicTest("${type.simpleName}.$property of ${state.simpleName}") {
+                val current = generated(state)
+                changesOfState(current.without(type, property), current)
+                    .assert().containsExactlyInAnyOrderElementsOf(expected)
             }
         }
     }
@@ -142,5 +233,22 @@ class SnapshotsStayCompatibilityTest {
         warnings.assert().isEmpty()
         record(service("note" to nullable, "urgent" to urgent))
         warnings.assert().containsExactly(stays("urgent").removePrefix("ADDITIVE "))
+    }
+
+    @Test
+    fun `recording such a field the schema requires as the baseline warns of it too`(@TempDir directory: File) {
+        val baseline = File(directory, "manifest/baseline.json")
+        val current = File(directory, "build/manifest.json")
+        val warnings = mutableListOf<String>()
+        fun record(manifest: Manifest) {
+            ManifestJson.write(manifest, current)
+            val report = File(directory, "build/baseline.txt")
+            ManifestTools.recordBaseline(current, baseline, true, report, "shop-server", warn = { warnings += it })
+        }
+        val after = generated(BodyState::class.java)
+        record(after.without(BodyState::class.java, "urgent"))
+        warnings.assert().isEmpty()
+        record(after)
+        warnings.assert().containsExactly(breaks("urgent").removePrefix("BREAKING "))
     }
 }
