@@ -31,9 +31,9 @@
  * answered only to a caller who reaches the aggregate as the first attempt
  * did, `If-Match` read as `EntityTags` reads it, the share and claim moved by
  * the saga one version later, the shared-dashboard refusal (a stored system
- * board counting as a shared one) said in the problem's detail, at most
- * 1,000 stored system views listed of a definition, problem+json with the
- * service's codes, and a 404 without a code for a route it does not serve.
+ * board counting as a shared one) said in the problem's detail, problem+json
+ * with the service's codes, and a 404 without a code for a route it does not
+ * serve.
  * The service's rules suite (`test/conformance/wowViewStoreService.ts`) holds
  * it and the real service (`typescript/integration-test/test/view-store/`) to
  * the same answers.

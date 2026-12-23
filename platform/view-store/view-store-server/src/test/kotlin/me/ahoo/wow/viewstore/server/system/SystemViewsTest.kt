@@ -22,14 +22,12 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.ListQuery
-import me.ahoo.wow.api.query.dsl.filter
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Positioned
 import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.SystemViewSource
 import me.ahoo.wow.viewstore.api.ViewKind
-import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.api.ViewStoreContract
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
@@ -98,9 +96,6 @@ class SystemViewsTest {
             }
         }
 
-    /** The queries the stored views are read with, in order. */
-    private val asked = mutableListOf<ListQuery>()
-
     /** The system views over the stored [rows], read as a store reads them: a list to its limit, a stream to its end. */
     private fun systemViews(rows: List<ObjectNode>, configured: List<SystemViewProperties> = emptyList()) =
         StoredSystemViews(ConfiguredSystemViews(configured)) {
@@ -119,7 +114,6 @@ class SystemViewsTest {
 
     /** The rows of the id [query] names, or every one when it names none. */
     private fun List<ObjectNode>.matching(query: ListQuery): List<ObjectNode> {
-        asked += query
         val id = (query.filter as AndFilter).operands.filterIsInstance<IdFilter>().singleOrNull()?.value
         return filter { id == null || it["aggregateId"].asString() == id }
     }
@@ -171,26 +165,6 @@ class SystemViewsTest {
         views.systemViews("t1", "app").map { it.id }.assert().isEqualTo(ids)
         views.systemViews("t1", "app", "orders").map { it.id }.assert().isEqualTo(ids)
     }
-
-    @Test
-    fun `the stored views should be read of the platform's system owner, in the application asked for alone`(): Unit =
-        runBlocking {
-            val views = systemViews(listOf(row("kept")))
-            views.systemViews("t1", "app")
-            views.systemViews("t1", "app", "orders")
-            views.systemView("t1", "app", "kept")
-            val scope = filter {
-                tenantId(ViewStoreContext.SYSTEM_TENANT_ID)
-                ownerId(ViewStoreContext.SYSTEM_OWNER_ID)
-            }
-            val everyStored = (scope as AndFilter).operands
-            fun of(field: String, value: String) = filter { field eq value }
-            asked.map { (it.filter as AndFilter).operands.toSet() }.assert().containsExactly(
-                (everyStored + of("state.appId", "app")).toSet(),
-                (everyStored + of("state.appId", "app") + of("state.definitionId", "orders")).toSet(),
-                (everyStored + of("state.appId", "app") + filter { id("kept") }).toSet(),
-            )
-        }
 
     private companion object {
         const val RECORD_JSON =

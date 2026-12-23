@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
@@ -30,7 +31,6 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.test.server.eventually
 import me.ahoo.wow.viewstore.api.ViewStoreContext
-import me.ahoo.wow.viewstore.api.ViewStoreContract as Contract
 import me.ahoo.wow.viewstore.api.view.CreateView
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.junit.jupiter.api.AfterAll
@@ -39,6 +39,7 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
 import java.util.UUID
+import me.ahoo.wow.viewstore.api.ViewStoreContract as Contract
 
 /**
  * The view store end to end over HTTP: views created, updated, shared, claimed and queried per owner
@@ -520,7 +521,7 @@ abstract class ViewStoreContract {
      * The history of a stored system view as an import writes it: the creation at [revision] straight in the log, past
      * the checks of a write. Revision 1 is 9.x's, which records no kind.
      */
-    @OptIn(InternalWowApi::class)
+    @OptIn(InternalWowApi::class, WowSpi::class)
     private fun importSystemView(id: String, body: String, revision: Int = 1, app: String = Who.APP) {
         val created = """{"title":"Imported","audience":"system","appId":"$app",$body}"""
         val stream = EventStreamRecord(
