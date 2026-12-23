@@ -30,8 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Where a [SubscriptionRuntime]'s subscriptions start in a partition of its [source]: each at its checkpoint in
- * [group], or, the first time, where its start puts it ([options]' overrides, else its own), saved at once; with its
- * parked aggregates there; and the partition's import [cutover], read once. On a source that verifies its head
+ * [group], or, the first time, where its start puts it ([options]' overrides, else its own), saved before it reads;
+ * with its parked aggregates there; and the partition's import [cutover], read once. On a source that verifies its head
  * ([LogSource]), a saved checkpoint past what [source] reaches is refused with [CheckpointPastHeadException] instead
  * of read from in silence (#8764). It reads the store and holds the cut-over of each partition; the runtime opens the
  * workers.
@@ -105,8 +105,10 @@ internal class WorkerStarts(
      * read the partition, asked once for those that start alike and saved at once, 0 included, so a restart before the
      * first save does not move the start to a later end. Any saved checkpoint past what [source] reaches refuses the
      * partition before any first checkpoint is saved ([Running.startHeads] spares a redundant read on the partition's
-     * first start when every saved checkpoint is at or below it). Those first checkpoints are saved in one write. The
-     * partition's cut-over row is read alongside, for its workers.
+     * first start when every saved checkpoint is at or below it). Those first checkpoints are saved in one write. While
+     * the source cannot tell one of those it is asked for, none of these is saved: they are placed before the partition
+     * is read ([placing]), and a restart meanwhile asks for each of them anew. The partition's cut-over row is read
+     * alongside, for its workers.
      */
     suspend fun startsIn(run: Running, named: Collection<Subscription>, partition: Int): Map<String, WorkerStart> =
         startsIn(run, named, setOf(partition)).getValue(partition)
@@ -162,17 +164,15 @@ internal class WorkerStarts(
         partition: Int,
         loaded: List<Loaded>,
     ): Map<String, WorkerStart> {
-        val joined = run.joined[partition].orEmpty()
-        // The source is asked once for the subscriptions that start alike.
-        val asked = coroutineScope {
-            loaded.filter { it.existing == null }.map { startOf(it.subscription, joined) }.distinct()
-                .associateWith { start -> async { toldIn(partition, start) } }
-                .mapValues { it.value.await() }
+        val told = try {
+            firstsIn(run, partition, loaded.filter { it.existing == null }.map { it.subscription })
+        } catch (_: TransportUnavailableException) {
+            // None, not those told: one saved alone says that the group read the partition before, and after a restart
+            // one that starts where it joins would start at the end ([startOf]).
+            emptyMap()
         }
-        val starts = loaded.map { entry ->
-            val checkpoint = entry.existing ?: asked[startOf(entry.subscription, joined)]
-                ?.let { Checkpoint.of(entry.subscription.name, partition, it) }
-            WorkerStart(entry.subscription, entry.saved, checkpoint, entry.parked)
+        val starts = loaded.map {
+            WorkerStart(it.subscription, it.saved, it.existing ?: told[it.subscription.name], it.parked)
         }
         val first = starts.filter { it.first }
             .map { Checkpoint.of(it.subscription.name, partition, it.checkpoint, it.leaderEpoch) }
@@ -182,17 +182,29 @@ internal class WorkerStarts(
         return starts.associateBy { it.subscription.name }
     }
 
-    /** Where [start] is in [partition]; null when the source cannot tell it now, to be asked again by [placing]. */
-    private suspend fun toldIn(partition: Int, start: SubscriptionStart): Long? = try {
-        source.checkpointOf(start, partition)
-    } catch (_: TransportUnavailableException) {
-        null
+    /**
+     * The first checkpoint of each of [subscriptions] in [partition] of [run], where the source tells that it starts:
+     * asked once for those that start alike.
+     */
+    private suspend fun firstsIn(
+        run: Running,
+        partition: Int,
+        subscriptions: List<Subscription>,
+    ): Map<String, Checkpoint> {
+        val joined = run.joined[partition].orEmpty()
+        val starts = subscriptions.associate { it.name to startOf(it, joined) }
+        val told = coroutineScope {
+            starts.values.distinct().associateWith { async { source.checkpointOf(it, partition) } }
+                .mapValues { it.value.await() }
+        }
+        return starts.mapValues { (name, start) -> Checkpoint.of(name, partition, told.getValue(start)) }
     }
 
     /**
-     * What places those of [workers] in [partition] of [run] whose source could not tell where they start
-     * ([WorkerStart.told]), before the partition is read ([PartitionRunner.start]): it asks again, saves their first
-     * checkpoints, then moves each worker to its own, as past a message it passes over. Null when all were told.
+     * What places those of [workers] in [partition] of [run] that have no checkpoint yet, since the source could not
+     * tell where each of them starts ([WorkerStart.told]), before the partition is read ([PartitionRunner.start]): it
+     * asks again, saves their first checkpoints, then moves each worker to its own, as past a message it passes over.
+     * Null when all were told.
      */
     fun placing(
         run: Running,
@@ -204,14 +216,11 @@ internal class WorkerStarts(
         if (untold.isEmpty()) {
             return null
         }
-        val joined = run.joined[partition].orEmpty()
         return {
-            val first = untold.associateWith {
-                val told = source.checkpointOf(startOf(it.subscription, joined), partition)
-                Checkpoint.of(it.subscription.name, partition, told)
-            }
+            val first = firstsIn(run, partition, untold.map { it.subscription })
             checkpoints.saveAll(group, first.values.toList())
-            first.forEach { (worker, checkpoint) ->
+            untold.forEach { worker ->
+                val checkpoint = first.getValue(worker.subscription.name)
                 worker.saves.saved(checkpoint)
                 if (checkpoint.position > 0L) {
                     worker.accept(PassedOverMessage.entryOf(LogPosition(partition, checkpoint.position), null))
@@ -376,8 +385,8 @@ internal class WorkerStarts(
 
 /**
  * Where [subscription] starts in a partition: at [start], its [first] checkpoint there, to be saved, when it had none
- * [saved], with its [parked] aggregates. At 0, nothing to be saved, while its source has not [told] it one: it is
- * placed before it reads ([WorkerStarts.placing]).
+ * [saved], with its [parked] aggregates. At 0, nothing to be saved, while it is not [told] one, since the source could
+ * not tell where it, or one asked for with it, starts: it is placed before it reads ([WorkerStarts.placing]).
  */
 internal class WorkerStart(
     val subscription: Subscription,

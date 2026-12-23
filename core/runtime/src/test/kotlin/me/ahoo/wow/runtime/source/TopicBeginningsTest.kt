@@ -115,18 +115,18 @@ class TopicBeginningsTest {
         }
     }
 
-    /** A node's runtime of the topic, started on its partition: each of [names] reads it [from] there. */
+    /** A node's runtime of the topic, started on its partition: each of [names] reads it [from] where it says. */
     private suspend fun start(
         read: Read,
         names: List<String> = listOf(NAME),
-        from: StartFrom = StartFrom.BEGINNING,
+        from: (String) -> StartFrom = { StartFrom.BEGINNING },
     ) = SubscriptionRuntime(
         GROUP,
         entriesOf(read),
         checkpoints,
         InMemoryFailureLedger(),
         names.map { name ->
-            Subscription.messages(name, ORDER.context, from) { entry ->
+            Subscription.messages(name, ORDER.context, from(name)) { entry ->
                 handled += checkNotNull(entry.position).sequence - 1
                 HandledEntry.NOTHING
             }
@@ -237,7 +237,7 @@ class TopicBeginningsTest {
     fun `a start at the end that cannot be told is asked again too`(): Unit = runBlocking {
         send(Read.STREAM, 5)
         source.undescribed = untold.first()
-        val runtime = start(Read.STREAM, from = StartFrom.END)
+        val runtime = start(Read.STREAM, from = { StartFrom.END })
         eventually { runtime.progressOf.failing().isNotEmpty() }
 
         source.undescribed = null
@@ -247,6 +247,31 @@ class TopicBeginningsTest {
 
         handled.assert().containsExactly(5L)
         observed.assert().isEmpty()
+    }
+
+    /** The first of a group to have a checkpoint in a partition makes the others ones that join it later (`JOIN`). */
+    @ParameterizedTest
+    @EnumSource(Read::class)
+    fun `two new subscriptions of which one start is told have no checkpoint, and one that joins reads the history`(
+        read: Read,
+    ): Unit = runBlocking {
+        send(read, 5)
+        source.undescribed = untold.first()
+        source.oneDescribed = true
+        val from = { name: String -> if (name == ADDED) StartFrom.END else StartFrom.JOIN }
+        val before = start(read, listOf(NAME, ADDED), from)
+        val asked = source.asked.get()
+        eventually { source.asked.get() >= asked + 3 }
+        before.progressOf.failing().map { it.subscription }.assert().containsExactlyInAnyOrder(NAME, ADDED)
+        checkpoints.list(GROUP).assert().isEmpty()
+        before.stop()
+        checkpoints.list(GROUP).assert().isEmpty()
+
+        source.undescribed = null
+        start(read, listOf(NAME, ADDED), from)
+        eventually { checkpoint() == 5L && checkpoints.load(GROUP, ADDED, 0) == 5L }
+
+        handled.assert().containsExactlyInAnyOrder(0L, 1L, 2L, 3L, 4L)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the start.

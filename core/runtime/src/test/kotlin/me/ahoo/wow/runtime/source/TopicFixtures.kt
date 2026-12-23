@@ -102,8 +102,12 @@ class StoppingAtGaps(private val topics: InMemoryTopics) : PartitionedSource by 
         return topics.offsets(topic, partitions)
     }
 
+    /** Whether one partition's offsets are told all the same, as Kafka's source asks another client for them. */
+    @Volatile
+    var oneDescribed = false
+
     override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
-        offsets(topic, listOf(partition)).getValue(partition)
+        if (oneDescribed) topics.offsets(topic, partition) else offsets(topic, listOf(partition)).getValue(partition)
 
     override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
         check(!down) { "The broker is away." }

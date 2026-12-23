@@ -96,8 +96,8 @@ internal class PartitionRunner(
     private var head = 0L
 
     /**
-     * Starts reading for [workers]: at once, or, with [place], which moves those there whose source could not tell where
-     * they start, once that succeeds. It is made again until it does, and the partition is [failing] meanwhile, read for
+     * Starts reading for [workers]: at once, or, with [place], which moves those there that were not told where they
+     * start, once that succeeds. It is made again until it does, and the partition is [failing] meanwhile, read for
      * none of them: a source that cannot tell where one starts can hardly be read for the others.
      */
     fun start(workers: List<SubscriptionWorker>, place: (suspend () -> Unit)?) {
