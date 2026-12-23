@@ -187,14 +187,29 @@ export class TextNumbers {
     const parts: (Shape | undefined)[] = [];
     const types = typesOf(schema);
     const numeric = types.find(type => type === 'number' || type === 'integer');
+    const string =
+      types.includes('string') ||
+      typeof schema.const === 'string' ||
+      (Array.isArray(schema.enum) &&
+        schema.enum.some(value => typeof value === 'string'));
     if (numeric !== undefined) {
       const format = typeof schema.format === 'string' ? schema.format : '';
+      const exact = TEXT_NUMBER_FORMATS.has(format);
+      if (exact && string) {
+        throw new GeneratorError(
+          'specification',
+          `${where} is both \`${format}\`, read as its exact text, and a string, which no mark can tell apart.`,
+        );
+      }
       parts.push({
         number: {
-          exact: TEXT_NUMBER_FORMATS.has(format),
+          exact,
           format: format || numeric,
         },
       });
+    }
+    if (string) {
+      parts.push({ string: true });
     }
     const members = ownRecord<Shape>();
     const declared = new Set<string>();
@@ -322,6 +337,7 @@ export class TextNumbers {
       });
       return all([
         rest?.number ? { number: rest.number } : undefined,
+        rest?.string ? { string: true } : undefined,
         { by: { name, cases } },
       ]);
     }
@@ -416,6 +432,13 @@ export class TextNumbers {
       );
     }
     if (left.number?.exact) number = left.number;
+    const string = left.string || right.string;
+    if (string && number?.exact) {
+      throw new Disagreement(
+        path,
+        `one is \`${number.format}\`, read as its exact text, another a string`,
+      );
+    }
     const members = ownRecord<Shape>(left.members);
     for (const [name, shape] of Object.entries(right.members ?? {})) {
       members[name] = this.merge(
@@ -430,6 +453,7 @@ export class TextNumbers {
     const declared = declaredOfEither(left, right);
     return {
       ...(number === undefined ? {} : { number }),
+      ...(string ? { string: true } : {}),
       ...(Object.keys(members).length === 0 ? {} : { members }),
       ...(items === undefined ? {} : { items }),
       ...(map === undefined ? {} : { map }),
