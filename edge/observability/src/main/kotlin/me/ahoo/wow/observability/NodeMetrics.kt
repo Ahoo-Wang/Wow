@@ -43,7 +43,8 @@ import kotlin.time.DurationUnit
  *   (`ServiceNode.runtimes`: of a log, a command topic or another context's topic), in each partition it runs on this
  *   node ([me.ahoo.wow.runtime.subscription.SubscriptionRuntime.positions]), its watermark, the entries after it, and
  *   the share of the partition it has handled: how far a rebuild (a subscription under a new name, from the beginning)
- *   has come. What a topic's retention dropped is neither before it nor after it ([NodeSample.remaining]).
+ *   has come. What a topic's retention dropped is neither before it nor after it, but for what the subscription has in
+ *   hand ([NodeSample.remaining]).
  * - [WowMetrics.STALLED]: for each subscription in each partition that has a position here, how long its oldest attempt
  *   has run, once that is its stalled-after or longer ([me.ahoo.wow.runtime.subscription.StalledPartition],
  *   `ServiceNode.stalled`), else 0.

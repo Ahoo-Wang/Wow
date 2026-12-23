@@ -257,12 +257,14 @@ class NodeSample internal constructor(
 
     /**
      * What a subscription of [group] at [position] has yet to handle of its partition, up to the head the sample read:
-     * empty once it has caught up, also with what retention left of a topic. Null when the sample has no head of the
-     * partition: it could not read it, or the node has taken the partition since.
+     * empty once it has caught up, also with what retention left of a topic, and never less than the entries it has in
+     * hand, which retention may have passed meanwhile. Null when the sample has no head of the partition: it could not
+     * read it, or the node has taken the partition since.
      */
     fun remaining(group: CheckpointGroup, position: SubscriptionPosition): PartitionOffsets? =
         heads[group to position.partition]?.let { held ->
-            PartitionOffsets.of(position.watermark.coerceIn(held.start, held.end), held.end)
+            val next = position.watermark.coerceIn(held.start, held.end)
+            PartitionOffsets.of(minOf(next, held.end - position.inFlight).coerceAtLeast(0), held.end)
         }
 
     @InternalWowApi

@@ -300,6 +300,22 @@ class TopicReadHealthTest : NodeHealthFixtures() {
 
     @ParameterizedTest
     @EnumSource(Reader::class)
+    fun `a reader is behind by what it has in hand, also once retention has passed it`(reader: Reader): Unit =
+        runBlocking {
+            val node = startedNode()
+            val health = health(node, HealthOptions(storeDownAfter = Duration.ZERO))
+            (1..MESSAGES).forEach { send(reader, "a-$it") }
+            eventually { node.runtimeOf(reader).positions().sumOf { it.inFlight }.toLong() == MESSAGES }
+
+            (0 until PARTITIONS).forEach { topics.retain(reader.topic, it, topics.offsets(reader.topic, it).end) }
+
+            health.sampled(reader).details["lag"].assert().isEqualTo(MESSAGES)
+            slow.complete(Unit)
+            eventually { health.sampled(reader).details["lag"] == 0L }
+        }
+
+    @ParameterizedTest
+    @EnumSource(Reader::class)
     fun `a reader whose topic ends in a record it passes over has caught up`(reader: Reader): Unit = runBlocking {
         val health = startedHealth()
         // An envelope of a format this version does not read, its key naming no aggregate: nothing to park.

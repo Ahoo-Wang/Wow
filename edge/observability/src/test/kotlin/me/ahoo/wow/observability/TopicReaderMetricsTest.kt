@@ -42,8 +42,10 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -64,7 +66,16 @@ class TopicReaderMetricsTest {
 
     /** The reads of the topics wait for it: until then, what they hold is the readers' backlog. */
     private val reads = CompletableDeferred<Unit>()
+
+    /** Whether the broker refuses to say how far the topics reach. */
+    @Volatile
+    private var undescribed = false
     private val source = object : PartitionedSource by topics {
+        override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
+            if (undescribed) throw TransportUnavailableException("The broker refuses $topic.")
+            return topics.offsets(topic, partitions)
+        }
+
         override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
             reads.await()
             emitAll(topics.read(topic, partition, from))
@@ -146,7 +157,12 @@ class TopicReaderMetricsTest {
             gauge(WowMetrics.BACKLOG).assert().containsExactly(0.0, 0.0)
             gauge(WowMetrics.PROGRESS).assert().containsExactly(1.0, 1.0)
 
+            // While its topic is unread a gauge says what it said before, here that nothing waits.
+            undescribed = true
             (1..4).forEach { send(reader, "new-$it") }
+            metrics.sample()
+            gauge(WowMetrics.BACKLOG).assert().containsExactly(0.0, 0.0)
+            undescribed = false
             metrics.sample()
             gauge(WowMetrics.BACKLOG).sum().assert().isEqualTo(4.0)
             gauge(WowMetrics.PROGRESS).min().assert().isLessThan(1.0)
