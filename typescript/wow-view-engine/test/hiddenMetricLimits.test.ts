@@ -569,8 +569,9 @@ describe('hidden metric and window limits agree between compile and draft (#8014
 
 /**
  * A count carries the condition of its sums, and a source weighs it with
- * every other: what is asked beside a question is left out before it makes
- * the source refuse the question.
+ * every other: a count is left out before it makes the source refuse the
+ * question. That holds for the counts only: the currency companions are asked
+ * whatever their conditions weigh (#9910).
  */
 describe('hidden counts fit the filter nodes a source admits', () => {
   /** `count` sums, each under a condition of its own that weighs 4 nodes. */
