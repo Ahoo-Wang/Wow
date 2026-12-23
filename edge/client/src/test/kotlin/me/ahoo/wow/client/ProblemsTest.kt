@@ -46,21 +46,37 @@ class ProblemsTest {
             retry.assert().isEqualTo(RetryAdvice.NONE)
             retryAfter.assert().isNull()
         }
-        // A body that is no Wow problem: a proxy's 503 or 429 may be retried with the same request id.
-        read(503, "Unavailable").retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
-        read(429, "Slow down").retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
-        read(500, "Oops").retry.assert().isEqualTo(RetryAdvice.NONE)
-        // A gateway's bare 502 or 504 does not say whether its node took the command: the same request id is safe.
-        listOf(502, 504).forEach { status ->
-            read(status, "<html>Bad Gateway</html>").apply {
-                retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
-                fromGateway.assert().isTrue()
-            }
-        }
         // A 502 or 504 of Wow's own is its code's.
         read(504, """{"code":"wow.query.timeout"}""").apply {
             retry.assert().isEqualTo(RetryAdvice.NONE)
             fromGateway.assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `an answer that says nothing of a command's outcome should not read as a decided failure (#10452)`() {
+        // Shared rows with TypeScript `problem.test.ts`, by name: the answer's status and body, what a retry may do,
+        // and whether the client itself sends the command again.
+        data class Row(val name: String, val status: Int, val body: String, val retry: RetryAdvice, val again: Boolean)
+        val ownStatus = """{"status":1,"message":"x"}"""
+        val wow500 = """{"type":"about:blank","title":"Internal Server Error","status":500,"retry":"none"}"""
+        listOf(
+            Row("a proxy's 500 page", 500, "<html>Oops</html>", RetryAdvice.SAME_REQUEST, false),
+            Row("a gateway's 502 page", 502, "<html>Bad Gateway</html>", RetryAdvice.SAME_REQUEST, false),
+            Row("a gateway's 504 page", 504, "<html>Gateway Timeout</html>", RetryAdvice.SAME_REQUEST, false),
+            Row("a CDN's 524 page", 524, "<html>A timeout occurred</html>", RetryAdvice.SAME_REQUEST, false),
+            Row("a 502 whose body has its own status", 502, ownStatus, RetryAdvice.SAME_REQUEST, false),
+            Row("a proxy's 503 page", 503, "Unavailable", RetryAdvice.SAME_REQUEST, true),
+            Row("a proxy's 429 page", 429, "Slow down", RetryAdvice.SAME_REQUEST, true),
+            Row("a proxy's 403 page", 403, "<html>Forbidden</html>", RetryAdvice.NONE, false),
+            Row("a service's 500 without a code", 500, wow500, RetryAdvice.NONE, false),
+            Row("a failed command", 500, """{"status":500,"code":"wow.command.failed"}""", RetryAdvice.NONE, false),
+        ).forEach { row ->
+            read(row.status, row.body).apply {
+                status.assert().describedAs(row.name).isEqualTo(row.status)
+                retry.assert().describedAs(row.name).isEqualTo(row.retry)
+                retriesCommand.assert().describedAs(row.name).isEqualTo(row.again)
+            }
         }
     }
 
@@ -99,8 +115,8 @@ class ProblemsTest {
         problem(503, FrameworkCodes.STORAGE_UNAVAILABLE, RetryAdvice.SAME_REQUEST).retriesCommand.assert().isTrue()
         // A wait that timed out may be sent again with the same request id, by the caller: the client does not.
         problem(504, FrameworkCodes.WAIT_TIMEOUT, RetryAdvice.SAME_REQUEST).retriesCommand.assert().isFalse()
-        // A gateway's bare 502 or 504 is the caller's to send again: neither a command nor a query is sent again here.
-        listOf(502, 504).forEach { status ->
+        // A gateway's bare 5xx is the caller's to send again: neither a command nor a query is sent again here.
+        listOf(500, 502, 504, 524).forEach { status ->
             PeerProblem(status, null, null, null, RetryAdvice.SAME_REQUEST, null).apply {
                 retriesCommand.assert().isFalse()
                 retriesQuery.assert().isFalse()

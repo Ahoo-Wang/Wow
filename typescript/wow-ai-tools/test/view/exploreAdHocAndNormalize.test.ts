@@ -478,6 +478,36 @@ describe('#9659: partial config defaults, date normalization in open_ad_hoc & vi
     expect(malformedGroups.ok).toBe(false);
     expect(malformedGroups.code).toBe('validation_failed');
 
+    // A sort word the view does not know is refused, never read as ascending
+    const unknownDirection = (await explore.execute(
+      {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: {
+          kind: 'analysis',
+          showInWorkbench: false,
+          config: {
+            groups: [
+              {
+                type: AggregationGroupType.TERMS,
+                field: 'warehouse',
+                alias: 'wh',
+              },
+            ],
+            metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+            sort: [{ alias: 'cnt', direction: 'descending' }],
+          },
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(unknownDirection).toMatchObject({
+      ok: false,
+      code: 'validation_failed',
+      issues: [{ code: 'analysis.sort.direction-invalid' }],
+      hint: expect.stringContaining('direction "asc" or "desc"'),
+    });
+
     // 4. Minimal partial record config (infers kind from config.kind too)
     const minimalRec = (await explore.execute(
       {

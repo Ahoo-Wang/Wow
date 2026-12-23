@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine exports, generated from its 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine` exports — 477 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine` exports — 474 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -229,9 +229,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 477 — with its kind and th
 | `IssueSeverity` | type | `error` blocks apply and save; `warning` is reported without blocking — something is wrong, or the answer could be misread; `note` is something true about the answer a reader should know, and nothing is wrong: the groups a view's own limit left out, when every row shown is whole. | [Issue Codes](./issues#api-Issue) |
 | `JsonValue` | type | Any value a saved configuration may hold: configs are plain JSON. | — |
 | `LiteralEnums` | type | Replaces enum members with their string values and leaves everything else untouched, so a Wow protocol type can be reused in a configuration without dragging its enums into stored data. | — |
-| `LocalSourceOptions` | interface | Options for `localSource`. | — |
 | `LocalStorageSnapshotOptions` | interface | Where a `localStorageSnapshot` reads and writes. | — |
-| `LocalViewSource` | interface | A production in-memory / hybrid `ViewSource` with cache invalidation. | — |
 | `LocalViewStore` | interface | Tier 1 browser-persisted `ViewStore` with optional JSON bundle import/export (`exportBundle` / `importBundle`) for zero-backend sharing. | — |
 | `LocalViewStoreOptions` | interface | Options for `localViewStore` (Tier 1 `localStorage` view store). | — |
 | `MAX_VIEW_CONFIG_BYTES` | const | The largest config a saved view may store, in UTF-8 bytes of its JSON: the server's `ViewConfigs.MAX_CONFIG_BYTES`, mirrored as the title's limit is — below the 256 KB request body a WebFlux server buffers by default, so the server's refusal is the one a larger config meets. | — |
@@ -468,7 +466,6 @@ Every name `@ahoo-wang/wow-view-engine` exports — 477 — with its kind and th
 | `isViewWriteError` | function | By name, as every guard of the engine's errors (`isViewStoreError`). | — |
 | `issue` | function | Makes an `Issue` with this code, path and params. | — |
 | `listDatasetsCached` | function | Lists dataset directory entries through a fetcher-scoped cache so sibling `<QuickAnalysis />` / `<QuickTable />` instances share one `/wow/dataset` lookup. | — |
-| `localSource` | function | Creates a zero-dependency production `ViewSource` backed by an in-memory array or an async loader (deduplicating concurrent in-flight reads and supporting optional caching with `LocalViewSource.invalidate`). | — |
 | `localStorageSnapshot` | function | A `MemoryViewStore` snapshot kept in `localStorage` under `key`: the whole store as one JSON document, `{ instances, preferences }`. | [Persistence Port](./store#api-localStorageSnapshot) |
 | `localViewStore` | function | Creates a Tier 1 `localStorage`-backed `LocalViewStore` scoped to `namespace`, seeding initial views only when storage is empty and offering portable JSON `exportBundle()` / `importBundle()`. | — |
 | `permissionsForRolePreset` | function | Maps a high-level `ViewRolePreset` (`'viewer' \| 'analyst' \| 'admin'`) onto `ViewPermissions` when no remote capabilities override them. | — |

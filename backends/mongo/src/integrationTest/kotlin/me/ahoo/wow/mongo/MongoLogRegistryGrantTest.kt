@@ -47,7 +47,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * the record of each collection are read first and written only when missing, as the timer store's records are
  * (#7127): MongoDB checks an account's privilege before the key, so an insert or an upsert of a document already there
  * by an account that may only read the registry is refused as `Unauthorized` (13), not answered as a duplicate. A
- * record the store must write and may not is refused, naming the document an operator inserts instead.
+ * record the store must write and may not is refused, naming the grant, with which the store writes it (#10350).
  *
  * A standalone `mongod` with authorization on, as `MongoTimerRegistryGrantTest` runs; each test has a database and an
  * account of its own. A root `ddl: auto` log makes the context's `order` collection, records it and appends to it; the
@@ -102,34 +102,37 @@ class MongoLogRegistryGrantTest {
         }
 
     @Test
-    fun `a missing record the account may not insert is refused by name, and the record inserted as it says serves the account`(): Unit =
+    fun `a missing record the account may not insert is refused by name, and the grant it names lets the store write it`(): Unit =
         withAccount(listOf("find")) { database, account ->
             // A restore that lost the record of order's collection.
             registry(database).deleteOne(Filters.eq("_id", collectionOf(ORDER)))
             assertThrownBy<IllegalStateException> { account.append(ORDER, "o-2") }
                 .hasMessageContaining("The registry wow_log_aggregate has no record of the log collection")
-                .hasMessageContaining("Let the store's account insert into wow_log_aggregate, or insert")
-                .hasMessageContaining(
-                    "{_id: \"${collectionOf(ORDER)}\", context: \"$CONTEXT\", aggregate: \"$ORDER\"} into it."
+                .message().contains(collectionOf(ORDER)).endsWith(
+                    "Grant the store's account insert on wow_log_aggregate: the store then writes the record itself.",
                 )
 
-            registry(database).insertOne(
-                Document("_id", collectionOf(ORDER)).append("context", CONTEXT).append("aggregate", ORDER),
-            )
+            grantInsertOnRegistry(database)
             account.append(ORDER, "o-3").assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            registry(database).find(Filters.eq("_id", collectionOf(ORDER))).first()!!.getString("aggregate")
+                .assert().isEqualTo(ORDER)
         }
 
     @Test
-    fun `a missing partition count the account may not insert is refused by name, and the count inserted as it says starts the log`(): Unit =
+    fun `a missing partition count the account may not insert is refused by name, and the grant it names starts the log`(): Unit =
         withAccount(listOf("find")) { database, account ->
             val marker = "${MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, CONTEXT)}#partitions"
             registry(database).deleteOne(Filters.eq("_id", marker))
             assertThrownBy<IllegalStateException> { account.append(ORDER, "o-2") }
                 .hasMessageContaining("The registry wow_log_aggregate has no record of the partition count")
-                .hasMessageContaining("or insert {_id: \"$marker\", partitions: $PARTITIONS} into it.")
+                .message().endsWith(
+                    "Grant the store's account insert on wow_log_aggregate: the store then writes the record itself.",
+                )
 
-            registry(database).insertOne(Document("_id", marker).append("partitions", PARTITIONS))
+            grantInsertOnRegistry(database)
             account.append(ORDER, "o-3").assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            registry(database).find(Filters.eq("_id", marker)).first()!!.getInteger("partitions")
+                .assert().isEqualTo(PARTITIONS)
         }
 
     @Test
@@ -220,6 +223,14 @@ class MongoLogRegistryGrantTest {
             }
             block(name, Account(client, name))
         }
+    }
+
+    /** Gives the account of [database] what the refusal of a missing record asks for. */
+    private fun grantInsertOnRegistry(database: String) {
+        admin.getDatabase(database).runCommand(
+            Document("grantPrivilegesToRole", WRITER)
+                .append("privileges", listOf(privilege(database, MongoEventLog.REGISTRY, listOf("insert")))),
+        )
     }
 
     /** The service's account: each append opens the log again under `ddl: validate`, as a node starting does. */

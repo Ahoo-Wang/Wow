@@ -445,8 +445,8 @@ class HttpCommandClientTest {
     }
 
     @Test
-    fun `a gateway's bare 504 or 502 should be no decided answer, the caller's to send again with its request id`() {
-        listOf(504, 502).forEach { status ->
+    fun `a gateway's bare 5xx should be no decided answer, the caller's to send again with its request id`() {
+        listOf(504, 502, 500, 524).forEach { status ->
             peer.taken.clear()
             peer.reply(Reply(status, mapOf("Content-Type" to "text/html"), "<html>Bad Gateway</html>".toByteArray()))
             val failure = caught<WowProblemException> {

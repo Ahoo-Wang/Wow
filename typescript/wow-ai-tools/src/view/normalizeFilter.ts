@@ -39,7 +39,9 @@ import { strictDateBound } from './strictDateBound.js';
 import { GROUP_OPS, lowerGroupOps } from './filterInputShape.js';
 import { isRecordObject } from './text.js';
 
-const METADATA_OP_TO_KIND: Readonly<Record<string, FieldDefinition['kind']>> = {
+export const METADATA_OP_TO_KIND: Readonly<
+  Record<string, FieldDefinition['kind']>
+> = {
   [FilterOperators.ID]: 'documentId',
   [FilterOperators.IDS]: 'documentId',
   [FilterOperators.AGGREGATE_ID]: 'aggregateId',
@@ -49,7 +51,7 @@ const METADATA_OP_TO_KIND: Readonly<Record<string, FieldDefinition['kind']>> = {
   [FilterOperators.SPACE_ID]: 'spaceId',
 };
 
-const NO_VALUE_OPERATORS: ReadonlySet<string> = new Set([
+export const NO_VALUE_OPERATORS: ReadonlySet<string> = new Set([
   FilterOperators.IS_EMPTY,
   FilterOperators.IS_EMPTY_STRING,
   FilterOperators.IS_NOT_EMPTY_STRING,
@@ -57,20 +59,20 @@ const NO_VALUE_OPERATORS: ReadonlySet<string> = new Set([
   FilterOperators.AFTER_NOW,
 ]);
 
-const LIST_VALUE_OPERATORS: ReadonlySet<string> = new Set([
+export const LIST_VALUE_OPERATORS: ReadonlySet<string> = new Set([
   FilterOperators.IN,
   FilterOperators.NOT_IN,
   FilterOperators.CONTAINS_ALL,
 ]);
 
-const ORDER_OPERATORS: ReadonlySet<string> = new Set([
+export const ORDER_OPERATORS: ReadonlySet<string> = new Set([
   FilterOperators.GT,
   FilterOperators.GTE,
   FilterOperators.LT,
   FilterOperators.LTE,
 ]);
 
-const STRING_OPERATORS: ReadonlySet<string> = new Set([
+export const STRING_OPERATORS: ReadonlySet<string> = new Set([
   FilterOperators.CONTAINS,
   FilterOperators.STARTS_WITH,
   FilterOperators.ENDS_WITH,
@@ -492,10 +494,14 @@ function normalizeTree(
 
 /**
  * Normalizes a single `view_query` filter condition entry into `FilterNode[]`.
+ *
+ * @param atRootAnd - As `normalizeLeaf` takes it: whether the entry's group is
+ * an AND.
  */
 export function normalizeQueryCondition(
   item: Record<string, unknown>,
   fields: readonly FieldDefinition[],
+  atRootAnd = true,
 ): FilterNode[] | null {
   const fieldsByName = new Map(fields.map(field => [field.name, field]));
   if (typeof item.field === 'string' && typeof item.operator === 'string') {
@@ -533,11 +539,11 @@ export function normalizeQueryCondition(
     return [makeLeaf(fieldName, operator, value)];
   }
   if (isFilterGroup(item) || isLogicalGroupLike(item)) {
-    const normalized = normalizeFilterInput(item, fields);
+    const normalized = normalizeTree(lowerGroupOps(item), fields, atRootAnd);
     return isFilterGroup(normalized) ? [normalized] : null;
   }
   if (typeof item.op === 'string') {
-    return convertExpressionNodes(item, fieldsByName);
+    return convertExpressionNodes(item, fieldsByName, atRootAnd);
   }
   return null;
 }
