@@ -240,7 +240,8 @@ internal class UnwrappedMembers(
     }
 
     /**
-     * Each name [schema] lists, and each inlined `allOf` part of it lists, with [prefix] and [suffix]: as written. The
+     * Each name [schema] lists, and each inlined `allOf` part of it lists, with [prefix] and [suffix]: as written. Jackson
+     * reads an `@JsonAlias` of a prefixed member without them, so none names a property here ([StoredNames.readAs]). The
      * properties are all taken before any is set under its new name, which may be another one's old name (`a` and
      * `xa` under the prefix `x`).
      */
@@ -250,10 +251,11 @@ internal class UnwrappedMembers(
             properties.removeAll()
             entries.forEach { (name, value) -> properties.set(prefix + name + suffix, value) }
         }
-        (schema.get(context.getKeyword(SchemaKeyword.TAG_REQUIRED)) as? ArrayNode)?.let { required ->
-            val names: List<String> = required.values().map { prefix + it.stringValue() + suffix }
-            required.removeAll()
-            names.forEach { name -> required.add(name) }
+        listOf(context.getKeyword(SchemaKeyword.TAG_REQUIRED), StoredNames.GIVEN_UP).forEach { keyword ->
+            val listed = schema.get(keyword) as? ArrayNode ?: return@forEach
+            val names: List<String> = listed.values().map { prefix + it.stringValue() + suffix }
+            listed.removeAll()
+            names.forEach { name -> listed.add(name) }
         }
         (schema.get(context.getKeyword(SchemaKeyword.TAG_ALLOF)) as? ArrayNode)?.forEach { part ->
             rename(part, prefix, suffix, context)

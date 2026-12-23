@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
@@ -63,6 +64,10 @@ data class LostNoteComputedNamed(val sku: String, val line: LostLine? = null) {
 
 data class LostNoteLineLess(val sku: String, val note: String = "", val line: LostLineLess? = null)
 data class LostNoteLineNamed(val sku: String, val note: String = "", val line: LostLineNamed? = null)
+
+data class LostPrefixed(val qty: Int = 1, @JsonUnwrapped(prefix = "line_") val line: LostLine)
+data class LostPrefixedNamed(val qty: Int = 1, @JsonUnwrapped(prefix = "line_") val line: LostLineNamed)
+data class LostPrefixedOwn(@JsonUnwrapped(prefix = "line_") val line: LostLineNamed)
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
 sealed interface LostPay {
@@ -164,6 +169,12 @@ class LostEventFieldsTest {
                 "pay.anyOf[0].holder",
                 LostPayLess.Card::class.java.name,
             ),
+            // What an unwrapped member gives up is under its prefix, no word for the property beside it.
+            Triple(
+                LostPrefixed::class.java to LostPrefixedOwn::class.java,
+                "qty",
+                "say on ${LostPrefixedOwn::class.java.name} what",
+            ),
             Triple(LostPlanted::class.java to LostPlantedLess::class.java, "tree.anyOf[0]", "no type id tells"),
         ).map { (types, at, said) ->
             val (before, after) = types
@@ -183,6 +194,7 @@ class LostEventFieldsTest {
         LostNote::class.java to LostNoteComputedNamed::class.java,
         LostNote::class.java to LostNoteLineNamed::class.java,
         LostPaid::class.java to LostPaidNamed::class.java,
+        LostPrefixed::class.java to LostPrefixedNamed::class.java,
         // Nothing ever read a computed property back.
         LostNoteComputed::class.java to LostNoteGone::class.java,
         LostNoteGone::class.java to LostNote::class.java,
