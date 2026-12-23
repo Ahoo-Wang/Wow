@@ -60,7 +60,14 @@ internal sealed interface DatasetExpression {
     data class Unary(val operator: String, val operand: DatasetExpression) : DatasetExpression
 
     data class Binary(val operator: String, val left: DatasetExpression, val right: DatasetExpression) :
-        DatasetExpression
+        DatasetExpression {
+        /** What `= null` and `!= null` ask, with the `null` on either side: `is null` and `is not null`; else null. */
+        fun asIsNull(): IsNull? {
+            if (operator != "=" && operator != "!=") return null
+            val operand = if (right.isNull) left else right.takeIf { left.isNull }
+            return operand?.let { IsNull(it, negated = operator == "!=") }
+        }
+    }
 
     data class In(val operand: DatasetExpression, val values: List<DatasetExpression>, val negated: Boolean) :
         DatasetExpression
@@ -70,6 +77,9 @@ internal sealed interface DatasetExpression {
     /** [operand] between [lower] and [upper], both included. */
     data class Between(val operand: DatasetExpression, val lower: DatasetExpression, val upper: DatasetExpression) :
         DatasetExpression
+
+    /** Whether the expression is the literal `null`. */
+    val isNull: Boolean get() = this is Literal && kind == Literal.Kind.NULL
 
     /** Every reference of the expression, in the order it reads them. */
     fun refs(): List<Ref> = when (this) {
