@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
 
 class FlatColumnsTest {
     @Test
@@ -53,6 +54,17 @@ class FlatColumnsTest {
         ).forEach { (property, type) ->
             val columns = FlatColumns.of(mapOf("properties" to mapOf("n" to property)), DEFS)
             columns.single().type.assert().describedAs("$property").isEqualTo(type)
+        }
+    }
+
+    @Test
+    fun `the sum of 2^32 of the greatest number a column holds should stay within 256 bits`() {
+        // ClickHouse wraps a sum past them around, without an error.
+        listOf("Decimal(76, 38)" to 38, "Int256" to 0).forEach { (type, scale) ->
+            val column = FlatColumn("n", type, "")
+            val greatest = (1..80).map { BigDecimal("9".repeat(it)) }.last(column::holds)
+            val sum = greatest.movePointRight(scale).toBigInteger().shiftLeft(32)
+            sum.bitLength().assert().describedAs(type).isLessThanOrEqualTo(255)
         }
     }
 

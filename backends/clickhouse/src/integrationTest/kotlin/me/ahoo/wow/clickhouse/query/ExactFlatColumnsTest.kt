@@ -164,7 +164,8 @@ class ExactFlatColumnsTest {
             "a deviation" to numeric(AggregationFunction.STDDEV),
             "a variance" to numeric(AggregationFunction.VARIANCE),
         ).flatMap { (name, metric) ->
-            COMPUTED.keys.flatMap { tenant -> listOf("amount", "maybeAmount").map { tenant to it } }.map { (tenant, property) ->
+            val cases = COMPUTED.keys.flatMap { tenant -> listOf("amount", "maybeAmount").map { tenant to it } }
+            cases.map { (tenant, property) ->
                 DynamicTest.dynamicTest("$name of $property, $tenant") {
                     runBlocking {
                         val double = metrics(tenant, of("rate", metric)).path("value").doubleValue()
@@ -198,8 +199,8 @@ class ExactFlatColumnsTest {
             row.path("sum").asString().assert().isEqualTo("100.3")
             listOf("mean", "ratio").forEach { row.path(it).doubleValue().assert().describedAs(it).isEqualTo(100.3 / 4) }
             row.path("least").doubleValue().assert().isEqualTo(0.1)
-            metrics("whole", AggregationMetric.Numeric(AggregationFunction.AVG, field, "mean")).path("mean").doubleValue()
-                .assert().isEqualTo(TWO_TO_65)
+            val whole = metrics("whole", AggregationMetric.Numeric(AggregationFunction.AVG, field, "mean"))
+            whole.path("mean").doubleValue().assert().isEqualTo(TWO_TO_65)
             // No rows have no mean, as before.
             val none: JsonNode = metrics("nobody", AggregationMetric.Numeric(AggregationFunction.AVG, field, "mean"))
             none.path("mean").isNull.assert().isTrue()

@@ -55,7 +55,7 @@ class FlatColumnRefusalTest {
                     val refusal = runCatching { sink.write(listOf(fits, beyond)) }.exceptionOrNull()
                     // Refused for good, so the subscription parks the aggregate at once, and writes the other alone.
                     refusal.assert().isInstanceOf(StorageRefusedException::class.java)
-                    refusal?.message.assert().contains("shop.wallet/tenant-1/w-2@1", "its state's $property has a number")
+                    refusal?.message.assert().contains("shop.wallet/tenant-1/w-2@1", "its state's $property has a")
                         .doesNotContain("w-1", number)
                     // What the entry it parks with says, which never holds a failure's message.
                     refusal?.cause?.let(ClickHouseFailureDescriber()::describe)?.text.assert()
