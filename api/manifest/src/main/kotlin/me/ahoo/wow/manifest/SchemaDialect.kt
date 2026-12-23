@@ -75,6 +75,9 @@ object SchemaDialect {
         /** How a read names or finds a value: its earlier paths, its words, the state's indexes. */
         WOW_QUERY,
 
+        /** Which stored names a class answers for that it has no property of: those it gives up, those it reads as one. */
+        WOW_STORED,
+
         /** A keyword of the document that holds definitions, never of a definition (`$schema`, `$id`, `$defs`). */
         DOCUMENT,
     }
@@ -128,6 +131,8 @@ object SchemaDialect {
         "x-wow-alias" to Role.WOW_QUERY,
         "x-wow-text" to Role.WOW_QUERY,
         "x-wow-index" to Role.WOW_QUERY,
+        "x-wow-given-up" to Role.WOW_STORED,
+        "x-wow-json-alias" to Role.WOW_STORED,
         "\$schema" to Role.DOCUMENT,
         "\$id" to Role.DOCUMENT,
         "\$defs" to Role.DOCUMENT,

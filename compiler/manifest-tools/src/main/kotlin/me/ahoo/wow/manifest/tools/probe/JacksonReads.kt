@@ -56,6 +56,16 @@ internal object JacksonReads {
     fun reads(property: BeanPropertyDefinition): Boolean =
         property.hasConstructorParameter() || property.hasSetter() || property.hasField()
 
+    /** The names the class of [description], one for reading, tells Wow's JSON to leave out (`@JsonIgnoreProperties`). */
+    fun ignored(description: BeanDescription, mapper: JsonMapper = WowJson.mapper): Set<String> =
+        mapper.deserializationConfig().getDefaultPropertyIgnorals(description.beanClass, description.classInfo)
+            ?.findIgnoredForDeserialization().orEmpty()
+
+    /** The other names Wow's JSON reads each property of [description], one for reading, from (`@JsonAlias`). */
+    fun aliases(description: BeanDescription): Map<String, List<String>> = description.findProperties().filter(::reads)
+        .associate { property -> property.name to property.findAliases().map { it.simpleName } - property.name }
+        .filterValues { it.isNotEmpty() }
+
     /** Whether Wow's JSON writes [property], of a description for writing: Jackson leaves it a getter or a field. */
     fun writes(property: BeanPropertyDefinition): Boolean = property.couldSerialize()
 

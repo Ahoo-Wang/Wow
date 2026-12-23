@@ -54,6 +54,7 @@ internal class JacksonNames(
                 val type = scope.type.erasedType
                 val description = getBeanDescriptionForClass(scope.type)
                 OpenClasses.describe(attributes, type, description) { written.anyGetterPlace(type) }
+                StoredNames.describe(attributes, type)
                 // Its any-getter's values, which the build reads for sensitive ones ([AnyGetterValues]).
                 anyGetters.note(scope.type, description) { written.anyGetterPlace(type) }
             }
