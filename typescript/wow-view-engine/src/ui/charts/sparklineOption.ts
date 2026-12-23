@@ -74,7 +74,7 @@ export function sparklineOption(
             color: stroke,
             name,
             // A bucket filled in with 0 says so (D23, Q14).
-            value: point.filled && filled ? filled(x, value) : value,
+            value: point.filled && filled ? filled(x, value, metric) : value,
           },
         ]);
       },
