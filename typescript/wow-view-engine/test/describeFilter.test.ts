@@ -377,23 +377,20 @@ describe('describeFilter parts', () => {
         timeZone: 'UTC',
       }),
     ).toMatchObject({ kind: 'periods', unit: AggregationDateUnit.YEAR });
-    // A millisecond short of whole is two bounds; so is a bad zone.
+    // A millisecond short of whole is two bounds, read on the same clock; so
+    // is a bad zone, which names no clock to read them on.
+    const short = {
+      from: '2026-09-01T00:00:00.000Z',
+      to: '2026-09-03T23:59:59.998Z',
+    };
+    expect(between({ type: 'absolute', ...short, timeZone: 'UTC' })).toEqual({
+      kind: 'range',
+      ...short,
+      timeZone: 'UTC',
+    });
     expect(
-      between({
-        type: 'absolute',
-        from: '2026-09-01T00:00:00.000Z',
-        to: '2026-09-03T23:59:59.998Z',
-        timeZone: 'UTC',
-      }),
-    ).toMatchObject({ kind: 'range' });
-    expect(
-      between({
-        type: 'absolute',
-        from: '2026-09-01T00:00:00.000Z',
-        to: '2026-09-03T23:59:59.999Z',
-        timeZone: 'Nowhere/Else',
-      }),
-    ).toMatchObject({ kind: 'range' });
+      between({ type: 'absolute', ...short, timeZone: 'Nowhere/Else' }),
+    ).toEqual({ kind: 'range', ...short });
     expect(
       between({
         type: 'absolute',
@@ -648,6 +645,27 @@ describe('describeFilter parts', () => {
       from: '2026-01-01',
       to: '2026-01-31',
     });
+  });
+
+  it('gives a single bound the zone its condition names, when there is one', () => {
+    const at = (operator: string, timeZone: string) =>
+      partsOf({
+        field: 'createdAt',
+        operator,
+        value: { type: 'absolute', from: '2026-01-01T01:00:00Z', timeZone },
+      } as never).value;
+    const one = { kind: 'text', value: '2026-01-01T01:00:00Z' };
+
+    for (const operator of [
+      FilterOperator.GTE,
+      FilterOperator.LTE,
+      FilterOperator.BETWEEN,
+    ])
+      expect(at(operator, 'Asia/Shanghai')).toEqual({
+        ...one,
+        timeZone: 'Asia/Shanghai',
+      });
+    expect(at(FilterOperator.GTE, 'Nowhere/Else')).toEqual(one);
   });
 
   /**

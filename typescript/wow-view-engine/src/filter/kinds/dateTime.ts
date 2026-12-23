@@ -41,6 +41,7 @@ import {
 import {
   isDateTimeFilterValue,
   MAX_RELATIVE_DATE_AMOUNT,
+  type AbsoluteDateTimeValue,
   type DateTimeFilterValue,
   type RelativeDateTimeValue,
 } from '../values.js';
@@ -213,11 +214,11 @@ function describeWindow(value: DateTimeFilterValue): DescribedValue {
         ? {
             text: `from ${value.from}`,
             operator: FilterOperators.GTE,
-            value: { kind: 'text', value: value.from },
+            value: { kind: 'text', value: value.from, ...ownZone(value) },
           }
         : {
             text: `${value.from} ~ ${value.to}`,
-            value: rangeParts(value.from, value.to, value.timeZone),
+            value: rangeParts(value.from, value.to, ownZone(value)),
           };
     case 'relative':
       // Reading "last 7 days" beside a query that ran forwards would be worse
@@ -236,6 +237,17 @@ function describeWindow(value: DateTimeFilterValue): DescribedValue {
 }
 
 /**
+ * The zone a condition names, as a part of its summary: the clock its bounds
+ * are read out on. None where it names none, or one nobody knows, which the
+ * validator refuses and no clock can be read in.
+ */
+function ownZone({ timeZone }: AbsoluteDateTimeValue): { timeZone?: string } {
+  return timeZone !== undefined && isValidTimeZone(timeZone)
+    ? { timeZone }
+    : {};
+}
+
+/**
  * Two bounds, the one period they are exactly, or the whole periods they
  * run over — which only a range that says its zone can be: without one,
  * whose calendar the day is on is the engine's to say at compile time, and
@@ -244,14 +256,14 @@ function describeWindow(value: DateTimeFilterValue): DescribedValue {
 function rangeParts(
   from: string,
   to: string,
-  timeZone: string | undefined,
+  { timeZone }: { timeZone?: string },
 ): FilterSummaryValue {
   if (timeZone === undefined) return { kind: 'range', from, to };
   const unit = periodOf(from, to, timeZone);
   if (unit !== null) return { kind: 'period', unit, from, timeZone };
   const stretch = stretchOf(from, to, timeZone);
   return stretch === null
-    ? { kind: 'range', from, to }
+    ? { kind: 'range', from, to, timeZone }
     : { kind: 'periods', ...stretch, from, timeZone };
 }
 
@@ -281,7 +293,6 @@ function stretchOf(
   to: string,
   timeZone: string,
 ): { unit: AggregationDateUnitName; last: string } | null {
-  if (!isValidTimeZone(timeZone)) return null;
   const value = { type: 'absolute', from, to, timeZone } as const;
   const epoch = new Date(0);
   const start = Date.parse(
@@ -361,7 +372,10 @@ function describeBound(
         operator === FilterOperators.GTE
           ? value.from
           : (value.to ?? value.from);
-      return { text: `${side} ${edge}`, value: { kind: 'text', value: edge } };
+      return {
+        text: `${side} ${edge}`,
+        value: { kind: 'text', value: edge, ...ownZone(value) },
+      };
     }
     case 'relative':
       // Not the window `BETWEEN` asks for: `resolveDateTimeBound` stands on

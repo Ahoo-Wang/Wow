@@ -60,8 +60,8 @@ export function deletionLabel(
  * host reading it gets; this is what the badge shows. The kernel hands over
  * parts — a field, an operator and a closed union of value shapes — and the
  * words come from the catalogue, the values from `display.ts`: option labels
- * the kind already resolved, dates in the surface's language and zone,
- * numbers in their field's format.
+ * the kind already resolved, dates in the surface's language and in the
+ * condition's own zone or else the surface's, numbers in their field's format.
  */
 export function summaryText(
   item: FilterSummaryItem,
@@ -309,7 +309,10 @@ function summaryValue(
       // as a boolean's are: the stored `ACTIVE` is a protocol token.
       if (item.kind === 'deletion' && isDeletionState(value.value))
         return messages.label(deletionLabel(value.value));
-      return value.label ?? asField(value.value, item, messages, context);
+      return (
+        value.label ??
+        asField(value.value, item, messages, context, value.timeZone)
+      );
     case 'list':
       return value.values
         .map(
@@ -318,8 +321,9 @@ function summaryValue(
         )
         .join(messages.label('label.filter.join'));
     case 'range': {
-      const from = asField(value.from, item, messages, context);
-      const to = asField(value.to, item, messages, context);
+      const { timeZone } = value;
+      const from = asField(value.from, item, messages, context, timeZone);
+      const to = asField(value.to, item, messages, context, timeZone);
       // The same separator the editor draws between the two boxes: the tilde
       // was typed in here and nowhere else, so a catalogue that wanted
       // another one could change the summary and not the pill.
@@ -441,20 +445,23 @@ function periodValue(
 /**
  * One raw value of a condition, shown the way its field shows it — by the
  * same `cell ?? kind` rule the table follows, so a number carrying a
- * millisecond instant under `cell: 'date'` is a date in both places.
+ * millisecond instant under `cell: 'date'` is a date in both places. A date
+ * reads on the clock its condition names, as the control that sets it shows
+ * it.
  */
 function asField(
   value: string | number | boolean,
   item: FilterSummaryItem,
   messages: MessageFormatters,
   context: DisplayContext,
+  timeZone = context.timeZone,
 ): string {
   return (
     displayValue(
       value,
       // A condition's times are set to the minute, and read so.
       { kind: item.kind, cell: item.cell, timePrecision: 'minute' },
-      context,
+      { ...context, timeZone },
     ) ?? valueText(value, messages, item.numberFormat, context.locale)
   );
 }

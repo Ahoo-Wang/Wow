@@ -12,6 +12,7 @@
  */
 
 import { zonedDay, zonedParts, zonedTime } from '../../../analysis/index.js';
+import { hostTimeZone } from '../../../analysis/timeAxis.js';
 import { CalendarIcon } from 'lucide-react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DateRange } from 'react-day-picker';
@@ -84,10 +85,13 @@ export function AbsoluteDate({
   const to = readBound(value.to, withTime, display.timeZone);
 
   /**
-   * One submission for the whole control: whichever half moved, the leaf is
-   * rewritten from both. A bound with no day is no bound — a calendar with
-   * nothing left on it blanks the leaf rather than leaving the pill asking
-   * something the user has just taken back.
+   * One submission for the whole control, whichever half moved. An end whose
+   * day and time are the ones read stays as it is stored: a wall clock cannot
+   * say which of the two it was in the hour a clock set back reads twice, so
+   * written back from the boxes it moved by that hour, and the button read
+   * the same. A bound with no day is no bound — a calendar with nothing left
+   * on it blanks the leaf rather than leaving the pill asking something the
+   * user has just taken back.
    */
   const put = (next: { from?: DayTime; to?: DayTime }) => {
     const start = next.from ?? from;
@@ -101,12 +105,12 @@ export function AbsoluteDate({
         range
           ? {
               ...value,
-              from: storeBound(start),
-              to: end.day === '' ? undefined : storeBound(end),
+              from: storeBound(start, from, value.from),
+              to: end.day === '' ? undefined : storeBound(end, to, value.to),
             }
           : oneDay
             ? { ...value, from: storeBound(start), to: storeBound(start) }
-            : { ...value, from: storeBound(start) },
+            : { ...value, from: storeBound(start, from, value.from) },
       ),
     );
   };
@@ -237,7 +241,7 @@ interface DayTime {
    * `15:30`, or `''` when the bound names only a day. The boxes show the
    * hour and the minute, and a time typed in them ends there; until one is
    * typed, the seconds that are stored stay on it (`23:59:59.999`), so a
-   * change of the day or of the other end leaves them be (#9962).
+   * change of the day leaves them be (#9962).
    */
   time: string;
 }
@@ -263,8 +267,8 @@ const WALL_CLOCK =
  *
  * A field that carries no time of day has none whatever its stored string
  * says: there is no control for it, so keeping one would write it back
- * invisibly, and a plain date field would come out of this editor asking for
- * midnight instead of for the day.
+ * invisibly with another day, and a plain date field would come out of this
+ * editor asking for midnight instead of for the day.
  */
 export function readBound(
   text: string | undefined,
@@ -291,29 +295,32 @@ export function readBound(
  * Shanghai wall clock eight hours off (R2-103). Without a zone of its own
  * the surface's clock is the browser's.
  */
-function instantAt(text: string, zone: string | undefined): DayTime {
+function instantAt(text: string, zone = hostTimeZone()): DayTime {
   const parsed = new Date(text);
   const ms = parsed.getTime();
   if (Number.isNaN(ms)) return { day: '', time: '' };
-  const [day, minute, second] =
-    zone === undefined
-      ? [dayOf(parsed), timeOf(parsed), parsed.getSeconds()]
-      : [zonedDay(ms, zone), zonedTime(ms, zone), zonedParts(ms, zone).second];
-  const past = `${pad(second)}.${pad(parsed.getMilliseconds(), 3)}`;
-  return { day, time: past === '00.000' ? minute : `${minute}:${past}` };
+  const minute = zonedTime(ms, zone);
+  const past = `${pad(zonedParts(ms, zone).second)}.${pad(parsed.getMilliseconds(), 3)}`;
+  return {
+    day: zonedDay(ms, zone),
+    time: past === '00.000' ? minute : `${minute}:${past}`,
+  };
 }
 
 /**
  * A bound as stored: the day the user pointed at, and the time beside it
  * when one was given, both from the local calendar fields and with no
  * offset. It names a time on a clock rather than a moment, which is what
- * lets the kernel resolve it in the runtime's or the condition's zone.
+ * lets the kernel resolve it in the runtime's or the condition's zone. One
+ * still on the day and the time `read` from `stored` is `stored` itself.
  *
  * `toISOString()` pinned local midnight to UTC with a `Z`, which the kernel
  * rightly takes as one fixed moment — no zone ever applied, no interval
  * reading for an empty time, and a range's last day fell off the end.
  */
-function storeBound(bound: DayTime): string {
+function storeBound(bound: DayTime, read?: DayTime, stored?: string): string {
+  if (stored && bound.day === read?.day && bound.time === read.time)
+    return stored;
   return bound.time === '' ? bound.day : `${bound.day}T${bound.time}`;
 }
 
@@ -329,10 +336,6 @@ function dayOf(date?: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function timeOf(date: Date): string {
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 function pad(part: number, digits = 2): string {
   return String(part).padStart(digits, '0');
 }
@@ -343,11 +346,13 @@ function pad(part: number, digits = 2): string {
  * It formats the value **as stored** rather than the `Date` the calendar
  * holds, and through the surface's own formatter: `toLocaleString()` takes
  * the browser's language and the browser's clock, so the same condition read
- * one way in the picker and another in the table cell beside it — a view
- * pinned to `Asia/Shanghai` showed a London reader the London hour of the
- * moment they had just picked in Shanghai. `displayValue` is the one rule
- * for both shapes stored here: an instant reads in the zone the boxes read
- * it in, and a bare `2026-01-31` reads as the 31st on every clock there is.
+ * one way in the picker and another in the applied bar, the pill's summary
+ * and the table cell beside it — a view pinned to `Asia/Shanghai` showed a
+ * London reader the London hour of the moment they had just picked in
+ * Shanghai. `displayValue` is the one rule for both shapes stored here: an
+ * instant reads in the zone the boxes read it in, as the applied bar reads
+ * it (`FilterSummaryValue`), and a bare `2026-01-31` reads as the 31st on
+ * every clock there is.
  */
 function formatDate(
   stored: string | undefined,
