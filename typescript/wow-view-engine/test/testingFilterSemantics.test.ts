@@ -311,7 +311,7 @@ const NOT_COPIED: Record<string, string[]> = {
       'string.starts-with-ignore-case-star',
       'string.ends-with-ignore-case-dollar',
     ],
-  'The source is wrong: `SS` does not find `Maſſe`, as it does on every backend.':
+  'The source is wrong (#10518): `SS` does not find `Maſſe`, as it does on every backend.':
     ['string.contains-ignore-case-long-s'],
 };
 

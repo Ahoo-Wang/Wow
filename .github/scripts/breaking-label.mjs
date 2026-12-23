@@ -23,12 +23,16 @@ import { isBreaking } from './release-admission.mjs';
 // It also labels a pull request whose diff takes a line out of a public
 // surface record: a Kotlin ABI dump (`<module>/api/<module>.api`), an API
 // Extractor report (`typescript/*/test/api/*.api.md`), a surface list
-// (`typescript/*/test/surface/*.txt`), the configuration keys of a module
-// (`spring-configuration-metadata.json`) or the frozen routes and headers
+// (`typescript/*/test/surface/*.txt`) or the frozen routes and headers
 // (`http-routes.json` of edge/http). These files are one declaration per
-// line, so a removed or renamed declaration is a `-` line and a changed
-// signature is a `-`/`+` pair; a pure addition is `+` lines only. See
-// `removedSurfaceLines` for the lines that do not count.
+// line, but for the lists of the routes, so a removed or renamed declaration
+// is a `-` line and a changed signature is a `-`/`+` pair; a pure addition is
+// `+` lines only. See `removedSurfaceLines` for the lines that do not count.
+//
+// And one whose diff takes out a configuration key: the host's from the page
+// generated of them, which has those below a map too, another module's from
+// its metadata. A key whose type or default changed is not seen, nor is one
+// below a map of another module: whoever changes these says so in the body.
 //
 // The ABI dumps (decision D216) get the same label. Until 10.0.0 a removed
 // line is allowed, so the label is how such a pull request is marked, and its
@@ -135,20 +139,49 @@ const SURFACE_FILES = [
   /(?:^|\/)api\/[^/]+\.api$/,
   /^typescript\/[^/]+\/test\/api\/[^/]+\.api\.md$/,
   /^typescript\/[^/]+\/test\/surface\/[^/]+\.txt$/,
-  /\/spring-configuration-metadata\.json$/,
   /^edge\/http\/src\/test\/resources\/frozen\/http-routes\.json$/,
+];
+
+// The configuration keys: the host's metadata has no key below a map
+// (`wow.stores.<name>.database`), the page written from it has.
+const KEY_FILES = [
+  /^documentation\/docs\/en\/reference\/configuration\.md$/,
+  /^(?!host\/).*\/spring-configuration-metadata\.json$/,
 ];
 
 /** Whether a repository path is a public surface record. */
 export function isSurfaceFile(path) {
-  return SURFACE_FILES.some(pattern => pattern.test(path ?? ''));
+  return [...SURFACE_FILES, ...KEY_FILES].some(pattern =>
+    pattern.test(path ?? ''),
+  );
 }
 
-/** What a line says: in JSON the comma behind it only tells that another follows. */
-const normalize = (line, file) => {
+/**
+ * What a line says: itself, but in JSON without the comma that only tells that
+ * another follows, and each entry of a list by itself.
+ */
+function declarations(line, file) {
   const said = line.replace(/\s+/g, ' ').trim();
-  return file.endsWith('.json') ? said.replace(/,$/, '') : said;
-};
+  if (!file.endsWith('.json')) return [said];
+  const [, name, list] = /^("[^"]+" : )\[ (.*) \],?$/.exec(said) ?? [];
+  return list
+    ? list.split(', ').map(entry => name + entry)
+    : [said.replace(/,$/, '')];
+}
+
+/** The configuration keys on the lines of a patch that start with `sign`. */
+function keysOf(patch, sign) {
+  const side = patch
+    .split('\n')
+    .filter(line => line[0] === sign || line[0] === ' ')
+    .join('\n');
+  // A group is no key: its type is the class its keys are bound to.
+  return [
+    ...side.matchAll(
+      /^[-+](?:\| `([^`]+)` \||\s*"name" : "([^"]+)"(?!,\n.\s*"type" : "[^"<]*Properties))/gm,
+    ),
+  ].map(([, row, name]) => row ?? name);
+}
 
 /**
  * The removed lines of one changed file (an entry of the REST API's
@@ -158,42 +191,46 @@ const normalize = (line, file) => {
  * that do not count: blank lines; the `#` header of a surface list (it
  * carries the name count, which an addition changes); the `//` comments of an
  * API report (release tags and `(undocumented)` markers, which change when
- * TSDoc is added; a removed declaration still shows its own line); of the
- * configuration metadata every line but a `"name"`, since the rest describes
- * the key, and of the routes the bare braces; and a removed line
+ * TSDoc is added; a removed declaration still shows its own line); the bare
+ * braces of the routes; and a removed line
  * that comes back as an added line of the same file once whitespace is
  * collapsed (re-indented, or moved within the file). Anything else,
  * including half of a changed signature's `-`/`+` pair, counts. When GitHub
  * leaves out the patch (a very large diff), a file with any deletion counts
- * as one line, since nothing else can be read.
+ * as one line, since nothing else can be read. Of the configuration keys only
+ * the names count, and one that `files`, all of the pull request, bring in
+ * another place has moved.
  */
-export function removedSurfaceLines(file) {
+export function removedSurfaceLines(file, files = [file]) {
   if (!isSurfaceFile(file.filename) && !isSurfaceFile(file.previous_filename))
     return [];
   if (typeof file.patch !== 'string')
     return file.status === 'removed' || file.deletions > 0
       ? [`(${file.deletions ?? 'all'} deleted lines; no patch to read)`]
       : [];
+  const names = path => KEY_FILES.some(pattern => pattern.test(path ?? ''));
+  if (names(file.filename) || names(file.previous_filename)) {
+    const there = files.flatMap(({ filename, patch }) =>
+      names(filename) ? keysOf(patch ?? '', '+') : [],
+    );
+    return keysOf(file.patch, '-').filter(key => !there.includes(key));
+  }
   const removed = [];
   const added = new Map();
   for (const line of file.patch.split('\n')) {
     if (line.startsWith('+')) {
-      const key = normalize(line.slice(1), file.filename);
-      added.set(key, (added.get(key) ?? 0) + 1);
-    } else if (line.startsWith('-')) removed.push(line.slice(1));
+      for (const key of declarations(line.slice(1), file.filename))
+        added.set(key, (added.get(key) ?? 0) + 1);
+    } else if (line.startsWith('-'))
+      removed.push(...declarations(line.slice(1), file.filename));
   }
   const comment = /\.txt$/.test(file.filename)
     ? '#'
     : /\.api\.md$/.test(file.filename)
       ? '//'
       : null;
-  const opens = file.filename.endsWith('-metadata.json')
-    ? '"name"'
-    : file.filename.endsWith('.json')
-      ? '"'
-      : '';
-  return removed.filter(line => {
-    const key = normalize(line, file.filename);
+  const opens = file.filename.endsWith('.json') ? '"' : '';
+  return removed.filter(key => {
     if (
       key === '' ||
       (comment !== null && key.startsWith(comment)) ||
@@ -210,7 +247,10 @@ export function removedSurfaceLines(file) {
 /** The surface records a pull request's files take lines out of. */
 export function breakingSurfaceFiles(files) {
   return files
-    .map(file => ({ file: file.filename, lines: removedSurfaceLines(file) }))
+    .map(file => ({
+      file: file.filename,
+      lines: removedSurfaceLines(file, files),
+    }))
     .filter(({ lines }) => lines.length > 0);
 }
 

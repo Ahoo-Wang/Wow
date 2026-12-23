@@ -385,7 +385,10 @@ export function manifestProblems(manifests, rootEngines) {
         );
     // A copy of its own answers without the host's interceptors, and so without
     // the caller's identity.
-    for (const name of Object.keys(manifest.dependencies ?? {}))
+    for (const name of Object.keys({
+      ...manifest.dependencies,
+      ...manifest.optionalDependencies,
+    }))
       if (name.startsWith('@ahoo-wang/fetcher'))
         problems.push(
           `${dir}: ${name} is a dependency; make it a peer (catalog:peers), so that it is the host's own`,

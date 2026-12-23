@@ -73,8 +73,9 @@ import {
 //    ended, and principles.md marks no check as wanted by this version (缺).
 //    That it names a test for every article of the constitution is a test of
 //    ours, so the full ci.yml run holds it.
-// 8. The milestone of the version, `10.0.1`, or `10.1` for 10.1.0, has no open
-//    issue: what a stable version freezes cannot be put right after it.
+// 8. The milestone of the version, `10.0.1`, or `10.1` or `10.1.0` for 10.1.0,
+//    has no open issue: what a stable version freezes cannot be put right after
+//    it. An x.Y.0 has one; a patch without one is only told so.
 //
 // ci.yml is the one CI workflow; its dispatch run turns every scope on, the
 // JVM jobs included, with their tests on JDK 25 and, as the floor, on JDK 21.
@@ -647,6 +648,14 @@ export async function admit({
       )
         .flat()
         .filter(({ title }) => names.includes(title));
+      if (milestones.length === 0) {
+        const none = `no milestone is titled ${[...new Set(names)].join(' or ')}`;
+        assert.ok(
+          kind === 'patch',
+          `${none}, so nothing says what this version still lacks: give its milestone that title`,
+        );
+        log(`${none}: whether ${version} lacks something is left to you`);
+      }
       for (const { number, title } of milestones) {
         const open = (await issues(`state=open&milestone=${number}`))
           .filter(issue => !issue.pull_request)

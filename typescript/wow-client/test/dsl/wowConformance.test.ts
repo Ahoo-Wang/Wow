@@ -54,7 +54,11 @@ const SOURCES = [
     .replace(/" \+\s*"/g, ''),
 );
 
-/** Whether Wow says `message`, whatever the values in it are called there. */
+/**
+ * Whether Wow says `message`, whatever the values in it are called there. Any
+ * of the sources will do: a rule dropped in one stays green while another says
+ * the same, and where a rule's `source` points is not compared (#10520).
+ */
 function stated(message: string): boolean {
   const fixed = message
     .split(/\$\{[^}]*\}|\$\w+/)
@@ -90,7 +94,7 @@ describe('Wow query conformance', () => {
   });
 
   it('quotes every rule as Wow states it today', () => {
-    // A rule Wow loosened or reworded: change its entry, and the builder that
+    // A rule Wow dropped or reworded: change its entry, and the builder that
     // mirrors it.
     expect(
       RULES.filter(rule => !stated(rule.wow)).map(rule => identity(rule)),

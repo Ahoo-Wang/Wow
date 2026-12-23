@@ -34,7 +34,7 @@ On the very commit that is released:
 | A full `ci.yml` run | yes | yes | yes |
 | `soak.yml`, `mongo-cluster.yml`, `ga-e2e.yml`, `migration-rehearsal.yml` | no | those that cover what changed | all four |
 | Known violations of the principles | allowed | none that the version it repairs did not have | none but the [exceptions](documentation/designs/exceptions.md), and none of those expired |
-| Open issues in its milestone | allowed | none | none: closed, or moved out with the reason |
+| Open issues in its milestone, titled as the version (`10.1.0` or `10.1`) | allowed | none, if it has one | none, and it has one: closed, or moved out with the reason |
 | Checks the principles want by this version | no | no | all built |
 | Breaking changes | allowed | none | each named in the notes |
 | Release notes | from a template, completed afterwards | written before | written before |

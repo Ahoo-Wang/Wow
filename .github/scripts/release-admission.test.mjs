@@ -1404,6 +1404,15 @@ test('each rule refuses the versions it binds and no other, before any run is st
       /the milestone 10\.1 has 1 open issue/,
     ],
     [
+      'no milestone of its name',
+      {
+        answers: { [MILESTONES]: [{ number: 4, title: 'v10.1.0' }] },
+      },
+      [MINOR],
+      others,
+      /no milestone is titled 10\.1\.0 or 10\.1, so nothing says/,
+    ],
+    [
       'an open pull request in its milestone, and an issue in that of another version',
       {
         answers: {
@@ -1440,6 +1449,10 @@ test('each rule refuses the versions it binds and no other, before any run is st
     await refusalOf(stray),
     /on neither main nor .* origin\/topic\)/,
   );
+  // A patch without a milestone is told so.
+  const patch = release('10.0.1', { answers: { [MILESTONES]: [] } });
+  await patch.admit();
+  assert.match(patch.logged.join('\n'), /^no milestone is titled 10\.0\.1: /m);
   // One refusal names every reason.
   const all = release(MINOR, {
     answers: {

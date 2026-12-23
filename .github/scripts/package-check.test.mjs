@@ -146,15 +146,15 @@ test('a dev catalog peer or a stray engines range is a problem', () => {
 
 test('fetcher as a dependency of a public package is a problem, as a peer it is none', () => {
   const client = manifest('typescript/wow-client');
-  const problems = dependencies =>
+  const problems = fields =>
     manifestProblems(
-      { 'typescript/wow-client': { ...client, dependencies } },
+      { 'typescript/wow-client': { ...client, ...fields } },
       manifest('.').engines.node,
     );
   assert.deepEqual(
     problems({
-      '@ahoo-wang/fetcher': 'catalog:',
-      '@ahoo-wang/fetcher-eventstream': '^8.0.0',
+      dependencies: { '@ahoo-wang/fetcher': 'catalog:' },
+      optionalDependencies: { '@ahoo-wang/fetcher-eventstream': '^8.0.0' },
     }),
     ['@ahoo-wang/fetcher', '@ahoo-wang/fetcher-eventstream'].map(
       name =>
@@ -164,8 +164,10 @@ test('fetcher as a dependency of a public package is a problem, as a peer it is 
   // Its own dependencies, and a client that is not the host's fetcher.
   assert.deepEqual(
     problems({
-      ...client.dependencies,
-      '@ahoo-wang/cosec-fetcher': 'catalog:',
+      dependencies: {
+        ...client.dependencies,
+        '@ahoo-wang/cosec-fetcher': 'catalog:',
+      },
     }),
     [],
   );
