@@ -74,9 +74,35 @@ class UpPassedText(val sku: String, @param:JsonUnwrapped note: String) {
     val size: Int = note.length
 }
 
-/** One that is no property either, of a type that requires nothing: its word is written, and set by its own name. */
+/** One of a type that requires nothing: an instance reads without an error, and its text is not there. */
 class UpPassedNote(val sku: String, @param:JsonUnwrapped note: UpNote) {
+    private val text = note.text
+
+    override fun equals(other: Any?) = other is UpPassedNote && sku == other.sku && text == other.text
+
+    override fun hashCode() = sku.hashCode()
+}
+
+/** One whose word is written under a name of its own, and set by it. */
+class UpPassedWord(val sku: String, @param:JsonUnwrapped note: UpNote) {
     val word: String? = note.text
+}
+
+/** One whose names another member writes. */
+class UpPassedElsewhere(val sku: String, @param:JsonUnwrapped home: UpHome) {
+    @get:JsonUnwrapped
+    val place: UpHome = home
+}
+
+data class UpPrivate(val sku: String, @param:JsonUnwrapped private val note: UpNote)
+
+/** The value comes back after the constructor, and what the constructor made of it does not. */
+class UpDerived(val sku: String, @param:JsonUnwrapped val note: UpNote) {
+    private val urgent = note.text == "t"
+
+    override fun equals(other: Any?) = other is UpDerived && note == other.note && urgent == other.urgent
+
+    override fun hashCode() = note.hashCode()
 }
 
 data class UpTwoPrefixes(
@@ -204,6 +230,12 @@ data class UpInPlaceReader(
     @JsonUnwrapped @JsonDeserialize(using = UpHomeInPlaceReader::class) val home: UpHome,
 )
 
+/** By the parameter's own reader, which a node that sends a command on does not see. */
+data class UpParameterReader(
+    val sku: String,
+    @JsonUnwrapped @param:JsonDeserialize(using = UpHomeInPlaceReader::class) val home: UpHome,
+)
+
 data class UpConvertedIn(
     val sku: String,
     @JsonUnwrapped @JsonDeserialize(converter = UpSameHome::class) val home: UpHome,
@@ -212,6 +244,30 @@ data class UpConvertedIn(
 data class UpOwnWriter(
     val sku: String,
     @JsonUnwrapped @JsonSerialize(using = UpHomeWriter::class) val home: UpHome,
+)
+
+/** It has an unwrapping form, which Jackson does not ask one the property names for. */
+class UpHomeInPlaceWriter : ValueSerializer<UpHome>() {
+    override fun serialize(value: UpHome, gen: JsonGenerator, ctxt: SerializationContext) =
+        UpHomeWriter().serialize(value, gen, ctxt)
+
+    override fun unwrappingSerializer(unwrapper: NameTransformer): ValueSerializer<UpHome> =
+        object : ValueSerializer<UpHome>() {
+            override fun isUnwrappingSerializer() = true
+
+            override fun serialize(value: UpHome, gen: JsonGenerator, ctxt: SerializationContext) {
+                gen.writeStringProperty("street", value.street)
+                gen.writeStringProperty("zip", value.zip)
+            }
+        }
+}
+
+data class UpInPlaceWriter(
+    val sku: String,
+    @JsonUnwrapped
+    @JsonSerialize(using = UpHomeInPlaceWriter::class)
+    @JsonDeserialize(using = UpHomeInPlaceReader::class)
+    val home: UpHome,
 )
 
 data class UpConvertedOut(
@@ -293,6 +349,28 @@ data class UpHoldsKind(val sku: String, @get:JsonUnwrapped val kind: UpKind?)
 /** Written under its name with its type id, and given to no parameter. */
 data class UpKindParameter(val sku: String, @param:JsonUnwrapped val kind: UpKind)
 
+/** A class of a hierarchy: Jackson's reader of it as a root is one that reads the type id. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+@JsonSubTypes(
+    JsonSubTypes.Type(UpStep.Marked::class, name = "marked"),
+    JsonSubTypes.Type(UpStep.Parameter::class, name = "parameter"),
+    JsonSubTypes.Type(UpStep.OwnReader::class, name = "own"),
+)
+sealed interface UpStep {
+    data class Marked(val sku: String, @JsonUnwrapped val home: UpHome) : UpStep
+
+    data class Parameter(val sku: String, @param:JsonUnwrapped val home: UpHome) : UpStep
+
+    data class OwnReader(
+        val sku: String,
+        @JsonUnwrapped @JsonDeserialize(using = UpHomeReader::class) val home: UpHome,
+    ) : UpStep
+}
+
+data class UpHoldsStep(val id: String, val held: UpStep)
+
+data class UpHoldsMarkedStep(val id: String, val held: UpStep.Marked)
+
 data class UpComputed(val sku: String) {
     @get:JsonUnwrapped
     val home: UpHome get() = UpHome(sku, sku)
@@ -313,10 +391,31 @@ class UpStreetFrom : StdConverter<UpStreetInput, UpStreet>() {
 
 data class UpConvertedFrom(val id: String, @JsonDeserialize(converter = UpStreetFrom::class) val held: UpStreet)
 
-/** One a command alone writes, for the node that runs it. */
-class UpWriteOnly(
+// Written by a command alone, for the node that runs it.
+
+data class UpWriteOnly(
     val sku: String,
-    @field:JsonUnwrapped
-    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
-    val home: UpHome,
+    @JsonUnwrapped @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val home: UpHome,
+)
+
+data class UpPrivateWriteOnly(
+    val sku: String,
+    @JsonUnwrapped @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) private val home: UpHome,
+)
+
+/** Its field says neither, so nothing writes it. */
+data class UpWriteOnlyParameter(
+    val sku: String,
+    @param:JsonUnwrapped @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) private val note: UpNote,
+)
+
+/** Marked on the field, where another rule sees that a state and an event leave it out. */
+data class UpWriteOnlyField(
+    val sku: String,
+    @field:JsonUnwrapped @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val home: UpHome,
+)
+
+data class UpWriteOnlyGetter(
+    val sku: String,
+    @get:JsonUnwrapped @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val home: UpHome,
 )
