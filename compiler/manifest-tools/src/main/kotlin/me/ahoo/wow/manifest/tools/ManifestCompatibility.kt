@@ -62,7 +62,16 @@ enum class ChangeKind {
  * `contexts[shop].aggregates[cart].commands[AddItem].schema.items[].quantity`), whether it keeps the contract
  * ([kind]), and what changed.
  */
-data class ManifestChange(val kind: ChangeKind, val path: String, val description: String) {
+data class ManifestChange(
+    val kind: ChangeKind,
+    val path: String,
+    val description: String,
+    /**
+     * Whether it is a stored event's field its class no longer reads, an [ChangeKind.UNREADABLE] change: the class says
+     * what becomes of it, so giving up the history of a whole event, aggregate or context does not record it (#10338).
+     */
+    val lostField: Boolean = false,
+) {
     override fun toString(): String = "$kind $path: $description"
 }
 

@@ -418,6 +418,7 @@ private fun Changes.compareEvent(
     list += own
     floorRaised(path, scope, baseline, current, exposure.topics)
     checkEventTombstones(path, baseline, current, scope)
+    lostEventFields(path, baseline, current, eventTombstones["$scope.${baseline.name}"])
     // An unreadable change is the service's own; what the same change breaks for its readers is reported beside it.
     readerBreaks("$path.schema", baseline.schema, current.schema, own, exposure.events)
     if (current.revision == baseline.revision) {
