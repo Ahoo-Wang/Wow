@@ -22,7 +22,7 @@ Wow keeps each kind of documentation in one place, chosen by who reads it. This 
 | --- | --- | --- |
 | Project introduction | Evaluators | `README.md`, `README.zh-CN.md` |
 | Repository policy | Contributors | `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` |
-| Working rules | Contributors and coding agents | Root `AGENTS.md` (who decides what, build and test, which page to read first) and a scoped `AGENTS.md` in a subtree that needs its own rules (`.github/`, `typescript/`, each TypeScript package); `CLAUDE.md` only points to `AGENTS.md` |
+| Working rules | Contributors and coding agents | Root `AGENTS.md` (who decides what, build and test, which page to read first) and a scoped `AGENTS.md` in a subtree that needs its own rules (`.github/`, `typescript/`, each TypeScript package); `.github/RULES.md` (how these rules are changed); `CLAUDE.md` only points to `AGENTS.md` |
 | Product, architecture, migration, operations and reference documentation | Users | `documentation/docs/{en,zh}/`, the only long-term documentation site; public pages stay structurally bilingual |
 | Static documentation assets | Users | `documentation/docs/public/` |
 | Diagram sources Mermaid cannot express | Maintainers | `documentation/diagrams/` (created with its first file) |
@@ -120,7 +120,7 @@ A cleanup follows the same procedure, one reviewable pull request per batch:
 - Markdown is added outside the locations in [Canonical Locations](#canonical-locations);
 - PlantUML is added outside `documentation/diagrams/`;
 - an SVG sits beside a `.mmd` or PlantUML source of the same name;
-- a relative link or an anchor of a rule file (`AGENTS.md`, `CONTRIBUTING.md`, `RELEASING.md`) or a design page leads nowhere;
+- a relative link or an anchor of a rule file (`AGENTS.md`, `CONTRIBUTING.md`, `RELEASING.md`, `RULES.md`) or a design page leads nowhere;
 - one of them names in backticks a test, a script or a workflow that is gone, or a source names a design page that is; a line of a design page that says what was not taken may;
 - "Read this first" in the root `AGENTS.md` names a directory or a page that does not exist;
 - a decision in a design page has more than 1,000 bytes.

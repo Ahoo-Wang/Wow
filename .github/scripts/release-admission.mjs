@@ -61,9 +61,8 @@ import {
 //    by the `(#N)` a squash merge appends to the subject: a rebase merge, or
 //    a subject whose `(#N)` was edited away, is caught only by its own `!` or
 //    BREAKING CHANGE footer.
-// 5. The patrol is not overdue (CONTRIBUTING.md, "How the rules correct
-//    themselves"). Its record is the issue labelled `patrol`, closed as
-//    completed with every question answered.
+// 5. The patrol is not overdue (.github/RULES.md). Its record is the issue
+//    labelled `patrol`, closed as completed with every question answered.
 // 6. The nightly has finished on main within two days of a commit that merged,
 //    and the read-through is on record: an issue titled `Read-through:
 //    <version>` and labelled `read-through`, closed as completed.
@@ -513,7 +512,7 @@ export function requirePatrol(patrols, commits, now) {
     Date.parse(last) + PATROL.days * DAY > aWeekAgo ||
       (fixes.length < PATROL.fixes &&
         Date.parse(last) + PATROL.atMost * DAY > aWeekAgo),
-    `the patrol is overdue by 7 days: none has closed since ${last.slice(0, 10)} with every question answered. Do it as CONTRIBUTING.md says and close its issue (label \`${PATROL.label}\`) as completed, then re-run this job`,
+    `the patrol is overdue by 7 days: none has closed since ${last.slice(0, 10)} with every question answered. Do it as .github/RULES.md says and close its issue (label \`${PATROL.label}\`) as completed, then re-run this job`,
   );
 }
 

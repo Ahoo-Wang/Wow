@@ -16,7 +16,7 @@ A host makes one choice, on `ViewHost` ([Host the engine](./host)):
 | The engine follows you | A host with a shadcn theme (Tailwind v4)            | `tokenSource="host"`, and import `shadcn-bridge.css` ([the bridge](#the-shadcn-bridge))                                                                                                                 |
 | You follow the engine  | A host with no theme, or happy to wear the engine's | `preset="contrast"` (import its file; the default `neutral` needs neither), optionally `brand="#1d4ed8"` ([presets](#presets), [a brand colour](#i-have-a-brand-colour)); your own chrome wears [`fve-tokens`](#your-own-chrome-fve-tokens) |
 
-`ViewHost` names the preset and the brand on `<html>` and paints light or dark there (`colorMode`, [below](#light-dark-and-system)). The rest of this page is what those two lines stand on, and what to reach for past them. The rest of `ViewHost`'s ports — the router, the language and each resource's `bind` — are in [Host the engine](./host); how the stylesheets load under a strict Content Security Policy is in [Content Security Policy](./csp). A patch release never breaks the CSS contract in [What is public](#what-is-public).
+`ViewHost` names the preset and the brand on `<html>` and paints light or dark there (`colorMode`, [below](#light-dark-and-system)). The rest of this page is what those two lines stand on, and what to reach for past them. The rest of `ViewHost`'s ports — the router, the language and each resource's `bind` — are in [Host the engine](./host); how the stylesheets load under a strict Content Security Policy is in [Content Security Policy](./csp). From 10.0.0 on, only a major release breaks the CSS contract in [What is public](#what-is-public).
 
 ## Stylesheets
 

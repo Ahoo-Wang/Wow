@@ -25,6 +25,7 @@ const allowed = [
   'CONTRIBUTING.md',
   'AGENTS.md',
   '.github/AGENTS.md',
+  '.github/RULES.md',
   'typescript/wow-client/CLAUDE.md',
   'wow-core/README.zh-CN.md',
   'documentation/docs/en/guide/index.md',
@@ -173,6 +174,7 @@ test('a link of a rule file or a design page leads somewhere', t => {
       'AGENTS.md': `${AGENTS}\n${links.join('\n')}\n`,
       'CONTRIBUTING.md':
         '# Contributing\n## [Who](README.md) `reviews` it, *now*?\n## 第一条　事实\n## Notes\n## Notes\n[up](../AGENTS.md)\n',
+      '.github/RULES.md': '[a](../AGENTS.md) [b](AGENTS.md)',
       'logo.svg': '',
       'README.md': '[not a rule file](gone.md)',
       [`${DESIGNS}/00-architecture.md`]: '[a](01-gone.md) [b](README.md)',
@@ -180,6 +182,7 @@ test('a link of a rule file or a design page leads somewhere', t => {
     }),
   );
   assert.deepEqual(problems, [
+    '.github/RULES.md:1: the link AGENTS.md leads nowhere',
     'AGENTS.md:22: the link gone.md leads nowhere',
     'AGENTS.md:22: the link CONTRIBUTING.md#gone leads nowhere',
     'AGENTS.md:22: the link contributing.md leads nowhere',

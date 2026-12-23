@@ -30,7 +30,7 @@ export type IssuePath = (string | number)[];
 
 ## code 是公开面
 
-下面的表就是 `test/surface/issues.txt`——引擎能报的每个 code——连同简体中文目录给它的缺省措辞。改名或删掉一个 code，和删掉一个导出一样是破坏性变更，只出现在次版本里，并写进发布说明；新增一个 code 随时可以。
+下面的表就是 `test/surface/issues.txt`——引擎能报的每个 code——连同简体中文目录给它的缺省措辞。改名或删掉一个 code，和删掉一个导出一样是破坏性变更，从 10.0.0 起只出现在主版本里，并写进发布说明；新增一个 code 随时可以。
 
 这份清单包括 `issue('…')` 直接报出的 code，也包括经辅助函数报出的：`defineView` 的准入发现（`definition.field.undescribed`、`definition.field.unlabelled`、`definition.field.*-wider` 等）、仪表盘点击的警告、失败命令的基码（`view.open.failed` 等）。
 

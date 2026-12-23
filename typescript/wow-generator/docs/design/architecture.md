@@ -7,19 +7,18 @@
 
 用户有三类：
 
-| 用户                         | 怎么用                                                                                        | 他们需要什么成立                                                                        |
-| ---------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Wow 服务的前端开发者         | CLI：`wow-generator generate -i http://…/v3/api-docs -o src/generated`，产物提交库            | 产物能编译（strict、`NodeNext`、`bundler`）；重新生成只在文档变了的地方变；大文档也要快 |
-| Wow V10 服务的前端开发者     | 同上，输入换成服务的 Manifest（`-i http://…/wow/manifest` 或构建出的 `manifest.json`），见 §6 | 同上；产物只依赖 `@ahoo-wang/wow-client`                                                |
-| 调用任意 OpenAPI 3 服务的人  | 同上，文档不是 Wow 的                                                                         | 通用的模型和 API 客户端；Wow 的约定不能误伤非 Wow 文档                                  |
-| 构建脚本、模板项目（程序化） | `new CodeGenerator(options).generate()`                                                       | 一个小而稳的 API：选项、结果、日志器、错误类别；不泄漏 ts-morph、不泄漏内部模型         |
+| 用户                         | 怎么用                                                                                                                   | 他们需要什么成立                                                                                                            |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| Wow 服务的前端开发者         | CLI：`wow-generator generate -i http://…/wow/manifest -o src/generated`（或构建出的 `manifest.json`，见 §6），产物提交库 | 产物能编译（strict、`NodeNext`、`bundler`）；重新生成只在文档变了的地方变；大文档也要快；产物只依赖 `@ahoo-wang/wow-client` |
+| 调用任意 OpenAPI 3 服务的人  | 同上，输入是 OpenAPI 文档                                                                                                | 通用的模型和 API 客户端                                                                                                     |
+| 构建脚本、模板项目（程序化） | `new CodeGenerator(options).generate()`                                                                                  | 一个小而稳的 API：选项、结果、日志器、错误类别；不泄漏 ts-morph、不泄漏内部模型                                             |
 
 不变量，任何改动都不能碰：
 
 1. **产物确定**：同一份文档、同一份配置，不论在哪台机器、哪个目录、哪种 locale 生成，字节都相同。
 2. **产物能编译**：写出的每个文件，名字都有声明或导入，没有重复声明；`finalize/verification.ts` 在落盘前检查。
 3. **只删未手改的陈旧文件**：清单 `.wow-generator.json` 记下写过的文件和哈希；本次运行生成的文件会覆盖同路径的已有文件，旧文件只在没被手改过时才删，既不在本次生成路径也不在清单中的文件从不碰；写任何文件之前先在清单的 `pending` 记下本次要写的文件，所以中断或失败的运行写下的文件，下一次运行仍认作生成器的：再生成就覆盖，不再生成且仍是所记哈希就删，`--check` 也会报出；被截断的文件哪个哈希都不符，按手改保留。
-4. **Wow 约定只作用于 Wow 文档**：聚合、命令、事件、状态、查询字段、`tenantId`/`ownerId` 这些规则只从 Wow 的元数据推出，全部在 `wow/conventions.ts`。
+4. **OpenAPI 文档一律按普通 OpenAPI 读，Wow 的服务只从 Manifest 生成**：不从 OpenAPI 文档里认 Wow 的约定。
 5. **失败说得清**：用户能处理的失败是 `GeneratorError`，按类别映射到退出码；生成器自己的缺陷才落到 `internal`。
 
 ## 2. 架构
@@ -28,30 +27,29 @@
 
 1. **四段流水线，每段只做一件事**：加载（配置、文本 → 校验过的文档）→ 分析（文档 → 纯数据的 `GenerationModel`）→ 发射（模型 → 每个文件一次写好的内容）→ 收尾并落盘（格式化、类型导入、校验、清单）。
 2. **只有发射、收尾、落盘碰 ts-morph**。读取和分析是纯函数，测试不需要 ts-morph；eslint 的 `no-restricted-imports` 守着。
-3. **Wow 约定集中在一个模块**（`wow/conventions.ts`），分析层通过它认出 Wow 文档。
+3. **两种输入各有自己的分析与模型**：OpenAPI 走 `analysis/`，Manifest 走 `manifest/`，其余各段共用。
 4. **警告是返回值**：每段把警告作为一行行文字返回，只有流水线交给 `Logger`，并据此计数（`GenerationResult.warnings`、`--strict`）。错误一律抛 `GeneratorError`，所以警告不需要严重度字段。
 5. **依赖单向**，由 eslint 的 `import-x/no-restricted-paths` 与 `import-x/no-cycle` 守着，目录级没有环。
-6. **不开放插件 API**：`GenerationModel`、`ModuleBuilder` 是内部接缝，有具体需求时再在 9.x 小版本以新增方式开放（附录 Q4）。
+6. **不开放插件 API**：`GenerationModel`、`ModuleBuilder` 是内部接缝，有具体需求时再以新增方式开放（附录 Q4）。
 
 ### 2.2 分层
 
-| 目录        | 职责                                                                                                                                                   | 碰 ts-morph                  |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| `index.ts`  | 只做公开再导出                                                                                                                                         | 否                           |
-| `api/`      | 公开类型与值：`GeneratorOptions`、`GenerationResult`、配置类型、`Logger`、`ConsoleLogger`、`SilentLogger`、`GeneratorError`、`EXIT_CODES`              | 否                           |
-| `cli/`      | commander 程序与用法错误的退出码（`program.ts`）、`runGenerate`（选项、退出码）、`generateAction`（Ctrl-C）                                            | 否                           |
-| `pipeline/` | `CodeGenerator` 串起各段、记警告；`seams.ts` 的内部接缝 `PROJECT_SEAM`、`SIGNAL_SEAM`                                                                  | 经各段                       |
-| `input/`    | 加载资源（文件、http）、JSON/YAML、文档校验、配置读取与校验（警告作为返回值）                                                                          | 否                           |
-| `manifest/` | V10 Manifest 的读取与校验（`document.ts`）、Manifest → `ManifestModel` 与警告（`analyze.ts`，类型文本 `schemaTypes.ts`），纯函数（§6）                 | 否                           |
-| `openapi/`  | `OpenApiDocument`（endpoint 只算一次、合并路径级参数）、组件与引用、操作、响应、schema 判定                                                            | 否                           |
-| `naming/`   | 标识符与大小写、固定的 en-US 排序、`ModelInfo`、文件布局（`modelFilePath`、`boundedContextFilePath`）与 `combinePaths`                                 | 否                           |
-| `wow/`      | `conventions.ts`（全部 Wow 约定）、`model.ts`（`WowModel`）、`resolveWowModel`（纯函数，不改文档）                                                     | 否                           |
-| `analysis/` | 文档 + Wow 模型 + 配置 → `GenerationModel` 与警告：模型与限界上下文、聚合的命令与查询客户端、API 客户端；组件 key → 模型名                             | 否                           |
-| `types/`    | `typeResolver.ts`：schema → 类型文本与它需要的导入，纯函数；作用域与导入 `typeContext.ts`，索引签名 `indexSignature.ts`，字面量 `literalTypes.ts`      | 只借 `CodeBlockWriter.quote` |
-| `emit/`     | 写入工具：`ModuleBuilder`（每个文件的语句结构，一次写入）、`ImportRegistry`、导入说明符、JSDoc 文本；不认识模型                                        | 是                           |
-| `emitters/` | 读 `GenerationModel`、经 `emit/` 写出：模型（`ModelEmitter`）、限界上下文、查询、命令、API 客户端、index 文件；`manifestClients.ts` 读 `ManifestModel` | 是                           |
-| `finalize/` | 格式化、整理导入、类型导入、编译校验、文件头                                                                                                           | 是                           |
-| `output/`   | `OutputStore`：一次运行一个；读清单、所有权、防路径越界、清理陈旧文件、落盘                                                                            | 是                           |
+| 目录        | 职责                                                                                                                                              | 碰 ts-morph                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `index.ts`  | 只做公开再导出                                                                                                                                    | 否                           |
+| `api/`      | 公开类型与值：`GeneratorOptions`、`GenerationResult`、配置类型、`Logger`、`ConsoleLogger`、`SilentLogger`、`GeneratorError`、`EXIT_CODES`         | 否                           |
+| `cli/`      | commander 程序与用法错误的退出码（`program.ts`）、`runGenerate`（选项、退出码）、`generateAction`（Ctrl-C）                                       | 否                           |
+| `pipeline/` | `CodeGenerator` 串起各段、记警告；`seams.ts` 的内部接缝 `PROJECT_SEAM`、`SIGNAL_SEAM`                                                             | 经各段                       |
+| `input/`    | 加载资源（文件、http）、JSON/YAML、文档校验、配置读取与校验（警告作为返回值）                                                                     | 否                           |
+| `manifest/` | V10 Manifest 的读取与校验（`document.ts`）、Manifest → `ManifestModel` 与警告（`analyze.ts`，类型文本 `schemaTypes.ts`），纯函数（§6）            | 否                           |
+| `openapi/`  | `OpenApiDocument`（endpoint 只算一次、合并路径级参数）、组件与引用、操作、响应、schema 判定                                                       | 否                           |
+| `naming/`   | 标识符与大小写、固定的 en-US 排序、`ModelInfo`、文件布局（`modelFilePath`）与 `combinePaths`                                                      | 否                           |
+| `analysis/` | 文档 + 配置 → `GenerationModel` 与警告：模型、API 客户端；组件 key → 模型名                                                                       | 否                           |
+| `types/`    | `typeResolver.ts`：schema → 类型文本与它需要的导入，纯函数；作用域与导入 `typeContext.ts`，索引签名 `indexSignature.ts`，字面量 `literalTypes.ts` | 只借 `CodeBlockWriter.quote` |
+| `emit/`     | 写入工具：`ModuleBuilder`（每个文件的语句结构，一次写入）、`ImportRegistry`、导入说明符、JSDoc 文本；不认识模型                                   | 是                           |
+| `emitters/` | 读 `GenerationModel`、经 `emit/` 写出：模型（`ModelEmitter`）、API 客户端、index 文件；`manifestClients.ts` 读 `ManifestModel`                    | 是                           |
+| `finalize/` | 格式化、整理导入、类型导入、编译校验、文件头                                                                                                      | 是                           |
+| `output/`   | `OutputStore`：一次运行一个；读清单、所有权、防路径越界、清理陈旧文件、落盘                                                                       | 是                           |
 
 ```mermaid
 flowchart TD
@@ -62,7 +60,6 @@ flowchart TD
   idx --> pipe
   pipe --> input[input/]
   pipe --> oa[openapi/]
-  pipe --> wow[wow/]
   pipe --> ana[analysis/ → GenerationModel]
   pipe --> mf[manifest/ → ManifestModel]
   ems --> mf
@@ -71,8 +68,7 @@ flowchart TD
   pipe --> fin[finalize/]
   pipe --> out[output/ OutputStore]
   input --> oa
-  wow --> oa
-  ana --> wow
+  ana --> oa
   ana --> nm[naming/]
   ems --> ana
   ems --> tr[types/]
@@ -94,7 +90,6 @@ flowchart TD
 sequenceDiagram
   participant P as pipeline
   participant I as input
-  participant W as wow
   participant O as output
   participant A as analysis
   participant E as emitters
@@ -103,10 +98,8 @@ sequenceDiagram
   I-->>P: 配置 + 警告
   P->>I: 读文档，查悬空引用
   I-->>P: OpenApiDocument
-  P->>W: resolveWowModel(document)
-  W-->>P: WowModel + 警告
   P->>O: OutputStore.open(outputDir)
-  P->>A: analyze(document, wow, config)
+  P->>A: analyze(document, config)
   A-->>P: GenerationModel + 警告
   P->>E: emitGeneration(model, modules)，每个文件一次写入
   P->>E: emitIndexFiles
@@ -116,11 +109,11 @@ sequenceDiagram
   P-->>P: GenerationResult（files、configPath、warnings）
 ```
 
-逐字节不变靠的是**解析顺序**。类型别名的判定取决于同一模块里谁先请求导入，所以发射顺序固定为：限界上下文 → 模型（文档顺序）→ 全部查询客户端 → 全部命令客户端 → API 客户端（按 tag 名排序）；一个 API 方法内先按「path、query、header，各自文档顺序」解析参数类型，再解析 body、返回类型，最后才把参数排成「必需在前」的签名。`GenerationModel` 里参数的顺序就是解析顺序。
+逐字节不变靠的是**解析顺序**。类型别名的判定取决于同一模块里谁先请求导入，所以发射顺序固定为：模型（文档顺序）→ API 客户端（按 tag 名排序）；一个 API 方法内先按「path、query、header，各自文档顺序」解析参数类型，再解析 body、返回类型，最后才把参数排成「必需在前」的签名。`GenerationModel` 里参数的顺序就是解析顺序。
 
 ### 2.4 关键抽象
 
-- **`GenerationModel`**（`analysis/model.ts`）：`contexts`、`models`、`aggregates`、`apiClients`，只含名字、文件、schema 与种类，不含 ts-morph 节点和原始 `Operation`。body 分 `json`（带可省字段）、`formData`、`urlEncoded`、`text`、`binary`；返回分 `json`（`wildcard` 时解析成 `string` 的按文本）、`eventStream`（数组项的引用，及是否取 `ServerSentEvent` 的 `data`）、`text`、`response`。模型「写成 interface、enum 还是 type alias」由发射器按 schema 判断，它和类型解析交织，不另建镜像。
+- **`GenerationModel`**（`analysis/model.ts`）：`models`、`apiClients`，只含名字、文件、schema 与种类，不含 ts-morph 节点和原始 `Operation`。body 分 `json`（带可省字段）、`formData`、`urlEncoded`、`text`、`binary`；返回分 `json`（`wildcard` 时解析成 `string` 的按文本）、`eventStream`（数组项的引用，及是否取 `ServerSentEvent` 的 `data`）、`text`、`response`。模型「写成 interface、enum 还是 type alias」由发射器按 schema 判断，它和类型解析交织，不另建镜像。
 - **类型解析**（`types/typeResolver.ts`）：`(schema, scope) → { text, imports }` 的纯函数；调用方在下一次解析前把 `imports` 交给 `ImportRegistry.apply`，所以后一个引用看到的别名和逐条添加时相同。
 - **`ModuleBuilder` / `ModuleSet`**（`emit/moduleBuilder.ts`）：发射器往里加 ts-morph 结构，每个文件最后只插入一次，打印器和逐条添加时相同；空行、枚举尾逗号、索引签名位置三处对齐逐条添加的打印结果（附录 B4 记录）。
 - **`OutputStore`**（`output/outputStore.ts`）：`open`（读清单并兼容旧名，把上次清单里的文件和上一个 store 的文件移出 project）、`claim`（防越界、登记所有权、首次领取清空）、`forgetStale`、`commit`（先写意图清单：上次的 `files` 加本次要写的 `pending`，本次所写都已记录时不写 → 落盘 → 删未改动的陈旧文件 → 写完整清单，不含 `pending` → 删旧清单；两次写清单都先写到 `.wow-generator.json.partial` 再移过去，写坏也不留半截清单）、`differences`（只读：`commit` 会改变的文件，即内容不同或缺失的要写文件、上次清单记录而本次不再写且仍在盘上的文件、内容不同的清单；清单没记录的文件从不比较）。`CodeGenerator` 持有上一次运行的 store，同一个实例重跑时由它带走草稿。
@@ -131,7 +124,7 @@ sequenceDiagram
 - 用户能处理的失败是 `GeneratorError`：`input`（2）、`configuration`（3，含读不到的 tsconfig）、`specification`（4）、`output`（5）；其余是生成器的缺陷（1）。
 - `--check` 发现输出目录与本次运行要写的不同时退出码 6，逐个列出相对输出目录的路径，什么也不写；它先于 `--strict` 的 4 判定。
 - 命令行本身不合法（缺少必填选项或选项的值、未知选项或命令、没有给出命令）时，commander 输出它的提示，`runCLI`（`cli/program.ts`）经 `exitOverride()` 把 `CommanderError` 映射为 `input`（2），和 `--timeout abc` 这类非法选项值同一类；`--help`、`help`、`--version` 仍以 0 退出。退出码 1 只留给生成器的缺陷。
-- 警告由读配置、Wow 模型、分析、index 文件四处返回，流水线按到达顺序记日志并计数：配置的警告排在最前。
+- 警告由读配置、分析、index 文件三处返回，流水线按到达顺序记日志并计数：配置的警告排在最前。
 - Ctrl-C：`generateAction` abort 一个信号，不再 `process.exit`。流水线在每个 await 之后检查，远程读取把它和超时合成一个；一旦开始写，就写完已开始的文件，之后不删陈旧文件、不写完整清单（清单停在意图清单：上次的 `files` 加本次的 `pending`），退出码 130。再按一次 Ctrl-C 按默认行为立即结束进程。
 
 ## 3. 公开面
@@ -147,26 +140,25 @@ sequenceDiagram
 
 ### 生成代码的名字（2026-09-25 定）
 
-首发前第二轮审查（2026-09-25，`b17f36a3c`；P1-13，决定 3b、3c、3d）定下生成代码的三处形状，发布后再改都是破坏性改动：
+首发前第二轮审查（2026-09-25，`b17f36a3c`；P1-13，决定 3c、3d）定下生成代码的两处形状，发布后再改都是破坏性改动：
 
-- **命令类型名不重复 `Command`**（3b）。命令的请求体类型声明为 `<请求体>Command = CommandBody<…>`；请求体本身已以 `Command` 结尾时不声明别名，方法直接用 `CommandBody<MountedCommand>`，调用方用模型本身。不叫 `MountedCommand` 的原因：别名和它包装的模型同名，`commandClient.ts` 里的导入与声明冲突，聚合的 `index.ts` 同时再导出两者也冲突。命令别名与聚合所在包的模型、或另一个命令的请求体同名（命令 `Foo` 与 `FooCommand`）时，分析层（`assertCommandTypeNamesFree`）以 `specification`（退出码 4）报错，写明命令、两个 schema，请用户改名其一；同一个请求体的两个命令共用一个别名。
 - **文件名一律 camelCase**（3c）。API 客户端文件以类名首字母小写命名（`cartApiClient.ts`），与 `commandClient.ts`、`contract.ts` 一致。客户端名已按不区分大小写去重，所以不会有两个客户端落在同一个文件上。在不区分大小写的文件系统上，旧文件 `CartApiClient.ts` 与新文件是同一个文件：`OutputStore` 按项目里文件的精确路径移出旧文件（ts-morph 会记住按路径查询时的大小写），并在写盘前先删只改了大小写的陈旧文件，磁盘上留下的是新名字。
-- **路径变量按路径中的顺序作为位置参数**（3d）。命令方法与 API 客户端方法的路径参数按它们在路由里出现的顺序排列（`openapi/operations.ts` 的 `inPathOrder`），不再按文档列出的顺序（可能是字母序，Wow 示例服务的文档就是）；路由新增一个变量时，已有的实参位置不会错开。query、header 参数仍按文档顺序。
+- **路径变量按路径中的顺序作为位置参数**（3d）。API 客户端方法的路径参数按它们在路由里出现的顺序排列（`openapi/operations.ts` 的 `inPathOrder`），不再按文档列出的顺序（可能是字母序，Wow 示例服务的文档就是）；路由新增一个变量时，已有的实参位置不会错开。query、header 参数仍按文档顺序。
 
 ## 4. 测试
 
 测试按行为分组，不按实现它的类：
 
-| 目录                          | 守什么                                                                                      |
-| ----------------------------- | ------------------------------------------------------------------------------------------- |
-| `test/goldens/`               | 产物逐字节：两份 Wow 文档、OpenAI 大文档（873 个 schema）、不同 locale 与工作目录下的确定性 |
-| `test/probes/`                | 最小的文档经 CLI 生成到冷目录，再 `tsc --strict`（`NodeNext`、`bundler`）或实际运行         |
-| `test/models/`                | 生成的模型类型接受什么、拒绝什么，靠对它做赋值再类型检查                                    |
-| `test/analysis/`              | 表驱动断言 `GenerationModel`：方法名、参数顺序、body 与返回的种类、冲突报错、警告           |
-| `test/emitters/`              | 各发射器写出的代码                                                                          |
-| `test/output/`                | `OutputStore`，以及在已有输出上重新生成（清单、陈旧文件、手改文件、越界、中断）             |
-| `test/cli/`、`test/pipeline/` | CLI（选项、退出码、Ctrl-C）与 `CodeGenerator` 端到端                                        |
-| 其余目录                      | 同名的叶子模块（`openapi/`、`naming/`、`input/`、`types/`、`wow/`、`emit/`……）              |
+| 目录                          | 守什么                                                                                          |
+| ----------------------------- | ----------------------------------------------------------------------------------------------- |
+| `test/goldens/`               | 产物逐字节：eShop 的 Manifest、OpenAI 大文档（873 个 schema）、不同 locale 与工作目录下的确定性 |
+| `test/probes/`                | 最小的文档经 CLI 生成到冷目录，再 `tsc --strict`（`NodeNext`、`bundler`）或实际运行             |
+| `test/models/`                | 生成的模型类型接受什么、拒绝什么，靠对它做赋值再类型检查                                        |
+| `test/analysis/`              | 表驱动断言 `GenerationModel`：方法名、参数顺序、body 与返回的种类、冲突报错、警告               |
+| `test/emitters/`              | 各发射器写出的代码                                                                              |
+| `test/output/`                | `OutputStore`，以及在已有输出上重新生成（清单、陈旧文件、手改文件、越界、中断）                 |
+| `test/cli/`、`test/pipeline/` | CLI（选项、退出码、Ctrl-C）与 `CodeGenerator` 端到端                                            |
+| 其余目录                      | 同名的叶子模块（`openapi/`、`naming/`、`input/`、`types/`、`manifest/`、`emit/`……）             |
 
 golden：`expected/eshop-manifest/`、`expected/openai-spec/.wow-generator.json`、`expected/warnings/`、`expected/type-resolver.json`，接受有意改动的命令见 `AGENTS.md`。仓库里另有逐字节产物：`examples/eshop/web`、`platform/ops/console` 与 `typescript/wow-view-store` 的 `src/generated`，由各自的生成命令从服务的 Manifest 重新生成。
 
@@ -174,12 +166,12 @@ golden：`expected/eshop-manifest/`、`expected/openai-spec/.wow-generator.json`
 
 ## 5. 性能
 
-| 文档                             | schema | 操作 | 重构前（B0 基线）         | 现在（B7 之后）          |
-| -------------------------------- | ------ | ---- | ------------------------- | ------------------------ |
-| `test/demo.spec.json`（Wow）     | 93     | 108  | 0.45 秒                   | 0.30 秒                  |
-| `test/openai.spec.yml`（非 Wow） | 873    | 219  | 203.1 秒，峰值 RSS 792 MB | 1.09 秒，峰值 RSS 496 MB |
+| 文档                               | schema | 操作 | 重构前（B0 基线）         | 现在（B7 之后）          |
+| ---------------------------------- | ------ | ---- | ------------------------- | ------------------------ |
+| `test/demo.spec.json`（Wow，已删） | 93     | 108  | 0.45 秒                   | 0.30 秒                  |
+| `test/openai.spec.yml`（非 Wow）   | 873    | 219  | 203.1 秒，峰值 RSS 792 MB | 1.09 秒，峰值 RSS 496 MB |
 
-平方复杂度的根因（逐条增量改 ts-morph 文件）和 B4 之后的各阶段耗时见附录 §7。`pnpm --filter @ahoo-wang/wow-generator bench [spec ...]` 在构建后按阶段计时（配置、解析、Wow 模型、分析、发射、index、收尾、落盘），不进 CI；B7 之后 OpenAI 文档最大的一块是收尾（格式化、整理导入、类型导入、校验，约 0.57 秒），其次是解析文档（约 0.21 秒）。
+平方复杂度的根因（逐条增量改 ts-morph 文件）和 B4 之后的各阶段耗时见附录 §7。`pnpm --filter @ahoo-wang/wow-generator bench [spec ...]` 在构建后按阶段计时，不进 CI；B7 之后 OpenAI 文档最大的一块是收尾（格式化、整理导入、类型导入、校验，约 0.57 秒），其次是解析文档（约 0.21 秒）。
 
 ## 6. 从 Manifest 生成（2026-10-14）
 
