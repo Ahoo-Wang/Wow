@@ -541,6 +541,12 @@ test('re-indented or moved lines and blank lines do not count', () => {
     '@@ -1,2 +1,2 @@\n-// @public (undocumented)\n+// @public @deprecated\n export const a: number;',
   );
   assert.deepEqual(removedSurfaceLines(documented), []);
+  // The words of its TSDoc, which some reports carry (#10586).
+  const reworded = modified(
+    REPORT,
+    '@@ -1,3 +1,3 @@\n-/** Opens.\n- * along. */\n+/** Opens it. */\n export const a: number;',
+  );
+  assert.deepEqual(removedSurfaceLines(reworded), []);
   // A line that appears twice and comes back once still lost one copy.
   const twice = modified(
     SURFACE,
