@@ -47,7 +47,7 @@ function list(entry: Entry, names: ReadonlyMap<string, ExportKind>): string {
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([name, kind]) => `${kind.padEnd(5)} ${name}`);
   return [
-    `# ${entry} — ${names.size} names, from ${ENTRIES[entry]}.`,
+    `# ${entry} — from ${ENTRIES[entry]}.`,
     '# Written by test/publicSurface.test.ts; a change here is a change to',
     '# the public surface.',
     ...lines,
