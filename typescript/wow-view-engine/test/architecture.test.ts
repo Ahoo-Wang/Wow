@@ -705,6 +705,32 @@ describe('architecture', () => {
   );
 
   /**
+   * How one value reads (`runtime/reading`) is shared by `/ui` and by what
+   * writes a file with no surface, so it brings neither the runtime nor the
+   * kernels along: the model, the filter kernel's reading of a time, and the
+   * port a reference's name is read through, as a type.
+   */
+  it('keeps the readings of a value off the runtime around them', () => {
+    const folder = join(src, 'runtime', 'reading');
+    const readings = files.filter(file => dirname(file.path) === folder);
+    expect(readings).not.toEqual([]);
+    const violations = readings.flatMap(file =>
+      file.imports
+        .filter(({ specifier }) => specifier.startsWith('.'))
+        .filter(({ specifier, typeOnly }) => {
+          const path = sourceOf(file.path, specifier);
+          return !(
+            dirname(path) === folder ||
+            ['model', 'filter'].includes(locationOf(path)) ||
+            (typeOnly && path === join(src, 'runtime', 'referenceLabels.ts'))
+          );
+        })
+        .map(({ specifier }) => `${describePath(file)} -> ${specifier}`),
+    );
+    expect(violations).toEqual([]);
+  });
+
+  /**
    * 文件夹内无值环 (R2-94): the files of one folder import each other by
    * value one way only. A circle of value imports inside a folder works
    * until the evaluation order turns on it — a binding read during module

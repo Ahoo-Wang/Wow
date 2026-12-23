@@ -17,7 +17,7 @@ import { useReferenceLabels } from '../../react/useReferenceLabels.js';
 import type { ReferenceLabelReader } from '../../runtime/referenceLabels.js';
 import { TooltipProvider } from '../components/tooltip.js';
 import { useCalendarYear } from './calendarClock.js';
-import type { DisplayContext } from './display.js';
+import type { DisplayContext } from '../../runtime/reading/display.js';
 import { CURRENT_YEAR } from './displayTime.js';
 import {
   MessagesProvider,

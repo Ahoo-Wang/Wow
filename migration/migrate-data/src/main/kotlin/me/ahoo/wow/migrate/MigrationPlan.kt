@@ -36,7 +36,7 @@ internal class MigrationPlan(
     val manifest: Manifest,
     /** The fixed tenants of `migrate-data.json`'s `tenants`, by the name of their type ([MigrationConfig.tenants]). */
     tenants: Map<String, String> = emptyMap(),
-    /** Whether the target keeps a text holding U+0000 ([keepsNul]). */
+    /** Whether the target keeps a text holding U+0000, and one of any length in an index ([keepsNul]). */
     val keepsNul: Boolean = true,
 ) {
     /**
@@ -111,7 +111,10 @@ internal class MigrationPlan(
     }
 }
 
-/** Whether this target keeps a text holding U+0000: MongoDB does, PostgreSQL's `text` and `jsonb` refuse it. */
+/**
+ * Whether this target keeps a text holding U+0000, and one of any length in an index: MongoDB does both, PostgreSQL's
+ * `text` and `jsonb` refuse the first and its indexes a long one.
+ */
 internal val TargetConfig.keepsNul: Boolean get() = type != TargetConfig.POSTGRES
 
 /**

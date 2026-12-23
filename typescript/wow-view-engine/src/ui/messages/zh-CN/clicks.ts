@@ -70,14 +70,15 @@ export const clicksZhCN = {
   'label.click.board-list-none': '没有符合条件的仪表盘。',
   'label.click.board-values': '它的筛选',
   'label.click.board-values-hint':
-    '每个筛选带点中那一组的一个维度的值、这个仪表盘上一个筛选此刻的值，或者不带；不带的从它的默认值开始。',
+    '每个筛选带点中那一组的一个维度的值、这个仪表盘上一个筛选此刻的值，或者不带；不带的从它的默认值开始。页面锁定或隐藏了这个仪表盘的一个筛选、它又有值时，要把它带给其中一个，否则在那里点一组什么也不打开。',
   'label.click.board-value': '这一组的{dimension}',
   'label.click.board-skip': '不带',
   'label.click.board-tab': '打开到',
   'label.click.board-tab-last': '读者上次看的那页',
   'label.click.board-no-source':
     '这个面板没有它能收的维度，这个仪表盘上也没有同类型的筛选。',
-  'label.click.board-no-filters': '那块仪表盘没有筛选，点一组就原样打开它。',
+  'label.click.board-no-filters':
+    '那块仪表盘没有筛选，点一组就原样打开它；页面锁定或隐藏了这个仪表盘的一个筛选、它又有值时，则不打开。',
   'label.click.board-loading': '正在读取它的筛选…',
   'label.click.board-unreadable': '那块仪表盘已被删除，或你没有权限打开它。',
   'label.click.board-stale':
@@ -104,7 +105,7 @@ export const clicksZhCN = {
   'dashboard.click.destination-unavailable':
     '点击时要去的视图已被删除，或你没有权限打开它。',
   'dashboard.click.scope-not-carried':
-    '点击时要去的视图无法像这块仪表盘这样按 {fields} 限定，打开会看到比仪表盘更多的数据，所以不打开。',
+    '点击时要打开的内容无法像这块仪表盘这样按 {fields} 限定，可能看到比仪表盘更多的数据，所以不打开。',
   'dashboard.click.destination-unsupported':
     '去视图时只能选记录视图或分析视图；要去仪表盘，选「仪表盘」。',
   'dashboard.click.view-unknown':

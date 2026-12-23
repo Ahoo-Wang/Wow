@@ -13,7 +13,7 @@
 
 import type { AnalysisProjection } from '../../analysis/index.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
-import { formatNumber } from '../kit/numbers.js';
+import { formatNumber } from '../../runtime/reading/numbers.js';
 
 /**
  * What an analysis's totals hold that no row above them shows: the groups

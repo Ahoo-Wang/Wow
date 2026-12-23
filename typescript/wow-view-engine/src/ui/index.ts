@@ -110,14 +110,14 @@ export {
  * what is promised here is the reading of a value, not the markup around it.
  */
 export { cellValue, type CellSurface } from './record/cells.js';
+export { cellText } from './kit/display.js';
 export {
-  cellText,
   displayValue,
   type DisplayContext,
   type DisplayField,
   type ElementField,
   type ElementTitleField,
-} from './kit/display.js';
+} from '../runtime/reading/display.js';
 export { EditorBand, type EditorBandProps } from './workbench/EditorBand.js';
 export {
   EmbeddedDashboard,

@@ -37,7 +37,7 @@ import {
 } from '../src/ui/analysis/tableColumns.js';
 import { analysisFile } from '../src/ui/analysis/exportOffer.js';
 import { MetricCard } from '../src/ui/charts/MetricCard.js';
-import { currencyText } from '../src/ui/kit/currency.js';
+import { currencyText } from '../src/runtime/reading/currency.js';
 import { defaultMessages } from '../src/ui/kit/messages.js';
 import { ViewSurface, zhCN } from '../src/ui/index.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
