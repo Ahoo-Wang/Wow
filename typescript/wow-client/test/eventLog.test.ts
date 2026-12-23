@@ -299,12 +299,12 @@ describe('aggregate event-log helpers', () => {
   it('flattenEventStreams refuses a blank name and an empty list, which would keep every event', () => {
     expect(() => flattenEventStreams([makeStream()], ['x', ' '])).toThrow(
       new TypeError(
-        'eventNames cannot be blank: leave it out for no condition.',
+        'eventNames cannot be blank: for no condition give none, nor a default.',
       ),
     );
     expect(() => flattenEventStreams([makeStream()], [])).toThrow(
       new TypeError(
-        'eventNames cannot be empty: leave it out for no condition.',
+        'eventNames cannot be empty: for no condition give none, nor a default.',
       ),
     );
   });

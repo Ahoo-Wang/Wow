@@ -33,7 +33,7 @@ function requireText(name: string, value: string): string {
   const text = value.trim();
   if (text === '') {
     throw new TypeError(
-      `${name} cannot be blank: leave it out for no condition.`,
+      `${name} cannot be blank: for no condition give none, nor a default.`,
     );
   }
   return text;
@@ -43,7 +43,7 @@ function requireText(name: string, value: string): string {
 function requireTexts(name: string, values: readonly string[]): string[] {
   if (values.length === 0) {
     throw new TypeError(
-      `${name} cannot be empty: leave it out for no condition.`,
+      `${name} cannot be empty: for no condition give none, nor a default.`,
     );
   }
   return [...new Set(values.map(value => requireText(name, value)))];
@@ -51,7 +51,7 @@ function requireTexts(name: string, values: readonly string[]): string[] {
 
 function requireTime(name: string, value: number): void {
   if (!Number.isFinite(value)) {
-    throw new TypeError(`${name} must be finite: leave it out for no bound.`);
+    throw new TypeError(`${name} must be finite: for no bound give none, nor a default.`);
   }
 }
 
