@@ -39,9 +39,11 @@ afterEach(() => vi.unstubAllGlobals());
 const WIDE = '9007199254740993';
 const DECIMAL = '1234567890123456789.25';
 /** Values no mark names: beside small ones, in an object, an array, and at both signs. */
-const STORED = `{"no":${WIDE},"small":42,"rate":0.1,"code":"${WIDE}","deep":{"list":[-${WIDE},7,{"sum":${DECIMAL}}]},"marked":5}`;
+const STORED = `{"no":${WIDE},"even":9007199254740994,"small":42,"rate":0.1,"code":"${WIDE}","deep":{"list":[-${WIDE},7,{"sum":${DECIMAL}}]},"marked":5}`;
 const DIGITS = {
   no: WIDE,
+  // A double holds this one, not its neighbours: past 2^53 each is its digits.
+  even: '9007199254740994',
   small: 42,
   rate: 0.1,
   code: WIDE,
@@ -51,6 +53,7 @@ const DIGITS = {
 const ROUNDED = {
   ...DIGITS,
   no: Number(WIDE),
+  even: 9007199254740994,
   deep: { list: [-Number(WIDE), 7, { sum: Number(DECIMAL) }] },
 };
 /** A type whose marks name one of them, exact whatever its size. */
