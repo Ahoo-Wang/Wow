@@ -189,12 +189,17 @@ describe('the request id of a failed call', () => {
     },
   );
 
-  it('is the result’s for a problem read by hand, of no call the client sent', () => {
+  it('is the result’s for an error made by hand, of no call the client sent', () => {
     const problem = new WowProblemError({
       status: 500,
       code: PARKED,
       result: derived('failed'),
     } as never);
     expect(requestIdOf(problem)).toBe('of-the-saga');
+    for (const made of [
+      new CommandRejectedError(derived('rejected') as never),
+      new CommandFailedError(derived('failed') as never),
+    ])
+      expect(made.requestId).toBe('of-the-saga');
   });
 });
