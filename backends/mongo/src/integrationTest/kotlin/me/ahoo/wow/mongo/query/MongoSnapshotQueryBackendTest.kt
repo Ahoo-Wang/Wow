@@ -37,10 +37,13 @@ import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_START
 import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.SEARCH_UNDER_OR_REFUSED
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.bson.Document
 import org.bson.types.Decimal128
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
+import java.math.BigInteger
 
 /** The query backend contract against MongoDB: each test's fresh context is a fresh snapshot collection. */
 class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
@@ -164,6 +167,52 @@ class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
                 listed.assert().isEqualTo(expected)
                 assertDriftedGroupOrder(fixture, filter, values, groups, metrics, direction, listed)
             }
+        }
+
+    /** A group's row as a Kotlin caller reads it: a whole-number sum as an integer. */
+    data class Small(val status: String, val total: Long)
+
+    /** [Small], for a sum that may pass 64 bits. */
+    data class Large(val status: String, val total: BigInteger)
+
+    @Test
+    fun `a whole sum reads as an integer, of 32 or 64 bits as it fits, and a decimal sum or an average as a decimal`(): Unit =
+        runBlocking {
+            // The sum is computed in decimals (#10641), which a reader of a Long refuses.
+            val fixture = given(
+                listOf(
+                    snapshot("int-1", """{"status":"INT","quantity":1,"amount":1.25}"""),
+                    snapshot("int-2", """{"status":"INT","quantity":3,"amount":1.75}"""),
+                    snapshot("long-1", """{"status":"LONG","quantity":2147483647,"amount":1}"""),
+                    snapshot("long-2", """{"status":"LONG","quantity":1,"amount":2}"""),
+                    snapshot("past-1", """{"status":"PAST","quantity":9223372036854775807,"amount":1}"""),
+                    snapshot("past-2", """{"status":"PAST","quantity":1,"amount":1}"""),
+                ),
+            )
+            fun numeric(function: AggregationFunction, field: String, alias: String) =
+                AggregationMetric.Numeric(function, AggregationExpression.Field(QueryField("state.$field")), alias)
+            val rows = fixture.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                    metrics = listOf(
+                        numeric(AggregationFunction.SUM, "quantity", "total"),
+                        numeric(AggregationFunction.SUM, "amount", "amount"),
+                        numeric(AggregationFunction.AVG, "quantity", "mean"),
+                    ),
+                    sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC)),
+                ),
+            )
+            val mapper = WowJson.mapper
+            val read = rows.map { mapper.treeToValue(it, Map::class.java) }
+            read.map { it["total"] }.assert()
+                .isEqualTo(listOf<Any>(4, 2147483648L, BigInteger("9223372036854775808")))
+            read.map { it["amount"] }.assert().isEqualTo(listOf<Any>(BigDecimal("3.00"), 3, 2))
+            read.first()["mean"].assert().isEqualTo(BigDecimal("2"))
+
+            rows.take(2).map { mapper.treeToValue(it, Small::class.java) }.assert()
+                .containsExactly(Small("INT", 4), Small("LONG", 2147483648L))
+            mapper.treeToValue(rows.last(), Large::class.java).assert()
+                .isEqualTo(Large("PAST", BigInteger("9223372036854775808")))
         }
 
     private suspend fun assertDriftedGroupOrder(
