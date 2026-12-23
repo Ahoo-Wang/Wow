@@ -360,11 +360,10 @@ class Dataset(private val state: DatasetState) {
      * Compiles the published definition again after a source changed. The same compilation changes nothing (or clears a
      * revision it needed). Another one is published as the next version only when its contract holds: the view gives the
      * same columns, by name and type, as the published one, from source columns of the types they had, and it takes no
-     * new approval, so only its masking or its rendering differs. Anything else (a definition that no longer compiles,
-     * columns that would change, a new approval) marks the dataset as needing revision; the published version goes on
-     * serving while its view still gives the columns it was published with and its sources neither protect more nor hold
-     * another type ([DatasetExposure.exposed]), and is refused otherwise. The versions its channels and overrides give
-     * are held to their sources too ([pinsHeld]).
+     * new approval, so only its masking or its rendering differs. Anything else marks the dataset as needing revision;
+     * the published version goes on serving while its view still gives the columns it was published with and its sources
+     * neither protect more nor hold another type ([DatasetExposure.exposed]), and is refused otherwise. The versions its
+     * channels and overrides give are held to their sources too ([pinsHeld]).
      */
     // Decision: a publication, a revision needed or one cleared, and the pins that changes, four kinds of event.
     @Suppress("UnusedParameter") // No body.
@@ -414,7 +413,8 @@ class Dataset(private val state: DatasetState) {
             return needsRevision(problems + unsaid, !exposed && holds(current, warehouse))
         }
         if (artifact == null) return needsRevision((compiled as DatasetCompilation.Invalid).problems)
-        val problems = DatasetExposure.retyped(current, compiled).ifEmpty { incompatibility(current, artifact, warehouse) }
+        val retyped = DatasetExposure.retyped(current, compiled)
+        val problems = retyped.ifEmpty { incompatibility(current, artifact, warehouse) }
         if (problems.isNotEmpty()) return needsRevision(problems)
         val columns = try {
             warehouse.create(artifact)

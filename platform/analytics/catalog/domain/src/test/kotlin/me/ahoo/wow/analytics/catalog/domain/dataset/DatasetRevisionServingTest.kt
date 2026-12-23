@@ -130,6 +130,7 @@ class DatasetRevisionServingTest {
 
     private val exact = mapOf(ORDERS_ID to orders(amounts = WIDE))
     private val floating = mapOf(ORDERS_ID to orders(amounts = "Float64"))
+    private val nullable = mapOf(ORDERS_ID to orders(amounts = "Nullable(Decimal(18, 2))"))
     private val labelled = DEFINITION.copy(
         columns = DEFINITION.columns + DatasetColumn("label", expression = "upper(r.name)"),
     )
@@ -312,7 +313,7 @@ class DatasetRevisionServingTest {
         ),
         Row("a column of another type, marked as before", false, now = mapOf(MEMBERS_ID to nativeMembers())),
         Row("a filtered number of another type", false, filtered, mapOf(ORDERS_ID to orders()), now = floating),
-        Row("a number that may be null now", false, now = mapOf(ORDERS_ID to orders(amounts = "Nullable(Decimal(18, 2))"))),
+        Row("a number that may be null now", false, now = nullable),
         Row(
             "a number of another type, another source under review",
             false,

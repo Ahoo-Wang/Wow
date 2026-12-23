@@ -214,12 +214,16 @@ internal class ClickHouseFilterCompiler(
         val terms = values.mapNotNull {
             if (numeric) exact(column, ComparisonOperator.EQ, it, field) else bind(column, it, field)
         }
-        val operator = if (negated) ComparisonOperator.NE else ComparisonOperator.EQ
-        return if (terms.isEmpty()) {
-            answered(column.compared, operator, above = false)
-        } else {
-            "${column.equated(values)} ${if (negated) "NOT IN" else "IN"} ${terms.joinToString(", ", "(", ")")}"
+        if (terms.isEmpty()) {
+            val operator = if (negated) ComparisonOperator.NE else ComparisonOperator.EQ
+            return answered(column.compared, operator, above = false)
         }
+        // ClickHouse turns each term into the column's type and fails on one past its bits, so such a column widens.
+        val widened = column.decimal?.takeIf { (precision, scale) ->
+            values.any { integral(number(it, field)) > precision - scale }
+        }?.let { (_, scale) -> "toDecimal256(${column.compared}, $scale)" }
+        val list = terms.joinToString(", ", "(", ")")
+        return "${widened ?: column.equated(values)} ${if (negated) "NOT IN" else "IN"} $list"
     }
 
     /**

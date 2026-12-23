@@ -192,10 +192,14 @@ class DatasetState {
      */
     fun serves(artifact: DatasetArtifact): Boolean = artifact.sourceColumns != null &&
         (status == DatasetStatus.PUBLISHED || status == DatasetStatus.NEEDS_REVISION && stillServing)
+
+    /** Why queries do not read [artifact], which [serves] refuses. */
+    fun problemsOf(artifact: DatasetArtifact): List<String> =
+        if (artifact.sourceColumns == null) listOf(UNRECORDED) else problems
 }
 
 /** Why no query reads a version without [DatasetArtifact.sourceColumns], the ones an earlier release candidate published. */
-const val UNRECORDED: String = "It was published before a version recorded the types of the source columns it reads: " +
+internal const val UNRECORDED: String = "It was published before a version recorded the types of the source columns it reads: " +
     "publish the dataset again."
 
 /** The versions [distribution]'s channels and app overrides give. */

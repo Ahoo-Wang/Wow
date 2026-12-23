@@ -28,7 +28,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
-import me.ahoo.wow.analytics.catalog.domain.dataset.UNRECORDED
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -173,7 +172,7 @@ class DatasetPublicationWatcher(
                 serving = serving,
                 target = checkNotNull(target),
                 revision = revision,
-                problems = if (serving.sourceColumns == null) listOf(UNRECORDED) else state.problems,
+                problems = state.problemsOf(serving),
                 eventTime = row.lastEventTime,
                 now = now,
                 measured = measured,

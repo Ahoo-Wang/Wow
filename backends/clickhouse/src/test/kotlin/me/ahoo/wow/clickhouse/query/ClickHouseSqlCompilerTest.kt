@@ -109,6 +109,9 @@ class ClickHouseSqlCompilerTest {
         where(InFilter(AMOUNT, listOf(between, 2))).assert().isEqualTo("`amount` IN ({p0:Decimal(18, 2)})")
         where(InFilter(AMOUNT, listOf(between))).assert().isEqualTo("0")
         where(NotInFilter(AMOUNT, listOf(between))).assert().isEqualTo("isNotNull(`amount`)")
+        // The column widens for an operand of more whole digits, which ClickHouse fails to turn into its type.
+        where(InFilter(AMOUNT, listOf(2, BigDecimal("1e16")))).assert()
+            .isEqualTo("toDecimal256(`amount`, 2) IN ({p0:Decimal(18, 2)}, {p1:Decimal(76, 2)})")
         // In the column's own type, so a key's index is kept.
         where(GreaterThanFilter(AMOUNT, 2)).assert().isEqualTo("`amount` > {p0:Decimal(18, 2)}")
         where(GreaterThanOrEqualFilter(QUANTITY, 1)).assert().isEqualTo("`quantity` >= {p0:Int256}")

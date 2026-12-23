@@ -101,8 +101,11 @@ object DatasetCompiler {
         title: String? = null,
         approvedOnly: Boolean = false,
     ): DatasetCompilation = when (val bound = DatasetBinder.bind(definition, sources, approvedOnly)) {
-        is DatasetBinder.Result.Invalid ->
-            DatasetCompilation.Invalid(bound.problems, bound.absent, sources.flatMap { (id, state) -> columnsOf(id, state) })
+        is DatasetBinder.Result.Invalid -> {
+            val columns = sources.flatMap { (id, state) -> columnsOf(id, state) }
+            DatasetCompilation.Invalid(bound.problems, bound.absent, columns)
+        }
+
         is DatasetBinder.Result.Bound ->
             DatasetCompilation.Compiled(compile(bound.dataset, context, name, version, database, title))
     }

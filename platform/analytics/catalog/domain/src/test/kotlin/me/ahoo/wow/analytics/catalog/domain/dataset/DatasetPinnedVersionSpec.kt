@@ -250,7 +250,8 @@ class DatasetPinnedVersionSpec {
         givenCommands(ReviseDataset(fewer(members = false)), PublishDataset)
         // Only the first version reads the members' state.
         catalog[MEMBERS_ID] = DatasetFixtures.members().apply {
-            onSourcing(SourceTableChanged(tableUuid, tableEngine, columns.map { if (it.name == "state") it.copy(type = "JSON") else it }))
+            val native = columns.map { if (it.name == "state") it.copy(type = "JSON") else it }
+            onSourcing(SourceTableChanged(tableUuid, tableEngine, native))
         }
         whenCommand(RecompileDataset) {
             expectEvents(

@@ -196,7 +196,8 @@ class PublishedDatasetDescriptorsTest {
             onSourcing(DatasetChannelPromoted("canary", 1))
             onSourcing(DatasetChannelPromoted("stable", 2))
         }
-        fun unavailable(channel: String) = PublishedDatasetDescriptors.fromState(pinned, channel = channel)!!.unavailable
+        fun unavailable(channel: String) =
+            PublishedDatasetDescriptors.fromState(pinned, channel = channel)!!.unavailable
         unavailable("canary").assert().isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
         unavailable("stable").assert().isNull()
 
