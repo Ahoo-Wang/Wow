@@ -25,9 +25,11 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import java.io.IOException
@@ -120,8 +122,8 @@ class KernelReserveAndReleaseTest {
         override fun withZone(zone: ZoneId): Clock = this
     }
 
-    /** The store, failing the confirmations asked of it while [failing], as one briefly down. */
-    private class FailingConfirms(private val delegate: ReservationStore) : ReservationStore by delegate {
+    /** The store, failing what a kernel asks of it once committed while [failing], as when the node crashed. */
+    private class FailingOnceCommitted(private val delegate: ReservationStore) : ReservationStore by delegate {
         var failing = false
 
         override suspend fun confirm(
@@ -133,11 +135,21 @@ class KernelReserveAndReleaseTest {
             if (failing) throw IOException("The reservation store is down.")
             return delegate.confirm(scope, key, owner, version)
         }
+
+        override suspend fun abandon(
+            scope: ReservationScope,
+            key: String,
+            owner: AggregateRef,
+            attempt: ReservationAttempt,
+        ): Boolean {
+            if (failing) throw IOException("The reservation store is down.")
+            return delegate.abandon(scope, key, owner, attempt)
+        }
     }
 
     private val clock = TestClock()
     private val reservations = InMemoryReservationStore(clock)
-    private val store = FailingConfirms(reservations)
+    private val store = FailingOnceCommitted(reservations)
     private val log = InMemoryEventLog(partitions = 1)
     private val kernel = Kernel(log, reservations = store)
     private var sequence = 0
@@ -191,6 +203,22 @@ class KernelReserveAndReleaseTest {
         )
         // The subscription confirms the key for this entry, or does nothing with it: it never releases it.
         carried().assert().isEqualTo(if (row.claimed) Transport(reservations = listOf(key)) else null)
+    }
+
+    @Test
+    fun `a decision that gives a key up keeps it no longer for a hold a crash left`() = runTest {
+        val both = Respell("ahoo", RESERVE_RELEASE, ReservationTenancy.TENANT)
+        committed("u-1", Register("other", ReservationTenancy.TENANT))
+        // The node crashes once it committed: its hold stays, for as long as its time to live.
+        store.failing = true
+        committed("u-1", both)
+        store.failing = false
+        // The aggregate takes the key and gives it up again, more often than that.
+        repeat(3) {
+            clock.now += KernelOptions.DEFAULT_RESERVATION_TTL.inWholeMilliseconds - 1_000
+            committed("u-1", both)
+        }
+        committed("u-2", Register("ahoo", ReservationTenancy.TENANT))
     }
 
     private companion object {

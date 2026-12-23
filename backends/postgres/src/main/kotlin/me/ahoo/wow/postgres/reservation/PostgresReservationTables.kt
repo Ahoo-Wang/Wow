@@ -141,11 +141,18 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
     """.trimIndent()
 
     /**
-     * Removes an attempt's hold from the owner's reservation, pending or confirmed; returns the holds left and whether
-     * it is pending. Parameters: the attempt's id, the key, the owner, the attempt's id.
+     * Removes an attempt's hold from the owner's reservation, pending or confirmed; a pending one then expires when the
+     * latest of the holds left does, and keeps its expiry without any, to be freed ([abandoned]). Returns the holds
+     * left and whether it is pending. Parameters: the attempt's id twice, the key, the owner, the attempt's id.
      */
     val abandon = """
-        UPDATE $table SET holds = jsonb_path_query_array(holds, '$[*] ? (@.attempt != ${'$'}a)', jsonb_build_object('a', ?::text))
+        UPDATE $table
+        SET holds = jsonb_path_query_array(holds, '$[*] ? (@.attempt != ${'$'}a)', jsonb_build_object('a', ?::text)),
+            expires_at = CASE WHEN expires_at IS NOT NULL THEN coalesce(
+                (SELECT max(e::bigint) FROM jsonb_path_query(holds, '$[*] ? (@.attempt != ${'$'}a).expires_at',
+                    jsonb_build_object('a', ?::text)) AS e),
+                expires_at)
+            END
         WHERE $KEY AND $OWNER AND jsonb_path_exists(holds, '$[*] ? (@.attempt == ${'$'}a)', jsonb_build_object('a', ?::text))
         RETURNING jsonb_array_length(holds), expires_at IS NOT NULL
     """.trimIndent()

@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -33,13 +34,15 @@ import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.util.UUID
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * The [ReservationStore] contract of the holds' versions (#8497), beside [ReservationStoreSpec], which every backend
  * also passes: a confirm or release by the owner's fact at a version never gives up the hold of the owner's attempt at
- * a later version, which reserved the key after that fact and may commit with it; and a takeover replaces exactly the
- * reservation it read, holds included. A backend's test extends it and supplies a store whose expiry follows [clock].
+ * a later version, which reserved the key after that fact and may commit with it; a takeover replaces exactly the
+ * reservation it read, holds included; and an abandoned hold keeps the key no longer. A backend's test extends it and
+ * supplies a store whose expiry follows [clock].
  */
 @WowSpi
 abstract class ReservationHoldsSpec {
@@ -202,6 +205,44 @@ abstract class ReservationHoldsSpec {
         val expired = (store.reserve(scope, "alice", user2, H2, TTL) as ReserveOutcome.Expired).by
         store.takeOver(scope, "alice", user1, LATER, TTL, expired)
             .assert().isEqualTo(pending(user1, earlier, hold(LATER)))
+    }
+
+    /**
+     * Attempts of the owner that reserved a key, each so many seconds after the first: [abandoned] gives its hold up at
+     * the time the last of them reserved, [left] stay; the key [confirmed] by fact 1 before them, or not.
+     */
+    private class Abandon(val key: String, val left: List<Int>, val abandoned: Int, val confirmed: Boolean = false)
+
+    @Test
+    fun `an abandon puts the expiry back to the latest of the holds left`(): Unit = runBlocking {
+        listOf(
+            Abandon("both live", left = listOf(0, 5), abandoned = 10),
+            Abandon("a dead one and a live one", left = listOf(0, 35), abandoned = 40),
+            // An attempt that never gave its hold up, and a retry long after: expired again, for another owner to take.
+            Abandon("an expired one a retry touched", left = listOf(0), abandoned = 3600),
+            Abandon("not the latest abandoned", left = listOf(0, 10), abandoned = 5),
+            Abandon("none left", left = emptyList(), abandoned = 0),
+            Abandon("confirmed", left = listOf(0), abandoned = 10, confirmed = true),
+        ).forEach { row ->
+            if (row.confirmed) store.confirm(scope, row.key, user1, 1)
+            val from = clock.millis()
+            val holds = (row.left + row.abandoned).sorted().associateWith { second ->
+                clock.advance((from - clock.millis()).milliseconds + second.seconds)
+                hold(attempt("at-$second", version = 3)).also { store.reserve(scope, row.key, user1, it.attempt, TTL) }
+            }
+            store.abandon(scope, row.key, user1, holds.getValue(row.abandoned).attempt).assert().isTrue()
+
+            val left = row.left.map(holds::getValue)
+            val expiresAt = if (row.confirmed) null else left.maxOfOrNull { it.expiresAt }
+            val expected = Reservation(scope, row.key, user1, expiresAt, left, version = if (row.confirmed) 1 else 0)
+            store.lookup(scope, row.key).assert().describedAs(row.key).isEqualTo(
+                when {
+                    left.isEmpty() -> ReservationLookup.Absent
+                    expected.isLive(clock.millis()) -> ReservationLookup.Live(expected)
+                    else -> ReservationLookup.Expired(expected)
+                },
+            )
+        }
     }
 
     /** The reservation the owner now holds: a reserve expected to take or keep the key. */
