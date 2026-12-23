@@ -123,6 +123,17 @@ export function pastNumbers(
     : marks;
 }
 
+/**
+ * The marks of a value no schema describes (internal, #10330): each number in
+ * it, at any depth, is its digits where a `number` does not hold it, past
+ * ±(2^53 − 1) for an integer, and the `number` it is otherwise.
+ */
+export const undeclaredNumbers: TextNumbers = {
+  '*': () => undeclaredNumbers,
+  [PAST_SAFE]: true,
+  [PAST_DOUBLE]: true,
+} as TextNumbers;
+
 /** A number read exactly, or an object or array marked as given: {@link textNumbersOr}. */
 export interface TextNumbersOr {
   readonly [OR]: TextNumbers;

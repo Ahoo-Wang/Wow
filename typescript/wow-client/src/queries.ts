@@ -18,7 +18,7 @@ import type {
 import type { CursorPage, CursorQuery } from './dsl/cursorQuery.js';
 import type { Projected } from './dsl/projection.js';
 import type { TextNumbers } from './exactJson.js';
-import { textNumbersFromDescriptor } from './descriptorNumbers.js';
+import { marksWith } from './descriptorNumbers.js';
 import { marksNumberAt } from './numberPaths.js';
 import { eventNumbers, recordNumbers } from './recordNumbers.js';
 import type {
@@ -112,9 +112,9 @@ export class QueryModelClient<R, FIELDS extends string = string> {
 
   /**
    * Returns a new {@link QueryModelClient} bound to the same route and client
-   * options with exact-number marks derived from `descriptor`
-   * ({@link textNumbersFromDescriptor}). Subsequent queries through the
-   * returned client need no extra `describe()` round-trip.
+   * options that needs no `describe()` of its own: it reads exact numbers by
+   * the {@link textNumbers} this client was given, which a generated client's
+   * types rest on, else by `descriptor`'s, in place of an earlier descriptor's.
    *
    * @param descriptor - The capability descriptor returned by {@link describe}
    */
@@ -124,7 +124,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     return new QueryModelClient<R, FIELDS>(
       this.path,
       this.options,
-      textNumbersFromDescriptor(descriptor),
+      marksWith(this.textNumbers, descriptor),
     );
   }
 
@@ -350,8 +350,8 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * the number it spells; a `terms` group's key, and the value of an `any`,
    * `first` or `last` metric, a value of its field, are read as their text,
    * so two groups never read as one key. A `min`, `max` or `sum` of such a
-   * field, exact wherever the store holds the field's decimals, is a
-   * `number` up to ±(2^53 − 1) and its digits past it. Any other computed
+   * field, exact wherever the store holds the field's decimals, is a `number`
+   * where one holds it and its digits where none does. Any other computed
    * value (a histogram's bucket, a count, an average, a percentile, a metric
    * of an expression) is read as a `number`.
    */
