@@ -427,7 +427,7 @@ object DatasetCompiler {
         is DatasetExpression.Binary -> binary(expression, dataset)
 
         is DatasetExpression.In -> {
-            val operand = operand(expression.operand, dataset)
+            val operand = expression(expression.operand, dataset)
             val values = expression.values.joinToString(", ") { expression(it, dataset) }
             if (expression.negated) {
                 keepingNull(expression.operand, "$operand NOT IN ($values)", dataset)
@@ -436,7 +436,7 @@ object DatasetCompiler {
             }
         }
 
-        is DatasetExpression.Between -> "(${operand(expression.operand, dataset)} BETWEEN " +
+        is DatasetExpression.Between -> "(${expression(expression.operand, dataset)} BETWEEN " +
             "${operand(expression.lower, dataset)} AND ${operand(expression.upper, dataset)})"
 
         is DatasetExpression.IsNull ->
@@ -444,8 +444,10 @@ object DatasetCompiler {
     }
 
     /**
-     * [expression] as an operand of a comparison, arithmetic, `IN` or `BETWEEN`, any of which would take part of a bare
-     * `IS NULL` or `IN` for its own operand: these two stand in parentheses there. Elsewhere they need none.
+     * [expression] on the right of a comparison, beside arithmetic or as a bound of `BETWEEN`, where ClickHouse can take
+     * part of a bare `IS NULL` or `IN` for its neighbour's operand: these two stand in parentheses there. Elsewhere it
+     * reads them as meant and they stay bare, as a published view's text is compared with this one. Only `position(x IN`
+     * it takes for the start of its own `position(needle IN haystack)`; a call that works has a text there, not an `in`.
      */
     private fun operand(expression: DatasetExpression, dataset: BoundDataset): String {
         val sql = expression(expression, dataset)
@@ -457,6 +459,9 @@ object DatasetCompiler {
         }
         return if (bare) "($sql)" else sql
     }
+
+    private val ARITHMETIC = setOf("+", "-", "*", "/", "%")
+    private val LOGIC = setOf("AND", "OR")
 
     /** The types a null can stand in, a state of an aggregating table's (`SimpleAggregateFunction(f, T)`) by its `T`. */
     private val NULLABLE_TYPE =
@@ -499,11 +504,8 @@ object DatasetCompiler {
     private fun binary(expression: DatasetExpression.Binary, dataset: BoundDataset): String {
         val operator = expression.operator
         expression.asIsNull()?.let { return expression(it, dataset) }
-        // AND and OR bind looser than any form an operand has.
-        fun side(side: DatasetExpression) =
-            if (operator == "AND" || operator == "OR") expression(side, dataset) else operand(side, dataset)
-        val left = side(expression.left)
-        val right = side(expression.right)
+        val left = expression.left.let { if (operator in ARITHMETIC) operand(it, dataset) else expression(it, dataset) }
+        val right = expression.right.let { if (operator in LOGIC) expression(it, dataset) else operand(it, dataset) }
         val sql = "($left $operator $right)"
         return if (operator == "!=") keepingNotEqual(expression, left, right, sql, dataset) else sql
     }
