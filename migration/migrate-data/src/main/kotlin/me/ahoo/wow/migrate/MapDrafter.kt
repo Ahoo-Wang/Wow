@@ -46,17 +46,18 @@ import tools.jackson.databind.node.ObjectNode
  * lists it as an exception.
  */
 internal class MapDrafter(private val manifest: Manifest) {
-    /** The draft for [inventories], the 9.x store's aggregates, its [prepareKeys], and the [tags] of each aggregate. */
+    /** The draft for [inventories], the 9.x store's aggregates, each in its own collection, its [prepareKeys], and the [tags] of each aggregate. */
     fun draft(
         inventories: List<NineXInventory>,
         prepareKeys: Map<String, Long> = emptyMap(),
         tags: (NineXAggregate) -> NineXTags = { NineXTags.NONE },
     ): MapDraft {
         val exceptions = mutableListOf<String>()
-        val events = inventories.groupBy { it.aggregate }
+        val own = inventories.filter { it.strayIn == null }
+        val events = own.groupBy { it.aggregate }
             .mapValues { (_, held) -> held.flatMap { it.events.keys }.map { it.name }.toSet() }
         val targets = targetsOf(events.toSortedMap(compareBy { it.toString() }), exceptions)
-        val aggregates = inventories.sortedBy { it.aggregate.toString() }.mapNotNull { inventory ->
+        val aggregates = own.sortedBy { it.aggregate.toString() }.mapNotNull { inventory ->
             val target = targets[inventory.aggregate] ?: return@mapNotNull null
             AggregateDraft(inventory, target.first, target.second, tags(inventory.aggregate), exceptions).mapping()
         }

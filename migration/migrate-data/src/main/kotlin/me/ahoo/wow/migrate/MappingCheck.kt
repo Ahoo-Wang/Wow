@@ -85,7 +85,8 @@ internal class MappingCheck(private val plan: MigrationPlan) {
     ): MappingReport {
         val problems = mapProblems().toMutableList()
         val warnings = mutableListOf<String>()
-        val held = inventories.associateBy { it.aggregate }
+        val (own, strays) = inventories.partition { it.strayIn == null }
+        val held = own.associateBy { it.aggregate }
         val excluded = plan.map.excluded.associateBy { it.subject() }
         inventories.filter { it.aggregate !in plan.aggregates }.forEach {
             val subject = "9.x aggregate ${it.aggregate}"
@@ -93,13 +94,18 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 warnings += "the $subject (${it.streams} streams) is excluded: ${exclusion.reason}"
             } ?: run { problems += "the $subject (${it.streams} streams) is not mapped" }
         }
-        exclusionWarnings(held, prepareKeys.keys, tenantsOf, warnings)
+        strays.forEach { store.strayFindings(it, problems, warnings) }
+        exclusionWarnings(held, strays.map { it.aggregate }, prepareKeys.keys, tenantsOf, warnings)
         plan.aggregates.values.forEach { aggregate ->
             val inventory = held[aggregate.source]
             if (inventory == null) {
                 warnings += "the 9.x store holds no stream of ${aggregate.source}"
             } else {
                 store.storeProblems(aggregate, inventory, problems, warnings)
+                if (inventory.unseenIds.isNotEmpty()) {
+                    // The rest reads the store by instance, whose id is a text.
+                    return@forEach
+                }
                 ownerFindings(aggregate, ownersOf, idOwned, problems, warnings)
                 problems += listOfNotNull(tenantProblem(aggregate, outsideTenant))
                 warnings += listOfNotNull(tenantWarning(aggregate, inventory))
@@ -116,8 +122,9 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 "\"source\": { \"createCommitTimeIndex\": true } to let the tail create it, a write to the 9.x store"
         }
         walkIndexes.forEach { (collection, create) ->
-            problems += "the 9.x collection $collection has no (aggregateId, version) index, which 9.x creates and " +
-                "the import walks it in: create it on the 9.x side, $create"
+            problems += "the 9.x collection $collection has no (aggregateId, version) index that holds every stream " +
+                "in the collection's own collation and is not hidden, which 9.x creates and the import walks it in: " +
+                "on the 9.x side, run $create"
         }
         return MappingReport(problems, warnings, inventories, prepareKeys, compensation)
     }
@@ -347,6 +354,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
      */
     private fun exclusionWarnings(
         held: Map<NineXAggregate, NineXInventory>,
+        strays: List<NineXAggregate>,
         prepareKeys: Set<String>,
         tenantsOf: (NineXAggregate, String) -> List<String>,
         warnings: MutableList<String>,
@@ -358,7 +366,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 return@forEach
             }
             val aggregate = exclusion.source()
-            val holds = if (aggregate != null) aggregate in held.keys else exclusion.prepareKey in prepareKeys
+            val holds = if (aggregate != null) aggregate in held.keys + strays else exclusion.prepareKey in prepareKeys
             if (!holds) {
                 warnings += "the 9.x store holds no ${exclusion.subject().removePrefix("9.x ")}, which the map excludes"
             }

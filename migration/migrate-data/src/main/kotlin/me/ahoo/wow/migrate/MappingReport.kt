@@ -35,7 +35,7 @@ internal data class MappingReport(
         }
         inventories.forEach { inventory ->
             appendLine(
-                "  ${inventory.aggregate}: ${inventory.streams} streams, " +
+                "  ${inventory.aggregate}${inventory.strayIn?.let { " in $it" }.orEmpty()}: ${inventory.streams} streams, " +
                     "${inventory.events.values.sum()} events of ${inventory.events.size} types",
             )
         }
