@@ -327,7 +327,7 @@ abstract class ReservationStoreSpec {
             store.reserve(scope, "alice", user1, H3, TTL).reserved()
                 .assert().isEqualTo(pending(user1, earlier[0], earlier[1], later))
             store.abandon(scope, "alice", user1, H3).assert().isTrue()
-            // Expired again, as the holds left are: reported with them, and never handed over, since one may have committed.
+            // Expired again, as the holds left are: reported with them, never handed over, as one may have committed.
             val expired = pending(user1, earlier[0], earlier[1])
             store.reserve(scope, "alice", user2, H1, TTL).assert().isEqualTo(ReserveOutcome.Expired(expired))
             store.lookup(scope, "alice").assert().isEqualTo(ReservationLookup.Expired(expired))
