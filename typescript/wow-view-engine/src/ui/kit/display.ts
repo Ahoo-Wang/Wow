@@ -39,6 +39,7 @@ import {
 } from '../../runtime/reading/display.js';
 import { effectiveOptions } from '../../runtime/reading/options.js';
 import { formatNumber } from '../../runtime/reading/numbers.js';
+import { valueCell } from '../../runtime/viewFile.js';
 import type { MessageKey } from './messages.js';
 import type { MessageFormatters } from './MessagesProvider.js';
 import { conditionedTitle } from './conditionedTitle.js';
@@ -429,24 +430,8 @@ export function csvCell(
   messages: MessageFormatters,
   context: DisplayContext,
 ): CsvCell {
-  // A number the screen reads as something else is that in the file too: a
-  // time, a choice's label, a reference's name. A list is `readCell`'s, which
-  // joins its entries in the catalogue's way.
-  const shown = Array.isArray(value)
-    ? undefined
-    : displayValue(value, field, context);
-  if (shown !== undefined) return { value, text: shown, numeric: false };
-  // Written raw unless the author's own format decides how it reads.
-  if (!(field.numberFormat && !field.numeric)) {
-    if (typeof value === 'number')
-      return {
-        value,
-        text: Number.isFinite(value) ? String(value) : '',
-        numeric: true,
-      };
-    if (typeof value === 'bigint')
-      return { value, text: String(value), numeric: true };
-    if (isExactNumberText(value)) return { value, text: value, numeric: true };
-  }
-  return readCell(value, field, messages, context);
+  return (
+    valueCell(value, field, context) ??
+    readCell(value, field, messages, context)
+  );
 }
