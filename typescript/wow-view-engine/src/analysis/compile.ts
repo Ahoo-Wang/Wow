@@ -57,6 +57,7 @@ import {
   type FieldKindRegistry,
   type FilterCompileContext,
 } from '../filter/index.js';
+import { aggregationWeight, metricNodes } from '../filter/queryWeight.js';
 import {
   analysisScope,
   elementFilterFields,
@@ -68,7 +69,7 @@ import {
   scopePrefix,
   type AnalysisScope,
 } from './capability.js';
-import { limitBounds } from './limitBounds.js';
+import { analysisProbeLimit } from './limitBounds.js';
 import { movingWindow } from './derived.js';
 import { momentMetrics } from './metricFormat.js';
 import { askedBeside } from './askedBeside.js';
@@ -98,14 +99,23 @@ export function compileAnalysis(
   config: AnalysisViewConfig,
   options: CompileAnalysisOptions,
 ): AggregationQuery {
-  const { kinds, context } = options;
+  const { context } = options;
   const limits = { ...DEFAULT_RUNTIME_LIMITS, ...options.limits };
   const scope = scopeOf(definition, config);
-  const query = baseQuery(definition, scope, config, kinds, context);
+  // The per-group top N's rank (D89) is kept by the having beside 「只保留」.
+  const top = config.top;
+  const kept = config.having ? compileHaving(config.having) : undefined;
+  const having = top ? withTopHaving(config, top, kept) : kept;
+  const { query, money, room } = baseQuery(
+    definition,
+    scope,
+    config,
+    options,
+    having,
+  );
   const inner = innerPrefix(scope);
   // The lines the source computes over every group, and a metric card's same
   // period a year earlier, fitted into the remaining `maxMetrics` room (#8014).
-  const { money, room } = askedBeside(definition, config);
   const lines = hiddenMetrics(
     definition.analysis?.windows ?? [],
     config,
@@ -114,10 +124,7 @@ export function compileAnalysis(
     money,
     room,
   );
-  // The per-group top N's rank (D89), kept by the having beside 「只保留」.
-  const top = config.top;
   if (top) lines.push(topRankMetric(config, top));
-  const having = config.having ? compileHaving(config.having) : undefined;
   return {
     ...query,
     ...(lines.length > 0
@@ -133,11 +140,6 @@ export function compileAnalysis(
           })),
         }
       : {}),
-    ...(top
-      ? { having: withTopHaving(config, top, having) }
-      : having
-        ? { having }
-        : {}),
     // Without a sort of its own, a grouped view still asks for its first
     // groups in key order, the cut it says it shows (`analysis.result.at-limit`):
     // Wow refuses an unsorted aggregation with more groups than its limit.
@@ -148,44 +150,6 @@ export function compileAnalysis(
         : {}),
     limit: analysisProbeLimit(definition, config, limits),
   };
-}
-
-/**
- * The row count the grouped query asks for: one more than the configured
- * limit.
- *
- * An aggregation answers at most `limit` rows and says nothing about what it
- * left out, so a table that came back exactly full used to be reported as
- * "may have been cut short" — a grouping of exactly that size and a larger
- * one cut down to it look the same. Asking for one row more turns the guess
- * into an answer: the probe row either comes back, and there are more groups,
- * or it does not, and there are not. `projectAnalysis` drops it again, so the
- * reader still sees the `limit` rows they asked for.
- *
- * The extra row never passes a ceiling — the capability's own `maxLimit`,
- * the runtime's `maxAnalysisRows` (what the server admits, D42) and Wow's
- * `AGGREGATION_LIMITS.MAX_LIMIT`, the least of which `limitBounds` reads —
- * because a query beyond any is refused rather than answered, and trading the whole result for a probe is
- * not a trade worth making. A configured limit already sitting on that
- * ceiling therefore gets no probe at all: there is no row left to ask for,
- * and that one case keeps the old "may have been cut short".
- *
- * An analysis with no grouping asks one question and gets one row, so there
- * is nothing a ceiling could cut and nothing to probe for.
- */
-export function analysisProbeLimit(
-  definition: DataViewDefinition,
-  config: AnalysisViewConfig,
-  limits?: Pick<RuntimeLimits, 'maxAnalysisRows'>,
-): number {
-  const limit = config.limit;
-  // The limit is read as the untrusted number it is: `validateAnalysis`
-  // refuses anything but a positive integer, but this is exported and a host
-  // may compile a config nothing admitted. Passing it through unchanged
-  // leaves that refusal to Wow, where it already was.
-  if (config.groups.length === 0 || !Number.isInteger(limit) || limit < 1)
-    return limit;
-  return Math.min(limit + 1, limitBounds(definition.analysis, limits).max);
 }
 
 /**
@@ -221,18 +185,11 @@ export function asksForWhole(config: AnalysisViewConfig): boolean {
 export function compileAnalysisTotals(
   definition: DataViewDefinition,
   config: AnalysisViewConfig,
-  kinds: FieldKindRegistry,
-  context: FilterCompileContext,
+  options: CompileAnalysisOptions,
 ): AggregationQuery | null {
   if (!asksForWhole(config)) return null;
-  return baseQuery(
-    definition,
-    scopeOf(definition, config),
-    config,
-    kinds,
-    context,
-    true,
-  );
+  const scope = scopeOf(definition, config);
+  return baseQuery(definition, scope, config, options, undefined, []).query;
 }
 
 function scopeOf(
@@ -258,14 +215,19 @@ function innerPrefix(scope: AnalysisScope): string {
   return scopePrefix(innermostElement(scope.elements)?.absolute ?? '');
 }
 
+/**
+ * The question without its groups, and what it asks beside its own metrics
+ * (`askedBeside`): `having`, which the source weighs with the conditions,
+ * and `groups`, none for the totals, say what there is room for.
+ */
 function baseQuery(
   definition: DataViewDefinition,
   scope: AnalysisScope,
   config: AnalysisViewConfig,
-  kinds: FieldKindRegistry,
-  context: FilterCompileContext,
-  ungrouped = config.groups.length === 0,
-): AggregationQuery {
+  { kinds, context, limits }: CompileAnalysisOptions,
+  having: HavingExpression | undefined,
+  groups = config.groups,
+): { query: AggregationQuery; money: ReadonlySet<string>; room: number } {
   const inner = innerPrefix(scope);
   const innerFields = relativeFields([...scope.fields.values()], inner);
 
@@ -275,13 +237,9 @@ function baseQuery(
   // the absolute ones.
   const compileTree = (tree: FilterTree): FilterExpression =>
     compileFilter(innerFields, relativeTree(tree, inner), kinds, context);
-
-  const metrics = [
-    ...config.metrics,
-    ...askedBeside(definition, config, ungrouped).metrics,
-  ].map(metric => compileMetric(metric, compileTree, inner));
-
-  return {
+  const compiled = (metric: AnalysisMetric) =>
+    compileMetric(metric, compileTree, inner);
+  const own = {
     filter: compileFilter(scope.rootFields, config.filter, kinds, context),
     ...(config.elements && config.elements.length > 0
       ? {
@@ -290,7 +248,23 @@ function baseQuery(
           ),
         }
       : {}),
-    metrics: metrics as [AggregationMetric, ...AggregationMetric[]],
+    metrics: config.metrics.map(compiled) as AggregationQuery['metrics'],
+    ...(having ? { having } : {}),
+  };
+  const { maxQueryFilterNodes } = { ...DEFAULT_RUNTIME_LIMITS, ...limits };
+  const { metrics, money, room } = askedBeside(
+    definition,
+    config,
+    {
+      left: maxQueryFilterNodes - aggregationWeight(own).nodes,
+      of: metric => metricNodes(compiled(metric)),
+    },
+    groups,
+  );
+  return {
+    query: { ...own, metrics: [...own.metrics, ...metrics.map(compiled)] },
+    money,
+    room,
   };
 }
 

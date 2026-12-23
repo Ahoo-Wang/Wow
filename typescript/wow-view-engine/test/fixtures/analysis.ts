@@ -33,7 +33,6 @@ import type {
   Issue,
   RecordData,
 } from '../../src/index.js';
-import { recordCountAlias } from '../../src/analysis/chartRows.js';
 
 /** The clock and zone every kernel call resolves relative times against. */
 export const analysisContext = {
@@ -121,7 +120,8 @@ export const errorCodes = (issues: Issue[]) =>
 
 /**
  * `row` as a source answers it over no records: each of `sums` null, and the
- * count of the records it read, asked beside it (`askedBeside`), 0.
+ * count of the records they read (`askedBeside`) 0. One count tells of every
+ * sum under one condition, so name the first such sum among them.
  */
 export function overNoRecords(
   row: RecordData,
@@ -130,7 +130,7 @@ export function overNoRecords(
   const answered: RecordData = { ...row };
   for (const alias of sums) {
     answered[alias] = null;
-    answered[recordCountAlias(alias)] = 0;
+    answered[`${alias}__records`] = 0;
   }
   return answered;
 }

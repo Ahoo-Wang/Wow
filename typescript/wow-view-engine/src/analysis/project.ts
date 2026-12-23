@@ -30,7 +30,13 @@ import { inCurrency, joinCurrencies } from '../model/currency.js';
 import type { FieldKindRegistry } from '../filter/index.js';
 import { analysisScope } from './capability.js';
 import { companionsReading } from './currency.js';
-import { metricReader, readWith, rowReader, UNMEASURED } from './chartRows.js';
+import {
+  metricReader,
+  readWith,
+  rowReader,
+  UNMEASURED,
+  wholeReader,
+} from './chartRows.js';
 import { bucketReach, metricReach, withoutOutOfReach } from './metricWindow.js';
 import { hostTimeZone, ongoingBucket } from './timeAxis.js';
 import { shareRefusals } from './shareCurrency.js';
@@ -316,7 +322,7 @@ export function projectAnalysis(
       : undefined;
   // How the table and its file read these rows: as the charts read them.
   readWith(cut.rows, rowReader(config, numericMetrics));
-  if (whole) readWith([whole], rowReader(config, numericMetrics));
+  if (whole) readWith([whole], wholeReader(config, numericMetrics));
   const splitWhole = context.splitWhole && settle(context.splitWhole);
   const withCurrency = (
     alias: string,

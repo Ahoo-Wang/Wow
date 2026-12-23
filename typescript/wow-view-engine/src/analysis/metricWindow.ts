@@ -168,8 +168,7 @@ export function bucketReach(
   };
 }
 
-/** A metric's own condition, where it has one. */
-export function metricFilter(
+function metricFilter(
   metric: AnalysisMetric,
 ): AnalysisViewConfig['filter'] | undefined {
   return 'filter' in metric ? metric.filter : undefined;

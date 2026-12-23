@@ -18,7 +18,6 @@ import {
   type RecordData,
   AggregationGroupTypes,
 } from '../model/index.js';
-import { readsEveryRecord } from './askedBeside.js';
 import {
   absenceReader,
   answeredEmpty,
@@ -196,13 +195,9 @@ export function shapeCartesian(
   // A histogram the source filled itself (`dense`) answers an empty bucket
   // with counts 0 and value metrics null: a sum that read no records is a
   // known 0 there (`answeredEmpty`), filled and named so (Q14), as a hole
-  // the kernel places itself is — unless a condition of its own left the
-  // bucket's records out. Any other null is no number. Asked to leave gaps,
-  // nothing is filled.
+  // the kernel places itself is. Any other null is no number. Asked to leave
+  // gaps, nothing is filled.
   const answered = spec.missing === 'gap' ? () => false : answeredEmpty(config);
-  const unconditioned = new Set(
-    config.metrics.filter(readsEveryRecord).map(metric => metric.alias),
-  );
   const read = metricReader(config, numericMetrics);
   const emptyAt = new Map<unknown, Set<string>>();
   const seriesKeys = new Map<
@@ -274,7 +269,7 @@ export function shapeCartesian(
         if (owns(values, entry.key)) {
           if (emptyAt.get(x)?.has(entry.key) !== true)
             return [entry.key, values[entry.key]];
-          if (unconditioned.has(entry.metric)) filled.push(entry.key);
+          filled.push(entry.key);
           return [entry.key, 0];
         }
         const value = missing(entry, x);

@@ -28,7 +28,7 @@ import {
   withoutAliases,
 } from './chartRows.js';
 import type { ColumnCurrency } from './columns.js';
-import { analysisProbeLimit } from './compile.js';
+import { analysisProbeLimit } from './limitBounds.js';
 import { companionsReading } from './currency.js';
 
 /**

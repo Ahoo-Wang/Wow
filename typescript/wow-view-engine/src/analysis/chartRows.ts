@@ -23,7 +23,7 @@ import {
   SortDirections,
 } from '../model/index.js';
 import { measuredNumber } from '../model/values.js';
-import { isAdditiveMetric } from './additive.js';
+import { answersForNone, recordCounts } from './recordCounts.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -193,51 +193,49 @@ export function projectedNull(row: RecordData, alias: string): boolean {
   return PROJECTED_NULLS.get(row)?.has(alias) === true;
 }
 
-/** The alias of the hidden count of the records the sum `alias` read (`askedBeside`). */
-export function recordCountAlias(alias: string): string {
-  return `${alias}__records`;
-}
-
 /**
  * Whether the source answered `row[alias]` over no records, so that a sum
- * is a known 0 there: a `null`, and the count of the records it read, asked
- * beside it (`askedBeside`), is 0. A bucket the source filled itself
- * (`dense`) and the one row of a question with no groups are answered so
- * (`EmptyAggregationValues`: counts 0, value metrics null).
+ * is a known 0 there: a `null`, and the count of the records it read
+ * (`recordCounts`) is 0. Only where the source answers for no records at all
+ * (`answersForNone`), with counts 0 and value metrics null
+ * (`EmptyAggregationValues`).
  *
  * A `null` alone does not say it: MongoDB and Elasticsearch answer one for
  * records that are there and hold no value, and there the sum is no number
  * (#10469). So is one without a count beside it — a source that offers none,
- * a question at its metric limit — and one the projection wrote itself
- * (`withProjectedNulls`): a sum out of the question's dates or of several
- * currencies. What does not add — an average, a derived metric — has no
- * number over no records.
+ * a question at a limit of its source (`askedBeside`) — and one the
+ * projection wrote itself (`withProjectedNulls`): a sum out of the question's
+ * dates or of several currencies. What does not add — an average, a derived
+ * metric — has no number over no records.
  *
  * The one reading of such a bucket: the cartesian projection, the card's
- * trend, its headline and its summed whole, the totals row, and every
- * family on `rowReader` read it so.
+ * trend, its headline and its summed whole, and every family on
+ * `rowReader` read it so; the totals row, the ungrouped answer of the
+ * whole, by `wholeReader`.
  */
 export function answeredEmpty(
-  config: Pick<AnalysisViewConfig, 'metrics'>,
+  config: Pick<AnalysisViewConfig, 'groups' | 'metrics'>,
 ): (row: RecordData, alias: string) => boolean {
-  const adds = new Set(
-    config.metrics.filter(isAdditiveMetric).map(metric => metric.alias),
-  );
-  return (row, alias) =>
-    row[alias] === null &&
-    row[recordCountAlias(alias)] === 0 &&
-    adds.has(alias) &&
-    !projectedNull(row, alias);
+  if (!answersForNone(config.groups)) return () => false;
+  const counts = recordCounts(config.metrics).of;
+  return (row, alias) => {
+    const count = counts.get(alias);
+    return (
+      count !== undefined &&
+      row[count] === 0 &&
+      row[alias] === null &&
+      !projectedNull(row, alias)
+    );
+  };
 }
 
 /**
- * `measure`, for one question's rows and its totals row: a sum the source
- * answered over no records (`answeredEmpty`) reads as its known 0, as it did
- * before nothing measured stopped being read as 0 (#7900); every other value
- * as `measure` reads it.
+ * `measure`, for one question's rows: a bucket the source answered as empty
+ * (`answeredEmpty`) reads as its known 0, as it did before nothing measured
+ * stopped being read as 0 (#7900); every other value as `measure` reads it.
  */
 export function rowReader(
-  config: Pick<AnalysisViewConfig, 'metrics'>,
+  config: Pick<AnalysisViewConfig, 'groups' | 'metrics'>,
   numericMetrics?: Iterable<string>,
 ): RowReader {
   const empty = answeredEmpty(config);
@@ -246,11 +244,23 @@ export function rowReader(
 }
 
 /**
+ * How the totals row is read: the ungrouped question's own summary row,
+ * so a sum it answered null over no records is its known 0
+ * (`answeredEmpty`), as on the rows of a question with no groups.
+ */
+export function wholeReader(
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  numericMetrics?: Iterable<string>,
+): RowReader {
+  return rowReader({ groups: [], metrics: config.metrics }, numericMetrics);
+}
+
+/**
  * The reader the projection read each of its rows with, by the row: its
- * question's `rowReader`, for the totals row too. A surface that draws a
- * row as text and has no config — the result table, the file it exports
- * (`analysisCellValue`) — reads it here, so one number has one reading on
- * the chart and in the table.
+ * question's `rowReader` for a group's row, `wholeReader` for the totals
+ * row and the whole. A surface that draws a row as text and has no config
+ * — the result table, the file it exports (`analysisCellValue`) — reads
+ * it here, so one number has one reading on the chart and in the table.
  * By identity, as `PROJECTED_NULLS` is, and for the same reason: the rows
  * are the projection's own objects all the way to the surface. A row the
  * projection wrote no null in is the source's own object, so a host that

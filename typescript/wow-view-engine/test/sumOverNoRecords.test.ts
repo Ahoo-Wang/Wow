@@ -14,9 +14,9 @@
 /**
  * A source answers `null` for a sum over no records and for one over records
  * that hold no value, and only the first is a known 0 (#10469). The question
- * asks beside each sum how many records it read (`countedSums`), and here it
- * is asked of a source and read back: in the table and its file, on a chart
- * and on a card, over a period the source fills and over the whole.
+ * asks beside the sums how many records they read (`askedBeside`), and here
+ * it is asked of a source and read back: in the table and its file, on a
+ * chart and on a card, over a period the source fills and over the whole.
  */
 
 import {
@@ -28,6 +28,7 @@ import {
   FilterOperator,
   SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
+import { renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import {
   builtinFieldKindRegistry,
@@ -44,6 +45,9 @@ import {
 import { analysisCellValue } from '../src/analysis/chartRows.js';
 import { compileAnalysisTotals } from '../src/analysis/compile.js';
 import { memorySource } from '../src/testing/index.js';
+import { useFilledNote, useValueLabel } from '../src/ui/charts/family.js';
+import { readChart } from '../src/ui/charts/reading.js';
+import { useViewMessages } from '../src/ui/kit/MessagesProvider.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
 
 const at = (month: number) => Date.UTC(2026, month - 1, 15);
@@ -63,6 +67,10 @@ const TOTAL: AnalysisMetric = {
   alias: 'total',
   function: AggregationFunction.SUM,
   expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+};
+const COUNT: AnalysisMetric = {
+  type: AggregationMetricType.COUNT,
+  alias: 'orders',
 };
 /** The same sum under a condition of its own, which September's order fails. */
 const PAID: AnalysisMetric = {
@@ -124,16 +132,9 @@ async function ask(
     ...overrides,
   });
   const source = memorySource(records);
-  const query = compileAnalysis(of, config, {
-    kinds: builtinFieldKindRegistry,
-    context: CONTEXT,
-  });
-  const totals = compileAnalysisTotals(
-    of,
-    config,
-    builtinFieldKindRegistry,
-    CONTEXT,
-  );
+  const asked = { kinds: builtinFieldKindRegistry, context: CONTEXT };
+  const query = compileAnalysis(of, config, asked);
+  const totals = compileAnalysisTotals(of, config, asked);
   const rows = (await source.aggregate(query)).rows as RecordData[];
   const view = projectAnalysis(of, config, rows, {
     kinds: builtinFieldKindRegistry,
@@ -144,7 +145,12 @@ async function ask(
   });
   const cells = (alias: string) =>
     view.rows.map(row => analysisCellValue(row, alias));
-  return { view, cells, asked: query.metrics.map(metric => metric.alias) };
+  return {
+    view,
+    config,
+    cells,
+    asked: query.metrics.map(metric => metric.alias),
+  };
 }
 
 const BAR: Partial<AnalysisViewConfig> = {
@@ -179,7 +185,7 @@ describe('a period the source fills', () => {
     expect(cells('paid')).toEqual([15, null, 0, 0, 20]);
   });
 
-  it('is drawn so on a bar chart, and only a month without orders is said to have none', async () => {
+  it('is drawn so on a bar chart, each 0 filled in', async () => {
     const { view } = await ask(BAR);
     const { points } = view.chart as CartesianData;
     expect(points.map(point => point.values.total)).toEqual([
@@ -196,24 +202,80 @@ describe('a period the source fills', () => {
       0,
       20,
     ]);
-    expect(points[JULY].filled).toBeUndefined();
-    // The words go with the sum of every order alone.
-    expect(points[AUGUST].filled).toEqual(['total']);
-    expect(points[SEPTEMBER].filled).toBeUndefined();
-    expect(points[JUNE].filled ?? points[OCTOBER].filled).toBeUndefined();
+    // Every 0 is one the kernel filled in, and none measured it.
+    expect(points.map(point => point.filled)).toEqual([
+      undefined,
+      undefined,
+      ['total', 'paid'],
+      ['paid'],
+      undefined,
+    ]);
+  });
+
+  it('says that a month had no orders of a sum of every order alone', async () => {
+    const { view, config } = await ask(BAR);
+    const { result } = renderHook(() => ({
+      messages: useViewMessages(undefined, 'en'),
+      label: useValueLabel(view.columns),
+      filled: useFilledNote(view.columns),
+    }));
+    const { rows } = readChart(view.chart!, config.chart, {
+      ...result.current,
+      column: alias => alias,
+      locale: 'en',
+    });
+    expect(rows.map(([, total, paid]) => [total, paid])).toEqual([
+      ['15', '15'],
+      ['—', '—'],
+      ['0 (no records this month)', '0'],
+      ['7', '0'],
+      ['20', '20'],
+    ]);
+  });
+
+  it('is no measured value of a sum with a condition either: no average, no lowest', async () => {
+    const line = (metric: string, statistic: 'average' | 'median') => ({
+      axis: 'left' as const,
+      metric,
+      statistic,
+    });
+    const { view } = await ask({
+      layout: 'chart',
+      chart: {
+        type: 'bar',
+        cartesian: {
+          ...BAR.chart!.cartesian!,
+          extremes: true,
+          referenceLines: [
+            line('total', 'average'),
+            line('paid', 'average'),
+            line('paid', 'median'),
+          ],
+        },
+      },
+    });
+    const { references, extremes } = view.chart as CartesianData;
+    expect(references?.map(placed => placed.value)).toEqual([14, 17.5, 17.5]);
+    expect(extremes).toEqual({
+      total: { high: OCTOBER, low: SEPTEMBER },
+      paid: { high: OCTOBER, low: JUNE },
+    });
   });
 
   it.each([
     ['total', [15, null, 0, 7, 20], [AUGUST]],
-    ['paid', [15, null, 0, 0, 20], []],
-  ])('is drawn so on the trend of a card: %s', async (metric, values, none) => {
-    const { view } = await ask(card(metric));
-    const trend = (view.chart as MetricCardData).trend ?? [];
-    expect(trend.map(point => point.value)).toEqual(values);
-    expect(
-      trend.flatMap((point, at) => (point.filled === true ? [at] : [])),
-    ).toEqual(none);
-  });
+    ['paid', [15, null, 0, 0, 20], [AUGUST, SEPTEMBER]],
+  ])(
+    'is drawn so on the trend of a card: %s',
+    async (metric, values, filled) => {
+      const { view } = await ask(card(metric));
+      const trend = (view.chart as MetricCardData).trend ?? [];
+      expect(trend.map(point => point.value)).toEqual(values);
+      expect(
+        trend.flatMap((point, at) => (point.filled === true ? [at] : [])),
+      ).toEqual(filled);
+    },
+  );
 
   it.each<[string, Partial<NonNullable<DataViewDefinition['analysis']>>]>([
     ['at the limit of its metrics', { limits: { maxMetrics: 2 } }],
@@ -236,6 +298,37 @@ describe('a period the source fills', () => {
     expect(asked).toEqual(['total', 'paid', 'total__records']);
     expect(cells('total')).toEqual([15, null, 0, 7, 20]);
     expect(cells('paid')).toEqual([15, null, null, null, 20]);
+  });
+});
+
+describe('one count tells of every sum under its condition', () => {
+  const again: AnalysisMetric = { ...TOTAL, alias: 'again' };
+
+  it.each<[string, AnalysisViewConfig['metrics'], number, string[]]>([
+    ['two sums of every order', [TOTAL, again], 3, ['total__records']],
+    [
+      'two under each of two conditions',
+      [TOTAL, again, PAID, { ...PAID, alias: 'due' }],
+      6,
+      ['total__records', 'paid__records'],
+    ],
+    ['the question’s own', [COUNT, TOTAL, again], 3, []],
+    [
+      'the question’s own, under the same condition',
+      [{ ...COUNT, filter: PAID.filter }, PAID, TOTAL],
+      4,
+      ['total__records'],
+    ],
+  ])('%s', async (_how, metrics, maxMetrics, hidden) => {
+    const { cells, asked } = await ask(
+      { metrics },
+      ORDERS,
+      definition({ limits: { maxMetrics } }),
+    );
+    expect(asked).toEqual([...metrics.map(metric => metric.alias), ...hidden]);
+    for (const { alias } of metrics)
+      expect([alias, cells(alias)[AUGUST]]).toEqual([alias, 0]);
+    expect(cells('total')[JULY]).toBeNull();
   });
 });
 

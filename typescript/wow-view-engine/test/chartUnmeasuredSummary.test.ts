@@ -296,9 +296,8 @@ const byDay = (rows: RecordData[]) =>
 /**
  * A sum over a window that ends at noon on 30 August, by day, the days
  * filled by the source (`dense`): the 29th answered empty (inside the
- * window: a known 0, and not said to have no records, since the sum has a
- * condition of its own), the 30th half inside (measured), the 31st outside
- * it (its 0 is no number) — the source's null and the projection's apart.
+ * window: a known 0), the 30th half inside (measured), the 31st outside it
+ * (its 0 is no number) — the source's null and the projection's apart.
  */
 const threeBuckets = () => {
   const half: AnalysisMetric = {
@@ -698,6 +697,7 @@ const ROWS: Row[] = [
         {
           x: '2026-08-29T00:00:00.000Z',
           values: { half: 0 },
+          filled: ['half'],
         },
         { x: '2026-08-30T00:00:00.000Z', values: { half: 5 } },
         { x: '2026-08-31T00:00:00.000Z', values: { half: null } },

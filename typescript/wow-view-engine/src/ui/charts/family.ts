@@ -246,9 +246,16 @@ export function useSeriesName(
  * reading table say it: 「0（这一天没有记录）」 on a day axis, the unit's own
  * words on another — 这一周, 这个月 — and 「0（这一组没有记录）」 for a split
  * combination along categories (Q14). `alias` is the axis
- * the filled point stands on; `value` the number already written.
+ * the filled point stands on; `value` the number already written; `metric`
+ * the one it is of. One with a condition of its own is written as the number
+ * alone: none of the records there met it, which does not say there were
+ * none (#10469).
  */
-export type FilledNote = (alias: string | undefined, value: string) => string;
+export type FilledNote = (
+  alias: string | undefined,
+  value: string,
+  metric: string | undefined,
+) => string;
 
 export function useFilledNote(
   columns: readonly AnalysisColumnView[] | undefined,
@@ -258,7 +265,8 @@ export function useFilledNote(
     const byAlias = new Map(
       (columns ?? []).map(column => [column.alias, column]),
     );
-    return (alias, value) => {
+    return (alias, value, metric) => {
+      if (metric !== undefined && byAlias.get(metric)?.condition) return value;
       const unit =
         alias === undefined ? undefined : byAlias.get(alias)?.dateUnit;
       return messages.label(

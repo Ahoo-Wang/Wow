@@ -16,7 +16,7 @@ import type {
   RecordData,
   WaterfallSpec,
 } from '../model/index.js';
-import { rowReader, UNMEASURED } from './chartRows.js';
+import { rowReader, UNMEASURED, wholeReader } from './chartRows.js';
 import { forwardInTime, timeGroup } from './timeAxis.js';
 
 /** One step of a waterfall: its group, its change, and where it floats. */
@@ -170,7 +170,7 @@ function totalOf(
   const whole =
     totals === undefined
       ? UNMEASURED
-      : rowReader(config, numericMetrics)(totals, spec.value);
+      : wholeReader(config, numericMetrics)(totals, spec.value);
   if (whole !== UNMEASURED) return { total: whole, totalWhole: true };
   return measured > 0
     ? { total: sum, totalPartial: true }

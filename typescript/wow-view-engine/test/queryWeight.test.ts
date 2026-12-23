@@ -30,7 +30,7 @@ import {
   type RuntimeLimits,
 } from '../src/index.js';
 import { validateDataConfig } from '../src/runtime/execute.js';
-import { aggregationWeight, queryWeight } from '../src/runtime/queryWeight.js';
+import { aggregationWeight, queryWeight } from '../src/filter/queryWeight.js';
 import {
   analysisConfig,
   nextTask,

@@ -18,12 +18,15 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  FilterOperator,
   SortDirection,
   WindowFunction,
+  type AggregationQuery,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import {
   builtinFieldKindRegistry,
+  DEFAULT_RUNTIME_LIMITS,
   type AnalysisGroup,
   type AnalysisMetric,
   type AnalysisViewConfig,
@@ -31,12 +34,18 @@ import {
   type DataViewDefinition,
   type DerivedSeries,
   type RecordData,
+  type RuntimeLimits,
 } from '../src/index.js';
-import { compileAnalysis } from '../src/analysis/compile.js';
+import {
+  compileAnalysis,
+  compileAnalysisTotals,
+} from '../src/analysis/compile.js';
 import { draftGap } from '../src/analysis/derived.js';
 import { shapeChart } from '../src/analysis/index.js';
 import { hiddenMetricRoom } from '../src/analysis/askedBeside.js';
 import { yearAgoGap } from '../src/analysis/serverLines.js';
+import { aggregationWeight } from '../src/filter/queryWeight.js';
+import { validateDataConfig } from '../src/runtime/execute.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
 
 const DAY_MS = 86_400_000;
@@ -298,6 +307,43 @@ describe('hidden metric and window limits agree between compile and draft (#8014
     },
   );
 
+  it('asks one count of two sums, and keeps the slot it saves for a line', () => {
+    const previous = { kind: 'previous' as const, metric: 'total' };
+    const [day] = daily([]).groups;
+    const config = daily([previous], [AMOUNT, FEE], {
+      groups: [{ ...day, dense: true } as AnalysisGroup],
+    });
+    const query = compileAnalysis(definition(4), config, {
+      kinds: builtinFieldKindRegistry,
+      context: CONTEXT,
+    });
+    expect(query.metrics.map(metric => metric.alias)).toEqual([
+      'total',
+      'fee',
+      'total__records',
+      'total__previous',
+    ]);
+    // The draft counts what the rows carry as the query counted what it asked.
+    const rows = [0, DAY_MS].map(at => ({
+      day: at,
+      total: 10,
+      fee: 1,
+      total__records: 2,
+    }));
+    const gap = (maxMetrics: number) =>
+      draftGap(
+        config,
+        shaped(config, rows),
+        previous,
+        false,
+        WINDOWS,
+        rows,
+        undefined,
+        maxMetrics,
+      );
+    expect([gap(3), gap(4)]).toEqual(['unsupported', undefined]);
+  });
+
   it('counts top rank metric and card year-ago hidden metrics against maxMetrics', () => {
     expect(
       hiddenMetricRoom(
@@ -515,5 +561,101 @@ describe('hidden metric and window limits agree between compile and draft (#8014
         moneyRows,
       ),
     ).toBeUndefined();
+  });
+});
+
+/**
+ * A count carries the condition of its sums, and a source weighs it with
+ * every other: what is asked beside a question is left out before it makes
+ * the source refuse the question.
+ */
+describe('hidden counts fit the filter nodes a source admits', () => {
+  /** `count` sums, each under a condition of its own that weighs 4 nodes. */
+  const sums = (count: number) =>
+    Array.from({ length: count }, (_, at) => ({
+      ...AMOUNT,
+      alias: `s${at}`,
+      filter: {
+        op: 'and',
+        children: [
+          { field: 'id', operator: FilterOperator.NE, value: `o${at}` },
+          { field: 'cur', operator: FilterOperator.NE, value: `c${at}` },
+          { field: 'amount', operator: FilterOperator.NE, value: at },
+        ],
+      },
+    })) as [AnalysisMetric, ...AnalysisMetric[]];
+  const asked = (
+    metrics: [AnalysisMetric, ...AnalysisMetric[]],
+    money: boolean,
+    extra: Partial<AnalysisViewConfig> = {},
+    limits: Partial<RuntimeLimits> = {},
+  ) => {
+    const config = analysisConfig({ groups: [], sort: [], metrics, ...extra });
+    const options = {
+      kinds: builtinFieldKindRegistry,
+      context: CONTEXT,
+      limits,
+    };
+    const of = definition(undefined, money);
+    const read = (query: AggregationQuery | null) =>
+      query && {
+        nodes: aggregationWeight(query).nodes,
+        counts: query.metrics
+          .map(metric => metric.alias)
+          .filter(alias => alias.endsWith('__records')),
+      };
+    return {
+      main: read(compileAnalysis(of, config, options)),
+      totals: read(compileAnalysisTotals(of, config, options)),
+      refused: validateDataConfig(
+        {
+          definition: of,
+          kinds: builtinFieldKindRegistry,
+          limits: { ...DEFAULT_RUNTIME_LIMITS, ...limits },
+        },
+        config,
+      )
+        .filter(found => found.severity === 'error')
+        .map(found => found.code),
+    };
+  };
+
+  it('for the question, whose own conditions come first', () => {
+    // 1 for the question, 4 for each sum and each of its two companions.
+    expect(asked(sums(10), true)).toEqual({
+      main: { nodes: 1 + 10 * 12 + 4, counts: ['s0__records'] },
+      totals: null,
+      refused: [],
+    });
+    expect(asked(sums(16), false).main).toEqual({
+      nodes: 1 + 16 * 4 + 15 * 4,
+      counts: sums(15).map(sum => `${sum.alias}__records`),
+    });
+  });
+
+  it('for the totals, which no admission weighs', () => {
+    const { main, totals, refused } = asked(sums(8), true, {
+      groups: [
+        { type: AggregationGroupType.TERMS, field: 'cur', alias: 'cur' },
+      ],
+      table: { columns: [], totals: true },
+    });
+    expect(refused).toEqual([]);
+    expect(main).toEqual({ nodes: 97, counts: [] });
+    expect(totals?.counts).toHaveLength(7);
+    expect(totals?.nodes).toBe(97 + 7 * 4);
+  });
+
+  it('at the limit itself, and one count without a condition past it', () => {
+    const metrics = [...sums(2), AMOUNT] as [
+      AnalysisMetric,
+      ...AnalysisMetric[],
+    ];
+    const at = (maxQueryFilterNodes: number) =>
+      asked(metrics, false, {}, { maxQueryFilterNodes }).main;
+    const all = ['s0__records', 's1__records', 'total__records'];
+    expect(at(17)).toEqual({ nodes: 17, counts: all });
+    expect(at(16)).toEqual({ nodes: 13, counts: [all[0], all[2]] });
+    expect(at(9)).toEqual({ nodes: 9, counts: [all[2]] });
   });
 });

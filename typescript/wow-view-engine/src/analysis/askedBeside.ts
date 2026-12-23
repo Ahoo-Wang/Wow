@@ -19,18 +19,11 @@ import type {
   RecordData,
 } from '../model/index.js';
 import {
-  AggregationGroupTypes,
-  AggregationMetricTypes,
-} from '../model/index.js';
-import { isEmptyFilter } from '../filter/index.js';
-import { isAdditiveMetric } from './additive.js';
-import { recordCountAlias } from './chartRows.js';
-import {
   companionAliases,
   companionMetrics,
   currencyCompanions,
 } from './currency.js';
-import { metricFilter } from './metricWindow.js';
+import { answersForNone, recordCounts } from './recordCounts.js';
 
 /** What a question asks beside its own metrics (`askedBeside`). */
 interface AskedBeside {
@@ -42,42 +35,56 @@ interface AskedBeside {
   room: number;
 }
 
+/** The filter nodes a query may still send (`maxQueryFilterNodes`). */
+interface NodeRoom {
+  /** What the question's own conditions leave. */
+  left: number;
+  /** What the condition of `metric` weighs. */
+  of(metric: AnalysisMetric): number;
+}
+
 /**
  * What a question asks beside its own metrics, as far as the source's
  * `maxMetrics` leaves room for it: which currencies each amount is in
- * (`currencyCompanions`), then how many records each sum read, and last,
- * in the `room` left, the lines the source computes (`hiddenMetrics`).
+ * (`currencyCompanions`), then how many records the sums read
+ * (`recordCounts`), and last, in the `room` left, the lines the source
+ * computes (`hiddenMetrics`).
  *
  * A source answers `null` for a sum over no records, which is a known 0, and
  * MongoDB and Elasticsearch answer it too for records that are there and
  * hold no value, which is no number. The count, under the sum's own
  * condition, tells them apart (`answeredEmpty`). It is asked where the
- * source answers for no records at all: a question with no groups — the
- * totals of any other are one (`ungrouped`) — and one date group the source
- * fills itself (`dense`; on any other type that setting is a leftover, and
- * counts for nothing). Over a source that offers no count, or without the
- * room, there is none, and the `null` stays no number.
+ * source answers for no records at all (`answersForNone`), which the totals
+ * of any question are (`groups` none). Over a source that offers no count,
+ * or without the room, there is none, and the `null` stays no number. Its
+ * condition weighs as the sum's does, so the filter nodes the source admits
+ * (`nodes`) are room too: a question it answers is not refused for what is
+ * asked beside it.
  */
 export function askedBeside(
   definition: DataViewDefinition,
   config: AnalysisViewConfig,
-  ungrouped = config.groups.length === 0,
+  nodes: NodeRoom,
+  groups: AnalysisViewConfig['groups'] = config.groups,
 ): AskedBeside {
   const capability = definition.analysis;
   const maxMetrics = capability?.limits?.maxMetrics;
   const { companions } = currencyCompanions(definition, config);
   const metrics = companionMetrics(config, companions);
-  if (capability?.count && (ungrouped || sourceFills(config.groups)))
-    metrics.push(
-      ...config.metrics
-        .filter(isSum)
-        .slice(0, hiddenMetricRoom(config, metrics.length, maxMetrics))
-        .map(recordCount),
-    );
+  const room = () => hiddenMetricRoom(config, metrics.length, maxMetrics);
+  if (capability?.count && answersForNone(groups)) {
+    let left = metrics.reduce((sum, one) => sum - nodes.of(one), nodes.left);
+    for (const count of recordCounts(config.metrics).hidden) {
+      const weight = nodes.of(count);
+      if (weight > left || room() === 0) continue;
+      left -= weight;
+      metrics.push(count);
+    }
+  }
   return {
     money: new Set(companions.map(companion => companion.metric)),
     metrics,
-    room: hiddenMetricRoom(config, metrics.length, maxMetrics),
+    room: room(),
   };
 }
 
@@ -90,12 +97,16 @@ export function carriedBeside(
   rows: readonly RecordData[],
   maxMetrics?: number,
 ): Pick<AskedBeside, 'money' | 'room'> {
-  const carried = (hidden: (alias: string) => string) =>
+  const carried = (hidden: string) => rows.some(row => hidden in row);
+  const money = new Set(
     config.metrics
       .map(metric => metric.alias)
-      .filter(alias => rows.some(row => hidden(alias) in row));
-  const money = new Set(carried(alias => companionAliases(alias).count));
-  const beside = money.size * 2 + carried(recordCountAlias).length;
+      .filter(alias => carried(companionAliases(alias).count)),
+  );
+  const counts = recordCounts(config.metrics).hidden.filter(count =>
+    carried(count.alias),
+  );
+  const beside = money.size * 2 + counts.length;
   return { money, room: hiddenMetricRoom(config, beside, maxMetrics) };
 }
 
@@ -117,41 +128,5 @@ export function hiddenMetricRoom(
   return Math.max(
     0,
     ceiling - config.metrics.length - beside - (config.top ? 1 : 0),
-  );
-}
-
-/**
- * Whether a known 0 of `metric` says that its bucket had no records: a sum
- * without a condition. The count of one with a condition says nothing of the
- * records the condition left out.
- */
-export function readsEveryRecord(metric: AnalysisMetric): boolean {
-  const filter = metricFilter(metric);
-  return !filter || isEmptyFilter(filter);
-}
-
-function recordCount(sum: AnalysisMetric): AnalysisMetric {
-  const filter = metricFilter(sum);
-  return {
-    type: AggregationMetricTypes.COUNT,
-    alias: recordCountAlias(sum.alias),
-    ...(filter ? { filter } : {}),
-  };
-}
-
-function isSum(metric: AnalysisMetric): boolean {
-  return (
-    metric.type !== AggregationMetricTypes.COUNT && isAdditiveMetric(metric)
-  );
-}
-
-/** Whether the source fills the one date group there is (`dense`). */
-function sourceFills(groups: AnalysisViewConfig['groups']): boolean {
-  const [group, ...others] = groups;
-  return (
-    others.length === 0 &&
-    (group?.type === AggregationGroupTypes.DATE_HISTOGRAM ||
-      group?.type === AggregationGroupTypes.DATE_PART) &&
-    group.dense === true
   );
 }

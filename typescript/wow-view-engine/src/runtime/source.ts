@@ -61,11 +61,13 @@ export interface ViewSource {
    * with no records — that summary, or a bucket a `dense` group filled —
    * holds counts of 0 and null for every value metric
    * (`EmptyAggregationValues`). A sum over records that are there and hold no
-   * value is null too, so its null alone is no number: beside each sum the
-   * engine asks a count under the sum's own condition (`<alias>__records`),
-   * and reads the null as 0 where that count is 0 (#7970, #10469). Where the
-   * definition offers no count (`analysis.count`), or the question is at its
-   * `maxMetrics`, it asks none, and the null stays no number.
+   * value is null too, so its null alone is no number: the engine asks how
+   * many records the sums under one condition read, by one count under it
+   * (`<alias>__records`, after the first of them) unless the question holds
+   * one itself, and reads the null as 0 where that count is 0 (#7970,
+   * #10469). Where the definition offers no count (`analysis.count`), or the
+   * question leaves no room for it (`maxMetrics`, `maxQueryFilterNodes`), it
+   * asks none, and the null stays no number.
    * Wow's query TCK holds the summary row (`aggregation returns one empty
    * summary row`), and so does `/testing`'s `memorySource`
    * (`test/testingAggregationTck.test.ts`).

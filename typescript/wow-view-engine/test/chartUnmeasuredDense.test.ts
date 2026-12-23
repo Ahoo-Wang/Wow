@@ -36,6 +36,7 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import {
@@ -47,10 +48,7 @@ import {
 } from '../src/index.js';
 import type { ChartFamily } from '../src/model/chart.js';
 import { shapeChart } from '../src/analysis/chart.js';
-import {
-  recordCountAlias,
-  withProjectedNulls,
-} from '../src/analysis/chartRows.js';
+import { withProjectedNulls } from '../src/analysis/chartRows.js';
 import { FAMILY_RULES } from '../src/analysis/familyRules.js';
 import { stepValue } from '../src/analysis/waterfall.js';
 import { analysisConfig } from './fixtures.js';
@@ -65,11 +63,16 @@ const DENSE_DAY: AnalysisGroup = {
   dense: true,
 };
 
+/** A sum under a condition of its own: one may read no records where another does. */
 const sum = (alias: string): AnalysisMetric => ({
   type: AggregationMetricType.NUMERIC,
   alias,
   function: AggregationFunction.SUM,
   expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+  filter: {
+    op: 'and',
+    children: [{ field: 'status', operator: FilterOperator.EQ, value: alias }],
+  },
 });
 
 const D1 = '2026-01-01T00:00:00.000Z';
@@ -455,7 +458,7 @@ describe('a bucket the source filled, in every family', () => {
     ['the projection wrote', (row, alias) => withProjectedNulls(row, [alias])],
     [
       'the source answered over records that hold no value',
-      (row, alias) => ({ ...row, [alias]: null, [recordCountAlias(alias)]: 2 }),
+      (row, alias) => ({ ...row, [alias]: null, [`${alias}__records`]: 2 }),
     ],
     ['with no count beside it', (row, alias) => ({ ...row, [alias]: null })],
   ])('a null %s', (_null, write) => {
