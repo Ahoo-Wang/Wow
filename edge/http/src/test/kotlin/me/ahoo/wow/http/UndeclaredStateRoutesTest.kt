@@ -70,6 +70,7 @@ class UndeclaredStateRoutesTest {
                     firstEventTime = 1000L,
                     lastEventTime = 2000L,
                     access = emptyMap(),
+                    leftOut = emptySet(),
                 ),
             )
         }

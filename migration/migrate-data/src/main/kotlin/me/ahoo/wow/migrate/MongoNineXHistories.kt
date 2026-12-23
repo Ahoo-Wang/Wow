@@ -113,7 +113,7 @@ internal class MongoNineXHistories(
         /** The streams whose histories are read: of an id that is a text, which no index is asked for, and a tenant. */
         val READ: Bson = Filters.and(
             Filters.expr(Document("\$eq", listOf(Document("\$type", "\$$AGGREGATE_ID"), "string"))),
-            Filters.regex(TENANT_ID, "\\S"),
+            NineXMongoFields.A_TENANT,
         )
 
         val INSTANCE: Document = Document(CONTEXT_NAME, "\$$CONTEXT_NAME")

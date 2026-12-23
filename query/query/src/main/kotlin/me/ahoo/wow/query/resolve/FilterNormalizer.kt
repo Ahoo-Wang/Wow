@@ -18,6 +18,7 @@ import me.ahoo.wow.api.query.AfterNowFilter
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BeforeNowFilter
 import me.ahoo.wow.api.query.BeforeTodayFilter
+import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.EarlierDaysFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
@@ -73,7 +74,8 @@ class FilterNormalizer {
      * `IS_NULL`/`IS_NOT_NULL`, the empty-string predicates to equality), or relative time to a range at [now], encoded
      * as [temporal], the field's encoding, stores time. Admission calls this with the encoding it resolved, so
      * lowering never looks a field up again; a relative-time filter is admitted only on a field that keeps time. On a
-     * [date] field, a date or date-time string, a comparison is then compared at its millisecond ([DateOperands]). A
+     * [date] field, a date or date-time string, a comparison is then compared at its millisecond ([DateOperands]). On
+     * an [arrayValued] field, one that may hold an array, a window is one range, which one element lies in. A
      * window bound the field cannot hold is refused as a value mismatch on [logical], the field as the caller names it
      * (in an element scope, its whole path, where [expression] names it within the scope).
      */
@@ -83,6 +85,7 @@ class FilterNormalizer {
         temporal: Temporal?,
         logical: QueryField<*>,
         date: Boolean = false,
+        arrayValued: Boolean = false,
     ): FilterExpression = when (val lowering = expression.spec.lowering) {
         null -> expression
         is Lowering.Rewrite -> lowering.lower(expression)
@@ -92,7 +95,7 @@ class FilterNormalizer {
                 "Admission resolves the temporal of a relative-time filter on [${relative.field.path}]."
             }
             try {
-                Window(relative, now, resolved).lower()
+                Window(relative, now, resolved, arrayValued).lower()
             } catch (_: DateTimeException) {
                 throw QueryViolation.ValueMismatch(logical).rejection()
             } catch (_: ArithmeticException) {
@@ -101,11 +104,15 @@ class FilterNormalizer {
         }
     }.let { if (date) DateOperands.lower(it) else it }
 
-    /** The window of [filter] at [now], its bounds written as [temporal] stores time. */
+    /**
+     * The window of [filter] at [now], its bounds written as [temporal] stores time, for a field that holds one value or,
+     * when [arrayValued], may hold an array.
+     */
     private inner class Window(
         private val filter: RelativeTimeFilter,
         private val now: Instant,
         private val temporal: Temporal,
+        private val arrayValued: Boolean,
     ) {
         private val zone: ZoneId = filter.resolvedTimeZone()
         private val today: LocalDate = now.atZone(zone).toLocalDate()
@@ -151,12 +158,39 @@ class FilterNormalizer {
             return range(start, start.plusYears(1))
         }
 
-        private fun range(start: LocalDate, end: LocalDate): FilterExpression = AndFilter(
-            listOf(
-                GreaterThanOrEqualFilter(field, at(start.atStartOfDay())),
-                LessThanFilter(field, at(end.atStartOfDay())),
-            ),
-        )
+        /**
+         * The time from [start] until [end], [end] left out. Two comparisons on an array may each hold on an element of
+         * its own, a day before the window and one after it, so an array is asked for one element between the window's
+         * first value and its [last].
+         */
+        private fun range(start: LocalDate, end: LocalDate): FilterExpression {
+            val first = at(start.atStartOfDay())
+            if (arrayValued) return BetweenFilter(field, first, last(end))
+            return AndFilter(
+                listOf(GreaterThanOrEqualFilter(field, first), LessThanFilter(field, at(end.atStartOfDay()))),
+            )
+        }
+
+        /**
+         * The greatest value the field may hold before [end] begins: the count before its own, or, in a pattern, the
+         * text before its own. A date string holds a time to the nanosecond, so its last is written as one ([DateOperands]).
+         */
+        private fun last(end: LocalDate): Any = when (temporal) {
+            is Temporal.Epoch -> Math.subtractExact(epoch(end.atStartOfDay(zone).toInstant(), temporal.timeUnit), 1L)
+            is Temporal.Formatted -> textBefore(end, temporal)
+            Temporal.Date -> end.atStartOfDay(zone).toInstant().minusNanos(1).toString()
+        }
+
+        /**
+         * The text [temporal] writes before [end]'s own. A pattern that stops at the month or the year writes [end]'s for
+         * every day since that began, so the text before it is that of the moment before the month or the year.
+         */
+        private fun textBefore(end: LocalDate, temporal: Temporal.Formatted): String {
+            val own = text(end.atStartOfDay(zone), temporal)
+            return sequenceOf(end, end.withDayOfMonth(1), end.withDayOfYear(1))
+                .map { text(it.atStartOfDay(zone).minusNanos(1), temporal) }
+                .first { it < own }
+        }
 
         private fun at(dateTime: LocalDateTime): Any = encoded(dateTime.atZone(zone))
 

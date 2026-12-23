@@ -13,9 +13,14 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
@@ -85,6 +90,47 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
             "FAILED the in-memory store holds no 9.x event stream: check source.database, and the variable an env: " +
                 "value names.",
         ).hasSize(2)
+    }
+
+    /** #10410: into MongoDB, `check` converted none, and `import` stopped at it with the order's streams in the log. */
+    @ParameterizedTest(name = "into MongoDB: {0}")
+    @ValueSource(booleans = [true, false])
+    fun `check and import name each stream that does not convert before any is imported`(intoMongo: Boolean) {
+        // The cart is mapped after the order.
+        val renaming = NineXExample.MAP_TEXT.replace(
+            "\"from\": \"cart_quantity_changed\",",
+            "\"from\": \"cart_quantity_changed\", \"fields\": { \"changed\": \"both\" },",
+        )
+        renaming.assert().isNotEqualTo(NineXExample.MAP_TEXT)
+        val quantity = NineXExample.streams().first { it.events.single().name == "cart_quantity_changed" }
+        val body = WowJson.mapper.readTree("""{"changed":1,"both":2}""")
+        listOf("cart-1", "cart-2").forEach { id ->
+            source.add(
+                quantity.copy(
+                    id = "s-$id",
+                    aggregateId = NineXAggregateId(id, "(0)"),
+                    commandId = "c-$id",
+                    requestId = "r-$id",
+                    version = 1,
+                    events = listOf(quantity.events.single().copy(body = body)),
+                ),
+            )
+        }
+        val config = config(renaming).let { if (intoMongo) mongo(it) else it.toString() }
+        listOf("check", "import").forEach { command ->
+            output.reset()
+            run(command, "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+            val problems = listOf("cart-1", "cart-2").map {
+                val stream = "9.x stream s-$it (example-service.cart/(0)/$it v1)"
+                "PROBLEM $stream does not convert: $stream, event 0 (cart_quantity_changed): the 9.x fields both and " +
+                    "changed both become both, and one would overwrite the other."
+            }
+            printed.lines().filter { it.startsWith("PROBLEM") }.assert().containsExactlyInAnyOrderElementsOf(problems)
+            printed.assert().contains("Mapping check passed.")
+                .contains("Conversion check failed: 2 9.x streams would stop the import, each named above.")
+                .doesNotContain("streams imported")
+        }
+        runBlocking { log.read(NineXExample.orderModel.type.ref("(0)", "0VY3GwaK4OmV00E")).toList() }.assert().isEmpty()
     }
 
     @Test

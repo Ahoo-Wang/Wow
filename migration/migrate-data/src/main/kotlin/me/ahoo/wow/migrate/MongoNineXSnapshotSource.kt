@@ -62,9 +62,16 @@ internal class MongoNineXSnapshotSource(database: MongoDatabase) : NineXSnapshot
      * No index orders `snapshotTime`, so the pages read the collection once in `_id` order, each up to [limit]
      * snapshots taken since; a document without a numeric `snapshotTime` is taken as one ({ `$not`: { `$lt` } }).
      */
-    override fun takenSince(aggregate: NineXAggregate, from: Long, after: String?, limit: Int): List<NineXSnapshot> {
+    override fun takenSince(
+        aggregate: NineXAggregate,
+        from: Long,
+        after: String?,
+        limit: Int,
+        excluded: Set<String>,
+    ): List<NineXSnapshot> {
         val filters = listOfNotNull(
             Filters.eq(CONTEXT_NAME, aggregate.context),
+            butOf(excluded, field = ID),
             Filters.not(Filters.lt(SNAPSHOT_TIME, from)),
             after?.let { Filters.gt(ID, it) },
         )

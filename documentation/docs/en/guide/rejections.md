@@ -133,7 +133,7 @@ Anything else a transformer throws fails the request: a 500 that says nothing of
 
 **Over HTTP**, a rejection is answered with the code's status and an `application/problem+json` body whose `type` is `urn:wow:error:<code>` and whose `code` member is the full code. Its `version` member is the aggregate's version the rejection answered: the one its events reached, else the one the decision saw; a creation's rejection has none. [Wire Protocols](../reference/protocols) describes the whole shape.
 
-**In Kotlin**, the command client throws a `CommandRejectedException` whose `code` is the full code, `error` the whole error and `violations` the fields the command broke, for a rejection by the aggregate as for one at admission:
+**In Kotlin**, the command client throws a `CommandRejectedException` whose `code` is the full code, `error` the whole error and `violations` the fields the command broke, for a rejection by the aggregate as for one at admission. It throws the same when a handler of the commit, or a command a saga derived from it, was refused; [the result tells them apart](./calling-services#when-what-failed-came-after-the-command), and the command itself has then committed:
 
 <!-- sample: examples/eshop/e2e/src/integrationTest/kotlin/me/ahoo/wow/example/eshop/e2e/EshopClientTest.kt#rejected -->
 
