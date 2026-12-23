@@ -189,7 +189,7 @@ broker 当时没有给出主题 id 时保存的检查点不带代：即分组 `t
    - **PostgreSQL：** `UPDATE wow_checkpoint SET incarnation = '<topic id>' WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = ''`（摄入则将 `lease_group` 换为 `'intake:<context>'`）。
    - **MongoDB：** `db.wow_checkpoint.updateMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "" }, { $set: { incarnation: "<topic id>" } })`（摄入则将 `lease_group` 换为 `"intake:<context>"`）。
 
-   某个订阅可能已经有这个主题 id 下某个分区的检查点。这时它没有 id 的那一行并不妨碍启动，而上面的语句会遇到唯一键：把错误所指各行的 `subscription` 与 `partition` 加进条件，其余的行保持原样。
+   某个订阅可能已经有这个主题 id 下某个分区的检查点。这时它没有 id 的那一行并不妨碍启动，而上面的语句会遇到唯一键：在条件里加上在这个主题 id 下还没有行的那些 `subscription` 与 `partition`，其余的行保持原样。
 2. **删除它们**，让每个订阅从它的起点读主题（读别的服务的流的 Saga 或 Reactor 从头读，每条记录再处理一遍，但已有别的订阅在主题 id 下留有检查点的分区从末尾读；摄入则读主题仍保留的命令）：
    - **PostgreSQL：** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = ''`（摄入则将 `lease_group` 换为 `'intake:<context>'`）。
    - **MongoDB：** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "" })`（摄入则将 `lease_group` 换为 `"intake:<context>"`）。
