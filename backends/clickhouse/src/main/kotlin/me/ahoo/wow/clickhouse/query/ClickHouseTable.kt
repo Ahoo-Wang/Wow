@@ -105,6 +105,10 @@ internal class TypedColumn(val column: ClickHouseColumn) {
             return precision to sized.groupValues[2].toInt()
         }
 
+    /** The most fraction digits of a column of exact numbers, none of an integer's; null for another column. */
+    val exactScale: Int?
+        get() = decimal?.second ?: 0.takeIf { family == ClickHouseTypeFamily.INTEGER }
+
     /** Whether the column is a `Decimal` of more than 38 digits, such as the Sink's flat column of an exact decimal. */
     val wideDecimal: Boolean
         get() = decimal?.let { (precision, _) -> precision > DECIMAL_PRECISION.getValue(DECIMAL128) } == true

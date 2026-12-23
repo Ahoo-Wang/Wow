@@ -23,14 +23,22 @@ import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
+import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.LessThanFilter
+import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NorFilter
+import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkIntegrationTest
@@ -94,7 +102,11 @@ class ExactFlatColumnsTest {
             wallets("held-$at", List(COPIES) { """{"$property":$number,"status":"OPEN"}""" })
         } + (COMPUTED.mapValues { (_, numbers) -> numbers.map { """{"amount":$it,"maybeAmount":$it,"rate":$it}""" } })
             .flatMap { (tenant, states) -> wallets(tenant, states) } +
-            wallets("partly", listOf("0.1", "null", "99.9").map { """{"maybeAmount":$it}""" })
+            wallets("partly", listOf("0.1", "null", "99.9").map { """{"maybeAmount":$it}""" }) +
+            wallets(
+                "compared",
+                COMPARED.map { (it, count) -> """{"amount":$it,"maybeAmount":$it,"count":$count}""" } + "{}",
+            )
         sink.write(records)
     }
 
@@ -237,8 +249,60 @@ class ExactFlatColumnsTest {
         }
     }
 
+    /** ClickHouse would scale the column up to the operand's digits, past 256 bits, and answer wrong without an error. */
+    @TestFactory
+    fun `a comparison should be exact with an operand of digits its column does not have`(): List<DynamicTest> {
+        // What the column of a wallet that holds none reads.
+        val absent = mapOf("amount" to BigDecimal.ZERO, "maybeAmount" to null, "count" to BigDecimal.ZERO)
+        return absent.keys.flatMap { property -> OPERANDS.map { property to BigDecimal(it) } }
+            // An integer field takes a whole operand.
+            .filter { (property, operand) -> property !in INTEGERS || operand.stripTrailingZeros().scale() <= 0 }
+            .map { (property, operand) ->
+                DynamicTest.dynamicTest("$property and $operand") {
+                    val held = COMPARED.map { BigDecimal(if (property in INTEGERS) it.second else it.first) } +
+                        absent[property]
+                    runBlocking { compare(property, operand, held) }
+                }
+            }
+    }
+
+    /** Asks each comparison of [property] with [operand], and holds its answer to the one [held], by wallet, gives. */
+    private suspend fun compare(property: String, operand: BigDecimal, held: List<BigDecimal?>) {
+        val field = QueryField(property)
+        fun of(number: BigDecimal): Any = if (property in INTEGERS) number.toBigInteger() else number
+        val value = of(operand)
+        val nulls = held.indices.filter { held[it] == null }
+        fun matching(test: (Int) -> Boolean) =
+            held.indices.filter { at -> held[at]?.let { test(it.compareTo(operand)) } == true }
+        mapOf(
+            GreaterThanFilter(field, value) to matching { it > 0 },
+            GreaterThanOrEqualFilter(field, value) to matching { it >= 0 },
+            LessThanFilter(field, value) to matching { it < 0 },
+            LessThanOrEqualFilter(field, value) to matching { it <= 0 },
+            BetweenFilter(field, of(-GREAT), value) to matching { it <= 0 },
+            BetweenFilter(field, value, of(GREAT)) to matching { it >= 0 },
+            EqualFilter(field, value) to matching { it == 0 },
+            InFilter(field, listOf(value, of(GREAT))) to matching { it == 0 },
+            // A record without a value is not equal to one, and no comparison holds of it.
+            NotEqualFilter(field, value) to matching { it != 0 } + nulls,
+            NotInFilter(field, listOf(value, of(GREAT))) to matching { it != 0 } + nulls,
+            NorFilter(listOf(LessThanFilter(field, value))) to matching { it >= 0 } + nulls,
+        ).forEach { (filter, expected) ->
+            rows(AndFilter(listOf(TenantIdFilter("compared"), filter))).map { it.path("aggregate_id").asString() }
+                .assert().describedAs("$filter").containsExactlyInAnyOrderElementsOf(expected.map { "w-$it" })
+        }
+    }
+
     private companion object {
         const val DATABASE = "wow_exact"
+
+        /** The amounts and the counts of the wallets that are compared. */
+        val COMPARED = listOf("5.5" to "5", "12345678901234567890.5" to "12345678901234567890", "-7" to "-7")
+
+        /** Past 38 whole digits, past the column's fraction digits, between two whole numbers, and one of the values. */
+        val OPERANDS =
+            listOf("1e39", "-1e39", "1e40", "1e-60", "-1e-60", "${"9".repeat(37)}.${"9".repeat(39)}", "5.5", "-7")
+        val GREAT = BigDecimal("1e50")
         val DECIMALS = listOf("amount", "price", "ratio", "maybeAmount", "rate")
         val INTEGERS = listOf("supply", "maybeSupply", "count")
 
