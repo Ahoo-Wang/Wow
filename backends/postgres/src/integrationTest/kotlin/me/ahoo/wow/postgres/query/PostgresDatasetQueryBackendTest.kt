@@ -135,6 +135,10 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
         "string.not-exists",
         "array.exists",
         "array.not-exists",
+        // A string array takes no range: one is refused at admission (unsupported-capability).
+        "array.between",
+        "array.between-elements",
+        "array.not-between-elements",
         GAP_MID_UNIT,
         OUT_OF_RANGE_REFUSED,
     )

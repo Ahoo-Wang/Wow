@@ -284,8 +284,8 @@ class DateOperandsTest {
             ids(ContainsAllFilter(dates, listOf("2026-01-01t00:00:00z"))).assert().containsExactly("one", "two")
             ids(ContainsAllFilter(dates, listOf("2026-01-01T08:00:00+08:00", "2026-01-02"))).assert()
                 .containsExactly("two")
-            // Outside the millisecond of `one`, and outside the range of `two`.
-            ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00.001Z"))).assert().containsExactly("two")
+            // Outside the millisecond of each date: `two` has one before it and one after it, and none within (#10437).
+            ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00.001Z"))).assert().isEmpty()
             ids(ContainsAllFilter(dates, listOf("2026-01-02T00:00:00.001Z"))).assert().isEmpty()
             // Whole-array EQ and NE match offset, lower-case, sub-millisecond and date-only operands.
             ids(EqualFilter(dates, listOf("2026-01-01T08:00:00+08:00"))).assert().containsExactly("one")

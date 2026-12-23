@@ -29,9 +29,11 @@ import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
@@ -67,9 +69,9 @@ internal class InMemoryValueComparisonTest : InMemoryReferenceFixtures() {
         WowJson.mapper.createObjectNode().put("id", id).put("tenant_id", "t1").put("day", date).put("name", date)
     }
 
-    private fun idsOf(filter: FilterExpression): List<String> = runBlocking {
+    private fun idsOf(filter: FilterExpression, rows: List<ObjectNode> = dates): List<String> = runBlocking {
         val query = ListQuery(filter = filter, sort = listOf(Sort(QueryField("id"), Sort.Direction.ASC)))
-        backendOf(dates).stream(QueryAdmission.Trusted.list(query, schema)).toList().map { it.path("id").stringValue() }
+        backendOf(rows).stream(QueryAdmission.Trusted.list(query, schema)).toList().map { it.path("id").stringValue() }
     }
 
     @Test
@@ -81,6 +83,28 @@ internal class InMemoryValueComparisonTest : InMemoryReferenceFixtures() {
         // As its range always did; a millisecond apart stays apart.
         idsOf(BetweenFilter(DAY, INSTANT, INSTANT)).assert().containsExactly("fraction", "offset", "utc")
         idsOf(EqualFilter(DAY, LATER)).assert().containsExactly("later")
+    }
+
+    @Test
+    fun `one date of a list equals an operand or lies in a range, never one before it with one after it`() {
+        val lists = rows(
+            """{"id":"within","days":["1900-01-01T00:00:00Z","$INSTANT","2100-01-01T00:00:00Z"]}""",
+            """{"id":"around","days":["1900-01-01T00:00:00Z","2100-01-01T00:00:00Z"]}""",
+            """{"id":"empty","days":[]}""",
+            """{"id":"null","days":null}""",
+        )
+        listOf(
+            EqualFilter(DAYS, INSTANT),
+            InFilter(DAYS, listOf(INSTANT, LATER)),
+            BetweenFilter(DAYS, INSTANT, LATER),
+            RecentDaysFilter(DAYS, 36_500),
+        ).forEach { filter ->
+            idsOf(filter, lists).assert().describedAs("$filter").containsExactly("within")
+            idsOf(NorFilter(listOf(filter)), lists).assert().describedAs("not $filter")
+                .containsExactly("around", "empty", "null")
+        }
+        idsOf(NotEqualFilter(DAYS, INSTANT), lists).assert().containsExactly("around", "empty", "null")
+        idsOf(NotInFilter(DAYS, listOf(INSTANT)), lists).assert().containsExactly("around", "empty", "null")
     }
 
     @Test

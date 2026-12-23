@@ -198,8 +198,12 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
             is GreaterThanOrEqualFilter -> range(values, temporal, filter.value) { it >= 0 }
             is LessThanFilter -> range(values, temporal, filter.value) { it < 0 }
             is LessThanOrEqualFilter -> range(values, temporal, filter.value) { it <= 0 }
-            is BetweenFilter -> range(values, temporal, filter.lowerBound) { it >= 0 } &&
-                range(values, temporal, filter.upperBound) { it <= 0 }
+            is BetweenFilter -> {
+                val lower = ordering(temporal, filter.lowerBound) { it >= 0 }
+                val upper = ordering(temporal, filter.upperBound) { it <= 0 }
+                // One value meets both bounds: an element below the range and one above it are none within it.
+                values.scalars().any { lower(it) && upper(it) }
+            }
             is ContainsFilter -> text(
                 values,
                 filter.stringComparison
@@ -225,10 +229,17 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
         }
     }
 
-    /** Whether some stored value orders against [operand] as [accepts] says; a date field compares instants. */
-    private fun range(values: List<JsonNode>, temporal: Temporal?, operand: Any?, accepts: (Int) -> Boolean): Boolean {
+    /** Whether some stored value orders against [operand] as [accepts] says. */
+    private fun range(values: List<JsonNode>, temporal: Temporal?, operand: Any?, accepts: (Int) -> Boolean): Boolean =
+        values.scalars().any(ordering(temporal, operand, accepts))
+
+    /** The values a range compares: each element of an array, a null one left out. */
+    private fun List<JsonNode>.scalars(): List<JsonNode> = flattened().filterNot { it.isNull }
+
+    /** Whether a value orders against [operand] as [accepts] says; a date field compares instants. */
+    private fun ordering(temporal: Temporal?, operand: Any?, accepts: (Int) -> Boolean): (JsonNode) -> Boolean {
         val bound = operand.operandNode()
-        return values.flattened().filterNot { it.isNull }.any { value ->
+        return { value ->
             val order = if (temporal == Temporal.Date) {
                 val left = value.instant(temporal)
                 val right = bound.instant(temporal)

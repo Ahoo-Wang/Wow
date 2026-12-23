@@ -153,6 +153,20 @@ class MongoMatchCompilerTest {
     }
 
     @Test
+    fun `a range over an array asks one element for both its bounds, and a value that is no array itself`() {
+        val lines = QueryField("state.lines")
+        val scores = """{"state.scores": {"${'$'}gte": 3}}, {"state.scores": {"${'$'}lte": 6}}"""
+        json(BetweenFilter(QueryField("state.scores"), 3, 6)).assert().isEqualTo(
+            """{"${'$'}and": [$scores, {"${'$'}or": [{"state.scores": {"${'$'}elemMatch": """ +
+                """{"${'$'}gte": 3, "${'$'}lte": 6}}}, {"state.scores": {"${'$'}not": {"${'$'}type": 4}}}]}]}""",
+        )
+        // A field of one value, in an element too, keeps the two comparisons.
+        json(ElementMatchFilter(lines, BetweenFilter(QueryField("quantity"), 3, 6))).assert()
+            .contains(""""state.lines": {"${'$'}elemMatch": {"${'$'}and": [{"quantity": {"${'$'}gte": 3}}, """)
+            .doesNotContain(""""${'$'}elemMatch": {"${'$'}gte"""")
+    }
+
+    @Test
     fun `a decimal operand is the Decimal128 of its digits, an integer stays one`() {
         val amount = QueryField("state.amount")
         json(EqualFilter(amount, 0.1)).assert().isEqualTo("""{"state.amount": {"${'$'}numberDecimal": "0.1"}}""")

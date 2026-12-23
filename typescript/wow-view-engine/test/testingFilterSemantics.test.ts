@@ -27,8 +27,9 @@ import { memoryRecords } from './fixtures/wowTck.js';
 /**
  * Wow's semantics matrix, case for case: `FilterSemantics.CASES`, which the
  * TCK's `QueryBackendSpec` runs against every backend with one stored record
- * per probe. The expected matches are MongoDB's, the canonical backend. A
- * change there is copied here; the last test holds which cases there are.
+ * per probe. The expected matches are MongoDB's, the canonical backend, but
+ * where `FilterSemantics` says otherwise. A change there is copied here; the
+ * last test holds which cases there are.
  */
 const FILTER_SEMANTICS = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -38,7 +39,7 @@ const FILTER_SEMANTICS = resolve(
 /** A probe's stored value; `MISSING` leaves the field out of the record. */
 const MISSING = Symbol('missing');
 
-type Shape = 'string' | 'number' | 'array';
+type Shape = 'string' | 'number' | 'array' | 'epochs';
 
 /** `SemanticProbe.ALL`, and the state field each shape is stored in. */
 const PROBES: Record<
@@ -71,6 +72,19 @@ const PROBES: Record<
       other: ['Other'],
     },
   },
+  epochs: {
+    field: 'state.visitedAt',
+    values: {
+      missing: MISSING,
+      null: null,
+      empty: [],
+      within: [1767225600000],
+      around: [-2208988800000, 4102444800000],
+      withinAndAround: [4102444800000, 1767225600000, -2208988800000],
+      nullElement: [null, 1767225600000],
+      scalar: 1767225600000,
+    },
+  },
 };
 
 type Case = [
@@ -97,6 +111,14 @@ const valued = (op: FilterOperator, value: unknown) => (field: string) =>
 const listed = (op: FilterOperator, values: unknown[]) => (field: string) =>
   f({ op, field, values });
 const bare = (op: FilterOperator) => (field: string) => f({ op, field });
+const between = (lowerBound: unknown, upperBound: unknown) => (field: string) =>
+  f({ op: FilterOperator.BETWEEN, field, lowerBound, upperBound });
+const not = (filter: (field: string) => FilterExpression) => (field: string) =>
+  f({ op: FilterOperator.NOR, operands: [filter(field)] });
+
+/** The first days of 2000 and 2050. */
+const YEAR_2000 = 946_684_800_000;
+const YEAR_2050 = 2_524_608_000_000;
 
 /** `FilterSemantics.CASES`. */
 const CASES: Case[] = [
@@ -215,13 +237,7 @@ const CASES: Case[] = [
   ['number.gte', 'number', ['two', 'three'], valued(FilterOperator.GTE, 2)],
   ['number.lt', 'number', ['one'], valued(FilterOperator.LT, 2)],
   ['number.lte', 'number', ['one', 'two'], valued(FilterOperator.LTE, 2)],
-  [
-    'number.between',
-    'number',
-    ['two', 'three'],
-    field =>
-      f({ op: FilterOperator.BETWEEN, field, lowerBound: 2, upperBound: 3 }),
-  ],
+  ['number.between', 'number', ['two', 'three'], between(2, 3)],
   // Arrays: a scalar operand matches any element; an array operand of EQ matches the whole array exactly.
   [
     'array.eq',
@@ -281,6 +297,41 @@ const CASES: Case[] = [
     bare(FilterOperator.EXISTS),
   ],
   ['array.not-exists', 'array', ['missing'], bare(FilterOperator.NOT_EXISTS)],
+  // A range asks one element for both its bounds: one element below it and one above are none within it.
+  ['array.between', 'array', ['value', 'valueAndOther'], between('V', 'X')],
+  ['array.between-elements', 'array', [], between('P', 'V')],
+  [
+    'array.not-between-elements',
+    'array',
+    ['missing', 'null', 'empty', 'value', 'valueAndOther', 'other'],
+    not(between('P', 'V')),
+  ],
+  [
+    'epochs.between',
+    'epochs',
+    ['within', 'withinAndAround', 'nullElement', 'scalar'],
+    between(YEAR_2000, YEAR_2050),
+  ],
+  [
+    'epochs.not-between',
+    'epochs',
+    ['missing', 'null', 'empty', 'around'],
+    not(between(YEAR_2000, YEAR_2050)),
+  ],
+  // Two comparisons are two conditions, and an element for each meets both.
+  [
+    'epochs.gte-and-lt',
+    'epochs',
+    ['within', 'around', 'withinAndAround', 'nullElement', 'scalar'],
+    field =>
+      f({
+        op: FilterOperator.AND,
+        operands: [
+          valued(FilterOperator.GTE, YEAR_2000)(field),
+          valued(FilterOperator.LT, YEAR_2050)(field),
+        ],
+      }),
+  ],
 ];
 
 /** The cases of the matrix that are not copied yet, by the reason. */
@@ -311,6 +362,10 @@ const NOT_COPIED: Record<string, string[]> = {
       'string.starts-with-ignore-case-star',
       'string.ends-with-ignore-case-dollar',
     ],
+  'The source refuses a calendar filter, which the engine never sends.': [
+    'epochs.recent-days',
+    'epochs.not-recent-days',
+  ],
   'The source is wrong (#10518): `SS` does not find `Maſſe`, as it does on every backend.':
     ['string.contains-ignore-case-long-s'],
 };
@@ -347,10 +402,10 @@ describe('the semantics matrix (FilterSemantics)', () => {
   it('copies every case of the matrix once, or says why not', () => {
     const stated = [
       ...readFileSync(FILTER_SEMANTICS, 'utf8').matchAll(
-        /^ +(string|number|array)\("([\w-]+)"/gm,
+        /^ +(string|number|array|epochs)\("([\w-]+)"/gm,
       ),
     ].map(([, shape, id]) => `${shape}.${id}`);
-    expect(stated.length).toBeGreaterThanOrEqual(60);
+    expect(stated.length).toBeGreaterThanOrEqual(68);
     expect(
       [...CASES.map(([id]) => id), ...Object.values(NOT_COPIED).flat()].sort(),
     ).toEqual(stated.sort());

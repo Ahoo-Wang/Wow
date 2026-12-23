@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.query.tck
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ContainsFilter
@@ -32,10 +34,12 @@ import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.query.spec.FilterOperatorSpec
@@ -57,6 +61,10 @@ enum class SemanticShape {
 
     /** An array of strings. */
     STRING_ARRAY,
+
+    /** An array of times, epoch milliseconds. */
+    @InternalWowApi
+    EPOCH_ARRAY,
 }
 
 /**
@@ -85,6 +93,18 @@ class SemanticProbe private constructor(
 
         /** An array that holds a `null` element beside a value: present and not null, whatever its elements. */
         const val NULL_ELEMENT = "nullElement"
+
+        /** An array of one time within the range the cases of [SemanticShape.EPOCH_ARRAY] ask for. */
+        internal const val WITHIN = "within"
+
+        /** An array of a time before that range and one after it: no element of it lies within. */
+        internal const val AROUND = "around"
+
+        /** [AROUND] with a time within the range between the two. */
+        internal const val WITHIN_AND_AROUND = "withinAndAround"
+
+        /** [WITHIN]'s time stored where the array is declared: a value that is no array is its own one element. */
+        internal const val SCALAR = "scalar"
 
         /** The value followed by a newline: an end anchor must not match before it. */
         const val TRAILING_NEWLINE = "trailingNewline"
@@ -161,6 +181,21 @@ class SemanticProbe private constructor(
                 SemanticProbe(SemanticShape.STRING_ARRAY, OTHER, "[\"Other\"]"),
                 SemanticProbe(SemanticShape.STRING_ARRAY, NULL_ELEMENT, "[null,\"Wow\"]"),
             ),
+            // The first days of 1900, 2026 and 2100.
+            SemanticShape.EPOCH_ARRAY to listOf(
+                missing(SemanticShape.EPOCH_ARRAY),
+                nullValue(SemanticShape.EPOCH_ARRAY),
+                SemanticProbe(SemanticShape.EPOCH_ARRAY, EMPTY, "[]"),
+                SemanticProbe(SemanticShape.EPOCH_ARRAY, WITHIN, "[1767225600000]"),
+                SemanticProbe(SemanticShape.EPOCH_ARRAY, AROUND, "[-2208988800000,4102444800000]"),
+                SemanticProbe(
+                    SemanticShape.EPOCH_ARRAY,
+                    WITHIN_AND_AROUND,
+                    "[4102444800000,1767225600000,-2208988800000]",
+                ),
+                SemanticProbe(SemanticShape.EPOCH_ARRAY, NULL_ELEMENT, "[null,1767225600000]"),
+                SemanticProbe(SemanticShape.EPOCH_ARRAY, SCALAR, "1767225600000"),
+            ),
         )
     }
 }
@@ -193,7 +228,9 @@ class SemanticCase(
  * The semantic specification of the field filter operators (ported from 9.x wow-tck): how each operator
  * treats a missing field, an explicit `null`, array elements and letter case. The expected matches are the MongoDB
  * behavior, which is canonical, but for an array that holds a `null` element: `IS_NULL` and `IS_NOT_NULL` ask about
- * the field's value, not its elements, so such an array is present and not null, as every store answers it (#7321).
+ * the field's value, not its elements, so such an array is present and not null, as every store answers it (#7321);
+ * and but for a `BETWEEN` or a relative date's window on an array: one element lies within both bounds, where MongoDB's
+ * two comparisons may each hold on another element (#10437).
  * Every backend must reproduce them, and [QueryBackendSpec] runs every case.
  *
  * Operators with no case here are listed in [UNCOVERED] with the reason; a test keeps the two lists exhaustive.
@@ -211,6 +248,10 @@ object FilterSemantics {
     private const val THREE = SemanticProbe.THREE
     private const val VALUE_AND_OTHER = SemanticProbe.VALUE_AND_OTHER
     private const val NULL_ELEMENT = SemanticProbe.NULL_ELEMENT
+    private const val WITHIN = SemanticProbe.WITHIN
+    private const val AROUND = SemanticProbe.AROUND
+    private const val WITHIN_AND_AROUND = SemanticProbe.WITHIN_AND_AROUND
+    private const val SCALAR = SemanticProbe.SCALAR
     private const val TRAILING_NEWLINE = SemanticProbe.TRAILING_NEWLINE
     private const val NON_ASCII = SemanticProbe.NON_ASCII
     private const val DOTTED_CAPITAL_I = SemanticProbe.DOTTED_CAPITAL_I
@@ -241,6 +282,16 @@ object FilterSemantics {
 
     private fun array(id: String, vararg matches: String, filter: (QueryField<*>) -> FilterExpression) =
         SemanticCase("array.$id", SemanticShape.STRING_ARRAY, matches.toSet(), filter)
+
+    private fun epochs(id: String, vararg matches: String, filter: (QueryField<*>) -> FilterExpression) =
+        SemanticCase("epochs.$id", SemanticShape.EPOCH_ARRAY, matches.toSet(), filter)
+
+    /** The first days of 2000 and 2050: [WITHIN]'s time lies between them, [AROUND]'s two do not. */
+    private const val YEAR_2000 = 946_684_800_000L
+    private const val YEAR_2050 = 2_524_608_000_000L
+
+    /** The days of a window that began after 1900 and ends before 2100, whenever before then a case runs. */
+    private const val HUNDRED_YEARS = 36_500
 
     val CASES: List<SemanticCase> = listOf(
         // Equality is exact and case-sensitive; negations match records without the field.
@@ -358,6 +409,27 @@ object FilterSemantics {
         array("is-not-null", EMPTY, VALUE, VALUE_AND_OTHER, OTHER, NULL_ELEMENT) { IsNotNullFilter(it) },
         array("exists", NULL, EMPTY, VALUE, VALUE_AND_OTHER, OTHER, NULL_ELEMENT) { ExistsFilter(it) },
         array("not-exists", MISSING) { NotExistsFilter(it) },
+        // A range asks one element for both its bounds: one element below it and one above are none within it.
+        array("between", VALUE, VALUE_AND_OTHER, NULL_ELEMENT) { BetweenFilter(it, "V", "X") },
+        array("between-elements") { BetweenFilter(it, "P", "V") },
+        array("not-between-elements", MISSING, NULL, EMPTY, VALUE, VALUE_AND_OTHER, OTHER, NULL_ELEMENT) {
+            NorFilter(listOf(BetweenFilter(it, "P", "V")))
+        },
+        epochs("between", WITHIN, WITHIN_AND_AROUND, NULL_ELEMENT, SCALAR) {
+            BetweenFilter(it, YEAR_2000, YEAR_2050)
+        },
+        epochs("not-between", MISSING, NULL, EMPTY, AROUND) {
+            NorFilter(listOf(BetweenFilter(it, YEAR_2000, YEAR_2050)))
+        },
+        // A relative date is the range of its window.
+        epochs("recent-days", WITHIN, WITHIN_AND_AROUND, NULL_ELEMENT, SCALAR) { RecentDaysFilter(it, HUNDRED_YEARS) },
+        epochs("not-recent-days", MISSING, NULL, EMPTY, AROUND) {
+            NorFilter(listOf(RecentDaysFilter(it, HUNDRED_YEARS)))
+        },
+        // Two comparisons are two conditions, and an element for each meets both.
+        epochs("gte-and-lt", WITHIN, AROUND, WITHIN_AND_AROUND, NULL_ELEMENT, SCALAR) {
+            AndFilter(listOf(GreaterThanOrEqualFilter(it, YEAR_2000), LessThanFilter(it, YEAR_2050)))
+        },
     )
 
     /** Field operators the matrix does not cover, with the reason. */
@@ -369,7 +441,7 @@ object FilterSemantics {
         )
         put(FilterOperator.ELEMENT_MATCH, "A scope, not a comparison; its predicates follow this matrix per element.")
         FilterOperator.entries.filter { FilterOperatorSpec.of(it).valueRule == ValueRule.TEMPORAL }.forEach {
-            put(it, "Resolved to a range at admission; the range cases apply.")
+            put(it, "Resolved to a range at admission; the range cases apply, and RECENT_DAYS stands for a window.")
         }
     }
 

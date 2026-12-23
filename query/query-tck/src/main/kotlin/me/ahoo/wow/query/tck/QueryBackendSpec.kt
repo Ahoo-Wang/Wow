@@ -180,6 +180,7 @@ abstract class QueryBackendSpec : SnapshotMatrixCases() {
             SemanticShape.STRING to "state.probeText",
             SemanticShape.NUMBER to "state.probeNumber",
             SemanticShape.STRING_ARRAY to "state.probeTags",
+            SemanticShape.EPOCH_ARRAY to "state.probeTimes",
         )
 
         fun probeId(probe: SemanticProbe): String = "semantic-${probe.shape.name.lowercase()}-${probe.name}"
@@ -201,6 +202,12 @@ abstract class QueryBackendSpec : SnapshotMatrixCases() {
             field("state.placedAt") {
                 types(QueryValueType.STRING)
                 semantic(Temporal.Date)
+            }
+            field("state.visitedAt") {
+                items {
+                    types(QueryValueType.STRING)
+                    semantic(Temporal.Date)
+                }
             }
             field("state.keywords") {
                 items {
@@ -227,6 +234,12 @@ abstract class QueryBackendSpec : SnapshotMatrixCases() {
             field("state.probeText") { types(QueryValueType.STRING) }
             field("state.probeNumber") { types(QueryValueType.INTEGER) }
             field("state.probeTags") { items { types(QueryValueType.STRING) } }
+            field("state.probeTimes") {
+                items {
+                    types(QueryValueType.INTEGER)
+                    temporalEpoch()
+                }
+            }
             // A value of several kinds: a list and an aggregation's groups order it by kind (#8964).
             field("state.probeMixed") { types(QueryValueType.STRING, QueryValueType.INTEGER, QueryValueType.BOOLEAN) }
             // The access attributes the Manifest of an aggregate types: one single, one multiple.

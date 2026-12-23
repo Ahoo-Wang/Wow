@@ -112,6 +112,79 @@ class FilterNormalizerTest {
             .isEqualTo(Instant.parse("2026-08-23T00:00:00Z").toEpochMilli())
     }
 
+    /** The one range a relative date asks of an element of an array. */
+    private fun window(filter: RelativeTimeFilter, temporal: Temporal, at: Instant = noon): FilterExpression =
+        normalizer.lower(filter, at, temporal, filter.field, arrayValued = true)
+
+    @Test
+    fun `a window on an array is one range, from its first moment to the last before its end`() {
+        val times = QueryField("times")
+        val start = Instant.parse("2026-08-22T00:00:00Z")
+        val end = Instant.parse("2026-08-23T00:00:00Z")
+        window(TodayFilter(times), millis).assert()
+            .isEqualTo(BetweenFilter(times, start.toEpochMilli(), end.toEpochMilli() - 1))
+        window(TodayFilter(times), Temporal.Epoch(TimeUnit.SECONDS)).assert()
+            .isEqualTo(BetweenFilter(times, start.epochSecond, end.epochSecond - 1))
+        window(TodayFilter(times), Temporal.Formatted("yyyy-MM-dd")).assert()
+            .isEqualTo(BetweenFilter(times, "2026-08-22", "2026-08-22"))
+        window(ThisMonthFilter(times), Temporal.Formatted("yyyy-MM-dd HH:mm")).assert()
+            .isEqualTo(BetweenFilter(times, "2026-08-01 00:00", "2026-08-31 23:59"))
+        // A date string holds a time to the nanosecond, so its last moment is a text that does too.
+        window(TodayFilter(times), Temporal.Date).assert()
+            .isEqualTo(BetweenFilter(times, start.toEpochMilli(), "2026-08-22T23:59:59.999999999Z"))
+        // A filter of one bound asks one element already.
+        window(EarlierDaysFilter(times, 1), millis).assert().isEqualTo(LessThanFilter(times, start.toEpochMilli()))
+        window(AfterNowFilter(times), millis).assert().isEqualTo(GreaterThanFilter(times, noon.toEpochMilli()))
+    }
+
+    @Test
+    fun `a window on an array holds each value the two comparisons of a single one hold`() {
+        val times = QueryField("times")
+        // São Paulo's 2018-11-04 began at 01:00, its midnight skipped; an epoch before 1970 truncates toward zero.
+        val moments = listOf("2018-11-04", "1969-12-31", "2026-08-31", "2027-01-01")
+            .map { Instant.parse("${it}T12:00:00Z") }
+        val patterns = listOf("yyyy", "yyyy-MM", "yyyy-MM-dd", "yyyyMMddHH", "yyyy-MM-dd HH:mm:ss.SSS")
+            .map(Temporal::Formatted)
+        val filters = listOf("UTC", "Asia/Shanghai", "America/Sao_Paulo").flatMap { zone ->
+            listOf(
+                YesterdayFilter(times, zone),
+                TodayFilter(times, zone),
+                TomorrowFilter(times, zone),
+                ThisWeekFilter(times, zone),
+                LastMonthFilter(times, zone),
+                ThisMonthFilter(times, zone),
+                NextYearFilter(times, zone),
+                RecentDaysFilter(times, 40, zone),
+            )
+        }
+        for (at in moments) for (filter in filters) for (temporal in TimeUnit.entries.map { Temporal.Epoch(it) } + patterns) {
+            val single = normalizer.lower(filter, at, temporal, times) as AndFilter
+            val first = checkNotNull((single.operands[0] as GreaterThanOrEqualFilter).value)
+            val end = checkNotNull((single.operands[1] as LessThanFilter).value)
+            val range = window(filter, temporal, at) as BetweenFilter
+            // Every value a field so kept may hold about the window: the counts at its edges, the texts of the days about it.
+            val values = if (temporal is Temporal.Formatted) {
+                (-800L..800L).flatMap { day ->
+                    val from = at.plus(Duration.ofDays(day))
+                    listOf(from, from.plusMillis(43_199_999))
+                        .map { temporal.format(it.atZone(filter.resolvedTimeZone())) }
+                }
+            } else {
+                listOf(first, end).flatMap { edge -> (-1L..1L).map { edge as Long + it } }
+            }
+            values.filter { orders(it, first) >= 0 && orders(it, end) < 0 }.assert()
+                .describedAs("$filter at $at as $temporal")
+                .isEqualTo(
+                    values.filter {
+                        orders(it, checkNotNull(range.lowerBound)) >= 0 && orders(it, checkNotNull(range.upperBound)) <= 0
+                    },
+                )
+        }
+    }
+
+    private fun orders(left: Any, right: Any): Int =
+        if (left is String) left.compareTo(right as String) else (left as Long).compareTo(right as Long)
+
     @Test
     fun `should preserve explicit deletion scope`() {
         normalizer.normalize(DeletionFilter(DeletionState.ALL)).assert()

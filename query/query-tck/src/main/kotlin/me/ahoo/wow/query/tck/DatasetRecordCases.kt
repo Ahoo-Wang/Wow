@@ -83,13 +83,14 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
     @TestFactory
     fun `filter semantics matrix`(): List<DynamicTest> {
         val semantic = blocking { target(SEMANTIC) }
-        val unstored = SemanticProbe.ALL.flatMap { (shape, probes) -> probes - storedProbes(shape).toSet() }
+        val unstored = SEMANTIC_FIELDS.keys.flatMap { SemanticProbe.ALL.getValue(it) - storedProbes(it).toSet() }
         val stores = DynamicTest.dynamicTest("the probes a dataset stores") {
             Assumptions.assumeTrue(unstored.isEmpty()) {
                 "Not stored, as a dataset declares its array items not null: $unstored; the cases leave them out."
             }
         }
-        return listOf(stores) + FilterSemantics.CASES.map { case ->
+        // A dataset's arrays hold strings alone: the cases on an array of times are the snapshots'.
+        return listOf(stores) + FilterSemantics.CASES.filter { it.shape in SEMANTIC_FIELDS }.map { case ->
             DynamicTest.dynamicTest(case.id) {
                 standard(case.id, semanticDivergences, CANONICAL_SEMANTICS) {
                     val probes = storedProbes(case.shape)

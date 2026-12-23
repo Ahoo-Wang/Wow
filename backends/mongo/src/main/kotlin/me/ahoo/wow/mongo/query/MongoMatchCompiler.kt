@@ -67,6 +67,7 @@ import me.ahoo.wow.query.policy.AccessFilters
 import me.ahoo.wow.query.resolve.ignoreCase
 import me.ahoo.wow.query.resolve.operandValue
 import me.ahoo.wow.query.resolve.requiredOperandValue
+import me.ahoo.wow.query.schema.QueryCardinality
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryViolation
 import org.bson.BsonType
@@ -198,10 +199,7 @@ internal object MongoMatchCompiler {
         is InFilter -> tenantKeyed(filter.field, filter.values, admitted, scope)
             ?: Filters.`in`(filter.field.resolve(admitted, scope), filter.values.map { it.operand() })
         is NotInFilter -> Filters.nin(filter.field.resolve(admitted, scope), filter.values.map { it.operand() })
-        is BetweenFilter -> Filters.and(
-            Filters.gte(filter.field.resolve(admitted, scope), filter.lowerBound.requiredOperand()),
-            Filters.lte(filter.field.resolve(admitted, scope), filter.upperBound.requiredOperand()),
-        )
+        is BetweenFilter -> between(filter, admitted, scope)
         is ContainsAllFilter -> tenantKeyedAll(filter.field, filter.values, admitted, scope)
             ?: Filters.all(filter.field.resolve(admitted, scope), filter.values.map { it.operand() })
         is IsEmptyFilter -> Filters.size(filter.field.resolve(admitted, scope), 0)
@@ -227,6 +225,24 @@ internal object MongoMatchCompiler {
         )
         is ExpressionFilter -> Filters.expr(expressionComparison(filter, admitted))
         else -> throw QueryExecutionException("Filter [${filter.operator}] must be normalized before compilation.")
+    }
+
+    /**
+     * The records with one value within both bounds. Two comparisons on an array each hold on any element of it, one
+     * below the range and one above it too, so a field that may hold an array is also required to hold one element that
+     * meets both (`$elemMatch`), or a value that is no array, which is its own one element. The comparisons stay beside
+     * it, since an index of the field serves them.
+     */
+    private fun between(filter: BetweenFilter, admitted: AdmittedQuery<*>, scope: String?): Bson {
+        val path = filter.field.resolve(admitted, scope)
+        val lower = filter.lowerBound.requiredOperand()
+        val upper = filter.upperBound.requiredOperand()
+        val bounds = listOf(Filters.gte(path, lower), Filters.lte(path, upper))
+        if (admitted.field(filter.field).cardinality == QueryCardinality.SINGLE) return Filters.and(bounds)
+        val element = Document("\$gte", lower).append("\$lte", upper)
+        return Filters.and(
+            bounds + Filters.or(Filters.elemMatch(path, element), Filters.not(Filters.type(path, BsonType.ARRAY))),
+        )
     }
 
     /**

@@ -240,7 +240,7 @@ class FilterDsl internal constructor(
 
     infix fun <T> QueryField<T>.notIn(values: Iterable<T>) = add(NotInFilter(at(), values.toList()))
 
-    /** `BETWEEN`: the field lies in `[lowerBound, upperBound]`, both bounds included. */
+    /** `BETWEEN`: the field, or one element of an array, lies in `[lowerBound, upperBound]`, both bounds included. */
     fun String.between(lowerBound: Any?, upperBound: Any?) = add(BetweenFilter(at(), lowerBound, upperBound))
 
     fun <T> QueryField<T>.between(lowerBound: T, upperBound: T) = add(BetweenFilter(at(), lowerBound, upperBound))

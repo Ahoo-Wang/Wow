@@ -455,7 +455,7 @@ internal class QueryResolver(
         builtInField(expression, reference, at.scope)?.let { return it }
         val date = reference.effective.temporal == Temporal.Date
         val named = expression.withPredicateField(reference.name)
-        val lowered = normalizer.lower(named, now, temporal, reference.logical, date)
+        val lowered = normalizer.lower(named, now, temporal, reference.logical, date, reference.effective.arrayValued)
         return registered(lowered, reference, at.scope)
     }
 
