@@ -172,7 +172,9 @@ class DatasetPinnedVersionSpec {
         }
         whenCommand(PromoteDatasetChannel("stable", 1)) {
             expectRejected(DatasetRejections.DEFINITION_INVALID) {
+                // No rollback to it would be accepted either.
                 message.assert().contains("the access policy of shop.member decides its rows")
+                    .doesNotContain("RollbackDataset")
             }
         }
     }
@@ -271,14 +273,16 @@ class DatasetPinnedVersionSpec {
             serving().assert().isNull()
         }
         whenCommand(RecompileDataset) {
-            expectEvents(DatasetNeedsRevision(listOf(UNRECORDED), serving = false))
+            expectEvents(DatasetNeedsRevision(listOf("$UNRECORDED $PUBLISH_AGAIN"), serving = false))
         }
         whenCommand(PublishDataset) {
             expectEventTypes(DatasetPublished::class)
             expectState { serving()!!.version.assert().isEqualTo(2) }
         }
         whenCommand(PromoteDatasetChannel("canary", 1)) {
-            expectRejected(DatasetRejections.DEFINITION_INVALID) { message.assert().endsWith(UNRECORDED) }
+            expectRejected(DatasetRejections.DEFINITION_INVALID) {
+                message.assert().contains(UNRECORDED).doesNotContain(PUBLISH_AGAIN)
+            }
         }
     }
 

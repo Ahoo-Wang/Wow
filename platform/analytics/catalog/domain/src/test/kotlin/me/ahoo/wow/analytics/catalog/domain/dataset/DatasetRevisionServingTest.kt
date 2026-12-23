@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
@@ -383,8 +384,7 @@ class DatasetRevisionServingTest {
     private fun retyped(was: String, now: String) {
         val catalog = SOURCES.toMutableMap<String, SourceState?>()
         fun becomes(type: String) = catalog.put(ORDERS_ID, orders(amounts = type))
-        val problem = "The source column $ORDERS_ID/amount was $was when version 1 was published and is $now now: " +
-            "publish the dataset again."
+        val problem = "The source column $ORDERS_ID/amount was $was when version 1 was published and is $now now."
         becomes(was)
         aggregateSpec(
             datasetModel(
@@ -403,7 +403,7 @@ class DatasetRevisionServingTest {
             whenCommand(RecompileDataset) {
                 expectEventTypes(DatasetNeedsRevision::class)
                 expectState {
-                    problems.first().assert().isEqualTo(problem)
+                    problems.first().assert().isEqualTo("$problem $PUBLISH_AGAIN")
                     serving().assert().isNull()
                 }
             }
@@ -419,13 +419,17 @@ class DatasetRevisionServingTest {
                 expectState { serving()!!.version.assert().isEqualTo(2) }
             }
             whenCommand(RecompileDataset) { expectUnchanged() }
+            // Published again already, and the first version is refused all the same: what it says to do is what works.
             whenCommand(PromoteDatasetChannel("canary", 1)) {
-                expectRejected(DatasetRejections.DEFINITION_INVALID) { message.assert().contains(problem) }
+                expectRejected(DatasetRejections.DEFINITION_INVALID) {
+                    message.assert().contains("$problem Switch the dataset back to it").doesNotContain(PUBLISH_AGAIN)
+                }
             }
             whenCommand(RollbackDataset(1)) {
                 expectEventTypes(DatasetPublished::class)
                 expectState { serving()!!.version.assert().isEqualTo(3) }
             }
+            whenCommand(PromoteDatasetChannel("canary", 3)) { expectEventTypes(DatasetChannelPromoted::class) }
         }
     }
 

@@ -1,6 +1,6 @@
 # 08 ClickHouse 的表
 
-ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样分。每张表的列、怎么部署与重建，写在文档站的 [ClickHouse](../docs/zh/operate/clickhouse.md)，那里的 DDL 由 `PublishedDdlTest` 对着代码守。Sink 作为订阅怎么跑见 [04](04-subscriptions.md)，这些表怎么被查见 [11](11-datasets-and-platform.md)。
+ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样分。每张表的列、怎么部署与重建，写在文档站的 [ClickHouse](../docs/zh/operate/clickhouse.md)，那里的 DDL 由 `PublishedDdlTest` 对着代码守。Sink 作为订阅怎么跑见 [04](04-subscriptions.md)，这些表怎么被查见 [11](11-datasets-and-platform.md)，查的时候收哪些 ClickHouse 设置在本页末尾。
 
 ## 怎么填
 
@@ -58,3 +58,12 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 - 没取：写在表与列的注释里，别的账号能改、看不出谁写的、重建视图就没了、`ddl: none` 时写不了；由各服务发命令登记，同一张表多一个入口，能绕过 `@Sensitive`，还是得读元数据来核对
 - 守住：`CatalogTrustTest` `ClickHouseCatalogIntegrationTest`
 - 来历：D241、D639
+
+### ClickHouse 数据集只接受名单里的资源设置
+
+`wow.clickhouse.query.settings.<name>` 只收 `ClickHouseDatasetOptions` 列出的：内存、行数、线程、带宽与并发。会改变答案的设置列不全，漏掉一个，数据集就悄悄算错；不在名单里的，连它的默认值也在启动时拒绝。要加一项，先确认它取任何值都不改变读到哪些行、答什么。`*_overflow_mode` 只能是 `throw`，每条语句都带上：超限就失败，不拿一部分当全部。
+
+- 没取：只拦已知不安全的设置：用过，每审一轮都又找到没列上的
+- 代价：不改变答案的性能设置（如 `max_block_size`）也不收，写进 ClickHouse 用户的 settings profile
+- 守住：`ClickHouseDatasetSettingsTest` `ClickHouseDatasetSettingsServerTest`
+- 来历：D634 #9827

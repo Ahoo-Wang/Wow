@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetVersion
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
@@ -32,9 +31,12 @@ import me.ahoo.wow.api.subscribe.StateEvent
 
 /**
  * Recompiles the published datasets a source's change may break (-2): every commit of a source sends
- * `RecompileDataset` to each published dataset (or one that needs revision already) whose published definition, or
- * that of a version a channel or an app override gives, reads it, read from the datasets' snapshots; each dataset then
- * compiles those definitions against the source as it is now.
+ * `RecompileDataset` to each dataset whose working definition, or that of any of its versions, reads it, read from the
+ * datasets' snapshots; each dataset then compiles what it serves against the source as it is now.
+ *
+ * It asks neither the dataset's status nor its pins: a publication, a rollback or a promotion under way may have read
+ * the source as it was before, and shows in no snapshot yet. An aggregate takes one command at a time, so this one
+ * waits for that to commit; it changes nothing of a dataset that is not published by then.
  */
 @Saga
 class DatasetRecompilation {
@@ -48,7 +50,7 @@ class DatasetRecompilation {
         val readers = context.queries.trusted().unbounded().snapshots<DatasetState>()
             .list(listQuery { })
             .map { it.state }
-            .filter { dataset -> dataset.status in RECOMPILED && dataset.served().any { it.reads(source) } }
+            .filter { dataset -> source in dataset.sources || dataset.versions.any { it.reads(source) } }
             .toList()
         return readers.map { dataset ->
             val id = AnalyticsCatalogContext.datasetIdOf(dataset.context, dataset.name)
@@ -56,15 +58,10 @@ class DatasetRecompilation {
         }
     }
 
-    /** The versions its queries may read: the published one and those its channels and overrides give. */
-    private fun DatasetState.served(): List<DatasetVersion> =
-        (pinnedVersions(distribution) + current).mapNotNull { version(it) }
-
     private fun DatasetVersion.reads(source: String): Boolean =
         definition.sources.any { it.sourceId == source } || definition.rollups.any { it.sourceId == source }
 
     private companion object {
         val DATASET = DatasetModel.TYPE
-        val RECOMPILED = setOf(DatasetStatus.PUBLISHED, DatasetStatus.NEEDS_REVISION)
     }
 }

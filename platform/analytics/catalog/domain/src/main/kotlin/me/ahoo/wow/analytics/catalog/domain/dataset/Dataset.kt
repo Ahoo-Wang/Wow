@@ -311,8 +311,8 @@ class Dataset(private val state: DatasetState) {
     private suspend fun requireHeld(version: Int, sources: DatasetSources, policy: DatasetPolicy) {
         if (version == state.current) return
         val pinned = checkNotNull(state.version(version))
-        val problems =
-            DatasetExposure.of(pinned.artifact, compiled(pinned.definition, sources, policy, pinned.artifact.title))
+        val compiled = compiled(pinned.definition, sources, policy, pinned.artifact.title)
+        val problems = DatasetExposure.unpinnable(pinned.artifact, compiled)
         if (problems.isNotEmpty()) {
             reject(
                 DatasetRejections.DEFINITION_INVALID,
@@ -413,7 +413,7 @@ class Dataset(private val state: DatasetState) {
             return needsRevision(problems + unsaid, !exposed && holds(current, warehouse))
         }
         if (artifact == null) return needsRevision((compiled as DatasetCompilation.Invalid).problems)
-        val retyped = DatasetExposure.retyped(current, compiled)
+        val retyped = DatasetExposure.retyped(current, compiled).map { "$it $PUBLISH_AGAIN" }
         val problems = retyped.ifEmpty { incompatibility(current, artifact, warehouse) }
         if (problems.isNotEmpty()) return needsRevision(problems)
         val columns = try {

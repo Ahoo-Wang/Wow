@@ -195,12 +195,14 @@ class DatasetState {
 
     /** Why queries do not read [artifact], which [serves] refuses. */
     fun problemsOf(artifact: DatasetArtifact): List<String> =
-        if (artifact.sourceColumns == null) listOf(UNRECORDED) else problems
+        if (artifact.sourceColumns == null) listOf("$UNRECORDED $PUBLISH_AGAIN") else problems
 }
 
 /** Why no query reads a version without [DatasetArtifact.sourceColumns], the ones an earlier release candidate published. */
-internal const val UNRECORDED: String = "It was published before a version recorded the types of the source columns it reads: " +
-    "publish the dataset again."
+internal const val UNRECORDED: String = "It was published before a version recorded the types of the source columns it reads."
+
+/** What to do of a dataset whose version is served no more for the types of its source columns; it mends no pin to it. */
+internal const val PUBLISH_AGAIN: String = "Publish the dataset again."
 
 /** The versions [distribution]'s channels and app overrides give. */
 internal fun pinnedVersions(distribution: DatasetDistribution): Set<Int> =

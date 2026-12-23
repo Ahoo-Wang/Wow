@@ -33,6 +33,15 @@ internal object DatasetExposure {
     } + retyped(published, compiled)
 
     /**
+     * Why no channel and no application may be pinned to [published] ([of]), and what to do: a rollback publishes its
+     * definition as another version, where that compiles. Publishing the working definition changes no earlier version.
+     */
+    fun unpinnable(published: DatasetArtifact, compiled: DatasetCompilation): List<String> {
+        val problems = of(published, compiled)
+        return if (problems.isEmpty() || compiled is DatasetCompilation.Invalid) problems else problems + SWITCH_BACK
+    }
+
+    /**
      * Whether [published] may no longer be served, for what [compiled] says of its definition today: it protects less
      * or reads a source column of another type ([of]), or the definition does not compile for another reason than what is
      * not there for now, a source gone or under review ([DatasetCompilation.Invalid.absent]), which says nothing of its
@@ -57,7 +66,7 @@ internal object DatasetExposure {
         }.associate { it.name to it.type }
         return read.filter { column -> now[column.name].let { it != null && it != column.type } }.map {
             "The source column ${it.name} was ${it.type} when version ${published.version} was published and is " +
-                "${now[it.name]} now: publish the dataset again."
+                "${now[it.name]} now."
         }
     }
 
@@ -84,6 +93,8 @@ internal object DatasetExposure {
     }
 
     private fun ending(field: DatasetField): String = " AS ${DatasetCompiler.quote(field.name)}"
+
+    private const val SWITCH_BACK = "Switch the dataset back to it (RollbackDataset), and pin the version that gives."
 
     private val SHOWN_BY_TEXT = Regex("^( *)toString\\((.*)\\)(?= AS `[^`]*`$)")
 

@@ -107,10 +107,7 @@ class SchemaProperty internal constructor(
     val writeOnly: Boolean = objectWriteOnly || declared.any { SensitiveSchemas.writeOnly(it, defs) }
 
     /** What it says of [keyword]: beside its reference before in the definition. */
-    operator fun get(keyword: String): Any? = saying(keyword)?.get(keyword)
-
-    /** The first of its schemas that says one of [keywords], beside a reference before in the definition. */
-    fun saying(vararg keywords: String): Map<*, *>? = layers.firstOrNull { layer -> keywords.any { it in layer } }
+    operator fun get(keyword: String): Any? = layers.firstOrNull { keyword in it }?.get(keyword)
 
     private companion object {
         const val NULL = "null"
