@@ -423,6 +423,26 @@ describe('the rule of a schedule, whose shape is the framework’s (#10547)', ()
     expect(events[1]!.body).toMatchObject(SET_BODY);
   });
 
+  it('keeps what a descriptor says of a schedule beyond the framework’s own', async () => {
+    const newer = {
+      ...DESCRIPTOR.snapshot,
+      dynamic: [
+        ...DESCRIPTOR.snapshot.dynamic,
+        { ...field(''), pattern: 'schedules.{key}.periodMillis' },
+      ],
+    } as unknown as QueryModelDescriptor;
+    const rule = `{"type":"every","periodMillis":${WIDE},"millis":${WIDE}}`;
+    stubFetch(json(page(`{"schedules":{"a":${rule}}}`)));
+    const { schedules } = await first(
+      new SnapshotQueryClient(TYPES[0], client())
+        .withDescriptor(newer)
+        .list(matchAll),
+    );
+    expect(schedules).toEqual({
+      a: { type: 'every', periodMillis: WIDE, millis: WIDE },
+    });
+  });
+
   it('goes back in a filter as the number it spells', async () => {
     const { requests } = stubFetch(json(page(RECORD)));
     for (const type of TYPES) {

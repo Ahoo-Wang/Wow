@@ -165,7 +165,7 @@ export function marksWith(
 
 /**
  * The marks `descriptor` gives a record, and the framework's own of a
- * schedule whatever it gives there: it lists what a query may name, so
+ * schedule where it gives none there: it lists what a query may name, so
  * Elasticsearch's leaves out what a rule of `schedules` holds, and none says
  * what a `ScheduleSet` does ({@link eventNumbers}).
  */
@@ -173,7 +173,7 @@ function recordOf(descriptor: QueryModelDescriptor): TextNumbers | undefined {
   const described = textNumbersFromDescriptor(descriptor);
   const record = described as Record<string, TextNumbers> | undefined;
   if (descriptor.model === 'snapshot') {
-    return { ...record, ...SNAPSHOT_NUMBERS };
+    return { ...SNAPSHOT_NUMBERS, ...record };
   }
   if (descriptor.model !== 'events') return described;
   const events = record?.events as Record<string, TextNumbers> | undefined;
