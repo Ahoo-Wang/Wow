@@ -14,10 +14,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   AggregationDateUnit,
+  AggregationExpressionOperator,
   AggregationExpressionType,
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  DerivedExpressionType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import {
@@ -647,6 +650,7 @@ describe('what a cell of the assistant’s file says', () => {
     kind: 'record' | 'analysis',
     locale: 'en' | 'zh-CN',
     withheld: readonly Withheld[] = [],
+    held: readonly Record<string, unknown>[] = rows,
   ) {
     const kept = (name: Withheld) =>
       withheld.includes(name)
@@ -750,7 +754,42 @@ describe('what a cell of the assistant’s file says', () => {
                       type: AggregationGroupType.TERMS,
                     },
                   ],
-                  metrics: [sum('part', 'share'), sum('total', 'amount')],
+                  metrics: [
+                    sum('part', 'share'),
+                    sum('total', 'amount'),
+                    {
+                      alias: 'late',
+                      type: AggregationMetricType.COUNT,
+                      filter: {
+                        op: 'and',
+                        children: [
+                          {
+                            field: 'buyer',
+                            operator: FilterOperator.IN,
+                            value: { items: [{ id: 'c-1', label: 'Ada' }] },
+                          },
+                        ],
+                      },
+                    },
+                    { alias: 'orders', type: AggregationMetricType.COUNT },
+                    {
+                      alias: 'each',
+                      type: AggregationMetricType.DERIVED,
+                      format: { style: 'currency' },
+                      expression: {
+                        type: DerivedExpressionType.BINARY,
+                        operator: AggregationExpressionOperator.DIVIDE,
+                        left: {
+                          type: DerivedExpressionType.METRIC,
+                          alias: 'total',
+                        },
+                        right: {
+                          type: DerivedExpressionType.METRIC,
+                          alias: 'orders',
+                        },
+                      },
+                    },
+                  ],
                   chart: {
                     type: 'bar',
                     cartesian: { x: 'day', series: [{ metric: 'total' }] },
@@ -759,7 +798,7 @@ describe('what a cell of the assistant’s file says', () => {
               },
             ],
           }),
-          source: memorySource(rows),
+          source: memorySource(held),
         },
       ],
       store: new MemoryViewStore(),
@@ -827,33 +866,54 @@ describe('what a cell of the assistant’s file says', () => {
     expect(prompt).toContain('Amount, Amount (currency)');
   });
 
-  it('reads groups as the view’s own export does, in the language of the tools', async () => {
+  it('heads and reads groups as the view’s own export does, in the language of the tools', async () => {
     const { lines } = await fileOf('analysis', 'zh-CN');
-    expect(lines[0]).toMatch(/,(.+),\1（币种）$/);
+    expect(lines[0]).toBe(
+      'Paid（按日）,Buyer,Share的总和,Amount的总和,Amount的总和（币种）,记录数 · Ada,记录数,Amount的总和 ÷ 记录数',
+    );
     expect([...lines.slice(1)].sort()).toEqual([
-      '2026年9月18日,Ada,12.5%,1204.5,CNY',
-      '2026年9月19日,Lin,100%,900,JPY',
+      '2026年9月18日,Ada,12.5%,1204.5,CNY,1,1,"¥1,204.50"',
+      '2026年9月19日,Lin,100%,900,JPY,0,1,JP¥900',
     ]);
   });
 
   it.each(['record', 'analysis'] as const)(
     'gives a withheld reference no name and a withheld amount no currency (%s)',
     async kind => {
-      const { lines, resolve } = await fileOf(kind, 'en', ['buyer', 'amount']);
+      const { lines, resolve } = await fileOf(
+        kind,
+        'en',
+        ['buyer', 'amount'],
+        [
+          ...rows,
+          // Missing, and its currency is there to read all the same.
+          { ...rows[1], id: 'o-3', amount: null },
+        ],
+      );
+      expect(lines[0]).not.toMatch(/Ada/);
       for (const line of lines.slice(1)) {
-        expect(line).toMatch(/,\[REDACTED\],(12\.5|100)%,\[REDACTED\],$/);
-        expect(line).not.toMatch(/Ada|Lin|CNY|JPY|1204|900/);
+        expect(line).toMatch(/,\[REDACTED\],[\d.]+%,(\[REDACTED\])?,(,|$)/);
+        expect(line).not.toMatch(/Ada|Lin|CNY|JPY|¥|1,?204|900/);
       }
       expect(resolve.mock.calls.flat(2)).not.toContain(REDACTED_VALUE);
     },
   );
 
+  // A result in one currency has it written into the format of its amounts,
+  // the one computed from them too.
   it.each(['record', 'analysis'] as const)(
-    'leaves a withheld currency out beside an amount that is not (%s)',
+    'leaves a withheld currency out wherever an amount is written (%s)',
     async kind => {
-      const { lines } = await fileOf(kind, 'en', ['currency']);
-      expect(lines.slice(1).map(line => line.slice(-1))).toEqual([',', ',']);
-      expect(lines.join()).not.toMatch(/CNY|JPY/);
+      const { lines } = await fileOf(
+        kind,
+        'en',
+        ['currency'],
+        rows.map(row => ({ ...row, currency: 'CNY' })),
+      );
+      expect(lines.join('\n')).not.toMatch(/CNY|¥|\$/);
+      expect(lines.join('\n')).toMatch(/,1204\.5,/);
+      if (kind === 'analysis')
+        expect(lines.join('\n')).toMatch(/,"1,204\.5"$/m);
     },
   );
 });

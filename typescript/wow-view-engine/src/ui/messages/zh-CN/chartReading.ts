@@ -94,7 +94,6 @@ export const chartReadingZhCN = {
   'label.chart.sentence.down': '总体下降',
   'label.chart.sentence.flat': '总体持平',
   'label.chart.sentence.uncertain': '有的点没有数值',
-  'label.chart.ongoing': '{period}（进行中）',
   'label.chart.ongoing.band': '进行中',
   'label.chart.cut-period': '{period}（只含一段）',
   'label.chart.cut-period.note': '{periods}只有一段在所选日期内',

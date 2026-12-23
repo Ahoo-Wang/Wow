@@ -14,7 +14,6 @@
 import type { ToolJsonObject } from '../core/contract.js';
 import type {
   DataViewConfig,
-  FieldOption,
   RecordData,
   TextResolver,
 } from '@ahoo-wang/wow-view-engine';
@@ -22,6 +21,7 @@ import {
   analysisScope,
   plainFile,
   type FileColumn,
+  type PlainFile,
 } from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisViewRuntime,
@@ -30,7 +30,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import type { ExportCsvColumn, SurfaceRegistrationEntry } from './types.js';
 import type { BudgetShrinkStep } from '../core/budget.js';
-import { REDACTED_VALUE, redactObjectFields } from './redact.js';
+import { redactObjectFields } from './redact.js';
 import {
   exportFilename,
   filterLines,
@@ -40,9 +40,9 @@ import {
 import type { ToolLocale } from './titles.js';
 import { withheldOnPanel } from './withheldBoard.js';
 import {
-  maskMetricLabel,
   withheldAnalysisAliases,
   withheldCurrencies,
+  withheldMetricConditions,
   withheldPaths,
   withheldSafeError,
 } from './withheldConditions.js';
@@ -55,47 +55,6 @@ import {
   toToolJsonObject,
   truncateText,
 } from './text.js';
-
-function resolveOptionLabel(
-  value: unknown,
-  options: readonly FieldOption[],
-  resolver: TextResolver,
-): string | undefined {
-  const findLabel = (item: unknown): string | undefined => {
-    const key = typeof item === 'boolean' ? String(item) : item;
-    const matched = options.find(opt => opt.value === key);
-    return matched ? resolveText(matched.label, resolver) : undefined;
-  };
-  if (Array.isArray(value)) {
-    const resolved = value.map(item => findLabel(item));
-    if (resolved.some(label => label !== undefined)) {
-      return value.map((item, idx) => resolved[idx] ?? String(item)).join(', ');
-    }
-    return undefined;
-  }
-  return findLabel(value);
-}
-
-/** A cell where a surface's words would say it: a yes or no, a list, a record. */
-function cellWords(
-  value: unknown,
-  { options }: FileColumn,
-  resolver: TextResolver,
-): string {
-  if (value === null || value === undefined) return '';
-  if (value === REDACTED_VALUE) return REDACTED_VALUE;
-  if (options && options.length > 0) {
-    const optionText = resolveOptionLabel(value, options, resolver);
-    if (optionText !== undefined) return optionText;
-  }
-  if (typeof value === 'boolean') {
-    const key = value ? 'label.boolean.true' : 'label.boolean.false';
-    return resolver(key) ?? (value ? 'Yes' : 'No');
-  }
-  if (typeof value === 'string') return resolveText(value, resolver);
-  if (typeof value === 'number') return String(value);
-  return JSON.stringify(value);
-}
 
 const PREVIEW_ONLY_NOTE =
   'Preview only: view_explore never hands a file to the user. Do not tell the user that a CSV file was downloaded or saved.';
@@ -132,26 +91,30 @@ export const EXPORT_CSV_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[
     current => shrinkExportPreview(current, 0, 0),
   ];
 
-/** The rows a file is built from, as they are held and as they may be shown. */
-interface ExportRows {
-  readonly held: readonly RecordData[];
+/** What a file is built from: the rows, and what of them it may hold. */
+interface ExportSource {
+  readonly rows: readonly RecordData[];
+  /** The rows with what is withheld taken away, one for one. */
   readonly shown: readonly ToolJsonObject[];
+  readonly columns: readonly FileColumn[];
+  /** Whether a column's values are withheld. */
+  readonly withholds: (column: FileColumn) => boolean;
+  /** Whether the condition a column counts under names a withheld field. */
+  readonly unsaid?: (column: FileColumn) => boolean;
 }
 
 /**
- * The CSV as the view's own export writes it, each cell read by the column of
- * the view (`plainFile`): what is withheld is taken away first, and neither
- * its name nor its currency is read.
+ * The CSV as the view's own export writes it, each column headed and each
+ * cell read by the column of the view (`plainFile`).
  */
 function buildCsvContent(
   runtime: ViewRuntime<DataViewConfig>,
-  { held, shown }: ExportRows,
-  columns: readonly FileColumn[],
+  { rows, shown, columns, withholds, unsaid }: ExportSource,
   resolver: TextResolver,
   locale: ToolLocale,
-): { header: string[]; text: string } {
+): PlainFile {
   return plainFile(
-    held,
+    rows,
     columns,
     {
       context: {
@@ -160,8 +123,14 @@ function buildCsvContent(
         labels: runtime.labels,
         say: words => resolveText(words, resolver),
       },
-      other: (value, column) => cellWords(value, column, resolver),
+      wording: resolver,
+      other: value =>
+        typeof value === 'string'
+          ? resolveText(value, resolver)
+          : JSON.stringify(value),
       shown,
+      withholds,
+      unsaid: unsaid ?? (() => false),
     },
     { neutralizeFormulas: true },
   );
@@ -274,10 +243,6 @@ export async function buildCsvExport(
         },
       );
     }
-    const columns: readonly ExportCsvColumn[] = view.columns.map(col => ({
-      field: col.field,
-      label: resolveText(col.label, resolver),
-    }));
     let rows: readonly RecordData[];
     let truncated = false;
     if (scope === 'selected') {
@@ -312,18 +277,29 @@ export async function buildCsvExport(
           resolver,
         ) as ToolJsonObject,
     );
-    const { header, text: csv } = buildCsvContent(
+    const {
+      titles,
+      header,
+      text: csv,
+    } = buildCsvContent(
       recordRuntime,
-      { held: rows, shown: redactedRows },
-      view.columns.map(({ currencyPath, ...column }, at) => ({
-        ...column,
-        label: columns[at].label,
-        ...(currencyPath !== undefined && !withholdsPath(currencyPath)
-          ? { currencyPath }
-          : {}),
-      })),
+      {
+        rows,
+        shown: redactedRows,
+        // A withheld currency is not read, and the amount stays.
+        columns: view.columns.map(column =>
+          column.currencyPath !== undefined &&
+          withholdsPath(column.currencyPath)
+            ? { ...column, currencyPath: undefined }
+            : column,
+        ),
+        withholds: column => 'field' in column && withholdsPath(column.field),
+      },
       resolver,
       locale,
+    );
+    const columns: readonly ExportCsvColumn[] = view.columns.map(
+      ({ field }, at) => ({ field, label: titles[at] }),
     );
     const baseWarnings: string[] = [
       ...(truncated
@@ -380,10 +356,6 @@ export async function buildCsvExport(
       },
     );
   }
-  const columns: readonly ExportCsvColumn[] = view.columns.map(col => ({
-    field: col.alias,
-    label: resolveText(maskMetricLabel(col.label), resolver),
-  }));
   const def = analysisRuntime.definition;
   const appliedScope = def.analysis
     ? analysisScope(def, def.analysis, snap.applied)
@@ -405,18 +377,34 @@ export async function buildCsvExport(
     snap.applied,
     appliedScope?.reachable,
   );
-  const { header, text: csv } = buildCsvContent(
+  const {
+    titles,
+    header,
+    text: csv,
+  } = buildCsvContent(
     analysisRuntime,
-    { held: view.rows, shown: redactedRows },
-    view.columns.map(({ currency, ...column }, at) => ({
-      ...column,
-      label: columns[at].label,
-      ...(currency !== undefined && !hidesCurrency(column.alias)
-        ? { currency }
-        : {}),
-    })),
+    {
+      rows: view.rows,
+      shown: redactedRows,
+      // Where the currency is withheld, neither is the format read: the
+      // projection writes the one currency of a result into it.
+      columns: view.columns.map(column =>
+        hidesCurrency(column.alias)
+          ? { ...column, currency: undefined, numberFormat: undefined }
+          : column,
+      ),
+      withholds: column => 'alias' in column && withholdsAlias(column.alias),
+      unsaid: withheldMetricConditions(
+        def,
+        snap.applied,
+        appliedScope?.reachable,
+      ),
+    },
     resolver,
     locale,
+  );
+  const columns: readonly ExportCsvColumn[] = view.columns.map(
+    ({ alias }, at) => ({ field: alias, label: titles[at] }),
   );
   const baseWarnings = view.truncated
     ? [

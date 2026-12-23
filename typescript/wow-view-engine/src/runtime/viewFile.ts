@@ -19,13 +19,14 @@
  * writes the file (`FileReading.cell`).
  */
 
-import { rowCurrency, type AnalysisColumnView } from '../analysis/index.js';
-import { analysisCellValue } from '../analysis/chartRows.js';
 import {
-  isExactNumberText,
-  type Issue,
-  type RecordData,
-} from '../model/index.js';
+  metricReferenceText,
+  rowCurrency,
+  wordReferences,
+  type AnalysisColumnView,
+} from '../analysis/index.js';
+import { analysisCellValue } from '../analysis/chartRows.js';
+import { isExactNumberText, type RecordData } from '../model/index.js';
 import { isCurrencyCode } from '../model/currency.js';
 import { writeCsv, type CsvCell, type CsvOptions } from '../record/export.js';
 import { recordValue, type RecordColumnView } from '../record/index.js';
@@ -36,19 +37,16 @@ import {
   type DisplayField,
 } from './reading/display.js';
 import { formatNumber } from './reading/numbers.js';
+import { SAID } from './reading/options.js';
 import { fileWords } from './reading/words.js';
+import { columnTitle, missingText, type TitleWords } from './columnTitle.js';
 
 /** A column of a view, record or analysis, as its rows are read. */
 export type FileColumn = RecordColumnView | AnalysisColumnView;
 
-/** The words a file needs beside its values (`fileWords`). */
-export interface FileWords {
-  label(key: keyof (typeof fileWords)['en'], params?: Issue['params']): string;
-}
-
 /** How a file's cells are read. */
 export interface FileReading<C extends FileColumn = FileColumn> {
-  words: FileWords;
+  words: TitleWords;
   /** The value of a column as its cell; money and decimals are read before. */
   cell(value: unknown, column: C, row: RecordData): CsvCell;
   /**
@@ -65,7 +63,7 @@ export interface FileReading<C extends FileColumn = FileColumn> {
 export function fileLabels(
   label: string,
   column: FileColumn,
-  words: FileWords,
+  words: TitleWords,
 ): string[] {
   return column.numeric?.type === 'money'
     ? [label, words.label('label.export.currency-column', { field: label })]
@@ -154,7 +152,7 @@ export function valueCell(
 ): CsvCell | undefined {
   if (Array.isArray(value)) return undefined;
   return (
-    shownCell(value, field, context) ??
+    textCell(value, displayValue(value, field, context)) ??
     (field.numberFormat && !field.numeric ? undefined : numberCell(value))
   );
 }
@@ -168,7 +166,7 @@ export function amountCell(
   value: unknown,
   column: AnalysisColumnView,
   row: RecordData | undefined,
-  words: FileWords,
+  words: TitleWords,
   locale: string | undefined,
 ): CsvCell | undefined {
   const currency = rowCurrency(row, column);
@@ -185,81 +183,158 @@ export function amountCell(
     : { value, text, numeric: currency?.type === 'one' };
 }
 
+/**
+ * `cell` as what it says of a period still under way: 「2026年9月（进行中）」, as
+ * a chart marks the end of its axis, not half a month read as a month.
+ */
+export function ongoingCell(
+  cell: CsvCell,
+  column: Pick<AnalysisColumnView, 'unfinished'>,
+  words: TitleWords,
+): CsvCell {
+  return column.unfinished !== undefined && cell.value === column.unfinished
+    ? {
+        value: cell.value,
+        text: words.label('label.chart.ongoing', { period: cell.text }),
+        numeric: false,
+      }
+    : cell;
+}
+
 /** What a file written without a surface is read with (`plainFile`). */
 export interface PlainReading {
   /** Where the file is read: its language is one this package has words in. */
   context: DisplayContext & { locale: 'en' | 'zh-CN' };
-  /** A value as text where a surface's words would say it: a yes, a list. */
-  other(value: unknown, column: FileColumn): string;
+  /** The host's own wording of one of the file's words, where it has one. */
+  wording?(key: string): string | undefined;
+  /** A text or a structure as the file writes it, which no reading says. */
+  other(value: unknown): string;
   /**
    * The rows as the file may hold them, one for one: a value that differs
    * there is written as it stands there, by `other`, with no name and no
    * currency read for what was taken away.
    */
   shown: readonly RecordData[];
+  /** Whether a column's values are taken away, one that is missing too. */
+  withholds(column: FileColumn): boolean;
+  /**
+   * Whether the condition a column counts under may not be told: its title
+   * then says that there is one, not what it keeps.
+   */
+  unsaid(column: FileColumn): boolean;
+}
+
+/** A file written without a surface (`plainFile`). */
+export interface PlainFile {
+  /** What each column is headed by, one for one. */
+  titles: string[];
+  /** The file's first line: the titles, a currency's beside its amount. */
+  header: string[];
+  /** The CSV itself, byte order mark included. */
+  text: string;
 }
 
 /**
- * A view's rows as a CSV, written where no surface is: every time, choice,
- * reference, number and amount as the view's own export writes it
- * (`viewFile`). `header` is the file's first line, a money column's currency
- * included.
+ * A view's rows as a CSV, written where no surface is, each column headed and
+ * every time, choice, reference, number and amount read as the view's own
+ * export does it (`viewFile`). Three things the view's own file says are left
+ * as they are stored, since only `/ui` has the words: a band of numbers is its
+ * lower bound, a structure is what `other` makes of it, and there is no
+ * totals row.
  */
 export function plainFile(
   rows: readonly RecordData[],
   columns: readonly FileColumn[],
-  { context, other, shown }: PlainReading,
+  reading: PlainReading,
   options: CsvOptions = {},
-): { header: string[]; text: string } {
-  const words: FileWords = {
+): PlainFile {
+  const { context, other } = reading;
+  const words: TitleWords = {
     label: (key, params) =>
-      fileWords[context.locale][key].replace('{field}', () =>
-        String(params?.field),
+      (reading.wording?.(key) ?? fileWords[context.locale][key]).replace(
+        /\{(\w+)\}/g,
+        (_whole, name: string) => String(params?.[name] ?? ''),
       ),
+    say: context.say ?? SAID,
   };
-  const shownAs = new Map(rows.map((row, at) => [row, shown[at]]));
+  const shownAs = new Map(rows.map((row, at) => [row, reading.shown[at]]));
   /** What the file may hold of a row's column: a moment as its text. */
   const mayHold = (row: RecordData, column: FileColumn) =>
     storedAt(shownAs.get(row) ?? {}, column);
-  const formatted = (value: unknown, column: FileColumn) =>
-    typeof value === 'number' ||
-    typeof value === 'bigint' ||
-    (column.numberFormat !== undefined && isExactNumberText(value))
-      ? {
-          value,
-          text: formatNumber(value, column.numberFormat, context.locale),
-          numeric: true,
-        }
-      : undefined;
-  return viewFile(
+  /** One value where neither the column nor its number says more. */
+  const textOf = (value: unknown, column: FileColumn): string => {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'boolean')
+      return words.label(value ? 'label.value.yes' : 'label.value.no');
+    if (typeof value === 'number')
+      return formatNumber(value, column.numberFormat, context.locale);
+    if (Array.isArray(value) && !value.some(isStructured))
+      return value
+        .map(
+          item => displayValue(item, column, context) ?? textOf(item, column),
+        )
+        .join(words.label('label.filter.join'));
+    return column.numberFormat !== undefined && isExactNumberText(value)
+      ? formatNumber(value, column.numberFormat, context.locale)
+      : other(value);
+  };
+  const titled = columns.map(column => {
+    const label =
+      'field' in column
+        ? words.say(column.label)
+        : columnTitle(
+            reading.unsaid(column) ? withoutCondition(column) : column,
+            words,
+          );
+    return { ...column, label };
+  });
+  const file = viewFile(
     rows,
-    columns,
+    titled,
     {
       words,
       cell(value, column, row) {
+        const given = 'field' in column ? mayHold(row, column) : value;
         const read =
           'field' in column
-            ? valueCell(mayHold(row, column), column, context)
+            ? valueCell(given, column, context)
             : (amountCell(value, column, row, words, context.locale) ??
-              shownCell(value, column, context));
-        return (
-          read ??
-          formatted(value, column) ?? {
-            value,
-            text: other(mayHold(row, column), column),
-            numeric: false,
-          }
-        );
+              textCell(value, missingText(value, column, words)) ??
+              textCell(value, displayValue(value, column, context)));
+        const cell = read ?? {
+          value: given,
+          text: textOf(given, column),
+          numeric: typeof given === 'number' || isExactNumberText(given),
+        };
+        return 'field' in column ? cell : ongoingCell(cell, column, words);
       },
       withheld(row, column) {
         const may = mayHold(row, column);
-        return written(storedAt(row, column)) === written(may)
+        return !reading.withholds(column) &&
+          written(storedAt(row, column)) === written(may)
           ? undefined
-          : other(may, column);
+          : textOf(may, column);
       },
     },
     options,
   );
+  return { titles: titled.map(({ label }) => label), ...file };
+}
+
+/** A column whose title says that it has a condition, never which. */
+function withoutCondition(column: AnalysisColumnView): AnalysisColumnView {
+  return {
+    ...column,
+    ...(column.condition ? { condition: { items: [] } } : {}),
+    label: wordReferences(column.label, (fn, label, condition) =>
+      metricReferenceText(fn, label, condition && {}),
+    ),
+  };
+}
+
+/** Whether a value has parts of its own to read: a record, or a list. */
+function isStructured(value: unknown): value is object {
+  return typeof value === 'object' && value !== null;
 }
 
 /** A value as JSON writes it, by which a moment and its text are the same. */
@@ -274,13 +349,11 @@ function storedAt(row: RecordData, column: FileColumn): unknown {
   return 'field' in column ? recordValue(row, column.field) : row[column.alias];
 }
 
-/** What the screen reads a value as (`displayValue`), as its cell. */
-function shownCell(
+/** What a value reads as, where it reads as something, as its cell. */
+function textCell(
   value: unknown,
-  field: DisplayField,
-  context: DisplayContext,
+  text: string | undefined,
 ): CsvCell | undefined {
-  const text = displayValue(value, field, context);
   return text === undefined ? undefined : { value, text, numeric: false };
 }
 

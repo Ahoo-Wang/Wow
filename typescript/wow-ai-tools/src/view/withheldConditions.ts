@@ -162,6 +162,38 @@ export function withheldCurrencies(
   });
 }
 
+/**
+ * Whether the condition an analysis's metric counts under holds a withheld
+ * value, by its column: its own, or, for one computed from other metrics, that
+ * of any of the analysis.
+ */
+export function withheldMetricConditions(
+  definition: DataViewDefinition,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  reachable?: ReadonlyMap<string, FieldDefinition>,
+): (column: object) => boolean {
+  const withholds = withheldPaths(definition, reachable);
+  const metrics = entriesOf(config.metrics);
+  const holds = (metric: AnalysisMetric): boolean => {
+    const { filter } = metric as { readonly filter?: unknown };
+    return (
+      filter !== undefined &&
+      JSON.stringify(maskTree(filter, withholds)) !==
+        JSON.stringify(toToolJson(filter))
+    );
+  };
+  const hidden = metrics.filter(holds).map(metric => metric.alias);
+  return column => {
+    const alias = 'alias' in column ? column.alias : undefined;
+    const derived = metrics.some(
+      metric =>
+        metric.alias === alias &&
+        metric.type === AggregationMetricTypes.DERIVED,
+    );
+    return derived ? hidden.length > 0 : hidden.some(name => name === alias);
+  };
+}
+
 /** Describes `tree` into one line per root condition with withheld values masked. */
 export function conditionLines(
   fields: readonly FieldDefinition[],

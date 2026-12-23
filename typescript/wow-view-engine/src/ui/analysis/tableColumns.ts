@@ -26,7 +26,7 @@ import {
   displayValue,
   type DisplayContext,
 } from '../../runtime/reading/display.js';
-import { amountCell } from '../../runtime/viewFile.js';
+import { amountCell, ongoingCell } from '../../runtime/viewFile.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 
 /**
@@ -77,16 +77,11 @@ export function analysisCsvCell(
   display: DisplayContext,
   row?: RecordData,
 ): CsvCell {
-  const cell = cellReading(value, column, messages, display, row);
-  // The period still under way says so, as a chart marks its axis's end:
-  // 「2026年9月（进行中）」, not half a month read as a month.
-  return column.unfinished !== undefined && value === column.unfinished
-    ? {
-        value,
-        text: messages.label('label.chart.ongoing', { period: cell.text }),
-        numeric: false,
-      }
-    : cell;
+  return ongoingCell(
+    cellReading(value, column, messages, display, row),
+    column,
+    messages,
+  );
 }
 
 /** `analysisCsvCell` before an ongoing period is marked. */

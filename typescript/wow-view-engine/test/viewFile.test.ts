@@ -20,13 +20,17 @@
 
 import {
   AggregationDateUnit,
+  AggregationExpressionOperator,
   AggregationExpressionType,
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  DerivedExpressionType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  builtinFieldKindRegistry,
   projectAnalysis,
   projectRecord,
   type DataViewDefinition,
@@ -96,6 +100,14 @@ const FIELDS: FieldDefinition[] = [
     numeric: { type: 'money', scale: 2, currency: 'cny' },
   },
   { name: 'currency', label: 'Currency', kind: 'string' },
+  { name: 'gift', label: 'Gift', kind: 'boolean' },
+  {
+    name: 'tags',
+    label: 'Tags',
+    kind: 'array',
+    cell: 'tags',
+    options: [{ value: 'vip', label: 'VIP' }],
+  },
 ];
 
 const ROWS: RecordData[] = [
@@ -110,6 +122,8 @@ const ROWS: RecordData[] = [
     amount: 1204.5,
     fee: 3,
     currency: 'CNY',
+    gift: true,
+    tags: ['vip', 'late'],
   },
   {
     id: 'o-2',
@@ -121,6 +135,8 @@ const ROWS: RecordData[] = [
     amount: '90071992547409.93',
     fee: 0,
     currency: 'jpy',
+    gift: false,
+    tags: [],
   },
   // What the source answered is no currency, and no amount.
   { id: 'o-3', amount: null, currency: 'unknown' },
@@ -166,9 +182,9 @@ const definition = (): DataViewDefinition =>
     },
   });
 
-/** Text for what no reading says; a test that reaches it says so. */
+/** A text as it is; anything else is what no reading says, and shows. */
 const other = (value: unknown) =>
-  value === null || value === undefined ? '' : `?${JSON.stringify(value)}`;
+  typeof value === 'string' ? value : `?${JSON.stringify(value)}`;
 
 const LANGUAGES = [
   ['en', defaultMessages],
@@ -190,6 +206,8 @@ describe('plainFile', () => {
     context: { locale, timeZone: 'Asia/Shanghai', labels },
     other,
     shown,
+    withholds: () => false,
+    unsaid: () => false,
   });
 
   it.each(LANGUAGES)(
@@ -204,7 +222,8 @@ describe('plainFile', () => {
 
       const plain = plainFile(ROWS, columns, read(locale));
 
-      expect(plain).toEqual(own);
+      expect(plain).toMatchObject(own);
+      expect(plain.titles).toEqual(FIELDS.map(({ label }) => label));
       expect(plain.text).not.toContain('?');
       expect(plain.text).toContain('Ada');
       expect(plain.text).toContain('1204.5,CNY');
@@ -232,79 +251,158 @@ describe('plainFile', () => {
     metrics: [
       { alias: 'orders', type: AggregationMetricType.COUNT },
       sum('amount'),
+      sum('amount', AggregationFunction.AVG),
       sum('fee'),
       sum('share', AggregationFunction.AVG),
+      // Counted under a condition, and money computed from money: the title
+      // of each says so, and the second is written in the currency it is in.
+      {
+        alias: 'paid',
+        type: AggregationMetricType.COUNT,
+        filter: {
+          op: 'and',
+          children: [
+            { field: 'step', operator: FilterOperator.IN, value: [1] },
+          ],
+        },
+      },
+      {
+        alias: 'each',
+        type: AggregationMetricType.DERIVED,
+        format: { style: 'currency' },
+        expression: {
+          type: DerivedExpressionType.BINARY,
+          operator: AggregationExpressionOperator.DIVIDE,
+          left: {
+            type: DerivedExpressionType.METRIC,
+            alias: `amount_${AggregationFunction.SUM}`,
+          },
+          right: { type: DerivedExpressionType.METRIC, alias: 'paid' },
+        },
+      },
     ],
   });
-  /** What the source answers: the currency each group's amounts are in. */
-  const answered = (over: RecordData): RecordData => ({
-    day: Date.UTC(2026, 8, 17, 16),
-    buyer: 'c-1',
-    orders: 1204,
-    [`amount_${AggregationFunction.SUM}`]: 1204.5,
-    [`fee_${AggregationFunction.SUM}`]: 3,
-    [`share_${AggregationFunction.AVG}`]: 0.125,
-    ...over,
-  });
+  /** An answer of one group, its amounts in `count` currencies. */
+  const answered = (
+    code: string,
+    count: number,
+    over: RecordData = {},
+  ): RecordData => {
+    const empty = projectAnalysis(definition(), config, []);
+    const currencies = empty.columns.flatMap(column =>
+      (column.currency?.companions ?? []).flatMap(told => [
+        [told.code, code],
+        [told.count, count],
+      ]),
+    );
+    expect(currencies).not.toEqual([]);
+    return {
+      day: Date.UTC(2026, 8, 17, 16),
+      buyer: 'c-1',
+      orders: 1204,
+      [`amount_${AggregationFunction.SUM}`]: 1204.5,
+      [`amount_${AggregationFunction.AVG}`]: 1.5,
+      [`fee_${AggregationFunction.SUM}`]: 3,
+      [`share_${AggregationFunction.AVG}`]: 0.125,
+      paid: 2,
+      each: 602.25,
+      ...Object.fromEntries(currencies),
+      ...over,
+    };
+  };
+  const project = (...rows: RecordData[]) =>
+    projectAnalysis(definition(), config, rows, {
+      kinds: builtinFieldKindRegistry,
+      // The day after the first group's is under way.
+      context: {
+        now: new Date(Date.UTC(2026, 8, 18, 20)),
+        timeZone: 'Asia/Shanghai',
+      },
+    });
 
   it.each(LANGUAGES)(
-    'writes groups as their export does: %s',
+    'heads and writes groups as their export does: %s',
     (locale, catalogue) => {
-      const empty = projectAnalysis(definition(), config, []);
-      const companion = empty.columns.find(column => column.currency)?.currency
-        ?.companions[0];
-      if (!companion) throw new Error('the amount has no currency companion');
-      const { code, count } = companion;
-      const view = projectAnalysis(definition(), config, [
-        answered({ [code]: 'CNY', [count]: 1 }),
-        answered({ buyer: 'c-9', [code]: 'JPY', [count]: 1 }),
-        answered({ buyer: 'c-8', [code]: 'JPY', [count]: 2 }),
-      ]);
+      const messages = formatters(catalogue);
+      const view = project(
+        answered('CNY', 1),
+        answered('JPY', 1, { buyer: 'c-9', day: Date.UTC(2026, 8, 18, 16) }),
+        answered('JPY', 2, { buyer: null }),
+      );
       const context = { locale, timeZone: 'Asia/Shanghai', labels };
-      const own = analysisFile(view, formatters(catalogue), context);
 
       const plain = plainFile(view.rows, view.columns, {
         ...read(locale),
         shown: view.rows,
       });
 
-      const lines = (text: string) => text.replace('\uFEFF', '').split('\r\n');
-      expect(lines(plain.text).slice(1)).toEqual(lines(own.text).slice(1));
+      expect(plain.text).toBe(analysisFile(view, messages, context).text);
       expect(plain.text).not.toContain('?');
       expect(plain.text).toContain('Ada');
       expect(plain.text).toContain(',1204.5,CNY,');
       expect(plain.text).toContain(',1204.5,JPY,');
       // Several currencies in one group are no amount, and that is said.
       expect(plain.text).toContain(
-        `,,${formatters(catalogue).label('label.value.mixed-currencies')},`,
+        `,,${messages.label('label.value.mixed-currencies')},`,
+      );
+      // What tells two columns of one field apart, and what a row is not yet.
+      expect(new Set(plain.header).size).toBe(plain.header.length);
+      expect(plain.text).toContain(
+        messages.label('label.chart.ongoing', { period: '' }).trim(),
+      );
+      expect(plain.text).toContain(
+        messages.label('label.analysis.missing-group'),
       );
     },
   );
 
+  it('says that a column has a condition, not which, where it may not be told', () => {
+    const view = project(answered('CNY', 1));
+    const file = (unsaid: boolean) =>
+      plainFile(view.rows, view.columns, {
+        ...read('en'),
+        shown: view.rows,
+        unsaid: () => unsaid,
+      }).titles;
+    expect(file(false)).toContain('Record count · Paid');
+    expect(file(true)).toContain('Record count · conditioned');
+    // The one computed from it names its operands, conditions included.
+    expect(file(false).join()).toContain('÷ Record count · Paid');
+    expect(file(true).join()).toContain('÷ Record count · conditioned');
+  });
+
   it('reads neither a name nor a currency for what was taken away', () => {
     const asked = vi.fn(labels.text);
     const [row] = ROWS;
-    const shown = [{ ...row!, buyer: '[X]', amount: '[X]', fee: '[X]' }];
-
+    const rows = [row!, { ...row!, amount: null, fee: null }];
     const held = columns.filter(({ field }) =>
       ['buyer', 'amount', 'fee'].includes(field),
     );
-    const { header, text } = plainFile([row!], held, {
+    const { header, text } = plainFile(rows, held, {
+      ...read('en', [
+        { ...row!, buyer: '[X]', amount: '[X]', fee: '[X]' },
+        { ...row!, buyer: '[X]', amount: null, fee: null },
+      ]),
       context: {
         locale: 'en',
         timeZone: 'UTC',
         labels: { ...labels, text: asked },
       },
-      other: value => String(value),
-      shown,
+      withholds: () => true,
     });
 
-    const [, line] = text.replace('\uFEFF', '').split('\r\n');
-    const cell = (label: string) => line!.split(',')[header.indexOf(label)];
-    expect(cell('Buyer')).toBe('[X]');
+    expect(header).toEqual([
+      'Buyer',
+      'Amount',
+      'Amount (currency)',
+      'Fee',
+      'Fee (currency)',
+    ]);
+    expect(text.replace('\uFEFF', '').split('\r\n').slice(1, 3)).toEqual([
+      '[X],[X],,[X],',
+      // Nor beside an amount that is missing: its currency is there to read.
+      '[X],,,,',
+    ]);
     expect(asked).not.toHaveBeenCalled();
-    expect(cell('Amount')).toBe('[X]');
-    expect(cell('Amount (currency)')).toBe('');
-    expect(cell('Fee (currency)')).toBe('');
   });
 });
