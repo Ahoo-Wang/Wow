@@ -31,7 +31,7 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 
 **Title.** A conventional commit, with `!` when it breaks: `fix(kernel): handle an empty event stream`. It becomes the commit on `main`, and its type picks the release-notes label (`title-label.mjs`).
 
-**Labels.** Add one `compat:` label by hand, the highest that holds; a breaking level goes with `breaking-change`. `pr-labeler.yml` adds `breaking-change` itself, from the title, the body, or a line taken out of an ABI dump, an API report or a surface list. When such a line breaks nobody, a maintainer removes the label after the last push and says why. `allow-large-removal` is given by hand, after review.
+**Labels.** Add one `compat:` label by hand, the highest that holds; a breaking level goes with `breaking-change`. `pr-labeler.yml` adds `breaking-change` itself, from the title, the body, or a line taken out of an ABI dump, an API report, a surface list or the frozen routes, or a configuration key that is gone. When that breaks nobody, a maintainer removes the label after the last push and says why. `allow-large-removal` is given by hand, after review.
 
 **Body.** Fill in the template, so that a reader can check it without asking:
 - the goal; which behaviour changes and which does not; what was run and what it answered;
@@ -103,6 +103,7 @@ Checks already hold module boundaries, compatibility code and internal types on 
 ## Records and issues
 
 - Issues and milestones on GitHub are the only tracker. Each finding or postponed item is one issue, with its type, `area:` and `severity:` labels from the start (a script's, when it is taken up). A milestone is a release's scope; an open issue without one is backlog.
+- Before you start on an issue, see whether somebody has, then say on it that you do: `Taken: <which part>, <day>`. Push the branch early, and say so when you give up. Two sessions once wrote the same first pull request of #10399.
 - A change that takes several pull requests starts as an issue of about a screen: the goal, the invariants with the test that holds each, the order, what will be measured. Detail that needs a line-by-line review goes into its design page with the first code that uses it; before there is code, into a comment there.
 - A defect in a first-party dependency (CoSec, CoSky and the like) is filed in its own repository, and the two issues name each other.
 - Report what you saw: a pushed commit from `git ls-remote`, a pull request number or a test count from the output. When a figure you reported proves wrong, correct it where you reported it and look again at what was decided on it.
