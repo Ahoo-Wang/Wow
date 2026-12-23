@@ -74,7 +74,7 @@ object OneSubtypeFixtures {
         val report = File(directory, "build/report/compatibility.txt")
         val recordReport = File(directory, "build/report/baseline.txt")
 
-        fun write(manifest: Manifest) = ManifestJson.write(manifest, current)
+        fun write(manifest: Manifest) = NamedLosses.write(manifest, current)
 
         fun record(discardHistory: Boolean = false) = ManifestTools.recordBaseline(
             current,

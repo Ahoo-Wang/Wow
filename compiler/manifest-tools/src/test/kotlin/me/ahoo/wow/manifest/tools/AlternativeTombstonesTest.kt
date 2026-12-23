@@ -86,7 +86,7 @@ class AlternativeTombstonesTest {
     private fun Member.releases(directory: File, releases: List<Release>): Build {
         val build = Build(directory)
         releases.forEachIndexed { index, release ->
-            ManifestJson.write(manifest(release), build.current)
+            NamedLosses.write(manifest(release), build.current)
             if (index < releases.lastIndex) build.record()
         }
         return build

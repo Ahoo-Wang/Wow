@@ -35,9 +35,9 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * Per-event removed-field tombstones in [Baseline] (#8486): removing a field at the same revision breaks only readers,
- * so a major or `-Pwow.manifest.allowBreaking` records it, and the baseline remembers the field's last schema at that
- * revision. Re-adding the same name at that revision with an incompatible shape is [ChangeKind.UNREADABLE] on every
+ * Per-event removed-field tombstones in [Baseline] (#8486): a field removed at the same revision, which its class names
+ * ([NamedLosses]), breaks only readers, so a major or `-Pwow.manifest.allowBreaking` records it, and the baseline
+ * remembers the field's last schema at that revision. Re-adding the same name at that revision with an incompatible shape is [ChangeKind.UNREADABLE] on every
  * line and version; raising `@Revision` clears the event's tombstones.
  */
 class EventTombstonesTest {
@@ -50,7 +50,7 @@ class EventTombstonesTest {
     private val nullableInt64 = mapOf("type" to listOf("integer", "null"), "format" to "int64")
 
     private fun writeCurrent(manifest: Manifest, version: String, file: File) {
-        ManifestJson.write(manifest.copyWith(service = ServiceInfo("shop-service", version)), file)
+        NamedLosses.write(manifest.copyWith(service = ServiceInfo("shop-service", version)), file)
     }
 
     @Test
