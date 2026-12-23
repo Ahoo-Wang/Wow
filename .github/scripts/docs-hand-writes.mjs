@@ -83,15 +83,19 @@ const SHELL_WRITE =
 const STATEMENTS = [
   // With what follows the name: "who may insert into wow_catalog" is a grant.
   `\\b(?:INSERT|REPLACE)\\s+INTO\\s+${TABLE}[^\\s(]*\\s*(?:\\(|(?:VALUES|SELECT|SET|DEFAULT|FORMAT)\\b)`,
-  `\\b(?:MERGE\\s+INTO|DELETE\\s+FROM|TRUNCATE(?:\\s+TABLE)?|DROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?|RENAME\\s+TABLE|EXCHANGE\\s+TABLES)\\s+${TABLE}`,
-  `\\bUPDATE\\s+${TABLE}\\S*\\s+SET\\b`,
+  `\\b(?:MERGE\\s+INTO|DELETE\\s+FROM|RENAME\\s+TABLE|EXCHANGE\\s+TABLES)\\s+${TABLE}`,
+  // A list of tables, wherever Wow's stands in it.
+  `\\b(?:TRUNCATE(?:\\s+TABLE)?|DROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?)\\s+(?:[^\\s,;]+\\s*,\\s*)*${TABLE}`,
+  `\\bUPDATE\\s+${TABLE}\\S*(?:\\s+AS)?(?:\\s+(?!SET\\b)\\w+)?\\s+SET\\b`,
   `\\bCOPY\\s+${TABLE}[^;]*?\\sFROM\\b`,
   // ClickHouse's mutations.
-  `\\bALTER\\s+TABLE\\s+${TABLE}[^;]*?\\s(?:DELETE|UPDATE)\\s`,
-  `(?:\\bdb\\.|[[(]\\s*["'\`])(?:wow_|\\$)[\\w<>-]*["'\`]?\\s*[\\])]?\\s*\\.\\s*(?:${SHELL_WRITE}|insert|update|remove|drop|renameCollection)\\s*\\(`,
+  `\\bALTER\\s+TABLE\\s+${TABLE}[^;]*?\\s(?:DELETE|UPDATE|DROP\\s+PARTITION)\\s`,
+  `(?:\\bdb\\.|\\)\\.|[[(]\\s*["'\`])(?:wow_|\\$)[\\w<>-]*["'\`]?\\s*[\\])]?\\s*\\.\\s*(?:${SHELL_WRITE}|insert|update|remove|drop|renameCollection)\\s*\\(`,
   // No collection named: nothing tells it from one of Wow's.
   `(?<![\\w.])(?:${SHELL_WRITE})\\s*\\(\\s*[{[]`,
   `\\b(?:insert|update|delete|findAndModify|drop)\\s*:\\s*["'\`]wow_`,
+  // The other way round of the export.
+  `\\bmongoimport\\b[^;]*?\\s(?:--collection|-c)[\\s=]+${QUOTE}wow_`,
   // An index that expires rows.
   `\\b(?:wow_|claimed_at)[^;]*?\\bexpireAfterSeconds\\b`,
 ];

@@ -49,7 +49,7 @@ class PostgresFormatChecksTest {
         assertThrows<IllegalStateException> {
             PostgresEventLog(dataSource, context, 2, options = PostgresEventLogOptions(ddl = Ddl.VALIDATE))
                 .createSchema()
-        }.message.assert().contains("no partition counters", "Start it once with ddl auto, which writes them.")
+        }.message.assert().contains("no partition counters", "ddl auto writes them at a start")
             .doesNotContain("repartition")
         // auto writes them, as it does when it creates the log; validate then finds them.
         PostgresEventLog(dataSource, context, 2).createSchema()

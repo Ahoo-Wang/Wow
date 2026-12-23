@@ -85,7 +85,9 @@ internal class PostgresLogCatalog(
                     // so, not that the count changed.
                     check(existing != 0) {
                         "The log of $context has no partition counters (${tables.partitions} is empty): its schema " +
-                            "was applied without them. Start it once with ddl auto, which writes them."
+                            "was applied without them. ddl auto writes them at a start; where it refuses the tables for " +
+                            "want of a format record, they were made by hand: let it make the whole schema in an " +
+                            "empty one."
                     }
                     check(existing == partitions) {
                         "The log of $context has $existing partitions, not $partitions: changing it is a repartition."
