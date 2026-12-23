@@ -287,7 +287,7 @@ internal class HttpQueryApi(
                     .catch { dropped ->
                         when (dropped) {
                             is ResponseTooLargeException ->
-                                throw transport.responseTooLarge(Exchange.QUERY, dropped).exception(what())
+                                throw PeerProblem.tooLarge(Exchange.QUERY, dropped).exception(what())
                             is IOException ->
                                 stop = lost("The connection of the stream of $path was lost ($dropped).", dropped)
                             else -> throw dropped
