@@ -169,7 +169,7 @@ class ElasticsearchStoreProviderTest {
         ElasticsearchFailures.translate(badRequest).assert().isSameAs(badRequest)
         ElasticsearchFailures.hasStatus(badRequest, 400).assert().isTrue()
         ElasticsearchFailures.hasStatus(IOException(), 400).assert().isFalse()
-        ElasticsearchFailures.isTransient(mockk<TransportException>()).assert().isTrue()
+        ElasticsearchFailures.isTransient(mockk<TransportException> { every { cause } returns null }).assert().isTrue()
         ElasticsearchFailures.itemFailure(503, "the snapshot [s]", "no master").assert()
             .isInstanceOf(StorageUnavailableException::class.java)
             .isNotInstanceOf(StorageBusyException::class.java)
