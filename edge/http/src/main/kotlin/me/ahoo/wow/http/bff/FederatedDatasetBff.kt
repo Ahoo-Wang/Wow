@@ -167,7 +167,7 @@ class BffDatasetEntry(
     val tags: List<String> = emptyList(),
 )
 
-/** Fetches one upstream's `GET /wow/dataset` directory for a BFF request. */
+/** Fetches one upstream's whole `GET /wow/dataset` directory for a BFF request, or fails: never a part of it unsaid. */
 @InternalWowApi
 fun interface DatasetDirectoryFetcher {
     suspend fun list(upstream: String, baseUri: URI, request: ServerRequest, tag: String?): List<BffDatasetEntry>
@@ -176,9 +176,10 @@ fun interface DatasetDirectoryFetcher {
 /**
  * Single-entry Federated Dataset BFF WebFlux router:
  * - `GET /wow/dataset?tag=<tag>` concurrently queries all configured [FederatedDatasetBffOptions.upstreams] forwarding
- *   caller identity headers, deduplicates first-win by dataset `name`, rewrites `path` under `{prefix}/{upstream}`,
- *   gracefully degrades when an individual upstream fails, and returns `ETag` / `304` +
- *   `Cache-Control: private, no-cache`.
+ *   caller identity headers, deduplicates first-win by dataset `name`, rewrites `path` under `{prefix}/{upstream}`, and
+ *   returns `ETag` / `304` + `Cache-Control: private, no-cache`. When upstreams fail beside one that lists, the body's
+ *   `missing` names them, with no `ETag` and never a `304`. When none lists, the answer is the refusal of those that
+ *   refused the caller (401, 403), or `503 wow.peer.unavailable` when none did.
  * - `{prefix}/{upstream}/wow/dataset` and every path below it are transparently proxied to the named upstream, whatever
  *   the method and whether or not the route is one of a dataset's own (query, descriptor, SSE), with zero response-body
  *   rewriting; an unknown upstream answers `404`.
@@ -250,13 +251,11 @@ private class FederatedDatasetBffHandler(
             }.awaitAll()
         }
         val refusals = perUpstream.mapNotNull { (_, listing) -> listing as? Listing.Refused }
-        if (refusals.isNotEmpty() && perUpstream.none { (_, listing) -> listing is Listing.Listed }) {
-            refusal(refusals)
-        } else {
-            val listed = perUpstream.map { (name, listing) -> name to (listing as? Listing.Listed)?.entries }
-            val merged = mergeFirstWin(listed)
-            val payload = HttpJson.write(mapOf("datasets" to merged))
-            tagged(request, payload)
+        val missing = perUpstream.mapNotNull { (name, listing) -> name.takeIf { listing is Listing.Degraded } }
+        when {
+            perUpstream.any { it.second is Listing.Listed } -> listing(request, mergeFirstWin(perUpstream), missing)
+            refusals.isNotEmpty() -> refusal(refusals)
+            else -> statuses.problemOf(FrameworkCodes.PEER_UNAVAILABLE, "No dataset upstream is available.").respond()
         }
     } catch (problem: ProblemException) {
         problem.problem.respond()
@@ -374,17 +373,12 @@ private class FederatedDatasetBffHandler(
         }
     }
 
-    private fun mergeFirstWin(perUpstream: List<Pair<String, List<BffDatasetEntry>?>>): List<Map<String, Any?>> {
-        val seen = LinkedHashSet<String>()
-        val result = ArrayList<Map<String, Any?>>()
-        perUpstream.forEach { (upstream, entries) ->
-            entries.orEmpty().forEach { entry ->
-                if (seen.add(entry.name)) {
-                    result += rewriteEntry(upstream, entry)
-                }
-            }
+    private fun mergeFirstWin(perUpstream: List<Pair<String, Listing>>): List<Map<String, Any?>> {
+        val seen = HashSet<String>()
+        return perUpstream.flatMap { (upstream, listing) ->
+            val entries = (listing as? Listing.Listed)?.entries.orEmpty()
+            entries.filter { seen.add(it.name) }.map { rewriteEntry(upstream, it) }
         }
-        return result
     }
 
     private fun rewriteEntry(upstream: String, entry: BffDatasetEntry): Map<String, Any?> = buildMap {
@@ -425,7 +419,14 @@ private class FederatedDatasetBffHandler(
         return values.single().trim()
     }
 
-    private suspend fun tagged(request: ServerRequest, body: ByteArray): ServerResponse {
+    /** The listing of [datasets]. One [missing] an upstream says so, and has no tag, so that no `304` confirms it. */
+    private suspend fun listing(request: ServerRequest, datasets: List<Any>, missing: List<String>): ServerResponse {
+        if (missing.isNotEmpty()) {
+            return ServerResponse.ok().header(HttpHeaders.CACHE_CONTROL, EntityTags.CACHE_CONTROL)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValueAndAwait(HttpJson.write(mapOf("datasets" to datasets, "missing" to missing)))
+        }
+        val body = HttpJson.write(mapOf("datasets" to datasets))
         val etag = PeerDatasetListing.etagOf(body)
         val matched = request.headers().header(HttpHeaders.IF_NONE_MATCH).any { line ->
             EntityTags.parse(line)?.let { EntityTags.matchesWeakly(it, etag) } == true
@@ -556,10 +557,9 @@ private class WebClientDatasetDirectoryFetcher(private val webClient: WebClient)
             .onStatus({ it.is3xxRedirection }) { it.createException() }
             .bodyToMono(ByteArray::class.java)
             .awaitSingleOrNull()
-            ?: return emptyList()
-        val root = WowJson.mapper.readTree(bytes) as? ObjectNode ?: return emptyList()
-        val items = root["datasets"] as? ArrayNode ?: return emptyList()
-        return items.iterator().asSequence().mapNotNull(::parseEntry).toList()
+        val items = bytes?.let { WowJson.mapper.readTree(it) }?.get("datasets") as? ArrayNode
+        checkNotNull(items) { "The answer holds no JSON array 'datasets'." }
+        return items.values().map { parseEntry(it) ?: error("An entry lacks its name, context, dataset or path.") }
     }
 
     private fun parseEntry(node: JsonNode): BffDatasetEntry? {

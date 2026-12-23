@@ -49,9 +49,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Tests [federatedDatasetBffRoutes]: concurrent multi-upstream `GET /wow/dataset` aggregation, first-win
- * deduplication, `path` prefix rewriting, `ETag`/304, graceful single-upstream failure degradation, unknown upstream
- * 404, and transparent relay of query, descriptor, SSE and any other request below an upstream's `/wow/dataset`, with
- * zero response-body rewriting.
+ * deduplication, `path` prefix rewriting, `ETag`/304, unknown upstream 404, and transparent relay of query, descriptor,
+ * SSE and any other request below an upstream's `/wow/dataset`, with zero response-body rewriting. What it answers when
+ * an upstream fails is [FederatedDatasetBffMissingTest]'s.
  */
 class FederatedDatasetBffTest {
     private fun directoryRoutes(
@@ -105,24 +105,21 @@ class FederatedDatasetBffTest {
     )
 
     @Test
-    fun `BFF should aggregate upstreams concurrently, deduplicate first-win, rewrite paths, and support ETag and degradation`() {
+    fun `BFF should aggregate upstreams concurrently, deduplicate first-win, rewrite paths, and support ETag`() {
         val seenHeaders = CopyOnWriteArrayList<String>()
         InternalServer(directoryRoutes("ordering", seenHeaders, orderingEntries())).use { ordering ->
             InternalServer(directoryRoutes("catalog", seenHeaders, catalogEntries())).use { catalog ->
-                withRefusingPort { deadPort ->
-                    val upstreams = linkedMapOf(
-                        "ordering" to URI.create("http://${ordering.address}"),
-                        "down" to URI.create("http://127.0.0.1:$deadPort"),
-                        "catalog" to URI.create("http://${catalog.address}"),
-                    )
-                    val options = FederatedDatasetBffOptions(
-                        upstreams = upstreams,
-                        timeout = 2.seconds,
-                        connectTimeout = 1.seconds,
-                    )
-                    val bff = WebTestClient.bindToRouterFunction(federatedDatasetBffRoutes(options)).build()
-                    verifyAggregatedListing(bff, seenHeaders)
-                }
+                val upstreams = linkedMapOf(
+                    "ordering" to URI.create("http://${ordering.address}"),
+                    "catalog" to URI.create("http://${catalog.address}"),
+                )
+                val options = FederatedDatasetBffOptions(
+                    upstreams = upstreams,
+                    timeout = 2.seconds,
+                    connectTimeout = 1.seconds,
+                )
+                val bff = WebTestClient.bindToRouterFunction(federatedDatasetBffRoutes(options)).build()
+                verifyAggregatedListing(bff, seenHeaders)
             }
         }
     }
@@ -412,11 +409,6 @@ class FederatedDatasetBffTest {
 
     private fun mixedDirectoryPayload(): Map<String, Any> = mapOf(
         "datasets" to listOf(
-            "not-an-object",
-            mapOf("context" to "shop", "dataset" to "noName", "path" to "/p"),
-            mapOf("name" to "shop.noCtx", "dataset" to "noCtx", "path" to "/p"),
-            mapOf("name" to "shop.noDs", "context" to "shop", "path" to "/p"),
-            mapOf("name" to "shop.noPath", "context" to "shop", "dataset" to "noPath"),
             mapOf(
                 "name" to "shop.ok",
                 "context" to "shop",
@@ -431,52 +423,27 @@ class FederatedDatasetBffTest {
     )
 
     @Test
-    fun `BFF should tolerate malformed directory entries, non-object bodies, relative paths, and stale ETag`() {
+    fun `BFF should tolerate optional members it cannot read, a relative path, and a stale ETag`() {
         val mixedRoutes = coRouter {
             GET("/wow/dataset") {
                 ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(mixedDirectoryPayload())
             }
         }
-        val emptyRoutes = coRouter {
-            GET("/wow/dataset") { ServerResponse.ok().buildAndAwait() }
-        }
-        val arrayRoutes = coRouter {
-            GET("/wow/dataset") {
-                ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait("[]")
-            }
-        }
-        val noDatasetsRoutes = coRouter {
-            GET("/wow/dataset") {
-                ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait("""{"other":1}""")
-            }
-        }
         InternalServer(mixedRoutes).use { mixed ->
-            InternalServer(emptyRoutes).use { empty ->
-                InternalServer(arrayRoutes).use { array ->
-                    InternalServer(noDatasetsRoutes).use { noDatasets ->
-                        val options = FederatedDatasetBffOptions.of(
-                            linkedMapOf(
-                                "empty" to URI.create("http://${empty.address}"),
-                                "array" to URI.create("http://${array.address}"),
-                                "other" to URI.create("http://${noDatasets.address}"),
-                                "mixed" to URI.create("http://${mixed.address}"),
-                            ),
-                        )
-                        val bff = WebTestClient.bindToRouterFunction(federatedDatasetBffRoutes(options)).build()
-                        val res = bff.get().uri("/wow/dataset")
-                            .header(HttpHeaders.IF_NONE_MATCH, "\"stale\"")
-                            .accept(MediaType.APPLICATION_JSON)
-                            .exchange()
-                            .expectStatus().isOk
-                            .expectBody()
-                            .returnResult()
-                        val list = WowJson.mapper.readTree(res.responseBody!!)["datasets"].toList()
-                        list.map { it["name"].asString() }.assert().containsExactly("shop.ok")
-                        list[0]["path"].asString().assert().isEqualTo("/api/datasets/mixed/wow/dataset/shop/ok/query")
-                        list[0]["tags"].toList().map { it.asString() }.assert().containsExactly("good")
-                    }
-                }
-            }
+            val options = FederatedDatasetBffOptions.of(mapOf("mixed" to URI.create("http://${mixed.address}")))
+            val bff = WebTestClient.bindToRouterFunction(federatedDatasetBffRoutes(options)).build()
+            val res = bff.get().uri("/wow/dataset")
+                .header(HttpHeaders.IF_NONE_MATCH, "\"stale\"")
+                .accept(MediaType.APPLICATION_JSON)
+                .exchange()
+                .expectStatus().isOk
+                .expectHeader().exists(HttpHeaders.ETAG)
+                .expectBody()
+                .returnResult()
+            val list = WowJson.mapper.readTree(res.responseBody!!)["datasets"].toList()
+            list.map { it["name"].asString() }.assert().containsExactly("shop.ok")
+            list[0]["path"].asString().assert().isEqualTo("/api/datasets/mixed/wow/dataset/shop/ok/query")
+            list[0]["tags"].toList().map { it.asString() }.assert().containsExactly("good")
         }
     }
 

@@ -264,7 +264,9 @@ class PeerDatasetListingTest {
                 val endpoints = EndpointResolver.of(emptyMap(), mapOf("shop" to URI.create("http://${server.address}")))
                 WowClient.service("bff", endpoints).use { client ->
                     val directory = client.datasetsOf("shop", Caller.of(tenantId = "acme", subject = "alice"))
-                    val listed = directory.list()
+                    val listing = directory.list()
+                    listing.missing.assert().isEmpty()
+                    val listed = listing.datasets
                     listed.map { it.name }.assert().containsExactly("shop.sales")
                     listed.single().title.assert().isEqualTo("Sales")
 

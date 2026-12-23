@@ -31,7 +31,11 @@ class DatasetBffProperties {
     /**
      * Ordered map of upstream service names to their public HTTP base URLs (for example
      * `wow.bff.datasets.upstreams.ordering=http://ordering:8080`). When two upstreams serve the same dataset name, the
-     * upstream listed first wins. Leave empty to disable the federated dataset BFF routes.
+     * upstream listed first wins, of those that answered. `GET /wow/dataset` names each upstream that gave no listing in
+     * the member `missing` of its answer, which then has no `ETag`; one that refused the caller (401, 403) is not named.
+     * When none lists, it answers the refusal, or `503 wow.peer.unavailable` when none refused the caller. An upstream
+     * is a service itself: the paths of another such BFF are not proxied. Leave empty to disable the federated dataset
+     * BFF routes.
      */
     var upstreams: MutableMap<String, URI> = LinkedHashMap()
 

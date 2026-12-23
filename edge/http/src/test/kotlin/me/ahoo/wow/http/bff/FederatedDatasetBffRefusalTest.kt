@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http.bff
 
+import kotlinx.coroutines.delay
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
@@ -30,9 +31,11 @@ import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.coRouter
 import tools.jackson.databind.JsonNode
 import java.net.URI
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-/** The dataset directory when upstreams refuse the caller (#9800). */
+/** The dataset directory when upstreams refuse the caller (#9800), and when none lists and none refuses (#10374). */
 class FederatedDatasetBffRefusalTest {
     /** An upstream whose directory answers [status]: a problem (or plain text unless [problem]), or [datasets]. */
     private fun directory(
@@ -60,6 +63,7 @@ class FederatedDatasetBffRefusalTest {
         vararg routes: RouterFunction<ServerResponse>,
         extra: Map<String, URI> = emptyMap(),
         ifNoneMatch: String? = null,
+        timeout: Duration = 2.seconds,
     ): Triple<Int, HttpHeaders, JsonNode> {
         val servers = routes.map { InternalServer(it) }
         try {
@@ -67,7 +71,7 @@ class FederatedDatasetBffRefusalTest {
                 "u$i" to URI.create("http://${server.address}")
             } + extra
             // Short, so an upstream that is not reached fails within the test client's wait.
-            val options = FederatedDatasetBffOptions(upstreams, timeout = 2.seconds, connectTimeout = 1.seconds)
+            val options = FederatedDatasetBffOptions(upstreams, timeout = timeout, connectTimeout = 1.seconds)
             val result = WebTestClient.bindToRouterFunction(federatedDatasetBffRoutes(options)).build()
                 .get().uri("/wow/dataset").header("Authorization", "Bearer expired")
                 .headers { headers -> ifNoneMatch?.let { headers.setIfNoneMatch(it) } }
@@ -114,7 +118,38 @@ class FederatedDatasetBffRefusalTest {
         listed(directory(401), directory(200, datasets = "[$entry]"), directory(403)).let { (status, headers, body) ->
             status.assert().isEqualTo(200)
             headers.eTag.assert().isNotNull()
+            body.propertyNames().assert().containsExactly("datasets")
             body["datasets"][0]["name"].stringValue().assert().isEqualTo("shop.orders")
+        }
+        // And a failure beside them: named alone, for a refusal is not said to be missing (#10374).
+        listed(directory(200, datasets = "[$entry]"), directory(401), directory(500)).let { (status, _, body) ->
+            status.assert().isEqualTo(200)
+            body["missing"].toList().map { it.stringValue() }.assert().containsExactly("u2")
+        }
+    }
+
+    @Test
+    fun `a directory that no upstream listed and none refused should be 503, never an empty 200 (#10374)`() {
+        val slow = coRouter {
+            GET("/wow/dataset") {
+                delay(5.seconds)
+                ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait("""{"datasets":[]}""")
+            }
+        }
+        fun assertUnavailable(case: String, answer: Triple<Int, HttpHeaders, JsonNode>) {
+            val (status, headers, body) = answer
+            status.assert().describedAs(case).isEqualTo(503)
+            headers.contentType.toString().assert().startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+            headers.eTag.assert().describedAs(case).isNull()
+            headers.getFirst(HttpHeaders.RETRY_AFTER).assert().describedAs(case).isNotNull()
+            body["code"].stringValue().assert().describedAs(case).isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        }
+        assertUnavailable("the only one", listed(directory(500), ifNoneMatch = "*"))
+        assertUnavailable("all of several", listed(directory(500), directory(503), directory(404, problem = false)))
+        // The proxy answers a timeout 504; the listing, which several may fail in several ways, is 503 for it as well.
+        assertUnavailable("a timeout", listed(slow, timeout = 200.milliseconds))
+        withRefusingPort { port ->
+            assertUnavailable("unreachable", listed(extra = mapOf("lost" to URI.create("http://127.0.0.1:$port"))))
         }
     }
 
@@ -135,7 +170,10 @@ class FederatedDatasetBffRefusalTest {
         }
         answered(fetcherFailing(401, 401), 2).assert().isEqualTo(401)
         answered(fetcherFailing(401, 403), 2).assert().isEqualTo(403)
-        answered(fetcherFailing(503), 1).assert().isEqualTo(200)
+        answered(fetcherFailing(401, 503), 2).assert().isEqualTo(401)
+        answered(fetcherFailing(503), 1).assert().isEqualTo(503)
+        // Whatever the failure is, the upstream's own status is not the answer.
+        answered(fetcherFailing(504, 502), 2).assert().isEqualTo(503)
         // The problem the client read is answered, its code and detail kept.
         val upstreams = mapOf("u0" to URI.create("http://127.0.0.1:1"))
         val refused = WebTestClient.bindToRouterFunction(

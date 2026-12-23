@@ -94,7 +94,7 @@ class DatasetBffAutoConfiguration {
         val fetcher = DatasetDirectoryFetcher { upstream, _, request, tag ->
             val headers = forwardedHeadersOf(request, withheld)
             withContext(ForwardedHeaders(headers)) {
-                wowDatasetBffClient.datasetsOf(upstream, Caller.ANONYMOUS).list(tag).map { entry ->
+                wowDatasetBffClient.datasetsOf(upstream, Caller.ANONYMOUS).list(tag).datasets.map { entry ->
                     BffDatasetEntry(
                         name = entry.name,
                         context = entry.context,

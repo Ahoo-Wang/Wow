@@ -35,8 +35,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Tests [WowClient.datasetsOf] and [DatasetDirectory]: listing datasets (with optional `?tag=`), decoding full
- * [DatasetEntry] metadata, describing by [DatasetName] or authoritative [DatasetEntry.path], querying through
- * [DatasetDirectory.queries], and propagating RFC 9457 problems.
+ * [DatasetEntry] metadata, naming what a listing misses, describing by [DatasetName] or authoritative
+ * [DatasetEntry.path], querying through [DatasetDirectory.queries], and propagating RFC 9457 problems.
  */
 class DatasetDirectoryTest {
     private val peer = FakePeer()
@@ -83,7 +83,9 @@ class DatasetDirectoryTest {
                 Caller.of(tenantId = "acme"),
                 TargetScope.of(tenantId = "acme", scope = Scope(spaceId = "sp-1")),
             )
-            val entries = directory.list()
+            val listed = directory.list()
+            listed.missing.assert().isEmpty()
+            val entries = listed.datasets
             entries.size.assert().isEqualTo(2)
             entries[0].assert().isEqualTo(
                 DatasetEntry.of(
@@ -100,7 +102,7 @@ class DatasetDirectoryTest {
             entries[0].datasetName.assert().isEqualTo(DatasetName.of("shop", "sales"))
             entries[1].tags.assert().isEmpty()
 
-            directory.list(tag = "retail & ops").assert().isEmpty()
+            directory.list(tag = "retail & ops").assert().isEqualTo(DatasetList.of(emptyList()))
         }
 
         peer.taken[0].method.assert().isEqualTo("GET")
@@ -111,6 +113,39 @@ class DatasetDirectoryTest {
         peer.taken[1].method.assert().isEqualTo("GET")
         peer.taken[1].path.assert().isEqualTo("/wow/dataset?tag=retail%20%26%20ops")
     }
+
+    @Test
+    fun `list should name the upstreams a federated listing misses, and refuse a member it cannot read (#10374)`(): Unit =
+        runBlocking {
+            val payload = directoryPayload()
+            peer.reply(Reply.json(payload + ("missing" to listOf("catalog", "billing"))))
+            peer.reply(Reply.json(payload + ("missing" to null)))
+            peer.reply(Reply.json(payload + ("missing" to "catalog")))
+            peer.reply(Reply.json(payload + ("missing" to listOf(1))))
+
+            val endpoints = EndpointResolver.of(mapOf("bff" to peer.base))
+            WowClient.user(UserCredential.NONE, endpoints, WowClientOptions(timeout = 5.seconds)).use { client ->
+                val directory = client.datasetsOf("bff", Caller.of(tenantId = "acme"))
+                val incomplete = directory.list()
+                incomplete.missing.assert().containsExactly("catalog", "billing")
+                incomplete.datasets.map { it.name }.assert().containsExactly("shop.sales", "shop.minimal")
+
+                val whole = directory.list()
+                whole.missing.assert().isEmpty()
+                whole.datasets.assert().isEqualTo(incomplete.datasets)
+                // The same datasets, but one listing says that others may exist.
+                whole.assert().isNotEqualTo(incomplete)
+                incomplete.assert().isEqualTo(DatasetList.of(incomplete.datasets, listOf("catalog", "billing")))
+                    .hasSameHashCodeAs(DatasetList.of(incomplete.datasets, listOf("catalog", "billing")))
+                    .isNotEqualTo("other")
+                incomplete.toString().assert().contains("shop.sales").contains("missing=[catalog, billing]")
+
+                repeat(2) {
+                    assertThrows<WowProblemException> { directory.list() }
+                        .code.assert().isEqualTo(FrameworkCodes.QUERY_FAILED)
+                }
+            }
+        }
 
     @Test
     fun `datasetsOf should describe and query via DatasetName and authoritative DatasetEntry path`(): Unit =
@@ -261,7 +296,7 @@ class DatasetDirectoryTest {
                     assertThrows<WowProblemException> { directory.list() }
                         .code.assert().isEqualTo(FrameworkCodes.QUERY_FAILED)
                 }
-                directory.list(tag = "   ").assert().isEmpty()
+                directory.list(tag = "   ").datasets.assert().isEmpty()
             }
             peer.taken.last().path.assert().isEqualTo("/wow/dataset")
         }
