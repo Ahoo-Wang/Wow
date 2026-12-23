@@ -347,11 +347,13 @@ class ApiClientAnalysis {
     const eventStreamSchema = extractResponseEventStreamSchema(okResponse);
     if (eventStreamSchema) {
       if (isReference(eventStreamSchema)) {
+        // Refuses an external schema; an alias of one is refused as a model.
+        resolveReferenceModelInfo(eventStreamSchema);
         const schema = extractSchema(
           eventStreamSchema,
-          this.document.components!,
-        )!;
-        if (isArray(schema) && isReference(schema.items)) {
+          this.document.components ?? {},
+        );
+        if (schema && isArray(schema) && isReference(schema.items)) {
           const modelInfo = resolveReferenceModelInfo(
             schema.items,
             this.document.components,

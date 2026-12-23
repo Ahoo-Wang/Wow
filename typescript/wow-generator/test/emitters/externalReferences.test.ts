@@ -170,34 +170,37 @@ describe('a path item written as a reference', () => {
   });
 });
 
-it.each<[string, Components | undefined]>([
-  ['no components', undefined],
-  ['a namesake', { schemas: { Events: { type: 'array' } } }],
-])('refuses the external schema of an event stream, with %s', (_, components) => {
-  const $ref = 'common.yaml#/components/schemas/Events';
-  expect(
-    generating({
-      paths: {
-        '/items': {
-          get: {
-            ...operation,
-            responses: {
-              '200': {
-                description: 'OK',
-                content: { 'text/event-stream': { schema: { $ref } } },
-              },
-            },
-          },
-        },
+const foreignEvents = { $ref: 'common.yaml#/components/schemas/Events' };
+
+it.each<[string, Reference, Components | undefined]>([
+  ['with no components', foreignEvents, undefined],
+  ['with a namesake', foreignEvents, { schemas: { Events: { type: 'array' } } }],
+  [
+    'through an alias',
+    { $ref: '#/components/schemas/Alias' },
+    { schemas: { Alias: foreignEvents } },
+  ],
+])(
+  'refuses the external schema of an event stream, %s',
+  (_, schema, components) => {
+    const responses = {
+      '200': {
+        description: 'OK',
+        content: { 'text/event-stream': { schema } },
       },
-      components,
-    }),
-  ).toThrow(
-    refusal(
-      `Unsupported schema reference: ${$ref}. Bundle or inline external schemas before generation.`,
-    ),
-  );
-});
+    };
+    expect(
+      generating({
+        paths: { '/items': { get: { ...operation, responses } } },
+        components,
+      }),
+    ).toThrow(
+      refusal(
+        `Unsupported schema reference: ${foreignEvents.$ref}. Bundle or inline external schemas before generation.`,
+      ),
+    );
+  },
+);
 
 it.each([false, true])(
   'rejects external schema aliases without local binding (namesake: %s)',
