@@ -24,6 +24,7 @@ import type { ViewConfig, ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type {
   DashboardSurfaceBinding,
   SurfaceRegistrationEntry,
+  ToolHostContext,
 } from './types.js';
 import {
   audienceOf,
@@ -40,6 +41,7 @@ import { firstSaveTitle } from './manageViewExec.js';
 import { shownWrite, type ShownWrite } from './manageViewWrite.js';
 import { listedTitleWithheld, safeViewTitle } from './withheldTitles.js';
 import { resolveText } from './text.js';
+import { unknownDefinition } from './unknownDefinition.js';
 
 /** A saved view as a `view_manage` confirmation shows it and binds it. */
 export interface ShownView {
@@ -377,6 +379,7 @@ export async function resolveManageEffect(
   entry: SurfaceRegistrationEntry | null,
   args: ToolJsonObject,
   signal: AbortSignal,
+  host: ToolHostContext,
 ): Promise<
   { readonly ok: true; readonly effect: ManageEffect } | ManageRefusal
 > {
@@ -455,19 +458,22 @@ export async function resolveManageEffect(
     case 'set_default': {
       const definitionId =
         stringArg(args, 'definitionId') ?? entry?.binding.runtime.definition.id;
-      const definition =
-        definitionId === undefined
-          ? undefined
-          : engine.definitions.get(definitionId);
-      if (!definition) {
+      const hint =
+        'Pass definitionId (discoverable via catalog_discover or view_inspect) or target an active view surface.';
+      if (definitionId === undefined)
         return refusal(
-          definitionId === undefined ? 'invalid_arguments' : 'not_found',
-          definitionId === undefined
-            ? 'set_default requires definitionId.'
-            : `View definition "${definitionId}" is not registered.`,
-          'Pass definitionId (discoverable via catalog_discover or view_inspect) or target an active view surface.',
+          'invalid_arguments',
+          'set_default requires definitionId.',
+          hint,
         );
-      }
+      const definition = engine.definitions.get(definitionId);
+      if (!definition)
+        return unknownDefinition(
+          host,
+          definitionId,
+          `View definition "${definitionId}" is not registered.`,
+          { hint },
+        );
       const given = idArg(args, 'instanceId');
       if (!given.ok) return given;
       const id = given.value;

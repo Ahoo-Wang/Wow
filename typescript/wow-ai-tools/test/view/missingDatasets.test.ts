@@ -14,7 +14,8 @@
 /**
  * A dataset of a service that gave the host's list of datasets none (#10374)
  * is no definition of the engine: the page's tools name the service beside
- * every list a dataset would be in, and do not say that it was not found.
+ * every list a dataset would be in, and do not say that it was not found. A
+ * host whose list cannot be read at all takes away the list of datasets alone.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -49,15 +50,24 @@ function hostMisses(missing: readonly string[] | undefined) {
   });
 }
 
+/** A host of its own list, which reads a directory that answers 503. */
+function hostCannotList() {
+  registry.setHostContext({
+    listDatasets: () => Promise.reject(new Error('503 wow.peer.unavailable')),
+  });
+}
+
 async function run(
   name: string,
   args: ToolJsonObject,
 ): Promise<ToolJsonObject> {
-  const tool = createViewEngineTools({ registry }).find(
-    each => each.name === name,
-  )!;
+  const tool = createViewEngineTools({
+    registry,
+    viewManagePolicy: { enabled: true },
+  }).find(each => each.name === name)!;
   return (await tool.execute(args, {
     signal: new AbortController().signal,
+    confirmedAt: 1,
   })) as ToolJsonObject;
 }
 
@@ -110,6 +120,37 @@ describe('a list of the catalog while a service gave no listing', () => {
   );
 });
 
+describe("a list of the catalog while the host's list of datasets cannot be read", () => {
+  it.each([
+    ['definitions', { definitions: [{ id: 'orders' }] }],
+    ['views', { views: [{ id: 'system:orders:byWarehouse' }] }],
+  ])(
+    'of scope %s says so beside what the engine holds',
+    async (scope, held) => {
+      hostCannotList();
+      expect(
+        await run('catalog_discover', { action: 'list', scope }),
+      ).toMatchObject({
+        ok: true,
+        ...held,
+        warnings: [
+          'The list of datasets could not be read: some may exist that are not in this list.',
+        ],
+      });
+    },
+  );
+
+  it.each(['all', 'datasets'])(
+    'of scope %s, which lists them, fails',
+    async scope => {
+      hostCannotList();
+      expect(
+        await run('catalog_discover', { action: 'list', scope }),
+      ).toMatchObject({ ok: false, code: 'failed' });
+    },
+  );
+});
+
 describe('a definition the engine does not hold while a service gave no listing', () => {
   it.each<[string, string, (id: string) => ToolJsonObject]>([
     [
@@ -140,6 +181,11 @@ describe('a definition the engine does not hold while a service gave no listing'
       'field_lookup_values',
       definitionId => ({ source: 'definition', definitionId, field: 'status' }),
     ],
+    [
+      'set_default',
+      'view_manage',
+      definitionId => ({ action: 'set_default', definitionId }),
+    ],
   ])('%s says that it may be one of theirs', async (_what, tool, argsOf) => {
     hostMisses(['ordering', 'billing']);
     const refused = await run(tool, argsOf(MISSING));
@@ -150,6 +196,14 @@ describe('a definition the engine does not hold while a service gave no listing'
       hint: 'Do not say that the dataset does not exist. Try again later, or use one that is listed.',
     });
     expect(JSON.stringify(refused)).not.toMatch(/not.found/i);
+
+    hostCannotList();
+    expect(await run(tool, argsOf(MISSING))).toMatchObject({
+      ok: false,
+      code: 'failed',
+      message: `No definition "${MISSING}" is registered, but the list of datasets could not be read: it may be a dataset.`,
+      hint: refused.hint,
+    });
 
     hostMisses(undefined);
     expect(await run(tool, argsOf(MISSING))).toMatchObject({

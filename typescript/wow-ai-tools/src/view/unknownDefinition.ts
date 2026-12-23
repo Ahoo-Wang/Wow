@@ -13,25 +13,34 @@
 
 import type { ToolJsonObject } from '../core/contract.js';
 import { UNLISTED_DATASET_HINT } from '../core/textUtils.js';
+import { missingServices } from './hostDatasets.js';
+import type { ManageRefusal } from './manageViewArgs.js';
 import { toolError } from './text.js';
 import type { ToolHostContext } from './types.js';
 
 /**
  * The refusal of `definitionId`, which the engine does not hold: `message`
- * says it was not found, unless the host's list of datasets misses a service,
- * since it may be a dataset of theirs.
+ * says it was not found, unless the host's list of datasets misses a service
+ * or cannot be read, since it may be a dataset that is not listed.
  */
 export async function unknownDefinition(
   host: ToolHostContext,
   definitionId: string,
   message: string,
-  extra: Readonly<Record<string, unknown>>,
-): Promise<ToolJsonObject> {
-  const { missing } = (await host.listDatasets?.()) ?? {};
-  if (!missing?.length) return toolError('not_found', message, extra);
-  return toolError(
-    'failed',
-    `No definition "${definitionId}" is registered, but ${missing.map(name => `"${name}"`).join(', ')} gave no listing: it may be a dataset of theirs.`,
-    { ...extra, hint: UNLISTED_DATASET_HINT },
-  );
+  extra: Readonly<Record<string, unknown>> & { readonly hint: string },
+): Promise<ToolJsonObject & ManageRefusal> {
+  const missing = await missingServices(host);
+  const refused =
+    missing.length === 0
+      ? toolError('not_found', message, extra)
+      : toolError(
+          'failed',
+          `No definition "${definitionId}" is registered, but ${
+            missing === 'unread'
+              ? 'the list of datasets could not be read: it may be a dataset.'
+              : `${missing.map(name => `"${name}"`).join(', ')} gave no listing: it may be a dataset of theirs.`
+          }`,
+          { ...extra, hint: UNLISTED_DATASET_HINT },
+        );
+  return refused as ToolJsonObject & ManageRefusal;
 }

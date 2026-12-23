@@ -1085,7 +1085,7 @@ describe('a view saved by a tool from a withheld group', () => {
     } as never;
     const args = { action: 'save' };
     const { signal } = new AbortController();
-    const effect = await resolveManageEffect(engine, entry, args, signal);
+    const effect = await resolveManageEffect(engine, entry, args, signal, {});
     expect(effect).toMatchObject({
       ok: true,
       effect: { newTitle: definition.title },

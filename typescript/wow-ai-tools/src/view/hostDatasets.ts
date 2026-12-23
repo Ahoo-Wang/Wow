@@ -25,3 +25,18 @@ export interface HostDatasetList {
   /** The services that gave no listing: datasets of theirs may exist. Absent when the list is whole. */
   readonly missing?: readonly string[];
 }
+
+/**
+ * The services `host`'s list of datasets misses, or `'unread'` where it cannot
+ * be read: for an answer that does not rest on that list, which says so and
+ * does not fail with it.
+ */
+export async function missingServices(host: {
+  readonly listDatasets?: () => Promise<HostDatasetList>;
+}): Promise<readonly string[] | 'unread'> {
+  try {
+    return (await host.listDatasets?.())?.missing ?? [];
+  } catch {
+    return 'unread';
+  }
+}
