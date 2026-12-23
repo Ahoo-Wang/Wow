@@ -266,6 +266,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             DatasetColumn.Type.STRING -> "text"
             DatasetColumn.Type.INTEGER -> "bigint"
             DatasetColumn.Type.FLOAT -> "double precision"
+            DatasetColumn.Type.FLOAT32 -> "real"
             DatasetColumn.Type.DECIMAL -> "numeric(18, 2)"
             DatasetColumn.Type.BOOLEAN -> "boolean"
             DatasetColumn.Type.DATE -> "timestamptz"
@@ -305,6 +306,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
         DatasetColumn.Type.STRING -> Types.VARCHAR
         DatasetColumn.Type.INTEGER -> Types.BIGINT
         DatasetColumn.Type.FLOAT -> Types.DOUBLE
+        DatasetColumn.Type.FLOAT32 -> Types.REAL
         DatasetColumn.Type.DECIMAL -> Types.NUMERIC
         DatasetColumn.Type.BOOLEAN -> Types.BOOLEAN
         DatasetColumn.Type.DATE -> Types.TIMESTAMP_WITH_TIMEZONE

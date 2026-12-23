@@ -193,7 +193,8 @@ abstract class DatasetQueryFixtures internal constructor() {
                     when (column.type) {
                         DatasetColumn.Type.STRING -> types(QueryValueType.STRING)
                         DatasetColumn.Type.INTEGER -> types(QueryValueType.INTEGER)
-                        DatasetColumn.Type.FLOAT, DatasetColumn.Type.DECIMAL -> types(QueryValueType.DECIMAL)
+                        DatasetColumn.Type.FLOAT, DatasetColumn.Type.FLOAT32, DatasetColumn.Type.DECIMAL ->
+                            types(QueryValueType.DECIMAL)
                         DatasetColumn.Type.BOOLEAN -> types(QueryValueType.BOOLEAN)
                         DatasetColumn.Type.DATE -> {
                             types(QueryValueType.STRING)
