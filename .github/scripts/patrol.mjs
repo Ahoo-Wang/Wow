@@ -23,8 +23,7 @@ import { isAnswered, isFix, PATROL } from './release-admission.mjs';
 
 /**
  * What came of the changes, by which the rules are judged. The first row is
- * the three days before the constitution (#10305), counted by this script. The
- * lines are the net of every change but a bot's;
+ * the three days before the constitution (#10305), counted by this script;
  * until #10362 no body said whether somebody else had read the change.
  */
 export const RESULTS = {
@@ -33,7 +32,7 @@ export const RESULTS = {
     '| Merged since | Changes of code | Read by somebody else | Findings of medium or above in each of those | Pushed again after opening | CI ended red or was run again | Published main code grew by | Pages grew by |',
     '|---|---|---|---|---|---|---|---|',
   ],
-  first: '| 2026-12-19 | 209 | - | - | 66% | 32% | +22,642 | -5,082 |',
+  first: '| 2026-12-19 | 209 | - | - | 66% | 32% | +22,642 | -1,075 |',
 };
 
 /** The rules, and the part of a Skill that says what to do; its references follow the code. */
@@ -62,7 +61,8 @@ export const isCode = title =>
   isFix(title) || /^(?:feat|perf|refactor)(?:\([^)]*\))?!?:/.test(title);
 
 /**
- * The row of these changes in the table of results. `runs` are the runs of
+ * The row of these changes in the table of results: of the changes of code, but
+ * for the lines, which are the net of all but a bot's. `runs` are the runs of
  * ci.yml for pull requests, each `[branch, commit, conclusion, attempt]`.
  * GitHub keeps the conclusion of the last attempt alone, so a second attempt
  * stands for a failure; a job that failed in a run which the next push then
@@ -70,7 +70,7 @@ export const isCode = title =>
  */
 export function results(since, changes, runs) {
   const lines = of => {
-    const sum = changes.reduce((all, change) => all + (change[of] ?? 0), 0);
+    const sum = changes.reduce((all, change) => all + change[of], 0);
     return sum.toLocaleString('en', { signDisplay: 'exceptZero' });
   };
   const code = changes.filter(({ title }) => isCode(title));
@@ -180,7 +180,7 @@ export function patrol({
         headRefName,
         ...review({ files, body, bot: false }, version),
         pages: files
-          .filter(file => /\.mdx?$/.test(file.filename))
+          .filter(file => /(?<!\.api)\.mdx?$/.test(file.filename))
           .reduce((sum, f) => sum + f.additions - f.deletions, 0),
         breaking: labels.some(({ name }) => name === 'breaking-change'),
         touches: pattern => files.some(file => pattern.test(file.filename)),

@@ -278,11 +278,13 @@ const RUNS = [
   ['not-merged', '5', 'failure', '1'],
 ];
 
-test('the results are counted over the changes of code alone', () => {
+test('the results are counted over the changes of code, the lines over all', () => {
   const code = (headRefName, findings, title = 'fix(kernel): x') => ({
     headRefName,
     findings,
     title,
+    grown: 0,
+    pages: 0,
   });
   assert.equal(
     results(
@@ -301,6 +303,9 @@ test('the results are counted over the changes of code alone', () => {
     // lines are those of every change, documents too.
     '| 2027-01-01 | 5 | 40% | 1.50 | 25% | 50% | +1,235 | -11 |',
   );
+  // A row that a column more was not given breaks the table for good.
+  for (const row of [...RESULTS.head, RESULTS.first])
+    assert.equal(row.split('|').length, 10, row);
   assert.equal(
     results('2027-01-01T00:00:00Z', [], RUNS),
     '| 2027-01-01 | 0 | - | - | - | - | 0 | 0 |',
@@ -331,6 +336,7 @@ test('each patrol puts its row under those of the patrols before', () => {
         title: 'docs: x',
         files: [
           { path: 'a/page.md', additions: 9, deletions: 2 },
+          { path: 'a/test/api/root.api.md', additions: 50, deletions: 0 },
           {
             path: 'core/spi/src/main/kotlin/A.kt',
             additions: 30,
