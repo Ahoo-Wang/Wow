@@ -33,6 +33,7 @@ import {
   exactDecimalDiff,
   exactDecimalSum,
   measuredNumber,
+  settleExact,
 } from '../src/model/values.js';
 import {
   measuresExactText,
@@ -170,6 +171,11 @@ describe('model exact-number helpers (#9149)', () => {
     expect(exactDecimalDiff(BIG_INT, 9007199254740992)).toBe('1');
     expect(exactDecimalDiff(BIG_INT, 0)).toBe(BIG_INT);
     expect(exactDecimalDiff(BIG_INT, Number.NaN)).toBeNull();
+
+    expect(settleExact(null)).toBeNull();
+    expect(settleExact('30.3')).toBe(30.3);
+    expect(settleExact(BIG_INT_PLUS_2)).toBe(BIG_INT_PLUS_2);
+    expect(settleExact(exactDecimalSum([1e308, 1e308]))).toBeNull();
   });
 });
 
