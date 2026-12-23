@@ -16,6 +16,15 @@ But for a `@Sensitive` value added to an event of an aggregate that publishes a 
 
 Everything else (removing, renaming or retyping a field, a field whose meaning changes, a required field) needs a new revision.
 
+### A field given up or taken over
+
+Wow's JSON leaves out a name the class does not have. A field removed or renamed in place would so lose its value in every state replayed from the log, without a word, and `checkWowManifest` refuses it on every version. Where no upgrade is needed, the class that reads the value says what becomes of it:
+
+- `@JsonAlias("note")` on the property that takes the value over: a record that holds `note` is read into it. The property has to read what was stored.
+- `@JsonIgnoreProperties("note")` on the class: the value is given up. For a field that is now computed, `@JsonIgnoreProperties(value = ["note"], allowGetters = true)`; without `allowGetters` the property is no longer written.
+
+Said once on a value type, it holds in every event that holds the type. `ignoreUnknown = true` names no field, so it gives none up. An object that held any name, such as a map, and now holds only its properties needs a new revision: no schema tells the names it held.
+
 ## Raise the revision
 
 An event's class carries its current revision with `@Revision(n)`; an event without it is at revision 1. The view store's `ViewCreated` gained the view's `kind` in revision 2:
@@ -117,7 +126,7 @@ Snapshots hold the state as it was serialized. When the stored snapshots no long
 
 ## Peers see it too
 
-The api module's events and the aggregate's state are part of the context's contract: peers read them from the published stream. The Manifest's compatibility check compares each build with the committed baseline and fails a change that breaks a reader, such as a removed or retyped field, whatever the revisions say, until the service's next major version. A change that leaves the service's own log unreadable, an event removed without being retired, an alias removed or a shape changed in place at the same revision, it fails on every version: no major reads that history again. [The Manifest](../concepts/contract#compatibility) explains the check.
+The api module's events and the aggregate's state are part of the context's contract: peers read them from the published stream. The Manifest's compatibility check compares each build with the committed baseline and fails a change that breaks a reader, such as a removed or retyped field, whatever the revisions say, until the service's next major version. A change that leaves the service's own log unreadable, an event removed without being retired, an alias removed, or a shape changed or a field lost in place at the same revision, it fails on every version: no major reads that history again. [The Manifest](../concepts/contract#compatibility) explains the check.
 
 ## Test it
 
