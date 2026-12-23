@@ -65,8 +65,8 @@ internal class SinkHistory(private val name: String, private val sink: MarkingSi
         if (unread.isNotEmpty()) {
             logger.warn(unread.values.first()) {
                 "What the sink $name wrote to the partitions ${unread.keys.sorted()} cannot be read now, so whether it " +
-                    "holds a history the log no longer has is not known. The node starts; the sink takes nothing of " +
-                    "such a partition until it is read, and the subscriptions health lists it."
+                    "holds a history the log no longer has is not known. That alone does not stop the node: once it " +
+                    "runs, the sink takes nothing of such a partition until it is read, and the subscriptions health lists it."
             }
         } else if (marks.isEmpty()) {
             logger.info {

@@ -42,8 +42,9 @@ internal data class MarkKey(val partition: Int) {
  * written there, as `{"ref","version","commitTime","commandId"}` at the commit's sequence in the partition.
  *
  * - **It never goes back**: CoCache writes a mark only over one of an earlier sequence, atomically.
- * - **It outlives every state it stands for**: it has no end. One that lived as long as the states would end before a
- *   state a replay writes of an earlier commit, whose own mark is refused as the older one.
+ * - **It has no end**, though a Redis short of memory may evict it before a state it stands for. One that lived as long
+ *   as the states would end before a state a replay writes of an earlier commit, whose own mark is refused as the older
+ *   one.
  * - **It lies under the type's key prefix**, in the cache of the states itself, so clearing the type clears it too.
  */
 internal class StateViewMarks(
