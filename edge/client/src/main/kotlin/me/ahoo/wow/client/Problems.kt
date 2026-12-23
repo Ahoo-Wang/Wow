@@ -196,7 +196,7 @@ object Problems {
             null
         }
         val result = node?.get("result")?.takeUnless { it.isNull }?.let(::resultOf)
-        val code = node?.text("code")
+        val code = node?.let { codeOf(it, status) }
         val retry = node?.text(RETRY)?.let { WireNames.entryOf<RetryAdvice>(it) }
             ?: code?.let { FrameworkErrors.BY_CODE[it]?.retry }
             ?: RetryAdvice.SAME_REQUEST.takeIf {
@@ -227,6 +227,20 @@ object Problems {
         )
     }
 
+    /**
+     * The Wow code of a problem's body: its `code`, else the one its `type` names. On a 5xx or a 429 it is the service's
+     * only when it is a framework one or stands beside a `retry`, which every problem of a Wow service carries; any
+     * other is a gateway's own word, which says nothing of what the service did, and is read as none (#10541), as the
+     * TypeScript client's `readProblem` reads it.
+     */
+    private fun codeOf(node: JsonNode, status: Int): String? {
+        val code = node.text("code")
+            ?: node.text("type")?.takeIf { it.startsWith(TYPE_PREFIX) }?.removePrefix(TYPE_PREFIX)
+        val theirs = code?.startsWith(FrameworkCodes.PREFIX) == true || node.text(RETRY) != null
+        val undecided = status >= PeerProblem.INTERNAL_ERROR || status == PeerProblem.TOO_MANY_REQUESTS
+        return code.takeIf { theirs || !undecided }
+    }
+
     private fun violationOf(node: JsonNode): Violation =
         Violation.of(node.text("path").orEmpty(), node.text("code").orEmpty(), node.text("message").orEmpty())
 
@@ -241,6 +255,9 @@ object Problems {
     }
 
     private const val RETRY = "retry"
+
+    /** The prefix of a problem's `type` that names a Wow code. */
+    private const val TYPE_PREFIX = "urn:wow:error:"
 
     /** The members RFC 9457 and Wow name; every other one is an extension. */
     private val MEMBERS = setOf(
