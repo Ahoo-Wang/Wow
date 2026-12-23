@@ -39,7 +39,7 @@ const ROWS = [
   { id: 'o3', status: 'PAID', warehouse: 'CN', amount: 3 },
 ];
 
-type View = 'all' | 'count' | 'board' | 'cursor';
+type View = 'all' | 'count' | 'paid' | 'board' | 'cursor';
 
 type Args = Record<string, unknown>;
 
@@ -94,6 +94,20 @@ async function viewQuery(
             },
             { id: 'count', title: 'Count', config: analysisConfig() },
             {
+              id: 'paid',
+              title: 'Paid',
+              config: analysisConfig({
+                filter: {
+                  op: 'and',
+                  children: [
+                    { field: 'status', operator: 'in', value: ['PAID'] },
+                  ],
+                },
+                sort: [{ alias: 'orders', direction: 'desc' }],
+                table: { columns: [], totals: true },
+              }),
+            },
+            {
               id: 'board',
               title: 'Board',
               config: {
@@ -117,7 +131,7 @@ async function viewQuery(
   );
   const registry = createViewToolRegistry();
   registry.registerSurface({
-    kind: view === 'count' ? 'analysis' : 'record',
+    kind: view === 'count' || view === 'paid' ? 'analysis' : 'record',
     targetId: 'view',
     surfaceRole: 'workbench',
     engine,
@@ -149,6 +163,10 @@ async function viewQuery(
   };
 }
 
+const PAID_TREE = {
+  op: 'and',
+  children: [{ field: 'status', operator: 'in', value: ['PAID'] }],
+} as const;
 const PAID = {
   conditions: [{ field: 'status', operator: 'in', value: ['PAID'] }],
 };
@@ -217,6 +235,83 @@ describe('view_query refuses what it does not read', () => {
       { record: { page: { index: 1, cursor: 'c' } } },
       'cursor',
       'this view pages by index',
+    ],
+    [
+      'a page beside the record, on a view that pages by index',
+      'all',
+      { page: { index: 2 } },
+      'page',
+      'give record.page as { index, size }',
+    ],
+    [
+      'an index in the record, on a view that pages by index',
+      'all',
+      { record: { index: 2 } },
+      'index',
+      'give record.page as { index, size }',
+    ],
+    [
+      'a cursor beside the record, on a view that pages by cursor',
+      'cursor',
+      { cursor: 'c' },
+      'cursor',
+      'give record.page as { cursor, size }',
+    ],
+    [
+      'a page beside a kanban',
+      'board',
+      { page: 2 },
+      'page',
+      'record.kanban.loadMoreLaneId',
+    ],
+    [
+      'a page size on an analysis',
+      'count',
+      { pageSize: 50 },
+      'pageSize',
+      'an analysis has no pages',
+    ],
+    [
+      'the filter in force, in a call that takes it off',
+      'paid',
+      { clearFilter: true, analysis: { filter: PAID_TREE, limit: 5 } },
+      'filter',
+      'of the call itself',
+    ],
+    [
+      'the filter in force, in the wrong place',
+      'paid',
+      { analysis: { filter: PAID_TREE } },
+      'filter',
+      'of the call itself',
+    ],
+    [
+      'the sort in force, in the wrong place',
+      'paid',
+      { analysis: { sort: [{ alias: 'orders', direction: 'desc' }] } },
+      'sort',
+      'of the call itself',
+    ],
+    [
+      'totals by the name view_inspect gives them, on a view that has none',
+      'count',
+      { analysis: { totalsEnabled: true } },
+      'totalsEnabled',
+      'give it as totals',
+    ],
+    [
+      'no totals by that name, on a view that has them',
+      'paid',
+      { analysis: { totalsEnabled: false } },
+      'totalsEnabled',
+      'give it as totals',
+    ],
+    [
+      'another lane by the name a configuration gives it',
+      'board',
+      { record: { kanban: { lane: 'warehouse' } } },
+      'lane',
+      'give it as laneField',
     ],
     [
       'an index beside a cursor',
@@ -349,6 +444,24 @@ describe('view_query takes what it reads, and what asks nothing', () => {
       'the first cards of a kanban',
       'board',
       { record: { page: { index: 1, size: 5 } } },
+    ],
+    [
+      'the board as view_inspect shows it, sent back whole',
+      'board',
+      {
+        record: {
+          layout: 'kanban',
+          kanban: { lane: 'status', laneField: 'status', lanes: [{ id: 'x' }] },
+          appliedFilterSummary: ['Status is PAID'],
+          lockedScopeFilterSummary: [],
+          hasUnappliedDraft: true,
+        },
+      },
+    ],
+    [
+      'the totals as they are, by the name view_inspect gives them',
+      'paid',
+      { analysis: { totalsEnabled: true, limit: 5 } },
     ],
     [
       'the question as view_inspect shows it, sent back whole',

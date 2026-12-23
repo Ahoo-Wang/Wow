@@ -174,6 +174,8 @@ describe('wow_query says what to write instead', () => {
     ['trace', { cursor: 'c' }, 'stateOptions.fromVersion'],
     ['list', { limit: 5 }, 'pagination.size'],
     ['state', { limit: 5 }, 'leave it out'],
+    ['state', { deletion: 'active' }, 'leave it out'],
+    ['state', GIVEN.filter, 'in place of aggregateId'],
     ['list', { target: { ...CUSTOMER, service: 'crm' } }, 'of the call itself'],
   ])('mode %s with %j: %s', async (mode, extra, instead) => {
     const { out } = await call('wow_query', { mode, ...BASE(mode), ...extra });

@@ -50,6 +50,7 @@ describe('a filter without a condition', () => {
     [{ logic: 'OR', operands: null }],
     [{ op: 'and', conditions: [] }],
     [{ op: 'match-all' }],
+    [{ mode: 'merge', op: 'and', children: [] }],
   ])('%j holds none', filter => {
     expect(holdsNoCondition(filter)).toBe(true);
   });

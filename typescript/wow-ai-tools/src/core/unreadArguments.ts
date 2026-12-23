@@ -73,7 +73,10 @@ const NO_CONDITION: ReadonlySet<unknown> = new Set([
   'match-all',
 ]);
 
-/** Whether a filter holds no condition, so that nothing of it is lost unread. */
+/**
+ * Whether a filter holds no condition, so that nothing of it is lost unread.
+ * Merged into another one it changes nothing; put in its place it clears it.
+ */
 export function holdsNoCondition(filter: unknown): boolean {
   return (
     saysNothing(filter) ||
@@ -81,6 +84,7 @@ export function holdsNoCondition(filter: unknown): boolean {
       Object.entries(filter).every(
         ([key, value]) =>
           saysNothing(value) ||
+          (key === 'mode' && value === 'merge') ||
           ((key === 'op' || key === 'logic') &&
             NO_CONDITION.has(String(value).toLowerCase())),
       ))

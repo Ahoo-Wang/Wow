@@ -115,7 +115,12 @@ const READS: Readonly<Record<WowQueryMode, ModeReads>> = {
 
 const A_STATE = 'use mode "state"';
 const A_TRACE = 'use mode "trace"';
-const RECORDS = 'use mode "single" or "list"';
+
+/** Rows are filtered, sorted and cut to fields; a state is read by its id. */
+const asRecords = (mode: WowQueryMode): string =>
+  mode === 'own_state'
+    ? 'use mode "single" or "list"'
+    : 'use mode "single" or "list", with the id as a filter { "op": "aggregate-id", "value": "<id>" } in place of aggregateId';
 
 const NEXT_COMMITS =
   'go on with the next of the answer before, as stateOptions.fromVersion';
@@ -142,10 +147,10 @@ const INSTEAD: Readonly<
         ? 'filter by a field of the dataset'
         : 'filter by it, { "op": "aggregate-id", "value": "<id>" }',
   includeState: A_TRACE,
-  filter: RECORDS,
-  sort: RECORDS,
-  projection: RECORDS,
-  deletion: RECORDS,
+  filter: asRecords,
+  sort: asRecords,
+  projection: asRecords,
+  deletion: 'leave it out, since a state says itself whether it is deleted',
   size: sizeOf,
   limit: sizeOf,
   cursor: mode =>
