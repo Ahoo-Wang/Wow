@@ -358,39 +358,6 @@ describe('drillConditions', () => {
     ]);
   });
 
-  it('asks for the empty string where a field offers no operator for it, to be refused in sight', () => {
-    const fields: FieldDefinition[] = [
-      {
-        name: 'warehouse',
-        label: 'Warehouse',
-        kind: 'string',
-        operators: [FilterOperator.EQ],
-      },
-    ];
-    const conditions = drillConditions(
-      analysisConfig({
-        groups: [
-          {
-            alias: 'warehouse',
-            field: 'warehouse',
-            type: AggregationGroupType.TERMS,
-          },
-        ],
-      }),
-      fields,
-      builtinFieldKindRegistry,
-      { warehouse: '' },
-      context,
-    );
-    expect(
-      validateFilter(
-        fields,
-        { op: 'and', children: conditions! },
-        builtinFieldKindRegistry,
-      ).map(found => found.code),
-    ).toEqual(['filter.operator.unsupported']);
-  });
-
   it('keeps the empty string under EQ for a kind that takes it for a value', () => {
     const code: FieldKind = {
       ...stringFieldKind,

@@ -293,6 +293,35 @@ describe('the follow-up menu on one group', () => {
     await waitFor(() => expect(menu()).toBeNull());
   });
 
+  /**
+   * A view opened under a condition its field refuses shows an issue and no
+   * records, so none of the three is offered, and a menu of nothing does not
+   * open (#10512). The press is let go: the next one is a press like any.
+   */
+  it('does not open over a group its field takes no condition for', async () => {
+    const base = ordersDefinition();
+    const { engine } = open({
+      definition: {
+        ...base,
+        fields: base.fields.map(field =>
+          field.name === 'warehouse'
+            ? { ...field, operators: [FilterOperator.CONTAINS] }
+            : field,
+        ),
+      },
+    });
+    const row = await groupRow();
+    fireEvent.click(row);
+    await nextTask();
+    expect(menu()).toBeNull();
+    fireEvent.keyDown(row, { key: 'Enter' });
+    await nextTask();
+    expect(menu()).toBeNull();
+    expect(engine.openRuntimes().map(runtime => runtime.kind)).toEqual([
+      'analysis',
+    ]);
+  });
+
   it('offers no records where no record view can be made', async () => {
     open({ kinds: ['analysis'] });
     fireEvent.click(await groupRow());

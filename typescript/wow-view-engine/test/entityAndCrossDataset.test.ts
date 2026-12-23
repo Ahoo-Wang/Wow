@@ -27,6 +27,7 @@ import {
   type AnalysisViewConfig,
   type DashboardViewConfig,
   type FieldDefinition,
+  type FilterLeaf,
 } from '../src/index.js';
 import { autoBindings, bindPanel } from '../src/dashboard/wiring.js';
 import { bindEntity } from '../src/ui/index.js';
@@ -140,34 +141,34 @@ describe('cross-entity dashboard wiring and cross-dataset analysis drill (D623/D
     ]);
   });
 
-  it('maps analysis group conditions onto a target dataset via ReferenceSemantic first, then field name', () => {
-    const analysisConfig: AnalysisViewConfig = {
-      kind: 'analysis',
-      filter: { op: 'and', children: [] },
-      filterMode: 'simple',
-      refresh: { interval: null },
-      limit: 20,
-      groups: [
-        {
-          type: AggregationGroupType.TERMS,
-          field: 'customer_id',
-          alias: 'customer_id',
-        },
-        {
-          type: AggregationGroupType.TERMS,
-          field: 'region',
-          alias: 'region',
-        },
-      ],
-      metrics: [{ type: AggregationMetricType.COUNT, alias: 'count' }],
-      sort: [],
-      layout: 'chart',
-      chart: { type: 'bar' },
-      table: { columns: [] },
-    };
+  const byRegion: AnalysisViewConfig = {
+    kind: 'analysis',
+    filter: { op: 'and', children: [] },
+    filterMode: 'simple',
+    refresh: { interval: null },
+    limit: 20,
+    groups: [
+      {
+        type: AggregationGroupType.TERMS,
+        field: 'customer_id',
+        alias: 'customer_id',
+      },
+      {
+        type: AggregationGroupType.TERMS,
+        field: 'region',
+        alias: 'region',
+      },
+    ],
+    metrics: [{ type: AggregationMetricType.COUNT, alias: 'count' }],
+    sort: [],
+    layout: 'chart',
+    chart: { type: 'bar' },
+    table: { columns: [] },
+  };
 
+  it('maps analysis group conditions onto a target dataset via ReferenceSemantic first, then field name', () => {
     const drilled = crossDatasetDrillConditions(
-      analysisConfig,
+      byRegion,
       orderWideFields,
       ticketWideFields,
       builtinFieldKindRegistry,
@@ -188,9 +189,9 @@ describe('cross-entity dashboard wiring and cross-dataset analysis drill (D623/D
 
     const partialDrill = crossDatasetDrillConditions(
       {
-        ...analysisConfig,
+        ...byRegion,
         groups: [
-          ...analysisConfig.groups,
+          ...byRegion.groups,
           {
             type: AggregationGroupType.TERMS,
             field: 'only_on_orders',
@@ -210,7 +211,7 @@ describe('cross-entity dashboard wiring and cross-dataset analysis drill (D623/D
     expect(partialDrill?.unmatched).toContain('only_on_orders');
     expect(
       crossDatasetDrillConditions(
-        analysisConfig,
+        byRegion,
         orderWideFields,
         [],
         builtinFieldKindRegistry,
@@ -219,6 +220,46 @@ describe('cross-entity dashboard wiring and cross-dataset analysis drill (D623/D
       ),
     ).toBeNull();
   });
+
+  it.each<[string, Omit<FieldDefinition, 'name' | 'label'>, FilterLeaf | null]>(
+    [
+      [
+        'a text cut to IN takes it by IN',
+        { kind: 'string', operators: [FilterOperator.IN] },
+        { field: 'region', operator: FilterOperator.IN, value: ['East'] },
+      ],
+      [
+        'an enum without that option does not take it',
+        { kind: 'enum', options: [{ value: 'West', label: 'West' }] },
+        null,
+      ],
+      [
+        'a text that offers neither does not take it',
+        { kind: 'string', operators: [FilterOperator.CONTAINS] },
+        null,
+      ],
+    ],
+  )(
+    'carries a group as the target field takes it: %s (#10512)',
+    (_what, region, taken) => {
+      const drilled = crossDatasetDrillConditions(
+        byRegion,
+        orderWideFields,
+        [ticketWideFields[1]!, { name: 'region', label: 'Region', ...region }],
+        builtinFieldKindRegistry,
+        { customer_id: 'cust-9', region: 'East' },
+        { timeZone: 'UTC' },
+      );
+      expect(drilled?.conditions).toEqual([
+        { field: 'buyer_id', operator: FilterOperator.EQ, value: 'cust-9' },
+        ...(taken ? [taken] : []),
+      ]);
+      expect(drilled?.matched.map(match => match.sourceField)).toEqual(
+        taken ? ['customer_id', 'region'] : ['customer_id'],
+      );
+      expect(drilled?.unmatched).toEqual(taken ? [] : ['region']);
+    },
+  );
 
   it('validates bindEntity keys and caches / invalidates / recovers dataset directory entries per fetcher', async () => {
     expect(() => bindEntity('invalid')).toThrow(/context\.aggregate/);

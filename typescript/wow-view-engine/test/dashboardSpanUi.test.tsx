@@ -23,6 +23,7 @@
 import {
   AggregationDateUnit,
   AggregationGroupType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import {
   cleanup,
@@ -148,6 +149,7 @@ function setup(
   config: DashboardViewConfig,
   onNavigate?: (to: ViewNavigation) => void,
   paged?: ViewSource['paged'],
+  definition: DataViewDefinition = orders(),
 ) {
   const source = testSource({
     ...(paged ? { paged } : {}),
@@ -158,7 +160,7 @@ function setup(
     ),
   });
   const engine = new ViewEngine({
-    resources: resourcesOf([orders(), overviewDefinition()], () => source),
+    resources: resourcesOf([definition, overviewDefinition()], () => source),
     store: new MemoryViewStore({
       instances: [
         ...views,
@@ -282,6 +284,33 @@ describe('a stretch of a panel’s time axis on a board (D33 Q52)', () => {
         'Filtered by Created; 1 panel updated.',
       ),
     );
+  });
+
+  it('offers the filter alone over a field that takes no stretch of time (#10512)', async () => {
+    const base = orders();
+    const { runtime, user } = setup(board(), vi.fn(), undefined, {
+      ...base,
+      fields: base.fields.map(field =>
+        field.name === 'createdAt'
+          ? { ...field, operators: [FilterOperator.LTE] }
+          : field,
+      ),
+    });
+    const rows = await days();
+    // Over one day there is nothing to offer, and no menu…
+    await user.click(rows[1]!);
+    expect(document.querySelector('[data-slot="drill-menu"]')).toBeNull();
+    // …and over a stretch what the board does with it, which asks nothing of
+    // the panel's own field.
+    await user.keyboard('{Shift>}');
+    await user.click(rows[3]!);
+    await user.keyboard('{/Shift}');
+    const items = within(await menu()).getAllByRole('menuitem');
+    expect(items.map(item => item.textContent)).toEqual([
+      'Set “Created” to this period',
+    ]);
+    await user.click(items[0]!);
+    expect(runtime().getSnapshot().filters.from).toEqual({ created: 'trend' });
   });
 
   it('opens a menu of the filter alone where the host gave no route', async () => {
