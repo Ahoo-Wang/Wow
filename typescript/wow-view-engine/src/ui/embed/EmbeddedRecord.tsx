@@ -41,8 +41,8 @@ import { useRecordDetail } from '../../react/useRecordDetail.js';
 import { useSearchBox } from '../../react/useSearchBox.js';
 
 /**
- * A record view on a business page: its rows and what they were
- * fetched under, and — as the host switched them on — its search, its
+ * A record view on a business page: its rows, how many match, what they
+ * were fetched under, and — as the host switched them on — its search, its
  * export and, in the interactive tier, the header sort, the pages, — with
  * the export — the row checks and — with `detail` — a record's detail,
  * read-only (G20).
@@ -189,8 +189,20 @@ export function EmbeddedRecord({
             {...(state?.title ? { name: state.title } : {})}
           />
         )}
-        {interactive && table.layout !== 'kanban' && (
-          <RecordPagination table={table} />
+        {/* How many match, in either tier: one page of more reads as all of
+            them otherwise. The pages themselves are a control. */}
+        {table.layout !== 'kanban' && (
+          <RecordPagination
+            table={table}
+            controls={interactive ? 'all' : 'none'}
+            {...(state?.title
+              ? {
+                  label: messages.label('label.panel.pagination', {
+                    title: state.title,
+                  }),
+                }
+              : {})}
+          />
         )}
       </>
     );

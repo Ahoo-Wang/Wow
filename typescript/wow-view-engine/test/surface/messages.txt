@@ -1,4 +1,4 @@
-# Message keys — 2346.
+# Message keys — 2349.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -1637,6 +1637,7 @@ label.history.undone
 label.image.failed
 label.image.link
 label.kanban.empty-lane
+label.kanban.empty-shown
 label.kanban.hint
 label.kanban.lane
 label.kanban.lane-field
@@ -2218,6 +2219,8 @@ record.summary.unsupported
 record.table.invalid
 runtime.dataset.unavailable
 runtime.kanban.counts-unavailable
+runtime.kanban.lanes-folded
+runtime.kanban.lanes-folded-one
 runtime.kind.not-declared
 runtime.options.unresolved
 runtime.query.failed

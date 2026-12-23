@@ -523,6 +523,7 @@ export type IssuePath = (string | number)[];
 |---|---|
 | `runtime.dataset.unavailable` | 数据正在同步或初始化中，请稍后重试。 |
 | `runtime.kanban.counts-unavailable` | 各栏的条数没取到，栏头只写已载入的张数。 |
+| `runtime.kanban.lanes-folded` | 收起了 {count} 栏，其中的记录没有显示。 |
 | `runtime.kind.not-declared` | {definition} 不提供 {kind} 视图。 |
 | `runtime.options.unresolved` | {source} 没有配置候选来源。 |
 | `runtime.query.failed` | 没能加载数据：{reason} |

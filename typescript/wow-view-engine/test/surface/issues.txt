@@ -1,4 +1,4 @@
-# Issue codes — 547.
+# Issue codes — 548.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -420,6 +420,7 @@ record.summary.unsupported
 record.table.invalid
 runtime.dataset.unavailable
 runtime.kanban.counts-unavailable
+runtime.kanban.lanes-folded
 runtime.kind.not-declared
 runtime.options.unresolved
 runtime.query.failed

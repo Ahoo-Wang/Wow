@@ -253,6 +253,10 @@ export const viewMessages = {
   // The same for a kanban's lanes (D83): the cards stay, the counts go.
   'runtime.kanban.counts-unavailable':
     'The lane counts could not be fetched, so each lane shows only the cards loaded.',
+  'runtime.kanban.lanes-folded':
+    '{count} lanes are folded away, and their records are not shown.',
+  'runtime.kanban.lanes-folded-one':
+    '1 lane is folded away, and its records are not shown.',
   'view.abandon.failed': 'That write could not be set aside.',
   'view.change.notify-failed':
     'A listener on view changes failed: {reason}. The list may be a revision behind.',
