@@ -579,11 +579,8 @@ function groupTexts(
 ): Record<string, string> {
   const texts: Record<string, string> = {};
   for (const { group, value, conditions } of groups) {
-    if (
-      group.field === undefined ||
-      conditions[0]?.operator === FilterOperators.IS_NULL
-    )
-      continue;
+    // A condition without a value asks for the records that have none.
+    if (group.field === undefined || conditions[0]?.value === null) continue;
     const instant =
       group.type === AggregationGroupTypes.DATE_HISTOGRAM
         ? bucketOf(group, value, { timeZone })?.from

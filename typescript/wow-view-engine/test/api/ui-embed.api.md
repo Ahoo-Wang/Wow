@@ -2949,6 +2949,7 @@ const enCatalogue: {
     'analysis.result.mixed-currency': string;
     'analysis.metric.currency-unchecked': string;
     'analysis.split.whole-failed': string;
+    'analysis.sort.direction-invalid': string;
     'analysis.sort.duplicate': string;
     'analysis.sort.root-group-first': string;
     'analysis.sort.metric-unsupported': string;

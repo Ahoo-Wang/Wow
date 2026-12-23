@@ -205,6 +205,25 @@ describe('localStorageSnapshot: two tabs over one storage', () => {
     expect(stored().instances.map(({ title }) => title)).toEqual(['A', 'B']);
   });
 
+  // A host's `newRequestId` that counts from the start on each page load.
+  it('keeps every view saved under a request id that comes again', async () => {
+    const context = { requestId: 'save-1' };
+    const first = await tab().create(board('First'), context);
+    const second = await tab().create(board('Second'), context);
+    expect(stored().instances).toEqual([first, second]);
+    expect([first.id, second.id]).toEqual([
+      `${first.definitionId}-save-1`,
+      `${first.definitionId}-save-1-1`,
+    ]);
+
+    // Deleted here, neither names the next view.
+    const page = tab();
+    await page.delete(first.id, '1', { requestId: 'd-1' });
+    await page.delete(second.id, '1', { requestId: 'd-2' });
+    const third = await page.create(board('Third'), context);
+    expect([first.id, second.id]).not.toContain(third.id);
+  });
+
   it("refuses tab B's stale save as a conflict carrying tab A's version", async () => {
     const a = tab();
     const created = await a.create(board(), { requestId: 'a-1' });

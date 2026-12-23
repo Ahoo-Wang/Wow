@@ -276,6 +276,10 @@ test('every committed ABI dump, API report and surface list is a surface record'
       '*/api/*.api',
       'typescript/*/test/api/*.api.md',
       'typescript/*/test/surface/*.txt',
+      '*/META-INF/spring-configuration-metadata.json',
+      ':!host',
+      'documentation/docs/en/reference/configuration.md',
+      'edge/http/src/test/resources/frozen/http-routes.json',
     ],
     { cwd: ROOT, encoding: 'utf8' },
   )
@@ -284,6 +288,8 @@ test('every committed ABI dump, API report and surface list is a surface record'
   assert.ok(tracked.some(path => path.endsWith('.api')));
   assert.ok(tracked.some(path => path.endsWith('.api.md')));
   assert.ok(tracked.some(path => path.endsWith('.txt')));
+  assert.ok(tracked.some(path => path.endsWith('-metadata.json')));
+  assert.ok(tracked.some(path => path.endsWith('/http-routes.json')));
   for (const path of tracked) assert.equal(isSurfaceFile(path), true, path);
   // The ABI dumps (decision D216): a removed line there is labelled too.
   for (const path of ['api/api/api/api.api', 'core/runtime/api/runtime.api'])
@@ -294,6 +300,7 @@ test('every committed ABI dump, API report and surface list is a surface record'
     'typescript/wow-client/test/surface.test.ts',
     'typescript/wow-client/test/api/root.api.ts',
     'documentation/docs/en/api/index.md',
+    'edge/openapi/src/test/resources/computed-inputs/manifest.json',
   ])
     assert.equal(isSurfaceFile(path), false, path);
 });
@@ -374,6 +381,129 @@ test('one removed line in each kind of surface record adds the label', () => {
     assert.ok(result, file.filename);
     assert.equal(result.file, file.filename);
     assert.ok(result.lines.length >= 1, file.filename);
+  }
+});
+
+const CACHE =
+  'extensions/cocache/src/main/resources/META-INF/spring-configuration-metadata.json';
+const RELAY =
+  'platform/console-relay/src/main/resources/META-INF/spring-configuration-metadata.json';
+const OPS =
+  'platform/ops/ops-server/src/main/resources/META-INF/spring-configuration-metadata.json';
+const HOST =
+  'host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json';
+const KEYS = 'documentation/docs/en/reference/configuration.md';
+const ROUTES = 'edge/http/src/test/resources/frozen/http-routes.json';
+
+test('a configuration key, a route or a header taken out or renamed adds the label', () => {
+  for (const [file, patch, gone] of [
+    // #10297's own page, whose title and body said nothing.
+    [
+      KEYS,
+      '@@ -330,9 +330,2 @@\n ## `wow.http`\n-## `wow.http.direct-ingress`\n-\n-| Key | Type | Default | Description |\n-| --- | --- | --- | --- |\n-| `wow.http.direct-ingress.enabled` | `Boolean` | `false` | Whether it runs. |\n-',
+      'wow.http.direct-ingress.enabled',
+    ],
+    // Below a map: only the page has it.
+    [
+      KEYS,
+      '@@ -700,2 +700,2 @@\n-| `wow.stores.<name>.database` | `String` |  | The database. |\n+| `wow.stores.<name>.schema` | `String` |  | The database. |',
+      'wow.stores.<name>.database',
+    ],
+    [
+      CACHE,
+      '@@ -7,3 +7,3 @@\n   "properties" : [ {\n-    "name" : "wow.cocache.publish",\n+    "name" : "wow.cocache.published",\n     "type" : "java.util.List<java.lang.String>",',
+      'wow.cocache.publish',
+    ],
+    [
+      ROUTES,
+      '@@ -16,3 +16,2 @@\n     "DELETE /shop/basket" : "a",\n-    "GET /wow/manifest" : "wow.manifest",\n     "GET /wow/openapi" : "wow.openapi",',
+      '"GET /wow/manifest" : "wow.manifest"',
+    ],
+    [
+      ROUTES,
+      '@@ -61,1 +61,1 @@\n-    "registered" : [ "GET /wow/internal/members", "GET /wow/node/standby" ],\n+    "registered" : [ "GET /wow/node/standby", "POST /wow/internal/parked" ],',
+      '"registered" : "GET /wow/internal/members"',
+    ],
+  ])
+    assert.deepEqual(
+      breakingSurfaceFiles([modified(file, patch)]),
+      [{ file, lines: [gone] }],
+      gone,
+    );
+});
+
+test('one more key or route, one that moved, a group, or other words add no label', () => {
+  for (const [why, files] of [
+    [
+      '#9530: a route more, in a list on one line',
+      {
+        [ROUTES]:
+          '@@ -53,3 +53,4 @@\n       "forward" : "/wow/internal/forward",\n+      "parked" : "/wow/internal/parked",\n       "signals" : "/wow/internal/signals",\n-    "registered" : [ "GET /wow/node/standby", "POST /wow/internal/forward" ],\n+    "registered" : [ "GET /wow/node/standby", "POST /wow/internal/forward", "POST /wow/internal/parked" ],',
+      },
+    ],
+    [
+      '#9528: keys that moved to another module, with their group',
+      {
+        [OPS]:
+          '@@ -1,12 +1,4 @@\n {\n-  "groups" : [ {\n-    "name" : "wow.console",\n-    "type" : "me.ahoo.wow.platform.console.ConsoleProperties",\n-  } ],\n-  "properties" : [ {\n-    "name" : "wow.console.view-store.enabled",\n-    "type" : "java.lang.Boolean",\n-  } ]\n+  "groups" : [ ],\n+  "properties" : [ ]\n }',
+        [RELAY]:
+          '@@ -0,0 +1,6 @@\n+  "properties" : [ {\n+    "name" : "wow.console.view-store.enabled",\n+    "type" : "java.lang.Boolean",\n+  } ]',
+      },
+    ],
+    [
+      'fe4f4be2fd: groups of the host, whose keys stay',
+      {
+        [HOST]:
+          '@@ -5,6 +5,2 @@\n   }, {\n-    "name" : "wow.clickhouse.query",\n-    "type" : "me.ahoo.wow.clickhouse.ClickHouseProperties$Query",\n-  }, {\n-    "name" : "wow.clickhouse.sink",\n     "type" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",',
+      },
+    ],
+    [
+      'a group renamed in another module',
+      {
+        [CACHE]:
+          '@@ -2,3 +2,3 @@\n   "groups" : [ {\n-    "name" : "wow.cocache",\n+    "name" : "wow.cache",\n     "type" : "me.ahoo.wow.cocache.WowCoCacheProperties",',
+      },
+    ],
+    [
+      'other words, another default and one more key',
+      {
+        [KEYS]:
+          '@@ -10,1 +10,2 @@\n-| `wow.ddl` | `Ddl` | `auto` | How the stores manage. |\n+| `wow.ddl` | `Ddl` | `validate` | How each store manages. |\n+| `wow.more` | `String` |  | More. |',
+        [CACHE]:
+          '@@ -12,4 +12,7 @@\n     "name" : "wow.cocache.ttl",\n-    "description" : "How long.",\n+    "description" : "How long it lives.",\n-  } ]\n+  }, {\n+    "name" : "wow.cocache.size",\n+    "type" : "java.lang.Integer"\n+  } ]',
+      },
+    ],
+    [
+      'a header behind the last one, which gives that a comma',
+      {
+        [ROUTES]:
+          '@@ -13,3 +13,4 @@\n     "etag" : "ETag",\n-    "rebuilding" : "Wow-Rebuilding"\n+    "rebuilding" : "Wow-Rebuilding",\n+    "more" : "Wow-More"\n   },',
+      },
+    ],
+  ])
+    assert.deepEqual(
+      breakingSurfaceFiles(
+        Object.entries(files).map(([file, patch]) => modified(file, patch)),
+      ),
+      [],
+      why,
+    );
+});
+
+test('a group of the metadata is told from a key by its type', () => {
+  const tracked = execFileSync('git', ['ls-files', '*-metadata.json'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter(isSurfaceFile);
+  assert.ok(tracked.length >= 6 && !tracked.includes(HOST));
+  for (const path of tracked) {
+    const { groups, properties } = JSON.parse(
+      readFileSync(join(ROOT, path), 'utf8'),
+    );
+    const bound = ({ type }) => /^[^<]*Properties/.test(type);
+    assert.ok(groups.every(bound) && !properties.some(bound), path);
   }
 });
 

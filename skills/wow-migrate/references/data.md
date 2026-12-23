@@ -41,7 +41,7 @@ Map every event the 9.x code can still produce, not only those the store holds t
 
 `compare` shows a wrong choice as `$deleted` or as fields 9.x changed and V10 did not.
 
-**A map change after an import needs a fresh target.** `import`, `--restart` included, passes over a stream the log already holds, as it was converted then: a fixed mapping reaches only aggregates imported anew. Import the aggregates a change touches into a fresh target, or remove them first, and compare again.
+**A map change after an import needs a fresh target.** `import`, `--restart` included, passes over a stream the log already holds, as it was converted then: a fixed mapping reaches only aggregates imported anew. Import into a fresh target, and compare again.
 
 ## The rehearsal
 

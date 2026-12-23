@@ -19,8 +19,8 @@ import {
 
 // Admits a release of the commit checked out at HEAD, the commit of a v* tag, or
 // refuses it with every reason it finds (RELEASING.md, "What a version must have
-// passed"). 1 to 3 bind every version, 4 a stable one, 5 a candidate and an
-// x.Y.0, 6 and 7 an x.Y.0 alone, and 2 asks more of a patch and an x.Y.0.
+// passed"). 1 to 3 bind every version, 4 and 8 a stable one, 5 a candidate and
+// an x.Y.0, 6 and 7 an x.Y.0 alone, and 2 asks more of a patch and an x.Y.0.
 //
 //   GITHUB_REPOSITORY=<owner/repo> node .github/scripts/release-admission.mjs --dry-run [<version>]
 //
@@ -72,6 +72,9 @@ import {
 //    ended, and principles.md marks no check as wanted by this version (缺).
 //    That it names a test for every article of the constitution is a test of
 //    ours, so the full ci.yml run holds it.
+// 8. The milestone of the version, `10.0.1`, or `10.1` or `10.1.0` for 10.1.0,
+//    has no open issue: what a stable version freezes cannot be put right after
+//    it. An x.Y.0 has one; a patch without one is only told so.
 //
 // ci.yml is the one CI workflow; its dispatch run turns every scope on, the
 // JVM jobs included, with their tests on JDK 25 and, as the floor, on JDK 21.
@@ -629,7 +632,7 @@ export async function admit({
   );
 
   let notes;
-  if (kind === 'patch' || kind === 'x.Y.0')
+  if (kind === 'patch' || kind === 'x.Y.0') {
     await ask('the release notes', async () => {
       notes = await fetchReleaseNotes(repo, ref.slice('refs/tags/'.length), {
         json,
@@ -637,6 +640,32 @@ export async function admit({
       });
       requireStableReleaseNotes(version, notes);
     });
+    await ask('the milestone', async () => {
+      const names = [version, version.replace(/\.0$/, '')];
+      const milestones = (
+        await pages(`repos/${repo}/milestones?state=all&per_page=100`)
+      )
+        .flat()
+        .filter(({ title }) => names.includes(title));
+      if (milestones.length === 0) {
+        const none = `no milestone is titled ${[...new Set(names)].join(' or ')}`;
+        assert.ok(
+          kind === 'patch',
+          `${none}, so nothing says what this version still lacks: give its milestone that title`,
+        );
+        log(`${none}: whether ${version} lacks something is left to you`);
+      }
+      for (const { number, title } of milestones) {
+        const open = (await issues(`state=open&milestone=${number}`))
+          .filter(issue => !issue.pull_request)
+          .map(issue => `#${issue.number}`);
+        assert.ok(
+          open.length === 0,
+          `the milestone ${title} has ${open.length} open issue(s): ${open.join(', ')}. Close each, or move it out of the milestone and say why in it`,
+        );
+      }
+    });
+  }
   const previous = previousReleaseTag(
     git('tag', '--merged', 'HEAD', '--list', 'v*').split('\n').filter(Boolean),
     version,
@@ -741,7 +770,7 @@ export async function admit({
       );
     });
     log(
-      'Left to you: whether an exception that ends with an event has ended, and going up and back between this version and the minor before it (from 10.1.0 on)',
+      'Left to you: whether an exception that ends with an event has ended, whether an issue that still holds lost the label `violates-principles` or was closed as not planned, and going up and back between this version and the minor before it (from 10.1.0 on)',
     );
   }
 

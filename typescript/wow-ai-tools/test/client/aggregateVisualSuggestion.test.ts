@@ -308,7 +308,12 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
         { field: 'state.status', operator: 'not-in', value: ['CANCELLED'] },
         { field: 'state.name', operator: 'is-null', value: null },
         { field: 'state.name', operator: 'is-not-null', value: null },
-        { field: 'state.name', operator: 'contains', value: 'Acme' },
+        {
+          field: 'state.name',
+          operator: 'contains',
+          value: 'Acme',
+          stringComparison: 'case-sensitive',
+        },
         { field: 'state.amount', operator: 'between', value: [10, 100] },
         { field: 'state.amount', operator: 'gt', value: 5 },
         { field: 'state.tags', operator: 'contains-all', value: ['vip'] },
@@ -610,7 +615,14 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
       operator: 'element-match',
       value: {
         op: 'and',
-        children: [{ field: 'sku', operator: 'starts-with', value: 'SKU-' }],
+        children: [
+          {
+            field: 'sku',
+            operator: 'starts-with',
+            value: 'SKU-',
+            stringComparison: 'case-sensitive',
+          },
+        ],
       },
     });
   });
@@ -809,6 +821,43 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
             field: 'state.orderDate',
             operator,
             value: { type: 'absolute', from },
+          },
+        ],
+      });
+    },
+  );
+
+  it.each([
+    ['left out, by case', undefined, 'case-sensitive'],
+    ['by case', 'case-sensitive', 'case-sensitive'],
+    ['in any case', 'case-insensitive', 'case-insensitive'],
+  ])(
+    'says how a condition compares text, for the view to hold to its field: %s',
+    async (_n, stringComparison, said) => {
+      const agg = setupAggTool();
+      const out = (await agg.execute(
+        {
+          target: TARGET,
+          filter: {
+            op: 'contains',
+            field: 'state.name',
+            value: 'acme',
+            ...(stringComparison ? { stringComparison } : {}),
+          },
+          metrics: [{ type: 'count', alias: 'cnt' }],
+        },
+        { signal: new AbortController().signal },
+      )) as Record<string, unknown>;
+      const cfg = (out.visualSuggestion as Record<string, unknown>)
+        .suggestedAnalysisConfig as Record<string, unknown>;
+      expect(cfg.filter).toEqual({
+        op: 'and',
+        children: [
+          {
+            field: 'state.name',
+            operator: 'contains',
+            value: 'acme',
+            stringComparison: said,
           },
         ],
       });

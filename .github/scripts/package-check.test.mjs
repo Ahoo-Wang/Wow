@@ -144,6 +144,35 @@ test('a dev catalog peer or a stray engines range is a problem', () => {
   );
 });
 
+test('fetcher as a dependency of a public package is a problem, as a peer it is none', () => {
+  const client = manifest('typescript/wow-client');
+  const problems = fields =>
+    manifestProblems(
+      { 'typescript/wow-client': { ...client, ...fields } },
+      manifest('.').engines.node,
+    );
+  assert.deepEqual(
+    problems({
+      dependencies: { '@ahoo-wang/fetcher': 'catalog:' },
+      optionalDependencies: { '@ahoo-wang/fetcher-eventstream': '^8.0.0' },
+    }),
+    ['@ahoo-wang/fetcher', '@ahoo-wang/fetcher-eventstream'].map(
+      name =>
+        `typescript/wow-client: ${name} is a dependency; make it a peer (catalog:peers), so that it is the host's own`,
+    ),
+  );
+  // Its own dependencies, and a client that is not the host's fetcher.
+  assert.deepEqual(
+    problems({
+      dependencies: {
+        ...client.dependencies,
+        '@ahoo-wang/cosec-fetcher': 'catalog:',
+      },
+    }),
+    [],
+  );
+});
+
 test("fetcher's declaration errors are labelled apart from ours", () => {
   const output = [
     "node_modules/@ahoo-wang/fetcher-openapi/dist/index.d.ts(4,15): error TS2834: Relative import paths need explicit file extensions in ECMAScript imports when '--moduleResolution' is 'node16' or 'nodenext'.",

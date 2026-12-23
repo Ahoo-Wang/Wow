@@ -20,12 +20,14 @@ import type {
   RecordSurfaceBinding,
   ViewToolRegistry,
 } from './types.js';
+import { filterRefusal } from './filterShape.js';
 import { handleAnalysisQuery } from './queryAnalysis.js';
 import { handleRecordQuery } from './queryRecord.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
   formatBoundedList,
+  isRecordObject,
   resolveJsonText,
   toolError,
   toToolJsonObject,
@@ -72,7 +74,7 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
       type: 'object',
       additionalProperties: false,
       description:
-        'Filter patch using { mode?: "merge"|"replace", op?: "and"|"or"|"nor", conditions: [{ field, operator, value }] }. "nor" matches what none of the conditions match. In "merge" mode, conditions on a field already in the current group replace the existing condition instead of duplicating it. Also accepts FilterTree / Wow FilterExpression shapes; a filter that cannot be read as written is refused and nothing changes.',
+        'Filter patch using { mode?: "merge"|"replace", op?: "and"|"or"|"nor", conditions: [{ field, operator, value }] }. "nor" matches what none of the conditions match. In "merge" mode, conditions on a field already in the current group replace the existing condition instead of duplicating it. Also accepts FilterTree / Wow FilterExpression shapes; a filter that cannot be read or held as written is refused and nothing changes. The time zone of days, how a field compares text and where a search looks are the view\'s own: leave timeZone, stringComparison, fields and mode out of an expression to take them.',
       properties: {
         mode: { type: 'string', enum: ['merge', 'replace'] },
         op: {
@@ -254,6 +256,14 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
         'analysis',
       ]);
       if (!resolved.ok) return resolved.error;
+      if (
+        args.filter !== undefined &&
+        args.filter !== null &&
+        !isRecordObject(args.filter)
+      )
+        return filterRefusal(
+          'The "filter" is no object, and could not be read. Nothing was changed.',
+        );
       const { entry } = resolved;
       const binding = entry.binding as
         RecordSurfaceBinding | AnalysisSurfaceBinding;
