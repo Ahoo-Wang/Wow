@@ -23,6 +23,7 @@ import {
   PROBLEM_TYPE_PREFIX,
   WowProblemError,
 } from './problem.js';
+import { PROBLEM_NUMBERS } from './recordNumbers.js';
 import {
   END_EVENT,
   eventsOf,
@@ -240,7 +241,12 @@ export function resumableQueryRows<T>(
     try {
       return eventsOf(
         from,
-        isRow,
+        event =>
+          isRow(event)
+            ? from.numbers
+            : event === ERROR_EVENT
+              ? PROBLEM_NUMBERS
+              : {},
         event => isRow(event) || event === END_EVENT || event === ERROR_EVENT,
       );
     } catch (error) {

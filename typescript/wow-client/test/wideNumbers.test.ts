@@ -14,24 +14,27 @@
 /**
  * `RequestOptions.wideNumbersAsText`: a number of an answer that a `number`
  * does not hold is its digits wherever it stands, and what is sent, and every
- * other number, is as without it. And a snapshot's schedules, read so by every
- * state client.
+ * other number, is as without it. And what is read so unasked: the rule of a
+ * schedule, by every reader of a record, and what a rejection gives.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CommandClient,
   type CommandRejectedError,
+  type CommittedEvent,
   type CommandRequest,
   EventQueryClient,
   OwnStateClient,
+  type QueryModelClient,
   type RequestOptions,
+  type Snapshot,
   SnapshotQueryClient,
   StateClient,
   textNumbersBy,
   type WowProblemError,
 } from '../src/index.js';
-import { filter } from '../src/dsl.js';
+import { filter, type QueryModelDescriptor } from '../src/dsl.js';
 import { ServiceRoutes } from '../src/routes.js';
 import { sseResponse, stubFetch } from './fixtures/fetchStub';
 import { client, result } from './fixtures/clients';
@@ -219,26 +222,256 @@ describe('a wide number no mark names', () => {
   });
 });
 
-it('a schedule past what a number holds is its digits in every state read, unasked', async () => {
-  const last = '9223372036854775807';
-  stubFetch(
-    json(
-      `{"state":{"no":${WIDE}},"schedules":{"expiry":{"type":"after","millis":${last}},"at":{"type":"at","epochMillis":${WIDE}},"soon":{"type":"after","millis":60000}}}`,
-    ),
+describe('the rule of a schedule, whose shape is the framework’s (#10547)', () => {
+  const LAST = '9223372036854775807';
+  const RULES = {
+    expiry: { type: 'after', millis: LAST },
+    at: { type: 'at', epochMillis: WIDE },
+    soon: { type: 'after', millis: 60_000 },
+  };
+  const rule = (of: object) =>
+    JSON.stringify(of).replace(/"(\d+)"/, (_, digits: string) => digits);
+  const SCHEDULES = `{${Object.entries(RULES)
+    .map(([key, of]) => `"${key}":${rule(of)}`)
+    .join()}}`;
+  const RECORD = `{"state":{"no":${WIDE}},"schedules":${SCHEDULES}}`;
+  const rows = (row: string) => () =>
+    sseResponse(`data: ${row}\n\nevent: end\ndata: {"reason":"complete"}\n\n`);
+  /** A type of which nothing is known, one that has marks, as a generated one, and one that marks all its events alike. */
+  const TYPES = [
+    { context: 'c', name: 'a' },
+    TYPE,
+    { ...TYPE, textNumbers: { events: { '*': { marked: true } } } },
+  ] as const;
+  const field = (path: string) => ({ path, types: ['integer'] });
+  /** As a service describes both models: no rule of an event's. */
+  const DESCRIPTOR = {
+    snapshot: {
+      model: 'snapshot',
+      fields: [field('version')],
+      dynamic: ['epochMillis', 'millis'].map(name => ({
+        ...field(''),
+        pattern: `schedules.{key}.${name}`,
+      })),
+    },
+    events: {
+      model: 'events',
+      fields: [field('version')],
+      elements: [{ path: 'events' }],
+      dynamic: [],
+    },
+  } as unknown as Record<'snapshot' | 'events', QueryModelDescriptor>;
+  /** As one on Elasticsearch does, which lists no key of `schedules`. */
+  const KEYLESS = { ...DESCRIPTOR.snapshot, dynamic: [] };
+
+  type Type = (typeof TYPES)[number];
+  const first = async <R>(read: Promise<{ list: readonly R[] }>) =>
+    (await read).list[0]!;
+
+  it.each<[string, () => Response, (type: Type) => Promise<Snapshot>]>([
+    ['a state', json(RECORD), type => new StateClient(type, client()).get('1')],
+    [
+      'the caller’s own state',
+      json(RECORD),
+      type => new OwnStateClient(type, client()).getOwn(),
+    ],
+    [
+      'a list',
+      json(page(RECORD)),
+      type => first(new SnapshotQueryClient(type, client()).list(matchAll)),
+    ],
+    [
+      'a list, once described',
+      json(page(RECORD)),
+      type =>
+        first(
+          new SnapshotQueryClient(type, client())
+            .withDescriptor(DESCRIPTOR.snapshot)
+            .list(matchAll),
+        ),
+    ],
+    [
+      'a list, once described by a store that lists no key of a map',
+      json(page(RECORD)),
+      type =>
+        first(
+          new SnapshotQueryClient(type, client())
+            .withDescriptor(KEYLESS)
+            .list(matchAll),
+        ),
+    ],
+    [
+      'a page',
+      json(`{"list":[${RECORD}],"total":1}`),
+      type => first(new SnapshotQueryClient(type, client()).paged(matchAll)),
+    ],
+    [
+      'a page of a cursor',
+      json(`{"list":[${RECORD}],"nextCursor":null}`),
+      type => first(new SnapshotQueryClient(type, client()).cursor(matchAll)),
+    ],
+    [
+      'one record',
+      json(RECORD),
+      async type =>
+        (await new SnapshotQueryClient(type, client()).single(matchAll))!,
+    ],
+    [
+      'a stream',
+      rows(RECORD),
+      async type =>
+        (
+          await (
+            await new SnapshotQueryClient(type, client()).stream(matchAll)
+          )
+            .getReader()
+            .read()
+        ).value!,
+    ],
+  ])('is its digits past a number in %s', async (_from, respond, read) => {
+    stubFetch(respond);
+    for (const type of TYPES) {
+      const { schedules, state } = await read(type);
+      expect(schedules).toEqual(RULES);
+      // The state's own is what the type's marks say.
+      expect(state).toEqual({ no: Number(WIDE) });
+    }
+  });
+
+  const SET = `{"name":"wow.schedule.ScheduleSet","revision":1,"body":{"key":"at","rule":${rule(RULES.at)},"commandType":"c.a.X","command":${STORED}}}`;
+  const SET_BODY = {
+    rule: RULES.at,
+    // No schema of the event describes the command it holds.
+    command: { ...DIGITS, marked: 5 },
+  };
+  const COMMIT = `{"events":[${SET},${EVENT('c.a.Named')}]}`;
+  it.each<
+    [string, () => Response, (type: Type) => Promise<readonly CommittedEvent[]>]
+  >([
+    [
+      'a trace',
+      json(`{"next":null,"commits":[${COMMIT}]}`),
+      async type =>
+        (await new StateClient(type, client()).trace('1')).commits[0]!.events,
+    ],
+    [
+      'a list',
+      json(page(COMMIT)),
+      async type =>
+        (await first(new EventQueryClient(type, client()).list(matchAll)))
+          .events,
+    ],
+    [
+      'a list, once described',
+      json(page(COMMIT)),
+      async type =>
+        (
+          await first(
+            new EventQueryClient(type, client())
+              .withDescriptor(DESCRIPTOR.events)
+              .list(matchAll),
+          )
+        ).events,
+    ],
+  ])(
+    'is its digits past a number in the event that sets it, as its command is, of %s',
+    async (_from, respond, read) => {
+      stubFetch(respond);
+      for (const type of TYPES) {
+        const [set, named] = await read(type);
+        expect(set!.body).toMatchObject(SET_BODY);
+        // The type's own events are what its marks say.
+        expect(named!.body).toMatchObject({
+          no: Number(WIDE),
+          marked: type === TYPES[0] ? 5 : '5',
+        });
+      }
+    },
   );
-  const type = { context: 'c', name: 'a' };
-  for (const { schedules, state } of [
-    await new StateClient(type, client()).get('1'),
-    await new OwnStateClient(type, client()).getOwn(),
-  ]) {
-    expect(schedules).toEqual({
-      expiry: { type: 'after', millis: last },
-      at: { type: 'at', epochMillis: WIDE },
-      soon: { type: 'after', millis: 60_000 },
+
+  it('leaves the rest of a type that has no marks to its descriptor', async () => {
+    const [type] = TYPES;
+    const describing = (
+      model: 'snapshot' | 'events',
+      ...paths: readonly string[]
+    ) => ({
+      ...DESCRIPTOR[model],
+      fields: paths.map(field) as unknown as QueryModelDescriptor['fields'],
     });
-    // The state's own is what the type's marks say, as before.
-    expect(state).toEqual({ no: Number(WIDE) });
-  }
+    stubFetch(
+      json(
+        page(
+          `{"state":{"no":${WIDE}},"access":{"level":${WIDE}},"events":[{"name":"c.a.Named","body":{"no":${WIDE}}},${SET}]}`,
+        ),
+      ),
+    );
+    const snapshots = new SnapshotQueryClient(type, client());
+    const { state } = await first(
+      snapshots
+        .withDescriptor(describing('snapshot', 'state.no'))
+        .list(matchAll),
+    );
+    expect(state).toEqual({ no: WIDE });
+    const commits = new EventQueryClient(type, client());
+    const { access, events } = await first(
+      commits
+        .withDescriptor(describing('events', 'events.body.no', 'access.level'))
+        .list(matchAll),
+    );
+    expect(access).toEqual({ level: WIDE });
+    expect(events[0]!.body).toEqual({ no: WIDE });
+    expect(events[1]!.body).toMatchObject(SET_BODY);
+  });
+
+  it('keeps what a descriptor says of a schedule beyond the framework’s own', async () => {
+    const newer = {
+      ...DESCRIPTOR.snapshot,
+      dynamic: [
+        ...DESCRIPTOR.snapshot.dynamic,
+        { ...field(''), pattern: 'schedules.{key}.periodMillis' },
+      ],
+    } as unknown as QueryModelDescriptor;
+    const rule = `{"type":"every","periodMillis":${WIDE},"millis":${WIDE}}`;
+    stubFetch(json(page(`{"schedules":{"a":${rule}}}`)));
+    const { schedules } = await first(
+      new SnapshotQueryClient(TYPES[0], client())
+        .withDescriptor(newer)
+        .list(matchAll),
+    );
+    expect(schedules).toEqual({
+      a: { type: 'every', periodMillis: WIDE, millis: WIDE },
+    });
+  });
+
+  it('goes back in a filter as the number it spells', async () => {
+    const { requests } = stubFetch(json(page(RECORD)));
+    for (const type of TYPES) {
+      const snapshots: QueryModelClient<Snapshot> = new SnapshotQueryClient(
+        type,
+        client(),
+      );
+      for (const each of [snapshots, snapshots.withDescriptor(KEYLESS)]) {
+        await each.list({
+          filter: filter.eq('schedules.at.epochMillis', WIDE),
+        });
+      }
+    }
+    expect(requests).toHaveLength(2 * TYPES.length);
+    for (const { text } of requests) expect(text).toContain(`"value":${WIDE}`);
+  });
+
+  it('leaves the digits a filter compares a text of another event with as text', async () => {
+    const { requests } = stubFetch(json(page(COMMIT)));
+    for (const type of TYPES) {
+      for (const path of ['body.rule', 'body.command.code']) {
+        await new EventQueryClient(type, client()).list({
+          filter: filter.elementMatch('events', filter.eq(path, '42')),
+        });
+      }
+    }
+    expect(requests).toHaveLength(2 * TYPES.length);
+    for (const { text } of requests) expect(text).toContain('"value":"42"');
+  });
 });
 
 describe('what a rejection gives beside its code, which no schema describes', () => {
@@ -253,7 +486,7 @@ describe('what a rejection gives beside its code, which no schema describes', ()
     ...result('rejected'),
     error: { code: 'c.a.full', message: 'full', extensions: '#' },
   }).replace('"#"', `{${EXTENSIONS}}`);
-  const PROBLEM = `{"type":"urn:wow:error:c.a.full","title":"Full","status":422,"code":"c.a.full","version":3,"violations":[{"path":"a","code":"max","message":"m","params":{"max":5}}],${EXTENSIONS},"result":${rejected}}`;
+  const PROBLEM = `{"type":"urn:wow:error:c.a.full","title":"Full","status":422,"code":"c.a.full","version":3,"violations":[{"path":"a","code":"max","message":"m"}],${EXTENSIONS},"result":${rejected}}`;
   const problem = () =>
     new Response(PROBLEM, {
       status: 422,
@@ -298,6 +531,15 @@ describe('what a rejection gives beside its code, which no schema describes', ()
           .list(matchAll)
           .catch((error: WowProblemError) => error.problem.extensions),
     ],
+    [
+      'the error event of a query stream',
+      () => sseResponse(`event: error\ndata: ${PROBLEM}\n\n`),
+      async () =>
+        (await new SnapshotQueryClient(TYPE, client()).stream(matchAll))
+          .getReader()
+          .read()
+          .catch((error: WowProblemError) => error.problem.extensions),
+    ],
   ])(
     'comes with every digit from %s, and a small number as one (#10629)',
     async (_from, respond, read) => {
@@ -307,14 +549,29 @@ describe('what a rejection gives beside its code, which no schema describes', ()
   );
 
   it('leaves what Wow names in a problem as it was', async () => {
-    stubFetch(problem);
-    const error = await new SnapshotQueryClient(TYPE, client())
-      .list(matchAll)
-      .catch((caught: unknown) => caught);
-    expect((error as WowProblemError).problem).toMatchObject({
-      status: 422,
-      version: 3,
-      violations: [{ params: { max: 5 } }],
-    });
+    const refusedBy = async (body: string) => {
+      stubFetch(
+        () =>
+          new Response(body, {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      );
+      return (await new SnapshotQueryClient(TYPE, client())
+        .list(matchAll)
+        .catch((caught: unknown) => caught)) as WowProblemError;
+    };
+    for (const other of [`"other":${WIDE}`, `"extensions":{"other":${WIDE}}`]) {
+      const { problem } = await refusedBy(
+        `{"status":403,"version":${WIDE},${other}}`,
+      );
+      expect(problem).toMatchObject({
+        version: Number(WIDE),
+        extensions: { other: WIDE },
+      });
+    }
+    // A gateway's own code is a number, and no code of Wow's.
+    const foreign = await refusedBy(`{"status":403,"code":${WIDE}}`);
+    expect(foreign.code).toBeUndefined();
   });
 });
