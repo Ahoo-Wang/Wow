@@ -286,7 +286,13 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         // By the storage, and by the core, which orders by a metric itself after a dense fill it computes.
         listOf(
             AggregationGroup.Terms(QueryField(ID), "group"),
-            AggregationGroup.DateHistogram(CREATED_AT, "group", AggregationDateUnit.DAY, timeZone = "UTC", dense = true),
+            AggregationGroup.DateHistogram(
+                CREATED_AT,
+                "group",
+                AggregationDateUnit.DAY,
+                timeZone = "UTC",
+                dense = true,
+            ),
         ).forEach { group ->
             listOf("group", "count").forEach { by ->
                 val label = "${group.javaClass.simpleName} by $by"

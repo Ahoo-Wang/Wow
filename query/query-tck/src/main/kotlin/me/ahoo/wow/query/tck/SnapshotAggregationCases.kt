@@ -322,9 +322,8 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
             fixture.aggregate(byStatus(3)).map { it.path("status").stringValue() }
                 .assert().containsExactly("CANCELLED", "NEW", "PAID")
             // A sort that names no limit asks for no top N either: past the default limit it is refused, not cut.
-            val many = given(
-                (0..AggregationQuery.DEFAULT_LIMIT).map { snapshot("g$it", """{"name":"n${100 + it}","amount":$it}""") },
-            )
+            fun named(amount: Int) = snapshot("g$amount", """{"name":"n${100 + amount}","amount":$amount}""")
+            val many = given((0..AggregationQuery.DEFAULT_LIMIT).map(::named))
             fun sorted(by: String, limit: Int? = null, from: Int = 0) = AggregationQuery.builder()
                 .filter(GreaterThanOrEqualFilter(AMOUNT, from))
                 .terms("state.name", "name")
