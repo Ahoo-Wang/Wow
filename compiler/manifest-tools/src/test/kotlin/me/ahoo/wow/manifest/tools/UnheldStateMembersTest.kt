@@ -54,6 +54,7 @@ import java.time.OffsetDateTime
 import java.util.ArrayDeque
 import java.util.Collections
 import java.util.Date
+import java.util.EnumSet
 import java.util.LinkedList
 import java.util.Queue
 import java.util.TreeSet
@@ -62,6 +63,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.properties.Delegates
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+
+typealias HiddenLines = MutableSet<String>
 
 /**
  * A state's member a sourcing function can assign is held by its snapshot only when Wow's JSON writes it and reads it
@@ -465,6 +468,81 @@ class UnheldStateMembersTest {
         fun waitingOf(): List<Line> = waiting.toList()
     }
 
+    /** An element's class the build has no sample of: its constructor checks its text. */
+    data class LineId(val value: String) {
+        init {
+            require(value.startsWith("line-"))
+        }
+    }
+
+    class HiddenIds(val id: String = "i") {
+        private val refunded = mutableSetOf<LineId>()
+
+        fun refund(line: LineId) {
+            refunded += line
+        }
+
+        fun refundedOf(): Set<LineId> = refunded.toSet()
+    }
+
+    class ShownIds(val id: String = "i") {
+        val ids: MutableSet<LineId> = mutableSetOf()
+    }
+
+    class HiddenFullSet(val id: String = "i") {
+        private val open: MutableSet<Region> = EnumSet.allOf(Region::class.java)
+
+        fun close(region: Region) {
+            open -= region
+        }
+
+        fun openOf(): Set<Region> = open.toSet()
+    }
+
+    class Counter {
+        var count: Int = 0
+    }
+
+    class HiddenCounters(val id: String = "i") {
+        private val counters = Array(2) { Counter() }
+
+        fun count(index: Int) {
+            counters[index].count += 1
+        }
+
+        fun countsOf(): List<Int> = counters.map { it.count }
+    }
+
+    class HiddenAlias(val id: String = "i") {
+        private val refunded: HiddenLines = mutableSetOf()
+
+        fun refund(line: String) {
+            refunded += line
+        }
+
+        fun refundedOf(): Set<String> = refunded.toSet()
+    }
+
+    open class HiddenOfBound<C : MutableSet<String>>(private val refunded: C) {
+        fun refund(line: String) {
+            refunded += line
+        }
+
+        fun refundedOf(): Set<String> = refunded.toSet()
+    }
+
+    class HiddenBound(val id: String = "i") : HiddenOfBound<MutableSet<String>>(mutableSetOf())
+
+    open class OverriddenSet {
+        open val seen: MutableSet<String> = mutableSetOf()
+    }
+
+    class OverridingSet(val id: String = "i") : OverriddenSet() {
+        override val seen: MutableSet<String> = mutableSetOf()
+    }
+
+    class HolderIncludesId(@field:JsonIncludeProperties("id") val held: ShownSet = ShownSet())
+
     class ShownSet(val id: String = "i") {
         val seen: MutableSet<String> = mutableSetOf()
     }
@@ -567,6 +645,22 @@ class UnheldStateMembersTest {
     }
 
     @ParameterizedTest(name = "{0}")
+    @MethodSource("filled")
+    fun `a val whose collection fills unseen should fail the generation, with its own ways out (#10405)`(
+        name: String,
+        state: Any,
+        valueOf: (Any) -> Any?,
+        site: String,
+    ) {
+        complete(state.javaClass).exceptionOrNull()?.message.assert().describedAs(name).isNotNull()
+            .contains("States with a val whose collection a sourcing function can fill unseen: shop.plan state", site)
+            .contains("Make it a public val that is not ignored, or a var with a private setter")
+            .doesNotContain("by lazy")
+        valueOf(roundTrip(state)).assert().describedAs("$name: its snapshot does not hold it")
+            .isNotEqualTo(valueOf(state))
+    }
+
+    @ParameterizedTest(name = "{0}")
     @MethodSource("accepted")
     fun `a state whose assigned members its snapshot holds should build`(
         name: String,
@@ -588,10 +682,7 @@ class UnheldStateMembersTest {
     }
 
     @Test
-    fun `a val holding a mutable collection should be refused with the two ways out`() {
-        complete(HiddenSet::class.java).exceptionOrNull()?.message.assert().isNotNull()
-            .contains("${HiddenSet::class.java.name}#refunded")
-            .contains("make it a public val that is not ignored, or a var with a private setter")
+    fun `a mutable index a constructor derives should be refused, since what is added to it alone shows nowhere`() {
         complete(DerivedIndex::class.java).exceptionOrNull()?.message.assert().isNotNull()
             .contains("${DerivedIndex::class.java.name}#bySku")
     }
@@ -1456,10 +1547,11 @@ class UnheldStateMembersTest {
         ) = Arguments.of(state.javaClass.simpleName, state, valueOf, "${owner.name}#$member (${why.text})")
 
         @JvmStatic
-        fun refused(): List<Arguments> = ignored() + unseenOrUnread() + held() + filled()
+        fun refused(): List<Arguments> = ignored() + unseenOrUnread() + held()
 
         /** Vals a sourcing function fills, what is added showing nowhere in Wow's JSON (#10405). */
-        private fun filled(): List<Arguments> = listOf(
+        @JvmStatic
+        fun filled(): List<Arguments> = listOf(
             row(IgnoredMutableList().also { it.seen += 1 }, "seen", Why.COLLECTION) { (it as IgnoredMutableList).seen },
             row(HiddenSet().also { it.refund("a") }, "refunded", Why.COLLECTION) { (it as HiddenSet).refundedOf() },
             row(HiddenInBase().also { it.refund("a") }, "refunded", Why.COLLECTION, HiddenSet::class.java) {
@@ -1474,6 +1566,22 @@ class UnheldStateMembersTest {
             row(HiddenArray().also { it.fill(1, 3) }, "slots", Why.COLLECTION) { (it as HiddenArray).slotsOf() },
             row(HiddenQueue().also { it.wait(Line("a")) }, "waiting", Why.COLLECTION) {
                 (it as HiddenQueue).waitingOf()
+            },
+            row(HiddenIds().also { it.refund(LineId("line-1")) }, "refunded", Why.COLLECTION) {
+                (it as HiddenIds).refundedOf()
+            },
+            row(HiddenFullSet().also { it.close(Region.EU) }, "open", Why.COLLECTION) {
+                (it as HiddenFullSet).openOf()
+            },
+            row(HiddenCounters().also { it.count(0) }, "counters", Why.COLLECTION) {
+                (it as HiddenCounters).countsOf()
+            },
+            row(HiddenAlias().also { it.refund("a") }, "refunded", Why.COLLECTION) { (it as HiddenAlias).refundedOf() },
+            row(HiddenBound().also { it.refund("a") }, "refunded", Why.COLLECTION, HiddenOfBound::class.java) {
+                (it as HiddenBound).refundedOf()
+            },
+            row(HolderIncludesId().also { it.held.seen += "a" }, "seen", Why.COLLECTION, ShownSet::class.java) {
+                (it as HolderIncludesId).held.seen
             },
             row(HolderIgnoresSet().also { it.held.seen += "a" }, "seen", Why.COLLECTION, ShownSet::class.java) {
                 (it as HolderIgnoresSet).held.seen
@@ -1579,6 +1687,8 @@ class UnheldStateMembersTest {
                 (it as ShownCollections).let { shown -> shown.lines to shown.tags }
             },
             accepted(NotFilled()) { (it as NotFilled).allOf() },
+            accepted(ShownIds().also { it.ids += LineId("line-1") }) { (it as ShownIds).ids },
+            accepted(OverridingSet().also { it.seen += "a" }) { (it as OverridingSet).seen },
             accepted(InternalAlone().also { it.region = "eu" }) { (it as InternalAlone).region },
         )
 

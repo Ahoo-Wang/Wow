@@ -79,11 +79,7 @@ internal object UnheldStateMembers {
         ),
         PARTIAL_INCLUDE("omitted for some values by @JsonInclude, whose snapshot reads back its construction value"),
         NULLS_HANDLING("skips or replaces null via @JsonSetter(nulls), whose snapshot reads back another value"),
-        COLLECTION(
-            "a val whose mutable collection, map or array takes an element without a change in what Wow's JSON writes: " +
-                "make it a public val that is not ignored, or a var with a private setter, or type it read-only " +
-                "where nothing fills it"
-        ),
+        COLLECTION("a val whose mutable collection, map or array changes without a change in what Wow's JSON writes"),
     }
 
     /**
@@ -155,8 +151,15 @@ internal object UnheldStateMembers {
             .distinctBy { listOf(it.type, it.name, it.why) }
     }
 
-    /** The failure of [problems]: each state's members, the cause and the two ways out. */
-    fun problem(found: List<Found>): String =
+    /** The failure of [problems]: each state's members, the cause and the ways out, a val's collection by its own. */
+    fun problem(found: List<Found>): String {
+        val (filled, assigned) = found.partition { it.why == Why.COLLECTION }
+        val assignedProblem = assigned.takeIf { it.isNotEmpty() }?.let(::assignedProblem)
+        return listOfNotNull(assignedProblem, filled.takeIf { it.isNotEmpty() }?.let(UnheldCollections::problem))
+            .joinToString(" ")
+    }
+
+    private fun assignedProblem(found: List<Found>): String =
         "States whose classes hold a value a sourcing function can assign that Wow's JSON does not write and read " +
             "back: " + found.groupBy { it.label }.entries.joinToString("; ") { (label, members) ->
                 "$label: ${members.joinToString(", ")}"

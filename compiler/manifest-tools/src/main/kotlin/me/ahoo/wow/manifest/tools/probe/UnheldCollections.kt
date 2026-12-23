@@ -25,7 +25,10 @@ import kotlin.reflect.KProperty
 import kotlin.reflect.KType
 import kotlin.reflect.KVisibility
 import kotlin.reflect.full.declaredMemberProperties
+import kotlin.reflect.full.isSubtypeOf
+import kotlin.reflect.full.withNullability
 import kotlin.reflect.jvm.javaField
+import kotlin.reflect.typeOf
 import java.lang.reflect.Array as JvmArray
 import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
 
@@ -39,9 +42,9 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  * the `val` when the instance's JSON stays as it was. One a getter shows is not refused: the JSON changes, a state read
  * back from it writes another, and the kernel replays the log instead (`EventCodec.decodeState`).
  *
- * Not told, since the build cannot be sure: a class it makes no instance of, or no element for (told to the caller's
- * `warn`, [UnprobedClasses]); a field of a Java class; a collection inside another mutable object, a delegate's among
- * them; a type that does not say it is mutable, such as one Kotlin infers from Java's.
+ * Not refused, since the build cannot be sure, and told to the caller's `warn`: a val of a class it makes no instance
+ * of ([UnprobedClasses]), and one it can neither add to nor take from. Not told: a field of a Java class; a collection
+ * inside another mutable object, a delegate's among them; one of a platform type, which Kotlin infers from Java's.
  */
 internal object UnheldCollections {
     /** What a val is, to be asked of an instance: declared by [declaring] as [name], in [field], of the type [held]. */
@@ -56,7 +59,10 @@ internal object UnheldCollections {
                     false -> true
                     null -> {
                         if (owner.properties.none { it.written && it.internalName == member.name }) {
-                            UnprobedClasses.reasonOf(owner.type)?.let { warn(UnprobedClasses.warning(owner.type, it)) }
+                            warn(
+                                UnprobedClasses.reasonOf(owner.type)?.let { UnprobedClasses.warning(owner.type, it) }
+                                    ?: untold(member)
+                            )
                         }
                         false
                     }
@@ -82,17 +88,33 @@ internal object UnheldCollections {
         return held
     }
 
+    /** The failure of the vals [found]: each state's, the cause and the ways out. */
+    fun problem(found: List<UnheldStateMembers.Found>): String =
+        "States with a val whose collection a sourcing function can fill unseen: " +
+            found.groupBy { it.label }.entries.joinToString("; ") { (label, members) ->
+                "$label: ${members.joinToString(", ")}"
+            } + ". A state loaded from a snapshot holds such a collection as its class's construction leaves it, " +
+            "not as its events filled it, without a word, and a decide function reads that. Make it a public val " +
+            "that is not ignored, or a var with a private setter, so that Wow's JSON writes it and reads it back; " +
+            "type one that nothing fills read-only."
+
+    private fun untold(member: Val): String =
+        "The build could neither add an element to ${member.declaring.name}#${member.name} nor take one away, so " +
+            "it did not check that a snapshot holds what a sourcing function puts into it."
+
     /**
-     * Whether the JSON of an instance of [owner]'s class changes when an element is added to the collection [member]
-     * holds; null where the build has no instance, no element, or no JSON of it, or the collection takes none.
+     * Whether the JSON of an instance of [owner]'s class changes when the collection [member] holds is changed; true
+     * where there is none to change, or the writer fails on the element, which it then looks at. Null where the build
+     * has no instance or no JSON of it, or can change nothing.
      */
     private fun showsWhatIsAdded(owner: Node.Object, member: Val): Boolean? = attempt {
         val instance = StateSnapshotProbe.instantiate(owner.type) ?: return null
         member.field.isAccessible = true
-        val held = member.field.get(instance) ?: return null
+        val held = member.field.get(instance) ?: return true
+        if (held.javaClass.isArray && JvmArray.getLength(held) == 0) return true
         val before = jsonOf(owner, instance) ?: return null
-        if (!add(held, member.held)) return null
-        jsonOf(owner, instance)?.let { it != before }
+        if (!change(held, member.held)) return null
+        attempt { jsonOf(owner, instance) }?.let { it != before } ?: true
     }
 
     /** What Wow's JSON writes of [instance] where [owner] stands, whose holder may leave names out. */
@@ -104,24 +126,41 @@ internal object UnheldCollections {
         }
     }
 
-    /** Adds an element to [held], a collection, a map or an array of [type]: whether it took one it did not hold. */
+    /**
+     * Adds an element to [held], a collection, a map or an array of [type], or takes away what it holds where it takes
+     * none (a set that is full): whether either was done. An element the build has no sample of is one of another
+     * class, which the JVM lets into a collection.
+     */
     @Suppress("UNCHECKED_CAST")
-    private fun add(held: Any, type: JavaType): Boolean = when {
-        held is Collection<*> ->
-            elementOf(type, held.firstOrNull())?.let { (held as MutableCollection<Any?>).add(it) } == true
-        held is Map<*, *> -> {
-            val key = StateSnapshotProbe.mapKeyFor(type.keyType)
-            elementOf(type, held[key])?.also { (held as MutableMap<Any?, Any?>)[key] = it } != null
+    private fun change(held: Any, type: JavaType): Boolean = when (held) {
+        is Collection<*> -> {
+            val current = held.firstOrNull()
+            val elements = held as MutableCollection<Any?>
+            attempt { elements.add(elementOf(type, current) ?: anyBut(current)) } == true ||
+                elements.isNotEmpty() && attempt { elements.clear() } != null
         }
-        JvmArray.getLength(held) == 0 -> false
-        else -> elementOf(type, JvmArray.get(held, 0))?.also { JvmArray.set(held, 0, it) } != null
+        is Map<*, *> -> {
+            val key = StateSnapshotProbe.mapKeyFor(type.keyType)
+            val entries = held as MutableMap<Any?, Any?>
+            attempt { entries[key] = elementOf(type, entries[key]) ?: anyBut(entries[key]) } != null ||
+                entries.isNotEmpty() && attempt { entries.clear() } != null
+        }
+        else -> {
+            val current = JvmArray.get(held, 0)
+            val other = elementOf(type, current)
+            val emptied = other == null && current != null && !held.javaClass.componentType.isPrimitive
+            if (other != null || emptied) JvmArray.set(held, 0, other)
+            other != null || emptied
+        }
     }
 
     /** An element of the container [type] other than [current]; none where the build can make no such value. */
-    private fun elementOf(type: JavaType, current: Any?): Any? = (
+    private fun elementOf(type: JavaType, current: Any?): Any? = attempt {
         StateSnapshotProbe.distinctForJavaType(type.contentType, current, 1)
             ?: StateSnapshotProbe.instantiate(type.contentType, 1)
-        )?.takeUnless { StateSnapshotProbe.valuesEqual(it, current) }
+    }?.takeUnless { StateSnapshotProbe.valuesEqual(it, current) }
+
+    private fun anyBut(current: Any?): Any? = ProbeScalars.distinct(Any::class.java, current)
 
     /**
      * The vals of [type]'s Kotlin classes, its own and its supertypes', that hold a mutable collection, map or array in
@@ -151,12 +190,17 @@ internal object UnheldCollections {
 
     /**
      * Whether [type], [raw] on the JVM, is an array or a collection or a map that takes elements: any but Kotlin's
-     * read-only ones, which the JVM holds as the same interfaces as its mutable ones and only the type's name tells.
+     * read-only ones, which the JVM holds as the same interfaces as its mutable ones. Kotlin's own subtyping tells them
+     * apart, through an alias and a type parameter's bound; a platform type is both, and is not taken as mutable.
      */
     private fun isMutable(type: KType, raw: Class<*>): Boolean = when {
-        raw in SHARED -> type.toString().startsWith("kotlin.collections.Mutable")
+        // Reflection tells a platform type by its rendering alone, a `!` after it.
+        raw in SHARED -> !type.toString().endsWith("!") &&
+            type.withNullability(false).let { it.isSubtypeOf(MUTABLE_COLLECTION) || it.isSubtypeOf(MUTABLE_MAP) }
         else -> raw.isArray || Collection::class.java.isAssignableFrom(raw) || Map::class.java.isAssignableFrom(raw)
     }
 
     private val SHARED = setOf(Collection::class.java, List::class.java, Set::class.java, Map::class.java)
+    private val MUTABLE_COLLECTION = typeOf<MutableCollection<*>>()
+    private val MUTABLE_MAP = typeOf<MutableMap<*, *>>()
 }
