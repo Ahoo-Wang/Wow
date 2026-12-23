@@ -146,7 +146,7 @@ class OperatorRequestsTest {
             Authorization.Allowed
         }
         val routes = ServiceRouteAuthorizer { _, action ->
-            asked += action.route
+            asked += action.name
             Authorization.Allowed
         }
         val parked = SubscriptionRuntime(
