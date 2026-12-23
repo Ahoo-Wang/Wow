@@ -46,12 +46,25 @@ internal object DatasetCompilerSql {
     fun value(expression: DatasetExpression, sql: String, dataset: BoundDataset): String =
         if (DatasetValueTypes.wideScale(expression, dataset) == null) sql else "$DOUBLE$sql$DOUBLE_END"
 
-    /** What [sql] reads as a double ([value]). */
-    fun doublesOf(sql: String): Set<String> =
-        sql.split(DOUBLE).drop(1).mapTo(HashSet()) { it.substringBefore(DOUBLE_END) }
+    /** What [sql] reads as a double ([value]), each as it is written there, one inside another too. */
+    fun doublesOf(sql: String): Set<String> {
+        val starts = ArrayDeque<Int>()
+        return DOUBLES.findAll(sql).mapNotNullTo(HashSet()) { mark ->
+            if (mark.value == DOUBLE) {
+                starts.addLast(mark.range.last + 1)
+                null
+            } else {
+                starts.removeLastOrNull()?.let { sql.substring(it, mark.range.first) }
+            }
+        }
+    }
+
+    /** [sql] as its definition reads, without the conversions of [value]. */
+    fun withoutDoubles(sql: String): String = sql.replace(DOUBLES, "")
 
     private const val DOUBLE = "JSONExtractFloat(concat(toString("
     private const val DOUBLE_END = "), 'e0'))"
+    private val DOUBLES = Regex("${Regex.escape(DOUBLE)}|${Regex.escape(DOUBLE_END)}")
 
     fun rollupSource(
         rollup: BoundRollup,

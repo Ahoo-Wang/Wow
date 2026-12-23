@@ -55,9 +55,9 @@ data class DatasetViewsDropped(val views: List<String>)
 /**
  * The dataset's published definition needs revision, for [problems]: it no longer compiles against the catalog, or it
  * compiles into other columns than its published version has, or it now takes an approver. While the published
- * version's view still gives the columns it was published with, and protects no less than its definition would today,
- * it goes on [serving]; otherwise its queries are answered `wow.query.dataset-unavailable` until a revision is
- * published or its sources come back.
+ * version's view still gives the columns it was published with, each number and time in the type its source holds it
+ * in, and protects no less than its definition would today, it goes on [serving]; otherwise its queries are answered
+ * `wow.query.dataset-unavailable` until a revision is published or its sources come back.
  */
 @Summary("A dataset needs revision")
 data class DatasetNeedsRevision(val problems: List<String>, val serving: Boolean = false)
@@ -76,7 +76,8 @@ data class DatasetPublicationRefused(val reason: String)
 
 /**
  * The dataset's distribution policy was updated to [distribution] without recompiling its warehouse view: an editor
- * configured it, or the catalog moved the pins to a version less protected than its sources ask now.
+ * configured it, or the catalog moved the pins to a version less protected than its sources ask now, or whose view
+ * gives a number or a time in another type than they hold it in.
  */
 @Summary("A dataset's distribution policy was configured")
 data class DatasetDistributionConfigured(val distribution: DatasetDistribution)

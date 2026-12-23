@@ -38,6 +38,7 @@ import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.REGIONS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
+import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import org.junit.jupiter.api.Test
 
@@ -48,7 +49,7 @@ import org.junit.jupiter.api.Test
 class DatasetCompilerTest {
     private fun bound(
         definition: DatasetDefinition,
-        sources: Map<String, me.ahoo.wow.analytics.catalog.domain.source.SourceState> = SOURCES
+        sources: Map<String, SourceState> = SOURCES
     ) =
         (DatasetBinder.bind(definition, sources) as DatasetBinder.Result.Bound).dataset
 
@@ -339,7 +340,7 @@ class DatasetCompilerTest {
             "toString(p.total)" to "toString(`p`.`total`)",
             "toFloat64(p.total)" to "toFloat64($total)",
             "concat(p.total, ' CNY')" to "concat(`p`.`total`, ' CNY')",
-            // Nor does a call that gives one of its arguments, each such a decimal, a whole number or null.
+            // Nor does a call that gives one of its arguments, each such a decimal, a whole literal or null.
             "ifNull(p.rate, 0)" to "ifNull(`p`.`rate`, 0)",
             "ifNull(p.rate, -1)" to "ifNull(`p`.`rate`, -(1))",
             "coalesce(p.rate, p.total, 0)" to "coalesce(`p`.`rate`, `p`.`total`, 0)",
@@ -363,6 +364,30 @@ class DatasetCompilerTest {
             )
             DatasetCompiler.compile(bound(definition, mapOf("prices" to prices)), "shop", "prices", 1).ddl.assert()
                 .describedAs(expression).contains("    `p`.`total` AS `total`,\n    $sql AS `v`\n")
+        }
+    }
+
+    @Test
+    fun `a definition that waits for a review alone should say what it compiles to after it`() {
+        fun compiled(regions: SourceState?, approvedOnly: Boolean = false) = DatasetCompiler.compile(
+            DEFINITION,
+            SOURCES + mapOf(REGIONS_ID to regions),
+            "shop",
+            "orders",
+            1,
+            approvedOnly = approvedOnly,
+        )
+        val reviewed = (compiled(DatasetFixtures.REGIONS) as DatasetCompilation.Compiled).artifact
+        val draft =
+            DatasetFixtures.analyst("regions", DatasetFixtures.REGIONS.columns, tenantless = true, reviewed = false)
+        listOf(
+            compiled(draft) to reviewed,
+            compiled(DatasetFixtures.REGIONS, approvedOnly = true) to reviewed,
+            compiled(null) to null,
+        ).forEach { (compiled, artifact) ->
+            compiled as DatasetCompilation.Invalid
+            compiled.absent.assert().describedAs("%s", compiled.problems).isTrue()
+            compiled.unreviewed.assert().isEqualTo(artifact)
         }
     }
 

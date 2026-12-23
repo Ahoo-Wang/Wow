@@ -30,10 +30,6 @@ internal object DatasetValueTypes {
     /** A `Decimal` of 39 to 76 digits, as a Wow table's of a `BigDecimal` is, and its fraction digits. */
     private val WIDE_DECIMAL = Regex("$STATE(?:Nullable\\()?Decimal\\((?:39|[4-7]\\d), ?(\\d+)\\)")
 
-    /** An integer of more than 64 bits, as a Wow table's of a `BigInteger` is. */
-    private val WIDE_INTEGER = Regex("$STATE(?:Nullable\\()?(U?Int(?:128|256))\\b")
-    private val NUMBER = Regex("$STATE(?:Nullable\\()?(?:U?Int|Float|Decimal)")
-
     /** The most digits of a whole literal a decimal takes as one of its own type. */
     private const val LITERAL_DIGITS = 18
 
@@ -72,37 +68,16 @@ internal object DatasetValueTypes {
     /**
      * The fraction digits of [expression] when it is a decimal of more than 38 digits: a source's column, a rollup's
      * key, total or edge of one, or a call that gives one of its arguments ([DatasetExpression.Call.choices]), each
-     * such a decimal, a whole number or null. Null for any other value.
+     * such a decimal, a whole literal or null. Null for any other value.
      */
     fun wideScale(expression: DatasetExpression, dataset: BoundDataset): Int? = when (expression) {
-        is DatasetExpression.Ref -> columnType(expression, dataset)?.let(::scaleOf)
+        is DatasetExpression.Ref ->
+            columnType(expression, dataset)?.let { WIDE_DECIMAL.find(it) }?.groupValues?.get(1)?.toInt()
         is DatasetExpression.Call -> expression.choices.filterNot(::isWhole).map { wideScale(it, dataset) }
             // ClickHouse has no common type of decimals of two scales, nor of one and a double.
             .distinct().singleOrNull()
         else -> null
     }
-
-    /** The columns of [dataset] that are a number wider than a double or 64 bits, each with the type that holds it. */
-    fun wideColumns(dataset: BoundDataset): Map<String, String> = dataset.columns.mapNotNull { column ->
-        val decimal = wideScale(column.expression, dataset)?.let(::widest)
-        val type = decimal ?: (column.expression as? DatasetExpression.Ref)?.let { columnType(it, dataset) }?.let(::wide)
-        type?.let { column.name to it }
-    }.toMap()
-
-    /**
-     * Whether a view that gives a column as the type [given], when that is a number's, casts a number of the type
-     * [held] to it ([wideColumns]). ClickHouse gives the sum of a `Decimal(40, 2)` as a `Decimal(76, 2)`, which holds
-     * the same digits in the same bits.
-     */
-    fun casts(given: String, held: String): Boolean = NUMBER.containsMatchIn(given) && wide(given) != held
-
-    /** The type that holds what [type] does when it is a number's of more than 64 bits; null for any other. */
-    private fun wide(type: String): String? =
-        scaleOf(type)?.let(::widest) ?: WIDE_INTEGER.find(type)?.groupValues?.get(1)
-
-    private fun widest(scale: Int): String = "Decimal(76, $scale)"
-
-    private fun scaleOf(type: String): Int? = WIDE_DECIMAL.find(type)?.groupValues?.get(1)?.toInt()
 
     /** The type of the column [ref] takes whole, a rollup's by the source's it reads; null for a value inside one. */
     private fun columnType(ref: DatasetExpression.Ref, dataset: BoundDataset): String? {

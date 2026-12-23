@@ -73,8 +73,11 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
     var columns = COLUMNS
     private val given = mutableMapOf<String, List<SourceColumn>>()
 
-    /** The columns a recompiled view would give; [COLUMNS] unless a test changes them, none when it cannot tell. */
+    /** The columns any text but a view's gives today, [COLUMNS] by default; null when it refuses them, or see [reads]. */
     var described: List<SourceColumn>? = COLUMNS
+
+    /** The columns a text gives today in place of [described], by the text. */
+    val reads = mutableMapOf<String, List<SourceColumn>>()
 
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
         failing?.let { throw DatasetWarehouseException(it) }
@@ -84,11 +87,11 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
     }
 
     override suspend fun describe(select: String): List<SourceColumn>? = if (select.startsWith("SELECT * FROM ")) {
-        // A published view gives its columns while it is there.
+        // A published view gives its columns while it is there and its text is not refused.
         val view = select.removePrefix("SELECT * FROM ").replace("`", "")
-        (given[view] ?: columns).takeIf { view in created }
+        created[view]?.let { describe(it.select) }?.let { given[view] ?: columns }
     } else {
-        described
+        reads[select] ?: described
     }
 
     override suspend fun drop(database: String, views: List<String>) {

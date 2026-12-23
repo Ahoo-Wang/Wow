@@ -113,10 +113,9 @@ internal object DatasetAdvancedBinder {
         rollups: List<DatasetRollup>,
         sources: Map<String, SourceState?>,
         aliases: MutableMap<String, BoundSource>,
-        approvedOnly: Boolean,
         problems: DatasetProblems,
         approvals: MutableList<String>,
-        unusable: (String, SourceState?, Boolean) -> String?,
+        unusable: (String, SourceState?) -> String?,
         onSensitive: (String) -> Unit,
         onForbidden: (SourceState) -> Unit,
     ): Map<String, BoundRollup> {
@@ -131,7 +130,7 @@ internal object DatasetAdvancedBinder {
                 else -> {
                     val state = sources[rollup.sourceId]
                     if (state != null) onForbidden(state)
-                    val bad = unusable(rollup.sourceId, state, approvedOnly)
+                    val bad = unusable(rollup.sourceId, state)
                     if (bad != null) {
                         problems.absent(bad)
                     } else {

@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.ServerException
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CancellationException
@@ -67,7 +68,11 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
             val types = header[1].values().map { it.asString() }
             names.zip(types) { name, type -> SourceColumn(name, type) }
         }
-    } catch (_: DatasetWarehouseException) {
+    } catch (failed: DatasetWarehouseException) {
+        // What the server says of the text is an answer; without one the command fails, and is tried again.
+        val refused = generateSequence<Throwable>(failed) { it.cause }.take(MAX_CAUSES)
+            .firstNotNullOfOrNull { it as? ServerException }
+        if (refused == null || refused.isRetryable || refused.code in UNANSWERED) throw failed
         null
     }
 
@@ -117,4 +122,12 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
     }
 
     private fun quote(name: String): String = "`${name.replace("\\", "\\\\").replace("`", "\\`")}`"
+
+    private companion object {
+        /** The codes that say nothing of a text besides those the client tries again: a proxy's answer, a timeout. */
+        val UNANSWERED = setOf(ServerException.CODE_UNKNOWN, ServerException.EXECUTION_TIMEOUT)
+
+        /** The causes a failure is looked through for the server's, at most. */
+        const val MAX_CAUSES = 16
+    }
 }

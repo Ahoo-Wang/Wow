@@ -47,7 +47,7 @@ class DatasetPublicationIntegrationTest {
         .build()
 
     init {
-        listOf(DATABASE, VIEWS, SCOPED_VIEWS).forEach { execute("DROP DATABASE IF EXISTS $it") }
+        listOf(DATABASE, VIEWS, SCOPED_VIEWS, RETYPED_VIEWS).forEach { execute("DROP DATABASE IF EXISTS $it") }
         execute("CREATE DATABASE $DATABASE")
         execute(
             "CREATE TABLE $DATABASE.shop__order__state (id String, tenant_id String, owner_id String, version UInt32, " +
@@ -279,6 +279,94 @@ class DatasetPublicationIntegrationTest {
         }
     }
 
+    /** A table [name] whose `value` is of the type [was], then [value] of the type [now], and a dataset that [read]s it. */
+    private class Retyped(
+        val name: String,
+        val was: String,
+        val now: String,
+        val value: String,
+        val read: String,
+        /** What the view made for [was] gives of [now], and what the dataset answers once it is published again. */
+        val former: String,
+        val today: String,
+    ) {
+        val source = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, name)
+        val id = AnalyticsCatalogContext.datasetIdOf("shop", name)
+        val path = "/wow/dataset/shop/$name/query"
+    }
+
+    /** ClickHouse casts a column to the type the view was made with, and says nothing (#10400). */
+    @Test
+    fun `a number or a time of another type now should be answered from no view made before`() {
+        val tables = listOf(
+            Retyped("fractions", "Int64", "Float64", "2.75", "n.value", former = "2", today = "2.75"),
+            Retyped("cents", "Decimal(9, 2)", "Decimal(9, 4)", "0.0125", "n.value", former = "0.01", today = "0.0125"),
+            Retyped(
+                "supplies",
+                "Int64",
+                "Int256",
+                "'9223372036854775808'",
+                "n.value + 1",
+                former = "-9223372036854775807",
+                today = "9223372036854775809",
+            ),
+            Retyped(
+                "moments",
+                "DateTime('UTC')",
+                "DateTime64(3, 'UTC')",
+                "'2026-01-01 00:00:00.999'",
+                "n.value",
+                former = "2026-01-01 00:00:00",
+                today = "2026-01-01T00:00:00.999Z",
+            ),
+        )
+        fun make(table: Retyped, type: String, value: String) {
+            execute(
+                "CREATE OR REPLACE TABLE $DATABASE.${table.name} (tenant String, value $type) " +
+                    "ENGINE = MergeTree ORDER BY tenant",
+            )
+            execute("INSERT INTO $DATABASE.${table.name} VALUES ('t1', $value)")
+        }
+        tables.forEach { make(it, it.was, "1") }
+        start(RETYPED_VIEWS).use { node ->
+            val reader = Who(mapOf(USER to "reader", TENANT to "t1"))
+            fun answer(table: Retyped) =
+                node.post(table.path, """{"kind":"list","filter":{"op":"match-all"},"limit":1}""", reader)
+            tables.forEach { table ->
+                listOf(
+                    "draft-source" to """{"database":"$DATABASE","table":"${table.name}"}""",
+                    "revise-source" to """{"tenantColumn":"tenant"}""",
+                    "review-source-sensitivity" to """{"fields":[{"path":"tenant"}]}""",
+                    "mark-source-reviewed" to "{}",
+                ).forEach { (command, body) -> node.command(table.source, command, body).assertOk() }
+                val definition = """{"sources":[{"alias":"n","sourceId":"${table.source}"}],"subject":"n",""" +
+                    """"columns":[{"name":"value","expression":"${table.read}"}]}"""
+                node.datasetCommand(
+                    table.id,
+                    "draft-dataset",
+                    """{"context":"shop","name":"${table.name}","definition":$definition}""",
+                    Who.EDITOR,
+                ).assertOk()
+                node.datasetCommand(table.id, "publish-dataset", "{}", Who.EDITOR).assertOk()
+                eventually("${table.name} served") { answer(table).status == OK }
+            }
+            tables.forEach { make(it, it.now, it.value) }
+            tables.forEach { table ->
+                val view = node.dataset(table.id)["state"]["versions"][0]["artifact"]["view"].asString()
+                client.queryAll("SELECT toString(value) AS value FROM $RETYPED_VIEWS.$view").single()
+                    .getString("value").assert().describedAs(table.name).isEqualTo(table.former)
+                eventually("the former view of ${table.name} no longer served") { answer(table).status == CONFLICT }
+                node.datasetCommand(table.id, "publish-dataset", "{}", Who.EDITOR).assertOk()
+                eventually("${table.name} served again") { answer(table).status == OK }
+                answer(table).json["list"].values().single()["value"].asString()
+                    .assert().describedAs(table.name).isEqualTo(table.today)
+                // The new view gives the types its text gives: there is nothing more to publish.
+                node.datasetCommand(table.id, "publish-dataset", "{}", Who.EDITOR).assertOk()
+                node.dataset(table.id)["state"]["versions"].size().assert().describedAs(table.name).isEqualTo(2)
+            }
+        }
+    }
+
     @Test
     fun `a view with a column a dataset cannot serve should be refused and dropped`(): Unit = runBlocking {
         val warehouse = ClickHouseDatasetWarehouse(client)
@@ -316,6 +404,7 @@ class DatasetPublicationIntegrationTest {
         const val DATABASE = "wow_dataset_publication_it"
         const val VIEWS = "wow_datasets_it"
         const val SCOPED_VIEWS = "wow_datasets_scoped_it"
+        const val RETYPED_VIEWS = "wow_datasets_retyped_it"
         const val QUERY = "/wow/dataset/shop/order_customers/query"
         const val OK = 200
         const val BAD_REQUEST = 400

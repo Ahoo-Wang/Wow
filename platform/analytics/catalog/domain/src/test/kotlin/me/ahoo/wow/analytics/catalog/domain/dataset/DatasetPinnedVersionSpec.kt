@@ -38,10 +38,12 @@ import me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
+import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS_ID
+import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.REGIONS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
@@ -269,7 +271,45 @@ class DatasetPinnedVersionSpec {
         }
         whenCommand(PromoteDatasetChannel("stable", 1)) {
             expectRejected(DatasetRejections.DEFINITION_INVALID) {
-                message.assert().contains("computes with `o`.`amount`, which its source holds in more digits now")
+                message.assert().contains("It computes with `o`.`amount`, a decimal of more than 38 digits now.")
+            }
+        }
+    }
+
+    /** ClickHouse casts what the first version's text gives today to the type its view has, 2.75 to 2 (#10400). */
+    @Test
+    fun `a pin to a version that gives a number in another type now should move, though a source is under review`() = spec {
+        fun regions(reviewed: Boolean) = DatasetFixtures.analyst(
+            "regions",
+            DatasetFixtures.REGIONS.columns,
+            sensitivity = DatasetFixtures.REGIONS.sensitivity,
+            tenantless = true,
+            reviewed = reviewed,
+        )
+        val alone = DEFINITION.copy(
+            sources = DEFINITION.sources.filter { it.alias != "r" },
+            joins = DEFINITION.joins.filter { it.alias != "r" },
+            columns = DEFINITION.columns.filter { it.name != "region" },
+        )
+        warehouse.columns = listOf(SourceColumn("amount", "Int64"))
+        warehouse.described = warehouse.columns
+        firstVersionPinned()
+        givenCommands(ReviseDataset(alone), PublishDataset)
+        catalog[REGIONS_ID] = regions(reviewed = false)
+        whenCommand(RecompileDataset) { expectUnchanged() }
+        val first = warehouse.created.values.first { it.version == 1 }
+        warehouse.reads[first.select] = listOf(SourceColumn("amount", "Float64"))
+        whenCommand(RecompileDataset) {
+            expectEvents(
+                DatasetDistributionConfigured(
+                    pinnedToFirst.copy(channels = mapOf("stable" to 2), appOverrides = mapOf("web" to 2)),
+                ),
+            )
+        }
+        catalog[REGIONS_ID] = regions(reviewed = true)
+        whenCommand(PromoteDatasetChannel("stable", 1)) {
+            expectRejected(DatasetRejections.DEFINITION_INVALID) {
+                message.assert().contains("The field amount is Float64 now, and the view gives it as Int64.")
             }
         }
     }

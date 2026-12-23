@@ -30,9 +30,10 @@ goes to the service that owns it. A retired dataset's views are
 dropped 7 days later. A change of a source recompiles the datasets that read it (`DatasetRecompilation`): what compiles
 with the same columns (names and types) is published as the next version (stricter masking, another rendering); anything
 else (no longer compiling, columns that would change, a new approval) marks the dataset `NEEDS_REVISION`. Its published
-version goes on serving while its view still gives the columns it was published with and it protects no less than its
-definition would today; once either does not hold, queries are answered 409 `wow.query.dataset-unavailable` ("needs
-revision"; the problems are in the dataset's state and the log) until a revision is published or its sources come back.
+version goes on serving while its view still gives the columns it was published with, each number and time in the type
+its source holds it in, and protects no less than its definition would today; once one does not hold, queries are
+answered 409 `wow.query.dataset-unavailable` ("needs revision"; the problems are in the dataset's state and the log)
+until a revision is published or its sources come back.
 
 | Module | Contents |
 | --- | --- |
@@ -54,11 +55,11 @@ revision"; the problems are in the dataset's state and the log) until a revision
 | `ReviseDataset` | editor, admin | Replaces the dataset's definition, checked again |
 | `PublishDataset` | editor, admin | Compiles the definition as the next version and creates its view; queries then read it |
 | `RollbackDataset` | editor, admin | Switches queries back to an earlier version when its definition compiles today as it was published (its view created again if gone); otherwise publishes that definition as the next version, or requests it of an approver |
-| `ConfigureDatasetDistribution`, `PromoteDatasetChannel` | editor, admin | Says who receives the dataset and pins published versions to channels and applications; an older version is pinned only when a publication of its definition today would protect no more |
+| `ConfigureDatasetDistribution`, `PromoteDatasetChannel` | editor, admin | Says who receives the dataset and pins published versions to channels and applications; an older version is pinned only when a publication of its definition today would protect no more, and its view gives its numbers and times in the types its sources hold them in |
 | `RetireDataset` | editor, admin | Stops the queries; the views are dropped after the retention (`DropDatasetViews`, scheduled, internal) |
 | `ApproveDatasetPublication`, `RefuseDatasetPublication` | approver | Decides a publication that takes an approver: every one with `require-publication-approval`, and any that computes from, filters, joins or groups a rollup by sensitive values, expands an array protected as a whole, joins a source with `REFERENCE_ONLY`, or lowers a protection |
 | `ApproveSource` | approver | With `require-source-approval`, lets the datasets read a reviewed or adopted source; ends what a sync recorded of a Wow table's policy row once no row says so |
-| `RecompileDataset` | the catalog (internal) | Compiles a published dataset again after a source changed, and moves a channel or an application pinned to a version its sources protect more now, or whose view would read their numbers wrong, to the version served |
+| `RecompileDataset` | the catalog (internal) | Compiles a published dataset again after a source changed, and moves a channel or an application pinned to a version its sources protect more now, or whose view gives a number or a time in another type than they hold it in, to the version served |
 
 The internal commands (`@InternalCommand`) are the catalog's own: its watcher, its recompilation saga and a retirement's schedule send them in process, and the public port answers their routes `404`. The watcher syncs each changed table every `refresh-interval` and every table when the node starts, including each table the catalog holds a source of that the warehouse no longer lists, so a table dropped while the catalog was down is marked missing.
 

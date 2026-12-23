@@ -30,16 +30,20 @@ import java.util.HexFormat
 
 /** What compiling a dataset's definition gives: its [Compiled] artifact, or why it does not compile. */
 sealed interface DatasetCompilation {
-    /** What it compiles to; [wide] names the columns that are a number wider than a double or 64 bits, by its type. */
-    data class Compiled(val artifact: DatasetArtifact, val wide: Map<String, String> = emptyMap()) : DatasetCompilation
+    data class Compiled(val artifact: DatasetArtifact) : DatasetCompilation
 
     /**
      * Why it does not compile; [absent] when nothing is wrong but a source gone or under review, or a value its source no
      * longer has, so a version of it may go on being served. Anything else (a source the catalog may not read at all, a
      * value too sensitive now for where it is read, a join that no longer keeps the tenants apart) ends that, whatever
-     * its view still gives.
+     * its view still gives. [unreviewed] is what it compiles to when it waits for nothing but its sources' review: how
+     * it would read tables that are there, and nothing of how their values are protected.
      */
-    data class Invalid(val problems: List<String>, val absent: Boolean = false) : DatasetCompilation
+    data class Invalid(
+        val problems: List<String>,
+        val absent: Boolean = false,
+        val unreviewed: DatasetArtifact? = null,
+    ) : DatasetCompilation
 }
 
 /**
@@ -96,12 +100,17 @@ object DatasetCompiler {
         database: String = DEFAULT_DATABASE,
         title: String? = null,
         approvedOnly: Boolean = false,
-    ): DatasetCompilation = when (val bound = DatasetBinder.bind(definition, sources, approvedOnly)) {
-        is DatasetBinder.Result.Invalid -> DatasetCompilation.Invalid(bound.problems, bound.absent)
-        is DatasetBinder.Result.Bound -> DatasetCompilation.Compiled(
-            compile(bound.dataset, context, name, version, database, title),
-            DatasetValueTypes.wideColumns(bound.dataset),
-        )
+    ): DatasetCompilation {
+        fun bound(review: SourceReview) = DatasetBinder.bind(definition, sources, review)
+        fun artifact(bound: DatasetBinder.Result.Bound) =
+            compile(bound.dataset, context, name, version, database, title)
+        return when (val bound = bound(if (approvedOnly) SourceReview.APPROVED else SourceReview.DONE)) {
+            is DatasetBinder.Result.Bound -> DatasetCompilation.Compiled(artifact(bound))
+            is DatasetBinder.Result.Invalid -> {
+                val unreviewed = if (bound.absent) bound(SourceReview.NONE) as? DatasetBinder.Result.Bound else null
+                DatasetCompilation.Invalid(bound.problems, bound.absent, unreviewed?.let(::artifact))
+            }
+        }
     }
 
     internal fun compile(

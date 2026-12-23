@@ -316,8 +316,8 @@ class DatasetUnnestAndRollupTest {
         val former = compiled.artifact.copy(
             ddl = compiled.artifact.ddl.replace("$declared)", "$declared, `pay`.`access`, `pay`.`access_region`)"),
         )
-        DatasetExposure.exposed(compiled.artifact, compiled).assert().isFalse()
-        DatasetExposure.exposed(former, compiled).assert().isTrue()
+        DatasetExposure.exposed(compiled.artifact, compiled, emptyList()).assert().isFalse()
+        DatasetExposure.exposed(former, compiled, emptyList()).assert().isTrue()
     }
 
     @Test

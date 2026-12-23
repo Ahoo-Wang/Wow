@@ -16,39 +16,46 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
+import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.source.SourceSensitivity
 
-/** Whether a published version still protects what it serves, and still reads its numbers, as its sources are today. */
+/**
+ * Whether a published version still protects what it serves, and still gives its numbers and times, as its sources are
+ * today. `reads` is the columns that the version's own text gives over the tables as they are now, as the warehouse
+ * plans it ([DatasetWarehouse.describe]); null when it refuses to, as it then does every query of the view.
+ */
 internal object DatasetExposure {
     /**
      * Why serving [published] gives a value or a row that a publication of its definition today, [compiled], would
      * not; empty when it gives none: a definition that does not compile today, an approver a publication takes now and
      * did not then, rows read, scoped or governed otherwise (the view reads another tenant column of its source, or
-     * reads it through `FINAL` now), a field less protected than it is now, and a number it reads wrong now
-     * ([misread]). What says nothing of these (a title, a description) is no reason.
+     * reads it through `FINAL` now), a field less protected than it is now, and a number or a time it gives otherwise
+     * than its sources hold it ([misread]). What says nothing of these (a title, a description) is no reason.
      */
-    fun of(published: DatasetArtifact, compiled: DatasetCompilation): List<String> = when (compiled) {
-        is DatasetCompilation.Invalid -> compiled.problems
-        is DatasetCompilation.Compiled -> of(published, compiled.artifact) + misread(published, compiled)
-    }
+    fun of(published: DatasetArtifact, compiled: DatasetCompilation, reads: List<SourceColumn>?): List<String> =
+        when (compiled) {
+            is DatasetCompilation.Invalid -> compiled.problems
+            is DatasetCompilation.Compiled -> of(published, compiled.artifact)
+        } + misread(published, compiled, reads)
 
     /**
      * Whether [published] may no longer be served, for what [compiled] says of its definition today: it protects less
-     * or reads a number wrong ([of]), or the definition does not compile for another reason than what is not there for
+     * or misreads a number ([of]), or the definition does not compile for another reason than what is not there for
      * now, a source gone or under review ([DatasetCompilation.Invalid.absent]), which says nothing of its protection.
      */
-    fun exposed(published: DatasetArtifact, compiled: DatasetCompilation): Boolean = when (compiled) {
-        is DatasetCompilation.Invalid -> !compiled.absent
-        is DatasetCompilation.Compiled -> of(published, compiled).isNotEmpty()
-    }
+    fun exposed(published: DatasetArtifact, compiled: DatasetCompilation, reads: List<SourceColumn>?): Boolean =
+        when (compiled) {
+            is DatasetCompilation.Invalid -> !compiled.absent || misread(published, compiled, reads).isNotEmpty()
+            is DatasetCompilation.Compiled -> of(published, compiled, reads).isNotEmpty()
+        }
 
     /**
-     * Whether [compiled] is what [published] is, but for its version: the same text over the same numbers, so that
-     * publishing it would change nothing.
+     * Whether [compiled] is what [published] is, but for its version: the same text, whose view gives the numbers its
+     * sources hold, so that publishing it would change nothing.
      */
-    fun same(published: DatasetArtifact, compiled: DatasetCompilation.Compiled): Boolean {
+    fun same(published: DatasetArtifact, compiled: DatasetCompilation.Compiled, reads: List<SourceColumn>?): Boolean {
         val next = compiled.artifact
-        return misread(published, compiled).isEmpty() && published == next.copy(
+        return reads != null && misread(published, compiled, reads).isEmpty() && published == next.copy(
             version = published.version,
             view = published.view,
             ddl = next.ddl.replace(next.view, published.view),
@@ -57,18 +64,36 @@ internal object DatasetExposure {
     }
 
     /**
-     * The numbers the view of [published] gives otherwise, without an error, now that a source holds them in more digits
-     * than it did when the view was made (a `Float64` that is a `Decimal(76, 38)` now). ClickHouse casts a column that
-     * takes one as it is to the type the view has, 0.1 to 0.09999999999999999 and 2^63 of an `Int256` to -2^63, and
-     * what the view computes with two such decimals passes their bits, 10.5 * 2 as -2.16.
+     * The numbers and times the view of [published] gives otherwise than its sources hold them, without an error, as a
+     * table has other types now than when the view was made. ClickHouse casts a column of another type than the view's
+     * to that: 2.75 to the 2 of an `Int64`, 0.1 of a `Decimal(76, 38)` to 0.09999999999999999, 2^63 of an `Int256` to
+     * -2^63. And two decimals of more than 38 digits that the view computes with pass their bits, 10.5 * 2 as -2.16,
+     * which the type of a comparison or a filter does not show: there today's text reads their doubles, and the view's
+     * does not.
      */
-    private fun misread(published: DatasetArtifact, compiled: DatasetCompilation.Compiled): List<String> {
+    private fun misread(
+        published: DatasetArtifact,
+        compiled: DatasetCompilation,
+        reads: List<SourceColumn>?,
+    ): List<String> {
+        val today = when (compiled) {
+            is DatasetCompilation.Compiled -> compiled.artifact
+            is DatasetCompilation.Invalid -> compiled.unreviewed
+        }
+        if (reads == null) return emptyList()
         val given = published.columns.associate { it.name to it.type }
-        val cast = compiled.wide.filter { (name, held) -> given[name]?.let { DatasetValueTypes.casts(it, held) } == true }
-        val computed = DatasetCompilerSql.doublesOf(compiled.artifact.ddl) - DatasetCompilerSql.doublesOf(published.ddl)
-        return cast.keys.map { "The field $it is a number its source holds in more digits now." } +
-            computed.map { "It computes with $it, which its source holds in more digits now." }
+        val cast = reads.filter { column -> given[column.name]?.let { exact(it) != exact(column.type) } == true }
+        val computed = today?.let { DatasetCompilerSql.doublesOf(it.ddl) - DatasetCompilerSql.doublesOf(published.ddl) }
+        return cast.map { "The field ${it.name} is ${it.type} now, and the view gives it as ${given[it.name]}." } +
+            computed.orEmpty().map {
+                "It computes with ${DatasetCompilerSql.withoutDoubles(it)}, a decimal of more than 38 digits now."
+            }
     }
+
+    /** The types of the numbers and times in [type], whatever may be null or holds them: an array, a tuple. */
+    private fun exact(type: String): List<String> = EXACT.findAll(type).map { it.value }.toList()
+
+    private val EXACT = Regex("U?Int\\d+|Float\\d+|Decimal\\([^)]*\\)|(?:Date|Time)+(?:32|64\\(\\d)?")
 
     /**
      * What [artifact]'s view reads its rows from and scopes them by: its DDL without its name, which holds the version,

@@ -23,3 +23,6 @@ fun interface DatasetSources {
     /** The source [id], or null when the catalog has none. */
     suspend fun source(id: String): SourceState?
 }
+
+/** What a source must have for a definition to be bound to it: no review, a review, or an approver's word after it. */
+internal enum class SourceReview { NONE, DONE, APPROVED }
