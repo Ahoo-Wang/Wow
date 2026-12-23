@@ -303,6 +303,14 @@ class DatasetUnnestAndRollupTest {
         accessSource.accessColumnPrefix.assert().isEqualTo("__access_pay_")
         accessSource.rawAccessColumn.assert().isEqualTo("__access_pay__raw")
         accessSource.dependentColumns.assert().containsExactly("paid_total", "payment_count")
+
+        // A version whose view gave a row to each access record under a key is served no more once it is recompiled.
+        val declared = "GROUP BY `pay`.`tenant_id`, `pay`.`order_id`"
+        val former = compiled.artifact.copy(
+            ddl = compiled.artifact.ddl.replace(declared, "$declared, `pay`.`access`, `pay`.`access_region`"),
+        )
+        DatasetExposure.exposed(compiled.artifact, compiled).assert().isFalse()
+        DatasetExposure.exposed(former, compiled).assert().isTrue()
     }
 
     @Test

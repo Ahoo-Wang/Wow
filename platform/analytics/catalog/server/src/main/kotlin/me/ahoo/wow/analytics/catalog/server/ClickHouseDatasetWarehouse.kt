@@ -23,6 +23,8 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.spi.json.WowJson
 
 /**
@@ -32,13 +34,16 @@ import me.ahoo.wow.spi.json.WowJson
  * needs `CREATE DATABASE`, `CREATE VIEW` and `DROP VIEW` on the datasets' database, and `SELECT` on the sources the
  * views read.
  */
+@OptIn(InternalWowApi::class)
 class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse {
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
         execute("CREATE DATABASE IF NOT EXISTS ${quote(artifact.database)}")
         execute(artifact.ddl)
         val columns = columns(artifact.database, artifact.view)
-        val hiddenAccess = hiddenAccessColumns(artifact)
-        val unserved = columns.filterNot { it.name in hiddenAccess || ClickHouseDatasetColumns.servable(it.type) }
+        // A hidden access column is read by a query node's access predicates, whatever its type, and never as a field.
+        val unserved = columns.filterNot {
+            it.name.startsWith(DatasetAccess.HIDDEN_COLUMN_PREFIX) || ClickHouseDatasetColumns.servable(it.type)
+        }
         if (unserved.isNotEmpty()) {
             drop(artifact.database, listOf(artifact.view))
             throw DatasetWarehouseException(
@@ -46,19 +51,6 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
             )
         }
         return columns
-    }
-
-    /**
-     * Hidden access columns projected by the dataset's view (`rawAccessColumn` and `<accessColumnPrefix><attr>`):
-     * they carry typed ClickHouse access projections (including `Array(Int64)` and `Array(Bool)` for multi-valued
-     * numeric or boolean attributes) enforced by query-node access predicates rather than exposed as dataset fields.
-     */
-    private fun hiddenAccessColumns(artifact: DatasetArtifact): Set<String> = buildSet {
-        artifact.accessSources.forEach { source ->
-            source.rawAccessColumn?.let(::add)
-            val prefix = source.accessColumnPrefix ?: return@forEach
-            source.attributes.forEach { add("$prefix${it.name}") }
-        }
     }
 
     /**

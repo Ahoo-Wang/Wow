@@ -346,6 +346,7 @@ class ClickHouseDatasetWarehouseCancellationTest {
                     "__access_o__raw" to "String",
                     "__access_o_levels" to "Array(Int64)",
                     "__access_o_flags" to "Array(Bool)",
+                    "__access_p__records" to "Array(Tuple(access String))",
                 )
 
             warehouse.create(artifact).assert().containsExactly(
@@ -353,6 +354,7 @@ class ClickHouseDatasetWarehouseCancellationTest {
                 SourceColumn("__access_o__raw", "String"),
                 SourceColumn("__access_o_levels", "Array(Int64)"),
                 SourceColumn("__access_o_flags", "Array(Bool)"),
+                SourceColumn("__access_p__records", "Array(Tuple(access String))"),
             )
             executed.none { it.startsWith("DROP VIEW") }.assert().isTrue()
 

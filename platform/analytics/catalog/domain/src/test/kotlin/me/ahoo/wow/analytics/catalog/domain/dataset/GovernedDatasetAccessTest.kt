@@ -20,6 +20,10 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
@@ -335,5 +339,36 @@ class GovernedDatasetAccessTest {
         val collision = DatasetBinder.bind(collisionDef, mapOf("w:db:a" to aSource, "w:db:ab" to abSource))
             as DatasetBinder.Result.Invalid
         collision.problems.joinToString(" ").assert().contains("__access_a_b_c").contains("collides")
+    }
+
+    /** A node takes a column of the raw name for the access of one row, so another alias must not give it to a rollup. */
+    @Test
+    fun `a rollup's hidden access column collides with another alias's attribute`() {
+        listOf("records", "raw").forEach { attribute ->
+            val order = governedSource(
+                "shop__order__state",
+                "shop",
+                "order",
+                accessAttributes = listOf(SourceAccessAttribute(attribute, "string")),
+            )
+            val definition = DatasetDefinition(
+                sources = listOf(DatasetSource("pay_", "w:db:order")),
+                subject = "pay_",
+                rollups = listOf(
+                    DatasetRollup(
+                        alias = "pay",
+                        sourceId = customersId,
+                        groupBy = listOf(DatasetRollupKey("tenant_id", "pay.tenant_id")),
+                        metrics = listOf(DatasetRollupMetric("customers", DatasetRollupFunction.COUNT)),
+                    ),
+                ),
+                joins = listOf(DatasetJoin("pay", on = listOf(DatasetJoinKey("pay_.tenant_id", "pay.tenant_id")))),
+                columns = listOf(DatasetColumn("customers", from = "pay.customers")),
+            )
+            val bound = DatasetBinder.bind(definition, sources() + ("w:db:order" to order))
+            (bound as DatasetBinder.Result.Invalid).problems.assert().containsExactly(
+                "Hidden access column __access_pay__$attribute collides between aliases pay_ and pay.",
+            )
+        }
     }
 }
