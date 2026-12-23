@@ -36,11 +36,10 @@ import kotlin.time.Duration.Companion.seconds
  * the subscription lost, a gap for the transport to stop at, whether it had handled any or not: only a partition
  * without a checkpoint is asked for here, and a checkpoint of 0 is one like any other.
  *
- * So an offset the broker does not tell within [READ_WITHIN], for want of a leader say, is never taken for 0 and
- * saved: once the first records are deleted, that would be a gap for good, though nothing was lost. The partition's
- * start fails, its lease is given back, and the next reconcile asks again. A command intake's partitions are its log's,
- * whose commands and subscriptions do not wait for a leader of the command topic: it starts all the same, reading from
- * 0 with no checkpoint, so the next start of the partition asks again.
+ * So an offset the broker does not tell within [READ_WITHIN], for want of a leader say, is never taken for 0: once the
+ * first records are deleted, that would be a gap for good, though nothing was lost. It is a
+ * [TransportUnavailableException], on which the partition starts all the same, and asks again until it is told before
+ * it reads anything ([me.ahoo.wow.runtime.subscription.WorkerStarts.placing]).
  */
 internal class TopicBeginnings(
     private val topic: String,
@@ -51,24 +50,9 @@ internal class TopicBeginnings(
     /** The partitions told of. */
     private val told = ConcurrentHashMap.newKeySet<Int>()
 
-    /**
-     * The checkpoint a subscription starts from at the beginning of [partition]; null for a command intake the broker
-     * does not tell it, any other failing with a [TransportUnavailableException].
-     */
-    suspend fun checkpointIn(partition: Int): Long? {
-        val start = try {
-            firstRetainedIn(partition)
-        } catch (untold: TransportUnavailableException) {
-            if (kind != EnvelopeKind.COMMAND) {
-                throw untold
-            }
-            logger.warn(untold) {
-                "The intake reads partition $partition of $topic from offset 0, and saves no checkpoint for it: if " +
-                    "its first records are deleted already, the read stops as at an offset gap until the partition " +
-                    "starts again, on this node or another."
-            }
-            return null
-        }
+    /** The checkpoint a subscription starts from at the beginning of [partition]. */
+    suspend fun checkpointIn(partition: Int): Long {
+        val start = firstRetainedIn(partition)
         if (start > 0L && told.add(partition)) {
             logger.warn {
                 "Partition $partition of $topic is read from offset $start, the first it still retains, by the " +

@@ -99,7 +99,7 @@ internal class MessageEntries private constructor(
     override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> =
         source.read(topic, partition, after ?: 0L).map { entryOf(partition, it) }
 
-    override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long? = when (start) {
+    override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = when (start) {
         SubscriptionStart.End -> source.offsets(topic, partition).end
         else -> beginnings.checkpointIn(partition)
     }

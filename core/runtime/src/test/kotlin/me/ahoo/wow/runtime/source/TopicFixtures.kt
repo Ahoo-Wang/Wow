@@ -102,6 +102,9 @@ class StoppingAtGaps(private val topics: InMemoryTopics) : PartitionedSource by 
         return topics.offsets(topic, partitions)
     }
 
+    override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
+        offsets(topic, listOf(partition)).getValue(partition)
+
     override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
         check(!down) { "The broker is away." }
         val start = topics.offsets(topic, partition).start

@@ -20,13 +20,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
+import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTopics
@@ -115,14 +115,18 @@ class TopicBeginningsTest {
         }
     }
 
-    /** A node's runtime of the topic, started on its partition: each of [names] reads it from the beginning. */
-    private suspend fun start(read: Read, names: List<String> = listOf(NAME)) = SubscriptionRuntime(
+    /** A node's runtime of the topic, started on its partition: each of [names] reads it [from] there. */
+    private suspend fun start(
+        read: Read,
+        names: List<String> = listOf(NAME),
+        from: StartFrom = StartFrom.BEGINNING,
+    ) = SubscriptionRuntime(
         GROUP,
         entriesOf(read),
         checkpoints,
         InMemoryFailureLedger(),
         names.map { name ->
-            Subscription.messages(name, ORDER.context) { entry ->
+            Subscription.messages(name, ORDER.context, from) { entry ->
                 handled += checkNotNull(entry.position).sequence - 1
                 HandledEntry.NOTHING
             }
@@ -174,56 +178,75 @@ class TopicBeginningsTest {
         { throw CancellationException("The client was closed.") },
     )
 
-    /** Not at 0, which would be saved as a checkpoint, and be a gap for good once the first records are deleted. */
+    /** Never at 0, which would be a gap for good once the first records are deleted. */
     @ParameterizedTest
-    @EnumSource(Read::class, names = ["COMMANDS"], mode = EnumSource.Mode.EXCLUDE)
-    fun `a partition whose first offset cannot be read does not start, and starts at it once it can`(
+    @EnumSource(Read::class)
+    fun `a partition whose first offset cannot be read is not read until it can, then from it, without a restart`(
         read: Read,
     ): Unit = runBlocking {
         send(read, 5)
         topics.retain(TOPIC, 0, 3)
+        source.undescribed = untold.first()
+        val runtime = start(read)
         for (way in untold) {
             source.undescribed = way
-            assertThrownBy<TransportUnavailableException> { runBlocking { start(read) } }
-            checkpoint().assert().isNull()
+            val asked = source.asked.get()
+            eventually { source.asked.get() >= asked + 3 }
+            runtime.progressOf.failing().map { it.subscription to it.failure }.assert()
+                .containsExactly(NAME to TransportUnavailableException::class.java.name)
         }
-
-        source.undescribed = null
-        start(read)
-        eventually { checkpoint() == 5L }
-
-        handled.assert().containsExactlyInAnyOrder(3L, 4L)
-        source.gaps.assert().isEmpty()
-        observed.assert().containsExactly(TrimmedStart(TOPIC, 0, 3))
-    }
-
-    /** An intake's partitions are its log's, which do not wait for the leader of the command topic's. */
-    @Test
-    fun `an intake whose first offset cannot be read reads from 0 and saves nothing, so its next start finds it`():
-        Unit = runBlocking {
-        send(Read.COMMANDS, 5)
-        topics.retain(TOPIC, 0, 3)
-        for (way in untold) {
-            source.undescribed = way
-            source.gaps.clear()
-            val intake = start(Read.COMMANDS)
-            eventually { source.gaps.size >= 3 }
-            intake.stop()
-
-            source.gaps.toSet().assert().containsExactly(0L)
-            checkpoint().assert().isNull()
-        }
-        handled.assert().isEmpty()
+        checkpoint().assert().isNull()
         observed.assert().isEmpty()
 
         source.undescribed = null
-        source.gaps.clear()
-        start(Read.COMMANDS)
         eventually { checkpoint() == 5L }
 
         handled.assert().containsExactlyInAnyOrder(3L, 4L)
         source.gaps.assert().isEmpty()
         observed.assert().containsExactly(TrimmedStart(TOPIC, 0, 3))
+        runtime.progressOf.failing().assert().isEmpty()
+    }
+
+    @ParameterizedTest
+    @EnumSource(Read::class)
+    fun `a subscription placed late takes no loss from the one that read the partition before`(
+        read: Read,
+    ): Unit = runBlocking {
+        send(read, 5)
+        source.down = true
+        start(read).stop()
+        checkpoint().assert().isEqualTo(0L)
+        topics.retain(TOPIC, 0, 3)
+        source.down = false
+
+        source.undescribed = untold.first()
+        val asked = source.asked.get()
+        start(read, listOf(NAME, ADDED))
+        eventually { source.asked.get() >= asked + 2 }
+        source.gaps.assert().isEmpty()
+        source.undescribed = null
+        eventually { checkpoints.load(GROUP, ADDED, 0) == 5L && source.gaps.size >= 3 }
+
+        // What was deleted after the first one's checkpoint is its loss: it stays before it.
+        source.gaps.toSet().assert().containsExactly(0L)
+        checkpoint().assert().isEqualTo(0L)
+        handled.assert().containsExactlyInAnyOrder(3L, 4L)
+    }
+
+    @Test
+    fun `a start at the end that cannot be told is asked again too`(): Unit = runBlocking {
+        send(Read.STREAM, 5)
+        source.undescribed = untold.first()
+        val runtime = start(Read.STREAM, from = StartFrom.END)
+        eventually { runtime.progressOf.failing().isNotEmpty() }
+
+        source.undescribed = null
+        eventually { checkpoint() == 5L && runtime.progressOf.failing().isEmpty() }
+        send(Read.STREAM, 1)
+        eventually { checkpoint() == 6L }
+
+        handled.assert().containsExactly(5L)
+        observed.assert().isEmpty()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the start.
@@ -235,11 +258,7 @@ class TopicBeginningsTest {
         val started = runCatching { entriesOf(read).checkpointOf(SubscriptionStart.Beginning, 0) }
 
         currentTime.assert().isEqualTo(TopicBeginnings.READ_WITHIN.inWholeMilliseconds)
-        if (read == Read.COMMANDS) {
-            started.getOrThrow().assert().isNull()
-        } else {
-            started.exceptionOrNull().assert().isInstanceOf(TransportUnavailableException::class.java)
-        }
+        started.exceptionOrNull().assert().isInstanceOf(TransportUnavailableException::class.java)
     }
 
     @Test
@@ -289,12 +308,29 @@ class TopicBeginningsTest {
         deletedBeforeHandled(read, 3)
     }
 
-    /** A service starts at [first], the first offset retained, and goes down before it read; retention goes on. */
-    private suspend fun deletedBeforeHandled(read: Read, first: Long) {
+    @ParameterizedTest
+    @EnumSource(Read::class)
+    fun `what is deleted after a start at offset 0 told late, before anything was handled, stops the read alike`(
+        read: Read,
+    ): Unit = runBlocking {
+        deletedBeforeHandled(read, 0, late = true)
+    }
+
+    /**
+     * A service starts at [first], the first offset retained, told [late] or at once, and goes down before it read;
+     * retention goes on.
+     */
+    private suspend fun deletedBeforeHandled(read: Read, first: Long, late: Boolean = false) {
         send(read, 5)
         topics.retain(TOPIC, 0, first)
         source.down = true
-        start(read).stop()
+        source.undescribed = untold.first().takeIf { late }
+        val before = start(read)
+        if (late) {
+            source.undescribed = null
+            eventually { checkpoint() == first }
+        }
+        before.stop()
         checkpoint().assert().isEqualTo(first)
 
         topics.retain(TOPIC, 0, first + 1)
@@ -331,6 +367,7 @@ class TopicBeginningsTest {
         const val TOPIC = "test.wow.trimmed"
         const val OTHER = "test.wow.other"
         const val NAME = "Board.onOrder"
+        const val ADDED = "Totals.onOrder"
         val GROUP = testGroup("trimmed")
     }
 }

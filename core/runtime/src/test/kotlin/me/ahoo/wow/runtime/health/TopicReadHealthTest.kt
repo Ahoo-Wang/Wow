@@ -265,24 +265,18 @@ class TopicReadHealthTest : NodeHealthFixtures() {
         source.undescribed[reader.topic] = { throw TransportUnavailableException("The broker is away.") }
         send(reader, "a-1")
 
-        val health = startedHealth()
-        val runtime = health.node.runtimeOf(reader)
-        if (reader == Reader.INTAKE) {
-            // Its partitions are its log's, which the node must hold.
-            eventually { runtime.partitions.size == PARTITIONS }
-            health.sampled(reader).details["unread"].assert().isEqualTo(true)
-        } else {
-            // Given back, for its next reconcile to ask again: nothing says where to read them from.
-            health.sampled(reader).details["partitions"].assert().isEqualTo(0)
-            val ownership = health.health().component(NodeHealth.OWNERSHIP)!!
-            val group = ownership.component("$NODE_SERVICE/topic:${reader.topic}")!!
-            group.details["owned"].assert().isEqualTo(0)
-            group.details["share"].assert().isEqualTo(PARTITIONS)
-        }
+        val health = health(startedNode(), HealthOptions(handoverGrace = Duration.ZERO, topicsRequired = false))
+        eventually { health.sampled(reader).details["failing"].let { it is List<*> && it.size == PARTITIONS } }
+        val unplaced = health.sampled(reader)
+        unplaced.status.assert().isEqualTo(HealthStatus.DEGRADED)
+        unplaced.details["unread"].assert().isEqualTo(true)
+        unplaced.details["failing"].toString().assert().contains(TransportUnavailableException::class.java.name)
+        // The node holds its share of the topic, though it reads none of it yet: it stays in service.
+        health.health().component(NodeHealth.OWNERSHIP)!!.status.assert().isEqualTo(HealthStatus.UP)
         health.readiness().status.assert().isEqualTo(HealthStatus.UP)
 
         source.undescribed -= reader.topic
-        eventually { runtime.partitions.size == PARTITIONS }
+        eventually { !health.sampled(reader).details.containsKey("failing") }
         health.sampled(reader).details["lag"].assert().isEqualTo(1L)
         slow.complete(Unit)
         eventually { health.sampled(reader).details["lag"] == 0L }

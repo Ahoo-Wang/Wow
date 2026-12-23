@@ -27,8 +27,7 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * A subscription that starts from the beginning of a topic asks for no such offset: the runtime starts it at the
  * earliest offset retained and saves that as its checkpoint (#10336), so an offset before the earliest retained, 0
- * included, is a checkpoint's, and what was deleted after it is lost. Only a command intake the broker could not tell
- * that offset asks for 0 without one, until its partition starts again.
+ * included, is a checkpoint's, and what was deleted after it is lost.
  *
  * It decides nothing else. A partition that ends before the offset, which retention never makes (it moves a partition's
  * start, not its end), ends the read whatever the policy, counted and logged the same way ([OffsetGapException]): the

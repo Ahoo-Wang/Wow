@@ -20,10 +20,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.ImportCutover
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -164,7 +166,7 @@ internal class WorkerStarts(
         // The source is asked once for the subscriptions that start alike.
         val asked = coroutineScope {
             loaded.filter { it.existing == null }.map { startOf(it.subscription, joined) }.distinct()
-                .associateWith { start -> async { source.checkpointOf(start, partition) } }
+                .associateWith { start -> async { toldIn(partition, start) } }
                 .mapValues { it.value.await() }
         }
         val starts = loaded.map { entry ->
@@ -178,6 +180,44 @@ internal class WorkerStarts(
             checkpoints.saveAll(group, first)
         }
         return starts.associateBy { it.subscription.name }
+    }
+
+    /** Where [start] is in [partition]; null when the source cannot tell it now, to be asked again by [placing]. */
+    private suspend fun toldIn(partition: Int, start: SubscriptionStart): Long? = try {
+        source.checkpointOf(start, partition)
+    } catch (_: TransportUnavailableException) {
+        null
+    }
+
+    /**
+     * What places those of [workers] in [partition] of [run] whose source could not tell where they start
+     * ([WorkerStart.told]), before the partition is read ([PartitionRunner.start]): it asks again, saves their first
+     * checkpoints, then moves each worker to its own, as past a message it passes over. Null when all were told.
+     */
+    fun placing(
+        run: Running,
+        partition: Int,
+        workers: List<SubscriptionWorker>,
+        starts: Map<String, WorkerStart>,
+    ): (suspend () -> Unit)? {
+        val untold = workers.filterNot { starts.getValue(it.subscription.name).told }
+        if (untold.isEmpty()) {
+            return null
+        }
+        val joined = run.joined[partition].orEmpty()
+        return {
+            val first = untold.associateWith {
+                val told = source.checkpointOf(startOf(it.subscription, joined), partition)
+                Checkpoint.of(it.subscription.name, partition, told)
+            }
+            checkpoints.saveAll(group, first.values.toList())
+            first.forEach { (worker, checkpoint) ->
+                worker.saves.saved(checkpoint)
+                if (checkpoint.position > 0L) {
+                    worker.accept(PassedOverMessage.entryOf(LogPosition(partition, checkpoint.position), null))
+                }
+            }
+        }
     }
 
     /**
@@ -216,7 +256,7 @@ internal class WorkerStarts(
             val (saved, takenOver) = pair
             val checkpoint = saved ?: takenOver
                 ?: source.checkpointOf(startOf(subscription, joined[partition].orEmpty()), partition)
-                    ?.let { Checkpoint.of(subscription.name, partition, it) }
+                    .let { Checkpoint.of(subscription.name, partition, it) }
             WorkerStart(subscription, saved, checkpoint, parked[partition].orEmpty())
         }
         starts.forEach { (partition, start) ->
@@ -336,8 +376,8 @@ internal class WorkerStarts(
 
 /**
  * Where [subscription] starts in a partition: at [start], its [first] checkpoint there, to be saved, when it had none
- * [saved], with its [parked] aggregates. At 0, saving nothing, when its source could not tell it one
- * ([EntrySource.checkpointOf]).
+ * [saved], with its [parked] aggregates. At 0, nothing to be saved, while its source has not [told] it one: it is
+ * placed before it reads ([WorkerStarts.placing]).
  */
 internal class WorkerStart(
     val subscription: Subscription,
@@ -345,7 +385,8 @@ internal class WorkerStart(
     start: Checkpoint?,
     val parked: Map<AggregateRef, ParkedAggregate>,
 ) {
-    val first: Boolean = saved == null && start != null
+    val told: Boolean = start != null
+    val first: Boolean = saved == null && told
     val checkpoint: Long = start?.position ?: 0L
     val leaderEpoch: Int? = start?.leaderEpoch
 }
