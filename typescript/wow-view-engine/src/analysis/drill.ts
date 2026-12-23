@@ -40,7 +40,7 @@ import {
 import { fitChartSlots } from './chartSlots.js';
 import { switchChartType } from './chartSwitch.js';
 import { chartUnfit, fitCharts } from './fitCharts.js';
-import { drillFilter } from './drillFilter.js';
+import { drillFilter, joined } from './drillFilter.js';
 import { familyRules } from './familyRules.js';
 import { aliasOf, groupFacts, groupOfType } from './defaults.js';
 import { bucketRange } from './buckets.js';
@@ -147,7 +147,7 @@ export function drillRecordConditions(
   const predicate = gate.children.some(
     child => isFilterLeaf(child) && named.has(child.field),
   )
-    ? { op: 'and' as const, children: [gate, ...conditions] }
+    ? { op: 'and' as const, children: joined([gate], conditions) }
     : drillFilter(gate, conditions);
   return [
     ...root,

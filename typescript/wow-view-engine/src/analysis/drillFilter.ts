@@ -40,56 +40,86 @@ import {
  * filter was one — so the record view opens in simple mode wherever the
  * analysis view was in it — and nested under it otherwise.
  *
- * A group of a simple tree holds one condition per field
+ * A group holds one condition per field
  * (`filter.field.duplicate-in-group`), and a row's range is on the field the
  * analysis was often already scoped by — the day of a stretch of days, a
- * status among the statuses asked about. Both still hold, so neither is
- * dropped unless the other says all of it: a scope's absolute stretch that
- * holds the row's whole stretch gives its place to the row's, which then
- * says the same records in one condition. Otherwise the row's conditions on
- * that field go into an "all of" of their own beside the scope's — the one
- * way a tree asks two things of one field — which is exact, and read in the
- * editor's advanced mode.
+ * status among the statuses asked about — or on the field another of the
+ * added conditions is on: a month beside a day of it, a board's filter
+ * beside the group pressed. All of them hold (`joined`).
  */
 export function drillFilter(
   applied: FilterTree,
   conditions: readonly FilterNode[],
 ): FilterTree {
-  if (!isSimpleTree(applied))
-    return markComposedSides(
-      { op: 'and', children: [applied, ...conditions] },
-      [0, ...conditions.map((_, index) => index + 1)],
-    );
-  const children: FilterNode[] = [...applied.children];
-  const added: FilterNode[] = [];
-  const nested = new Map<string, FilterNode[]>();
-  for (const condition of conditions) {
-    const clash =
-      isFilterLeaf(condition) &&
-      condition.operator !== FilterOperators.EXPRESSION
-        ? children.findIndex(
-            child =>
-              isFilterLeaf(child) &&
-              child.operator !== FilterOperators.EXPRESSION &&
-              child.field === condition.field,
-          )
-        : -1;
-    if (clash < 0) {
-      added.push(condition);
-      continue;
+  if (isSimpleTree(applied))
+    return { op: 'and', children: joined(applied.children, conditions) };
+  const children = joined([applied], conditions);
+  return markComposedSides({ op: 'and', children }, children.keys());
+}
+
+/**
+ * The children of an "all of" that held `own` and takes `added` as well, no
+ * field twice among them. A second condition on a field goes into an "all
+ * of" of its own beside the first — the one way a tree asks two things of
+ * one field — which is exact, and read in the editor's advanced mode.
+ *
+ * Nothing is dropped, but for one: a stretch of time in `own` that holds the
+ * whole stretch added gives its place to it, which then says the same
+ * records in one condition. An added one never does, to another added one:
+ * the view opened is named by each of them (`narrowsTo`).
+ *
+ * The two bounds of one number band, `GTE` and the `LT` after it, are one
+ * question in two conditions, which a group admits: they stay side by side.
+ */
+export function joined(
+  own: readonly FilterNode[],
+  added: readonly FilterNode[],
+): FilterNode[] {
+  const children: FilterNode[] = [...own];
+  // What may give way: the conditions held before, each until one has.
+  const before = new Set(own);
+  let last: { bound: FilterLeaf; beside: FilterNode[] } | undefined;
+  for (const condition of added) {
+    let beside = children;
+    if (last && closesBand(last.bound, condition)) beside = last.beside;
+    else if (isFieldLeaf(condition)) {
+      const at = children.findIndex(
+        child => isFieldLeaf(child) && child.field === condition.field,
+      );
+      const held = children[at];
+      if (held && before.has(held) && holdsWhole(held, condition)) {
+        before.delete(held);
+        children[at] = condition;
+        last = undefined;
+        continue;
+      }
+      if (held) {
+        beside = [];
+        children.push({ op: 'and', children: beside });
+      }
     }
-    const leaf = condition as FilterLeaf;
-    const own = nested.get(leaf.field);
-    if (own) own.push(leaf);
-    else if (holdsWhole(children[clash] as FilterLeaf, leaf))
-      children[clash] = leaf;
-    else {
-      const group: FilterNode[] = [leaf];
-      nested.set(leaf.field, group);
-      added.push({ op: 'and', children: group });
-    }
+    beside.push(condition);
+    last = isFieldLeaf(condition) ? { bound: condition, beside } : undefined;
   }
-  return { op: 'and', children: [...children, ...added] };
+  return children;
+}
+
+/**
+ * A condition on a field's own value, of which a group holds one a field: a
+ * time since another moment (`EXPRESSION`) asks about the gap instead.
+ */
+function isFieldLeaf(node: FilterNode): node is FilterLeaf {
+  return isFilterLeaf(node) && node.operator !== FilterOperators.EXPRESSION;
+}
+
+/** Whether `next` is the upper bound of the band `bound` opens (`drillGroups`). */
+function closesBand(bound: FilterLeaf, next: FilterNode): boolean {
+  return (
+    isFilterLeaf(next) &&
+    next.field === bound.field &&
+    bound.operator === FilterOperators.GTE &&
+    next.operator === FilterOperators.LT
+  );
 }
 
 /**
@@ -98,8 +128,9 @@ export function drillFilter(
  * inside the other. A relative or preset scope moves with the clock, and a
  * stretch in no zone waits for the runtime's; both stay beside the row.
  */
-function holdsWhole(scope: FilterLeaf, row: FilterLeaf): boolean {
+function holdsWhole(scope: FilterNode, row: FilterLeaf): boolean {
   if (
+    !isFilterLeaf(scope) ||
     scope.operator !== FilterOperators.BETWEEN ||
     row.operator !== FilterOperators.BETWEEN
   )
