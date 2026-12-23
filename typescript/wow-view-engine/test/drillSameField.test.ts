@@ -339,7 +339,10 @@ describe('conditions on one field that arrive together', () => {
   };
   const ADVANCED: FilterTree = {
     op: 'or',
-    children: [PENDING, { ...PENDING, value: ['SHIPPED'] }],
+    children: [
+      PENDING,
+      { field: 'amount', operator: FilterOperator.GTE, value: 1000 },
+    ],
   };
 
   it('says a month beside a day of it, each in a place of its own', async () => {
