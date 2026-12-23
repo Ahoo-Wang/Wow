@@ -66,8 +66,9 @@ import kotlin.reflect.KClass
  * what the state now derives: an `evolve` or `@Upgrade` whose meaning changed, a field renamed or retyped, or a field
  * added that the history must compute. The service then rebuilds the stored snapshots from the log in place, in the
  * background. An optional field added breaks nothing without a new revision, but the snapshots stay without it until
- * their aggregates commit again, so a query on one that is never null leaves those aggregates out: the Manifest
- * compatibility gate names such a field and the revision to write. The revision covers the service's own snapshots only:
+ * their aggregates commit again, and a query takes it as null there. The Manifest compatibility gate names one that is
+ * never null or computed, with the revision to write; whether a nullable one should hold more than null there is yours
+ * to say. The revision covers the service's own snapshots only:
  * the state is also the snapshot query's fields and, unless the stream leaves it out, the payload of the published
  * stream, so the Manifest compatibility gate reports a field removed, retyped or made required as breaking whatever
  * the revision, unless the aggregate has neither (a new major version, or a new field beside the old one, then).

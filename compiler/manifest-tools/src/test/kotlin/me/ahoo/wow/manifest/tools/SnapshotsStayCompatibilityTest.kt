@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SnapshotManifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.INTEGER
@@ -31,27 +32,28 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * A state gains a field while its state revision stays: the stored snapshots stay without it, and a query on it leaves
- * out those whose aggregates commit no more. The check says so of a field that is never null; a nullable one that is
- * absent reads as null (#10332).
+ * A state gains a field while its state revision stays: the stored snapshots stay without it, and a query takes it as
+ * null there, until their aggregates commit again. The check says so of a field that is never null and of a computed
+ * one; a nullable field nobody has set is null (#10332).
  */
 class SnapshotsStayCompatibilityTest {
     private val nullable = mapOf("type" to listOf("string", "null"))
+    private val urgent = mapOf("type" to "boolean")
     private val money = mapOf("\$ref" to "#/\$defs/shop.Money")
 
     /** A state that holds money in a value, a list, a map and one of two alternatives. */
-    private fun service(state: Pair<String, Any?>? = null, held: Pair<String, Any?>? = null): Manifest {
-        val fields = listOfNotNull(
-            "total" to money,
-            "parts" to mapOf("type" to "array", "items" to money),
-            "byName" to mapOf("type" to "object", "additionalProperties" to money),
-            "paid" to mapOf("anyOf" to listOf(money, STRING)),
-            state,
+    private fun service(vararg state: Pair<String, Any?>, held: Map<String, Any?> = emptyMap()): Manifest = BASELINE
+        .def(
+            "shop.CartState",
+            schema(
+                "total" to money,
+                "parts" to mapOf("type" to "array", "items" to money),
+                "byName" to mapOf("type" to "object", "additionalProperties" to money),
+                "paid" to mapOf("anyOf" to listOf(money, STRING)),
+                *state,
+            ),
         )
-        return BASELINE
-            .def("shop.CartState", schema(*fields.toTypedArray()))
-            .def("shop.Money", schema(*listOfNotNull("amount" to INTEGER, held).toTypedArray()))
-    }
+        .def("shop.Money", schema("amount" to INTEGER, *held.toList().toTypedArray()))
 
     private fun Manifest.snapshots(enabled: Boolean = true, revision: Int = 1): Manifest =
         cart { it.copyWith(snapshot = SnapshotManifest(enabled, revision)) }
@@ -62,14 +64,13 @@ class SnapshotsStayCompatibilityTest {
 
     private fun stays(path: String, revision: Int = 2): String =
         "ADDITIVE $CART.state.$path: optional field added: stored snapshots stay without it until their aggregates " +
-            "commit again, and a query on it leaves those aggregates out; to have the snapshots written again, raise " +
-            "@AggregateRoot(stateRevision = $revision)"
+            "commit again, and a query takes it as null there: one by its value misses them; write " +
+            "@AggregateRoot(stateRevision = $revision) to have them written again"
 
     private fun plain(path: String): String = "ADDITIVE $CART.state.$path: optional field added"
 
     @TestFactory
-    fun `a field added to a state that is never null names the state revision to write`(): List<DynamicTest> {
-        val urgent = mapOf("type" to "boolean")
+    fun `a field added to a state names the state revision to write unless it is null until it is set`(): List<DynamicTest> {
         val computed = mapOf("type" to "integer", "readOnly" to true)
         val before = service()
         return listOf(
@@ -78,14 +79,19 @@ class SnapshotsStayCompatibilityTest {
             Triple("a value", before to service("fee" to money), listOf(stays("fee"))),
             Triple(
                 "in a value type, wherever the state holds it",
-                before to service(held = "currency" to STRING),
+                before to service(held = mapOf("currency" to STRING)),
                 listOf("total", "parts[]", "byName{}", "paid.anyOf[0]").map { stays("$it.currency") },
+            ),
+            Triple(
+                "a computed one that may be null",
+                before to service("last" to nullable + ("readOnly" to true)),
+                listOf(stays("last")),
             ),
             Triple("a nullable field", before to service("note" to nullable), listOf(plain("note"))),
             Triple(
-                "a nullable computed one",
-                before to service("note" to nullable + ("readOnly" to true)),
-                listOf(plain("note")),
+                "a nullable one in a value type",
+                before to service(held = mapOf("note" to nullable)),
+                listOf("total", "parts[]", "byName{}", "paid.anyOf[0]").map { plain("$it.note") },
             ),
             Triple(
                 "at a later state revision",
@@ -134,15 +140,7 @@ class SnapshotsStayCompatibilityTest {
         record(service())
         record(service("note" to nullable))
         warnings.assert().isEmpty()
-        val withUrgent = schema(
-            "note" to nullable,
-            "urgent" to mapOf("type" to "boolean"),
-            *listOf("total", "parts", "byName", "paid").map { it to held(it) }.toTypedArray(),
-        )
-        record(service().def("shop.CartState", withUrgent))
+        record(service("note" to nullable, "urgent" to urgent))
         warnings.assert().containsExactly(stays("urgent").removePrefix("ADDITIVE "))
     }
-
-    private fun held(name: String): Any? =
-        ((service().defs.getValue("shop.CartState") as Map<*, *>)["properties"] as Map<*, *>)[name]
 }

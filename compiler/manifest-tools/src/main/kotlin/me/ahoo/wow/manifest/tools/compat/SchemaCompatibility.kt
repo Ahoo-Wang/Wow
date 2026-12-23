@@ -148,7 +148,7 @@ internal class SchemaCompatibility(
      * `x-wow-alias` keeps a removed one's path is that one renamed, which breaks whoever reads the JSON. With
      * [commandBody], it is a command's body, which a node of the release before reads during a rollout. With
      * [rewriteRevision], it is the state of stored snapshots that stay as they are, and that is the state revision that
-     * would have them written again: a property added that is never null then says so ([snapshotsStay]).
+     * would have them written again: a property added whose value they then lack says so ([snapshotsStay]).
      */
     fun compare(
         path: String,
@@ -448,12 +448,13 @@ internal class SchemaCompatibility(
 
         /**
          * Optional [property] added at [path]: breaks command-body rollouts when [unwrapped] (#7793) or non-null (#7534).
-         * Snapshots that stay without one that is never null are told of: a query on it leaves them out, where a
-         * nullable one absent reads as null (#10332).
+         * Snapshots that stay without one that is never null, or computed, are told of: a query takes it as null there,
+         * as only a nullable field nobody has set is (#10332).
          */
         private fun rollout(path: String, property: Any?, unwrapped: Boolean) {
-            if (commandBody && !isReadOnly(property, currentDefs, source = currentSource, path = path)) {
-                when {
+            val computed = { isReadOnly(property, currentDefs, source = currentSource, path = path) }
+            when {
+                commandBody && !computed() -> when {
                     unwrapped -> rollouts += ManifestChange(ChangeKind.BREAKING, path, UNWRAPPED_ROLLOUT)
                     !admitsNull(
                         path,
@@ -461,10 +462,9 @@ internal class SchemaCompatibility(
                     ) -> rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
                     else -> additive(path, "optional field added")
                 }
-            } else if (rewriteRevision != null && !admitsNull(path, property)) {
-                additive(path, "optional field added: ${snapshotsStay(rewriteRevision)}")
-            } else {
-                additive(path, "optional field added")
+                rewriteRevision != null && (computed() || !admitsNull(path, property)) ->
+                    additive(path, "optional field added: ${snapshotsStay(rewriteRevision)}")
+                else -> additive(path, "optional field added")
             }
         }
 
