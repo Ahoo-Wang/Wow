@@ -123,7 +123,7 @@ internal class StateSourcing(
     /**
      * The state [snapshot] holds, with the metadata it keeps beside it (its version, scope, deleted mark and schedules),
      * or null when it does not fit [model]: of another aggregate type, written at another state revision or for another
-     * state schema, or not decodable. Each call decodes a fresh copy; nothing is read. The one place a snapshot becomes
+     * state schema, computed without a field this node reads, or not decodable. Each call decodes a fresh copy; nothing is read. The one place a snapshot becomes
      * a state, so a field the snapshot gains reaches every path.
      */
     internal fun <S : Any> stateOf(model: AggregateModel<S>, snapshot: SnapshotRecord): CachedState? {
@@ -131,7 +131,14 @@ internal class StateSourcing(
             return null
         }
         val state = codec.fitting(model, snapshot) ?: return null
-        return CachedState(state, snapshot.version, snapshot.scope, snapshot.deleted, snapshot.schedules)
+        return CachedState(
+            state,
+            snapshot.version,
+            snapshot.scope,
+            snapshot.deleted,
+            snapshot.schedules,
+            LeftOutFields.namesOf(snapshot.schemaFingerprint),
+        )
     }
 
     /**
@@ -250,10 +257,11 @@ internal class StateSourcing(
         @Suppress("UNCHECKED_CAST") // The state is built by this model, or read as its state type.
         var state = current.state as S
         var metadata = current.metadata
+        var leftOut = current.leftOut
         // A retired event is skipped: the stream still counts as a version, the state stays as it is.
         val decoded = stream.events.mapNotNull { record ->
             try {
-                codec.decodeUnlessRetired(model, record)
+                codec.decodeUnlessRetired(model, record) { leftOut = LeftOutFields.plus(leftOut, it) }
             } catch (@Suppress("TooGenericExceptionCaught") unreadable: RuntimeException) {
                 // An event the model cannot read, an upgrade that refuses a record among them, names its aggregate.
                 throw UnreadableEventException(stream.ref, stream.version, record.name, record.revision, unreadable)
@@ -279,7 +287,7 @@ internal class StateSourcing(
             state = model.evolve(state, event, commit)
             metadata = KernelLifecycle.evolve(metadata, event)
         }
-        return current.with(state, stream.version, metadata.copy(scope = stream.scope)).also { next ->
+        return current.with(state, stream.version, metadata.copy(scope = stream.scope), leftOut).also { next ->
             if (stream.version == 1 && next.first == null) {
                 next.first = FirstCommit.of(stream)
             }

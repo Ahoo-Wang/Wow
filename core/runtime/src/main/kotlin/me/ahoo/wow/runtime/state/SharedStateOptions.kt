@@ -45,6 +45,8 @@ class SerializedState(
     internal val stateEncodedByCodec: Boolean = false,
     /** The event records committed locally by this node for this version, when this view came from its executor. */
     private val localEvents: List<EventRecord>? = null,
+    /** The fields of its events [state] was computed without ([me.ahoo.wow.kernel.CachedState.leftOut]). */
+    val leftOut: Set<String> = emptySet(),
 ) {
     init {
         require(version >= 1) { "A committed state has a version from 1." }

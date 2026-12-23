@@ -16,6 +16,18 @@ outline: deep
 
 其他所有改变（删除、重命名字段或改变字段类型、字段含义的变化、必填字段）都需要新的修订号。
 
+### 旧节点怎样对待新字段 {#what-an-older-node-does-with-a-new-field}
+
+滚动升级期间，接管了聚合的旧节点读新节点的事件时，会略过新字段，按自己的代码计算状态。它写的快照会写明略过了哪个字段（[快照](../reference/protocols#snapshot)），新节点不从这样的快照开始：命令和 `GET .../state` 在新节点上都从日志计算状态。快照查询、发布的事件流和数仓里，这个聚合在下次提交之前仍是旧节点算出的状态。不能接受时，就提高事件的修订号，并写一个原样返回记录的升级函数：旧节点会停在这个事件上，新节点接管之前，这个聚合在旧节点上的命令会失败。
+
+节点对它略过的每个字段记一行 `WARN` 日志，写明事件、类和字段。出路有两条：完成升级；或者，当以后的版本都不再读这个字段时，在类上用 `@JsonIgnoreProperties("field")` 点名它。`@JsonIgnoreProperties(ignoreUnknown = true)` 没有点名任何字段，在这里不起作用。
+
+能说明的只有字段。还有一些值，旧节点会读成别的而没有任何提示，所以依赖它们的改变也要提高修订号：
+
+- 旧的类会读成默认值的新枚举常量或新子类型（`@JsonEnumDefaultValue`、`defaultImpl`）；
+- 给这几种类新增字段：接收任何字段的（`@JsonAnySetter`）、列出要读哪些字段的（`@JsonIncludeProperties`），以及带有 `@JsonUnwrapped` 成员、又像 data class 那样经构造函数读取的；
+- 计算属性变成存储的字段。
+
 ## 提高修订号 {#raise-the-revision}
 
 事件的类用 `@Revision(n)` 标明它当前的修订号；没有标注的事件是修订号 1。视图存储的 `ViewCreated` 在修订号 2 中增加了视图的 `kind`：

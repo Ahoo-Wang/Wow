@@ -92,6 +92,12 @@ class CachedState(
     val scope: Scope = Scope.NONE,
     val deleted: Boolean = false,
     val schedules: Map<String, ScheduleRule> = emptyMap(),
+    /**
+     * The names of the fields of its events the state was computed without, since this node's classes do not know them
+     * ([LeftOutFields]): a node that knows them computes another state. Fields alone: an unknown constant or subtype
+     * read as its default is not told.
+     */
+    val leftOut: Set<String> = emptySet(),
 ) {
     internal val metadata: KernelLifecycle.Metadata get() = KernelLifecycle.Metadata(scope, deleted, schedules)
 
@@ -139,8 +145,13 @@ class CachedState(
     var fromSnapshot: Boolean = false
         internal set
 
-    internal fun with(state: Any, version: Int, metadata: KernelLifecycle.Metadata): CachedState =
-        CachedState(state, version, metadata.scope, metadata.deleted, metadata.schedules)
+    internal fun with(
+        state: Any,
+        version: Int,
+        metadata: KernelLifecycle.Metadata,
+        leftOut: Set<String> = this.leftOut,
+    ): CachedState =
+        CachedState(state, version, metadata.scope, metadata.deleted, metadata.schedules, leftOut)
             .also {
                 it.requests = requests
                 it.first = first

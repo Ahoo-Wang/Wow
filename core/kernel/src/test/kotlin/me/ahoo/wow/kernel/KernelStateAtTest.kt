@@ -153,7 +153,8 @@ class KernelStateAtTest {
             owned,
             1,
             2,
-            access = codec.accessOf(cartModel, state)
+            access = codec.accessOf(cartModel, state),
+            leftOut = emptySet(),
         )
             .assert().isEqualTo(codec.snapshotOf(cartModel, ref, state, 3, owned, 1, 2))
     }

@@ -142,6 +142,7 @@ class ProtectedContainerRoutesTest {
                     1L,
                     2L,
                     access = emptyMap(),
+                    leftOut = emptySet(),
                 ),
             )
         }

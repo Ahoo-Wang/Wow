@@ -40,7 +40,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * [me.ahoo.wow.spi.state.PublishedState.schemaFingerprint] different from this node's [schemaFingerprint]. Applying an
  * older node's [mask] or view to a newer minor's state could strip additive fields or write a newly `@Sensitive` field
  * unmasked and lock that version in Redis. Instead, the sink evicts the key ([StateViewWriter.evict]) and logs once at
- * WARN, letting readers load the complete masked JSON from a matching owner.
+ * WARN, letting readers load the complete masked JSON from a matching owner. So it does with a state computed without
+ * fields of its events, whose fingerprint names them: another node may compute another state.
  *
  * A masked state the view no longer reads, where it reads once what the mask left out is put back (the masked values
  * still masked), holds a value the mask left out that the view requires: either a write-only property the view

@@ -43,6 +43,8 @@ sealed interface CommandOutcome {
         val first: FirstCommit? = null,
         /** The rejection whose events [stream] commits; null for a commit of the command's events. */
         val rejection: Rejection? = null,
+        /** The fields of its events [state] was computed without ([CachedState.leftOut]). */
+        val leftOut: Set<String> = emptySet(),
     ) : CommandOutcome {
         // The state named by its class and the results by their keys: their values are the domain's data.
         override fun toString(): String =

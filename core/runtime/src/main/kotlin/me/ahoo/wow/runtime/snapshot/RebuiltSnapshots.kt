@@ -59,6 +59,7 @@ internal class RebuiltSnapshots(private val kernel: Kernel, private val codec: E
             first.operator,
             state.schedules,
             codec.accessOf(model, state.state),
+            state.leftOut,
         )
     }
 }

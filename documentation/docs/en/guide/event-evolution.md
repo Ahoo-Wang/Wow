@@ -16,6 +16,18 @@ But for a `@Sensitive` value added to an event of an aggregate that publishes a 
 
 Everything else (removing, renaming or retyping a field, a field whose meaning changes, a required field) needs a new revision.
 
+### What an older node does with a new field {#what-an-older-node-does-with-a-new-field}
+
+During a rolling upgrade, an older node that takes an aggregate over reads a newer node's event without the new field and computes the state by its own code. The snapshot it writes says which field was left out ([Snapshot](../reference/protocols#snapshot)), and a newer node does not go on from it: commands and `GET .../state` compute the state from the log there. Snapshot queries, the published stream and the warehouse show the older node's state of that aggregate until its next commit. Where that is not acceptable, raise the event's revision with an upgrade that returns the record unchanged: an older node then stops at the event, and commands on that aggregate fail there until a newer node owns it.
+
+A node logs one `WARN` for each field it leaves out, naming the event, the class and the field. There are two ways out: finish the upgrade; or, when no release is to read the field any more, name it on the class with `@JsonIgnoreProperties("field")`. `@JsonIgnoreProperties(ignoreUnknown = true)` names no field, so it changes nothing here.
+
+Only a field is told. An older node also reads some values otherwise without a word, so a change that relies on one of these raises the revision too:
+
+- a new enum constant or subtype that an older class reads as its default (`@JsonEnumDefaultValue`, `defaultImpl`);
+- a new field of a class that takes any field (`@JsonAnySetter`) or lists the ones it reads (`@JsonIncludeProperties`), or that has an `@JsonUnwrapped` member and is read through its constructor, as a data class is;
+- a computed property that becomes a stored field.
+
 ## Raise the revision
 
 An event's class carries its current revision with `@Revision(n)`; an event without it is at revision 1. The view store's `ViewCreated` gained the view's `kind` in revision 2:

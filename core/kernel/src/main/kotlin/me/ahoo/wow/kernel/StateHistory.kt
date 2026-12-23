@@ -214,6 +214,8 @@ internal class StateHistory(
         return false
     }
 
+    fun lacksFields(model: AggregateModel<*>, snapshot: SnapshotRecord): Boolean = codec.lacksFields(model, snapshot)
+
     private companion object {
         /** [this] in epoch milliseconds, the unit of commit times; an instant beyond them is the first or the last. */
         fun Instant.epochMillis(): Long = try {
@@ -247,3 +249,11 @@ suspend fun <S : Any> Kernel.replay(
     streams: Flow<EventStreamRecord>,
     fold: (() -> CachedState) -> CachedState = { it() },
 ): ReplayedHistory? = history.replay(model, ref, streams, fold)
+
+/**
+ * Whether the state of [snapshot], one of [model], was computed without a field of its events that this node does not
+ * leave out itself ([EventCodec.lacksFields]): this node reads the state from the log instead.
+ */
+@InternalWowApi
+fun Kernel.lacksFields(model: AggregateModel<*>, snapshot: SnapshotRecord): Boolean =
+    history.lacksFields(model, snapshot)

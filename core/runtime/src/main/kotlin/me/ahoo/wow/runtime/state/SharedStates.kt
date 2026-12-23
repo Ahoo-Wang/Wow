@@ -149,6 +149,7 @@ class SharedStates(
             state.first,
             stateEncodedByCodec = true,
             localEvents = stream.events,
+            leftOut = state.leftOut,
         )
         Stripes.pick(stripes, stream.ref).expect(stream.ref, PendingState(stream, view))
     }
@@ -190,6 +191,7 @@ class SharedStates(
             committed.first,
             stateEncodedByCodec = true,
             localEvents = stream.events,
+            leftOut = committed.leftOut,
         )
         stripe.commit(stream.ref, view, readers)
         return true

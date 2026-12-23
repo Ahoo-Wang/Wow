@@ -150,6 +150,29 @@ class SinkSubscriptionTest {
 
     private fun tree(json: String) = WowJson.mapper.readTree(json)
 
+    /** The event as it was committed, and the state's fingerprint with the field a newer node's event holds and it lacks. */
+    @Test
+    fun `a state computed without a field of its events should be published saying so`(): Unit = runBlocking {
+        val body = """{"amount":2.50,"currency":"EUR","discount":1}"""
+        val stream = EventStreamRecord(
+            ref = ref,
+            version = 1,
+            commandId = "c",
+            requestId = "r",
+            commandType = "shop.order.SetPrice",
+            commitTime = 1,
+            events = listOf(EventRecord("shop.order.Priced", 2, body)),
+            scope = Scope.NONE,
+        )
+        log.append(stream)
+        handle(sink(), stream)
+        val record = written.single()
+        record.events.single().body.assert().isEqualTo(tree(body))
+        record.state!!.schemaFingerprint.assert()
+            .isEqualTo("${codec.stateSchemaFingerprint(model)} without Priced:${Priced::class.java.name}.discount")
+        record.state!!.state.assert().isEqualTo(tree("""{"amount":2.50,"currency":"EUR"}"""))
+    }
+
     /**
      * D485 ④: a record the transport sink publishes on the state topic, to other contexts, leaves out the client's
      * address and `User-Agent`, personal data the log of the service the request reached keeps; the application and the
