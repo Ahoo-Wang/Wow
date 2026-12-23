@@ -80,97 +80,39 @@ class ProblemsTest {
         }
     }
 
+    private data class GatewayRow(
+        val name: String,
+        val status: Int,
+        val body: String,
+        val code: String?,
+        val retry: RetryAdvice,
+        val again: Boolean,
+    )
+
+    private fun gatewayRows(): List<GatewayRow> {
+        val same = RetryAdvice.SAME_REQUEST
+        val none = RetryAdvice.NONE
+        return listOf(
+            GatewayRow("a gateway's 502 with a code of its own", 502, """{"status":502,"code":"BAD_GATEWAY","message":"upstream reset"}""", null, same, false),
+            GatewayRow("the same without a status", 502, """{"code":"BAD_GATEWAY"}""", null, same, false),
+            GatewayRow("a gateway's 503 with a code of its own", 503, """{"status":503,"code":"NO_UPSTREAM"}""", null, same, true),
+            GatewayRow("a gateway's 429 with a code of its own", 429, """{"code":"TOO_MANY"}""", null, same, true),
+            GatewayRow("a gateway's 403 with a code of its own", 403, """{"status":403,"code":"BLOCKED"}""", "BLOCKED", none, false),
+            GatewayRow("a domain's 503", 503, """{"status":503,"code":"shop.cart.busy","retry":"none"}""", "shop.cart.busy", none, false),
+            GatewayRow("a domain's 503 a retry may get past", 503, """{"code":"shop.cart.busy","retry":"same-request"}""", "shop.cart.busy", same, true),
+            GatewayRow("a domain's 503 with an advice of a later release", 503, """{"code":"shop.cart.busy","retry":"elsewhere"}""", "shop.cart.busy", none, false),
+            GatewayRow("a framework code without an advice", 503, """{"code":"wow.node.closing"}""", "wow.node.closing", same, true),
+            GatewayRow("a code only the type names", 503, """{"type":"urn:wow:error:wow.node.closing"}""", "wow.node.closing", same, true),
+            GatewayRow("a gateway's 502 whose type names nothing of Wow's", 502, """{"type":"https://gateway.example/reset"}""", null, same, false),
+            GatewayRow("an advice alone", 502, """{"retry":"none"}""", null, none, false),
+        )
+    }
+
     @Test
     fun `a code should be the service's only beside what every Wow problem carries (#10541)`() {
         // Shared rows with TypeScript `problem.test.ts`, by name: the answer's status and body, the code and the advice
         // both clients read, and whether the client itself sends the command again.
-        data class Row(
-            val name: String,
-            val status: Int,
-            val body: String,
-            val code: String?,
-            val retry: RetryAdvice,
-            val again: Boolean,
-        )
-        val same = RetryAdvice.SAME_REQUEST
-        val none = RetryAdvice.NONE
-        listOf(
-            Row(
-                "a gateway's 502 with a code of its own",
-                502,
-                """{"status":502,"code":"BAD_GATEWAY","message":"upstream reset"}""",
-                null,
-                same,
-                false,
-            ),
-            Row("the same without a status", 502, """{"code":"BAD_GATEWAY"}""", null, same, false),
-            Row(
-                "a gateway's 503 with a code of its own",
-                503,
-                """{"status":503,"code":"NO_UPSTREAM"}""",
-                null,
-                same,
-                true,
-            ),
-            Row("a gateway's 429 with a code of its own", 429, """{"code":"TOO_MANY"}""", null, same, true),
-            Row(
-                "a gateway's 403 with a code of its own",
-                403,
-                """{"status":403,"code":"BLOCKED"}""",
-                "BLOCKED",
-                none,
-                false,
-            ),
-            Row(
-                "a domain's 503",
-                503,
-                """{"status":503,"code":"shop.cart.busy","retry":"none"}""",
-                "shop.cart.busy",
-                none,
-                false,
-            ),
-            Row(
-                "a domain's 503 a retry may get past",
-                503,
-                """{"code":"shop.cart.busy","retry":"same-request"}""",
-                "shop.cart.busy",
-                same,
-                true,
-            ),
-            Row(
-                "a domain's 503 with an advice of a later release",
-                503,
-                """{"code":"shop.cart.busy","retry":"elsewhere"}""",
-                "shop.cart.busy",
-                none,
-                false,
-            ),
-            Row(
-                "a framework code without an advice",
-                503,
-                """{"code":"wow.node.closing"}""",
-                "wow.node.closing",
-                same,
-                true,
-            ),
-            Row(
-                "a code only the type names",
-                503,
-                """{"type":"urn:wow:error:wow.node.closing"}""",
-                "wow.node.closing",
-                same,
-                true,
-            ),
-            Row(
-                "a gateway's 502 whose type names nothing of Wow's",
-                502,
-                """{"type":"https://gateway.example/reset"}""",
-                null,
-                same,
-                false,
-            ),
-            Row("an advice alone", 502, """{"retry":"none"}""", null, none, false),
-        ).forEach { row ->
+        gatewayRows().forEach { row ->
             read(row.status, row.body).apply {
                 code.assert().describedAs(row.name).isEqualTo(row.code)
                 retry.assert().describedAs(row.name).isEqualTo(row.retry)
