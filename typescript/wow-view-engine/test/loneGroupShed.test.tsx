@@ -857,6 +857,23 @@ describe('a handed condition taken back', () => {
       [[[2], and(status('PAID', 'NEW'), IN_CN)]],
     ],
     [
+      'one that says the very condition the view was saved with',
+      and(status('PAID')),
+      and(status('PAID')),
+      [[[1], and(status('PAID'))]],
+    ],
+    [
+      'two bounds that are the ones the view was saved with',
+      and(amount(FilterOperator.GTE, 100), amount(FilterOperator.LT, 200)),
+      and(amount(FilterOperator.GTE, 100), amount(FilterOperator.LT, 200)),
+      [
+        [
+          [2],
+          and(amount(FilterOperator.GTE, 100), amount(FilterOperator.LT, 200)),
+        ],
+      ],
+    ],
+    [
       'a stretch of time in the place of a wider one',
       and(YEAR, IN_CN),
       and(NOVEMBER),

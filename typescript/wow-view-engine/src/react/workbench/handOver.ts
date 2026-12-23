@@ -407,7 +407,9 @@ function heldBy(saved: FilterTree, node: FilterNode): boolean {
 /**
  * Whether `node` is the "all of" `drillFilter` put a handed condition in, or
  * a handed pair of bounds, beside another condition on its field: one of
- * nothing but handed conditions, which the saved view does not hold itself.
+ * nothing but handed conditions. A saved tree that is not simple may hold
+ * such a group itself, or be one and stand whole in the root; that is the
+ * view's own.
  */
 function isNest(
   node: FilterNode,
@@ -418,7 +420,8 @@ function isNest(
     isFilterGroup(node) &&
     node.op === 'and' &&
     node.children.every(isHanded) &&
-    ![saved, ...saved.children].some(own => sameFilterTree(own, node))
+    (isSimpleTree(saved) ||
+      ![saved, ...saved.children].some(own => sameFilterTree(own, node)))
   );
 }
 
