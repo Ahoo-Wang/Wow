@@ -25,13 +25,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.spi.log.EventLog
+import java.time.Instant
 
 /**
  * Imports the streams of 9.x aggregates into the V10 log (steps 2 and 3), with the [plan] whose check
  * passed; [logOf] gives the log of a V10 context.
  *
  * **Full import** ([importAll]): every instance of the aggregate in id order, each instance's streams in version
- * order from version 1; a checkpoint after every page of instances, so a stopped run resumes where it stopped.
+ * order from version 1; a checkpoint after every page of instances, so a stopped run resumes where it stopped. A run
+ * over an earlier one's checkpoint then brings in what 9.x committed since that one started ([catchUp]).
  *
  * **Tail** ([tailOnce]): the streams committed since the full import started, by commit time, again and again until
  * cut-over, each pass up to the latest stream committed when it starts; each new stream's instance is brought up to
@@ -56,14 +58,30 @@ internal class EventStreamImporter(
     private val converter = StreamConverter(plan, clock)
     private val appends = InstanceAppends(source, logOf, converter, options, cutover)
 
-    /** Imports every instance of [aggregate] not yet imported, and marks its full import complete. */
+    /**
+     * Imports every instance of [aggregate] not yet imported, marks its full import complete, and brings in what 9.x
+     * committed since to those an earlier run went past.
+     */
     suspend fun importAll(aggregate: NineXAggregate): ImportProgress {
         val aggregatePlan = plan.of(aggregate)
         val stats = ImportStats(aggregate, clock(), clock)
         val loaded = checkpoints.load().of(aggregate)
-        if (loaded?.completed == true && !options.restart) {
-            return stats.report(done = true).also(progress)
+        if (loaded?.completed != true || options.restart) {
+            walk(aggregate, aggregatePlan, loaded, stats)
         }
+        if (loaded != null && !options.restart) {
+            catchUp(aggregate, aggregatePlan, loaded, stats)
+        }
+        return stats.report(done = true).also(progress)
+    }
+
+    /** Walks the ranges of [aggregate] from where [loaded] left them, or from the first, to the end. */
+    private suspend fun walk(
+        aggregate: NineXAggregate,
+        aggregatePlan: AggregatePlan,
+        loaded: AggregateCheckpoint?,
+        stats: ImportStats,
+    ) {
         val ranges = loaded?.ranges?.takeUnless { options.restart } ?: rangesOf(aggregate, stats)
         val checkpoint = (loaded ?: AggregateCheckpoint(startedAt = clock())).copy(completed = false, ranges = ranges)
         save(aggregate, checkpoint)
@@ -76,7 +94,41 @@ internal class EventStreamImporter(
             }
         }
         stats.timed(stats.checkpoint) { update(aggregate) { it.copy(completed = true) } }
-        return stats.report(done = true).also(progress)
+    }
+
+    /**
+     * Imports what 9.x committed to [aggregate] since the import that left [checkpoint] started, or since its tail last
+     * read, less the look-back: 9.x may have served again since, after a cut-over that was put off or rolled back, and
+     * no walk reads an instance again that it went past (#10402). It keeps no position: a run after it reads the same
+     * streams again, and passes over those the log holds.
+     */
+    private suspend fun catchUp(
+        aggregate: NineXAggregate,
+        aggregatePlan: AggregatePlan,
+        checkpoint: AggregateCheckpoint,
+        stats: ImportStats,
+    ) {
+        val from = (checkpoint.tailedTo ?: checkpoint.startedAt) - options.lookbackMillis
+        val changed = stats.timed(stats.read) {
+            blocking { source.changedSince(aggregate, from) { plan.excludes(aggregate, it.id) } }
+        }
+        val permits = Semaphore(options.concurrency)
+        changed.entries.chunked(options.pageSize).forEach { page ->
+            stopIfAsked(running) {
+                "the import of what 9.x committed to $aggregate since ${Instant.ofEpochMilli(from)}, which the next " +
+                    "import reads again"
+            }
+            coroutineScope {
+                page.forEach { (id, change) ->
+                    launch {
+                        permits.withPermit {
+                            stats.instances.incrementAndGet()
+                            appends.importInstance(aggregatePlan, id, change.fromVersion, stats)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
