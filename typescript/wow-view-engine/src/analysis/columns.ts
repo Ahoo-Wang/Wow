@@ -139,6 +139,12 @@ export interface AnalysisColumnView {
    */
   datePart?: AggregationDatePartName;
   /**
+   * For a date histogram or a calendar part group whose empty buckets the
+   * source filled (`dense`): a 0 filled in there says that a metric read no
+   * records, where a bucket the rows lack had none at all.
+   */
+  dense?: true;
+  /**
    * For a value group that keeps a bucket of the records with no value: the
    * key that bucket comes back under (`AnalysisGroup.missingKey`). The
    * engine's sentinel (`DEFAULT_MISSING_KEY`) is a key and not a label, so
@@ -279,10 +285,13 @@ export function bucketOf(
   group: AnalysisGroup | undefined,
 ): Pick<
   AnalysisColumnView,
-  'dateUnit' | 'timeZone' | 'interval' | 'missingKey' | 'datePart'
+  'dateUnit' | 'timeZone' | 'interval' | 'missingKey' | 'datePart' | 'dense'
 > {
   if (group?.type === AggregationGroupTypes.DATE_PART)
-    return { datePart: group.part };
+    return {
+      datePart: group.part,
+      ...(group.dense === true ? { dense: true as const } : {}),
+    };
   if (group?.type === AggregationGroupTypes.HISTOGRAM)
     return { interval: group.interval };
   if (group?.type === AggregationGroupTypes.TERMS)
@@ -293,6 +302,7 @@ export function bucketOf(
   return {
     dateUnit: group.unit,
     ...(group.timeZone === undefined ? {} : { timeZone: group.timeZone }),
+    ...(group.dense === true ? { dense: true as const } : {}),
   };
 }
 

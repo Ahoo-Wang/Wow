@@ -33,6 +33,7 @@ import type {
   Issue,
   RecordData,
 } from '../../src/index.js';
+import { withProjectedNulls } from '../../src/analysis/chartRows.js';
 
 /** The clock and zone every kernel call resolves relative times against. */
 export const analysisContext = {
@@ -117,6 +118,16 @@ export function analysisKernelConfig(
 /** The codes of the issues that stop a config, in the order they were found. */
 export const errorCodes = (issues: Issue[]) =>
   issues.filter(i => i.severity === 'error').map(i => i.code);
+
+/**
+ * `row` with `alias` as the projection leaves a sum whose own dates miss the
+ * question's (`withoutOutOfReach`): the source read no records for it, so
+ * the count beside its null is 0, and only the projection's mark keeps the
+ * null from reading as a known 0.
+ */
+export function outOfDates(row: RecordData, alias: string): RecordData {
+  return withProjectedNulls(overNoRecords(row, alias), [alias]);
+}
 
 /**
  * `row` as a source answers it over no records: each of `sums` null, and the

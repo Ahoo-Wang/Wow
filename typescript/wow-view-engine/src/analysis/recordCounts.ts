@@ -32,12 +32,18 @@ interface RecordCounts {
 }
 
 /**
- * The `COUNT` that says how many records each sum of `metrics` read. Sums
+ * The `COUNT` that says how many records each sum of `config` read. Sums
  * under one condition read the same records, so one count tells of them all:
  * the question's own where it holds one under that condition, otherwise a
- * hidden one, named `<alias>__records` after the first of those sums.
+ * hidden one, named `<alias>__records` after the first of those sums. A sum
+ * whose question gives that name to a group or a metric of its own has none:
+ * asked twice, the source refuses it, and read back, it counts other records.
  */
-export function recordCounts(metrics: readonly AnalysisMetric[]): RecordCounts {
+export function recordCounts({
+  groups,
+  metrics,
+}: Pick<AnalysisViewConfig, 'groups' | 'metrics'>): RecordCounts {
+  const taken = new Set([...groups, ...metrics].map(one => one.alias));
   const counts = metrics.filter(isCount);
   const hidden: AnalysisMetric[] = [];
   const of = new Map<string, string>();
@@ -48,9 +54,11 @@ export function recordCounts(metrics: readonly AnalysisMetric[]): RecordCounts {
       sameCondition(conditionOf(one), condition),
     );
     if (!count) {
+      const alias = `${sum.alias}__records`;
+      if (taken.has(alias)) continue;
       count = {
         type: AggregationMetricTypes.COUNT,
-        alias: `${sum.alias}__records`,
+        alias,
         ...(condition ? { filter: condition } : {}),
       };
       hidden.push(count);

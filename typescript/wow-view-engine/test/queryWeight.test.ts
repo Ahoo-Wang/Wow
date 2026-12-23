@@ -11,11 +11,13 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   filter,
   type AggregationQuery,
   FilterOperator,
+  AggregationExpressionType,
+  AggregationFunction,
   AggregationMetricType,
   HavingExpressionType,
   ComparisonOperator,
@@ -193,6 +195,64 @@ describe('admission weighs the compiled query (C3)', () => {
     // neither is alone.
     expect(admitted(config)).toContain('runtime.query.too-many-nodes');
   });
+
+  it.each([
+    // 1 for the question and 3 for the sum, then 3 for its count.
+    { maxFilterNodes: 6, asked: ['total'], nodes: 4 },
+    { maxFilterNodes: 7, asked: ['total', 'total__records'], nodes: 7 },
+  ])(
+    "asks beside the totals what the source's descriptor admits: $maxFilterNodes nodes",
+    async ({ maxFilterNodes, asked, nodes }) => {
+      const base = ordersDescriptor();
+      const source = testSource({
+        describe: () =>
+          Promise.resolve(
+            read({ ...base, limits: { ...base.limits, maxFilterNodes } }),
+          ),
+      });
+      const engine = new ViewEngine({
+        resources: resourcesOf([ordersDefinition()], () => source),
+        store: new MemoryViewStore({
+          instances: [
+            {
+              id: 'totals',
+              definitionId: 'orders',
+              title: 'Totals',
+              scope: 'personal',
+              revision: '1',
+              config: analysisConfig({
+                metrics: [
+                  {
+                    type: AggregationMetricType.NUMERIC,
+                    alias: 'total',
+                    function: AggregationFunction.SUM,
+                    expression: {
+                      type: AggregationExpressionType.FIELD,
+                      field: 'amount',
+                    },
+                    filter: { op: 'and', children: conditions(1) },
+                  },
+                ],
+                sort: [],
+                table: { columns: [], totals: true },
+              }),
+            },
+          ],
+        }),
+      });
+
+      await engine.open('totals');
+      await nextTask();
+
+      const queries = vi
+        .mocked(source.aggregate)
+        .mock.calls.map(([query]) => query);
+      const totals = queries.find(query => query.groupBy === undefined);
+      expect(queries).toHaveLength(2);
+      expect(totals?.metrics.map(metric => metric.alias)).toEqual(asked);
+      expect(aggregationWeight(totals!).nodes).toBe(nodes);
+    },
+  );
 
   it("reads the budgets from the source's descriptor, and sends nothing over them", async () => {
     const base = ordersDescriptor();

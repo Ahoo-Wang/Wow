@@ -32,6 +32,7 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import {
@@ -48,6 +49,7 @@ import { FAMILY_RULES } from '../src/analysis/familyRules.js';
 import { stageValue } from '../src/analysis/funnel.js';
 import { stepValue } from '../src/analysis/waterfall.js';
 import { analysisConfig } from './fixtures.js';
+import { outOfDates } from './fixtures/analysis.js';
 
 const WH: AnalysisGroup = {
   type: AggregationGroupType.TERMS,
@@ -67,12 +69,16 @@ const DAY: AnalysisGroup = {
   timeZone: 'UTC',
 };
 
-/** A sum of the amount under `alias`: the metric itself is not what is read. */
+/** A sum of the amount under `alias`, its condition its own: the metric itself is not what is read. */
 const sum = (alias: string): AnalysisMetric => ({
   type: AggregationMetricType.NUMERIC,
   alias,
   function: AggregationFunction.SUM,
   expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+  filter: {
+    op: 'and',
+    children: [{ field: 'status', operator: FilterOperator.EQ, value: alias }],
+  },
 });
 
 const D1 = '2026-01-01T00:00:00.000Z';
@@ -586,9 +592,13 @@ describe('a value nothing measured, in every family', () => {
     expect(measured).toBeDefined();
     expect(entry.numbers(measured!, alias).length).toBeGreaterThan(0);
 
-    const rows = entry.rows.map((row, at) =>
-      at === 0 ? { ...row, [alias]: null } : row,
-    );
+    // An ungrouped question's null over no records is a known 0 where the
+    // metric adds (`answeredEmpty`, #7970), unless the projection wrote it.
+    const nobody = (row: RecordData) =>
+      entry.groups.length === 0
+        ? outOfDates(row, alias)
+        : { ...row, [alias]: null };
+    const rows = entry.rows.map((row, at) => (at === 0 ? nobody(row) : row));
     const data = shape(entry, rows);
     expect(data).toBeDefined();
     expect(entry.numbers(data!, alias)).toEqual([]);

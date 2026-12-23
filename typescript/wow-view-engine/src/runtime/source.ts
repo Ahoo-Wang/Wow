@@ -66,8 +66,9 @@ export interface ViewSource {
    * (`<alias>__records`, after the first of them) unless the question holds
    * one itself, and reads the null as 0 where that count is 0 (#7970,
    * #10469). Where the definition offers no count (`analysis.count`), or the
-   * question leaves no room for it (`maxMetrics`, `maxQueryFilterNodes`), it
-   * asks none, and the null stays no number.
+   * question uses that alias itself or leaves no room for the count
+   * (`maxMetrics`, `maxQueryFilterNodes`), it asks none, and the null stays
+   * no number.
    * Wow's query TCK holds the summary row (`aggregation returns one empty
    * summary row`), and so does `/testing`'s `memorySource`
    * (`test/testingAggregationTck.test.ts`).

@@ -223,22 +223,31 @@ describe('a metric card’s trend', () => {
 });
 
 /**
- * A sum of paid orders alone, in a month with unpaid ones: a filled-in 0 as
- * any, and no word that the month had no records (#10469).
+ * A sum of paid orders alone, in a day the source filled and that has unpaid
+ * ones: a filled-in 0 as any, and no word that the day had no records
+ * (#10469). A day the rows lack had none, paid or not.
  */
 describe('a filled-in 0 of a metric with a condition of its own', () => {
-  const columns: AnalysisColumnView[] = [
-    {
-      alias: 'day',
-      label: 'Day',
-      role: 'group',
-      dateUnit: AggregationDateUnit.DAY,
-    },
-    { alias: 'all', label: 'All', role: 'metric' },
-    { alias: 'paid', label: 'Paid', role: 'metric', condition: { items: [] } },
-  ];
-  const { result } = renderHook(() => useFilledNote(columns));
-  const filled = result.current;
+  const noteOver = (axis: Partial<AnalysisColumnView>) => {
+    const columns: AnalysisColumnView[] = [
+      {
+        alias: 'day',
+        label: 'Day',
+        role: 'group',
+        dateUnit: AggregationDateUnit.DAY,
+        ...axis,
+      },
+      { alias: 'all', label: 'All', role: 'metric' },
+      {
+        alias: 'paid',
+        label: 'Paid',
+        role: 'metric',
+        condition: { items: [] },
+      },
+    ];
+    return renderHook(() => useFilledNote(columns)).result.current;
+  };
+  const filled = noteOver({ dense: true });
   const spec: ChartSpec = {
     type: 'bar',
     cartesian: { x: 'day', series: [{ metric: 'all' }, { metric: 'paid' }] },
@@ -260,6 +269,10 @@ describe('a filled-in 0 of a metric with a condition of its own', () => {
     const html: string = option.tooltip.formatter([{ dataIndex: 0 }]);
     expect(html.split(words)).toHaveLength(2);
     expect(html.indexOf(words)).toBeLessThan(html.indexOf('paid'));
+  });
+
+  it('says that a day the rows lack had no records', () => {
+    expect(noteOver({})('day', '0', 'paid')).toBe(words);
   });
 
   it.each([

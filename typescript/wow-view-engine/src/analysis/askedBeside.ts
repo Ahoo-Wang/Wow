@@ -59,7 +59,8 @@ interface NodeRoom {
  * or without the room, there is none, and the `null` stays no number. Its
  * condition weighs as the sum's does, so the filter nodes the source admits
  * (`nodes`) are room too: a question it answers is not refused for what is
- * asked beside it.
+ * asked beside it. A policy on small groups counts on its own beside every
+ * metric and is told by no descriptor, so there it may be (kernels.md).
  */
 export function askedBeside(
   definition: DataViewDefinition,
@@ -74,7 +75,7 @@ export function askedBeside(
   const room = () => hiddenMetricRoom(config, metrics.length, maxMetrics);
   if (capability?.count && answersForNone(groups)) {
     let left = metrics.reduce((sum, one) => sum - nodes.of(one), nodes.left);
-    for (const count of recordCounts(config.metrics).hidden) {
+    for (const count of recordCounts(config).hidden) {
       const weight = nodes.of(count);
       if (weight > left || room() === 0) continue;
       left -= weight;
@@ -93,7 +94,7 @@ export function askedBeside(
  * the rows: for a draft judged over the answer on screen.
  */
 export function carriedBeside(
-  config: Pick<AnalysisViewConfig, 'metrics' | 'top'>,
+  config: Pick<AnalysisViewConfig, 'groups' | 'metrics' | 'top'>,
   rows: readonly RecordData[],
   maxMetrics?: number,
 ): Pick<AskedBeside, 'money' | 'room'> {
@@ -103,7 +104,7 @@ export function carriedBeside(
       .map(metric => metric.alias)
       .filter(alias => carried(companionAliases(alias).count)),
   );
-  const counts = recordCounts(config.metrics).hidden.filter(count =>
+  const counts = recordCounts(config).hidden.filter(count =>
     carried(count.alias),
   );
   const beside = money.size * 2 + counts.length;

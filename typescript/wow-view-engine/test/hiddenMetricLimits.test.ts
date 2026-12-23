@@ -18,7 +18,9 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  ComparisonOperator,
   FilterOperator,
+  HavingExpressionType,
   SortDirection,
   WindowFunction,
   type AggregationQuery,
@@ -93,6 +95,7 @@ function definition(maxMetrics?: number, money = false): DataViewDefinition {
     ],
     analysis: {
       count: true,
+      having: true,
       windows: WINDOWS,
       ...(maxMetrics === undefined ? {} : { limits: { maxMetrics } }),
       fields: [
@@ -644,6 +647,35 @@ describe('hidden counts fit the filter nodes a source admits', () => {
     expect(main).toEqual({ nodes: 97, counts: [] });
     expect(totals?.counts).toHaveLength(7);
     expect(totals?.nodes).toBe(97 + 7 * 4);
+  });
+
+  it('beside the nodes of what the question keeps', () => {
+    const [day] = daily([]).groups;
+    const kept = (maxQueryFilterNodes: number) =>
+      asked(
+        sums(2),
+        false,
+        {
+          groups: [{ ...day, dense: true } as AnalysisGroup],
+          having: {
+            type: HavingExpressionType.CONDITION,
+            metric: 's0',
+            operator: ComparisonOperator.GT,
+            value: 0,
+          },
+        },
+        { maxQueryFilterNodes },
+      );
+    // 1 for the question, 1 for what it keeps, 4 for each sum and its count.
+    expect(kept(18).main).toEqual({
+      nodes: 18,
+      counts: ['s0__records', 's1__records'],
+    });
+    expect(kept(17)).toEqual({
+      main: { nodes: 14, counts: ['s0__records'] },
+      totals: null,
+      refused: [],
+    });
   });
 
   it('at the limit itself, and one count without a condition past it', () => {

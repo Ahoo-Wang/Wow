@@ -20,6 +20,7 @@
  */
 
 import {
+  AggregationDatePart,
   AggregationDateUnit,
   AggregationExpressionType,
   AggregationFunction,
@@ -177,6 +178,22 @@ const card = (
   },
 });
 
+/** What the reading table of a bar chart says of `total` and `paid`, by month. */
+async function said(overrides: Partial<AnalysisViewConfig>) {
+  const { view, config } = await ask({ ...BAR, ...overrides });
+  const { result } = renderHook(() => ({
+    messages: useViewMessages(undefined, 'en'),
+    label: useValueLabel(view.columns),
+    filled: useFilledNote(view.columns),
+  }));
+  const { rows } = readChart(view.chart!, config.chart, {
+    ...result.current,
+    column: alias => alias,
+    locale: 'en',
+  });
+  return rows.map(([, total, paid]) => [total, paid]);
+}
+
 describe('a period the source fills', () => {
   it('without an amount in any of its orders has no number, and without an order is 0', async () => {
     const { cells } = await ask({});
@@ -213,23 +230,54 @@ describe('a period the source fills', () => {
   });
 
   it('says that a month had no orders of a sum of every order alone', async () => {
-    const { view, config } = await ask(BAR);
-    const { result } = renderHook(() => ({
-      messages: useViewMessages(undefined, 'en'),
-      label: useValueLabel(view.columns),
-      filled: useFilledNote(view.columns),
-    }));
-    const { rows } = readChart(view.chart!, config.chart, {
-      ...result.current,
-      column: alias => alias,
-      locale: 'en',
-    });
-    expect(rows.map(([, total, paid]) => [total, paid])).toEqual([
+    expect(await said({})).toEqual([
       ['15', '15'],
       ['—', '—'],
       ['0 (no records this month)', '0'],
       ['7', '0'],
       ['20', '20'],
+    ]);
+  });
+
+  it('says it of a count of paid orders too, in a month the source answered no row for', async () => {
+    const paid: AnalysisMetric = {
+      ...COUNT,
+      alias: 'paid',
+      filter: PAID.filter,
+    };
+    const months = [{ ...MONTH, dense: false }];
+    const none = '0 (no records this month)';
+    expect(
+      await said({
+        groups: months,
+        metrics: [{ ...COUNT, alias: 'total' }, paid],
+      }),
+    ).toEqual([
+      ['2', '2'],
+      ['2', '2'],
+      [none, none],
+      ['1', '0'],
+      ['1', '1'],
+    ]);
+  });
+
+  it('says it along a calendar part too, whose empty months the source lists', async () => {
+    const rows = await said({
+      groups: [
+        {
+          type: AggregationGroupType.DATE_PART,
+          field: 'createdAt',
+          alias: 'month',
+          part: AggregationDatePart.MONTH_OF_YEAR,
+          timeZone: 'UTC',
+          dense: true,
+        },
+      ],
+    });
+    // August, then September with its unpaid order.
+    expect(rows.slice(7, 9)).toEqual([
+      ['0 (no records in this group)', '0'],
+      ['7', '0'],
     ]);
   });
 
@@ -329,6 +377,43 @@ describe('one count tells of every sum under its condition', () => {
     for (const { alias } of metrics)
       expect([alias, cells(alias)[AUGUST]]).toEqual([alias, 0]);
     expect(cells('total')[JULY]).toBeNull();
+  });
+});
+
+describe('a name the question gave one of its own', () => {
+  /** One unpaid order, without an amount: no number, and no paid order. */
+  const UNPAID = [
+    { id: '1', createdAt: at(6), status: 'unpaid', amount: null },
+  ];
+  const COUNT_PAID: AnalysisMetric = {
+    ...COUNT,
+    alias: 'total__records',
+    filter: PAID.filter,
+  };
+
+  it.each([2, 3])(
+    'is no hidden count of a sum, nor read as one: a metric’s, at maxMetrics %i',
+    async maxMetrics => {
+      const { cells, asked } = await ask(
+        { metrics: [TOTAL, COUNT_PAID] },
+        UNPAID,
+        definition({ limits: { maxMetrics } }),
+      );
+      expect(asked).toEqual(['total', 'total__records']);
+      expect(cells('total')).toEqual([null]);
+      expect(cells('total__records')).toEqual([0]);
+    },
+  );
+
+  it('is no hidden count of a sum: a group’s', async () => {
+    const { cells, asked } = await ask({
+      groups: [{ ...MONTH, alias: 'total__records' }],
+      sort: [{ alias: 'total__records', direction: SortDirection.ASC }],
+    });
+    expect(asked).toEqual(['total', 'paid', 'paid__records']);
+    expect(cells('total__records')[JUNE]).toBe(Date.UTC(2026, 5, 1));
+    // Nobody can say that August had no orders.
+    expect(cells('total')).toEqual([15, null, null, 7, 20]);
   });
 });
 

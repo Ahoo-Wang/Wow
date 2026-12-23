@@ -248,8 +248,9 @@ export function useSeriesName(
  * combination along categories (Q14). `alias` is the axis
  * the filled point stands on; `value` the number already written; `metric`
  * the one it is of. One with a condition of its own is written as the number
- * alone: none of the records there met it, which does not say there were
- * none (#10469).
+ * alone in a bucket the source filled (`dense`): none of the records there
+ * met it, which does not say there were none (#10469). A bucket the rows
+ * lack had none, whatever the condition.
  */
 export type FilledNote = (
   alias: string | undefined,
@@ -266,9 +267,11 @@ export function useFilledNote(
       (columns ?? []).map(column => [column.alias, column]),
     );
     return (alias, value, metric) => {
-      if (metric !== undefined && byAlias.get(metric)?.condition) return value;
-      const unit =
-        alias === undefined ? undefined : byAlias.get(alias)?.dateUnit;
+      const axis = alias === undefined ? undefined : byAlias.get(alias);
+      const conditioned =
+        metric !== undefined && byAlias.get(metric)?.condition !== undefined;
+      if (axis?.dense && conditioned) return value;
+      const unit = axis?.dateUnit;
       return messages.label(
         unit === undefined
           ? 'label.chart.filled.group'

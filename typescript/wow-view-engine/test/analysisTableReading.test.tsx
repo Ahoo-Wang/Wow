@@ -17,9 +17,9 @@
  * over no records is its known 0 (`answeredEmpty`); one over records that
  * hold no value (#10469), a null the projection wrote — a sum of several
  * currencies, a metric out of the question's dates — and a metric that does
- * not add have no number. The
- * result table, its totals row and the file it exports read the same row
- * the same way, and the chart beside the table draws what the table says.
+ * not add have no number. The result table, its totals row and the file it
+ * exports read the same row the same way, and the chart beside the table
+ * draws what the table says.
  */
 
 import {
@@ -28,6 +28,7 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -38,6 +39,7 @@ import {
   type AnalysisProjection,
   type AnalysisViewConfig,
   type DataViewDefinition,
+  type FilterTree,
   type RecordData,
 } from '../src/index.js';
 import { AnalysisTable } from '../src/ui/index.js';
@@ -138,6 +140,23 @@ function money(): DataViewDefinition {
     },
   });
 }
+
+const between = (from: string, to: string): FilterTree => ({
+  op: 'and',
+  children: [
+    {
+      field: 'createdAt',
+      operator: FilterOperator.BETWEEN,
+      value: { type: 'absolute', from, to },
+    },
+  ],
+});
+
+/** December's sum, asked of two days in January. */
+const LAST_MONTH = {
+  ...TOTAL,
+  filter: between('2025-12-01', '2025-12-31'),
+} as AnalysisMetric;
 
 const D1 = '2026-01-01T00:00:00.000Z';
 const D2 = '2026-01-02T00:00:00.000Z';
@@ -257,6 +276,23 @@ const CASES: Case[] = [
     file: { rows: ['5', ''], totals: '0' },
   },
   {
+    name: 'a sum out of the question’s dates has no number, in the totals row either, beside an ANY it leaves out',
+    config: {
+      filter: between('2026-01-01', '2026-01-02'),
+      groups: [DAY],
+      metrics: [LAST_MONTH, ANY_WAREHOUSE],
+      table: { columns: [], totals: true },
+    },
+    result: [
+      overNoRecords({ day: D1, some: 'A' }, 'total'),
+      overNoRecords({ day: D2, some: 'B' }, 'total'),
+    ],
+    totals: [overNoRecords({ some: 'A' }, 'total')],
+    alias: 'total',
+    table: { rows: ['', ''], totals: '' },
+    file: { rows: ['', ''], totals: '' },
+  },
+  {
     name: 'a dense bucket whose records mix currencies has no amount, never a 0',
     definition: money(),
     config: { groups: [DAY], metrics: [TOTAL] },
@@ -341,7 +377,10 @@ describe('the table, its totals row and its file read a number as the chart does
       one.definition ?? ordersDefinition(),
       analysisConfig(one.config),
       one.result,
-      { totals: one.totals, context: { timeZone: 'UTC' } },
+      {
+        totals: one.totals,
+        context: { timeZone: 'UTC', now: new Date('2026-01-03T00:00:00.000Z') },
+      },
     );
     expect(tableCells(view, one.alias)).toEqual(one.table);
     expect(fileCells(view, one.alias, one.table.totals !== undefined)).toEqual(

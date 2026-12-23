@@ -145,12 +145,14 @@ export type RowReader = (row: RecordData, alias: string) => Measured;
 /**
  * The nulls the projection wrote itself, by the row it wrote them in: the
  * aliases of a metric out of the question's dates (`withoutOutOfReach`) and
- * of a sum of several currencies (`settleRow`). Nothing measured those; the
- * mark is what keeps one from reading as the null the source answers for a
- * bucket with no records (`answeredEmpty`). By identity, as the card's
- * `FILLED` is: the rows are the projection's own objects from the moment it
- * writes the null to every shaper, and a copy made past them reads as a row
- * the source answered — a known 0 where nothing was measured.
+ * of a sum of several currencies (`settleRow`). Nothing measured those. A
+ * sum out of the question's dates read no records, so the source answers it
+ * as it does a bucket with none, count and all, and the mark is what keeps
+ * it from reading as that known 0 (`answeredEmpty`). Of both it tells which
+ * lines the source computed over them (`deriveLines`). By identity, as the
+ * card's `FILLED` is: the rows are the projection's own objects from the
+ * moment it writes the null to every shaper, and a copy made past them reads
+ * as a row the source answered — a known 0 where nothing was measured.
  *
  * Two sites shape a chart from those rows, and both rely on that identity:
  * `projectAnalysis`'s own `shapeChart` over the rows it kept, and
@@ -217,7 +219,7 @@ export function answeredEmpty(
   config: Pick<AnalysisViewConfig, 'groups' | 'metrics'>,
 ): (row: RecordData, alias: string) => boolean {
   if (!answersForNone(config.groups)) return () => false;
-  const counts = recordCounts(config.metrics).of;
+  const counts = recordCounts(config).of;
   return (row, alias) => {
     const count = counts.get(alias);
     return (
@@ -289,8 +291,8 @@ export function analysisCellValue(row: RecordData, alias: string): unknown {
 
 /**
  * `row` without `aliases`, with the nulls the projection wrote in it still
- * marked (`PROJECTED_NULLS`): a copy that loses the marks reads a sum of
- * several currencies as a bucket the source answered empty.
+ * marked (`PROJECTED_NULLS`): a copy that loses the marks reads a sum out
+ * of the question's dates as a bucket the source answered empty.
  */
 export function withoutAliases(
   row: RecordData,

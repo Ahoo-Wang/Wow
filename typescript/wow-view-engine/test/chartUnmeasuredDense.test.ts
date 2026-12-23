@@ -18,9 +18,10 @@
  * there, and the count asked beside it says so. It answers a sum null too
  * over records that hold no value, whose count is above 0 (#10469). And the
  * projection writes null itself for a metric out of the question's dates
- * and for a sum of several currencies (`withProjectedNulls`). Those two are
- * a bucket with records nobody measured, which is no number. One reader
- * tells them apart (`answeredEmpty`).
+ * and for a sum of several currencies (`withProjectedNulls`); the first
+ * read no records either, so its count is 0 too (`outOfDates`). Nobody
+ * measured those two, which is no number. One reader tells them apart
+ * (`answeredEmpty`).
  *
  * The table runs every family of `FAMILY_RULES` over a lone dense date
  * axis, each null in each metric position in turn. A family that cannot
@@ -52,7 +53,7 @@ import { withProjectedNulls } from '../src/analysis/chartRows.js';
 import { FAMILY_RULES } from '../src/analysis/familyRules.js';
 import { stepValue } from '../src/analysis/waterfall.js';
 import { analysisConfig } from './fixtures.js';
-import { overNoRecords } from './fixtures/analysis.js';
+import { outOfDates, overNoRecords } from './fixtures/analysis.js';
 
 const DENSE_DAY: AnalysisGroup = {
   type: AggregationGroupType.DATE_HISTOGRAM,
@@ -455,7 +456,7 @@ describe('a bucket the source filled, in every family', () => {
   );
 
   describe.each<[string, (row: RecordData, alias: string) => RecordData]>([
-    ['the projection wrote', (row, alias) => withProjectedNulls(row, [alias])],
+    ['the projection wrote', outOfDates],
     [
       'the source answered over records that hold no value',
       (row, alias) => ({ ...row, [alias]: null, [`${alias}__records`]: 2 }),
@@ -499,7 +500,7 @@ describe('a bucket the source filled, past the table', () => {
       1,
       undefined,
     ]);
-    const nobody = treemap(withProjectedNulls({ day: D2, a: 3 }, ['a']));
+    const nobody = treemap(outOfDates({ day: D2 }, 'a'));
     expect([nobody.omitted, nobody.unmeasured]).toEqual([1, 1]);
   });
 
@@ -601,10 +602,7 @@ describe('a bucket the source filled, past the table', () => {
         cartesian: { x: 'day', series: [{ metric: 'a' }, { metric: 'b' }] },
       },
     });
-    const twice = withProjectedNulls(
-      withProjectedNulls({ day: D2, a: 3, b: 4 }, ['a']),
-      ['b'],
-    );
+    const twice = withProjectedNulls(outOfDates({ day: D2, b: 4 }, 'a'), ['b']);
     const data = shapeChart(
       config,
       [{ day: D1, a: 1, b: 2 }, twice],
