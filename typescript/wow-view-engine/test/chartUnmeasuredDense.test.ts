@@ -458,7 +458,7 @@ describe('a bucket the source filled, in every family', () => {
       (row, alias) => ({ ...row, [alias]: null, [recordCountAlias(alias)]: 2 }),
     ],
     [
-      'of a source that counted no records beside it',
+      'with no count beside it',
       (row, alias) => ({ ...row, [alias]: null }),
     ],
   ])('a null %s', (_null, write) => {
