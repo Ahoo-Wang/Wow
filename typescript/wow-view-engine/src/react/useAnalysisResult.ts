@@ -144,7 +144,8 @@ export interface AnalysisResultController {
    */
   pickable: boolean;
   /**
-   * The menu over one pressed group, or null when no condition can say it.
+   * The menu over one pressed group, or null when no condition can say it;
+   * without an action where its fields take none of what would be asked.
    * With `through`, over a span instead (D33 Q52): every bucket of a time
    * axis from `row`'s to `through`'s, read as one range (`drillSpan`) — a
    * brush along the axis, or a second row picked with Shift in the table.
