@@ -519,9 +519,10 @@ describe('an outcome nobody knows', () => {
         ...ended,
       } as unknown as RefusedResult;
       const problem = await readProblem(
-        new Response(JSON.stringify({ status: 500, code, result }), {
-          status: 500,
-        }),
+        new Response(
+          JSON.stringify({ status: 500, code, retry: 'none', result }),
+          { status: 500 },
+        ),
       );
       // Both ways the Wow client rejects, by the result's status and as is,
       // and each thrown on by a host as the cause of its own.
