@@ -13,13 +13,20 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
+  AggregationDateUnit,
+  AggregationExpressionOperator,
+  AggregationExpressionType,
+  AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  DerivedExpressionType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import {
   MemoryViewStore,
   ViewEngine,
+  defaultRuntimeEnvironment,
   emptyDashboardConfig,
   text,
   type AnalysisViewConfig,
@@ -177,6 +184,7 @@ async function setupExportHarness(options?: {
       { definition: dashDef },
     ],
     store: new MemoryViewStore(),
+    environment: defaultRuntimeEnvironment({ timeZone: 'UTC' }),
   });
   expect(engine.definitionIssues('orders')).toEqual([]);
   const recRt = (await engine.open('system:orders:all')) as RecordViewRuntime;
@@ -389,7 +397,8 @@ describe('view_explore(action: "export_csv") delivery callback & downloaded cont
     );
     expect(csvLines[1]).toContain("'=HYPERLINK");
     expect(csvLines[2]).toContain('Standard order');
-    expect(csvLines[1]).toContain('2026-01-01T12:00:00.000Z');
+    // A time as the view's own file writes it, not as it is stored.
+    expect(csvLines[1]).toContain('"Jan 1, 2026, 12:00:00');
 
     // Zero sensitive leakage in payload.csv, payload.rows, payload.columns, or preview
     const serializedAll = JSON.stringify({
@@ -604,5 +613,328 @@ describe('view_explore(action: "export_csv") delivery callback & downloaded cont
 
     engMid.dispose();
     engTight.dispose();
+  });
+});
+
+/**
+ * The file a tool hands over reads as the view's own export does (#10473):
+ * `test/viewFile.test.ts` of the view engine holds the two equal cell by
+ * cell; here is what the tool gives it.
+ */
+describe('what a cell of the assistant’s file says', () => {
+  const people = [
+    { value: 'c-1', label: 'Ada' },
+    { value: 'c-2', label: 'Lin' },
+  ];
+  const rows = [
+    {
+      id: 'o-1',
+      paidAt: Date.UTC(2026, 8, 17, 16),
+      buyer: 'c-1',
+      share: 0.125,
+      amount: 1204.5,
+      currency: 'CNY',
+    },
+    {
+      id: 'o-2',
+      paidAt: Date.UTC(2026, 8, 18, 16),
+      buyer: 'c-2',
+      share: 1,
+      amount: 900,
+      currency: 'JPY',
+    },
+  ];
+  type Withheld = 'buyer' | 'amount' | 'currency';
+
+  async function fileOf(
+    kind: 'record' | 'analysis',
+    locale: 'en' | 'zh-CN',
+    withheld: readonly Withheld[] = [],
+    held: readonly Record<string, unknown>[] = rows,
+    extraGroups: readonly Record<string, unknown>[] = [],
+  ) {
+    const kept = (name: Withheld) =>
+      withheld.includes(name)
+        ? { sensitivity: { level: 'pii' as const, comparable: true } }
+        : {};
+    const columns = ['id', 'paidAt', 'buyer', 'share', 'amount'];
+    const sum = (alias: string, field: string) => ({
+      alias,
+      type: AggregationMetricType.NUMERIC,
+      function: AggregationFunction.SUM,
+      expression: { type: AggregationExpressionType.FIELD, field },
+    });
+    const resolve = vi.fn((ids: (string | number)[]) =>
+      Promise.resolve(people.filter(({ value }) => ids.includes(value))),
+    );
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: ordersDefinition({
+            fields: [
+              { name: 'id', label: 'Order', kind: 'string', sortable: true },
+              { name: 'paidAt', label: 'Paid', kind: 'datetime' },
+              {
+                name: 'buyer',
+                label: 'Buyer',
+                kind: 'reference',
+                remote: 'people',
+                ...kept('buyer'),
+              },
+              {
+                name: 'share',
+                label: 'Share',
+                kind: 'number',
+                numberFormat: { style: 'percent', maximumFractionDigits: 1 },
+              },
+              {
+                name: 'amount',
+                label: 'Amount',
+                kind: 'number',
+                numeric: { type: 'money', scale: 2, currencyField: 'currency' },
+                ...kept('amount'),
+              },
+              {
+                name: 'currency',
+                label: 'Currency',
+                kind: 'string',
+                ...kept('currency'),
+              },
+            ],
+            analysis: {
+              count: true,
+              expressions: true,
+              fields: [
+                {
+                  field: 'paidAt',
+                  groups: [AggregationGroupType.DATE_HISTOGRAM],
+                  dateUnits: [AggregationDateUnit.DAY],
+                  functions: [],
+                },
+                {
+                  field: 'buyer',
+                  groups: [AggregationGroupType.TERMS],
+                  functions: [],
+                },
+                {
+                  field: 'currency',
+                  groups: [AggregationGroupType.TERMS],
+                  functions: [],
+                  any: true,
+                  distinctCount: true,
+                },
+                ...['share', 'amount'].map(field => ({
+                  field,
+                  groups: field === 'share' ? [AggregationGroupType.TERMS] : [],
+                  functions: [AggregationFunction.SUM],
+                })),
+              ],
+            },
+            views: [
+              {
+                id: 'record',
+                title: 'Orders',
+                config: recordConfig({
+                  card: { title: 'id', fields: [] },
+                  table: { columns: columns.map(field => ({ field })) },
+                }),
+              },
+              {
+                id: 'analysis',
+                title: 'By day',
+                config: analysisConfig({
+                  groups: [
+                    {
+                      alias: 'day',
+                      field: 'paidAt',
+                      type: AggregationGroupType.DATE_HISTOGRAM,
+                      unit: AggregationDateUnit.DAY,
+                    },
+                    {
+                      alias: 'who',
+                      field: 'buyer',
+                      type: AggregationGroupType.TERMS,
+                    },
+                    ...(extraGroups as []),
+                  ],
+                  metrics: [
+                    sum('part', 'share'),
+                    sum('total', 'amount'),
+                    {
+                      alias: 'late',
+                      type: AggregationMetricType.COUNT,
+                      filter: {
+                        op: 'and',
+                        children: [
+                          {
+                            field: 'buyer',
+                            operator: FilterOperator.IN,
+                            value: { items: [{ id: 'c-1', label: 'Ada' }] },
+                          },
+                        ],
+                      },
+                    },
+                    { alias: 'orders', type: AggregationMetricType.COUNT },
+                    {
+                      alias: 'each',
+                      type: AggregationMetricType.DERIVED,
+                      format: { style: 'currency' },
+                      expression: {
+                        type: DerivedExpressionType.BINARY,
+                        operator: AggregationExpressionOperator.DIVIDE,
+                        left: {
+                          type: DerivedExpressionType.METRIC_REF,
+                          metric: 'total',
+                        },
+                        right: {
+                          type: DerivedExpressionType.METRIC_REF,
+                          metric: 'orders',
+                        },
+                      },
+                    },
+                  ],
+                  chart: {
+                    type: 'bar',
+                    cartesian: { x: 'day', series: [{ metric: 'total' }] },
+                  },
+                }),
+              },
+            ],
+          }),
+          source: memorySource(held),
+        },
+      ],
+      store: new MemoryViewStore(),
+      environment: defaultRuntimeEnvironment({ timeZone: 'Asia/Shanghai' }),
+      optionSource: () => ({
+        search: () => Promise.resolve({ items: people, nextCursor: null }),
+        resolve,
+      }),
+    });
+    expect(engine.definitionIssues('orders')).toEqual([]);
+    const runtime = (await engine.open(`system:orders:${kind}`)) as
+      RecordViewRuntime | AnalysisViewRuntime;
+    await vi.waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    if (!withheld.includes('buyer'))
+      await vi.waitFor(() =>
+        expect(runtime.labels.text('people', 'c-1')).toBe('Ada'),
+      );
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind,
+      targetId: 'file',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    } as Parameters<typeof registry.registerSurface>[0]);
+    const onExportCsv = vi.fn<ExportCsvHandler>();
+    const tools = createViewEngineTools({
+      registry,
+      profile: 'analyst',
+      locale,
+      onExportCsv,
+    });
+    const tool = tools.find(each => each.name === 'view_export')!;
+    const ctx = { ...callCtx(), callId: `f${++calls}` };
+    const prompt = await tool.confirmation!({ targetId: 'file' }, ctx);
+    await tool.execute({ targetId: 'file' }, ctx);
+    const preview = (await tools
+      .find(each => each.name === 'view_explore')!
+      .execute({ targetId: 'file', action: 'export_csv' }, callCtx())) as {
+      preview: string[];
+    };
+    engine.dispose();
+    const lines = onExportCsv.mock.calls[0]![0].csv.replace('\uFEFF', '')
+      .split('\r\n')
+      .filter(Boolean);
+    // The preview shows the file that would be handed over.
+    expect(preview.preview).toEqual(lines);
+    return { lines, prompt: JSON.stringify(prompt), resolve };
+  }
+
+  it('reads records as the view’s own export does', async () => {
+    const { lines, prompt } = await fileOf('record', 'en');
+    expect(lines).toEqual([
+      'Order,Paid,Buyer,Share,Amount,Amount (currency)',
+      expect.stringMatching(
+        /^o-1,"Sep 18, 2026, 12:00:00.AM",Ada,12\.5%,1204\.5,CNY$/,
+      ),
+      expect.stringMatching(
+        /^o-2,"Sep 19, 2026, 12:00:00.AM",Lin,100%,900,JPY$/,
+      ),
+    ]);
+    // What the user approves names every column the file has.
+    expect(prompt).toContain('Amount, Amount (currency)');
+  });
+
+  it('heads and reads groups as the view’s own export does, in the language of the tools', async () => {
+    const { lines } = await fileOf('analysis', 'zh-CN');
+    expect(lines[0]).toBe(
+      'Paid（按日）,Buyer,Share的总和,Amount的总和,Amount的总和（币种）,记录数 · Ada,记录数,Amount的总和 ÷ 记录数',
+    );
+    expect([...lines.slice(1)].sort()).toEqual([
+      '2026年9月18日,Ada,12.5%,1204.5,CNY,1,1,"¥1,204.50"',
+      '2026年9月19日,Lin,100%,900,JPY,0,1,JP¥900.00',
+    ]);
+  });
+
+  it.each(['record', 'analysis'] as const)(
+    'gives a withheld reference no name and a withheld amount no currency (%s)',
+    async kind => {
+      const { lines, resolve } = await fileOf(
+        kind,
+        'en',
+        ['buyer', 'amount'],
+        [
+          ...rows,
+          // Missing, and its currency is there to read all the same.
+          { ...rows[1], id: 'o-3', amount: null },
+        ],
+      );
+      expect(lines[0]).not.toMatch(/Ada/);
+      for (const line of lines.slice(1)) {
+        expect(line).toMatch(/,\[REDACTED\],[\d.]+%,(\[REDACTED\])?,(,|$)/);
+        expect(line).not.toMatch(/Ada|Lin|CNY|JPY|¥|1,?204|900/);
+      }
+      expect(resolve.mock.calls.flat(2)).not.toContain(REDACTED_VALUE);
+    },
+  );
+
+  // A result in one currency has it written into the format of its amounts,
+  // the one computed from them too.
+  it.each(['record', 'analysis'] as const)(
+    'leaves a withheld currency out wherever an amount is written (%s)',
+    async kind => {
+      const { lines } = await fileOf(
+        kind,
+        'en',
+        ['currency'],
+        rows.map(row => ({ ...row, currency: 'CNY' })),
+      );
+      expect(lines.join('\n')).not.toMatch(/CNY|¥|\$/);
+      expect(lines.join('\n')).toMatch(/,1204\.5,/);
+      if (kind === 'analysis')
+        expect(lines.join('\n')).toMatch(/,"1,204\.5"$/m);
+    },
+  );
+
+  it('keeps numberFormat on formatted numeric group columns when nothing is withheld', async () => {
+    const { lines } = await fileOf('analysis', 'en', [], rows, [
+      {
+        alias: 'shareGroup',
+        field: 'share',
+        type: AggregationGroupType.TERMS,
+      },
+    ]);
+    const header = lines[0]!.split(',');
+    expect(header.indexOf('Share')).toBe(2);
+    // Column 0 is quoted ("Sep 18, 2026"), column 1 is Buyer, column 2 is Share group.
+    const groupValues = lines
+      .slice(1)
+      .map(line => line.match(/^"[^"]+",[^,]+,([^,]+),/)?.[1])
+      .sort();
+    expect(groupValues).toEqual(['100%', '12.5%']);
   });
 });

@@ -22,6 +22,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.migrate.example.CartItemAdded
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.spi.access.AccessValues
@@ -32,6 +33,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.ObjectNode
 
 class SnapshotWriterTest {
     private val order = NineXAggregate("example-service", "order")
@@ -98,6 +100,26 @@ class SnapshotWriterTest {
             .contains("stamp ")
             .contains("checkpoints ")
         checkpoints.load().snapshotsOf(cart)!!.completed.assert().isTrue()
+    }
+
+    /** A V10 release whose class has the field then computes the state from the log instead of going on from this one. */
+    @Test
+    fun `the snapshot of a history holding a field the model does not know says so`() = runTest {
+        val source = InMemoryNineXEventSource(
+            streams.map { stream ->
+                if (stream.aggregate != cart || stream.version > 1) return@map stream
+                val added = stream.events.single()
+                val body = (added.body as ObjectNode).deepCopy().put("coupon", "C-1")
+                stream.copy(events = listOf(added.copy(body = body)))
+            },
+        )
+        imported(source)
+        writer(source).writeAll(cart).written.assert().isEqualTo(1)
+        val id = streams.first { it.aggregate == cart }.aggregateId
+        store.load(NineXExample.cartModel.type.ref(id.tenantId, id.id))!!.schemaFingerprint.assert().isEqualTo(
+            EventCodec().stateSchemaFingerprint(NineXExample.cartModel) +
+                " without CartItemAdded:${CartItemAdded::class.java.name}.coupon",
+        )
     }
 
     @Test

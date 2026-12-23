@@ -20,16 +20,19 @@ import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.runtime.subscription.UndecodableEntryException
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 
 /**
  * The built-in `reservation` subscription of one bounded [context]: confirms the keys a
  * committed entry reserved (held already or not), then releases the keys it released, as the kernel records them in
- * the entry's transport ([me.ahoo.wow.spi.log.Transport.reservations], [me.ahoo.wow.spi.log.Transport.releases]).
+ * the stream itself ([me.ahoo.wow.spi.log.EventStreamRecord.keyChanges]).
  * The kernel's after-append actions are only the fast path; this subscription applies them when they never ran,
  * because the process crashed between the append and them, they failed, or the append was answered unknown, so a
  * committed fact keeps a key it gave up for no longer than the subscription takes to reach it. Its pending
@@ -38,8 +41,7 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *
  * Register [subscription] in the context's [me.ahoo.wow.runtime.subscription.SubscriptionRuntime]: it then runs on
  * each partition's owner, checkpoints and parks like any subscription. A store that keeps failing parks the
- * aggregate; retrying it reads the aggregate's entries again with their transport
- * ([me.ahoo.wow.spi.log.EventLog.readEntries]) and applies what is left.
+ * aggregate; retrying it reads the aggregate's streams again and applies what is left.
  *
  * - **Owner and scope**: the entry's aggregate, field by field, and the key's scope in its context and tenant (or
  *   across tenants for a system key, [ReservationScope.of]), as the kernel reserves.
@@ -54,9 +56,11 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *   parking cannot get it back. A pending reservation's expiry never causes it: a taker voids the holder's request
  *   before it takes the key, so an append of it still in flight then commits nothing (#8491). It takes two committed
  *   facts of a key, the later confirmation then finding the earlier ([ReservationStore.confirm]).
- * - **Expiry**: a pending reservation that no entry carries (the attempt crashed before appending) is
- *   never confirmed; it expires in the store, and the next reservation of the key, finding its request not
- *   committed, takes it over.
+ * - **Keys it cannot read**: an entry whose changed keys this version cannot read parks its aggregate here, at once and
+ *   alone, as an entry it cannot decode does; no other subscription reads them, so none is held back.
+ * - **Expiry**: a pending reservation that no entry carries is never confirmed: the attempt crashed before appending,
+ *   or committed without the key, which its decision released again, and crashed before giving it up. It expires in the
+ *   store, and the next reservation of the key, finding that its request did not commit with the key, takes it over.
  */
 @InternalWowApi
 class ReservationSubscription(
@@ -76,11 +80,11 @@ class ReservationSubscription(
     )
 
     private suspend fun apply(entry: SubscribedEntry) {
-        val transport = entry.transport ?: return
+        val changes = entry.stream.keyChanges ?: return
         val owner = entry.ref
-        for (key in transport.reservations) {
+        for (key in reservedIn(changes)) {
             val scope = ReservationScope.of(owner, key)
-            val outcome = store.confirm(scope, key.key, owner, entry.version)
+            val outcome = store.confirm(scope, key.digest, owner, entry.version)
             if (outcome is ConfirmOutcome.Taken) {
                 logger.error {
                     "${entry.ref}@${entry.version} reserved a key in $scope, which ${outcome.by.owner} holds: the " +
@@ -89,9 +93,17 @@ class ReservationSubscription(
                 observer.observed(ObservedEvent.ReservationLost(context))
             }
         }
-        for (key in transport.releases) {
-            store.release(ReservationScope.of(owner, key), key.key, owner, entry.version)
+        for (key in changes.released) {
+            store.release(ReservationScope.of(owner, key), key.digest, owner, entry.version)
         }
+    }
+
+    /** The keys [changes] reserved, read here first: a text this version cannot read is its aggregate's own failure. */
+    @Suppress("TooGenericExceptionCaught") // Reading it only parses a text: whatever that throws, it cannot be read.
+    private fun reservedIn(changes: KeyChanges): List<ReservationKey> = try {
+        changes.reserved
+    } catch (failure: RuntimeException) {
+        throw UndecodableEntryException(failure)
     }
 }
 

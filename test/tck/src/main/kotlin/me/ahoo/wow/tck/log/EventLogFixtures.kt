@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -32,6 +33,8 @@ import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.log.readSnapshotTailApart
+import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.ExactJson
@@ -222,6 +225,14 @@ abstract class EventLogFixtures internal constructor() {
         operator = operator,
         access = access,
     )
+
+    /** The key [text] is reserved as in [namespace] by an aggregate of [type] in [stream]'s tenant. */
+    internal fun reservedKey(
+        namespace: String,
+        text: String,
+        tenancy: ReservationTenancy = ReservationTenancy.TENANT,
+    ): ReservationKey = ReservationScope.of(type, "tenant", namespace, tenancy)
+        .let { ReservationKey(namespace, it.digestOf(text), it.isSystem) }
 
     /** The stream a request's lookup found, or null when it found nothing; a void fails the case. */
     internal fun RequestLookup?.committed(): EventStreamRecord? = when (this) {

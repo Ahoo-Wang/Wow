@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-import { fileWords } from '../../../runtime/reading/words.js';
 import type { exportMessages } from '../export.js';
 
 /**
@@ -23,8 +22,6 @@ import type { exportMessages } from '../export.js';
 export const exportZhCN = {
   // 导出窗口：两种口径各带条数，先摆清文件里会有什么，再跑、再说结果（D14）。
   'label.export.title': '导出',
-  'label.export.currency-column':
-    fileWords['zh-CN']['label.export.currency-column'],
   'label.export.data': '导出数据…',
   'label.export.image-png': '导出图片（PNG）',
   'label.export.image-svg': '导出图片（SVG）',

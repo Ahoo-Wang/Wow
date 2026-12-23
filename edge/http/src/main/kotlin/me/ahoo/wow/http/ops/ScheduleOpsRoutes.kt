@@ -29,16 +29,13 @@ import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.PublicRequests
 import me.ahoo.wow.http.WowHttpOptions
-import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallerResolver
-import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.problem.answering
-import me.ahoo.wow.http.problem.describe
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.CommandAction
@@ -59,7 +56,6 @@ import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.coRouter
-import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import java.time.Instant
 import java.time.format.DateTimeParseException
@@ -84,7 +80,8 @@ import java.time.format.DateTimeParseException
  * and the timer of such a job's instance, which is in the default tenant), and authorizes the
  * operational action ([ScheduleJobs.RUN_JOB] on `schedule/<job>`, [Schedules.FIRE_TIMER] on `<aggregate>/<id>`) through
  * [authorizer]; without an authorizer that decides operational commands ([CommandAuthorizer.decidesOperational]),
- * every request is refused with 403 `wow.auth.forbidden`. No route reads query parameters or `Wow-Scope`.
+ * every request is refused with 403 `wow.auth.forbidden`. A query parameter, a `Wow-Scope` and a member of the body the
+ * route does not take are refused with 400, and nothing is run ([OperatorRequests]).
  */
 @InternalWowApi
 @OptIn(ExperimentalWowApi::class)
@@ -100,7 +97,7 @@ fun scheduleOpsRoutes(
     val problems = FailureProblems.of(manifest, statuses, mappers)
     val handler = ScheduleOpsHandler(
         ops,
-        Authenticator.public(callerResolver, statuses, options),
+        OperatorRequests(Authenticator.public(callerResolver, statuses, options), statuses),
         authorizer?.takeIf { it.decidesOperational } ?: UNAUTHORIZED,
         statuses,
     )
@@ -117,13 +114,12 @@ fun scheduleOpsRoutes(
 @OptIn(ExperimentalWowApi::class)
 private class ScheduleOpsHandler(
     private val ops: ScheduleOps,
-    private val authenticator: Authenticator,
+    private val requests: OperatorRequests,
     private val authorizer: CommandAuthorizer,
     private val statuses: ErrorStatuses,
 ) {
     suspend fun runJob(request: ServerRequest): ServerResponse {
-        val caller = authenticate(request)
-        val body = body(request)
+        val (caller, body) = requests.read(request, RUN_JOB_MEMBERS)
         val context = required(body, CONTEXT)
         val job = required(body, JOB)
         val requestedTenant = optionalText(body, TENANT)
@@ -144,8 +140,7 @@ private class ScheduleOpsHandler(
     }
 
     suspend fun fireTimer(request: ServerRequest): ServerResponse {
-        val caller = authenticate(request)
-        val body = body(request)
+        val (caller, body) = requests.read(request, FIRE_TIMER_MEMBERS)
         val context = required(body, CONTEXT)
         val aggregate = required(body, AGGREGATE)
         val tenantId = optionalText(body, TENANT) ?: caller.tenantId
@@ -211,27 +206,11 @@ private class ScheduleOpsHandler(
         throw notFound(missing.message ?: "Timer target not found.")
     }
 
-    private suspend fun authenticate(request: ServerRequest): Caller = authenticator.authenticate(request)
-
     private suspend fun authorize(caller: Caller, commandType: CommandType, ref: AggregateRef) {
         val authorization = authorizer.authorize(caller, CommandAction(commandType, ref, caller.scope, Creation.NONE))
         if (authorization is Authorization.Denied) {
             throw ProblemException(statuses.problemOf(authorization.code, authorization.message, ref.type.context))
         }
-    }
-
-    private suspend fun body(request: ServerRequest): JsonNode {
-        Negotiation.checkJsonBody(request, "The body", typeRequired = true)
-        val bytes = request.awaitBytesOrNull()?.takeIf { it.isNotEmpty() } ?: return EMPTY
-        val node = try {
-            HttpJson.failures.requestReader.readTree(bytes)
-        } catch (malformed: JacksonException) {
-            throw badRequest(malformed.describe("The body", bytes))
-        }
-        if (!node.isObject) {
-            throw badRequest("The body is a JSON object.")
-        }
-        return node
     }
 
     private fun required(body: JsonNode, name: String): String = optionalText(body, name)
@@ -348,13 +327,14 @@ private class ScheduleOpsHandler(
         const val CONTEXT = "context"
         const val JOB = "job"
         const val AGGREGATE = "aggregate"
-        const val TENANT = "tenantId"
+        const val TENANT = OperatorRequests.TENANT
         const val ID = "id"
         const val KEY = "key"
         const val AGGREGATE_IDS = "aggregateIds"
         const val PARTITION = "partition"
         const val NOW = "now"
-        val EMPTY: JsonNode = HttpJson.mapper.createObjectNode()
+        val RUN_JOB_MEMBERS = setOf(CONTEXT, JOB, TENANT, AGGREGATE_IDS, PARTITION, NOW)
+        val FIRE_TIMER_MEMBERS = setOf(CONTEXT, AGGREGATE, TENANT, ID, KEY, NOW)
         val RUN_JOB_TYPE = CommandType(ScheduleJobs.RUN_JOB, JobTriggerResult::class.java)
         val FIRE_TIMER_TYPE = CommandType(Schedules.FIRE_TIMER, TimerTriggerResult::class.java)
     }

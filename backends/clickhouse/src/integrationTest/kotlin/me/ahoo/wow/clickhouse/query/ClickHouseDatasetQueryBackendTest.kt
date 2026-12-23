@@ -17,6 +17,9 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ExpressionFilter
@@ -30,9 +33,11 @@ import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.query.tck.DatasetColumn
 import me.ahoo.wow.query.tck.DatasetDateBucketCases.Companion.BEFORE_1970_PARTIAL_CHANGE
 import me.ahoo.wow.query.tck.DatasetDateBucketCases.Companion.MONROVIA_CHANGE_DAY
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec
@@ -93,6 +98,10 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
         "array.exists",
         "array.not-exists",
         "array.eq-array",
+        // A string array takes no range: one is refused at admission (unsupported-capability).
+        "array.between",
+        "array.between-elements",
+        "array.not-between-elements",
         // The documented limit: before 1970 the zone's hours keep ClickHouse's truncation (WHOLE_SHIFTS_SINCE).
         BEFORE_1970_PARTIAL_CHANGE,
         // ClickHouse's own zone data (24.8 and 25.3 alike) does not read Monrovia's offset as UTC for the rest of
@@ -100,6 +109,68 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
         MONROVIA_CHANGE_DAY,
         // ClickHouse reads no subnormal double: a query that names one is refused (storage-unsupported, #7009).
         SUBNORMAL_REFUSED,
+    )
+
+    @Test
+    fun `a percentile that is an infinity should fail the query, naming the metric`(): Unit = runBlocking {
+        listOf(Double.POSITIVE_INFINITY to 99.0, Double.NEGATIVE_INFINITY to 1.0).forEach { (value, percentile) ->
+            val target = target(ratios("percentile_ratios", 1.5, 2.5, value))
+            val metric = AggregationMetric.Percentile(AggregationExpression.Field(RATIO), percentile, "edge")
+            val refused = runCatching { target.aggregate(AggregationQuery(metrics = listOf(metric))) }
+            refused.exceptionOrNull().assert().describedAs("$value: $refused")
+                .isInstanceOf(QueryExecutionException::class.java)
+                .hasMessage("Aggregation metric [edge] must be finite.")
+        }
+    }
+
+    @Test
+    fun `a cursor by a float column should name the column of the value it cannot hold`(): Unit = runBlocking {
+        val target = target(ratios("cursor_ratios", 1.5, 2.5, Double.NaN))
+        Sort.Direction.entries.forEach { direction ->
+            val refused = runCatching { walk(Sort(RATIO, direction), target, size = 1) }
+            refused.exceptionOrNull().assert().describedAs("$direction: $refused")
+                .isInstanceOf(QueryExecutionException::class.java)
+                .hasMessage("Query result [ratio] must be finite.")
+        }
+    }
+
+    @Test
+    fun `a text that spells a number that is none should stay the text`(): Unit = runBlocking {
+        val label = QueryField("label")
+        val texts = listOf("nan", "inf", "-inf")
+        val target = target(
+            DatasetTable(
+                name = "spelled",
+                columns = listOf(
+                    DatasetColumn("id", DatasetColumn.Type.STRING),
+                    DatasetColumn("tenant_id", DatasetColumn.Type.STRING),
+                    DatasetColumn("label", DatasetColumn.Type.STRING),
+                ),
+                rows = texts.map { mapOf("id" to it, "tenant_id" to "t1", "label" to it) },
+            ),
+        )
+        target.list(ListQuery(MatchAllFilter)).map { it.path("label").stringValue() }.assert()
+            .containsExactlyInAnyOrderElementsOf(texts)
+        walk(Sort(label, Sort.Direction.ASC), target, size = 1).assert().containsExactly("-inf", "inf", "nan")
+        val groups = target.aggregate(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(label, "label")),
+                metrics = listOf(AggregationMetric.Any(label, "any")),
+            ),
+        )
+        groups.map { it.path("label").stringValue() to it.path("any").stringValue() }.assert()
+            .containsExactlyInAnyOrderElementsOf(texts.map { it to it })
+    }
+
+    /** A table of a row each of [values], in its not nullable float column `ratio`. */
+    private fun ratios(name: String, vararg values: Double) = DatasetTable(
+        name = name,
+        columns = listOf(
+            DatasetColumn("id", DatasetColumn.Type.STRING),
+            DatasetColumn("tenant_id", DatasetColumn.Type.STRING),
+            DatasetColumn(RATIO.path, DatasetColumn.Type.FLOAT),
+        ),
+        rows = values.mapIndexed { index, value -> mapOf("id" to "r$index", "tenant_id" to "t1", RATIO.path to value) },
     )
 
     @Test
@@ -122,4 +193,8 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             )
             orders.list(ListQuery(ExpressionFilter(scaled, ComparisonOperator.GT, 0.0))).assert().hasSize(6)
         }
+
+    private companion object {
+        val RATIO = QueryField("ratio")
+    }
 }

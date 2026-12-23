@@ -225,12 +225,12 @@ fun onOrderSubmitted(
 发出一条命令、等它处理完再发下一条的 9.x 调度器，没有作业形态。作业推导它的命令，不等待任何一条：指明等待或超时的推导请求会让处理函数永久失败，作业的实例随之停放。受支持的形态：
 
 - **发往其他上下文的命令：** 作业逐条调用，`context.call(request)` 在那个上下文提交之后返回，并在 `@Sends(calls = [...])` 中声明。调用作业自身的上下文会让启动被拒绝。
-- **发往自身上下文的命令，或要等到提交之后：** 调度器留在服务之外，在一个进程里用 `CommandClient` 的 `wait` 发送每条命令，拿到结果后再发下一条。只在一处运行它：Wow 不为这样的调度器提供锁，放在服务节点里的会在每个节点上运行。
+- **发往自身上下文的命令，或要等到提交之后：** 调度器留在服务之外，在一个进程里用 `CommandClient` 的 `wait` 发送每条命令，拿到结果后再发下一条。要等到提交之后的，以 user 模式调用服务的公开路由：内部端口在提交时就返回（[等待能跟到哪里](../guide/calling-services#how-far-a-wait-goes)）。只在一处运行它：Wow 不为这样的调度器提供锁，放在服务节点里的会在每个节点上运行。
 
 
 ## 预留键 {#reserved-keys}
 
-9.x 的 `PrepareKey` 变成在 decide 函数中获取的预留；事件追加之后，内核会确认它。9.x 的键是全局的，V10 的键在每个聚合类型和租户内唯一，除非用 `ReservationTenancy.SYSTEM` 预留，所以要决定每个键的租户范围，并把同样的命名空间和租户范围写进映射的 `reservations`。多种类型的聚合共用的 9.x 键，变成一个持有这些键的独立聚合（[唯一键](../guide/unique-keys#a-key-unique-across-aggregate-types)）。品牌名，在其租户内唯一：
+9.x 的 `PrepareKey` 变成在 decide 函数中获取的预留；事件追加之后，内核会确认它。9.x 的键是全局的，V10 的键在每个聚合类型和租户内唯一，除非用 `ReservationTenancy.SYSTEM` 预留，所以要决定每个键的租户范围，并把同样的命名空间和租户范围写进映射的 `reservations`。多种类型的聚合共用的 9.x 键，变成一个持有这些键的独立聚合，个人数据取哈希后再作它的 id（[唯一键](../guide/unique-keys#a-key-unique-across-aggregate-types)）。品牌名，在其租户内唯一：
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/main/kotlin/me/ahoo/wow/example/eshop/catalog/domain/brand/Brand.kt#take -->
 

@@ -35,6 +35,8 @@ import {
 import { validateAndResolveCommand } from './commandValidation.js';
 import { shownRequest } from './confirmationContent.js';
 import { containsRedactedMarker, enrichClientError } from './errorHints.js';
+import { sentText } from './exactNumbers.js';
+import { readOptions } from './readOptions.js';
 import { REDACTED_VALUE, redactToolValue } from './redact.js';
 import { rejectForbiddenArgs } from './registryErrors.js';
 import { SentWrites } from './sentWrites.js';
@@ -367,9 +369,7 @@ export function createWowCommandTool(
           registry.clientOptionsOf(endpoint.endpoint),
           {
             manifest: checked.manifest,
-            ...(endpoint.endpoint.bodyNumbers === undefined
-              ? {}
-              : { textNumbers: endpoint.endpoint.bodyNumbers }),
+            textNumbers: { [checked.resolved.fullName]: checked.numbers },
           },
         );
         const waitPlan = resolveWaitPlan(checked.waitName, policy.defaultWait);
@@ -394,7 +394,7 @@ export function createWowCommandTool(
             aggregate: checked.resolved.aggregate?.name,
             aggregateId: checked.aggregateId,
             expectedVersion: checked.expectedVersion,
-            body: checked.body,
+            body: sentText(checked.body, checked.numbers),
           },
           signal: ctx.signal,
           command: checked.resolved.fullName,
@@ -412,7 +412,7 @@ export function createWowCommandTool(
               wait: waitPlan,
               requestId,
               throwOnFailed: true,
-              signal: ctx.signal,
+              ...readOptions(ctx.signal),
             });
 
             const redactedResults = redactToolValue(
@@ -436,7 +436,8 @@ export function createWowCommandTool(
               service: checked.service,
               command: checked.resolved.fullName,
               commandId: result.commandId,
-              requestId: result.requestId,
+              // The result of a derived command names that command's own.
+              requestId,
               aggregateId: result.ref.id,
               version: result.version ?? null,
               status: result.status,

@@ -51,6 +51,7 @@ import me.ahoo.wow.runtime.timer.ManualClaimLostException
 import me.ahoo.wow.runtime.timer.ManualTimerClaim
 import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import java.time.Clock
@@ -100,7 +101,8 @@ class ScheduleOps internal constructor(
      *
      * @throws UnknownScheduleTargetException when the context or job is not hosted by this node.
      * @throws IllegalArgumentException when [RunJobRequest.partition] is invalid for the job's scope.
-     * @throws me.ahoo.wow.spi.StorageUnavailableException when a store is out; an instance's own failure is its outcome.
+     * @throws me.ahoo.wow.spi.StorageUnavailableException when a store is out before any instance has run; after one has,
+     * and for an instance's own failure, the answer says so ([TriggerStatus.FAILED]).
      */
     suspend fun runJob(request: RunJobRequest): JobTriggerResult {
         val context = contexts()[request.context]
@@ -121,12 +123,10 @@ class ScheduleOps internal constructor(
         val effectiveInstant = Instant.ofEpochMilli(effectiveNow)
         val scope = RunScope(effectiveTenant, tenantFilter, request.aggregateIds, request.now, effectiveNow)
         val targets = jobInstancesOf(context.context, job, effectiveTenant, request.partition, partitions)
-        val outcomes = targets.map { (instanceRef, shardPartition) ->
-            ownOutcome(job, instanceRef, classification) {
-                runInstance(context, bindings, job, instanceRef, shardPartition, scope, realNow)
-            }
+        val runs = runInstances(job, targets, classification) { instanceRef, shardPartition ->
+            runInstance(context, bindings, job, instanceRef, shardPartition, scope, realNow)
         }
-        return jobTriggerResultOf(context.context, job.name, effectiveTenant, effectiveInstant, outcomes)
+        return jobTriggerResultOf(context.context, job.name, effectiveTenant, effectiveInstant, runs)
     }
 
     /**
@@ -327,6 +327,11 @@ class ScheduleOps internal constructor(
         val runs = HandlerRuns(bindings.size)
         var held = true
         var ran = false
+        fun failedBy(failure: Exception): InstanceOutcome {
+            logger.warn(failure) { "Manual run of job '${job.name}' on $instanceRef failed." }
+            val reason = classification.reasonOf(failure)
+            return InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
+        }
         val outcome = try {
             // Under the claim, renewed: no tick is sent after the check, however long its reads take.
             runner.underClaim(claim) {
@@ -344,10 +349,10 @@ class ScheduleOps internal constructor(
             InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (unavailable: StorageUnavailableException) {
+            if (ran) failedBy(unavailable) else throw unavailable // Before the handlers: the instance has not run.
         } catch (failure: Exception) {
-            logger.warn(failure) { "Manual run of job '${job.name}' on $instanceRef failed." }
-            val reason = classification.reasonOf(failure)
-            InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
+            failedBy(failure)
         } finally {
             held = runner.release(claim, advance = false)
         }

@@ -23,6 +23,7 @@ import type {
 import { filterRefusal } from './filterShape.js';
 import { handleAnalysisQuery } from './queryAnalysis.js';
 import { handleRecordQuery } from './queryRecord.js';
+import { unreadViewArguments } from './readArguments.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
@@ -47,7 +48,8 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
     targetId: { type: 'string' },
     presetId: {
       type: 'string',
-      description: 'Switch to a saved or system preset view ID.',
+      description:
+        'Switch to a saved or system preset view ID; the rest goes in a second call without it.',
     },
     reset: {
       type: 'boolean',
@@ -118,6 +120,7 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
     record: {
       type: 'object',
       additionalProperties: false,
+      description: 'For a record view; refused on an analysis.',
       properties: {
         page: {
           type: 'object',
@@ -195,6 +198,7 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
     analysis: {
       type: 'object',
       additionalProperties: false,
+      description: 'For an analysis; refused on a record view.',
       properties: {
         elements: { type: 'array', items: { type: 'object' } },
         groups: { type: 'array', items: { type: 'object' } },
@@ -267,6 +271,8 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
       const { entry } = resolved;
       const binding = entry.binding as
         RecordSurfaceBinding | AnalysisSurfaceBinding;
+      const unread = unreadViewArguments(binding, args);
+      if (unread) return unread;
       const hostWords = deps.registry.getHostContext().textWords;
       const resolver = buildTextResolver(
         binding.textWords ?? deps.textWords,

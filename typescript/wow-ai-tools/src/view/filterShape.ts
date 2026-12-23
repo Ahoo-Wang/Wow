@@ -28,6 +28,7 @@ import {
   normalizeFilterInput,
   normalizeQueryCondition,
 } from './normalizeFilter.js';
+import { elementFieldsOf } from './definitionFields.js';
 import { GROUP_OPS, NESTS } from './filterInputShape.js';
 import { isRecordObject, toolError } from './text.js';
 
@@ -132,7 +133,7 @@ export function readFilterNodes(
  * Why a filter, as normalized, holds a condition with no value, which the
  * kernel would take as no condition and match every record by: refused
  * instead (`eq` with no value, `in` an empty list, `contains ""`, ...).
- * Element-match predicates are judged on their element fields; a condition
+ * An element match's predicate is judged on the fields of its elements; a condition
  * on a field the definition does not have is validation's to report.
  */
 export function blankConditionRefusal(
@@ -156,7 +157,7 @@ export function blankConditionRefusal(
     if (isFilterGroup(node.value)) {
       const nested = blankConditionRefusal(
         node.value,
-        field.elements ?? [],
+        elementFieldsOf(field),
         kinds,
       );
       if (nested) return nested;
