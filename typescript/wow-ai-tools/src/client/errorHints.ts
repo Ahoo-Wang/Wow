@@ -24,6 +24,7 @@ import {
 } from '../core/textUtils.js';
 import {
   formatAllowedOperators,
+  HINT_OUTCOME_UNKNOWN,
   PROBLEM_CODE_HINTS,
   VIOLATION_HINTS,
 } from './errorHintCatalog.js';
@@ -239,6 +240,10 @@ export function enrichClientError(
 ): WowToolErrorOutput {
   if (error.code === 'aborted') {
     return error;
+  }
+  // Nothing a status or a code says of a retry holds over this.
+  if (error.code === 'outcome_unknown') {
+    return { ...error, hints: [HINT_OUTCOME_UNKNOWN] };
   }
   const hints: string[] = [...(error.hints ?? [])];
   const status = readHttpStatus(error);

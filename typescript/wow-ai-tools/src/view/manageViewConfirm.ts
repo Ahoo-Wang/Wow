@@ -244,7 +244,7 @@ function panelView(
       );
 }
 
-/** The pending write a `resolve_conflict` call settles: the one of the view it targets. */
+/** The pending write a `resolve_conflict` call settles: the one it names, else the one of the view it targets. */
 function targetedWrite(
   engine: ViewEngine,
   entry: SurfaceRegistrationEntry | null,
@@ -253,14 +253,18 @@ function targetedWrite(
   const given = idArg(args, 'instanceId');
   if (!given.ok) return given;
   const instanceId = given.value;
+  const writeId = idArg(args, 'writeId');
+  if (!writeId.ok) return writeId;
   const runtimeWrite = entry?.binding.runtime.getSnapshot().write ?? null;
   const candidates = [...engine.pendingWrites().entries()].filter(
     ([id, state]) =>
-      instanceId !== undefined
-        ? 'id' in state.payload && state.payload.id === instanceId
-        : entry !== null
-          ? runtimeWrite !== null && id === runtimeWrite.requestId
-          : true,
+      writeId.value !== undefined
+        ? id === writeId.value
+        : instanceId !== undefined
+          ? 'id' in state.payload && state.payload.id === instanceId
+          : entry !== null
+            ? runtimeWrite !== null && id === runtimeWrite.requestId
+            : true,
   );
   if (candidates.length !== 1) {
     return candidates.length === 0

@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { CommandClient, newRequestId } from '@ahoo-wang/wow-client';
+import { CommandClient } from '@ahoo-wang/wow-client';
 import { toToolJsonValue } from '../core/budget.js';
 import { confirmationBodyBound } from '../core/confirmationContent.js';
 import {
@@ -37,6 +37,7 @@ import { shownRequest } from './confirmationContent.js';
 import { containsRedactedMarker, enrichClientError } from './errorHints.js';
 import { REDACTED_VALUE, redactToolValue } from './redact.js';
 import { rejectForbiddenArgs } from './registryErrors.js';
+import { SentWrites } from './sentWrites.js';
 import {
   formatClientError,
   type ResolvedManifestCommand,
@@ -106,6 +107,8 @@ export function createWowCommandTool(
       args,
       signal,
     );
+
+  const writes = new SentWrites();
 
   return defineConfirmedTool<ToolJsonObject, PlannedCommand, FrozenCommand>({
     name: 'wow_command_execute',
@@ -369,7 +372,6 @@ export function createWowCommandTool(
               : { textNumbers: endpoint.endpoint.bodyNumbers }),
           },
         );
-        const requestId = newRequestId();
         const waitPlan = resolveWaitPlan(checked.waitName, policy.defaultWait);
         const aggregateType =
           checked.resolved.command.system === true &&
@@ -380,51 +382,68 @@ export function createWowCommandTool(
               }
             : undefined;
 
-        const result = await commandClient.wait({
-          command: checked.resolved.fullName,
-          body: checked.body,
-          ...(checked.aggregateId === undefined
-            ? {}
-            : { aggregateId: checked.aggregateId }),
-          ...(aggregateType === undefined ? {} : { type: aggregateType }),
-          ...(checked.expectedVersion === undefined
-            ? {}
-            : { expectedVersion: checked.expectedVersion }),
-          wait: waitPlan,
-          requestId,
-          throwOnFailed: true,
+        return await writes.send({
+          identity: {
+            conversation: ctx.conversationId,
+            service: checked.service,
+            command: checked.resolved.fullName,
+            aggregate: checked.targetAggregateKey,
+            aggregateId: checked.aggregateId,
+            expectedVersion: checked.expectedVersion,
+            body: checked.body,
+          },
           signal: ctx.signal,
-        });
-
-        const redactedResults = redactToolValue(
-          toToolJsonValue(result.results),
-        );
-        const warnings: string[] = [];
-        if (result.duplicate) {
-          warnings.push(
-            'Command was deduplicated as an already-committed request (duplicate: true); no duplicate state change was applied.',
-          );
-        }
-        if (containsRedactedMarker(redactedResults, REDACTED_VALUE)) {
-          warnings.push(
-            'One or more sensitive fields in command results were redacted ([REDACTED]).',
-          );
-        }
-
-        return {
-          ok: true,
-          mode: 'executed',
-          service: checked.service,
+          // Every other lost answer the client names `wow.command.unknown`.
+          lostWithoutAnswer: false,
           command: checked.resolved.fullName,
-          commandId: result.commandId,
-          requestId: result.requestId,
-          aggregateId: result.ref.id,
-          version: result.version ?? null,
-          status: result.status,
-          duplicate: result.duplicate,
-          results: redactedResults,
-          ...(warnings.length > 0 ? { warnings } : {}),
-        };
+          call: async requestId => {
+            const result = await commandClient.wait({
+              command: checked.resolved.fullName,
+              body: checked.body,
+              ...(checked.aggregateId === undefined
+                ? {}
+                : { aggregateId: checked.aggregateId }),
+              ...(aggregateType === undefined ? {} : { type: aggregateType }),
+              ...(checked.expectedVersion === undefined
+                ? {}
+                : { expectedVersion: checked.expectedVersion }),
+              wait: waitPlan,
+              requestId,
+              throwOnFailed: true,
+              signal: ctx.signal,
+            });
+
+            const redactedResults = redactToolValue(
+              toToolJsonValue(result.results),
+            );
+            const warnings: string[] = [];
+            if (result.duplicate) {
+              warnings.push(
+                'Command was deduplicated as an already-committed request (duplicate: true); no duplicate state change was applied.',
+              );
+            }
+            if (containsRedactedMarker(redactedResults, REDACTED_VALUE)) {
+              warnings.push(
+                'One or more sensitive fields in command results were redacted ([REDACTED]).',
+              );
+            }
+
+            return {
+              ok: true,
+              mode: 'executed',
+              service: checked.service,
+              command: checked.resolved.fullName,
+              commandId: result.commandId,
+              requestId: result.requestId,
+              aggregateId: result.ref.id,
+              version: result.version ?? null,
+              status: result.status,
+              duplicate: result.duplicate,
+              results: redactedResults,
+              ...(warnings.length > 0 ? { warnings } : {}),
+            };
+          },
+        });
       } catch (error) {
         return toToolJsonValue(
           enrichClientError(formatClientError(error, ctx.signal), {

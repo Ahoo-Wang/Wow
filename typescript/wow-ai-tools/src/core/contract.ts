@@ -177,6 +177,10 @@ export interface ToolConfirmationPrompt {
 
 /**
  * Standard machine-readable error codes returned by Wow tools.
+ *
+ * `'outcome_unknown'` is a write that was sent and got no answer that says
+ * what came of it: it may have been applied. `'aborted'` is one stopped before
+ * it was sent, `'failed'` and `'rejected'` one the service decided against.
  */
 export type WowToolErrorCode =
   | 'invalid_arguments'
@@ -198,6 +202,7 @@ export type WowToolErrorCode =
   | 'unsupported'
   | 'aborted'
   | 'failed'
+  | 'outcome_unknown'
   | (string & {});
 
 /**
