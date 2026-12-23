@@ -47,7 +47,7 @@ internal class MongoNineXChanges(private val collection: MongoCollection<Documen
             val instance = group.get(ID, Document::class.java)
             val id = NineXAggregateId(
                 instance.getString(AGGREGATE_ID).orEmpty(),
-                instance.getString(TENANT_ID).orEmpty(),
+                instance.tenant(),
             )
             if (excludes(id)) null else id to changeOf(id, group)
         }.toMap()

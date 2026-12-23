@@ -43,9 +43,9 @@ import kotlin.system.exitProcess
  *   without `--force`; `--dry-run` prints the draft and writes nothing. `check` then reads the draft as any map.
  * - `check` scans the 9.x store and checks `migration-map.json` against it and the V10 Manifest ([CheckCommand]);
  *   `--decode` then, once that passed, reads every 9.x event of the mapped aggregates with the V10 models
- *   ([DecodeCheck]), printing each that does not read, and fails when one does not. Into PostgreSQL, which does not keep
- *   every text a 9.x store holds, it converts every stream without `--decode` too, and names each that does not convert.
- * - `import` checks first, into PostgreSQL the streams of an aggregate too before its first one is imported, and does
+ *   ([DecodeCheck]), printing each that does not read, and fails when one does not. Without `--decode` it converts every
+ *   stream as the import does, and names each that does not convert.
+ * - `import` checks first, the streams of an aggregate too before its first one is imported, and does
  *   not start on a failed check; then imports every mapped 9.x aggregate, resuming from
  *   its checkpoint. `--dry-run` converts every stream and appends none; `--restart` walks every instance again, the
  *   final complete pass once 9.x has stopped writing; `--final` is the shorter final pass when the tail followed 9.x

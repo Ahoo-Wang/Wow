@@ -138,8 +138,8 @@ internal class MongoNineXEventTarget(database: MongoDatabase) : NineXEventTarget
         ),
     ).mapNotNull { group ->
         val id = group.get("_id", Document::class.java)
-        val type = group.getString(BODY_TYPE) ?: return@mapNotNull null
-        NineXEventType(id.getString("name"), id.getString("revision") ?: NineXStream.DEFAULT_REVISION) to type
+        val type = group.textOrNull(BODY_TYPE) ?: return@mapNotNull null
+        id.eventType() to type
     }.toMap()
 
     private fun documentOf(stream: NineXStream, types: Map<NineXEventType, String>): Document = Document(ID, stream.id)

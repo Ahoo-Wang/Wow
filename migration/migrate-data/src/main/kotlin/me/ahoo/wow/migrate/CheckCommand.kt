@@ -20,8 +20,8 @@ import java.io.PrintStream
 /**
  * `check` ([MigrateData]), and what of it `import` asks first: the map against the 9.x store and the V10 Manifests
  * ([mapping]), then the 9.x streams themselves ([DecodeCheck]): read with the V10 models under `--decode`, and without
- * it converted alone, when the target does not keep every text 9.x's store holds ([conversion]). It prints to [out],
- * writes nothing, and stops at a page of the streams once [running] says the stop signal came.
+ * it converted alone ([conversion]). It prints to [out], writes nothing, and stops at a page of the streams once
+ * [running] says the stop signal came.
  */
 internal class CheckCommand(
     private val out: PrintStream,
@@ -106,7 +106,7 @@ internal class CheckCommand(
      */
     suspend fun conversion(checkpoints: ImportCheckpoints): Boolean {
         val (begun, first) = plan.aggregates.keys.partition { checkpoints.of(it) != null }
-        if (!plan.keepsNul && begun.isNotEmpty()) {
+        if (begun.isNotEmpty()) {
             out.println(
                 "The import of $begun has begun, so their 9.x streams are not converted first again: after a change of " +
                     "the map, check converts them.",
@@ -116,18 +116,19 @@ internal class CheckCommand(
     }
 
     /**
-     * Whether every stream of [aggregates] converts to what the target keeps, each that does not printed. A target that
-     * keeps every text of 9.x's store has nothing to find there, and none is read for it.
+     * Whether every stream of [aggregates] converts to what the target keeps, each that does not printed: the import
+     * appends in order, so one it met on its way would stop it after others were imported (#10410).
      */
     private suspend fun conversion(aggregates: Collection<NineXAggregate>): Boolean {
-        if (plan.keepsNul || aggregates.isEmpty()) {
+        if (aggregates.isEmpty()) {
             return true
         }
-        out.println("Converting the 9.x streams of $aggregates, as PostgreSQL does not keep every text MongoDB does.")
+        out.println("Converting the 9.x streams of $aggregates, as the import converts them.")
         val unconverted = streams(aggregates, null).sumOf { it.unconverted }
         out.println(
             if (unconverted == 0L) {
-                "Conversion check passed: every 9.x stream converts, and none holds \\u0000 where PostgreSQL keeps none."
+                "Conversion check passed: every 9.x stream converts" +
+                    if (plan.keepsNul) "." else ", and none holds \\u0000 where PostgreSQL keeps none."
             } else {
                 "Conversion check failed: $unconverted 9.x streams would stop the import, each named above."
             },
