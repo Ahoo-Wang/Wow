@@ -160,7 +160,9 @@ describe('a path item written as a reference', () => {
 
   it('is refused for all paths at once', () => {
     expect(
-      generating({ paths: { $ref: 'paths.yaml' } as OpenAPI['paths'] }),
+      generating({
+        paths: { $ref: 'paths.yaml' } as unknown as OpenAPI['paths'],
+      }),
     ).toThrow(
       refusal(
         'Unsupported path item reference at $ref: paths.yaml. Write the path item in place, or bundle the document if it is external, before generation.',
