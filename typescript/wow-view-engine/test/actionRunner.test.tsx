@@ -23,6 +23,7 @@ import {
   CommandFailedError,
   CommandRejectedError,
   CommandResultStatus,
+  failedAfterCommand,
   FrameworkErrorCodes,
   readProblem,
   type RefusedResult,
@@ -532,6 +533,9 @@ describe('an outcome nobody knows', () => {
           ? new CommandRejectedError(result)
           : new CommandFailedError(result),
       ];
+      // The engine writes the rule again, importing nothing of the client's.
+      for (const error of rejected)
+        expect(failedAfterCommand(error)).toBe(outcome === 'unknown');
       for (const error of [
         ...rejected,
         ...rejected.map(cause =>

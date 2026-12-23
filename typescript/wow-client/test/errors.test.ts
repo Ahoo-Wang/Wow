@@ -18,7 +18,7 @@ import * as errorsEntry from '../src/errors.js';
 import * as rootEntry from '../src/index.js';
 import { rememberRequestId } from '../src/problem.js';
 import { commandResultOf } from '../src/testing.js';
-import { CommandResultStatus, type RefusedResult } from '../src/wire.js';
+import { CommandResultStatus, Stage, type RefusedResult } from '../src/wire.js';
 
 describe('@ahoo-wang/wow-client/errors', () => {
   it('shares the exact class and function identities with the root entry', () => {
@@ -41,6 +41,7 @@ describe('@ahoo-wang/wow-client/errors', () => {
     expect(errorsEntry.violationsMessage).toBe(rootEntry.violationsMessage);
     expect(errorsEntry.isNotFoundProblem).toBe(rootEntry.isNotFoundProblem);
     expect(errorsEntry.settlesCommand).toBe(rootEntry.settlesCommand);
+    expect(errorsEntry.failedAfterCommand).toBe(rootEntry.failedAfterCommand);
     expect(errorsEntry.extractWowError).toBe(rootEntry.extractWowError);
     expect(errorsEntry.partitionViolations).toBe(rootEntry.partitionViolations);
   });
@@ -467,12 +468,16 @@ describe('@ahoo-wang/wow-client/errors', () => {
       expect(errorsEntry.isNotFoundProblem(404)).toBe(false);
     });
 
+    // Shared rows with Kotlin `ProblemsTest` (`PeerProblem.notTaken`).
     it.each<[boolean, string, number, Record<string, unknown>]>([
       [true, 'its own code', 422, { code: 'shop.full', retry: 'none' }],
       [true, 'a framework code', 409, { code: 'wow.command.request-voided' }],
       [true, 'its type alone', 400, { type: 'urn:wow:error:shop.full' }],
+      [true, 'a code of http', 422, { code: 'http.down', retry: 'none' }],
       [false, 'a retry', 503, { code: 'shop.busy', retry: 'same-request' }],
       [false, 'an unknown outcome', 503, { code: 'wow.command.unknown' }],
+      [false, 'a rate limit', 429, { code: 'wow.request.rate-limited' }],
+      [false, 'no node reached', 503, { code: 'wow.peer.unavailable' }],
       [false, 'a 401', 401, { code: 'wow.auth.unauthenticated' }],
       [false, 'a 403', 403, { code: 'shop.closed', retry: 'none' }],
       [false, 'no code', 500, { retry: 'none' }],
@@ -505,6 +510,68 @@ describe('@ahoo-wang/wow-client/errors', () => {
           undefined,
         ].map(errorsEntry.settlesCommand),
       ).toEqual([true, true, false, false, false]);
+    });
+
+    const { FAILED, REJECTED } = CommandResultStatus;
+    const HANDLED = { stage: Stage.HANDLED, context: 'shop' };
+    const PARKED = errorsEntry.FrameworkErrorCodes.SUBSCRIPTION_PARKED;
+    type Ended = Partial<RefusedResult> & { status: CommandResultStatus };
+    it.each<[boolean, string, string, Ended]>([
+      [true, 'held back, not committed yet', PARKED, { status: FAILED }],
+      [true, 'parked', PARKED, { status: FAILED, hop: HANDLED }],
+      [true, 'a handler', 'shop.down', { status: FAILED, hop: HANDLED }],
+      [true, 'a handler', 'shop.no', { status: REJECTED, hop: HANDLED }],
+      [true, "a saga's", 'shop.no', { status: REJECTED, commandId: 'c-2' }],
+      [false, 'its own', 'shop.full', { status: REJECTED }],
+      [false, 'its own', 'wow.command.failed', { status: FAILED }],
+      // One of no correlation id says nothing of a saga.
+      [false, 'its own', 'a.b', { status: FAILED, correlationId: undefined }],
+    ])(
+      'failedAfterCommand is %s for %s (%s), whose id settlesCommand keeps just then (#10541)',
+      (after, _what, code, ended) => {
+        const result = {
+          ...makeRefused(ended.status, { code, message: 'Said' }),
+          ...ended,
+        } as RefusedResult;
+        const problem = { type: 'about:blank', title: 'x', status: 500, code };
+        const { CommandFailedError, CommandRejectedError } = errorsEntry;
+        for (const error of [
+          new errorsEntry.WowProblemError({
+            ...problem,
+            retry: 'none',
+            result,
+          }),
+          result.status === REJECTED
+            ? new CommandRejectedError(result)
+            : new CommandFailedError(result),
+        ]) {
+          expect(errorsEntry.failedAfterCommand(error)).toBe(after);
+          expect(errorsEntry.settlesCommand(error)).toBe(!after);
+        }
+      },
+    );
+
+    it('failedAfterCommand says nothing of an outcome that is unknown, nor of what holds no result', () => {
+      const { WowProblemError } = errorsEntry;
+      const problem = { type: 'about:blank', title: 'x', status: 504 };
+      const ranOut = {
+        ...makeRefused(FAILED, { code: 'wow.wait.timeout', message: 'x' }),
+        hop: HANDLED,
+      } as RefusedResult;
+      const nothing = null as unknown as RefusedResult;
+      expect(
+        [
+          new WowProblemError({
+            ...problem,
+            code: 'wow.wait.timeout',
+            result: ranOut,
+          }),
+          new WowProblemError({ ...problem, code: 'wow.command.unknown' }),
+          new WowProblemError({ ...problem, code: 'DOWN', result: nothing }),
+          new TypeError('Failed to fetch'),
+          undefined,
+        ].map(errorsEntry.failedAfterCommand),
+      ).toEqual([false, false, false, false, false]);
     });
 
     it('terminates safely on self-referential and mutual cause / exchange cycles', () => {

@@ -13,7 +13,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { requestIdOf, settlesCommand } from "@ahoo-wang/wow-client";
+import {
+  isWowProblemError,
+  requestIdOf,
+  settlesCommand,
+} from "@ahoo-wang/wow-client";
 import { MinusIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import type { BasketItem } from "@/generated/basket/eshop-basket";
 import { Button } from "@/components/ui/button";
@@ -65,8 +69,8 @@ export function BasketPage() {
   );
   const [problem, setProblem] = useState<unknown>();
   const [progress, setProgress] = useState<CheckoutProgress>();
-  // The request id of a checkout whose outcome is unknown: its stream was
-  // lost after hops were reached, so the checkout may have committed.
+  // The request id of a checkout whose outcome is unknown: its answer or its
+  // stream was lost, so the checkout may have committed.
   const [unknownCheckout, setUnknownCheckout] = useState<string>();
   const [sending, setSending] = useState(false);
   // A change is held from its press until the basket read after it shows it:
@@ -149,11 +153,13 @@ export function BasketPage() {
         if (signal.aborted) return;
         const sent = requestIdOf(error);
         // Hops were reached and then the stream was lost: what was reached
-        // stays, and the same request can be sent again. So can one sent
-        // again until the service itself answers it: what a gateway answers
-        // in its place says nothing of the checkout before.
+        // stays, and the same request can be sent again. So can one lost
+        // before its first hop, and one sent again until the service itself
+        // answers it: what a gateway answers in its place says nothing of
+        // the checkout before.
         const unknown =
           reached !== undefined ||
+          (isWowProblemError(error) && error.retry === "same-request") ||
           (requestId !== undefined && !settlesCommand(error));
         setProgress(reached && { ...reached, done: true });
         if (unknown) setUnknownCheckout(sent);

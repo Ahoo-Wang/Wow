@@ -14,6 +14,7 @@
 import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
   CommandRejectedError,
+  failedAfterCommand,
   requestIdOf,
   settlesCommand,
   type CommandOptions,
@@ -75,11 +76,16 @@ function actionOf(
 /**
  * Whether `error` may be retried only as the same request: its outcome is
  * unknown (`wow.command.unknown`, a wait that timed out, a contended
- * commit), so the command may have committed and a new request id could
- * commit it twice. The client's advice (`retry: 'same-request'`) says so.
+ * commit), as the client's advice (`retry: 'same-request'`) says, or what
+ * failed came after the command or held it back (`wow.subscription.parked`).
+ * The command may have committed, or still will, and a new request id could
+ * commit it twice.
  */
 export function isUnknownOutcome(error: unknown): boolean {
-  return error instanceof WowProblemError && error.retry === "same-request";
+  return (
+    failedAfterCommand(error) ||
+    (error instanceof WowProblemError && error.retry === "same-request")
+  );
 }
 
 /**

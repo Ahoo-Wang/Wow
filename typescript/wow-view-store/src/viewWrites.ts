@@ -193,6 +193,10 @@ export class ViewWrites {
    * duplicate answers the first, so the move is read one version later,
    * where the owner it names must be the one it moved to. Anything else
    * (another writer between the two) answers the view as it is now.
+   *
+   * Where that cannot be read either, whatever the read was refused with is
+   * no refusal of the write, which landed: it is `UNAVAILABLE`, so the write
+   * stays unknown and its retry goes out under its request id (#10541).
    */
   async landed(
     id: string,
@@ -223,7 +227,18 @@ export class ViewWrites {
       } catch {
         // Moved on since (another tab moved it): answered as it is.
       }
-    return (await this.host.read(id, signal)).instance;
+    try {
+      return (await this.host.read(id, signal)).instance;
+    } catch (thrown) {
+      if (!(thrown instanceof Failure) || thrown.code === 'UNAVAILABLE')
+        throw thrown;
+      const { cause, detail } = thrown.held();
+      throw new ViewStoreError('UNAVAILABLE', thrown.message, {
+        cause,
+        detail,
+        reachable: true,
+      });
+    }
   }
 
   /** A move to where the view already is: the view as it is, at `revision`. */

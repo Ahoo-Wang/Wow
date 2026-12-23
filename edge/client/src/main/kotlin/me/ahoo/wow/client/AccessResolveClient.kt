@@ -336,7 +336,7 @@ class AccessResolveClient(
         val (status, body) = exchange(builder.build(), uri, resolved, target)
         if (status != HTTP_OK) {
             // A gateway's own code is no refusal of the peer's (#10541): the status says what it is.
-            val code = Problems.serviceCodeOf(body) ?: when (status) {
+            val code = Problems.serviceCodeOf(status, body) ?: when (status) {
                 HTTP_UNAUTHORIZED -> FrameworkCodes.AUTH_UNAUTHENTICATED
                 HTTP_FORBIDDEN -> FrameworkCodes.AUTH_FORBIDDEN
                 else -> FrameworkCodes.PEER_UNAVAILABLE

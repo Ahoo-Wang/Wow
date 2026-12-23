@@ -240,7 +240,8 @@ export class WowProblemError extends Error {
   /**
    * The {@link WowProblemError.code} where the problem shows that a Wow
    * service wrote it: below 500 `code` may be a gateway's own, as on a 404
-   * `NOT_FOUND` for a route it does not pass on, and this is absent then.
+   * `NOT_FOUND` for a route it does not pass on, and this is absent then. So
+   * it is where the service passed on a peer's status alone (`http.404`).
    */
   get serviceCode(): string | undefined {
     return serviceCodeOf(this.problem);

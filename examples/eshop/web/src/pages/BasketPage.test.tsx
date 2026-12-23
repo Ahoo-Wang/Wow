@@ -425,6 +425,25 @@ describe("the basket", () => {
     expect(new Set(ids).size).toBe(1);
   });
 
+  it("keeps the request of a first checkout lost before its first hop (#10541)", async () => {
+    const answers: ReturnType<Parameters<typeof basket>[0]>[] = [
+      { status: 502, json: { code: "BAD_GATEWAY" } },
+      { events: hops(15) },
+    ];
+    const { transport, received } = basket(() => answers.shift()!);
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Check out again as the same request" }),
+    );
+    expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
+    const ids = received
+      .filter((r) => r.path.endsWith("checkout-basket"))
+      .map((r) => r.headers["wow-request-id"]);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(1);
+  });
+
   it("shows the problem of a checkout refused at admission", async () => {
     const { transport } = basket(
       () =>

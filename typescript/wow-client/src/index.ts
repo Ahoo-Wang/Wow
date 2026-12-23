@@ -76,6 +76,7 @@ export * from './wire.js';
 export {
   type ExtractedWowError,
   extractWowError,
+  failedAfterCommand,
   httpStatusOf,
   type IndexedViolation,
   isNotFoundProblem,

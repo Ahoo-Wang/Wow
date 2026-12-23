@@ -139,6 +139,9 @@ export interface ExtractedWowError {
 export function extractWowError(error: unknown, fallbackMessage?: string): ExtractedWowError;
 
 // @public
+export function failedAfterCommand(error: unknown): boolean;
+
+// @public
 export type FrameworkErrorCode = (typeof FrameworkErrorCodes)[keyof typeof FrameworkErrorCodes];
 
 // @public

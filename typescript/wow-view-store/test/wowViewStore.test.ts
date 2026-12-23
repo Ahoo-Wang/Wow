@@ -78,6 +78,25 @@ async function failedWrite(write: Promise<unknown>) {
   return error;
 }
 
+/** A board not saved yet, and the request ids of the creates sent for it. */
+function boardUnsaved(fake: ReturnType<typeof installFake>) {
+  const definition = { id: 'boards', title: 'Boards', kind: 'dashboard' };
+  const engine = new ViewEngine({
+    resources: [{ definition } as ViewResource],
+    store: storeOf(),
+  });
+  const board = engine.create('boards', {
+    title: 'Mine',
+    audience: 'personal',
+    config: emptyDashboardConfig(),
+  });
+  const creates = () =>
+    fake.requests
+      .filter(({ path }) => path.endsWith('/create-view'))
+      .map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+  return { engine, board, creates };
+}
+
 function personal(store: WowViewStore, title = 'Mine') {
   return store.create(
     { definitionId: 'orders', title, scope: 'personal', config },
@@ -573,6 +592,34 @@ describe('the V10 WowViewStore', () => {
       );
       expect(renamed).toMatchObject({ title: 'Renamed', revision: '2' });
     });
+
+    it.each([
+      [400, { code: 'Request.Invalid' }],
+      [401, { code: 'wow.auth.unauthenticated' }],
+      [403, { code: 'BLOCKED' }],
+      [404, { code: 'view-store.not-found', retry: 'none' }],
+    ])(
+      'is unknown, never a refusal, when both reads back are answered %i %j (#10541)',
+      async (status, members) => {
+        const fake = installFake();
+        const { engine, board, creates } = boardUnsaved(fake);
+        const answer = () => Response.json(members, { status });
+        fake.failNext(/\/state$/, answer);
+        fake.failNext(/\/view-store\/views\//, answer);
+        const unread = await failedWrite(engine.save(board));
+        expect(fake.requests).toHaveLength(3);
+        expect(unread.state).toMatchObject({
+          kind: 'unknown',
+          issue: { code: 'view.write.unavailable.server' },
+        });
+
+        // Answered as the duplicate it is: one view, under one request id.
+        await engine.retryWrite(unread.handle);
+        expect(creates()).toHaveLength(2);
+        expect(new Set(creates()).size).toBe(1);
+        expect((await storeOf().list('boards')).items).toHaveLength(1);
+      },
+    );
   });
 
   describe('stored system views', () => {
@@ -756,18 +803,7 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
     'has the engine keep a lost create under its request id when a gateway answers its retry %i %s (#10541)',
     async (status, code) => {
       const fake = installFake();
-      const definition = { id: 'boards', title: 'Boards', kind: 'dashboard' };
-      const engine = new ViewEngine({
-        resources: [{ definition } as ViewResource],
-        store: storeOf(),
-      });
-      const board = engine.create('boards', {
-        title: 'Mine',
-        audience: 'personal',
-        config: emptyDashboardConfig(),
-      });
-      const creates = () =>
-        fake.requests.filter(({ path }) => path.endsWith('/create-view'));
+      const { engine, board, creates } = boardUnsaved(fake);
       // The first create lands, and its answer is lost.
       const { fetch } = globalThis;
       vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
@@ -783,11 +819,8 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
       expect(refused.state.kind).toBe('unknown');
 
       await engine.retryWrite(lost.handle);
-      const ids = creates().map(({ headers }) =>
-        headers.get(WowHeaders.REQUEST_ID),
-      );
-      expect(ids).toHaveLength(3);
-      expect(new Set(ids).size).toBe(1);
+      expect(creates()).toHaveLength(3);
+      expect(new Set(creates()).size).toBe(1);
       expect((await storeOf().list('boards')).items).toHaveLength(1);
     },
   );

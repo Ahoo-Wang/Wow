@@ -14,6 +14,7 @@
 import {
   type CommandFailedError,
   type CommandRejectedError,
+  failedAfterCommand,
   FrameworkErrorCodes,
   isCommandFailedError,
   isCommandRejectedError,
@@ -26,29 +27,20 @@ import { toToolJsonValue } from '../core/budget.js';
 import type { ToolJsonObject } from '../core/contract.js';
 import { stableFingerprint } from '../core/snapshots.js';
 import { enrichClientError } from './errorHints.js';
-import {
-  formatClientError,
-  mayBeCarriedOut,
-  toolError,
-} from './registryErrors.js';
+import { formatClientError, toolError } from './registryErrors.js';
 import type { WowToolErrorOutput } from './types.js';
-
-/** Whether `code` is a peer's answer, relayed with its status alone: no verdict of the service's. */
-function isRelayed(code: string): boolean {
-  return /^http\.\d{3}$/.test(code);
-}
 
 /**
  * Whether `error` is an answer that leaves open what came of the write: the
  * command's own unknown outcome, a wait that ran out, or a 5xx without a
- * code, a gateway's in the service's place or that of a route whose handler
- * threw, perhaps after it had sent something. Its `retry` does not matter:
- * a service writes `none` beside such a route's.
+ * code of the service's, a gateway's in its place or that of a route whose
+ * handler threw, perhaps after it had sent something. Its `retry` does not
+ * matter: a service writes `none` beside such a route's.
  */
 function leavesOpen(error: unknown): boolean {
   if (!isWowProblemError(error)) return false;
-  const { code, status } = error;
-  return code === undefined || isRelayed(code)
+  const { code, serviceCode, status } = error;
+  return serviceCode === undefined
     ? status >= 500
     : code === FrameworkErrorCodes.COMMAND_UNKNOWN ||
         code === FrameworkErrorCodes.WAIT_TIMEOUT;
@@ -99,7 +91,7 @@ function unknownOutcome(
       : `The call was sent and no answer to it could be read (${read.message})`;
   return toolError(
     'outcome_unknown',
-    answered && error.code !== undefined && !isRelayed(error.code)
+    answered && error.serviceCode !== undefined
       ? read.message
       : `${why}: whether it was applied is unknown.`,
     {
@@ -204,7 +196,7 @@ export class SentWrites {
       const unknown = isAnswer(error)
         ? leavesOpen(error)
         : signal.aborted || kind === 'route';
-      const past = mayBeCarriedOut(error);
+      const past = failedAfterCommand(error);
       const failed = unknown
         ? unknownOutcome(error, requestId, signal)
         : past

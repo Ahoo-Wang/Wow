@@ -526,40 +526,20 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     }
   });
 
-  it.each([
-    [404, '{"code":"NOT_FOUND","message":"no route"}', ''],
-    [404, '{"status":404,"code":"NOT_FOUND"}', ''],
-    [405, '{"status":405,"code":"NO_METHOD","detail":"GET?"}', ' GET?'],
-  ])(
-    'fails a read whose descriptor is answered %i %s, naming its route, and asks again',
-    async (status, body, said) => {
-      // Whose code it is does not matter here: read without marks, an integer
-      // past 2^53 would be another number with nothing to tell it by, for as
-      // long as this client lives after one such answer of a route reload.
-      let served = false;
+  it.each([404, 405])(
+    "fails a read whose descriptor a gateway answers %i with a code of its own, whatever the code's owner",
+    async status => {
+      // Read without marks, an integer past 2^53 would be another number.
       const { requests } = service(
         () => json(`{"list":${ROWS},"limited":false}`),
-        () =>
-          served
-            ? json(JSON.stringify(ORDERS), { ETag: '"sha256:1"' })
-            : new Response(body, { status }),
+        () => new Response('{"code":"NOT_FOUND"}', { status }),
       );
       const orders = new DatasetClient(client()).dataset('shop', 'orders');
       await expect(orders.list(matchAll)).rejects.toMatchObject({
-        name: 'WowProblemError',
         status,
-        code: (JSON.parse(body) as { code: string }).code,
-        problem: {
-          detail: `The dataset's descriptor, which its numbers are read by, was not served (GET ${PATH}).${said}`,
-        },
+        serviceCode: undefined,
       });
-      served = true;
-      expect((await orders.list(matchAll)).list).toEqual(EXACT);
-      expect(requests.map(request => request.method)).toEqual([
-        'GET',
-        'GET',
-        'POST',
-      ]);
+      expect(requests).toHaveLength(1);
     },
   );
 

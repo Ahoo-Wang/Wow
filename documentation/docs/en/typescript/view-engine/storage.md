@@ -234,7 +234,7 @@ Not for a Wow backend: `WowViewStore` already handles replays, audience moves, s
 - Answer `list` a page at a time: `{ items, nextCursor }`, the first page without a `cursor` and each next one with the `nextCursor` before it, `null` after the last. Keep the order across pages (system, shared, personal, each oldest first). Every read takes `{ signal }` and every write `{ requestId, signal }`; hand the signal on to the request.
 - Never issue an id starting with `system:`, nor the id of a deleted view: boards and preferences keep naming it, and would show the new view in its place.
 - Refuse a list cursor or a revision you did not issue as `INVALID`: it is malformed, not stale.
-- Map the backend's failures onto the codes the engine knows, and set `undecided: true` on a refusal the backend did not decide, such as a gateway's 400 or a 401: on a retry, the engine then keeps the write unknown instead of refused:
+- Map the backend's failures onto the codes the engine knows, and set `undecided: true` on a refusal the backend did not decide, such as a gateway's 400 or a 401: on a retry, the engine then keeps the write unknown instead of refused. A write that landed and cannot be read back is `UNAVAILABLE`, whatever refused the read:
 
 <!-- typecheck: file=storeErrors.ts -->
 

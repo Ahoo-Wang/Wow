@@ -323,6 +323,16 @@ describe('problems', () => {
     ['a framework one', { code: 'wow.query.x' }, 'wow.query.x'],
     ["a domain's, beside its retry", { code: 'a.b', retry: 'none' }, 'a.b'],
     ['one the type names', { type: 'urn:wow:error:a.b' }, 'a.b'],
+    [
+      "a peer's status passed on",
+      { code: 'http.404', retry: 'none' },
+      undefined,
+    ],
+    [
+      'one of a context named http',
+      { code: 'http.down', retry: 'none' },
+      'http.down',
+    ],
   ])(
     'tells at any status whether a Wow service wrote the code: %s',
     async (_whose, body, serviceCode) => {

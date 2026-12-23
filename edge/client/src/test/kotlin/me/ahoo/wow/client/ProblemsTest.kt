@@ -244,12 +244,58 @@ class ProblemsTest {
             """{"code":"wow.query.x"}""" to "wow.query.x",
             """{"code":"a.b","retry":"none"}""" to "a.b",
             """{"type":"urn:wow:error:a.b"}""" to "a.b",
+            // A peer's status a service passed on, and a code of a context named http.
+            """{"code":"http.404","retry":"none"}""" to null,
+            """{"code":"http.down","retry":"none"}""" to "http.down",
         )
         listOf(404, 405, 502).forEach { status ->
             rows.forEach { (body, serviceCode) ->
                 read(status, body).serviceCode.assert().describedAs("%s %s", status, body).isEqualTo(serviceCode)
             }
         }
+    }
+
+    @Test
+    fun `an answer should settle a command where the TypeScript client's settlesCommand says so (#10541)`() {
+        // Shared rows with TypeScript `errors.test.ts` (`settlesCommand`): the answer's status and body, and whether it
+        // is the service's own word on the command, one the request ends as whatever an earlier attempt left open.
+        listOf(
+            Triple(422, """{"code":"shop.full","retry":"none"}""", true),
+            Triple(409, """{"code":"wow.command.request-voided"}""", true),
+            Triple(400, """{"type":"urn:wow:error:shop.full"}""", true),
+            Triple(422, """{"code":"http.down","retry":"none"}""", true),
+            Triple(503, """{"code":"shop.busy","retry":"same-request"}""", false),
+            Triple(503, """{"code":"wow.command.unknown"}""", false),
+            Triple(429, """{"code":"wow.request.rate-limited"}""", false),
+            Triple(503, """{"code":"wow.peer.unavailable"}""", false),
+            Triple(401, """{"code":"wow.auth.unauthenticated"}""", false),
+            Triple(403, """{"code":"shop.closed","retry":"none"}""", false),
+            Triple(500, """{"retry":"none"}""", false),
+            Triple(400, """{"code":"Request.Invalid"}""", false),
+            Triple(404, """{"code":"NOT_FOUND"}""", false),
+            Triple(409, """{"code":"CONFLICT"}""", false),
+            Triple(404, """{"code":"http.404","retry":"none"}""", false),
+        ).forEach { (status, body, settles) ->
+            // One a retry with the same request id may get past asks for that id itself.
+            read(status, body).run { !notTaken && retry != RetryAdvice.SAME_REQUEST }
+                .assert().describedAs("%s %s", status, body).isEqualTo(settles)
+        }
+    }
+
+    @Test
+    fun `an exception should name the status, not a gateway's own code, which stays in its words (#10541)`() {
+        // The code is what a service that passes the exception on answers as its own.
+        val said = mapOf(
+            """{"code":"Request.Invalid","detail":"No route."}""" to "http.400",
+            """{"code":"http.400","retry":"none"}""" to "http.400",
+            """{"code":"shop.full","retry":"none"}""" to "shop.full",
+        )
+        said.forEach { (body, code) ->
+            (read(400, body).exception("The command") as WowProblemException).code.assert()
+                .describedAs(body).isEqualTo(code)
+        }
+        read(400, said.keys.first()).exception("The command").message.assert()
+            .isEqualTo("The command was answered HTTP 400 Request.Invalid: No route.")
     }
 
     @Test

@@ -225,6 +225,7 @@ class AccessResolveClientTest {
                 Triple(404, """{"status":404,"code":"NOT_FOUND"}""", FrameworkCodes.PEER_UNAVAILABLE),
                 Triple(403, """{"status":403,"code":"BLOCKED"}""", FrameworkCodes.AUTH_FORBIDDEN),
                 Triple(500, "null", FrameworkCodes.PEER_UNAVAILABLE),
+                Triple(502, """{"code":"http.502","retry":"none"}""", FrameworkCodes.PEER_UNAVAILABLE),
                 Triple(503, """{"code":"wow.node.closing"}""", FrameworkCodes.NODE_CLOSING),
                 Triple(403, """{"code":"docs.closed","retry":"none"}""", "docs.closed"),
             ).forEach { (status, body, code) ->

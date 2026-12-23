@@ -305,7 +305,7 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
       try {
         await this.describe(undefined, options);
       } catch (error) {
-        if (!unserved(error)) throw namingDescriptor(error, this.path);
+        if (!unserved(error)) throw error;
       }
     }
     return this.described ?? undefined;
@@ -316,39 +316,15 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
  * Whether a descriptor read failed because nothing serves it: a 404 or 405
  * with no code, as a gateway answers a method or route it does not pass on.
  * A Wow service answers its own refusals with a code, and those, a 5xx and a
- * failure no server answered still fail the read. So does a code of the
- * gateway's own (`WowProblemError.serviceCode` absent): to read without
- * marks rounds an integer past 2^53 with nothing to tell it by, so here what
- * is not known for certain fails.
+ * failure no server answered still fail the read. So does a gateway's own
+ * code: to read without marks rounds an integer past 2^53 with nothing to
+ * tell it by.
  */
 function unserved(error: unknown): boolean {
   return (
     error instanceof WowProblemError &&
     (error.status === 404 || error.status === 405) &&
     error.code === undefined
-  );
-}
-
-/**
- * `error`, of a descriptor read, as a query that needed it fails with it: a
- * 404 or 405 no Wow service wrote names the route that was not served, which
- * is not the query's.
- */
-function namingDescriptor(error: unknown, path: string): unknown {
-  if (
-    !(error instanceof WowProblemError) ||
-    (error.status !== 404 && error.status !== 405) ||
-    error.serviceCode !== undefined
-  )
-    return error;
-  const { problem } = error;
-  const detail = `The dataset's descriptor, which its numbers are read by, was not served (GET ${path}).`;
-  return new WowProblemError(
-    {
-      ...problem,
-      detail: problem.detail ? `${detail} ${problem.detail}` : detail,
-    },
-    { cause: error },
   );
 }
 

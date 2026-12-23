@@ -1038,6 +1038,9 @@ export interface ExtractedWowError {
 export function extractWowError(error: unknown, fallbackMessage?: string): ExtractedWowError;
 
 // @public
+export function failedAfterCommand(error: unknown): boolean;
+
+// @public
 export function fetchManifest(client?: WowClientOptions, options?: RequestOptions): Promise<Manifest>;
 
 // @public

@@ -277,6 +277,43 @@ describe("a command whose outcome is unknown (#9964)", () => {
     expect(ids[3]).not.toBe(ids[0]);
   });
 
+  /** The entry's snapshot subscription is parked: the command is held back (`committed`), or done (`handled`). */
+  const PARKED = (stage: "committed" | "handled") =>
+    ANSWERED(500, {
+      type: "urn:wow:error:wow.subscription.parked",
+      status: 500,
+      code: "wow.subscription.parked",
+      retry: "none",
+      result: commandResultOf(
+        { type: { context: "ops", name: "parked" }, tenantId: "(0)", id: ID },
+        {
+          status: CommandResultStatus.FAILED,
+          hop: { stage, context: "ops" },
+          error: { code: "wow.subscription.parked", message: "Parked." },
+        },
+      ),
+    });
+
+  it.each([
+    ["a lost one", [LOST, PARKED("committed")]],
+    ["a lost one", [LOST, PARKED("handled")]],
+    ["none", [PARKED("committed"), PARKED("handled")]],
+  ])(
+    "keeps its request id where a parked subscription holds the command back or follows it, after %s",
+    async (_before, before) => {
+      const answers = [...before, OK, OK];
+      const sent = service(() => answers.shift()!());
+      const parked = commands();
+      await parked.retry(ID, undefined, "1").catch(() => {});
+      await parked.retry(ID, undefined, "1").catch(() => {});
+      await parked.retry(ID, undefined, "1");
+      await parked.retry(ID, undefined, "1");
+      const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+      expect(new Set(ids.slice(0, 3)).size).toBe(1);
+      expect(ids[3]).not.toBe(ids[0]);
+    },
+  );
+
   it("is none where no earlier answer was lost: a refusal opens no id", async () => {
     const answers = [ANSWERED(400, { code: "Request.Invalid" }), OK];
     const sent = service(() => answers.shift()!());

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
@@ -25,7 +26,10 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.spi.call.OutgoingCall
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -51,13 +55,28 @@ class UnansweredRequestsTest {
     /** An answer cut in its body: its status and headers sent, one byte of the body, then the connection closed. */
     private val cut = Reply(200, mapOf("Content-Type" to "application/json"), chunks = listOf("{"), abort = true)
 
-    /** Answers no Wow service decided a command with: a gateway's, its own code or a page, and a route's that threw. */
+    /**
+     * Answers no Wow service decided a command with: a gateway's, its own code or a page, a peer's status passed on, and
+     * a route's that threw; and the door's to the caller, a sign-in that ran out or a role it lost since, which the
+     * service gives before it looks for the request id.
+     */
     private val saysNothing = listOf(
         Reply.problem(400, mapOf("code" to "Request.Invalid")),
         Reply.problem(409, mapOf("status" to 409, "code" to "CONFLICT", "message" to "x")),
         Reply(404, mapOf("Content-Type" to "text/html"), "<html>Not Found</html>".toByteArray()),
         Reply.problem(500, mapOf("type" to "about:blank", "status" to 500, "retry" to "none")),
+        Reply.problem(404, mapOf("code" to "http.404", "retry" to "none")),
+        Reply.problem(401, mapOf("code" to FrameworkCodes.AUTH_UNAUTHENTICATED)),
+        Reply.problem(403, mapOf("code" to "gate.closed", "retry" to "none")),
+        refused(403, Hop.accepted("mail")),
     )
+
+    /** The command's rejection at [hop], answered as [status]. */
+    private fun refused(status: Int, hop: Hop): Reply {
+        val error = ErrorInfo(FrameworkCodes.AUTH_FORBIDDEN, "No.")
+        val result = resultOf(BOX.ref("t1", "box-1"), CommandResult.Status.REJECTED, error, hop)
+        return Reply.problem(status, mapOf("code" to error.code, "result" to result))
+    }
 
     private fun client(
         attempts: Int,
@@ -163,6 +182,14 @@ class UnansweredRequestsTest {
                 .code.assert().isEqualTo(code)
             peer.taken.assert().hasSize(2)
         }
+    }
+
+    @Test
+    fun `an unknown outcome should end as the retry's rejection once the aggregate gave it, a 403 too`() {
+        // Decided past the request id: the first attempt did not commit.
+        peer.reply(cut, refused(403, Hop.committed("mail")))
+        caught<CommandRejectedException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
+            .result.hop.stage.assert().isEqualTo(Stage.COMMITTED)
     }
 
     @Test

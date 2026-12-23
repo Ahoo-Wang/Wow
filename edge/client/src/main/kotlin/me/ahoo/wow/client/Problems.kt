@@ -19,6 +19,7 @@ import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.FrameworkErrors
@@ -67,7 +68,8 @@ class PeerProblem(
     val challenges: List<String> = emptyList(),
     /**
      * The [code] where the problem shows that a Wow service wrote it, at any status: below 500 [code] may be a
-     * gateway's own, as on a 404 `NOT_FOUND` for a route it does not pass on, and this is null then (#10541).
+     * gateway's own, as on a 404 `NOT_FOUND` for a route it does not pass on, and this is null then, as it is where the
+     * service passed on a peer's status alone (`http.404`) (#10541).
      */
     val serviceCode: String? = code,
 ) {
@@ -101,12 +103,21 @@ class PeerProblem(
     /**
      * Whether this answer says nothing of what an earlier attempt of its request did: a node refused it before handling
      * ([refusedBeforeHandling]); its retry is a new request, which says nothing was done (`wow.auth.unavailable`,
-     * `wow.request.rate-limited`, `wow.peer.unavailable`); or no Wow service decided it, neither a [result] nor a
-     * [serviceCode] in it, as in a gateway's own 4xx, whatever code that has (#10541).
+     * `wow.request.rate-limited`, `wow.peer.unavailable`); it was refused [atTheDoor]; or no Wow service decided it,
+     * neither a [result] nor a [serviceCode] in it, as in a gateway's own 4xx, whatever code that has (#10541). The
+     * TypeScript client's `settlesCommand` reads an answer without a result alike.
      */
     internal val notTaken: Boolean
         get() = refusedBeforeHandling || retry == RetryAdvice.NEW_REQUEST ||
-            (retry == RetryAdvice.NONE && serviceCode == null && result == null)
+            (retry == RetryAdvice.NONE && (atTheDoor || (serviceCode == null && result == null)))
+
+    /**
+     * Whether this is a 401 or a 403 to the caller, whose sign-in ran out or who lost a role: given at admission, before
+     * the request id is looked for, unlike one the aggregate decided.
+     */
+    private val atTheDoor: Boolean
+        get() = (status == UNAUTHORIZED || status == FORBIDDEN) &&
+            (result == null || result.hop.stage == Stage.ACCEPTED)
 
     /**
      * Whether a query answered so is run again: a retry may get past it, a query repeating nothing; but a state read
@@ -119,7 +130,9 @@ class PeerProblem(
 
     /**
      * The exception of this problem for [what] was asked: a [CommandRejectedException] for a command's rejection,
-     * else a [WowProblemException] with its [violations].
+     * else a [WowProblemException] with its [violations], its code the service's ([serviceCode]), else the status alone
+     * (`http.<status>`): a gateway's own [code] stays in the message, as whoever passes the exception on answers its
+     * code as one of its own (#10541).
      */
     fun exception(what: String): RuntimeException {
         if (result?.status == CommandResult.Status.REJECTED) {
@@ -128,7 +141,7 @@ class PeerProblem(
         val message = "$what was answered HTTP $status${code?.let { " $it" }.orEmpty()}" +
             detail?.let { ": $it" }.orEmpty()
         return WowProblemException(
-            code ?: "http.$status",
+            serviceCode ?: "http.$status",
             status,
             retry,
             retryAfter,
@@ -143,6 +156,8 @@ class PeerProblem(
 
     @InternalWowApi
     companion object {
+        private const val UNAUTHORIZED: Int = 401
+        private const val FORBIDDEN: Int = 403
         internal const val NOT_FOUND: Int = 404
         const val TOO_MANY_REQUESTS: Int = 429
         internal const val INTERNAL_ERROR: Int = 500
@@ -198,12 +213,16 @@ object Problems {
 
     /** The problem of a response of [status] with [headers] and [body], whatever its body holds. */
     fun read(status: Int, headers: HttpHeaders, body: ByteArray): PeerProblem {
-        val node = objectOf(body)
+        val node = try {
+            ClientJson.mapper.readTree(body)?.takeIf { it.isObject }
+        } catch (_: JacksonException) {
+            null
+        }
         val result = node?.get("result")?.takeUnless { it.isNull }?.let(::resultOf)
-        val serviceCode = node?.let(::serviceCodeOf)
+        val written = node?.let(::writtenCodeOf)
         // On a 5xx or a 429 a gateway's own code is none; at any other status it is what the body names.
         val undecided = status >= PeerProblem.INTERNAL_ERROR || status == PeerProblem.TOO_MANY_REQUESTS
-        val code = serviceCode ?: node?.text("code").takeUnless { undecided }
+        val code = written ?: node?.text("code").takeUnless { undecided }
         val retry = node?.text(RETRY)?.let { WireNames.entryOf<RetryAdvice>(it) }
             ?: code?.let { FrameworkErrors.BY_CODE[it]?.retry }
             ?: RetryAdvice.SAME_REQUEST.takeIf { code == null && undecided }
@@ -229,18 +248,12 @@ object Problems {
                 ?.associate { (name, value) -> name to ClientJson.mapper.treeToValue(value, Any::class.java) }
                 .orEmpty(),
             challenges = headers.allValues("WWW-Authenticate"),
-            serviceCode = serviceCode,
+            serviceCode = written?.takeUnless(RELAYED_STATUS::matches),
         )
     }
 
-    private fun objectOf(body: ByteArray): JsonNode? = try {
-        ClientJson.mapper.readTree(body)?.takeIf { it.isObject }
-    } catch (_: JacksonException) {
-        null
-    }
-
-    /** The code a Wow service wrote in an answer's [body], whatever its status; null for any other body. */
-    internal fun serviceCodeOf(body: ByteArray): String? = objectOf(body)?.let(::serviceCodeOf)
+    /** The [PeerProblem.serviceCode] of an answer of [status] with [body]. */
+    internal fun serviceCodeOf(status: Int, body: ByteArray): String? = read(status, EMPTY_HEADERS, body).serviceCode
 
     /**
      * The Wow code of a problem's body, its `code`, else the one its `type` names, where the body shows that a Wow
@@ -249,7 +262,7 @@ object Problems {
      * the TypeScript client's `serviceCode` has it. CoSec's own problems carry neither and are taken for a gateway's,
      * its refusals before any route among them: the same request id is safe either way.
      */
-    private fun serviceCodeOf(node: JsonNode): String? {
+    private fun writtenCodeOf(node: JsonNode): String? {
         val named = node.text("type")?.takeIf { it.startsWith(TYPE_PREFIX) }?.removePrefix(TYPE_PREFIX)
         val code = node.text("code") ?: named
         return code.takeIf {
@@ -274,6 +287,9 @@ object Problems {
 
     /** The prefix of a problem's `type` that names a Wow code. */
     private const val TYPE_PREFIX = "urn:wow:error:"
+
+    /** What a service writes for a peer's answer without a code ([PeerProblem.exception]): its status alone. */
+    private val RELAYED_STATUS = Regex("""http\.\d{3}""")
 
     /** The members RFC 9457 and Wow name; every other one is an extension. */
     private val MEMBERS = setOf(

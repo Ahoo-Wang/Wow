@@ -19,7 +19,7 @@ import {
   isWowProblemError,
   type Problem,
 } from './problem.js';
-import type { Violation } from './wire.js';
+import { CommandResultStatus, Stage, type Violation } from './wire.js';
 
 /** Framework error codes that explicitly represent a missing record or aggregate. */
 const NOT_FOUND_CODES: ReadonlySet<string> = new Set([
@@ -334,8 +334,43 @@ export function isNotFoundProblem(error: unknown): boolean {
   );
 }
 
-/** The code of a peer's answer relayed with its status alone: no verdict. */
-const RELAYED_STATUS = /^http\.\d{3}$/;
+/**
+ * Whether what `error` says was rejected or failed is not the command itself,
+ * but came after it or held it back. It is a handler of its commit (the
+ * result's hop is `handled`), a command a saga derived from it (the
+ * `commandId` is not the `correlationId`), or a parked subscription
+ * (`wow.subscription.parked`), which failed after the commit or holds the
+ * command until it is released. The command was carried out, or still may be:
+ * sent again under a new request id, it is carried out twice; under its own,
+ * that is safe.
+ *
+ * `false` for an outcome that is unknown (`wow.command.unknown`, a wait that
+ * ran out), which {@link WowProblemError.retry} tells: nothing failed there.
+ *
+ * @param error - What the command rejected with
+ */
+export function failedAfterCommand(error: unknown): boolean {
+  if (
+    !isWowProblemError(error) &&
+    !isCommandRejectedError(error) &&
+    !isCommandFailedError(error)
+  )
+    return false;
+  const { code, result } = error;
+  if (
+    code === FrameworkErrorCodes.WAIT_TIMEOUT ||
+    code === FrameworkErrorCodes.COMMAND_UNKNOWN
+  )
+    return false;
+  return (
+    code === FrameworkErrorCodes.SUBSCRIPTION_PARKED ||
+    ((result?.status === CommandResultStatus.FAILED ||
+      result?.status === CommandResultStatus.REJECTED) &&
+      (result.hop?.stage === Stage.HANDLED ||
+        // One of no correlation id says nothing of a saga.
+        (result.correlationId ?? result.commandId) !== result.commandId))
+  );
+}
 
 /**
  * Whether `error`, what a command sent again under its request id failed
@@ -345,25 +380,22 @@ const RELAYED_STATUS = /^http\.\d{3}$/;
  * rejection, its failed result and its refusal with a code of its own settle
  * the command. Nothing else does: no answer; one that a retry may get past
  * ({@link WowProblemError.retry}); one at the door, to the caller (401, 403);
- * a peer's, relayed with its status alone (`http.404`); a gateway's or a
- * proxy's, whatever code it has ({@link WowProblemError.serviceCode}). Keep
- * the id of a command whose outcome was unknown until this is `true`: sent
- * under a new one, a command that did commit is carried out twice.
+ * a gateway's, a proxy's or a peer's passed on, whatever code it has
+ * ({@link WowProblemError.serviceCode}); nor does what failed after the
+ * command, or held it back ({@link failedAfterCommand}). Keep the id of a
+ * command whose outcome was unknown until this is `true`: sent under a new
+ * one, a command that did commit is carried out twice.
  *
  * @param error - What the command rejected with
  */
 export function settlesCommand(error: unknown): boolean {
   const status = httpStatusOf(error);
-  if (status === 401 || status === 403) return false;
+  if (status === 401 || status === 403 || failedAfterCommand(error))
+    return false;
   if (!isWowProblemError(error)) {
     return isCommandRejectedError(error) || isCommandFailedError(error);
   }
-  const { serviceCode, retry } = error;
-  return (
-    retry === 'none' &&
-    serviceCode !== undefined &&
-    !RELAYED_STATUS.test(serviceCode)
-  );
+  return error.retry === 'none' && error.serviceCode !== undefined;
 }
 
 /**

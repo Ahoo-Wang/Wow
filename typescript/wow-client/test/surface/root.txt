@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client — 171 names, from src/index.ts.
+# @ahoo-wang/wow-client — 172 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AccessAttributeManifest
@@ -137,6 +137,7 @@ value createAggregateEventLogQuery
 value developmentCaller
 value developmentCallerHeaders
 value extractWowError
+value failedAfterCommand
 value fetchManifest
 value flattenEventStreams
 value formatHop

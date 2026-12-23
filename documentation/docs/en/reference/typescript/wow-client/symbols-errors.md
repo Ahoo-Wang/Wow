@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client/errors exports, generated from it
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/errors` exports — 28 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/errors.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/errors` exports — 29 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/errors.api.md). This index is English only.
 
 ::: v-pre
 
@@ -29,6 +29,7 @@ Every name `@ahoo-wang/wow-client/errors` exports — 28 — with its kind and t
 | `Violation` | interface | Why a request broke a rule, one field or part at a time: a command's body that failed its validation, or a query the server refused (`QueryViolation` narrows its `code`). | — |
 | `WowProblemError` | class | A request a Wow service answered with a problem: a non-2xx response, a command result that did not succeed, or the `error` event that ends a streamed query. | — |
 | `extractWowError` | function | Extracts a normalized `ExtractedWowError` uniformly across `CommandRejectedError`, `CommandFailedError`, `WowProblemError`, plain `Problem` payloads, standard `Error` instances, and nested `cause` / Fetcher `exchange.error` chains. | — |
+| `failedAfterCommand` | function | Whether what `error` says was rejected or failed is not the command itself, but came after it or held it back. | — |
 | `httpStatusOf` | function | Finds the HTTP status code associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |
 | `isCommandFailedError` | function | Whether `error` is a `CommandFailedError`. | — |
 | `isCommandRejectedError` | function | Whether `error` is a `CommandRejectedError`. | — |
