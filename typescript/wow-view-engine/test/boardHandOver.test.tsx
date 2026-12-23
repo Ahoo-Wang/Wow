@@ -33,6 +33,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  MAX_VIEW_TITLE_LENGTH,
   MemoryViewStore,
   ViewEngine,
   type DashboardFilters,
@@ -425,6 +426,46 @@ describe('leaving a board through the host’s route (D26 Q30)', () => {
     );
     await screen.findByRole('heading', { level: 2, name: 'Mine' });
     await expectHandedOver(user);
+  });
+
+  it('draws an unsaved view handed over under a title longer than the store allows', async () => {
+    const user = userEvent.setup();
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store: new MemoryViewStore({ instances: views }),
+    });
+    const longTitle = `Orders · ${'g'.repeat(MAX_VIEW_TITLE_LENGTH)}`;
+
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        handOver={{
+          kind: 'unsaved',
+          definitionId: 'orders',
+          title: longTitle,
+          config: recordConfig(),
+          scopeFilter: null,
+        }}
+      />,
+    );
+
+    await screen.findByRole('heading', { level: 2, name: longTitle });
+    await screen.findByRole('table');
+
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      (
+        within(dialog).getByRole('textbox', {
+          name: 'Title',
+        }) as HTMLInputElement
+      ).value,
+    ).toBe(longTitle);
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      String(MAX_VIEW_TITLE_LENGTH),
+    );
   });
 });
 
