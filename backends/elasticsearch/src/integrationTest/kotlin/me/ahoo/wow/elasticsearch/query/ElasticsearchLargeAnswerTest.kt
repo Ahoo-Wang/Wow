@@ -97,7 +97,7 @@ class ElasticsearchLargeAnswerTest {
 
     private fun QueryExecutionException.assertNames(limit: Int) {
         errorCode.assert().isEqualTo(QueryErrors.FAILED)
-        message.assert().contains("buffer limit [$limit]")
+        message.assert().contains("ask for fewer records at a time", "buffer limit [$limit]")
     }
 
     /** The snapshot queries over a client that takes no answer of more than [buffer] bytes. */

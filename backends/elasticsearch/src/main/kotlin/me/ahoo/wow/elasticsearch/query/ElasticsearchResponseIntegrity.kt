@@ -63,7 +63,11 @@ internal suspend fun <T> CompletableFuture<T>.awaitElasticsearchQuery(timeout: D
     throw queryTimeoutOf(timeout, failure) ?: ElasticsearchFailures.translate(failure)
 } catch (failure: IOException) {
     ElasticsearchFailures.tooLarge(failure)?.let {
-        throw QueryExecutionException("Elasticsearch's answer to the query is too large to read: ${it.message}.", it)
+        throw QueryExecutionException(
+            "Elasticsearch's answer to the query is too large to read, so ask for fewer records at a time, or read with " +
+                "a cursor: ${it.message}.",
+            it,
+        )
     }
     throw queryTimeoutOf(timeout, failure) ?: ElasticsearchFailures.translate(failure)
 } catch (failure: TimeoutException) {
