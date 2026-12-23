@@ -39,6 +39,7 @@ import {
   type RecordViewRuntime,
   type ViewRuntime,
 } from '../src/index.js';
+import { isSimpleTree, type FilterPath } from '../src/filter/index.js';
 import { shedOnApply, shedsWrapper } from '../src/filter/search.js';
 import { useFilterEditor } from '../src/react/index.js';
 import { useSearchBox } from '../src/react/useSearchBox.js';
@@ -99,6 +100,7 @@ function definition(): DataViewDefinition {
     fields: [
       ...ordersDefinition().fields,
       { name: 'keyword', label: 'Search orders', kind: 'search' },
+      { name: 'createdAt', label: 'Created', kind: 'datetime' },
     ],
   });
 }
@@ -785,6 +787,193 @@ describe('a handed condition taken back', () => {
 
     act(() => editor.current.unset([[1], [2]]));
 
+    expectOne(runtime, EITHER, false);
+  });
+
+  /** A view saved with `saved`, once it ran with what a board handed it. */
+  const landed = async (saved: FilterTree, handed: FilterTree) => {
+    const { runtime } = await opened(saved, {
+      filterMode: isSimpleTree(saved) ? 'simple' : 'advanced',
+    });
+    const { filter, filterMode } = withHandedFilter(
+      requireRecordConfig(runtime.getSnapshot().draft),
+      handed,
+    );
+    act(() => runtime.edit({ filter, filterMode }));
+    act(() => runtime.apply());
+    await act(async () => nextTask());
+    /** The ✕ of the badge at `path`, and what is in force after its answer. */
+    const press = async (path: FilterPath) => {
+      const editor = handedEditor(runtime, handed);
+      act(() => editor.current.unset([path]));
+      await act(async () => nextTask());
+      const { applied, draft } = runtime.getSnapshot();
+      expect(draft.filter).toEqual(applied.filter);
+      return applied.filter;
+    };
+    return { runtime, press };
+  };
+  const status = (...value: string[]): FilterLeaf => ({
+    field: 'status',
+    operator: FilterOperator.IN,
+    value,
+  });
+  const amount = (operator: FilterOperator, value: number): FilterLeaf => ({
+    field: 'amount',
+    operator,
+    value,
+  });
+  const created = (value: FilterLeaf['value']): FilterLeaf => ({
+    field: 'createdAt',
+    operator: FilterOperator.BETWEEN,
+    value,
+  });
+  const days = (from: string, to: string) =>
+    created({
+      type: 'absolute',
+      from: `${from}T00:00:00+08:00`,
+      to: `${to}T23:59:59.999+08:00`,
+    });
+  const YEAR = days('2025-01-01', '2025-12-31');
+  const NOVEMBER = days('2025-11-01', '2025-11-30');
+  const SINGLES = days('2025-11-11', '2025-11-11');
+  const RECENT = created({
+    type: 'relative',
+    amount: 30,
+    unit: 'day',
+    direction: 'past',
+  });
+  const and = (...children: FilterNode[]) => group('and', ...children);
+  const HOSTS = group('or', IN_CN, OVER_TEN);
+
+  // #10626. Each step is the ✕ of one badge and what it leaves in force: a
+  // handed condition goes whole, with the "all of" the join put it in, and
+  // what of the view's own gave it its place comes back.
+  it.each<[string, FilterTree, FilterTree, [FilterPath, FilterTree][]]>([
+    [
+      'one beside the view’s own on its field',
+      and(status('PAID', 'NEW'), IN_CN),
+      and(status('PAID')),
+      [[[2], and(status('PAID', 'NEW'), IN_CN)]],
+    ],
+    [
+      'one that says the very condition the view was saved with',
+      and(status('PAID')),
+      and(status('PAID')),
+      [[[1], and(status('PAID'))]],
+    ],
+    [
+      'two bounds that are the ones the view was saved with',
+      and(amount(FilterOperator.GTE, 100), amount(FilterOperator.LT, 200)),
+      and(amount(FilterOperator.GTE, 100), amount(FilterOperator.LT, 200)),
+      [
+        [
+          [2],
+          and(amount(FilterOperator.GTE, 100), amount(FilterOperator.LT, 200)),
+        ],
+      ],
+    ],
+    [
+      'a stretch of time in the place of a wider one',
+      and(YEAR, IN_CN),
+      and(NOVEMBER),
+      [[[0], and(YEAR, IN_CN)]],
+    ],
+    [
+      'a stretch in the place of a wider one, then the day beside it',
+      and(YEAR),
+      and(NOVEMBER, SINGLES),
+      [
+        [[0], and(YEAR, and(SINGLES))],
+        [[1], and(YEAR)],
+      ],
+    ],
+    [
+      'the day beside a stretch, then the stretch',
+      and(YEAR),
+      and(NOVEMBER, SINGLES),
+      [
+        [[1], and(NOVEMBER)],
+        [[0], and(YEAR)],
+      ],
+    ],
+    [
+      'two filters on one field and the group pressed on it, the first first',
+      and(IN_CN),
+      and(YEAR, and(RECENT), NOVEMBER),
+      [
+        [[1], and(IN_CN, and(RECENT), and(NOVEMBER))],
+        [[1], and(IN_CN, and(NOVEMBER))],
+        [[1], and(IN_CN)],
+      ],
+    ],
+    [
+      'two filters on one field and the group pressed on it, the last first',
+      and(IN_CN),
+      and(YEAR, and(RECENT), NOVEMBER),
+      [
+        [[3], and(IN_CN, YEAR, and(RECENT))],
+        [[2], and(IN_CN, YEAR)],
+        [[1], and(IN_CN)],
+      ],
+    ],
+    [
+      'two bounds beside one of the view’s own',
+      and(amount(FilterOperator.GTE, 50)),
+      and(amount(FilterOperator.GTE, 100), amount(FilterOperator.LT, 200)),
+      [[[1], and(amount(FilterOperator.GTE, 50))]],
+    ],
+    [
+      'an "any of" a host built, left alone at the root',
+      and(),
+      and(PAID, HOSTS),
+      [
+        [[0], HOSTS],
+        [[], and()],
+      ],
+    ],
+  ])('takes off whole %s', async (_what, saved, handed, steps) => {
+    const { runtime, press } = await landed(saved, handed);
+    for (const [path, left] of steps) expect(await press(path)).toEqual(left);
+    expectOne(runtime, saved, false);
+  });
+
+  it.each<[string, FilterTree, FilterTree, FilterPath[], FilterTree]>([
+    [
+      'with one handed beside it',
+      and(status('PAID', 'NEW')),
+      and(status('PAID')),
+      [[0]],
+      and(status(), and(status('PAID'))),
+    ],
+    [
+      'in a group of its own, that says what one handed did',
+      and(EITHER, and(PAID)),
+      and(PAID),
+      [[1], [1]],
+      and(EITHER, and({ ...PAID, value: '' })),
+    ],
+    [
+      'that is an "any of", as one handed was',
+      EITHER,
+      and(EITHER),
+      [[1], []],
+      group('or', { ...PAID, value: '' }, { ...IN_CN, value: '' }),
+    ],
+  ])(
+    'clears a condition of the view’s own as ever, %s',
+    async (_how, saved, handed, paths, left) => {
+      const { runtime, press } = await landed(saved, handed);
+      for (const path of paths) await press(path);
+      expect(runtime.getSnapshot().draft.filter).toEqual(left);
+    },
+  );
+
+  it('leaves the view’s own "any of" where a ✕ is pressed twice before the answer', async () => {
+    const { runtime } = await landed(EITHER, and(EITHER));
+    const editor = handedEditor(runtime, and(EITHER));
+    act(() => editor.current.unset([[1]]));
+    act(() => editor.current.unset([[1]]));
     expectOne(runtime, EITHER, false);
   });
 });

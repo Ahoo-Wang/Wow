@@ -188,7 +188,7 @@ Start every backend empty and let 10.0.0 create or validate its schemas cleanly:
 
 Rebuild every module against 10.0.0 and refresh all generated contract artifacts:
 
-- **Re-record `manifest/baseline.json`.** Run `updateWowManifestBaseline` after upgrading to 10.0.0 so the baseline matches the GA generator revision, schema shapes and `idProperty` rules, then review the diff ([The Manifest and Compatibility](../guide/manifest#the-compatibility-check)).
+- **Re-record `manifest/baseline.json`.** Run `updateWowManifestBaseline` after upgrading to 10.0.0 so the baseline matches the GA generator revision, schema shapes and `idProperty` rules, then review the diff. A map's schema now says what its key is (`propertyNames`), so every service that holds a map, one keyed by a `String` too, stops once at `checkWowManifest` with additive changes until its baseline is recorded; no flag is needed, and from then on a change after which a stored key no longer reads is refused ([The Manifest and Compatibility](../guide/manifest#the-compatibility-check)).
 - **Regenerate clients and OpenAPI.** Regenerate every TypeScript client with the matching `@ahoo-wang/wow-generator` and rebuild peer api modules so contract changes (such as reserved aggregate names or result wrapper shapes) are caught at compile time.
 - **Follow compiler and test feedback.** Resolve any Kotlin or test DSL (`wow-test`) compile errors against the 10.0.0 reference pages ([Annotations](../reference/annotations), [API Levels](../reference/api-levels), [TypeScript Reference](../reference/typescript/)).
 

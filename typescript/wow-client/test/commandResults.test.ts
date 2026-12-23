@@ -140,7 +140,7 @@ describe('CommandClient', () => {
       expect(fromProblem).toBeInstanceOf(WowProblemError);
       expect(fromProblem).not.toBeInstanceOf(CommandRejectedError);
       expect((fromProblem as WowProblemError).code).toBe('wow.command.invalid');
-      expect(requestIdOf(fromProblem)).toBe('r1');
+      expect(requestIdOf(fromProblem)).toBe('req-prob');
 
       // 2xx JSON body with a malformed rejected result becomes wow.command.unknown.
       stubFetch(() => jsonResponse(broken));
@@ -183,7 +183,7 @@ describe('CommandClient', () => {
     );
     const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
     const error = await commands
-      .wait({ command: 'eshop-catalog.product.CreateProduct' })
+      .wait({ command: 'eshop-catalog.product.CreateProduct', requestId: 'r1' })
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CommandRejectedError);
     const rejected = error as CommandRejectedError;

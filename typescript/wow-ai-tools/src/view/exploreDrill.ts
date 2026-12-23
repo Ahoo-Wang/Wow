@@ -17,6 +17,7 @@ import type {
   AnalysisViewConfig,
   DataViewConfig,
   DataViewDefinition,
+  FilterNode,
   FilterTree,
   RecordData,
   RecordViewConfig,
@@ -268,10 +269,10 @@ async function handleSplitByAction(params: {
   readonly entry: SurfaceRegistrationEntry;
   readonly analysisRuntime: AnalysisViewRuntime;
   readonly args: ToolJsonObject;
-  readonly drilled: NonNullable<ReturnType<typeof drillGroups>>;
+  readonly conditions: FilterNode[];
   readonly resolver: TextResolver;
 }): Promise<ToolJsonObject> {
-  const { entry, analysisRuntime, args, drilled, resolver } = params;
+  const { entry, analysisRuntime, args, conditions, resolver } = params;
   const snap = analysisRuntime.getSnapshot();
   const config = snap.applied;
   const def = analysisRuntime.definition;
@@ -319,7 +320,6 @@ async function handleSplitByAction(params: {
       },
     );
   }
-  const conditions = drilled.flatMap(item => item.conditions);
   const nextGroup = groupFor(
     fieldDef,
     {
@@ -485,8 +485,27 @@ export async function handleAnalysisDrillAction(
     });
   }
 
+  // The analysis asked again of this group: its conditions join the view's own
+  // filter, which is on the record whatever is expanded. A group by a field
+  // of an element, and one a field takes no condition for, would open a view
+  // that is refused (#10512).
+  const conditions = drillRecordConditions(
+    { ...config, elements: [] },
+    def.fields,
+    analysisRuntime.kinds,
+    drilled,
+  );
+  if (!conditions) {
+    return toolError(
+      'unsupported',
+      "The view's own filter cannot ask for this group: a field it is grouped by takes no such condition, or belongs to an expanded element.",
+      {
+        hint: 'Filter by a field that takes a condition via view_query. Over expanded elements, action: "drill_records" opens the records behind the group.',
+      },
+    );
+  }
+
   if (action === 'focus_group') {
-    const conditions = drilled.flatMap(item => item.conditions);
     const patched: AnalysisViewConfig = {
       ...config,
       ...focusOn(config, conditions),
@@ -516,7 +535,7 @@ export async function handleAnalysisDrillAction(
       entry,
       analysisRuntime,
       args,
-      drilled,
+      conditions,
       resolver,
     });
   }

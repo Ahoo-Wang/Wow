@@ -562,6 +562,28 @@ describe('a write the service did decide, or that never left', () => {
     expect(service.sent.slice(2)).toEqual([first, first, second]);
   });
 
+  it('answers with the request id it was sent with, past a saga too, and with every digit', async () => {
+    const service = serve();
+    const answer = JSON.stringify({
+      ...resultOf('of-the-saga'),
+      commandId: 'cmd-2',
+      hop: { stage: 'handled' },
+      status: 'succeeded',
+      version: '#',
+    }).replace('"#"', '9007199254740993');
+    const told = await service.ask(COMMAND, {
+      answer: () =>
+        new Response(answer, {
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+    expect(told).toMatchObject({
+      ok: true,
+      requestId: service.sent[0],
+      version: '9007199254740993',
+    });
+  });
+
   it('is not said to be settled when the second attempt was only accepted', async () => {
     const service = serve();
     await service.ask(COMMAND, { answer: cut });
@@ -609,7 +631,9 @@ describe('a write the service did decide, or that never left', () => {
   it('is failed by a code of a context named http, which is no relayed status', async () => {
     const service = serve();
     expect(
-      await service.ask(COMMAND, { answer: coded(500, 'http.down') }),
+      await service.ask(COMMAND, {
+        answer: () => problemOf(500, { code: 'http.down', retry: 'none' }),
+      }),
     ).toMatchObject({ code: 'failed' });
   });
 
@@ -714,6 +738,24 @@ describe('a write the service did decide, or that never left', () => {
       ).toMatchObject({
         code: 'outcome_unknown',
         message: expect.stringContaining('is unknown'),
+        requestId: service.sent[0],
+      });
+    },
+  );
+
+  it.each([COMMAND, ROUTE])(
+    'is unknown when a gateway answered a 502 with a code of its own (#10541) (%#)',
+    async call => {
+      const service = serve();
+      expect(
+        await service.ask(call, {
+          answer: () =>
+            new Response('{"status":502,"code":"BAD_GATEWAY"}', {
+              status: 502,
+            }),
+        }),
+      ).toMatchObject({
+        code: 'outcome_unknown',
         requestId: service.sent[0],
       });
     },

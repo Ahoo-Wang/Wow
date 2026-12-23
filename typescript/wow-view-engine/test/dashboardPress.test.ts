@@ -32,6 +32,7 @@ import {
   type DashboardPanel,
   type DashboardViewConfig,
   type DataViewDefinition,
+  type FieldDefinition,
   type ViewInstance,
 } from '../src/index.js';
 import {
@@ -207,7 +208,10 @@ function board(...panels: DashboardPanel[]): DashboardViewConfig {
   });
 }
 
-async function harness(config: DashboardViewConfig = board()) {
+async function harness(
+  config: DashboardViewConfig = board(),
+  elsewhere?: DataViewDefinition,
+) {
   const clock = testEnvironment();
   const source = testSource({
     aggregate: vi.fn(query =>
@@ -222,9 +226,26 @@ async function harness(config: DashboardViewConfig = board()) {
       }),
     ),
   });
-  const store = new MemoryViewStore({ instances: views });
+  const store = new MemoryViewStore({
+    instances: elsewhere
+      ? [
+          ...views,
+          {
+            id: 'elsewhere',
+            definitionId: elsewhere.id,
+            title: 'Elsewhere',
+            scope: 'shared',
+            revision: '1',
+            config: recordConfig(),
+          },
+        ]
+      : views,
+  });
   const engine = new ViewEngine({
-    resources: resourcesOf([orders(), overviewDefinition()], () => source),
+    resources: resourcesOf(
+      [orders(), overviewDefinition(), ...(elsewhere ? [elsewhere] : [])],
+      () => source,
+    ),
     store,
     environment: clock.environment,
   });
@@ -541,6 +562,52 @@ describe('a custom destination (D22 I)', () => {
       ],
     });
   });
+
+  /**
+   * The view a click opens may be over another dataset, whose field takes
+   * less than the panel's (#10512).
+   */
+  it.each([
+    [
+      'by the IN a field cut to it takes',
+      { kind: 'string', operators: [FilterOperator.IN] },
+      { operator: FilterOperator.IN, value: ['CN'] },
+      [],
+    ],
+    [
+      'as it is where the field takes it in no way, for the view to say so',
+      { kind: 'enum', options: [{ value: 'EU', label: 'EU' }] },
+      { operator: FilterOperator.EQ, value: 'CN' },
+      ['filter.value.unknown-option'],
+    ],
+  ])(
+    'hands the group pressed %s',
+    async (_how, warehouse, condition, refused) => {
+      const fields = orders().fields.map((field): FieldDefinition =>
+        field.name === 'warehouse' ? { ...field, ...warehouse } : field,
+      );
+      const { runtime } = await harness(
+        board(
+          view('chart', 'by-warehouse', {
+            click: { kind: 'view', instanceId: 'elsewhere' },
+          }),
+        ),
+        { ...orders(), id: 'elsewhere', fields },
+      );
+      const went = await runtime.destination('chart', { warehouse: 'CN' });
+      if (!went || !('to' in went) || went.to.kind !== 'view')
+        throw new Error('expected a view');
+      expect(went.to.filter).toEqual({
+        op: 'and',
+        children: [{ field: 'warehouse', ...condition }],
+      });
+      expect(
+        validateFilter(fields, went.to.filter!, builtinFieldKindRegistry).map(
+          found => found.code,
+        ),
+      ).toEqual(refused);
+    },
+  );
 
   it('refuses a view that is gone, or a dashboard, and says why', async () => {
     const gone = await harness(

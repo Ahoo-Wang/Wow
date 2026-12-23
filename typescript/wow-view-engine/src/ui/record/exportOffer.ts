@@ -12,16 +12,10 @@
  */
 
 import { useCallback, useMemo } from 'react';
-import {
-  type CurrencyReading,
-  type RecordData,
-  type RuntimeLimits,
-} from '../../model/index.js';
-import { isCurrencyCode } from '../../model/currency.js';
-import { recordValue, type RecordColumnView } from '../../record/index.js';
-import { writeCsv } from '../../record/export.js';
+import type { RecordData, RuntimeLimits } from '../../model/index.js';
 import type { RecordViewRuntime } from '../../runtime/index.js';
 import { exportPlan } from '../../runtime/exportRows.js';
+import { viewFile } from '../../runtime/viewFile.js';
 import {
   useRecordExport,
   type FilterEditorController,
@@ -30,13 +24,9 @@ import {
 } from '../../react/index.js';
 import { csvCell } from '../kit/display.js';
 import { isoDay } from '../kit/displayTime.js';
-import { currencyCsvText } from '../../runtime/reading/currency.js';
 import { downloadFile, fileName } from '../kit/download.js';
 import type { ExportWindowOptions } from '../kit/ExportDialog.js';
-import {
-  useViewMessages,
-  type MessageFormatters,
-} from '../kit/MessagesProvider.js';
+import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 
 /** The media type every export is handed over as: a UTF-8 CSV. */
@@ -52,42 +42,6 @@ export function neutralizesFormulas(
   limits: Pick<RuntimeLimits, 'exportNeutralizeFormulas'>,
 ): boolean {
   return limits.exportNeutralizeFormulas !== false;
-}
-
-/**
- * A file's columns: the table's, each amount of money followed by one for
- * its currency (`currencyCsvText`) — the amount itself is written as the
- * number it is (`csvCellText`). A currency held per record is read from
- * where the record holds it; a fixed one is the same on every line.
- */
-function fileColumns(
-  columns: readonly RecordColumnView[],
-  messages: MessageFormatters,
-): (RecordColumnView & { currencyOf?: RecordColumnView })[] {
-  // The file's headers are the columns' names in the surface's words (D2).
-  return columns.flatMap(given => {
-    const column = { ...given, label: messages.say(given.label) };
-    return column.numeric?.type === 'money'
-      ? [
-          column,
-          {
-            ...column,
-            field: column.currencyPath ?? column.field,
-            label: messages.label('label.export.currency-column', {
-              field: column.label,
-            }),
-            currencyOf: column,
-          },
-        ]
-      : [column];
-  });
-}
-
-/** A record's own currency code, as the file's currency column reads it. */
-function currencyOfValue(value: unknown): CurrencyReading | undefined {
-  return isCurrencyCode(value)
-    ? { type: 'one', code: value.toUpperCase() }
-    : undefined;
 }
 
 /** One file an export produced, as it was handed over. */
@@ -156,23 +110,17 @@ export function useExportOffer({
   const neutralizeFormulas = neutralizesFormulas(runtime.limits);
   const deliver = useCallback(
     (rows: readonly RecordData[], scope: RecordExportExtent, name: string) => {
-      const exported = fileColumns(columns, messages);
-      const text = writeCsv(
-        exported.map(column => column.label),
-        rows.map(row =>
-          exported.map(column => {
-            const value = recordValue(row, column.field);
-            if (column.currencyOf) {
-              const code = currencyCsvText(
-                column.currencyOf.numeric,
-                currencyOfValue(value),
-                messages,
-              );
-              return { value: code, text: code, numeric: false };
-            }
-            return csvCell(value, column, messages, display);
-          }),
-        ),
+      // The file's headers are the columns' names in the surface's words (D2).
+      const { text } = viewFile(
+        rows,
+        columns.map(column => ({
+          ...column,
+          label: messages.say(column.label),
+        })),
+        {
+          words: messages,
+          cell: (value, column) => csvCell(value, column, messages, display),
+        },
         { neutralizeFormulas },
       );
       downloadFile({ name, content: text, type: CSV_TYPE });
