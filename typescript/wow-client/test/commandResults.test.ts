@@ -183,7 +183,7 @@ describe('CommandClient', () => {
     );
     const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
     const error = await commands
-      .wait({ command: 'eshop-catalog.product.CreateProduct' })
+      .wait({ command: 'eshop-catalog.product.CreateProduct', requestId: 'r1' })
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CommandRejectedError);
     const rejected = error as CommandRejectedError;

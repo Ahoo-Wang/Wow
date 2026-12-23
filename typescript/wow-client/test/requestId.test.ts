@@ -175,7 +175,9 @@ describe('the request id of a failed call', () => {
       for (const given of ['mine', undefined]) {
         const failure = await call(given).catch((error: unknown) => error);
 
-        const sent = requests.at(-1)!.headers.get(WowHeaders.REQUEST_ID);
+        const sent = requests[requests.length - 1].headers.get(
+          WowHeaders.REQUEST_ID,
+        );
         if (given !== undefined) expect(sent).toBe(given);
         expect(failure).toBeInstanceOf(kind);
         expect(requestIdOf(failure)).toBe(sent);
