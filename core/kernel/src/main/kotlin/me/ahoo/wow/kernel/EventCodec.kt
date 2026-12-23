@@ -67,20 +67,22 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      * through the type's upgrades one revision at a time, as a tree that keeps its numbers exact, and is then
      * read as a record of the current revision is; a record named by a former name is still found. A record of a
      * retired event fails, as one of a name the model does not know: skip it ([decodeUnlessRetired]).
-     *
-     * A field the class does not know is left out, and [leftOut], when given, is told its name ([LeftOutFields]): of a
-     * record of the current revision alone, since a node of an earlier release wrote every older one, and what an
-     * upgrade leaves over in it is no later release's. A field the class names in `@JsonIgnoreProperties` is not told.
      */
-    fun decode(model: AggregateModel<*>, record: EventRecord, leftOut: ((String) -> Unit)? = null): Any {
+    fun decode(model: AggregateModel<*>, record: EventRecord): Any =
+        read(model, record).let { if (it is PartlyRead) it.event else it }
+
+    /**
+     * The event [record] holds, as [decode] gives it, for a state to evolve: a [PartlyRead] that names the fields left
+     * out, those its class does not know ([LeftOutFields]). So it is of an older record, whose upgrade leaves a field
+     * over: a later release may read it again. A field the class names in `@JsonIgnoreProperties` is not told.
+     */
+    internal fun read(model: AggregateModel<*>, record: EventRecord): Any {
         val type = model.eventType(record.name)
         check(record.revision <= type.revision) {
             "${record.name} revision ${record.revision} is newer than revision ${type.revision} this model reads."
         }
-        val reader = readerFor(type.type)
         if (record.revision == type.revision) {
-            val observed = leftOut?.let { leftOutFields.observing(reader, model, type, it) } ?: reader
-            return observed.readValue(record.body)
+            return leftOutFields.read(model, type, record.body)
         }
         // A tree of the Wow mapper keeps every number as written (WowJson): `2.50` reaches the event as `2.50`.
         var payload = treeReader.readTree(record.body)
@@ -89,7 +91,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         }
         // Bound from its text, as a record of the current revision is, so the upgrade path reads every value the same
         // way, whatever nodes an upgrade put in the tree.
-        return reader.readValue(writeJsonText(payload))
+        return leftOutFields.read(model, type, writeJsonText(payload))
     }
 
     /**
@@ -117,11 +119,8 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      * The event [record] holds, as [decode] reads it, or null when [model] retired its name
      * ([AggregateModel.isRetired]): a retired record is skipped, never decoded.
      */
-    fun decodeUnlessRetired(
-        model: AggregateModel<*>,
-        record: EventRecord,
-        leftOut: ((String) -> Unit)? = null,
-    ): Any? = if (model.isRetired(record.name)) null else decode(model, record, leftOut)
+    fun decodeUnlessRetired(model: AggregateModel<*>, record: EventRecord): Any? =
+        if (model.isRetired(record.name)) null else decode(model, record)
 
     /** The events [records] hold, in order, as [decode] reads them, without those [model] retired. */
     fun decodeEvents(model: AggregateModel<*>, records: List<EventRecord>): List<Any> =

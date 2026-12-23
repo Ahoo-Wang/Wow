@@ -35,6 +35,9 @@ enum class SelfLogRow(override val key: String, val alias: String? = null) : Mat
     /** An optional property added to the event at the same revision. */
     OPTIONAL_PROPERTY("optional-property"),
 
+    /** An optional property added to the event at the same revision, which N+1 evolves its state from. */
+    OPTIONAL_PROPERTY_SOURCED("optional-property-sourced"),
+
     /** A `@Sensitive` value added to the event at revision 2, with an `@Upgrade` from revision 1. */
     SENSITIVE_ADDED("sensitive-added"),
 
@@ -55,12 +58,16 @@ enum class SelfLogRow(override val key: String, val alias: String? = null) : Mat
     val unreadByN: Boolean
         get() = when (this) {
             RENAME_SIMPLE, RENAME_FULL, REVISION, RENAME_AND_REVISION, SENSITIVE_ADDED, EVENT_ADDED -> true
-            OPTIONAL_PROPERTY, RETIRED, STATE_SCHEMA, STATE_SCHEMA_REVISION -> false
+            OPTIONAL_PROPERTY, OPTIONAL_PROPERTY_SOURCED, RETIRED, STATE_SCHEMA, STATE_SCHEMA_REVISION -> false
         }
 
     /** Whether N+1's state has a different schema or state revision from N's, so cross-version snapshots do not fit. */
     val changesStateSchema: Boolean
         get() = this == STATE_SCHEMA || this == STATE_SCHEMA_REVISION
+
+    /** Whether N leaves out a property of N+1's event, so N+1 does not go on from the snapshot N writes of it. */
+    val leftOutByN: Boolean
+        get() = this == OPTIONAL_PROPERTY || this == OPTIONAL_PROPERTY_SOURCED
 }
 
 /**
@@ -88,6 +95,12 @@ enum class SelfLogColumn(override val key: String) : MatrixKey {
 
     /** The aggregate's snapshot written by one version and loaded by the other (both N -> N+1 and N+1 -> N). */
     SNAPSHOTS("snapshots"),
+
+    /**
+     * N+1 commits, a node of N takes the partition over and writes the aggregate's snapshot, and a node of N+1 loads it
+     * (#10399).
+     */
+    SNAPSHOT_BY_N_OF_N1("snapshot-by-n-of-n1"),
 }
 
 /** What a cell of the self-log family made of the cross-version history. */

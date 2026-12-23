@@ -19,6 +19,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.ProcessorBinding
@@ -64,6 +65,9 @@ import kotlin.time.Duration.Companion.seconds
  * - `snapshots`: both N -> N+1 and N+1 -> N write a real snapshot (`WaitPlan.SNAPSHOT`) and the other version loads
  *   with a cold cache, asserting incompatible state schemas/revisions fall back to log replay while fitting snapshots
  *   preserve every committed value.
+ * - `snapshot-by-n-of-n1`: N+1 commits, a node of N, whose snapshot subscription runs, writes the snapshot of that commit
+ *   (or parks the aggregate it cannot read), and a fresh node of N+1 decides on it with a cold cache, asserting that it
+ *   decides on its own state: from the log wherever N's snapshot lacks a value, from the snapshot where it lacks none.
  */
 internal class SelfLogCell(private val row: SelfLogRow, private val column: SelfLogColumn) {
     private val backends = InMemoryBackends(PARTITIONS)
@@ -79,6 +83,7 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
             SelfLogColumn.N_HANDLES_N1 -> nHandlesN1()
             SelfLogColumn.N1_HANDLES_N -> n1HandlesN()
             SelfLogColumn.SNAPSHOTS -> snapshots()
+            SelfLogColumn.SNAPSHOT_BY_N_OF_N1 -> snapshotByNOfN1()
         }
     } finally {
         nodes.forEach { it.stop() }
@@ -333,9 +338,38 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
         return checkSnapshotLoad(
             result = result,
             recorder = recorder,
-            expectedItems = listOf(SelfLogVersions.n1Item(row, 1)),
+            expectedItems = listOf(SelfLogVersions.n1OwnItem(row, 1)),
             expectedLabel = null,
             who = "N over N+1's snapshot",
+        )
+    }
+
+    /** N+1 commits v1, a node of N owns the partitions and writes its snapshot, and a cold node of N+1 decides. */
+    private suspend fun snapshotByNOfN1(): SelfLogAnswer {
+        // The service as it ran before the upgrade: a node that finds a log no node claimed walks it, and rewrites its
+        // snapshots, which is no part of an upgrade.
+        startedNode("snap-before-n", Version.N, Recorder()).let { before ->
+            execute(before, "snap-before", SelfLogAdd(0), wait = WaitPlan.SNAPSHOT.within(5.seconds))
+            before.stop()
+        }
+        val ref = CART.ref(TENANT, "snap-n-of-n1")
+        commitDirect(Version.N1, ref, SelfLogVersions.n1Command(row, 1))
+        val between = startedNode("snap-between-n", Version.N, Recorder())
+        val snapshots = backends.backends(CART.context).snapshots!!.primary
+        eventually { snapshots.load(ref)?.version == 1 || between.parked.get(SNAPSHOT_SUB, ref) != null }
+        between.stop()
+
+        val recorder = Recorder()
+        val reader = startedNode("snap-after-n1", Version.N1, recorder)
+        val result = execute(reader, ref.id, SelfLogMark(2))
+        reader.stop()
+        return checkSnapshotLoad(
+            result = result,
+            recorder = recorder,
+            expectedItems = listOf(SelfLogVersions.n1OwnItem(row, 1)),
+            expectedLabel = if (row.changesStateSchema) "v2:1" else null,
+            who = "N+1 over N's snapshot of its own commit",
+            replays = row.changesStateSchema || row.unreadByN || row.leftOutByN,
         )
     }
 
@@ -345,6 +379,7 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
         expectedItems: List<String>,
         expectedLabel: String?,
         who: String,
+        replays: Boolean = row.changesStateSchema,
     ): SelfLogAnswer {
         if (result.status != CommandResult.Status.SUCCEEDED) {
             return SelfLogAnswer.Altered("$who failed to decide: $result")
@@ -356,10 +391,10 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
         }
         val replayed = recorder.evolved.filterNot { it is SelfLogEvent.Marked }
         return when {
-            row.changesStateSchema && (replayed.isEmpty() || (expectedLabel != null && seen.label != expectedLabel)) ->
+            replays && (replayed.isEmpty() || (expectedLabel != null && seen.label != expectedLabel)) ->
                 SelfLogAnswer.Altered("$who reused an incompatible snapshot (label=${seen.label}, replayed=$replayed)")
 
-            !row.changesStateSchema && replayed.isNotEmpty() ->
+            !replays && replayed.isNotEmpty() ->
                 SelfLogAnswer.Altered("$who unnecessarily replayed over a fitting snapshot: $replayed")
 
             else -> SelfLogAnswer.Delivered
@@ -539,5 +574,6 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
         const val SENTINEL = 0
         val CART_SUB = SubscriptionId(CART.context, "$PROCESSOR.$FUNCTION")
         val MARKED_SUB = SubscriptionId(CART.context, "$PROCESSOR.$MARKED_FUNCTION")
+        val SNAPSHOT_SUB = SubscriptionId(CART.context, SystemSubscriptions.SNAPSHOT)
     }
 }

@@ -27,6 +27,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 
@@ -176,6 +177,39 @@ class LeftOutFieldSnapshotTest {
         // It met the field, so it goes on from the older node's snapshot of another aggregate at once.
         newer.look(other).assert().isEqualTo(50 to 1)
         older.look().assert().isEqualTo(50 to 1)
+    }
+
+    /** As an import leaves them behind: many fields of old events, which no class has any more. */
+    @Test
+    fun `a node goes on from its own snapshot of a state that lacks many fields`() = runTest {
+        val first = older().execute(Place(10)).stream
+        val dropped = (1..40).joinToString(",") { """"dropped$it":$it""" }
+        val record = EventRecord(PLACED, 1, """{"price":{"amount":5},$dropped}""")
+        log.append(first.copyWith(version = 2, commandId = "old", requestId = "old", events = listOf(record)))
+        val older = older()
+        older.look().assert().isEqualTo(15 to 2)
+        older.look().assert().isEqualTo(15 to 1)
+    }
+
+    /** The upgrade kept the discount and the class dropped it; the release after reads it again, at that revision. */
+    @Test
+    fun `a node that reads again what an upgrade left over goes on from no snapshot without it`() = runTest {
+        newer().execute(Place(10, 3))
+        val dropping = Node(
+            model {
+                evolve<Placed>(PLACED, revision = 2) { total += it.price.amount }
+                upgrade<Placed>(1) { it }
+            },
+        )
+        dropping.look().assert().isEqualTo(10 to 1)
+        fingerprint().assert().endsWith(" without OrderPlaced:${Placed::class.java.name}.discount")
+        val reading = Node(
+            model {
+                evolve<Discounted>(PLACED, revision = 2) { total += it.price.amount - it.discount }
+                upgrade<Discounted>(1) { it }
+            },
+        )
+        reading.look().first.assert().isEqualTo(7)
     }
 
     /** The way out the warning names: the class says that no release is to read the field, and nothing replays for it. */

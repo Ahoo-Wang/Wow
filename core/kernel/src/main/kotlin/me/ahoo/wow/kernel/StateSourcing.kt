@@ -123,8 +123,8 @@ internal class StateSourcing(
     /**
      * The state [snapshot] holds, with the metadata it keeps beside it (its version, scope, deleted mark and schedules),
      * or null when it does not fit [model]: of another aggregate type, written at another state revision or for another
-     * state schema, computed without a field this node reads, or not decodable. Each call decodes a fresh copy; nothing is read. The one place a snapshot becomes
-     * a state, so a field the snapshot gains reaches every path.
+     * state schema, computed without a field this node reads, or not decodable. Each call decodes a fresh copy; nothing
+     * is read. The one place a snapshot becomes a state, so a field the snapshot gains reaches every path.
      */
     internal fun <S : Any> stateOf(model: AggregateModel<S>, snapshot: SnapshotRecord): CachedState? {
         if (snapshot.ref.type != model.type) {
@@ -260,11 +260,17 @@ internal class StateSourcing(
         var leftOut = current.leftOut
         // A retired event is skipped: the stream still counts as a version, the state stays as it is.
         val decoded = stream.events.mapNotNull { record ->
-            try {
-                codec.decodeUnlessRetired(model, record) { leftOut = LeftOutFields.plus(leftOut, it) }
+            val read = try {
+                if (model.isRetired(record.name)) null else codec.read(model, record)
             } catch (@Suppress("TooGenericExceptionCaught") unreadable: RuntimeException) {
                 // An event the model cannot read, an upgrade that refuses a record among them, names its aggregate.
                 throw UnreadableEventException(stream.ref, stream.version, record.name, record.revision, unreadable)
+            }
+            if (read is PartlyRead) {
+                leftOut = read.leftOut.fold(leftOut, LeftOutFields::plus)
+                read.event
+            } else {
+                read
             }
         }
         // The commit as the log records it, which an evolve function that reads it reads alike on every rebuild.

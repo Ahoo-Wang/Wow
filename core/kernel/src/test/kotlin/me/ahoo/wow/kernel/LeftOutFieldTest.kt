@@ -35,6 +35,7 @@ import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
+import java.lang.management.ManagementFactory
 
 /** Which fields of an event a node hears that it leaves out, and that hearing them changes nothing of what it reads. */
 class LeftOutFieldTest {
@@ -109,9 +110,8 @@ class LeftOutFieldTest {
     }
 
     private fun heard(codec: EventCodec, model: AggregateModel<*>, record: EventRecord): Set<String> {
-        val heard = LinkedHashSet<String>()
-        codec.decode(model, record) { heard += it }
-        return heard
+        val read = codec.read(model, record)
+        return if (read is PartlyRead) read.leftOut else emptySet()
     }
 
     @ParameterizedTest(name = "{0}")
@@ -132,8 +132,8 @@ class LeftOutFieldTest {
     ) {
         val codec = EventCodec()
         val record = EventRecord("shop.order.Happened", 1, body)
-        val heard = codec.decode(modelOf(type), record) { }
-        val unheard = codec.decode(modelOf(type), record)
+        val heard = codec.decode(modelOf(type), record)
+        val unheard = codec.mapper.readerFor(type).readValue<Any>(body)
         codec.stateText(heard).assert().describedAs("$name $leftOut").isEqualTo(codec.stateText(unheard))
     }
 
@@ -141,16 +141,38 @@ class LeftOutFieldTest {
     @Test
     fun `a reader of the domain with a fallback takes the shape it takes today`() {
         val record = EventRecord("shop.order.Happened", 1, """{"amount":1,"discount":3}""")
-        EventCodec().decode(modelOf(Either::class.java), record) { }.assert().isEqualTo(Either(1, "first"))
+        EventCodec().decode(modelOf(Either::class.java), record).assert().isEqualTo(Either(1, "first"))
     }
 
-    /** A node of an earlier release wrote it: a field left over is the old name of a renamed one, say. */
+    /** A later release may read it again, at the same revision, and compute another state from the older record. */
     @Test
-    fun `what an upgrade leaves over in an older record is not heard`() {
+    fun `what an upgrade leaves over in an older record is heard as in one of the current revision`() {
         val model = modelOf(Money::class.java, revision = 2)
         val body = """{"amount":1,"sum":1}"""
-        heard(EventCodec(), model, EventRecord("shop.order.Happened", 1, body)).assert().isEmpty()
-        heard(EventCodec(), model, EventRecord("shop.order.Happened", 2, body)).assert().hasSize(1)
+        val left = setOf("Happened:${Money::class.java.name}.sum")
+        heard(EventCodec(), model, EventRecord("shop.order.Happened", 1, body)).assert().isEqualTo(left)
+        heard(EventCodec(), model, EventRecord("shop.order.Happened", 2, body)).assert().isEqualTo(left)
+    }
+
+    /** Every load and every subscription reads events, so listening costs an event read whole nothing. */
+    @Test
+    fun `an event read whole allocates no more than Jackson's own read of it`() {
+        val codec = EventCodec()
+        val model = modelOf(Computed::class.java)
+        val record = EventRecord("shop.order.Happened", 1, """{"price":1,"count":2,"total":2}""")
+        val jackson = codec.mapper.readerFor(Computed::class.java)
+        val plain = allocatedBy { jackson.readValue<Any>(record.body) }
+        val listened = allocatedBy { codec.read(model, record) }
+        // One object a read would be 16 bytes each at least.
+        (listened - plain).assert().isLessThan(READS * 8L)
+    }
+
+    private fun allocatedBy(read: () -> Any): Long {
+        val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        repeat(READS) { read() }
+        val before = threads.currentThreadAllocatedBytes
+        repeat(READS) { read() }
+        return threads.currentThreadAllocatedBytes - before
     }
 
     @Test
@@ -174,20 +196,22 @@ class LeftOutFieldTest {
     }
 
     @Test
-    fun `a mark holds sorted names, and more than sixteen are any`() {
-        val names = (1..16).map { "E:C.f$it" }.shuffled()
-        val sixteen = names.fold(emptySet<String>(), LeftOutFields::plus)
+    fun `a mark holds sorted names, and more than fields come to are any`() {
+        val names = (1..LeftOutFields.MAX_NAMES).map { "E:C.f$it" }.shuffled()
+        val most = names.fold(emptySet<String>(), LeftOutFields::plus)
         LeftOutFields.mark("0123456789abcdef", emptySet()).assert().isEqualTo("0123456789abcdef")
-        val marked = LeftOutFields.mark("0123456789abcdef", sixteen)
+        val marked = LeftOutFields.mark("0123456789abcdef", most)
         marked.assert().isEqualTo("0123456789abcdef without ${names.sorted().joinToString(", ")}")
         LeftOutFields.fingerprintOf(marked).assert().isEqualTo("0123456789abcdef")
-        LeftOutFields.namesOf(marked).assert().isEqualTo(sixteen)
-        LeftOutFields.plus(sixteen, "E:C.f1").assert().isEqualTo(sixteen)
-        val more = LeftOutFields.plus(LeftOutFields.plus(sixteen, "E:C.f17"), "E:C.f1")
+        LeftOutFields.namesOf(marked).assert().isEqualTo(most)
+        LeftOutFields.plus(most, "E:C.f1").assert().isEqualTo(most)
+        val more = LeftOutFields.plus(LeftOutFields.plus(most, "E:C.one more"), "E:C.f1")
         LeftOutFields.mark("0123456789abcdef", more).assert().isEqualTo("0123456789abcdef without *")
     }
 
     companion object {
+        private const val READS = 20_000
+
         private fun row(name: String, type: Class<*>, body: String, vararg leftOut: String): Arguments =
             arguments(name, type, body, setOf(*leftOut))
 

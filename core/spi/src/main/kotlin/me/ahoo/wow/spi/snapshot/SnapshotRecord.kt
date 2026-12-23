@@ -28,7 +28,7 @@ import me.ahoo.wow.api.schedule.ScheduleRule
  * - [schemaFingerprint] identifies the state's schema: a reader whose fingerprint differs discards the snapshot and
  *   rebuilds the state from the log. When the state was computed without fields of its events, which the classes of the
  *   node that wrote it do not know, their names follow it: `0123456789abcdef without
- *   OrderPlaced:com.shop.OrderPlaced.discount, ...`, sorted, or `without *` for more than 16. Only a reader that leaves
+ *   OrderPlaced:com.shop.OrderPlaced.discount, ...`, sorted, or `without *` for more than 128. Only a reader that leaves
  *   out every one of them too goes on from such a snapshot;
  * - [stateRevision] is the revision of the state's structure the snapshot was written at
  *   (`@AggregateRoot(stateRevision)`): a reader of another revision does not read it back, and a store never lets a

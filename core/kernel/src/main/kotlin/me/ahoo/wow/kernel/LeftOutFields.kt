@@ -15,16 +15,21 @@ package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import tools.jackson.core.JsonParser
+import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.deser.DeserializationProblemHandler
 import tools.jackson.databind.json.JsonMapper
 import java.util.concurrent.ConcurrentHashMap
 
+/** An [event] read without the fields of its record that [leftOut] names ([LeftOutFields]). */
+internal class PartlyRead(val event: Any, val leftOut: Set<String>)
+
 /**
  * The fields this node left out of the events it read because their classes do not know them: a node of a later
- * release wrote them. A state computed from such an event is another one than the node that knows the field computes, so
+ * release wrote them, an import did, or an upgrade left them over. A state computed from such an event is another one than the node that knows the field computes, so
  * it carries their names ([CachedState.leftOut]), and its fingerprint tells them ([mark]) wherever the state is stored
  * or published. Only a node that leaves out every one of them itself goes on from such a snapshot
  * ([EventCodec.lacksFields]).
@@ -35,42 +40,38 @@ import java.util.concurrent.ConcurrentHashMap
 internal class LeftOutFields(private val mapper: JsonMapper) {
     /** The names this node left out so far, at most [MAX_KNOWN]: one past them is heard and marked, never accepted. */
     private val known = ConcurrentHashMap.newKeySet<String>()
+    private val readers = ConcurrentHashMap<Class<*>, ObjectReader>()
 
     /**
-     * [reader], which reads an event of [type] as it did and tells [leftOut] the name of each field its class, or a
-     * class it holds, does not know. The first time this node meets a field, it warns of it.
+     * The event of [type] in [body], read as its class reads it: the event alone, or a [PartlyRead] of it when its
+     * class, or a class it holds, does not know a field. Nothing is made for an event read whole: every load and every
+     * subscription reads through here. The first time this node meets a field, it warns of it.
      */
-    fun observing(
-        reader: ObjectReader,
-        model: AggregateModel<*>,
-        type: EventType,
-        leftOut: (String) -> Unit,
-    ): ObjectReader = reader.withHandler(
-        object : DeserializationProblemHandler() {
-            override fun handleUnknownProperty(
-                ctxt: DeserializationContext,
-                p: JsonParser,
-                deserializer: ValueDeserializer<*>?,
-                beanOrClass: Any?,
-                propertyName: String,
-            ): Boolean {
-                // A reader of the domain may name no bean: the event's class then.
-                val bean = beanOrClass ?: type.type
-                val owner = bean as? Class<*> ?: bean.javaClass
-                val event = type.name.removePrefix("${model.type.context}.${model.type.name}.")
-                leftOut("$event:${owner.name}.$propertyName".also { warnOnce(it, type.name, owner, propertyName) })
-                // Not handled: the read goes on as without this handler.
-                return false
-            }
-        },
-    )
+    fun read(model: AggregateModel<*>, type: EventType, body: String): Any {
+        val read = readerFor(type.type).readValue<Any>(body)
+        if (read !is Noted) {
+            return read
+        }
+        val event = type.name.removePrefix("${model.type.context}.${model.type.name}.")
+        val names = read.fields.mapTo(LinkedHashSet()) { field ->
+            // A reader of the domain may name no bean: the event's class then.
+            val owner = field.owner ?: type.type
+            "$event:${owner.name}.${field.name}".also { warnOnce(it, type.name, owner, field.name) }
+        }
+        return PartlyRead(read.value, names)
+    }
+
+    private fun readerFor(type: Class<*>): ObjectReader = readers[type] ?: readers.computeIfAbsent(type) {
+        mapper.readerFor(mapper.typeFactory.constructParametricType(Listened::class.java, mapper.constructType(it)))
+            .withHandler(Listener)
+    }
 
     private fun warnOnce(name: String, event: String, owner: Class<*>, field: String) {
         if (known.size < MAX_KNOWN && known.add(name)) {
             logger.warn {
-                "$event holds the field $field, which this node's ${owner.name} does not know: a later release " +
-                    "wrote it, or an import. The states computed here lack it, and a node that knows the field does " +
-                    "not go on from their snapshots. Finish the upgrade; or, when no release is to read the field, " +
+                "$event holds the field $field, which this node's ${owner.name} does not know: a later release or an " +
+                    "import wrote it, or an upgrade of the event left it over. The states computed here lack it, and a " +
+                    "node that knows the field does not go on from their snapshots. Finish the upgrade; or, when no release is to read the field, " +
                     "name it in @JsonIgnoreProperties on ${owner.name}."
             }
         }
@@ -98,8 +99,12 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
     }
 
     companion object {
-        /** The most names a mark holds: a state computed without more is marked [MANY], which no node accepts. */
-        const val MAX_NAMES = 16
+        /**
+         * The most names a mark holds. A state computed without more is marked [MANY], which no node accepts, so every
+         * load of it replays the log: far above the fields an aggregate's events ever dropped, and reached only when a
+         * class reads as fields what were the keys of a map.
+         */
+        const val MAX_NAMES = 128
 
         /** The most names a node keeps: more are no fields of classes, but keys a class writes as fields. */
         const val MAX_KNOWN = 1_024
@@ -129,4 +134,49 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
             return if (at < 0) emptySet() else marked.substring(at + WITHOUT.length).split(SEPARATOR).toSet()
         }
     }
+}
+
+/** A field [name] that [owner] does not know; null when the reader that told of it named no class. */
+private class UnknownField(val owner: Class<*>?, val name: String)
+
+/** A [value] read while the [Listener] heard of [fields]. */
+private class Noted(val value: Any, val fields: List<UnknownField>)
+
+/** What [ListenedReader] reads: a [T], or a [Noted] of it. */
+@Suppress("unused") // T is the class read.
+@JsonDeserialize(using = ListenedReader::class)
+private class Listened<T>
+
+/** Reads a value as its own class's reader does, and says what the [Listener] heard while it did. */
+private class ListenedReader(private val reader: ValueDeserializer<Any>? = null) : ValueDeserializer<Any>() {
+    override fun createContextual(ctxt: DeserializationContext, property: BeanProperty?): ValueDeserializer<*> =
+        ListenedReader(ctxt.findRootValueDeserializer(ctxt.contextualType.containedType(0)))
+
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Any? {
+        val value = checkNotNull(reader).deserialize(p, ctxt)
+        val heard = Listener.heardIn(ctxt) ?: return value
+        return Noted(value, heard)
+    }
+
+    override fun getNullValue(ctxt: DeserializationContext): Any? = checkNotNull(reader).getNullValue(ctxt)
+}
+
+/** Notes in the context of a read each field a class it reads does not know. */
+private object Listener : DeserializationProblemHandler() {
+    override fun handleUnknownProperty(
+        ctxt: DeserializationContext,
+        p: JsonParser,
+        deserializer: ValueDeserializer<*>?,
+        beanOrClass: Any?,
+        propertyName: String,
+    ): Boolean {
+        val heard = heardIn(ctxt) ?: ArrayList<UnknownField>().also { ctxt.setAttribute(Listener, it) }
+        heard += UnknownField(beanOrClass as? Class<*> ?: beanOrClass?.javaClass, propertyName)
+        // Not handled: the read goes on as without this handler.
+        return false
+    }
+
+    @Suppress("UNCHECKED_CAST") // The listener alone sets it.
+    fun heardIn(ctxt: DeserializationContext): MutableList<UnknownField>? =
+        ctxt.getAttribute(Listener) as MutableList<UnknownField>?
 }
