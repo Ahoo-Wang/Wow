@@ -95,11 +95,32 @@ function rowsOf(
 }
 
 /**
+ * A field's wording with the values of its category as a list, its elements'
+ * too: their order is what a reader sees, and a store may order the keys of
+ * an object itself (#10475).
+ */
+function inOrder<T>(entry: T): T {
+  if (!isPlainObject(entry)) return entry;
+  const { options, elements } = entry;
+  return {
+    ...entry,
+    ...(isPlainObject(options) ? { options: Object.entries(options) } : {}),
+    ...(isPlainObject(elements)
+      ? {
+          elements: Object.fromEntries(
+            Object.entries(elements).map(([name, of]) => [name, inOrder(of)]),
+          ),
+        }
+      : {}),
+  };
+}
+
+/**
  * The wording the form says: every field with its position, so the order is
  * kept on a store that orders the keys itself (#10474). An emptied box writes
  * no label, whatever form the field's wording has, so the field reads the
  * derived word again; a spec keeps its other members. Stored entries of paths
- * the descriptor no longer lists stay unchanged (D86, #8101).
+ * the descriptor no longer lists keep what they say (D86, #8101).
  */
 function wordingOf(
   title: string,
@@ -111,7 +132,7 @@ function wordingOf(
   rows.forEach((row, position) => {
     const label = row.label.trim();
     fields[row.name] = {
-      ...without(row.spec ?? {}, 'label'),
+      ...without(inOrder(row.spec ?? {}), 'label'),
       ...(label ? { label } : {}),
       ...(row.shown ? {} : { hidden: true }),
       // Last: a stored entry the row carries along has its old one.
@@ -121,7 +142,7 @@ function wordingOf(
   for (const [name, entry] of Object.entries(
     isPlainObject(written) ? written : {},
   )) {
-    if (!(name in fields)) fields[name] = entry;
+    if (!(name in fields)) fields[name] = inOrder(entry);
   }
   return {
     ...(title.trim() ? { title: title.trim() } : {}),
