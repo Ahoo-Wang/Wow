@@ -50,18 +50,18 @@ export const WOW_ROUTE_PARAMETERS: ToolSchemaObject = {
       type: 'object',
       additionalProperties: { type: ['string', 'number', 'boolean'] },
       description:
-        'Path variable values filling `{name}` placeholders. Pass a wide id, and the digits of every int64/bigint/decimal value, as a string ("42").',
+        'Path variable values filling `{name}` placeholders. Pass a wide id or integer, and the digits of every int64/bigint/decimal value, as a string ("42").',
     },
     query: {
       type: 'object',
       additionalProperties: { type: ['string', 'number', 'boolean'] },
       description:
-        'Optional query string parameters. Pass a wide id, and the digits of every int64/bigint/decimal value, as a string ("42").',
+        'Optional query string parameters. Pass a wide id or integer, and the digits of every int64/bigint/decimal value, as a string ("42").',
     },
     body: {
       type: 'object',
       description:
-        'Optional JSON request body for non-GET routes. Pass the digits of every int64/bigint/decimal value as a string ("19.90").',
+        'Optional JSON request body for non-GET routes. Pass the digits of every int64/bigint/decimal value or integer without a format as a string ("19.90").',
     },
     summary: {
       type: 'string',
