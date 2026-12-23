@@ -45,7 +45,7 @@ import {
 import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
 import { companionAliases } from './currency.js';
-import { timeGroup } from './timeAxis.js';
+import { partGroup, timeGroup } from './timeAxis.js';
 
 /*
  * The derived lines Wow computes over every group (D87): a running total, a
@@ -515,7 +515,11 @@ function orderOf(
   if (time && x !== undefined)
     return { field: x, direction: SortDirection.ASC };
   const first = config.sort[0];
-  if (line.kind === 'moving-average' || first?.alias !== line.metric)
+  if (
+    line.kind === 'moving-average' ||
+    partGroup(config, x) !== undefined ||
+    first?.alias !== line.metric
+  )
     return undefined;
   return {
     field: line.metric,

@@ -28,6 +28,7 @@ import {
   WindowFunction,
   type DerivedAggregationMetric,
   AggregationGroupType,
+  AggregationDatePart,
   AggregationDateUnit,
   AggregationExpressionOperator,
   AggregationMetricType,
@@ -547,5 +548,37 @@ describe('the windows a source computes', () => {
       ).map(m => m.alias),
     ).toEqual(['n__previous', 'n__previousYear', 'n__cumulative']);
     expect(yearAgoGap(windows, unfilteredElement, 'n')).toBeUndefined();
+  });
+
+  it('asks the source for no running lines on a DATE_PART axis even when sorted by the metric (#10770)', () => {
+    const windows = [WindowFunction.RUNNING, WindowFunction.TOTAL];
+    for (const direction of [SortDirection.DESC, SortDirection.ASC]) {
+      const config: AnalysisViewConfig = analysisKernelConfig({
+        groups: [
+          {
+            type: AggregationGroupType.DATE_PART,
+            field: 'createdAt',
+            alias: 'weekday',
+            part: AggregationDatePart.DAY_OF_WEEK,
+          },
+        ],
+        metrics: [{ type: AggregationMetricType.COUNT, alias: 'orders' }],
+        sort: [{ alias: 'orders', direction }],
+        chart: {
+          type: 'bar',
+          cartesian: {
+            x: 'weekday',
+            series: [{ metric: 'orders' }],
+            derived: [
+              { kind: 'cumulative', metric: 'orders' },
+              { kind: 'cumulative-share', metric: 'orders' },
+            ],
+          },
+        },
+      });
+      expect(
+        serverLineMetrics(windows, config, line => movingWindow(config, line)),
+      ).toEqual([]);
+    }
   });
 });
