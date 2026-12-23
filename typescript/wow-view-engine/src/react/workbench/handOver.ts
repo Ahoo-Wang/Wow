@@ -26,13 +26,16 @@ import type {
   ViewConfig,
   ViewKind,
 } from '../../model/index.js';
+import { drillFilter } from '../../analysis/index.js';
 import {
+  emptyFilter,
+  isFilterGroup,
   isSimpleTree,
   nodeAt,
   type FilterPath,
-  removeAt,
   sameFilterTree,
   unwrapLoneGroup,
+  updateAt,
 } from '../../filter/index.js';
 import type {
   AnyViewRuntime,
@@ -233,11 +236,16 @@ export interface HandedRemovalOptions {
  * included — the saved filter and its mode come back as they were, and the
  * view is clean.
  *
- * A handed condition is a child of the root "all of" (`withHandedFilter`
- * puts them there) equal to one handed; one the saved view holds as well is
- * the view's own, and cleared as any other. The same controller otherwise: a
- * ✕ on 「正在显示」 takes its own condition out of the draft and of what is in
- * force, each found by what it says, and runs no edit still waiting (#9916).
+ * A handed condition is a child of the root "all of", where `drillFilter`
+ * puts it: by itself, or in an "all of" of its own on a field another
+ * condition is on (`isNest`), which goes with it. A group handed is the root
+ * itself once nothing stands beside it (`shedOnApply`). One the saved view
+ * holds as well is the view's own, and cleared as any other. What of the
+ * view's own gave its place to a handed one comes back as that is taken off
+ * (`gaveWay`): without it the view would show more than it was saved to
+ * (#10626). The same controller otherwise: a ✕ on 「正在显示」 takes its own
+ * condition out of the draft and of what is in force, each found by what it
+ * says, and runs no edit still waiting (#9916).
  */
 export function useHandedRemoval(
   filter: FilterEditorController,
@@ -254,19 +262,45 @@ export function useHandedRemoval(
         ? null
         : own;
     };
+    const isHanded = (node: FilterNode) =>
+      conditions.some(condition => sameFilterTree(node, condition));
     /** The condition at `path` of `tree`, where it is one handed. */
     const handedAt = (
       tree: FilterTree,
       path: FilterPath,
       own: SavedFilter,
     ): FilterNode | null => {
-      const node =
-        tree.op === 'and' && path.length === 1 ? nodeAt(tree, path) : null;
+      if (tree.op !== 'and')
+        return path.length === 0 &&
+          isHanded(tree) &&
+          !sameFilterTree(tree, own.filter)
+          ? tree
+          : null;
+      const node = path.length === 1 ? nodeAt(tree, path) : null;
       return node &&
-        conditions.some(condition => sameFilterTree(node, condition)) &&
-        !heldBy(own.filter, node)
+        !heldBy(own.filter, node) &&
+        (isHanded(node) || isNest(node, isHanded, own.filter))
         ? node
         : null;
+    };
+    /**
+     * `tree` without `node`, found at `path` or by what it says, and with
+     * what gave it its place; the same tree where it is not there.
+     */
+    const without = (
+      tree: FilterTree,
+      node: FilterNode,
+      path: FilterPath,
+      own: SavedFilter,
+    ): FilterTree => {
+      if (tree.op !== 'and')
+        return sameFilterTree(tree, node) && !sameFilterTree(tree, own.filter)
+          ? emptyFilter()
+          : tree;
+      const at = rootPathOf(tree, node, path);
+      return at
+        ? updateAt(tree, at, () => gaveWay(own.filter, conditions, node))
+        : tree;
     };
     /**
      * The draft with a handed condition out, in the shape what is in force
@@ -304,10 +338,8 @@ export function useHandedRemoval(
         let inForce = applied.filter;
         let drafted = draft.filter;
         for (const { path, node } of taken) {
-          const mine = rootPathOf(drafted, node, path);
-          if (mine) drafted = removeAt(drafted, mine);
-          const held = rootPathOf(inForce, node, path);
-          if (held) inForce = removeAt(inForce, held);
+          drafted = without(drafted, node, path, own);
+          inForce = without(inForce, node, path, own);
         }
         // Both the saved question again: the saved tree in both, clean.
         if (
@@ -331,13 +363,10 @@ export function useHandedRemoval(
       },
       clearValue(path: FilterPath) {
         const own = savedFilter();
-        const { draft } = runtime.getSnapshot();
-        if (
-          own &&
-          draft.kind !== 'dashboard' &&
-          handedAt(draft.filter, path, own)
-        )
-          data.edit(draftWithout(removeAt(draft.filter, path), own));
+        const { draft } = data.getSnapshot();
+        const node = own && handedAt(draft.filter, path, own);
+        if (own && node)
+          data.edit(draftWithout(without(draft.filter, node, path, own), own));
         else filter.clearValue(path);
       },
     };
@@ -345,8 +374,8 @@ export function useHandedRemoval(
 }
 
 /**
- * Where `node` stands among the root's own conditions of `tree`: at `path`
- * where it is there still, else the first root condition that says it. A
+ * Where `node` stands among the conditions of `tree`'s root "all of": at
+ * `path` where it is there still, else the first of them that says it. A
  * handed condition is only ever one of the root's, so a copy nested in a
  * group is never taken for it.
  */
@@ -355,8 +384,6 @@ function rootPathOf(
   node: FilterNode,
   path: FilterPath,
 ): FilterPath | null {
-  // Handed conditions are put in a root "all of" only.
-  if (tree.op !== 'and') return null;
   const there = path.length === 1 ? nodeAt(tree, path) : null;
   if (there && sameFilterTree(there, node)) return path;
   const index = tree.children.findIndex(child => sameFilterTree(child, node));
@@ -375,6 +402,41 @@ function heldBy(saved: FilterTree, node: FilterNode): boolean {
     isSimpleTree(saved) &&
     saved.children.some(child => sameFilterTree(child, node))
   );
+}
+
+/**
+ * Whether `node` is the "all of" `drillFilter` put a handed condition in, or
+ * a handed pair of bounds, beside another condition on its field: one of
+ * nothing but handed conditions, which the saved view does not hold itself.
+ */
+function isNest(
+  node: FilterNode,
+  isHanded: (child: FilterNode) => boolean,
+  saved: FilterTree,
+): boolean {
+  return (
+    isFilterGroup(node) &&
+    node.op === 'and' &&
+    node.children.every(isHanded) &&
+    ![saved, ...saved.children].some(own => sameFilterTree(own, node))
+  );
+}
+
+/**
+ * The condition of the saved view that gave its place to `node`, one of the
+ * `conditions` handed: a stretch of time that holds the whole of the one
+ * handed (`drillFilter`), `null` for none. Read off the join itself, which
+ * keeps every other condition of the view where it was.
+ */
+function gaveWay(
+  saved: FilterTree,
+  conditions: readonly FilterNode[],
+  node: FilterNode,
+): FilterNode | null {
+  if (!isSimpleTree(saved)) return null;
+  const { children } = drillFilter(saved, conditions);
+  const at = children.findIndex(child => sameFilterTree(child, node));
+  return saved.children[at] ?? null;
 }
 
 /**
