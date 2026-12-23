@@ -29,10 +29,10 @@ internal class PartlyRead(val event: Any, val leftOut: Set<String>)
 
 /**
  * The fields this node left out of the events it read because their classes do not know them: a node of a later
- * release wrote them, an import did, or an upgrade left them over. A state computed from such an event is another one than the node that knows the field computes, so
- * it carries their names ([CachedState.leftOut]), and its fingerprint tells them ([mark]) wherever the state is stored
- * or published. Only a node that leaves out every one of them itself goes on from such a snapshot
- * ([EventCodec.lacksFields]).
+ * release wrote them, an import did, or an upgrade left them over. A state computed from such an event is another one
+ * than the node that knows the field computes, so it carries their names ([CachedState.leftOut]), and its fingerprint
+ * tells them ([mark]) wherever the state is stored or published. Only a node that leaves out every one of them itself
+ * goes on from such a snapshot ([EventCodec.lacksFields]).
  *
  * A name is `Event:Class.field`: the event by its name within its aggregate, and the full name of the class that lacks
  * the field, which tells two classes of one simple name in one event apart.
@@ -71,8 +71,8 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
             logger.warn {
                 "$event holds the field $field, which this node's ${owner.name} does not know: a later release or an " +
                     "import wrote it, or an upgrade of the event left it over. The states computed here lack it, and a " +
-                    "node that knows the field does not go on from their snapshots. Finish the upgrade; or, when no release is to read the field, " +
-                    "name it in @JsonIgnoreProperties on ${owner.name}."
+                    "node that knows the field does not go on from their snapshots. Finish the upgrade; or, when no " +
+                    "release is to read the field, name it in @JsonIgnoreProperties on ${owner.name}."
             }
         }
     }
