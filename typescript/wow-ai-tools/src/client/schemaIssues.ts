@@ -48,7 +48,7 @@ export function schemaIssues(
   ];
 }
 
-class SchemaReader {
+export class SchemaReader {
   /**
    * What each object or array was answered under each schema: a value under
    * alternatives of a recursive type is asked about once a schema, not once
@@ -58,8 +58,36 @@ class SchemaReader {
 
   constructor(
     private readonly defs: ManifestDefinitions,
-    private readonly suppliedName: string | undefined,
+    private readonly suppliedName?: string,
   ) {}
+
+  /**
+   * What holds of `value` at `path` under `schema`: its own parts, and those
+   * of the first of its alternatives that has no issue with the value.
+   */
+  partsAt(
+    value: ToolJsonValue,
+    schema: unknown,
+    path: string,
+    met: Set<string> = new Set(),
+    beside: readonly SchemaPart[] = [],
+  ): SchemaPart[] {
+    const parts = schemaPartsOf(schema, this.defs, met);
+    const place = [...beside, ...parts];
+    const taken = parts
+      .flatMap(part => [part.anyOf, part.oneOf])
+      .flatMap(branches => {
+        const branch = Array.isArray(branches)
+          ? (branches as readonly unknown[]).find(
+              each =>
+                this.issuesOf(value, each, path, new Set(met), place).length ===
+                0,
+            )
+          : undefined;
+        return this.partsAt(value, branch, path, new Set(met), place);
+      });
+    return [...parts, ...taken];
+  }
 
   /** The issues of `value` at `path`, a place of its own under `schema`. */
   issuesAt(value: ToolJsonValue, schema: unknown, path: string): string[] {
@@ -343,6 +371,11 @@ function unknownProperty(path: string, allowed: readonly string[]): string {
   return `Unknown property "${path}" is not allowed.${suffix}`;
 }
 
+/** Whether `text` is a number as JSON writes one, in plain digits. */
+export function isNumberText(text: string): boolean {
+  return /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text);
+}
+
 function matchesJsonType(
   value: ToolJsonValue,
   expected: string,
@@ -361,11 +394,11 @@ function matchesJsonType(
       return isPlainObject(value);
     case 'integer':
       return typeof value === 'string'
-        ? exact && /^-?\d+$/.test(value)
+        ? exact && isNumberText(value) && !value.includes('.')
         : Number.isInteger(value);
     case 'number':
       return typeof value === 'string'
-        ? exact && /^-?\d+(?:\.\d+)?$/.test(value)
+        ? exact && isNumberText(value)
         : Number.isFinite(value);
     default:
       return true;

@@ -58,7 +58,8 @@ export const WOW_ROUTE_PARAMETERS: ToolSchemaObject = {
     },
     body: {
       type: 'object',
-      description: 'Optional JSON request body for non-GET routes.',
+      description:
+        'Optional JSON request body for non-GET routes. Pass the digits of every int64/bigint/decimal value as a string ("19.90").',
     },
     summary: {
       type: 'string',

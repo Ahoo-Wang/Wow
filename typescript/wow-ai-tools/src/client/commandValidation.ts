@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { Manifest } from '@ahoo-wang/wow-client';
+import type { Manifest, TextNumbers } from '@ahoo-wang/wow-client';
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import { VALID_WAITS, type WaitOptionName } from './commandSchema.js';
 import { commandSent } from './confirmationContent.js';
@@ -21,6 +21,7 @@ import {
   formatBoundedList,
   suggestClosestNames,
 } from './errorHints.js';
+import { sentNumbers } from './exactNumbers.js';
 import { schemaIssues } from './schemaIssues.js';
 import {
   isAccessAllowed,
@@ -51,6 +52,8 @@ export async function validateAndResolveCommand(
       readonly waitName: WaitOptionName;
       readonly preferForm: boolean;
       readonly body: ToolJsonObject;
+      /** Which text of the body goes out as the number it spells. */
+      readonly numbers: TextNumbers;
       readonly sent: Extract<ReturnType<typeof commandSent>, { ok: true }>;
     }
   | {
@@ -325,20 +328,32 @@ export async function validateAndResolveCommand(
     };
   }
 
-  const issues = schemaIssues(
+  const { idProperty } = found.command;
+  const schema = { $ref: found.command.schema };
+  const misread = schemaIssues(
     body,
-    { $ref: found.command.schema },
+    schema,
     manifest.$defs,
-    aggregateId !== undefined ? found.command.idProperty : undefined,
+    aggregateId !== undefined ? idProperty : undefined,
   );
-  if (issues.length > 0) {
+  const numbers = sentNumbers(
+    // As the client sends it: the id it fills in may be a number too.
+    aggregateId === undefined || idProperty === undefined
+      ? body
+      : { [idProperty]: aggregateId, ...body },
+    schema,
+    manifest.$defs,
+    serviceResolved.endpoint.bodyNumbers?.[found.fullName],
+  );
+  const issues = [...misread, ...(numbers.ok ? [] : numbers.issues)];
+  if (issues.length > 0 || !numbers.ok) {
     return {
       ok: false,
       code: 'validation_failed',
       message: issues.join(' '),
       details: { issues },
       hints: [
-        `Call catalog_discover(action: "command_schema", command: "${found.fullName}") to inspect required fields, types, and exact-number string formats (int64/bigint/decimal).`,
+        `Call catalog_discover(action: "command_schema", command: "${found.fullName}") to inspect required fields, types, and exact numbers (int64/bigint/decimal), whose digits are passed as strings.`,
       ],
     };
   }
@@ -370,6 +385,7 @@ export async function validateAndResolveCommand(
     waitName,
     preferForm,
     body,
+    numbers: numbers.marks,
     sent,
   };
 }

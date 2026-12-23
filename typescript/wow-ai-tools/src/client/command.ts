@@ -364,9 +364,7 @@ export function createWowCommandTool(
           registry.clientOptionsOf(endpoint.endpoint),
           {
             manifest: checked.manifest,
-            ...(endpoint.endpoint.bodyNumbers === undefined
-              ? {}
-              : { textNumbers: endpoint.endpoint.bodyNumbers }),
+            textNumbers: { [checked.resolved.fullName]: checked.numbers },
           },
         );
         const requestId = newRequestId();
