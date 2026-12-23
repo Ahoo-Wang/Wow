@@ -72,7 +72,9 @@ object ClickHouseContainers {
         null -> "NULL"
         is String -> "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
         is Boolean -> value.toString()
-        is Long, is Int, is Double, is Float -> value.toString()
+        is Long, is Int -> value.toString()
+        // By its bits: ClickHouse reads the text of some doubles as the one beside it (#10805).
+        is Double -> "reinterpretAsFloat64(toUInt64(${value.toRawBits().toULong()}))"
         is BigDecimal -> value.toPlainString()
         is Instant -> {
             val seconds = Math.multiplyExact(value.epochSecond, MICROS)
