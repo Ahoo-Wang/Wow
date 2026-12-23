@@ -12,6 +12,7 @@
  */
 
 import type {
+  AnalysisMetric,
   BoxplotSpec,
   CalendarSpec,
   CandlestickSpec,
@@ -64,6 +65,8 @@ export interface SlotShape {
   metrics: string[];
   /** The metrics a mark can measure: every one that is not a moment. */
   quantities: string[];
+  /** Looks up a quantity metric by alias (`undefined` for absent or moment metrics). */
+  quantityOf: (alias: string) => AnalysisMetric | undefined;
   /** Each field's five numbers the quantities hold (`fiveNumberSets`). */
   fiveNumbers: FiveNumbers[];
   /** Each field's four numbers of a candle the quantities hold (`ohlcSets`). */
@@ -483,7 +486,7 @@ export function boxplotSlots(
 ): BoxplotSpec {
   return {
     category: slot(spec?.category, shape.groups),
-    ...boxSet(spec, shape.fiveNumbers),
+    ...boxSet(spec, shape.fiveNumbers, shape.quantityOf),
   };
 }
 
@@ -494,7 +497,7 @@ export function candlestickSlots(
 ): CandlestickSpec {
   return {
     x: slot(spec?.x, shape.dateGroups),
-    ...ohlcSet(spec, shape.ohlc),
+    ...ohlcSet(spec, shape.ohlc, shape.quantityOf),
   };
 }
 
