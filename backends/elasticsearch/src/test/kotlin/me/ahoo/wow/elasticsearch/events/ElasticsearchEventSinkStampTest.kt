@@ -252,17 +252,23 @@ class ElasticsearchEventSinkStampTest {
     }
 
     @Test
-    fun `a record whose document the copy that was read lacks is retried`(): Unit = runBlocking {
-        hold(1..2)
-        index.behind = { id -> id == id(2) }
-        val again = listOf(record(2, "sales"))
-        assertThrownBy<StorageUnavailableException> { runBlocking { sink.write(again) } }
-            .hasMessageContaining(id(2))
-            .hasMessageContaining("[p_wow_events__shop__order]")
-        index.behind = { false }
-        sink.write(again)
-        departments(1..2).assert().containsExactly("sales" to 1, "sales" to 2)
-    }
+    fun `a record whose document the copy that was read lacks is retried, nothing stamped by it before`(): Unit =
+        runBlocking {
+            hold(1..2)
+            // Another Sink created 3 with the attributes of a later version, and stopped before it stamped them.
+            index.put(id(3), ElasticsearchEventDocuments.document(record(3, "eng", asOf = 5)))
+            // The copy lags behind for the look at 3, and has caught up by a read of whole documents.
+            index.behind = { id -> id == id(3) && index.wholeReads().isEmpty() }
+            val again = listOf(record(3, "sales"))
+            assertThrownBy<StorageUnavailableException> { runBlocking { sink.write(again) } }
+                .hasMessageContaining(id(3))
+                .hasMessageContaining("[p_wow_events__shop__order]")
+            index.wholeReads().assert().isEmpty()
+
+            index.behind = { false }
+            sink.write(again)
+            departments(1..3).assert().containsExactly(*Array(3) { "eng" to 5 })
+        }
 
     @Test
     fun `a change stamps every document also when a walk stamped the last of them before`(): Unit = runBlocking {
