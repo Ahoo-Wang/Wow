@@ -29,6 +29,7 @@ export interface ShownView {
   readonly scope: ViewScope;
   readonly definitionId: string;
   readonly revision: string;
+  readonly stored?: true;
 }
 
 export interface ShownRuntime {
