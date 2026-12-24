@@ -18,9 +18,13 @@ import {
   FrameworkErrorCodes,
   QueryModelClient,
   SnapshotQueryClient,
+  textNumbersBy,
   textNumbersFromDescriptor,
+  textNumbersMap,
+  textNumbersOr,
   type DatasetEntry,
   type DatasetListResult,
+  type TextNumbers,
   type ViewStoreCapabilities,
 } from '../src/index.js';
 import {
@@ -409,11 +413,13 @@ describe('withDescriptor of a client given its own marks (#10453)', () => {
     ]);
   });
 
-  it('reads by the last of several descriptors, and by the marks it was given whatever they say', async () => {
-    const dataset = (path: string) =>
-      sampleDescriptor([{ path, types: [QueryValueTypes.INTEGER] }]);
+  it('reads by the last of several descriptors, with given marks deciding for the fields they name (#10722)', async () => {
+    const dataset = (...paths: readonly string[]) =>
+      sampleDescriptor(
+        paths.map(path => ({ path, types: [QueryValueTypes.INTEGER] })),
+      );
     const answer = `{"list":[{"id":${WIDE},"ticket":${WIDE}}],"limited":false}`;
-    const read = async (marks?: { id: true }) => {
+    const read = async (marks?: TextNumbers) => {
       stubFetch(() => jsonText(answer));
       const twice = new DatasetClient(clientOpts())
         .dataset('shop', 'orders', marks)
@@ -422,9 +428,384 @@ describe('withDescriptor of a client given its own marks (#10453)', () => {
       return (await twice.list({ filter: filter.matchAll() })).list;
     };
     expect(await read()).toEqual([{ id: Number(WIDE), ticket: WIDE }]);
-    expect(await read({ id: true })).toEqual([
-      { id: WIDE, ticket: Number(WIDE) },
+    expect(await read({ id: true })).toEqual([{ id: WIDE, ticket: WIDE }]);
+    expect(await read({ id: {} })).toEqual([
+      { id: Number(WIDE), ticket: WIDE },
     ]);
+
+    // A later descriptor replaces an earlier descriptor's marks while keeping
+    // the client's given marks; safe integers in unnamed fields stay numbers.
+    const chained = new DatasetClient(clientOpts())
+      .dataset('shop', 'orders', { id: true })
+      .withDescriptor(dataset('stale'))
+      .withDescriptor(dataset('ticket'));
+    stubFetch(() =>
+      jsonText(
+        `{"list":[{"id":5,"stale":${WIDE},"ticket":${WIDE}},{"id":5,"stale":42,"ticket":42}],"limited":false}`,
+      ),
+    );
+    expect((await chained.list({ filter: filter.matchAll() })).list).toEqual([
+      { id: '5', stale: Number(WIDE), ticket: WIDE },
+      { id: '5', stale: 42, ticket: 42 },
+    ]);
+    expect(chained.readsNumberExactly('id')).toBe(true);
+    expect(chained.readsNumberExactly('ticket')).toBe(true);
+    expect(chained.readsNumberExactly('stale')).toBe(false);
+  });
+
+  it('merges partial given marks with descriptor marks across nested arrays, maps, unions, lazy marks, snapshots, and events (#10722)', async () => {
+    const DECIMAL = '12345678901234567.89';
+
+    // Nested objects, arrays, decimals, and filter operands on unnamed fields.
+    const linesDescriptor = sampleDescriptor(
+      [
+        { path: 'lines.amount', types: [QueryValueTypes.DECIMAL] },
+        { path: 'lines.skuId', types: [QueryValueTypes.INTEGER] },
+        { path: 'total', types: [QueryValueTypes.DECIMAL] },
+      ],
+      { elements: [{ path: 'lines', filter: true, aggregate: true }] },
+    );
+    const linesClient = new DatasetClient(clientOpts())
+      .dataset('shop', 'orders', { lines: { '*': { amount: true } } })
+      .withDescriptor(linesDescriptor);
+    const { requests } = stubFetch(() =>
+      jsonText(
+        `{"list":[{"total":${DECIMAL},"lines":[{"amount":5,"skuId":${WIDE}},{"amount":2.5,"skuId":42}]}],"limited":false}`,
+      ),
+    );
+    expect(
+      (
+        await linesClient.list({
+          filter: filter.eq('lines.skuId', WIDE),
+        })
+      ).list,
+    ).toEqual([
+      {
+        total: DECIMAL,
+        lines: [
+          { amount: '5', skuId: WIDE },
+          { amount: '2.5', skuId: 42 },
+        ],
+      },
+    ]);
+    expect(requests[0]!.text).toContain(`"value":${WIDE}`);
+
+    // Snapshot client with partial state marks + descriptor declaring another state & access field.
+    const snapshotDescriptor = {
+      ...described,
+      fields: [
+        ...described.fields,
+        field('state.ticket', [QueryValueTypes.INTEGER]),
+        field('access.level', [QueryValueTypes.INTEGER]),
+      ],
+    } as unknown as QueryModelDescriptor;
+    const snapshots = new SnapshotQueryClient(
+      ORDER,
+      clientOpts(),
+    ).withDescriptor(snapshotDescriptor);
+    stubFetch(() =>
+      jsonText(
+        `{"list":[{"state":{"quantity":5,"price":2.50,"ticket":${WIDE}},"access":{"level":${WIDE}}}],"limited":false}`,
+      ),
+    );
+    expect((await snapshots.list({ filter: filter.matchAll() })).list).toEqual([
+      {
+        state: { quantity: '5', price: '2.50', ticket: WIDE },
+        access: { level: WIDE },
+      },
+    ]);
+
+    // Event client with named event marks + `events` descriptor declaring another body field.
+    const eventsDescriptor = {
+      model: QueryModels.EVENT_STREAM,
+      version: 'sha256:1',
+      fields: [
+        field('events.body.amount', [QueryValueTypes.INTEGER]),
+        field('events.body.ticket', [QueryValueTypes.INTEGER]),
+      ],
+      elements: [{ path: 'events' }],
+      dynamic: [],
+    } as unknown as QueryModelDescriptor;
+    const commits = new EventQueryClient(ORDER, clientOpts()).withDescriptor(
+      eventsDescriptor,
+    );
+    stubFetch(() =>
+      jsonText(
+        `{"list":[{"events":[` +
+          `{"name":"shop.order.OrderPaid","body":{"amount":5,"ticket":${WIDE}}},` +
+          `{"name":"shop.order.OrderNoted","body":{"amount":${WIDE},"ticket":5}},` +
+          `{"name":"wow.schedule.ScheduleSet","body":{"rule":{"epochMillis":${WIDE}},"command":{"id":${WIDE}}}}` +
+          `]}],"limited":false}`,
+      ),
+    );
+    expect(
+      (await commits.list({ filter: filter.matchAll() })).list[0]!.events.map(
+        event => event.body,
+      ),
+    ).toEqual([
+      { amount: '5', ticket: WIDE },
+      { amount: WIDE, ticket: 5 },
+      { rule: { epochMillis: WIDE }, command: { id: WIDE } },
+    ]);
+
+    // Maps, textNumbersOr (both sides), textNumbersBy (both sides), and lazy recursive marks.
+    const tree: TextNumbers = {
+      id: true,
+      children: { '*': () => tree },
+    };
+    const complexDescriptor = sampleDescriptor(
+      [
+        { path: 'id', types: [QueryValueTypes.INTEGER] },
+        { path: 'ticket', types: [QueryValueTypes.INTEGER] },
+        { path: 'price', types: [QueryValueTypes.DECIMAL], exactNumber: true },
+        { path: 'price.cents', types: [QueryValueTypes.INTEGER] },
+        { path: 'price.tax', types: [QueryValueTypes.INTEGER] },
+        { path: 'fee', types: [QueryValueTypes.DECIMAL], exactNumber: true },
+        { path: 'fee.cents', types: [QueryValueTypes.INTEGER] },
+        { path: 'tags', types: [QueryValueTypes.INTEGER], exactNumber: true },
+        { path: 'items.no', types: [QueryValueTypes.INTEGER] },
+        { path: 'items.extra', types: [QueryValueTypes.INTEGER] },
+        { path: 'attrs.note', types: [QueryValueTypes.STRING] },
+        { path: 'node.extra', types: [QueryValueTypes.INTEGER] },
+      ],
+      {
+        elements: [{ path: 'items', filter: true, aggregate: true }],
+        dynamic: [
+          {
+            pattern: 'attrs.{key}',
+            types: [QueryValueTypes.INTEGER],
+            kind: QueryValueKind.SCALAR,
+            nullable: false,
+            filter: { operators: [] },
+            sort: { paged: false, cursor: false },
+            excludedKeys: [['note']],
+          },
+        ],
+      },
+    );
+    const complexClient = new DatasetClient(clientOpts())
+      .dataset('shop', 'orders', {
+        id: true,
+        price: textNumbersOr({ cents: true }),
+        fee: { cents: true },
+        tags: { '*': { code: true } },
+        items: { '*': textNumbersBy('kind', { card: { no: true } }) },
+        attrs: textNumbersMap(true, { note: {} }),
+        node: () => tree,
+      })
+      .withDescriptor(complexDescriptor);
+    stubFetch(() =>
+      jsonText(
+        `{"list":[{` +
+          `"id":5,"ticket":${WIDE},` +
+          `"price":{"cents":7,"tax":${WIDE}},` +
+          `"fee":12.50,` +
+          `"tags":[{"code":3},5],` +
+          `"items":[{"kind":"card","no":5,"extra":${WIDE}},{"kind":"other","no":${WIDE},"extra":5}],` +
+          `"attrs":{"k":5,"note":${WIDE}},` +
+          `"node":{"id":5,"extra":${WIDE},"children":[{"id":6}]}}],"limited":false}`,
+      ),
+    );
+    expect(
+      (await complexClient.list({ filter: filter.matchAll() })).list,
+    ).toEqual([
+      {
+        id: '5',
+        ticket: WIDE,
+        price: { cents: '7', tax: WIDE },
+        fee: '12.50',
+        tags: [{ code: '3' }, '5'],
+        items: [
+          { kind: 'card', no: '5', extra: WIDE },
+          { kind: 'other', no: WIDE, extra: 5 },
+        ],
+        attrs: { k: '5', note: Number(WIDE) },
+        node: { id: '5', extra: WIDE, children: [{ id: '6' }] },
+      },
+    ]);
+
+    // Plain event marks merged with an `events` descriptor (`textNumbersBy` on the descriptor side).
+    const plainEvents = new QueryModelClient<{ events: { body: unknown }[] }>(
+      '/wow/shop/order/events/query',
+      clientOpts(),
+      { events: { '*': { body: { amount: true } } } },
+    ).withDescriptor(eventsDescriptor);
+    stubFetch(() =>
+      jsonText(
+        `{"list":[{"events":[` +
+          `{"name":"shop.order.OrderPaid","body":{"amount":5,"ticket":${WIDE}}},` +
+          `{"name":"wow.schedule.ScheduleSet","body":{"rule":{"epochMillis":${WIDE}},"command":{"id":${WIDE}}}}` +
+          `]}],"limited":false}`,
+      ),
+    );
+    expect(
+      (
+        await plainEvents.list({ filter: filter.matchAll() })
+      ).list[0]!.events.map(event => event.body),
+    ).toEqual([
+      { amount: '5', ticket: WIDE },
+      { rule: { epochMillis: WIDE }, command: { id: WIDE } },
+    ]);
+  });
+
+  it('replaces an earlier descriptor on top-level lazy marks (#10722)', async () => {
+    const rootTree: TextNumbers = {
+      id: true,
+      children: { '*': () => rootTree },
+    };
+    const lazyChained = new DatasetClient(clientOpts())
+      .dataset('shop', 'orders', () => rootTree)
+      .withDescriptor(
+        sampleDescriptor([{ path: 'stale', types: [QueryValueTypes.INTEGER] }]),
+      )
+      .withDescriptor(
+        sampleDescriptor([
+          { path: 'ticket', types: [QueryValueTypes.INTEGER] },
+        ]),
+      );
+    stubFetch(() =>
+      jsonText(
+        `{"list":[{"id":5,"stale":${WIDE},"ticket":${WIDE}}],"limited":false}`,
+      ),
+    );
+    expect(
+      (await lazyChained.list({ filter: filter.matchAll() })).list,
+    ).toEqual([{ id: '5', stale: Number(WIDE), ticket: WIDE }]);
+  });
+
+  it('keeps given wildcard cases when merging matching textNumbersBy marks (#10722)', async () => {
+    const eventsDescriptor = {
+      model: QueryModels.EVENT_STREAM,
+      version: 'sha256:1',
+      fields: [field('events.body.ticket', [QueryValueTypes.INTEGER])],
+      elements: [{ path: 'events' }],
+      dynamic: [],
+    } as unknown as QueryModelDescriptor;
+    const wildcardEvents = new QueryModelClient<{
+      events: { body: unknown }[];
+    }>('/wow/shop/order/events/query', clientOpts(), {
+      events: {
+        '*': textNumbersBy('name', {
+          '*': { body: { common: true } },
+        }),
+      },
+    }).withDescriptor(eventsDescriptor);
+    stubFetch(() =>
+      jsonText(
+        `{"list":[{"events":[` +
+          `{"name":"wow.schedule.ScheduleSet","body":{"common":5,"rule":{"epochMillis":${WIDE}},"command":{"id":${WIDE}}}},` +
+          `{"name":"shop.order.OrderNoted","body":{"common":5,"ticket":${WIDE}}}` +
+          `]}],"limited":false}`,
+      ),
+    );
+    expect(
+      (
+        await wildcardEvents.list({ filter: filter.matchAll() })
+      ).list[0]!.events.map(event => event.body),
+    ).toEqual([
+      { common: '5', rule: { epochMillis: WIDE }, command: { id: WIDE } },
+      { common: '5', ticket: WIDE },
+    ]);
+  });
+
+  it('preserves outer overflow scalar marks across textNumbersBy unions (#10722)', async () => {
+    const unionDescriptor = sampleDescriptor([
+      { path: 'payload', types: [QueryValueTypes.INTEGER] },
+      { path: 'payload.no', types: [QueryValueTypes.INTEGER] },
+      { path: 'payload.extra', types: [QueryValueTypes.INTEGER] },
+    ]);
+    const unionClient = new DatasetClient(clientOpts())
+      .dataset('shop', 'orders', {
+        payload: textNumbersBy('kind', { card: { no: true } }),
+      })
+      .withDescriptor(unionDescriptor);
+    stubFetch(() =>
+      jsonText(
+        `{"list":[{"payload":${WIDE}},{"payload":42},{"payload":{"kind":"card","no":5,"extra":${WIDE}}}],"limited":false}`,
+      ),
+    );
+    expect(
+      (await unionClient.list({ filter: filter.matchAll() })).list,
+    ).toEqual([
+      { payload: WIDE },
+      { payload: 42 },
+      { payload: { kind: 'card', no: '5', extra: WIDE } },
+    ]);
+  });
+
+  it('falls back to legacy wildcard marks on both sides when merging object keys (#10722)', async () => {
+    const legacyWildcard = new DatasetClient(clientOpts())
+      .dataset('shop', 'orders', { '*': true })
+      .withDescriptor(
+        sampleDescriptor([
+          { path: 'ticket', types: [QueryValueTypes.INTEGER] },
+        ]),
+      );
+    stubFetch(() => jsonText(`{"list":[{"ticket":5}],"limited":false}`));
+    expect(
+      (await legacyWildcard.list({ filter: filter.matchAll() })).list,
+    ).toEqual([{ ticket: '5' }]);
+
+    const eventsDescriptor = {
+      model: QueryModels.EVENT_STREAM,
+      version: 'sha256:1',
+      fields: [],
+      elements: [{ path: 'events' }],
+      dynamic: [],
+    } as unknown as QueryModelDescriptor;
+    const nestedCommand = new QueryModelClient<{ events: { body: unknown }[] }>(
+      '/wow/shop/order/events/query',
+      clientOpts(),
+      { events: { '*': { body: { command: { items: { x: true } } } } } },
+    ).withDescriptor(eventsDescriptor);
+    stubFetch(() =>
+      jsonText(
+        `{"list":[{"events":[{"name":"wow.schedule.ScheduleSet","body":{"command":{"items":{"x":5,"y":${WIDE}}}}}]}],"limited":false}`,
+      ),
+    );
+    expect(
+      (
+        await nestedCommand.list({ filter: filter.matchAll() })
+      ).list[0]!.events.map(event => event.body),
+    ).toEqual([{ command: { items: { x: '5', y: WIDE } } }]);
+
+    // Merging textNumbersMap on one side with legacy `'*'` on the other preserves both.
+    const wildcardOverMap = new DatasetClient(clientOpts())
+      .dataset('shop', 'orders', { attrs: { '*': true } })
+      .withDescriptor(
+        sampleDescriptor([], {
+          dynamic: [
+            {
+              pattern: 'attrs.{key}',
+              types: [QueryValueTypes.INTEGER],
+              kind: QueryValueKind.SCALAR,
+              nullable: false,
+              filter: { operators: [] },
+              sort: { paged: false, cursor: false },
+            },
+          ],
+        }),
+      );
+    stubFetch(() => jsonText(`{"list":[{"attrs":{"k":5}}],"limited":false}`));
+    expect(
+      (await wildcardOverMap.list({ filter: filter.matchAll() })).list,
+    ).toEqual([{ attrs: { k: '5' } }]);
+
+    const mapOverUndeclared = new QueryModelClient<{
+      events: { body: unknown }[];
+    }>('/wow/shop/order/events/query', clientOpts(), {
+      events: { '*': { body: { command: textNumbersMap({ a: true }) } } },
+    }).withDescriptor(eventsDescriptor);
+    stubFetch(() =>
+      jsonText(
+        `{"list":[{"events":[{"name":"wow.schedule.ScheduleSet","body":{"command":{"k":{"a":5,"b":${WIDE}}}}}]}],"limited":false}`,
+      ),
+    );
+    expect(
+      (
+        await mapOverUndeclared.list({ filter: filter.matchAll() })
+      ).list[0]!.events.map(event => event.body),
+    ).toEqual([{ command: { k: { a: '5', b: WIDE } } }]);
   });
 
   it('keeps `{}`, which reads every number as JSON does', async () => {

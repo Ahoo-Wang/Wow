@@ -476,6 +476,7 @@ function SortEntry({
 /** Flips one entry, reading an unreadable direction as ascending first. */
 function flip(entry: RecordSort): RecordSort {
   return {
+    ...entry,
     field: entry.field,
     direction:
       directionOf(entry.direction) === SortDirections.ASC

@@ -36,6 +36,78 @@ import { isRecordObject } from './text.js';
 
 const IMAGE_FITS: ReadonlySet<string> = new Set(['contain', 'cover']);
 const CONTENT_KEYS = ['content', 'src', 'alt', 'fit', 'href', 'items'] as const;
+const ADD_PANEL_UPDATE_ONLY = ['layout', 'presentation', 'click'] as const;
+const VIEW_ONLY_UPDATE_KEYS = ['presentation', 'click', 'instanceId'] as const;
+
+/** Refuses update-only panelSpec members on `add_panel` before a panel is added. */
+export function addPanelMemberError(
+  spec: Readonly<Record<string, unknown>>,
+): { readonly message: string; readonly hint: string } | null {
+  const rejected = ADD_PANEL_UPDATE_ONLY.filter(key => spec[key] !== undefined);
+  if (rejected.length === 0) return null;
+  return {
+    message: `action="add_panel" does not accept ${rejected.map(key => `panelSpec.${key}`).join(', ')}.`,
+    hint: 'Add the panel first, then call dashboard_control(action: "update_panel", panelId: "<new panelId>", panelSpec: { ... }) with layout, presentation, or click.',
+  };
+}
+
+/** Resolves and checks `tabId` / `panelSpec.tabId` for `add_panel`. */
+export function resolveAddPanelTabId(
+  argTabId: unknown,
+  specTabId: unknown,
+):
+  | { readonly ok: true; readonly tabId: string | undefined }
+  | { readonly ok: false; readonly message: string; readonly hint?: string } {
+  const check = (value: unknown, label: string) =>
+    value !== undefined && (typeof value !== 'string' || value.trim() === '')
+      ? `${label} must be a non-empty string.`
+      : null;
+  const bad = check(argTabId, 'tabId') ?? check(specTabId, 'panelSpec.tabId');
+  if (bad) return { ok: false, message: bad };
+  if (
+    typeof argTabId === 'string' &&
+    typeof specTabId === 'string' &&
+    argTabId !== specTabId
+  ) {
+    return {
+      ok: false,
+      message: `tabId ("${argTabId}") and panelSpec.tabId ("${specTabId}") must not differ.`,
+      hint: 'Pass the target tab ID once (either tabId or panelSpec.tabId).',
+    };
+  }
+  return {
+    ok: true,
+    tabId:
+      typeof argTabId === 'string'
+        ? argTabId
+        : (specTabId as string | undefined),
+  };
+}
+
+/** Refuses `owned` on any panel and view-only members on non-view panels in `update_panel`. */
+export function updatePanelMemberError(
+  existing: DashboardPanel,
+  spec: Readonly<Record<string, unknown>>,
+): { readonly message: string; readonly hint: string } | null {
+  if (spec.owned !== undefined) {
+    return {
+      message: 'panelSpec.owned cannot be updated via update_panel.',
+      hint: 'Edit the owned view directly, or remove and add a new panel.',
+    };
+  }
+  if (existing.kind !== 'view') {
+    const viewOnly = VIEW_ONLY_UPDATE_KEYS.filter(
+      key => spec[key] !== undefined,
+    );
+    if (viewOnly.length > 0) {
+      return {
+        message: `View-only field(s) (${viewOnly.join(', ')}) cannot be updated on ${existing.kind} panel "${existing.id}".`,
+        hint: 'presentation, click, and instanceId apply only to view panels.',
+      };
+    }
+  }
+  return null;
+}
 
 function urlRefused(
   where: string,

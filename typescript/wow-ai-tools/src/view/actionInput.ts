@@ -31,13 +31,44 @@ import type { ToolLocale } from './titles.js';
 import type { RecordSurfaceBinding, WorkbenchActionPlace } from './types.js';
 import { formatBoundedList, formatUnknownArg, resolveText } from './text.js';
 
-/** The record keys an argument names, or `undefined` when it is no list. */
-export function parseRowKeys(raw: unknown): RecordKey[] | undefined {
-  return Array.isArray(raw)
-    ? raw.filter(
-        (e): e is RecordKey => typeof e === 'string' || typeof e === 'number',
-      )
-    : undefined;
+/** Result of parsing `rowKeys`: omitted/null (`undefined`), valid keys, or refusal. */
+export type RowKeysParseOutcome =
+  { readonly ok: true; readonly keys: RecordKey[] | undefined } | InputRefusal;
+
+function describeRowKeyArg(value: unknown): string {
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'number') return String(value);
+  return formatUnknownArg(value) ?? String(value);
+}
+
+/**
+ * The record keys an argument names: `undefined` when omitted or `null`,
+ * or refused with `invalid_arguments` when given a non-array or an entry
+ * that is neither a string nor a finite number.
+ */
+export function parseRowKeys(raw: unknown): RowKeysParseOutcome {
+  if (raw === undefined || raw === null) return { ok: true, keys: undefined };
+  if (!Array.isArray(raw)) {
+    return refusedArgument(
+      `rowKeys must be a list of strings or numbers, got ${describeRowKeyArg(raw)}.`,
+      'Pass rowKeys as an array of string or number record keys, or omit it to use the current selection.',
+    );
+  }
+  const keys: RecordKey[] = [];
+  for (let index = 0; index < raw.length; index++) {
+    const entry: unknown = raw[index];
+    if (
+      typeof entry !== 'string' &&
+      !(typeof entry === 'number' && Number.isFinite(entry))
+    ) {
+      return refusedArgument(
+        `rowKeys[${index}] must be a string or number, got ${describeRowKeyArg(entry)}.`,
+        'Pass rowKeys as an array of string or number record keys (e.g. ["o1", 303]).',
+      );
+    }
+    keys.push(entry);
+  }
+  return { ok: true, keys };
 }
 
 /** The place an argument names, or `undefined` for none of the four. */

@@ -42,18 +42,21 @@ import {
   dealsDefinition,
   dealsKanban,
   kanbanConfig,
+  manyStagesDefinition,
+  manyStagesKanban,
 } from './fixtures/kanban.js';
 import { AggregationFunction } from '@ahoo-wang/wow-client/dsl';
 
 async function openKanban(
   source: ViewSource = memorySource(DEALS),
   definition = dealsDefinition(),
+  instance = dealsKanban,
 ) {
   const engine = new ViewEngine({
     resources: resourcesOf([definition], () => source),
-    store: new MemoryViewStore({ instances: [dealsKanban] }),
+    store: new MemoryViewStore({ instances: [instance] }),
   });
-  const runtime = (await engine.open(dealsKanban.id)) as RecordViewRuntime;
+  const runtime = (await engine.open(instance.id)) as RecordViewRuntime;
   await vi.waitFor(() =>
     expect(runtime.getSnapshot().query.status).toBe('success'),
   );
@@ -100,6 +103,45 @@ describe('a kanban run', () => {
         severity: 'warning',
       }),
     ]);
+    runtime.dispose();
+  });
+
+  // #10664: nothing is asked for a folded lane, and「其他」does not hold its
+  // records either, so the answer says how many lanes it is short of.
+  it('says how many lanes the default folded away', async () => {
+    const runtime = await openKanban(
+      memorySource(DEALS),
+      manyStagesDefinition(),
+      manyStagesKanban,
+    );
+    expect(runtime.getSnapshot().result?.data.issues).toEqual([
+      {
+        code: 'runtime.kanban.lanes-folded',
+        severity: 'note',
+        path: ['kanban'],
+        params: { count: 2 },
+      },
+    ]);
+    runtime.dispose();
+  });
+
+  it('counts the options a reader folded, not a value that is none any more', async () => {
+    const runtime = await openKanban(memorySource(DEALS), dealsDefinition(), {
+      ...dealsKanban,
+      config: kanbanConfig({
+        pageSize: 2,
+        kanban: { lane: 'stage', hidden: ['WON', 'GONE'] },
+      }),
+    });
+    const issues = () => runtime.getSnapshot().result?.data.issues;
+    expect(issues()).toMatchObject([{ params: { count: 1 } }]);
+    // A lane's next page answers for the same lanes.
+    const lead = lanesOf(runtime)[0]!;
+    runtime.loadLane(lead.id);
+    await vi.waitFor(() =>
+      expect(keys(lanesOf(runtime)[0])).toEqual(['d-1', 'd-2', 'd-3']),
+    );
+    expect(issues()).toMatchObject([{ params: { count: 1 } }]);
     runtime.dispose();
   });
 

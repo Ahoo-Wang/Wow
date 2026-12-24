@@ -518,7 +518,8 @@ function lastPeriod(
   if (timed.length === 0) return undefined;
   let ended = timed.length - 1;
   while (ended >= 0 && !timed[ended].span.ended) ended -= 1;
-  const index = ended === -1 ? timed.length - 1 : ended;
+  const open = timed.find(entry => !entry.span.ended);
+  const index = ended === -1 ? 0 : ended;
   const at = timed[index];
   const before = timed[index - 1];
   const adjacent =
@@ -548,9 +549,7 @@ function lastPeriod(
         : {}),
       unit: axis.unit,
       ...(ended === -1 ? { unfinished: true as const } : {}),
-      ...(index < timed.length - 1
-        ? { skipped: timed[timed.length - 1].row[x] }
-        : {}),
+      ...(ended !== -1 && open ? { skipped: open.row[x] } : {}),
       ...(adjacent && !matched ? { unmatched: true as const } : {}),
       ...(matched
         ? {
@@ -582,6 +581,7 @@ function yearAgo(
   delete period.previous;
   delete period.change;
   delete period.unmatched;
+  delete period.mixedCurrency;
   const alias = yearAgoAlias(metric);
   // The year-ago value is the metric's own, under another alias.
   const entry = config.metrics.find(one => one.alias === metric);
@@ -649,15 +649,15 @@ export function periodRollover(
   if (!axis) return undefined;
   const buckets = trendRows(trend.x, axis, config, rows, context);
   const window = askedWindow(config, axis.field, context);
-  for (let index = buckets.length - 1; index >= 0; index -= 1) {
+  for (const bucket of buckets) {
     const span = bucketSpan(
       axis,
-      buckets[index][trend.x],
+      bucket[trend.x],
       context.timeZone,
       context.now,
       window,
     );
-    if (span) return span.left;
+    if (span && !span.ended) return span.left;
   }
   return undefined;
 }

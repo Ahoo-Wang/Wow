@@ -45,8 +45,11 @@ import {
   type RecordViewConfig,
   type RecordViewRuntime,
   type ViewEphemeralState,
+  type ViewLocation,
+  type ViewRouter,
   type ViewRouteState,
 } from '../src/index.js';
+import { useState } from 'react';
 import { FilterOperators, SortDirections } from '../src/model/wire.js';
 import { useReactRouter } from '../src/react-router/index.js';
 import {
@@ -66,6 +69,7 @@ import {
 } from '../src/ui/workbench/viewAddress.js';
 import {
   analysisConfig,
+  deferred,
   mine,
   ordersDefinition,
   recordConfig,
@@ -161,6 +165,7 @@ function renderRouted(
     viewsInAddress?: boolean;
     stateInAddress?: boolean;
     element?: React.ReactNode;
+    loader?: () => Promise<null> | null;
   } = {},
 ) {
   function Shell() {
@@ -185,9 +190,20 @@ function renderRouted(
       </ViewHost>
     );
   }
-  const router = createMemoryRouter([{ path: '*', element: <Shell /> }], {
-    initialEntries: [start],
-  });
+  const router = createMemoryRouter(
+    [
+      {
+        path: '*',
+        ...(options.loader
+          ? { loader: options.loader, HydrateFallback: () => null }
+          : {}),
+        element: <Shell />,
+      },
+    ],
+    {
+      initialEntries: [start],
+    },
+  );
   const view = render(<RouterProvider router={router} />);
   return { router, view };
 }
@@ -793,5 +809,337 @@ describe('DataWorkbench URL state sync (UI-19 / #9286)', () => {
     expectTypeOf<ViewRouteState['views']>().toEqualTypeOf<
       Record<string, ViewEphemeralState> | undefined
     >();
+  });
+
+  it('restores a link carrying a "has a value" filter on an emptyIsMissing field alongside other conditions (#10677)', async () => {
+    const base = ordersDefinition({ views: [] });
+    const withEmptyIsMissing = {
+      ...base,
+      fields: [
+        ...base.fields,
+        {
+          name: 'memberId',
+          label: 'Member',
+          kind: 'string' as const,
+          emptyIsMissing: true,
+        },
+      ],
+    };
+    const rows = [
+      {
+        id: 'o-1',
+        status: 'PAID',
+        amount: 300,
+        warehouse: 'CN',
+        memberId: 'm-1',
+      },
+      {
+        id: 'o-2',
+        status: 'PAID',
+        amount: 100,
+        warehouse: 'EU',
+        memberId: null,
+      },
+      {
+        id: 'o-3',
+        status: 'PENDING',
+        amount: 200,
+        warehouse: 'CN',
+        memberId: 'm-2',
+      },
+    ];
+    const engine = new ViewEngine({
+      resources: [
+        { definition: withEmptyIsMissing, source: memorySource(rows) },
+      ],
+      store: new MemoryViewStore({ instances: [ORDERS_VIEW_1] }),
+    });
+
+    const filter: FilterTree = {
+      op: 'and',
+      children: [
+        {
+          field: 'memberId',
+          operator: FilterOperators.IS_NOT_NULL,
+          value: null,
+        },
+        { field: 'status', operator: FilterOperators.IN, value: ['PAID'] },
+      ],
+    };
+    const encoded = encodeURIComponent(
+      JSON.stringify({ 'orders-1': { filter } }),
+    );
+    renderRouted(engine, `/orders?views=${encoded}`, { viewsInAddress: true });
+
+    // Only o-1 matches both `memberId IS_NOT_NULL` and `status IN ['PAID']`.
+    await waitFor(() => {
+      const shown = screen.getAllByRole('row');
+      expect(shown).toHaveLength(2); // 1 header + o-1
+      expect(shown[1]!.textContent).toContain('300');
+    });
+
+    // Direct validation check: IS_NULL and IS_EMPTY_STRING notes also pass,
+    // while a real error on another condition still drops the filter.
+    const rt = await engine.open('orders-1');
+    for (const operator of [
+      FilterOperators.IS_NOT_NULL,
+      FilterOperators.IS_NULL,
+      FilterOperators.IS_EMPTY_STRING,
+    ]) {
+      const noteFilter: FilterTree = {
+        op: 'and',
+        children: [{ field: 'memberId', operator, value: null }],
+      };
+      expect(
+        resolveViewEphemeralPatch(
+          { filter: noteFilter },
+          rt as never,
+          ORDERS_VIEW_1.config,
+        ),
+      ).toEqual({ filter: noteFilter, filterMode: 'simple' });
+    }
+    expect(
+      resolveViewEphemeralPatch(
+        {
+          filter: {
+            op: 'and',
+            children: [
+              {
+                field: 'memberId',
+                operator: FilterOperators.IS_NOT_NULL,
+                value: null,
+              },
+              {
+                field: 'removed_field',
+                operator: FilterOperators.EQ,
+                value: 'x',
+              },
+            ],
+          },
+        },
+        rt as never,
+        ORDERS_VIEW_1.config,
+      ),
+    ).toBeNull();
+
+    engine.dispose();
+  });
+
+  it('keeps both a filter and a quick sort when the data router loader is held back (#10677)', async () => {
+    const { engine, liveRecord } = createEngine();
+    let gate: ReturnType<typeof deferred<null>> | null = null;
+    const loader = () => (gate ? gate.promise : null);
+    const { router } = renderRouted(engine, '/orders', {
+      viewsInAddress: true,
+      loader,
+    });
+
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+    const rt = liveRecord('orders');
+
+    // Hold back the route loader so router.location stays at `/orders` while
+    // two rapid changes (filter, then sort) are applied.
+    gate = deferred<null>();
+
+    const paidFilter: FilterTree = {
+      op: 'and',
+      children: [
+        { field: 'status', operator: FilterOperators.IN, value: ['PAID'] },
+      ],
+    };
+    act(() => {
+      rt.edit({ filter: paidFilter });
+      rt.apply();
+    });
+    // Router has not committed the first navigation yet.
+    expect(router.state.location.search).toBe('');
+
+    // Apply a sort immediately while the first loader is still held back.
+    fireEvent.click(screen.getByRole('button', { name: /Sort by Amount/i }));
+
+    // Both filter and sort must stay in force while the loader is held back.
+    expect(rt.getSnapshot().applied.filter).toEqual(paidFilter);
+    expect(rt.getSnapshot().applied.sort).toEqual([
+      { field: 'amount', direction: SortDirections.DESC },
+    ]);
+    await waitFor(() => {
+      const shown = screen.getAllByRole('row');
+      expect(shown).toHaveLength(3); // 1 header + 2 PAID rows
+      expect(shown[1]!.textContent).toContain('300');
+      expect(shown[2]!.textContent).toContain('200');
+    });
+
+    // Release the loader: both filter and sort must stand in the address.
+    const release = gate;
+    gate = null;
+    await act(async () => {
+      release.resolve(null);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(
+        readAddressViews(router.state.location.search)['orders-1'],
+      ).toEqual({
+        filter: paidFilter,
+        sort: [{ field: 'amount', direction: SortDirections.DESC }],
+      });
+    });
+    expect(rt.getSnapshot().applied.filter).toEqual(paidFilter);
+    expect(rt.getSnapshot().applied.sort).toEqual([
+      { field: 'amount', direction: SortDirections.DESC },
+    ]);
+
+    // Starting from clean `/orders`, apply a filter then revert before the
+    // loader settles: search stays `''`, and once the loader commits the
+    // revert, navigating externally to the aborted filter's URL must restore it.
+    await act(async () => {
+      await router.navigate('/orders');
+    });
+    await waitFor(() => {
+      expect(router.state.location.search).toBe('');
+      expect(screen.getAllByRole('row')).toHaveLength(4);
+    });
+
+    gate = deferred<null>();
+    const pendingFilter: FilterTree = {
+      op: 'and',
+      children: [
+        { field: 'status', operator: FilterOperators.IN, value: ['PENDING'] },
+      ],
+    };
+    act(() => {
+      rt.edit({ filter: pendingFilter });
+      rt.apply();
+    });
+    act(() => {
+      rt.revert();
+    });
+    const release2 = gate;
+    gate = null;
+    await act(async () => {
+      release2.resolve(null);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        new URLSearchParams(router.state.location.search).get(VIEWS_PARAM),
+      ).toBeNull();
+      expect(screen.getAllByRole('row')).toHaveLength(4);
+    });
+
+    // After the revert settles, navigating externally to the aborted filter's
+    // URL must restore it rather than ignoring it as a still-pending write.
+    const pendingSearch = `?views=${encodeURIComponent(
+      JSON.stringify({ 'orders-1': { filter: pendingFilter } }),
+    )}`;
+    await act(async () => {
+      await router.navigate(`/orders${pendingSearch}`);
+    });
+    await waitFor(() => {
+      expect(rt.getSnapshot().applied.filter).toEqual(pendingFilter);
+      expect(screen.getAllByRole('row')).toHaveLength(2); // 1 header + 1 PENDING row
+    });
+
+    // A subsequent change still syncs to `?views=`.
+    act(() => {
+      rt.edit({ filter: paidFilter });
+      rt.apply();
+    });
+    await waitFor(() =>
+      expect(
+        readAddressViews(router.state.location.search)['orders-1']?.filter,
+      ).toEqual(paidFilter),
+    );
+
+    engine.dispose();
+  });
+
+  it('ignores an intermediate router address while a newer write is still in flight (#10677)', async () => {
+    const { engine, liveRecord } = createEngine();
+    const sent: { path: string; state?: unknown }[] = [];
+    let pushLocation!: (next: ViewLocation) => void;
+
+    function DeferredRouterHost() {
+      const [location, setLocation] = useState<ViewLocation>({
+        pathname: '/orders',
+        search: '',
+        state: undefined,
+      });
+      pushLocation = setLocation;
+      const router: ViewRouter = {
+        location,
+        go(path, options) {
+          sent.push({ path, state: options?.state });
+        },
+      };
+      return (
+        <ViewHost
+          engine={engine}
+          router={router}
+          colorMode="host"
+          viewsInAddress
+        >
+          <DataWorkbench definitionId="orders" />
+        </ViewHost>
+      );
+    }
+
+    render(<DeferredRouterHost />);
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+    const rt = liveRecord('orders');
+
+    const paidFilter: FilterTree = {
+      op: 'and',
+      children: [
+        { field: 'status', operator: FilterOperators.IN, value: ['PAID'] },
+      ],
+    };
+    act(() => {
+      rt.edit({ filter: paidFilter });
+      rt.apply();
+    });
+    expect(sent).toHaveLength(1);
+
+    act(() => {
+      rt.edit({ sort: [{ field: 'amount', direction: SortDirections.DESC }] });
+      rt.apply();
+    });
+    expect(sent).toHaveLength(2);
+
+    // Router commits the first (intermediate) address while the second is still pending.
+    const toLocation = (entry: {
+      path: string;
+      state?: unknown;
+    }): ViewLocation => {
+      const q = entry.path.indexOf('?');
+      return {
+        pathname: q < 0 ? entry.path : entry.path.slice(0, q),
+        search: q < 0 ? '' : entry.path.slice(q),
+        state: entry.state,
+      };
+    };
+    act(() => pushLocation(toLocation(sent[0]!)));
+
+    // Neither filter nor sort is reverted, and the second write is not re-sent.
+    expect(rt.getSnapshot().applied.filter).toEqual(paidFilter);
+    expect(rt.getSnapshot().applied.sort).toEqual([
+      { field: 'amount', direction: SortDirections.DESC },
+    ]);
+    expect(sent).toHaveLength(2);
+
+    // Once the router commits the second address, Back to '' resets to saved.
+    act(() => pushLocation(toLocation(sent[1]!)));
+    act(() =>
+      pushLocation({ pathname: '/orders', search: '', state: undefined }),
+    );
+    await waitFor(() => {
+      expect(rt.getSnapshot().applied.filter).toEqual(
+        ORDERS_VIEW_1.config.filter,
+      );
+      expect(rt.getSnapshot().applied.sort).toEqual(ORDERS_VIEW_1.config.sort);
+    });
+
+    engine.dispose();
   });
 });

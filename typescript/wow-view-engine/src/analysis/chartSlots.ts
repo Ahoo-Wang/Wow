@@ -82,16 +82,20 @@ export function fitChartSlots(
   moments: ReadonlySet<string> = NO_MOMENTS,
   measures: ReadonlyMap<string, string> = NO_MEASURES,
 ): ChartSpec {
-  const quantities = metrics
-    .filter(metric => !moments.has(metric.alias))
-    .map(metric => metric.alias);
+  const quantityMetrics = metrics.filter(metric => !moments.has(metric.alias));
+  const quantities = quantityMetrics.map(metric => metric.alias);
+  const quantityByAlias = new Map(
+    quantityMetrics.map(metric => [metric.alias, metric]),
+  );
+  const quantityAliases = new Set(quantities);
   const shape: SlotShape = {
     measures,
     groups: groups.map(group => group.alias),
     metrics: metrics.map(metric => metric.alias),
     quantities,
-    fiveNumbers: fiveNumberSets(metrics, new Set(quantities)),
-    ohlc: ohlcSets(metrics, new Set(quantities)),
+    quantityOf: alias => quantityByAlias.get(alias),
+    fiveNumbers: fiveNumberSets(metrics, quantityAliases),
+    ohlc: ohlcSets(metrics, quantityAliases),
     additive: new Set(
       metrics.filter(isAdditiveMetric).map(metric => metric.alias),
     ),

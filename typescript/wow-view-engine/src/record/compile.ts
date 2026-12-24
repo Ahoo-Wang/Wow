@@ -37,6 +37,7 @@ import {
 } from '../model/index.js';
 import {
   compileFilter,
+  missingCurrencyFilter,
   type FieldKindRegistry,
   type FilterCompileContext,
 } from '../filter/index.js';
@@ -338,6 +339,9 @@ export function summaryMetrics(
         currency.count,
       ),
       aggregation.any(currency.field, currency.code),
+      aggregation.count(currency.missing, {
+        filter: missingCurrencyFilter(summary.field, currency.field),
+      }),
     );
   }
   return metrics;

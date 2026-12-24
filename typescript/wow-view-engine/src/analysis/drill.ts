@@ -13,6 +13,7 @@
 
 import type { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
 import {
+  exactDecimalSum,
   sameFilterType,
   sameJson,
   type AggregationDateUnitName,
@@ -33,6 +34,7 @@ import {
   isSimpleTree,
   operatorsOf,
   readInstant,
+  readNumber,
   resolveDateTimeRange,
   type FieldKind,
   type FieldKindRegistry,
@@ -392,13 +394,24 @@ function conditionsOf(
     }
     case AggregationGroupTypes.HISTOGRAM: {
       if (group.field === undefined) return null;
-      if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+      if (
+        typeof value !== 'number' ||
+        !Number.isFinite(value) ||
+        typeof group.interval !== 'number' ||
+        !(group.interval > 0)
+      )
+        return null;
+      // Add in decimals so binary drift (0.2 + 0.1 = 0.30000000000000004)
+      // never pulls the next band's edge into this one (#10772).
+      const sum = exactDecimalSum([value, group.interval]);
+      const upper = sum === null ? undefined : readNumber(sum, field);
+      if (upper === undefined) return null;
       return [
         { field: group.field, operator: FilterOperators.GTE, value },
         {
           field: group.field,
           operator: FilterOperators.LT,
-          value: value + group.interval,
+          value: upper,
         },
       ];
     }

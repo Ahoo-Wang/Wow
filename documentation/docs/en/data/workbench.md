@@ -26,7 +26,7 @@ A record view lists records, one row each.
 
 **Read the result.**
 
-- **Layout** switches between **Table**, **Cards** and, where records move through stages, **Kanban**, one column per stage.
+- **Layout** switches between **Table**, **Cards** and, where records move through stages, **Kanban**, one lane per stage. It shows up to 12 lanes and folds the rest away; choose which in **Kanban settings**. The records of a folded lane are not shown.
 - **Columns** chooses the columns and their order; drag a header's edge to widen a column.
 - Press a column header to sort; hold Shift to sort by several columns.
 - **Summaries** under the table show a total, average, minimum, maximum or count, for the page and for all matching rows.
