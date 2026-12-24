@@ -14,11 +14,11 @@
 import { useCallback, useMemo } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { ScatterData } from '../../analysis/index.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { ChartNotes } from './ChartNotes.js';
+import { EChart } from './EChart.js';
 import { faded, type Lit } from './highlight.js';
 import type { FamilyProps } from './family.js';
 import { useChartMotion } from './motion.js';
@@ -104,50 +104,22 @@ export function ScatterPoints({
       ? [messages.label('label.chart.scatter.omitted', { count: data.omitted })]
       : []),
   ];
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      ((click: ChartClick) => {
-        const point = data.points[click.dataIndex];
-        const category = spec?.scatter?.category;
-        if (
-          click.componentType !== 'series' ||
-          !point ||
-          category === undefined
-        )
-          return;
-        onPick(
-          { [category]: point.category },
-          pointAnchor(click.event?.event ?? { clientX: 0, clientY: 0 }),
-        );
-      }),
-    [onPick, data, spec],
-  );
   return (
     <EChart
       name={name}
       className={className}
       option={option}
-      onClick={onClick}
+      onPick={onPick}
+      rowAt={click => {
+        const point = data.points[click.dataIndex];
+        return point && category !== undefined
+          ? { [category]: point.category }
+          : undefined;
+      }}
       notes={notes}
       legend={
         notes.length > 0
-          ? {
-              at: 'top',
-              node: (
-                <div className="fve:flex fve:min-w-0 fve:flex-col fve:gap-1">
-                  {notes.map(note => (
-                    <p
-                      key={note}
-                      data-slot="chart-gap-note"
-                      className="fve:text-muted-foreground"
-                    >
-                      {note}
-                    </p>
-                  ))}
-                </div>
-              ),
-            }
+          ? { at: 'top', node: <ChartNotes notes={notes} /> }
           : undefined
       }
       data={{

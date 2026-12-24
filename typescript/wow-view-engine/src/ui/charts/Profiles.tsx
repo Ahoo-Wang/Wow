@@ -15,11 +15,10 @@ import { useCallback, useMemo } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { ParallelData, RadarData } from '../../analysis/index.js';
 import { CHART_COLOR_SLOTS } from '../../model/index.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { ChartLegend } from './ChartLegend.js';
 import { chartNotes } from './ChartNotes.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { EChart } from './EChart.js';
 import type { FamilyProps } from './family.js';
 import { legendAt } from './legend.js';
 import { useChartMotion } from './motion.js';
@@ -94,20 +93,6 @@ export function Profiles({
     () => drawnProfiles(data, { spec, label, seriesName }),
     [data, spec, label, seriesName],
   );
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      ((click: ChartClick) => {
-        if (click.componentType !== 'series') return;
-        const profile = drawn[click.dataIndex];
-        if (!profile) return;
-        onPick(
-          profile.row,
-          pointAnchor(click.event?.event ?? { clientX: 0, clientY: 0 }),
-        );
-      }),
-    [onPick, drawn],
-  );
   // A key is worth drawing while each group wears a colour of its own.
   const at = legendAt(
     spec?.legend,
@@ -148,7 +133,8 @@ export function Profiles({
       className={className}
       option={option}
       adapt={adapt}
-      onClick={onClick}
+      onPick={onPick}
+      rowAt={click => drawn[click.dataIndex]?.row}
       chunk="statistics"
       notes={notes}
       legend={legend}

@@ -17,12 +17,11 @@ import type {
   HierarchyNode,
   SankeyData,
 } from '../../analysis/index.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { chartNotes } from './ChartNotes.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { EChart } from './EChart.js';
 import type { FamilyProps } from './family.js';
 import {
   drawnFlow,
@@ -83,30 +82,6 @@ export function Hierarchy({
     () => (data.type === 'sunburst' ? sunburstFit(data) : undefined),
     [data],
   );
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      ((click: ChartClick & { dataType?: string; data?: { id?: unknown } }) => {
-        if (click.componentType !== 'series') return;
-        const anchor = pointAnchor(
-          click.event?.event ?? { clientX: 0, clientY: 0 },
-        );
-        if (data.type === 'sankey') {
-          if (click.dataType !== 'edge' || spec?.sankey?.levels.length !== 2)
-            return;
-          const band = drawnFlow(data, { spec, label }).bands[click.dataIndex];
-          if (band) onPick(band.row, anchor);
-          return;
-        }
-        const place = partOf(click.data);
-        const part =
-          place === undefined
-            ? undefined
-            : drawnParts(data, { spec, label, locale })[place];
-        if (part?.leaf) onPick(part.row, anchor);
-      }),
-    [onPick, data, spec, label, locale],
-  );
   // A group left out — not above zero, or with no number — leaves the
   // shares of the parts drawn, as a cut does; each cause is said apart.
   const unmeasured = data.unmeasured ?? 0;
@@ -145,7 +120,20 @@ export function Hierarchy({
       className={className}
       option={option}
       adapt={adapt}
-      onClick={onClick}
+      onPick={onPick}
+      rowAt={click => {
+        if (data.type === 'sankey') {
+          if (click.dataType !== 'edge' || spec?.sankey?.levels.length !== 2)
+            return undefined;
+          return drawnFlow(data, { spec, label }).bands[click.dataIndex]?.row;
+        }
+        const place = partOf(click.data as { id?: unknown } | undefined);
+        const part =
+          place === undefined
+            ? undefined
+            : drawnParts(data, { spec, label, locale })[place];
+        return part?.leaf ? part.row : undefined;
+      }}
       chunk="hierarchy"
       notes={notes}
       legend={chartNotes(notes, `${data.type}-notes`)}
