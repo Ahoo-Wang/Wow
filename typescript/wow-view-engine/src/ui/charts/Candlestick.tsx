@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
+import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { CandlestickData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
 import { estimateNotes } from '../kit/estimated.js';
@@ -80,6 +81,9 @@ export function Candlestick({
         column(spec?.candlestick?.[slot]),
       ),
     ),
+    ...(hasMixedChartCurrencies(data)
+      ? [messages.label('label.chart.mixed-currencies')]
+      : []),
     ...(data.omitted > 0
       ? [
           messages.label('label.chart.candlestick.omitted', {

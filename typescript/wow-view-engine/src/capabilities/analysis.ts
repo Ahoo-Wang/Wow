@@ -189,21 +189,24 @@ function narrowElements(
   context: AggregationContext,
 ): AnalysisElementCapability[] {
   const kept: AnalysisElementCapability[] = [];
-  elements.forEach((element, index) => {
+  let parent = '';
+  for (const [index, element] of elements.entries()) {
     const at: IssuePath = ['analysis', 'elements', index];
+    const fullPath = parent === '' ? element.path : `${parent}.${element.path}`;
     const described = descriptor.elements.find(
-      entry => entry.path === element.path,
+      entry => entry.path === fullPath,
     );
     if (!described?.aggregate) {
       context.findings.push(
         warn(
           issue('capability.analysis.element-unavailable', at, {
-            path: element.path,
+            path: fullPath,
           }),
         ),
       );
-      return;
+      break;
     }
+    parent = fullPath;
     kept.push({
       ...element,
       aggregations: narrowAggregations(
@@ -211,17 +214,13 @@ function narrowElements(
         [...at, 'aggregations'],
         field =>
           aggregateOf(
-            describedField(
-              descriptor,
-              `${element.path}.${field}`,
-              element.path,
-            ),
+            describedField(descriptor, `${fullPath}.${field}`, fullPath),
           ),
-        element.path,
+        fullPath,
         context,
       ),
     });
-  });
+  }
   return kept;
 }
 

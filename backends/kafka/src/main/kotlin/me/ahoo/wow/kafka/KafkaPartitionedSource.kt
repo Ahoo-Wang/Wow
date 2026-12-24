@@ -48,10 +48,10 @@ import kotlin.time.toJavaDuration
  * The [PartitionedSource] over Kafka consumers: made by [create] from [KafkaOptions],
  * consumers without a group that commit nothing, since the runtime assigns the partitions and keeps the offsets.
  *
- * - [partitions] and [offsets] of one partition ask one consumer of their own ([consumers] makes it on the first call),
- *   one call at a time, since a Kafka consumer is not safe for concurrent use.
- * - [incarnation] and [offsets] of several partitions ask [admin], whose calls do not wait for each other and end when
- *   they are cancelled: a topic that does not answer holds up no other's.
+ * - [offsets] of one partition asks one consumer of its own ([consumers] makes it on the first call), one call at a
+ *   time, since a Kafka consumer is not safe for concurrent use; without an [admin], so does [partitions].
+ * - [incarnation], [partitions] and [offsets] of several partitions ask [admin], whose calls do not wait for each other
+ *   and end when they are cancelled: a topic that does not answer holds up no other's.
  * - [partitionOf] is the producer's default partitioner: murmur2 of the key over the partition count.
  * - [read] of a partition the source does not read yet joins the topic's shared consumer ([SharedTopicConsumer]): the
  *   tails of every partition of a topic this node owns go through one consumer, assigned those partitions by hand.
@@ -67,11 +67,11 @@ import kotlin.time.toJavaDuration
  * same way ([OffsetGapPolicy]), the shared tail and a read of its own alike ([LeaderEpochs]).
  *
  * Each consumer is named after what it does ([consumers] takes the name, `client.id` with [KafkaOptions]): `metadata`
- * for [partitions] and [offsets], `tail.<topic>` for a topic's shared consumer and `read.<topic>-<partition>` for a
+ * for the [offsets] of one partition, `tail.<topic>` for a topic's shared consumer and `read.<topic>-<partition>` for a
  * read of its own, each with a number unique in the process, so an operator tells them apart in the client's logs and
  * metrics, and the client registers each once.
  *
- * [close] closes the shared consumers and the consumer of [partitions] and [offsets], each before it returns: a
+ * [close] closes the shared consumers and the `metadata` consumer, each before it returns: a
  * metadata call in flight is woken out of its wait, so the consumer closes under its lock once the call ends. The other
  * reads close their own. Every call after [close] is refused, and opens nothing.
  */
@@ -85,8 +85,9 @@ class KafkaPartitionedSource(
     /** The node's observer, told of every offset gap a read meets. */
     observer: Observer = Observer.NONE,
     /**
-     * Tells a topic's id (KIP-516), its [incarnation], and how far its partitions reach; without it, the source tells no
-     * incarnation, and asks for one partition after the other.
+     * Tells a topic's id (KIP-516), its [incarnation], its [partitions] and how far they reach; without it, the source
+     * tells no incarnation, asks for one partition after the other, and may miss partitions added to a topic whose
+     * [offsets] it read.
      */
     private val admin: KafkaTopicAdmin? = null,
 ) : PartitionedSource, AutoCloseable {
@@ -113,9 +114,16 @@ class KafkaPartitionedSource(
     /** The topic's id, which the broker gives each creation of it: another once it is deleted and created again. */
     override suspend fun incarnation(topic: String): String? = admin?.topicId(topic)
 
-    override suspend fun partitions(topic: String): List<Int> = metadata { consumer ->
-        // Empty for a topic the broker does not know.
-        consumer.partitionsFor(topic).map { it.partition() }.sorted()
+    /**
+     * The partitions the broker tells of [topic], none for one it does not know. The [admin] is asked: a consumer that
+     * read the topic's [offsets] keeps its metadata, and answers with it for as long as it does not refresh it.
+     */
+    override suspend fun partitions(topic: String): List<Int> {
+        check(!closed) { CLOSED }
+        if (admin != null) {
+            return List(admin.partitions(setOf(topic))[topic] ?: 0) { it }
+        }
+        return metadata { consumer -> consumer.partitionsFor(topic).map { it.partition() }.sorted() }
     }
 
     /**

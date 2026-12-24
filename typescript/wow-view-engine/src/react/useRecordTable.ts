@@ -12,19 +12,23 @@
  */
 
 import { useCallback, useMemo, useRef } from 'react';
-import type {
-  FieldGroupDefinition,
-  Issue,
-  RecordCardSpec,
-  RecordColumn,
-  RecordKey,
-  RecordLayout,
-  RecordSort,
-  RecordSummary,
-  SortDirectionName,
-  SummaryFunction,
+import {
+  columnHidden,
+  columnPinned,
+  isFieldlessKind,
+  overlaid,
+  type FieldGroupDefinition,
+  type Issue,
+  type RecordCardSpec,
+  type RecordColumn,
+  type RecordKey,
+  type RecordLayout,
+  type RecordSort,
+  type RecordSummary,
+  type RecordViewConfig,
+  type SortDirectionName,
+  type SummaryFunction,
 } from '../model/index.js';
-import { columnHidden, columnPinned, isFieldlessKind } from '../model/index.js';
 import { recordColumns, recordSort, recordSummaries } from './recordDraft.js';
 import {
   reordered,
@@ -33,11 +37,13 @@ import {
   withColumnsShown,
 } from './recordColumns.js';
 import {
+  admittedPageSize,
   cycledSort,
   offeredPageSizes,
   repairing,
   summariesOf,
-  admittedPageSize,
+  withSummary,
+  withTableColumns,
 } from './recordEdits.js';
 import { clampPage, maxSortFields } from '../record/index.js';
 import type {
@@ -53,7 +59,6 @@ import {
   type RecordViewRuntime,
 } from '../runtime/index.js';
 import { pendingBesides } from '../runtime/pending.js';
-import type { RecordViewConfig } from '../model/index.js';
 import { useViewRuntime } from './useViewRuntime.js';
 import { ladderOf, switchLayout } from './recordLayout.js';
 import {
@@ -527,7 +532,7 @@ export function useRecordTable(
       (patch: Partial<RecordCardSpec>) => {
         if (!runtime) return;
         editAndApply({
-          card: { ...runtime.getSnapshot().draft.card, ...patch },
+          card: overlaid(runtime.getSnapshot().draft.card, patch),
         });
       },
       [editAndApply, runtime],
@@ -596,13 +601,14 @@ export function useRecordTable(
         // row stands empty, a failed aggregate warns about a summary nobody
         // can see, and the settings disable the select that would clear it.
         editAndApply({
-          table: {
-            columns: withColumnsShown(
+          table: withTableColumns(
+            state.draft.table,
+            withColumnsShown(
               recordColumns(state.draft.table?.columns),
               fields,
               offered,
             ),
-          },
+          ),
           summaries: summariesOf(
             recordSummaries(state.draft.summaries).filter(summary =>
               visible.has(summary.field),
@@ -616,13 +622,12 @@ export function useRecordTable(
     setColumnOrder: useCallback(
       (fields: string[]) => {
         if (!runtime) return;
+        const { table } = runtime.getSnapshot().draft;
         editAndApply({
-          table: {
-            columns: reordered(
-              recordColumns(runtime.getSnapshot().draft.table?.columns),
-              fields,
-            ),
-          },
+          table: withTableColumns(
+            table,
+            reordered(recordColumns(table?.columns), fields),
+          ),
         });
       },
       [editAndApply, runtime],
@@ -639,14 +644,14 @@ export function useRecordTable(
     setPinned: useCallback(
       (field: string, pinned: boolean) => {
         if (!runtime) return;
+        const { table } = runtime.getSnapshot().draft;
         editAndApply({
-          table: {
-            columns: recordColumns(
-              runtime.getSnapshot().draft.table?.columns,
-            ).map(column =>
+          table: withTableColumns(
+            table,
+            recordColumns(table?.columns).map(column =>
               column.field === field ? repinned(column, pinned) : column,
             ),
-          },
+          ),
         });
       },
       [editAndApply, runtime],
@@ -654,14 +659,14 @@ export function useRecordTable(
     setColumnWidth: useCallback(
       (field: string, width: number | null) => {
         if (!runtime) return;
+        const { table } = runtime.getSnapshot().draft;
         editAndApply({
-          table: {
-            columns: recordColumns(
-              runtime.getSnapshot().draft.table?.columns,
-            ).map(column =>
+          table: withTableColumns(
+            table,
+            recordColumns(table?.columns).map(column =>
               column.field === field ? resized(column, width) : column,
             ),
-          },
+          ),
         });
       },
       [editAndApply, runtime],
@@ -679,14 +684,8 @@ export function useRecordTable(
       (field: string, fn: SummaryFunction | null) => {
         if (!runtime) return;
         const state = runtime.getSnapshot();
-        const rest = recordSummaries(state.draft.summaries).filter(
-          entry => entry.field !== field,
-        );
         editAndApply({
-          summaries: summariesOf(
-            fn === null ? rest : [...rest, { field, function: fn }],
-            state.saved,
-          ),
+          summaries: withSummary(state.draft.summaries, field, fn, state.saved),
         });
       },
       [editAndApply, runtime],
@@ -726,13 +725,13 @@ export function useRecordTable(
       [runtime],
     ),
 
-    // Page numbers only mean something to a paged source.
+    // Page numbers only mean something to a paged source, never a kanban (#10505).
     goTo: useCallback(
       (index: number) => {
-        if (paging?.mode !== 'paged') return;
+        if (paging?.mode !== 'paged' || view?.lanes) return;
         runtime?.page({ index: clampPage(paging, index) });
       },
-      [runtime, paging],
+      [runtime, paging, view?.lanes],
     ),
     hasNext,
     next: useCallback(() => {
@@ -746,9 +745,10 @@ export function useRecordTable(
       runtime.page({ index: paging.index + 1 });
     }, [runtime, paging, hasNext, view?.lanes]),
     previous: useCallback(() => {
-      if (!runtime || paging?.mode !== 'paged' || paging.index <= 1) return;
+      if (!runtime || view?.lanes) return;
+      if (paging?.mode !== 'paged' || paging.index <= 1) return;
       runtime.page({ index: paging.index - 1 });
-    }, [runtime, paging]),
+    }, [runtime, paging, view?.lanes]),
     refresh: useCallback(() => runtime?.refresh(), [runtime]),
   };
 }

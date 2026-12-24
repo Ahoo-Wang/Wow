@@ -36,7 +36,7 @@ import { applyOutputBudget, utf8ByteLength } from '../../src/core/budget.js';
 import { extractChartInsights } from '../../src/view/insights.js';
 import {
   resolveSurfaceOrError,
-  waitForRuntimeQuery,
+  waitForRuntimeQueryOutcome,
 } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
@@ -83,7 +83,7 @@ describe('budget, wait, registry, and insights edge cases', () => {
     expect((shrunkList.tags as unknown[]).length).toBeLessThan(40);
   });
 
-  it('handles waitForRuntimeQuery abort, error, timeout, quiet result change, and resolveSurfaceOrError', async () => {
+  it('handles waitForRuntimeQueryOutcome abort, error, timeout, quiet result change, and resolveSurfaceOrError', async () => {
     const registry = createViewToolRegistry();
     expect(resolveSurfaceOrError(registry, undefined).ok).toBe(false);
 
@@ -125,10 +125,11 @@ describe('budget, wait, registry, and insights edge cases', () => {
     if (!missing.ok) expect(missing.error.code).toBe('not_found');
 
     // Pre-aborted wait returns immediately
-    const abortedSnap = await waitForRuntimeQuery(rt, () => {}, {
+    const abortedSnap = await waitForRuntimeQueryOutcome(rt, () => {}, {
       signal: callCtx(true).signal,
     });
-    expect(abortedSnap).toBe(rt.getSnapshot());
+    expect(abortedSnap.state).toBe(rt.getSnapshot());
+    expect(abortedSnap.status).toBe('aborted');
 
     // Mid-flight abort & error & quiet result change via synthetic runtime
     let listeners: (() => void)[] = [];
@@ -150,7 +151,7 @@ describe('budget, wait, registry, and insights edge cases', () => {
     };
 
     const ac = new AbortController();
-    const waitAbort = waitForRuntimeQuery(
+    const waitAbort = waitForRuntimeQueryOutcome(
       fakeRt,
       () => {
         snap = {
@@ -162,10 +163,10 @@ describe('budget, wait, registry, and insights edge cases', () => {
       { signal: ac.signal },
     );
     ac.abort();
-    await waitAbort;
+    expect((await waitAbort).status).toBe('aborted');
 
     // Timeout path
-    const waitTimeout = waitForRuntimeQuery(
+    const waitTimeout = waitForRuntimeQueryOutcome(
       fakeRt,
       () => {
         snap = {
@@ -176,11 +177,11 @@ describe('budget, wait, registry, and insights edge cases', () => {
       },
       { signal: new AbortController().signal, timeoutMs: 10 },
     );
-    await waitTimeout;
+    expect((await waitTimeout).status).toBe('timed_out');
 
     // Quiet result update (loadLane bumps requestId synchronously, then settles result)
     snap = { query: { status: 'success', requestId: 4 }, result: { v: 4 } };
-    const waitQuiet = waitForRuntimeQuery(
+    const waitQuiet = waitForRuntimeQueryOutcome(
       fakeRt,
       () => {
         snap = {
@@ -197,10 +198,10 @@ describe('budget, wait, registry, and insights edge cases', () => {
       },
       { signal: new AbortController().signal, quiet: true },
     );
-    expect((await waitQuiet).query.requestId).toBe(5);
+    expect((await waitQuiet).state.query.requestId).toBe(5);
 
     // Error status settles immediately
-    const waitErr = waitForRuntimeQuery(
+    const waitErr = waitForRuntimeQueryOutcome(
       fakeRt,
       () => {
         snap = { query: { status: 'error', requestId: 6 }, result: null };
@@ -208,7 +209,7 @@ describe('budget, wait, registry, and insights edge cases', () => {
       },
       { signal: new AbortController().signal },
     );
-    expect((await waitErr).query.status).toBe('error');
+    expect((await waitErr).state.query.status).toBe('error');
 
     engine.dispose();
   });

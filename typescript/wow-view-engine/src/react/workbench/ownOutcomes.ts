@@ -12,34 +12,31 @@
  */
 
 import { useCallback } from 'react';
-import type {
-  AnyViewRuntime,
-  ViewEngine,
-  WriteState,
-} from '../../runtime/index.js';
+import type { AnyViewRuntime, ViewEngine } from '../../runtime/index.js';
 import type { SaveCommands } from '../useSaveCommands.js';
 import { blocksNewIntent } from '../writes.js';
 
-/** What `useLettingGo` reads: the guard's own `request`, and the view's. */
+/** What `useLettingGo` reads: the guard's own `request`, and the runtimes left. */
 export interface LettingGoOptions {
   /** The leave guard's `request`, which lets nothing go. */
   requestOff: (next: () => void) => void;
   engine: ViewEngine;
-  /** The open view's state, whose band shows its outcome. */
-  state: { write: WriteState | null } | null;
+  /** The runtimes being left whose answered own writes should be let go. */
+  runtimes: readonly (AnyViewRuntime | null)[];
   commands: Pick<SaveCommands, 'abandon'>;
   /** The request ids of the writes the workbench's own commands left. */
   sent: ReadonlySet<string>;
 }
 
 /**
- * The workbench's `request`: the leave guard's, letting go of an outcome
- * the view's own commands left as it switches away (#8104).
+ * The workbench's `request`: the leave guard's, letting go of any answered
+ * (`conflict` or `rejected`) outcome the view's own commands left as it
+ * switches away (#8104).
  */
 export function useLettingGo({
   requestOff,
   engine,
-  state,
+  runtimes,
   commands,
   sent,
 }: LettingGoOptions): (next: () => void) => void {
@@ -51,21 +48,21 @@ export function useLettingGo({
   // that way: the guard asks, and settles it only on confirm. Not on the way
   // to a board either: the host's route may decline it, and the view stays
   // open with its outcome (`requestOff`).
-  const answered =
-    state?.write && !blocksNewIntent(state.write)
-      ? state.write.requestId
-      : null;
   const { abandon } = commands;
   const request = useCallback(
     (next: () => void) =>
       requestOff(() => {
-        const write =
-          answered === null ? undefined : engine.pendingWrites().get(answered);
-        if (write && !blocksNewIntent(write) && sent.has(write.requestId))
-          abandon(write);
+        const pending = engine.pendingWrites();
+        for (const runtime of runtimes) {
+          const reported = runtime?.getSnapshot().write;
+          if (!reported || blocksNewIntent(reported)) continue;
+          const write = pending.get(reported.requestId);
+          if (write && !blocksNewIntent(write) && sent.has(write.requestId))
+            abandon(write);
+        }
         next();
       }),
-    [requestOff, answered, engine, abandon, sent],
+    [requestOff, runtimes, engine, abandon, sent],
   );
   return request;
 }
@@ -81,4 +78,13 @@ export function abandonOwn(
 ): void {
   const write = runtime?.getSnapshot().write;
   if (write && sent.has(write.requestId)) commands.abandon(write);
+}
+
+/** Settles own writes across every runtime in a chain being left. */
+export function abandonOwnAll(
+  runtimes: readonly (AnyViewRuntime | null)[],
+  sent: ReadonlySet<string>,
+  commands: Pick<SaveCommands, 'abandon'>,
+): void {
+  for (const runtime of runtimes) abandonOwn(runtime, sent, commands);
 }

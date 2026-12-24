@@ -45,6 +45,7 @@ import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.observation.TrimmedStart
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.timer.Timer
 import java.util.concurrent.TimeUnit
@@ -164,6 +165,7 @@ class OtelObserver(
             is ObservedEvent.TailRead -> tailRead(event.context, event.reason.value)
             is ObservedEvent.Undecodable -> undecodable(event.topic, event.parked)
             is ObservedEvent.OffsetGap -> cached.counter(WowMetrics.OFFSET_GAPS, event.topic).increment()
+            is TrimmedStart -> cached.counter(WowMetrics.TRIMMED_STARTS, event.topic).increment()
             is ObservedEvent.PeerBypassed ->
                 cached.counter(WowMetrics.PEER_BYPASS_NOTICES, event.context, WowMetrics.BYPASSED_KIND).increment()
             is ObservedEvent.PeerRestored ->

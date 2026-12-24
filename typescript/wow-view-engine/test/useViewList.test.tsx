@@ -302,6 +302,58 @@ describe('useViewList', () => {
       await waitFor(() => expect(result.current.status).not.toBe('loading'));
     });
 
+    it('keeps a deleted view out of the list and default when the reload listing fails', async () => {
+      const { engine, store } = engineWith();
+      await store.setPreferences(
+        'orders',
+        {
+          order: ['orders-1', 'system:orders:all'],
+          defaultInstanceId: 'orders-1',
+          revision: '0',
+        },
+        { requestId: 'seed' },
+      );
+      const { result } = renderHook(() => useViewList(engine, 'orders'));
+      await waitFor(() => expect(result.current.status).not.toBe('loading'));
+      expect(result.current.defaultInstanceId).toBe('orders-1');
+
+      vi.spyOn(store, 'list').mockRejectedValueOnce(new Error('store down'));
+
+      await act(() => engine.delete('orders-1'));
+      await waitFor(() => expect(result.current.status).toBe('error'));
+
+      expect(result.current.items.map(item => item.id)).toEqual([
+        'system:orders:all',
+      ]);
+      expect(result.current.defaultInstanceId).toBe('system:orders:all');
+    });
+
+    it('keeps a deleted view out of the list and default when engine.list rejects', async () => {
+      const { engine, store } = engineWith();
+      await store.setPreferences(
+        'orders',
+        {
+          order: ['orders-1', 'system:orders:all'],
+          defaultInstanceId: 'orders-1',
+          revision: '0',
+        },
+        { requestId: 'seed' },
+      );
+      const { result } = renderHook(() => useViewList(engine, 'orders'));
+      await waitFor(() => expect(result.current.status).not.toBe('loading'));
+      expect(result.current.defaultInstanceId).toBe('orders-1');
+
+      vi.spyOn(engine, 'list').mockRejectedValueOnce(new Error('list refused'));
+
+      await act(() => engine.delete('orders-1'));
+      await waitFor(() => expect(result.current.status).toBe('error'));
+
+      expect(result.current.items.map(item => item.id)).toEqual([
+        'system:orders:all',
+      ]);
+      expect(result.current.defaultInstanceId).toBe('system:orders:all');
+    });
+
     it('reads the list again when a view is renamed', async () => {
       const { engine } = engineWith();
       const { result } = renderHook(() => useViewList(engine, 'orders'));

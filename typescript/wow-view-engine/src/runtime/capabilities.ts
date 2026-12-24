@@ -177,6 +177,21 @@ export class SourceCapabilities {
   }
 
   /**
+   * Forgets what was read and narrowed for `source`, because the host
+   * replaced the source object under that key or unregistered it. Views
+   * already open keep running on the source and definition they were built
+   * with, so they stop following future descriptors under this key.
+   */
+  dropSource(source: string): void {
+    this.cache.drop(source);
+    this.limitsBySource.delete(source);
+    for (const [id, entry] of this.narrowed)
+      if (entry.definition.source === source) this.narrowed.delete(id);
+    this.watchers.delete(source);
+    if (this.watchers.size === 0) this.stopListening?.();
+  }
+
+  /**
    * Starts reading a source's descriptor without waiting, for a view made
    * from nothing (`create`), which cannot wait: it runs on what is held,
    * and the next view over the source on what this read brings.
@@ -199,7 +214,8 @@ export class SourceCapabilities {
     this.listen();
     return () => {
       listeners.delete(listener);
-      if (listeners.size === 0) this.watchers.delete(source);
+      if (listeners.size === 0 && this.watchers.get(source) === listeners)
+        this.watchers.delete(source);
       if (this.watchers.size === 0) this.stopListening?.();
     };
   }

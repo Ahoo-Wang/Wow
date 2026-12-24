@@ -197,8 +197,8 @@ function keysOf(patch, sign) {
  * "list pull request files") that take something out of the public surface.
  * A file is judged by its own diff, so a renamed or moved record with the
  * same content removes nothing, and a deleted one removes every line. Lines
- * that do not count: blank lines; the `#` header of a surface list (it
- * carries the name count, which an addition changes); the comments of an API
+ * that do not count: blank lines; the `#` header of a surface list, which
+ * holds no name; the comments of an API
  * report (release tags, `(undocumented)` markers and TSDoc, which change with
  * the words; a removed declaration still shows its own line); the bare
  * braces of the routes; and a removed line

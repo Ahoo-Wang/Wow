@@ -45,7 +45,11 @@ import type {
   AnalysisViewRuntime,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
-import { mapFilterAcross, scopeHandedOn } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  isEmptyFilter,
+  mapFilterAcross,
+  scopeHandedOn,
+} from '@ahoo-wang/wow-view-engine/spi';
 import {
   admittedOn,
   carriedScopeRefusal,
@@ -189,10 +193,18 @@ async function handleCrossDatasetDrill(
     config: drilledConfig,
     scopeFilter: carried.scope,
   });
+  const filteredElements = (snap.applied.elements ?? [])
+    .filter(element => element.filter && !isEmptyFilter(element.filter))
+    .map(element => element.path);
   const warnings = [
     ...(mapped.unmatched.length > 0
       ? [
           `Some analysis groups could not be mapped onto "${targetDef.id}" and were omitted: ${formatBoundedList(mapped.unmatched)}.`,
+        ]
+      : []),
+    ...(filteredElements.length > 0
+      ? [
+          `The view's filter on expanded list ${formatBoundedList(filteredElements)} cannot be carried onto "${targetDef.id}" and was left behind: the records are not narrowed by it.`,
         ]
       : []),
     ...carried.warnings,
@@ -261,7 +273,7 @@ export function carryFilterAndScope(
     warnings:
       own.unmapped.length > 0
         ? [
-            `The view's filter on ${formatBoundedList(own.unmapped)} has no field in "${target.id}" that admits it and was left behind: the records are not narrowed by it.`,
+            `The view's filter on ${formatBoundedList(own.unmapped)} has no field in "${target.id}" that admits it and was left behind (along with any conditions joined to them by "any of" or "none of"): the records are not narrowed by it.`,
           ]
         : [],
   };
@@ -443,7 +455,7 @@ export async function handleAnalysisDrillAction(
     );
   }
 
-  if (action === 'drill_records' || action === 'drill_to_records') {
+  if (action === 'drill_records') {
     const gap = drillGap(config);
     if (gap) {
       return toolError(
@@ -548,7 +560,7 @@ export async function handleAnalysisDrillAction(
     'invalid_arguments',
     `Unsupported explore action "${action}".`,
     {
-      hint: 'Use one of: drill_records, drill_to_records, focus_group, split_by, cross_dataset_drill, open_ad_hoc, open_view, navigate, back, to_dashboard, to_board, export_csv.',
+      hint: 'Use one of: drill_records, focus_group, split_by, cross_dataset_drill, open_ad_hoc, open_view, navigate, back, to_dashboard, export_csv.',
     },
   );
 }

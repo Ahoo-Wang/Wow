@@ -22,7 +22,7 @@ import {
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import { buildActionPlan } from '../../src/view/actionPlan.js';
 import { createViewToolRegistry } from '../../src/view/index.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import type {
   RecordDetailBridge,
   WorkbenchActionDescriptor,
@@ -89,7 +89,7 @@ async function createRecordFixture(options?: {
   });
   const rt = await engine.open('system:orders:all');
   if (rt.kind !== 'record') throw new Error('expected record runtime');
-  await waitForRuntimeQuery(rt, () => rt.apply(), {
+  await waitForRuntimeQueryOutcome(rt, () => rt.apply(), {
     signal: new AbortController().signal,
   });
   return { engine, rt };
@@ -233,7 +233,7 @@ describe('buildActionPlan coverage', () => {
       {
         actionId: 'batchShip',
         // batchShip declares no movesField: it takes no moveToLane.
-        rowKeys: ['r1', 303, null],
+        rowKeys: ['r1', 303],
       },
       NOW,
     );
@@ -453,5 +453,144 @@ describe('buildActionPlan coverage', () => {
       expect(outcome.plan.rowByKey.has('r2')).toBe(true);
       expect(outcome.plan.moveToLane).toBe('NEW');
     }
+  });
+
+  it('refuses malformed rowKeys instead of falling back to selection', async () => {
+    const { engine, rt } = await createRecordFixture();
+    const runSpy = vi.fn(() => Promise.resolve());
+    const declaredActions = actions([
+      {
+        id: 'approve',
+        label: 'Approve',
+        run: runSpy,
+      },
+    ]);
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec-strict',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: rt,
+      declaredActions,
+    });
+    const deps = {
+      registry,
+      policy: { enabled: true, allowedActions: ['approve'] },
+    };
+
+    // Three rows are selected on screen throughout every check below.
+    rt.select(['r1', 'r2', 303]);
+
+    // 1. rowKeys given as a string instead of a list -> refused, never falls back to selection.
+    const textKeys = buildActionPlan(
+      deps,
+      { actionId: 'approve', rowKeys: 'r1' },
+      NOW,
+    );
+    expect(textKeys).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+      message: expect.stringContaining('"r1"'),
+    });
+
+    // 2. rowKeys containing an object entry -> refused, naming the bad entry.
+    const objectEntry = buildActionPlan(
+      deps,
+      { actionId: 'approve', rowKeys: ['r1', { id: 'r2' }] },
+      NOW,
+    );
+    expect(objectEntry).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+      message: expect.stringContaining('{"id":"r2"}'),
+    });
+
+    // 3. rowKeys containing null or non-finite number -> refused, naming the entry.
+    const nullEntry = buildActionPlan(
+      deps,
+      { actionId: 'approve', rowKeys: ['r1', 303, null] },
+      NOW,
+    );
+    expect(nullEntry).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+      message: expect.stringContaining('null'),
+    });
+
+    const nanEntry = buildActionPlan(
+      deps,
+      { actionId: 'approve', rowKeys: [Number.NaN] },
+      NOW,
+    );
+    expect(nanEntry).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+      message: expect.stringContaining('NaN'),
+    });
+
+    // 4. Top-level rowKeys: null still means "not given" and uses the selection.
+    const topLevelNull = buildActionPlan(
+      deps,
+      { actionId: 'approve', rowKeys: null },
+      NOW,
+    );
+    expect(topLevelNull.ok).toBe(true);
+    if (topLevelNull.ok) {
+      expect(topLevelNull.plan.place).toBe('bulk');
+      expect(topLevelNull.plan.resolvedRowKeys).toEqual(['r1', 'r2', 303]);
+    }
+
+    expect(runSpy).not.toHaveBeenCalled();
+  });
+
+  it('refuses more than one rowKey for place "row" or "detail" with a hint to use "bulk"', async () => {
+    const { engine, rt } = await createRecordFixture();
+    const declaredActions = actions([
+      {
+        id: 'approve',
+        label: 'Approve',
+        run: () => Promise.resolve(),
+      },
+    ]);
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec-single-place',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: rt,
+      declaredActions,
+    });
+    const deps = {
+      registry,
+      policy: { enabled: true, allowedActions: ['approve'] },
+    };
+
+    rt.select(['r1', 'r2', 303]);
+
+    // 1. More than one key with place: "row" -> refused with hint to use "bulk".
+    const multiRow = buildActionPlan(
+      deps,
+      { actionId: 'approve', place: 'row', rowKeys: ['r1', 'r2'] },
+      NOW,
+    );
+    expect(multiRow).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+      hint: expect.stringContaining('"bulk"'),
+    });
+
+    // 2. More than one key with place: "detail" -> refused with hint to use "bulk".
+    const multiDetail = buildActionPlan(
+      deps,
+      { actionId: 'approve', place: 'detail', rowKeys: ['r1', 'r2'] },
+      NOW,
+    );
+    expect(multiDetail).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+      hint: expect.stringContaining('"bulk"'),
+    });
   });
 });

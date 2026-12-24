@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-ai-tools/client — 32 names, from src/client.ts.
+# @ahoo-wang/wow-ai-tools/client — from src/client.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  CreateWowClientToolsOptions

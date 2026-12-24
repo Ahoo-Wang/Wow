@@ -44,8 +44,9 @@ import {
 } from '../filter/index.js';
 import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
+import { answeredEmpty } from './chartRows.js';
 import { companionAliases } from './currency.js';
-import { timeGroup } from './timeAxis.js';
+import { partGroup, timeGroup } from './timeAxis.js';
 
 /*
  * The derived lines Wow computes over every group (D87): a running total, a
@@ -515,7 +516,11 @@ function orderOf(
   if (time && x !== undefined)
     return { field: x, direction: SortDirection.ASC };
   const first = config.sort[0];
-  if (line.kind === 'moving-average' || first?.alias !== line.metric)
+  if (
+    line.kind === 'moving-average' ||
+    partGroup(config, x) !== undefined ||
+    first?.alias !== line.metric
+  )
     return undefined;
   return {
     field: line.metric,
@@ -549,6 +554,21 @@ function expressionOf(
         function: RunningFunction.AVG,
       });
   }
+}
+
+/**
+ * Whether `rows` hold a dense empty bucket (`answeredEmpty`) for a moving
+ * average (#10803): Wow's `SlidingWindow` skips `null` in the mean, while the
+ * engine counts an empty bucket as a known 0, so the engine computes the line.
+ */
+export function hasEmptyBucket(
+  config: AnalysisViewConfig,
+  rows: readonly RecordData[],
+  { kind, metric }: Line,
+): boolean {
+  if (kind !== 'moving-average') return false;
+  const empty = answeredEmpty(config);
+  return rows.some(row => empty(row, metric));
 }
 
 /**

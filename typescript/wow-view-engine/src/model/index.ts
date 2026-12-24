@@ -17,6 +17,8 @@
  * this layer describes the first two and depends on nothing else.
  */
 export * from './analysis.js';
+// Internal: canonical field path resolution under aliases; no entry names it.
+export * from './canonicalPath.js';
 export * from './cartesian.js';
 export * from './chart.js';
 export * from './config.js';

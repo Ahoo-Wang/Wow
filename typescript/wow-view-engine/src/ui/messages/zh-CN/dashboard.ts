@@ -365,7 +365,7 @@ export const dashboardZhCN = {
   'dashboard.panel.view-undeclared':
     '「{definition}」里没有这个面板要显示的视图。',
   'dashboard.panel.opens-unknown':
-    '这个面板设定在工作台中打开的视图在这个应用里找不到，改为打开面板自己的视图。',
+    '这个面板设定在工作台中打开的视图所用的数据，这里现在没有提供，改为打开面板自己的视图。',
   'dashboard.panel.opens-undeclared':
     '「{definition}」里没有这个面板设定在工作台中打开的视图，改为打开面板自己的视图。',
   'dashboard.panel.opens-elsewhere':

@@ -12,6 +12,7 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
+import { candlestickCurrencyAt } from '../../analysis/chartCurrencies.js';
 import type { CandlestickData } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import { categoryFrame } from './categoryFrame.js';
@@ -103,7 +104,12 @@ export function candlestickOption(
           ...(['open', 'high', 'low', 'close'] as const).map(slot => ({
             color: tone,
             name: column(candlestick[slot]) ?? slot,
-            value: label(candlestick[slot], candle[slot]),
+            value: label(
+              candlestick[slot],
+              candle[slot],
+              undefined,
+              candlestickCurrencyAt(data, dataIndex, slot),
+            ),
           })),
           { color: tone, name: '', value: words[candle.direction] },
         ]);

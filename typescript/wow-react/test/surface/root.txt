@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-react — 32 names, from src/index.ts.
+# @ahoo-wang/wow-react — from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  QueryExecutor

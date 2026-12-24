@@ -587,13 +587,13 @@ describe('wow_query(mode: "trace") event-payload redaction & includeState (#9663
       cardNumber: REDACTED_VALUE,
     });
 
-    // 2. stateOptions.includeState: true includes redacted state and triggers budget truncation on 20 huge commits
+    // 2. top-level includeState: true includes redacted state and triggers budget truncation on 20 huge commits
     const withState = (await query.execute(
       {
         target,
         mode: 'trace',
         aggregateId: 'c1',
-        stateOptions: { includeState: true },
+        includeState: true,
       },
       { signal },
     )) as Record<string, unknown>;
@@ -882,18 +882,21 @@ describe('wow-client catalog.ts schema traversal, describeCommand budget & route
     expect(String(truncated.schema).endsWith('...')).toBe(true);
     expect(truncated.exactNumberFields).toEqual(desc.exactNumberFields);
 
-    // catalog_discover accepts both "routes" and "list_routes"
+    // catalog_discover accepts "routes" and rejects removed "list_routes"
     const discover = createCatalogDiscoverTool(provider);
     const signal = new AbortController().signal;
     const byRoutes = await discover.execute(
       { action: 'routes', context: 'crm' },
       { signal },
     );
+    expect(byRoutes).toMatchObject({ ok: true });
     const byListRoutes = await discover.execute(
       { action: 'list_routes', context: 'crm' },
       { signal },
     );
-    expect(byRoutes).toEqual(byListRoutes);
-    expect(byRoutes).toMatchObject({ ok: true });
+    expect(byListRoutes).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+    });
   });
 });

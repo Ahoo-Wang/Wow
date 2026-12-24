@@ -62,7 +62,7 @@ import {
 } from '../../src/view/index.js';
 import {
   isSensitiveFormField,
-  redactRecordCells,
+  redactObjectFields,
 } from '../../src/view/redact.js';
 
 const PACKAGE_ROOT = resolve(import.meta.dirname, '../..');
@@ -327,7 +327,7 @@ describe('the names the registry withholds by', () => {
       share: [{ name: 'AUTHORIZATION', value: 12 }],
     };
     expect(redactSensitiveValues(held)).toEqual(shown);
-    expect(redactRecordCells(held, new Map())).toEqual(shown);
+    expect(redactObjectFields(held, isSensitiveFieldName)).toEqual(shown);
   });
 
   it('holds back no form for a yes-or-no called confidential', () => {

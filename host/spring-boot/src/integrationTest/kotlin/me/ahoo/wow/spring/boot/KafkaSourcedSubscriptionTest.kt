@@ -21,7 +21,9 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kafka.KafkaOptions
 import me.ahoo.wow.kafka.KafkaPartitionedSource
+import me.ahoo.wow.kafka.KafkaTopicAdmin
 import me.ahoo.wow.kafka.KafkaTopicProducer
+import me.ahoo.wow.kafka.OffsetGapPolicy
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
@@ -46,6 +48,8 @@ import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.NewPartitions
 import org.apache.kafka.clients.admin.NewTopic
+import org.apache.kafka.clients.admin.RecordsToDelete
+import org.apache.kafka.common.TopicPartition
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -69,6 +73,7 @@ class KafkaSourcedSubscriptionTest {
     private val admin = Admin.create(
         mapOf<String, Any>(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to kafka.bootstrapServers)
     )
+    private val topicAdmin = KafkaTopicAdmin.create(options)
     private val producer = KafkaTopicProducer.create(options)
     private val topics = AtomicInteger()
     private val started = CopyOnWriteArrayList<Pair<TopicSubscriptions, KafkaPartitionedSource>>()
@@ -97,6 +102,7 @@ class KafkaSourcedSubscriptionTest {
     @AfterAll
     fun close() {
         producer.close()
+        topicAdmin.close()
         admin.close()
         kafka.stop()
     }
@@ -111,6 +117,7 @@ class KafkaSourcedSubscriptionTest {
         node: String,
         topic: String,
         partitionRefreshInterval: Duration = Duration.INFINITE,
+        admin: KafkaTopicAdmin? = null,
     ): TopicSubscriptions {
         val board = Subscription(BOARD, SubscriptionFilter(ORDER.context)) { entry ->
             failing[entry.ref]?.let { from ->
@@ -120,6 +127,8 @@ class KafkaSourcedSubscriptionTest {
         }
         val source = KafkaPartitionedSource.create(
             KafkaOptions(options.bootstrapServers, options.properties, options.pollTimeout, 200.milliseconds),
+            OffsetGapPolicy.FAIL,
+            admin = admin,
         )
         return TopicSubscriptions(
             service = SERVICE,
@@ -240,7 +249,7 @@ class KafkaSourcedSubscriptionTest {
     @Test
     fun `partitions added to the topic while it is read should be read too (decision D168)`(): Unit = runBlocking {
         val topic = newTopic(2)
-        val node = start("node-1", topic, partitionRefreshInterval = 200.milliseconds)
+        val node = start("node-1", topic, partitionRefreshInterval = 200.milliseconds, admin = topicAdmin)
         val refs = (0 until 10).map { ORDER.ref("t", "o-$it") }
         publish(topic, *refs.map { record(it, 1) }.toTypedArray(), partitions = 2)
         eventually { handled.size == refs.size }
@@ -254,6 +263,36 @@ class KafkaSourcedSubscriptionTest {
         delay(100)
         // What was read before the partitions were added is not handled again.
         handled.size.assert().isEqualTo(refs.size + 1)
+    }
+
+    /** Under the default policy, `fail`: a first read of a trimmed topic is no gap, a loss after a checkpoint is one. */
+    @Test
+    fun `a new subscription should read a topic from the first record retained, and stop at what is deleted later`():
+        Unit = runBlocking {
+        val topic = newTopic(1)
+        val refs = (0 until 8).map { ORDER.ref("t", "o-$it") }
+        publish(topic, *refs.take(5).map { record(it, 1) }.toTypedArray(), partitions = 1)
+        deleteBefore(topic, 3)
+
+        val first = start("node-1", topic, admin = topicAdmin)
+        val group = CheckpointGroup.of(topicGroup(SERVICE, topic), checkNotNull(topicAdmin.topicId(topic)))
+        eventually { checkpoints.load(group, BOARD, 0) == 5L }
+        handled.map { it.second }.assert().containsExactlyInAnyOrder(refs[3], refs[4])
+        started.last().second.offsetGaps.assert().isZero()
+        first.stop()
+
+        publish(topic, *refs.drop(5).map { record(it, 1) }.toTypedArray(), partitions = 1)
+        deleteBefore(topic, 7)
+        start("node-1", topic, admin = topicAdmin)
+        val again = started.last().second
+        eventually { again.offsetGaps >= 2 }
+        handled.size.assert().isEqualTo(2)
+        checkpoints.load(group, BOARD, 0).assert().isEqualTo(5L)
+    }
+
+    /** Deletes the records of partition 0 of [topic] before [offset], as its retention does. */
+    private fun deleteBefore(topic: String, offset: Long) {
+        admin.deleteRecords(mapOf(TopicPartition(topic, 0) to RecordsToDelete.beforeOffset(offset))).all().get()
     }
 
     private suspend fun endOf(topic: String, partition: Int): Long =

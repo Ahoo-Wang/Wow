@@ -19,6 +19,59 @@
 import { quoteStringLiteral } from '../naming/naming';
 
 /**
+ * Advances past a block comment or quoted string literal starting at `index`;
+ * returns `-1` when `type[index]` begins neither. An unclosed comment or
+ * literal runs to `type.length`.
+ */
+function skipCommentOrLiteral(type: string, index: number): number {
+  const char = type[index];
+  if (char === '/' && type[index + 1] === '*') {
+    const end = type.indexOf('*/', index + 2);
+    return end < 0 ? type.length : end + 1;
+  }
+  if (char === "'" || char === '"') {
+    for (index++; index < type.length && type[index] !== char; index++) {
+      if (type[index] === '\\') index++;
+    }
+    return index;
+  }
+  return -1;
+}
+
+/**
+ * Strips parentheses that enclose the whole type text (`(A | B)` → `A | B`),
+ * skipping block comments and string literals so a `)` inside one does not
+ * close the opening `(`. `(A) | (B)` is not enclosed and stays as written.
+ */
+export function unwrapParentheses(type: string): string {
+  let text = type.trim();
+  while (text.startsWith('(') && text.endsWith(')')) {
+    let depth = 0;
+    let enclosed = true;
+    for (let index = 0; index < text.length; index++) {
+      const skipped = skipCommentOrLiteral(text, index);
+      if (skipped >= 0) {
+        index = skipped;
+        continue;
+      }
+      const char = text[index];
+      if (char === '(') {
+        depth++;
+      } else if (char === ')') {
+        depth--;
+        if (depth === 0 && index < text.length - 1) {
+          enclosed = false;
+          break;
+        }
+      }
+    }
+    if (!enclosed || depth !== 0) break;
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+/**
  * Whether a type's text is a union or an intersection at its top level, so
  * it needs parentheses to be one member of another: a `|` or `&` inside an
  * object type, a type argument, a string literal or a block comment does not
@@ -28,17 +81,13 @@ import { quoteStringLiteral } from '../naming/naming';
 export function compound(type: string): boolean {
   let depth = 0;
   for (let index = 0; index < type.length; index++) {
+    const skipped = skipCommentOrLiteral(type, index);
+    if (skipped >= 0) {
+      index = skipped;
+      continue;
+    }
     const char = type[index];
-    if (char === '/' && type[index + 1] === '*') {
-      // A JSDoc comment inside an inline object type.
-      const end = type.indexOf('*/', index + 2);
-      index = end < 0 ? type.length : end + 1;
-    } else if (char === "'") {
-      // A literal's quotes and escapes, as quoteStringLiteral writes them.
-      for (index++; index < type.length && type[index] !== "'"; index++) {
-        if (type[index] === '\\') index++;
-      }
-    } else if ('({[<'.includes(char)) {
+    if ('({[<'.includes(char)) {
       depth++;
     } else if (
       ')}]'.includes(char) ||

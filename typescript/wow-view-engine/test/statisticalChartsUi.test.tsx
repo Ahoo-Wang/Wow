@@ -19,9 +19,11 @@ import {
   AggregationExpressionType,
 } from '@ahoo-wang/wow-client/dsl';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -40,13 +42,19 @@ import {
   type ViewInstance,
   type ViewSource,
 } from '../src/index.js';
+import { useAnalysisEditor, useOpenView } from '../src/react/index.js';
 import {
   AnalysisChart,
   DataWorkbench,
   ViewSurface,
   registerChartMap,
 } from '../src/ui/index.js';
-import { ordersDefinition, testSource, resourcesOf } from './fixtures.js';
+import {
+  analysisConfig,
+  ordersDefinition,
+  testSource,
+  resourcesOf,
+} from './fixtures.js';
 import { openTray } from './fixtures/workbench.js';
 
 afterEach(cleanup);
@@ -312,6 +320,78 @@ describe('the boxplot in the workbench (D41)', () => {
     expect(
       within(panel()).queryByRole('combobox', { name: 'Spread of' }),
     ).toBeNull();
+  });
+
+  it('keeps P25–P75 on a boxplot when completing from P95 or adding P95 later (#10780)', async () => {
+    const amountField = {
+      type: AggregationExpressionType.FIELD,
+      field: 'amount',
+    } as const;
+    const p95: AnalysisMetric = {
+      alias: 'amount_p95',
+      type: AggregationMetricType.PERCENTILE,
+      expression: amountField,
+      percentile: 95,
+    };
+    const instance: ViewInstance = {
+      id: 'box-p95',
+      definitionId: 'orders',
+      title: 'Box P95',
+      scope: 'personal',
+      revision: '1',
+      config: analysisConfig({
+        groups: [WAREHOUSE],
+        metrics: [ORDERS, p95],
+        layout: 'chart',
+        chart: { type: 'bar' },
+      }),
+    };
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () =>
+        testSource({ aggregate: async query => ({ rows: answer(query) }) }),
+      ),
+      store: new MemoryViewStore({ instances: [instance] }),
+    });
+    const { result } = renderHook(() => {
+      const opened = useOpenView(engine, 'box-p95');
+      return {
+        opened,
+        analysis: useAnalysisEditor(
+          opened.runtime?.kind === 'analysis' ? opened.runtime : null,
+        ),
+      };
+    });
+    await waitFor(() => expect(result.current.opened.runtime).not.toBeNull());
+    const percentilesOfBox = () => {
+      const box = result.current.analysis.chart.boxplot!;
+      const byAlias = new Map(
+        result.current.analysis.metrics.map(metric => [metric.alias, metric]),
+      );
+      return [box.q1, box.median, box.q3].map(alias => {
+        const metric = byAlias.get(alias);
+        return metric?.type === AggregationMetricType.PERCENTILE
+          ? metric.percentile
+          : undefined;
+      });
+    };
+
+    // Journey 1: start from COUNT + P95, complete five numbers, switch to boxplot.
+    act(() => result.current.analysis.addFiveNumbers(1));
+    act(() => result.current.analysis.setChartType('boxplot'));
+    expect(percentilesOfBox()).toEqual([25, 50, 75]);
+
+    // Journey 2: with a drawn P25/P50/P75 boxplot, add another P95 of the same field.
+    act(() => result.current.analysis.removeMetric(1));
+    expect(percentilesOfBox()).toEqual([25, 50, 75]);
+    act(() =>
+      result.current.analysis.addMetric({
+        alias: 'amount_p95_extra',
+        type: AggregationMetricType.PERCENTILE,
+        expression: amountField,
+        percentile: 95,
+      }),
+    );
+    expect(percentilesOfBox()).toEqual([25, 50, 75]);
   });
 });
 

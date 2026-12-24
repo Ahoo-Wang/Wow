@@ -184,7 +184,6 @@ export function createWowQueryTool(
             ctx.signal,
           );
           listed = model;
-          listed = model;
           return await executeDirectStateMode({
             registry,
             serviceName,

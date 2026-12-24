@@ -80,7 +80,7 @@ function list(entry: Entry, names: ReadonlyMap<string, ExportKind>): string {
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([name, kind]) => `${kind.padEnd(5)} ${name}`);
   return [
-    `# ${entry} — ${names.size} names, from ${ENTRIES[entry]}.`,
+    `# ${entry} — from ${ENTRIES[entry]}.`,
     '# Written by test/publicSurface.test.ts; a change here is a change to',
     '# the public surface (README「Entries」, docs/design/decisions.md D29).',
     ...lines,
@@ -247,8 +247,9 @@ describe('the public surface of the command', () => {
  * Breaking line in the release notes, like a removed export.
  */
 describe('the public surface of the words', () => {
-  const heading = (what: string, count: number) => [
-    `# ${what} — ${count}.`,
+  // No count: two changes that each add a line would merge into a wrong one.
+  const heading = (what: string) => [
+    `# ${what}.`,
     '# Written by test/publicSurface.test.ts; a change here is a change to',
     '# the public surface (README「Wording and language」, docs/design/decisions.md D29).',
   ];
@@ -256,14 +257,14 @@ describe('the public surface of the words', () => {
   it('names every message key the English catalogue ships', async () => {
     const keys = Object.keys(en).sort();
     await expect(
-      [...heading('Message keys', keys.length), ...keys, ''].join('\n'),
+      [...heading('Message keys'), ...keys, ''].join('\n'),
     ).toMatchFileSnapshot('surface/messages.txt');
   });
 
   it('names every issue code the package can raise', async () => {
     const { codes } = raisedCodes();
     await expect(
-      [...heading('Issue codes', codes.length), ...codes, ''].join('\n'),
+      [...heading('Issue codes'), ...codes, ''].join('\n'),
     ).toMatchFileSnapshot('surface/issues.txt');
   });
 });

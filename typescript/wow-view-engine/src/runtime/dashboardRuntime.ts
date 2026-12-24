@@ -199,9 +199,10 @@ export class DashboardViewRuntime
         this.state.panels.find(entry => entry.id === panelId) ?? null,
       handOver: panelId => this.handOver(panelId),
       reference: async id => {
-        await this.references.fetch(id);
+        await this.references.fetch(id, true);
         return this.references.get(id) ?? null;
       },
+      unregistered: id => this.references.unregistered(id),
     });
     this.rules = new BoardRules({
       limits: options.limits,
@@ -399,7 +400,9 @@ export class DashboardViewRuntime
     if (this.disposed) return;
     this.askFailed();
     const isUnknown = ({ code }: Issue) =>
-      code === 'dashboard.panel.definition-unknown';
+      code === 'dashboard.panel.definition-unknown' ||
+      code === 'dashboard.click.view-unknown' ||
+      code === 'dashboard.panel.opens-unknown';
     if (this.state.issues.some(isUnknown)) this.settled();
   }
 

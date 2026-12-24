@@ -29,7 +29,7 @@ import {
 } from '@ahoo-wang/wow-view-engine';
 import { mapFilterAcross } from '@ahoo-wang/wow-view-engine/spi';
 import { createViewExploreTool } from '../../src/view/exploreView.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import type { RecordViewRuntime } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import {
@@ -258,7 +258,7 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
     const analysis = await engine.open('system:orders:byWh');
     if (analysis.kind !== 'analysis') throw new Error('expected analysis');
     expect(analysis.setScopeFilter(scope)).toEqual([]);
-    await waitForRuntimeQuery(analysis, () => analysis.apply(), {
+    await waitForRuntimeQueryOutcome(analysis, () => analysis.apply(), {
       signal: new AbortController().signal,
     });
     const navigate = vi.fn();
@@ -361,6 +361,163 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
     });
     expect(ok.ok).toBe(true);
     expect(JSON.stringify(ok.warnings)).toContain('left behind');
+  });
+
+  it('warns that OR/NOR sibling conditions were left behind with an unmapped field (#10668)', async () => {
+    const base = ordersDefinition().fields;
+    const noAmount = base.filter(field => field.name !== 'amount');
+    const { run } = await drillSetup(noAmount, PAID_SCOPE, {
+      op: FilterOperator.OR,
+      children: [
+        { field: 'status', operator: FilterOperator.EQ, value: 'PAID' },
+        { field: 'amount', operator: FilterOperator.GTE, value: 50 },
+      ],
+    });
+    const out = await run({
+      action: 'cross_dataset_drill',
+      targetDefinitionId: 'shipments',
+      row: { wh: 'CN' },
+    });
+    expect(out.ok).toBe(true);
+    const warnings = JSON.stringify(out.warnings);
+    expect(warnings).toContain('amount');
+    expect(warnings).toMatch(/any of.*none of/i);
+  });
+
+  it('warns of expanded list filters left behind on cross_dataset_drill, and omits unfiltered elements (#10668)', async () => {
+    const base = ordersDefinition();
+    const withElements = ordersDefinition({
+      fields: [
+        ...base.fields,
+        {
+          name: 'items',
+          label: 'Items',
+          kind: 'elementMatch',
+          elements: [
+            { name: 'category', label: 'Category', kind: 'string' },
+            {
+              name: 'tags',
+              label: 'Tags',
+              kind: 'elementMatch',
+              elements: [{ name: 'name', label: 'Name', kind: 'string' }],
+            },
+          ],
+        },
+      ],
+      analysis: {
+        ...base.analysis!,
+        rootGroups: true,
+        elements: [
+          {
+            path: 'items',
+            aggregations: [
+              {
+                field: 'category',
+                groups: [AggregationGroupType.TERMS],
+                functions: [],
+              },
+            ],
+          },
+          {
+            path: 'tags',
+            aggregations: [
+              {
+                field: 'name',
+                groups: [AggregationGroupType.TERMS],
+                functions: [],
+              },
+            ],
+          },
+        ],
+      },
+      views: [
+        {
+          id: 'byWhElements',
+          title: 'By warehouse',
+          config: analysisConfig({
+            elements: [
+              {
+                path: 'items',
+                filter: {
+                  op: FilterOperator.AND,
+                  children: [
+                    {
+                      field: 'items.category',
+                      operator: FilterOperator.EQ,
+                      value: 'books',
+                    },
+                  ],
+                },
+              },
+              { path: 'tags' },
+            ],
+            groups: [
+              {
+                alias: 'wh',
+                field: 'warehouse',
+                type: AggregationGroupType.TERMS,
+              },
+            ],
+            metrics: [{ alias: 'orders', type: AggregationMetricType.COUNT }],
+          }),
+        },
+      ],
+    });
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: withElements,
+          source: memorySource([
+            {
+              id: '1',
+              warehouse: 'CN',
+              status: 'PAID',
+              amount: 100,
+              items: [{ category: 'books', tags: [{ name: 'vip' }] }],
+            },
+          ]),
+        },
+        {
+          definition: {
+            ...base,
+            id: 'shipments',
+            title: 'Shipments',
+            views: [{ id: 'all', title: 'All', config: recordConfig() }],
+          },
+          source: memorySource([]),
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const analysis = await engine.open('system:orders:byWhElements');
+    if (analysis.kind !== 'analysis') throw new Error('expected analysis');
+    await waitForRuntimeQueryOutcome(analysis, () => analysis.apply(), {
+      signal: new AbortController().signal,
+    });
+    const navigate = vi.fn();
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'analysis',
+      targetId: 'ana',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: analysis,
+      explore: { canBack: false, canReturnToDashboard: false, navigate },
+    });
+    const explore = createViewExploreTool({ registry });
+    const out = (await explore.execute(
+      {
+        targetId: 'ana',
+        action: 'cross_dataset_drill',
+        targetDefinitionId: 'shipments',
+        row: { wh: 'CN' },
+      },
+      { signal: new AbortController().signal },
+    )) as ToolJsonObject;
+    expect(out.ok).toBe(true);
+    const warnings = JSON.stringify(out.warnings);
+    expect(warnings).toContain('items');
+    expect(warnings).not.toContain('tags');
   });
 
   const statusAsEnum = (values: readonly string[]) =>

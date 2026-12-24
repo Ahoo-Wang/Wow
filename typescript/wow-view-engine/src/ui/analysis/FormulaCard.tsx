@@ -25,6 +25,7 @@ import {
   MAX_DERIVED_DECIMALS,
   isDateCell,
   isValueMetric,
+  overlaid,
   without,
   AggregationExpressionTypes,
   AggregationFunctions,
@@ -43,7 +44,7 @@ import { Input } from '../components/input.js';
 import { NumberInput } from '../filter/FilterValueEditor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { CompactSelect } from './CompactSelect.js';
-import { metricReference } from './editing.js';
+import { derivedOperand, formulaOperand, metricReference } from './editing.js';
 
 /** The word the operand select shows for "a number typed here". */
 const NUMBER = '#number';
@@ -75,7 +76,7 @@ function BinaryEditor<E extends { type: string }>({
   choices: readonly { value: string; label: string }[];
   disabled?: boolean;
   /** Builds an operand from a pick, or from a typed number. */
-  operand(pick: string | number): E;
+  operand(pick: string | number, previous: E): E;
   /** Reads an operand back: a pick's value, a number, or null for a nested one. */
   read(operand: E): string | number | null;
   /** A nested operand said as its author would, since no control holds it. */
@@ -120,7 +121,7 @@ function BinaryEditor<E extends { type: string }>({
           items={items}
           value={typeof current === 'number' ? NUMBER : current}
           disabled={disabled}
-          onChange={pick => write(operand(pick === NUMBER ? 0 : pick))}
+          onChange={pick => write(operand(pick === NUMBER ? 0 : pick, value))}
         />
         {typeof current === 'number' && (
           <NumberInput
@@ -130,7 +131,7 @@ function BinaryEditor<E extends { type: string }>({
             disabled={disabled}
             value={current}
             onNumber={next => {
-              if (next !== null) write(operand(next));
+              if (next !== null) write(operand(next, value));
             }}
           />
         )}
@@ -209,11 +210,7 @@ export function FormulaControls({
         operator={metric.expression.operator}
         choices={fields}
         disabled={disabled}
-        operand={pick =>
-          typeof pick === 'number'
-            ? { type: AggregationExpressionTypes.CONSTANT, value: pick }
-            : { type: AggregationExpressionTypes.FIELD, field: pick }
-        }
+        operand={formulaOperand}
         read={operand =>
           operand.type === AggregationExpressionTypes.FIELD
             ? operand.field
@@ -232,6 +229,7 @@ export function FormulaControls({
         onChange={(left, operator, right) =>
           analysis.updateMetric(index, {
             expression: {
+              ...metric.expression,
               type: AggregationExpressionTypes.BINARY,
               operator,
               left,
@@ -396,7 +394,7 @@ export function DerivedControls({
       disabled={disabled}
     />
   );
-  if (metric.expression.type !== DerivedExpressionTypes.BINARY)
+  if (metric.expression?.type !== DerivedExpressionTypes.BINARY)
     return formatControls;
   const earlier = analysis.metrics
     .slice(0, index)
@@ -416,15 +414,11 @@ export function DerivedControls({
         operator={metric.expression.operator}
         choices={earlier}
         disabled={disabled}
-        operand={pick =>
-          typeof pick === 'number'
-            ? { type: DerivedExpressionTypes.CONSTANT, value: pick }
-            : { type: DerivedExpressionTypes.METRIC_REF, metric: pick }
-        }
+        operand={derivedOperand}
         read={operand =>
-          operand.type === DerivedExpressionTypes.METRIC_REF
+          operand?.type === DerivedExpressionTypes.METRIC_REF
             ? operand.metric
-            : operand.type === DerivedExpressionTypes.CONSTANT
+            : operand?.type === DerivedExpressionTypes.CONSTANT
               ? operand.value
               : null
         }
@@ -441,6 +435,7 @@ export function DerivedControls({
         onChange={(left, operator, right) =>
           analysis.updateMetric(index, {
             expression: {
+              ...metric.expression,
               type: DerivedExpressionTypes.BINARY,
               operator,
               left,
@@ -487,7 +482,9 @@ function DerivedFormatControls({
   const write = (format: DerivedFormat) =>
     analysis.replaceMetric(
       index,
-      format.style === 'number' && format.decimals === undefined
+      format.style === 'number' &&
+        format.decimals === undefined &&
+        Object.keys(format).length === 1
         ? without(metric, 'format')
         : { ...metric, format },
     );
@@ -496,11 +493,11 @@ function DerivedFormatControls({
   const decimals = metric.format?.decimals;
   const currency =
     metric.format?.style === 'currency' ? metric.format.currency : undefined;
-  const styled = (next: DerivedFormat['style']): DerivedFormat => ({
-    style: next,
-    ...(decimals === undefined ? {} : { decimals }),
-    ...(next === 'currency' && currency !== undefined ? { currency } : {}),
-  });
+  const styled = (next: DerivedFormat['style']): DerivedFormat =>
+    overlaid(
+      { ...metric.format, style: next },
+      { decimals, currency: next === 'currency' ? currency : undefined },
+    );
   return (
     <>
       <CompactSelect
@@ -549,12 +546,11 @@ function DerivedFormatControls({
           defaultValue={currency ?? ''}
           onBlur={event => {
             const code = event.currentTarget.value.trim().toUpperCase();
-            const money = {
-              style: 'currency' as const,
-              ...(decimals === undefined ? {} : { decimals }),
-            };
             if (code === (currency ?? '')) return;
-            write(code === '' ? money : { ...money, currency: code });
+            const base: Record<string, unknown> = styled('currency');
+            write(
+              overlaid(base, { currency: code || undefined }) as DerivedFormat,
+            );
           }}
         />
       )}

@@ -17,20 +17,22 @@ import {
   type DataViewDefinition,
   type SummaryFunction,
 } from '../model/index.js';
+import { currencyCompanionAliases } from '../model/currency.js';
 import { summaryAlias } from './summaryAlias.js';
 
 /**
  * For a summary of money whose currency each record holds, what tells the
  * currency of its total: the currency field, and the aliases of its distinct
- * count and one of its values, which the total query asks beside it
- * (`compileSummaries`). Asked only where the source can answer both — the
- * analysis capability admits them on that field — else `undefined`, and the
- * total reads in no currency. A count is in none.
+ * count, one of its values, and the count of amounts missing a currency,
+ * which the total query asks beside it (`compileSummaries`). Asked only
+ * where the source can answer all three — `COUNT` and on the currency field
+ * both `ANY` and `DISTINCT_COUNT` — else `undefined`, and the total reads in
+ * no currency. A count is in none.
  */
 export function summaryCurrency(
   definition: DataViewDefinition,
   summary: { field: string; function: SummaryFunction },
-): { field: string; code: string; count: string } | undefined {
+): { field: string; code: string; count: string; missing: string } | undefined {
   if (summary.function === AggregationMetricTypes.COUNT) return undefined;
   const field = definition.fields.find(entry => entry.name === summary.field);
   const currency = field && currencyPathOf(field);
@@ -38,12 +40,14 @@ export function summaryCurrency(
   const aggregation = definition.analysis?.fields.find(
     entry => entry.field === currency,
   );
-  if (aggregation?.any !== true || aggregation.distinctCount !== true)
+  if (
+    definition.analysis?.count !== true ||
+    aggregation?.any !== true ||
+    aggregation.distinctCount !== true
+  )
     return undefined;
-  const alias = summaryAlias(summary.field, summary.function);
   return {
     field: currency,
-    code: `${alias}__currency`,
-    count: `${alias}__currencies`,
+    ...currencyCompanionAliases(summaryAlias(summary.field, summary.function)),
   };
 }

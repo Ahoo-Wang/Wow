@@ -48,23 +48,38 @@ const SOURCES = [
   'query/query/src/main/kotlin/me/ahoo/wow/query/schema/QuerySchemaTypes.kt',
   'query/query/src/main/kotlin/me/ahoo/wow/query/schema/QuerySemanticType.kt',
   'query/query/src/main/kotlin/me/ahoo/wow/query/schema/QueryViolation.kt',
-].map(path =>
-  readFileSync(new URL(path, REPOSITORY), 'utf8')
+].map(path => ({
+  file: path.slice(path.lastIndexOf('/') + 1),
+  text: readFileSync(new URL(path, REPOSITORY), 'utf8')
     // A message written over two lines is one.
     .replace(/" \+\s*"/g, ''),
-);
+}));
 
-/**
- * Whether Wow says `message`, whatever the values in it are called there. Any
- * of the sources will do: a rule dropped in one stays green while another says
- * the same, and where a rule's `source` points is not compared (#10520).
- */
-function stated(message: string): boolean {
+/** The Kotlin file names in `SOURCES` that state `message`. */
+function filesStating(message: string): string[] {
   const fixed = message
     .split(/\$\{[^}]*\}|\$\w+/)
     .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const pattern = new RegExp(fixed.join('[^\\n]*?'));
-  return SOURCES.some(source => pattern.test(source));
+  return SOURCES.filter(source => pattern.test(source.text)).map(
+    source => source.file,
+  );
+}
+
+/** The `.kt` filename cited by a rule's `source` pointer, if any. */
+function citedFile(source: string): string | undefined {
+  return /\b([A-Za-z0-9_]+\.kt)\b/.exec(source)?.[1];
+}
+
+/**
+ * Whether Wow states `message` in the Kotlin file cited by `source` (when
+ * given), or in any of `SOURCES` when `source` is omitted.
+ */
+function stated(message: string, source?: string): boolean {
+  const files = filesStating(message);
+  if (source === undefined) return files.length > 0;
+  const cited = citedFile(source);
+  return cited !== undefined && files.includes(cited);
 }
 
 describe('Wow query conformance', () => {
@@ -93,13 +108,18 @@ describe('Wow query conformance', () => {
       expect(new Set(sources).size).toBe(sources.length);
   });
 
-  it('quotes every rule as Wow states it today', () => {
-    // A rule Wow dropped or reworded: change its entry, and the builder that
-    // mirrors it.
+  it('quotes every rule as Wow states it today, in the Kotlin file its source names', () => {
+    // A rule Wow dropped, reworded, or moved: change its entry, and the
+    // builder that mirrors it.
     expect(
-      RULES.filter(rule => !stated(rule.wow)).map(rule => identity(rule)),
+      RULES.filter(rule => !stated(rule.wow, rule.source)).map(rule =>
+        identity(rule),
+      ),
     ).toEqual([]);
     expect(stated('$operator values cannot be blank.')).toBe(false);
+    expect(
+      stated('AND operands cannot be empty.', 'wow-api WrongFile.kt'),
+    ).toBe(false);
   });
 
   it('gives a reason for every rule it does not exercise', () => {

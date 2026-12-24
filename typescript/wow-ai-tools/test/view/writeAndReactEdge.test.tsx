@@ -27,10 +27,9 @@ import {
 } from '@ahoo-wang/wow-view-engine';
 import {
   ToolRegistryContext,
-  useRegisterDashboard,
   useRegisterForm,
   useRegisterPendingActionForm,
-  useRegisterWorkbench,
+  useRegisterSurface,
 } from '../../src/registry/index.js';
 import {
   useRecordActions,
@@ -788,7 +787,7 @@ describe('view_manage, form tools, and view_run_action edge cases', () => {
 });
 
 describe('React hooks & PendingActionForm edge cases', () => {
-  it('covers useRegisterWorkbench, useRegisterDashboard, useRegisterForm, and pending action abort/cancel/validate/error states', async () => {
+  it('covers useRegisterSurface, useRegisterForm, and pending action abort/cancel/validate/error states', async () => {
     const engine = new ViewEngine({
       resources: [
         {
@@ -878,14 +877,14 @@ describe('React hooks & PendingActionForm edge cases', () => {
     };
 
     function Harness() {
-      useRegisterWorkbench({
+      useRegisterSurface({
         kind: 'record',
         targetId: 'hook-wb',
         surfaceRole: 'workbench',
         engine,
         runtime: recordRuntime,
       });
-      useRegisterDashboard({
+      useRegisterSurface({
         kind: 'dashboard',
         targetId: 'hook-dash',
         surfaceRole: 'workbench',

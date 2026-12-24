@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
+import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import { stageValue } from '../../analysis/funnel.js';
 import type { FunnelData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
@@ -88,6 +89,7 @@ export function Funnel({
         })
       : undefined;
   const cumulative = data.cumulative === true;
+  const mixed = hasMixedChartCurrencies(data);
   const stages = spec?.funnel?.stages;
   // Stages that are a group's values do not name what they measure.
   const estimates = estimateNotes(messages, [
@@ -158,6 +160,7 @@ export function Funnel({
       }
       notes={[
         ...estimates,
+        ...(mixed ? [messages.label('label.chart.mixed-currencies')] : []),
         ...(cumulative
           ? [messages.label('label.chart.column.cumulative')]
           : []),
@@ -165,7 +168,7 @@ export function Funnel({
         ...(drawn.length > 1 ? [messages.label('label.chart.funnel.key')] : []),
       ]}
       legend={
-        drawn.length > 1 || cumulative || estimates.length > 0
+        drawn.length > 1 || cumulative || mixed || estimates.length > 0
           ? {
               at: 'top',
               node: (
@@ -175,6 +178,11 @@ export function Funnel({
                       {note}
                     </span>
                   ))}
+                  {mixed && (
+                    <span data-slot="funnel-mixed-currencies">
+                      {messages.label('label.chart.mixed-currencies')}
+                    </span>
+                  )}
                   {cumulative && (
                     <span data-slot="funnel-cumulative-note">
                       {messages.label('label.chart.column.cumulative')}

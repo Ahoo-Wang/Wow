@@ -148,6 +148,46 @@ export interface NextFilterResult {
   readonly refused?: string; // a group operator not and, or, nor
 }
 
+export type ReadFilterArgResult =
+  | {
+      readonly ok: true;
+      readonly op: FilterGroupOperator;
+      readonly nodes: FilterNode[];
+    }
+  | { readonly ok: false; readonly refused: string };
+
+/**
+ * Reads and validates a filter argument against the definition alone
+ * (members, group operator, shape, and blank conditions) without inspecting
+ * the current draft, so callers can refuse an unheld filter before running
+ * reset, cleanup, or refresh (#10527).
+ */
+export function readFilterArg(
+  filterArg: Record<string, unknown>,
+  fields: readonly FieldDefinition[] = [],
+  kinds?: FieldKindRegistry,
+): ReadFilterArgResult {
+  // A group keeps its operator, at any depth and in any case, and a part
+  // that cannot be read (#9912) or held (#10407) refuses the filter.
+  const unheld = filterInputRefusal(filterArg, fields);
+  if (unheld) return { ok: false, refused: unheld };
+  const input = lowerGroupOps(filterArg) as Record<string, unknown>;
+  const op = groupOperatorOf(input);
+  if (!op) return { ok: false, refused: unknownGroupOp(input) };
+  const read = readFilterNodes(input, fields);
+  if (typeof read === 'string') return { ok: false, refused: read };
+  const nodes: FilterNode[] = read;
+  const blank =
+    kinds &&
+    blankConditionRefusal(
+      { op: FilterOperators.AND, children: nodes },
+      fields,
+      kinds,
+    );
+  if (blank) return { ok: false, refused: blank };
+  return { ok: true, op, nodes };
+}
+
 /**
  * Builds an updated filter tree (merge or replace) without modifying host
  * `scopeFilter`. In `"merge"` mode, incoming direct leaves targeting a field
@@ -166,26 +206,10 @@ export function buildNextFilterWithWarnings(
     ? { op: FilterOperators.AND, children: [] }
     : current;
   if (!filterArg) return { filter: base, warnings: [] };
-  // A group keeps its operator, at any depth and in any case, and a part
-  // that cannot be read (#9912) or held (#10407) refuses the filter.
-  const unheld = filterInputRefusal(filterArg, fields);
-  if (unheld) return { filter: base, warnings: [], refused: unheld };
-  const input = lowerGroupOps(filterArg) as Record<string, unknown>;
-  const op = groupOperatorOf(input);
-  if (!op)
-    return { filter: base, warnings: [], refused: unknownGroupOp(input) };
-  const read = readFilterNodes(input, fields);
-  if (typeof read === 'string')
-    return { filter: base, warnings: [], refused: read };
-  const nodes: FilterNode[] = read;
-  const blank =
-    kinds &&
-    blankConditionRefusal(
-      { op: FilterOperators.AND, children: nodes },
-      fields,
-      kinds,
-    );
-  if (blank) return { filter: base, warnings: [], refused: blank };
+  const parsed = readFilterArg(filterArg, fields, kinds);
+  if (!parsed.ok)
+    return { filter: base, warnings: [], refused: parsed.refused };
+  const { op, nodes } = parsed;
 
   if (filterArg.mode === 'merge') {
     if (base.children.length === 0) {
@@ -208,17 +232,6 @@ export function buildNextFilterWithWarnings(
     };
   }
   return { filter: { op, children: nodes }, warnings: [] };
-}
-
-/** Builds an updated filter tree (merge or replace) without modifying host `scopeFilter`. */
-export function buildNextFilter(
-  current: FilterTree,
-  clearFilter: boolean,
-  filterArg: Record<string, unknown> | null,
-  fields: readonly FieldDefinition[] = [],
-): FilterTree {
-  return buildNextFilterWithWarnings(current, clearFilter, filterArg, fields)
-    .filter;
 }
 
 function normalizeSortEntries(raw: unknown): unknown {

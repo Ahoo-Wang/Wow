@@ -322,10 +322,10 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 
 ## 18. 别名的落地记录（2026-09-25）
 
-- **匹配**：`describedField` 先按路径找，找不到再按 `aliases` 找（同一作用域）；按别名找到时带上规范路径。
-- **定义**：用别名写的字段改名为规范路径（元素字段改为相对元素的名字），显示名不变；定义里其余引用它的地方一起改——字段分组、行键与 `rowFields`、分析能力的字段与元素、系统视图的配置；检索字段的 `searchFields` 也按规范路径与 `record.search.fields` 取交集。报 note `capability.field.alias`，改名记进 `narrowing.renamed`。
-- **配置**：打开视图时（`RuntimeFactory`，看板面板也在内）与版本变化重新收窄时（`renameFields`），草稿、已应用与保存基线的配置都经 `withCanonicalNames` 改成规范路径——条件（视图的与指标的）、排序、列、卡片、汇总、维度、指标（`ANY` 的字段、表达式里的字段）、展开路径。基线一起改，所以打开不算改动；下次保存写的是规范名。元素谓词里的条件点名的是元素自己的字段，不改。
-- **定义的起始配置**：`record.defaults`（部分配置）里点名字段的地方——条件、排序、列、卡片、汇总——在收窄时一起改成规范路径（`withCanonicalDefaults`，与 `withCanonicalNames` 共用记录配置的改名），新建的视图从一开始就按规范路径问。
+- **匹配**：`describedField` 先按路径找，找不到再用同一套最长前缀改名规则（`canonicalFieldPath`：直接命中别名，否则把最长改名前缀换成规范路径并保留后续段，与服务端 `QueryModelSchema.canonical` 一致）解析后再在同一作用域里查；按别名或改名前缀找到时带上规范路径。
+- **定义**：用别名写的字段（包括改名对象下的子路径）改名为规范路径（元素字段改为相对元素的名字），显示名不变；定义里其余引用它的地方一起改——字段分组、行键、`rowName` 与 `rowFields`、分析能力的字段与元素（嵌套展开路径按完整路径改名后再写回相对路径）、系统视图的配置；检索字段的 `searchFields` 也按规范路径与 `record.search.fields` 取交集。报 note `capability.field.alias`，改名记进 `narrowing.renamed`。
+- **配置**：打开视图时（`RuntimeFactory`，看板面板也在内）与版本变化重新收窄时（`renameFields`），草稿、已应用与保存基线的配置都经 `withCanonicalNames` 按 `canonicalFieldPath` 改成规范路径——条件（视图的、元素匹配谓词里的、展开元素的与指标的）、排序、列、卡片、看板泳道（`kanban.lane`）、汇总、维度、指标（`ANY`／`FIRST`／`LAST` 的字段、表达式里的字段）、展开路径（按完整路径改名后再写回相对路径）。基线一起改，所以打开不算改动；下次保存写的是规范名。元素匹配谓词与展开元素的条件在配置里都写完整路径，同样随改名一起更新。
+- **定义的起始配置**：`record.defaults`（部分配置）里点名字段的地方——条件、排序、列、卡片、看板泳道、汇总——在收窄时一起改成规范路径（`withCanonicalDefaults`，与 `withCanonicalNames` 共用记录配置的改名），新建的视图从一开始就按规范路径问。
 - **看板**：看板随面板的引用解析（`settled`；自有视图的定义在打开时就知道）按各面板定义的 `narrowing.renamed` 读成规范路径（`withCanonicalPanelFields`，`dashboard/panelFieldNames.ts`，不从入口导出）——接线的 `panelField`、打开另一块板时取值的维度（`dimension`）、页面跳转里的 `{{字段}}`、面板自有的视图。草稿、已应用与保存基线一起改，打开不算改动，下次保存写规范名；撤销到解析之前写下的一步时再读一遍。引用的已保存视图在解析时也读成规范路径（`RuntimeFactory.resolvePanel`），所以按下一组时组的字段与接线的字段对得上。存储里不合形状的部分原样留给准入报告；自有视图改名失败也原样留下，只影响它自己的面板。
 
 ## 19. 变体（V10 已移除，#8568）
@@ -340,4 +340,4 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 
 - **收窄**：`FieldDescriptor.semantic` 是 `DECIMAL`／`MONEY` 时写进 `FieldDefinition.numeric`（`numericOf`；定义自己写了的不改，`scale` 不是 0～20 的整数、币种不是三个字母、`currencyField` 不是字段名时当作没有）。时间语义的不一致照旧报 `capability.field.temporal-mismatch`，其中描述那一侧现在按它的种类说（`semanticText`：`decimal scale 2`、`money CNY scale 2`、`money by currency scale 2`），不再把金额说成 `date`。
 - **读法、按记录的币种、伴随指标、「多种货币」与文件**：见 D50。伴随指标只在能力准许（币种字段 `any` 与 `distinctCount`）且不超过 `maxMetrics` 时发，否则报 `analysis.metric.currency-unchecked`；有组混了币种时报 `analysis.result.mixed-currency`。两条都画在结果上方（`CURRENCY_ISSUE_CODES`，不进状态行），带「按「币种」分组」。
-- **没做的**：元素里按记录记币种的金额（详情里一个元素的金额读不到它同级的币种，写不带币种的数）；由公式（`NUMERIC` 的表达式）算出的金额不带伴随指标；记录视图的全范围合计在能力答不了伴随指标时写不带币种的数、不另加提示（本页合计由屏上的行自己核对）；带条件的指标的伴随指标带同一个条件，所以只按它数到的记录判断；图的提示框在各行币种不同时写不带币种的数（表格与导出逐行写）。
+- **没做的**：元素里按记录记币种的金额（详情里一个元素的金额读不到它同级的币种，写不带币种的数）；由公式（`NUMERIC` 的表达式）算出的金额不带伴随指标；记录视图的全范围合计在能力答不了伴随指标时写不带币种的数、不另加提示（本页合计由屏上的行自己核对）；带条件的指标的伴随指标带同一个条件，所以只按它数到的记录判断。

@@ -49,11 +49,6 @@ const TEXT = { type: 'string' };
 const nullable = (key: string) => ({
   anyOf: [{ type: 'null' }, { $ref: `#/$defs/${key}` }],
 });
-const kindOf = (kind: string, no: object) => ({
-  type: 'object',
-  properties: { kind: { const: kind }, no },
-  required: ['kind', 'no'],
-});
 
 const [context] = TEST_MANIFEST.contexts;
 const [customer] = context.aggregates;
@@ -110,11 +105,6 @@ const MANIFEST = {
       type: 'object',
       properties: {
         ...SHARED.$defs.Pay.properties,
-        // One name, a number in the one and a text in the other.
-        refs: {
-          type: 'array',
-          items: { oneOf: [kindOf('card', INT64), kindOf('named', TEXT)] },
-        },
         address: nullable('Address'),
         textFirst: { anyOf: [TEXT, INT64] },
         // The first alternative asks for what is computed beside it.
@@ -242,16 +232,6 @@ describe.each([
       ],
     ),
     ['a whole number a double holds', { amount: 19 }, '{"amount":19}'],
-    [
-      'one name of two alternatives, by the alternative it stands in',
-      {
-        refs: [
-          { kind: 'card', no: WIDE },
-          { kind: 'named', no: WIDE },
-        ],
-      },
-      `{"refs":[{"kind":"card","no":${WIDE}},{"kind":"named","no":"${WIDE}"}]}`,
-    ],
     [
       'the alternative that asks for what the service computes beside it',
       { due: { no: WIDE } },

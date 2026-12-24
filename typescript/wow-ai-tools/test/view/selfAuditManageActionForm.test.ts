@@ -34,7 +34,7 @@ import {
   type WorkbenchActionDescriptor,
 } from '../../src/view/index.js';
 import { buildActionPlan } from '../../src/view/actionPlan.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { ordersDefinition } from '../fixtures.js';
 
 function callCtx(overrides?: Partial<ToolCallContext>): ToolCallContext {
@@ -385,7 +385,7 @@ describe('wow-view-engine tools self-audit: manage, action, form, lookup, catalo
     });
     const rt = await engine.open('system:orders:all');
     if (rt.kind !== 'record') throw new Error('expected record');
-    await waitForRuntimeQuery(rt, () => rt.apply(), {
+    await waitForRuntimeQueryOutcome(rt, () => rt.apply(), {
       signal: callCtx().signal,
     });
 

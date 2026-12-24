@@ -91,6 +91,14 @@ export class PanelReferenceLoads {
         });
   }
 
+  /** Whether `instanceId`'s last load failed because its definition is not registered. */
+  unregistered(instanceId: string): boolean {
+    return (
+      this.failures.has(instanceId) &&
+      isUnregistered(this.failures.get(instanceId))
+    );
+  }
+
   /**
    * Starts loading the references a config needs and does not have yet, and
    * says whether it started any.
@@ -121,12 +129,23 @@ export class PanelReferenceLoads {
    * Loads one saved view before any panel points at it — the one a board is
    * about to add, so the panel starts at the size of what it shows — and
    * resolves once it has settled, however it settled; `null` when it is
-   * already known or on its way, and there is nothing to start.
+   * already known (and did not fail) or on its way. A failed reference is
+   * asked again, so a target whose dataset registered since recovers (#10821).
+   * When `fresh` is true, asks the store again even when a previous answer is
+   * held (keeping that answer in place until the new one settles) so a press
+   * judges its destination by what is saved now (#10582).
    */
-  fetch(instanceId: string): Promise<void> | null {
-    if (this.references.has(instanceId)) return null;
+  fetch(instanceId: string, fresh = false): Promise<void> | null {
+    if (
+      !fresh &&
+      this.references.has(instanceId) &&
+      !this.failures.has(instanceId)
+    )
+      return null;
     const pending = this.pending.get(instanceId);
     if (pending) return pending.catch(() => undefined);
+    this.failures.delete(instanceId);
+    if (!fresh) this.references.delete(instanceId);
     return this.start(instanceId, false);
   }
 

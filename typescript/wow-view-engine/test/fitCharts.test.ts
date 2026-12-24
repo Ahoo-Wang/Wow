@@ -192,6 +192,24 @@ describe('a funnel’s fit', () => {
     expect(named(['CN', 'JP']).available).toBe(true);
     expect(named(['CN']).reason).toBe('chart.fit.needs-two-stages');
     expect(named(['CN', 'CN']).reason).toBe('chart.fit.needs-two-stages');
+    // A saved stage order for another dimension is not stages of this one.
+    expect(
+      fitCharts({
+        groups: [warehouse],
+        metrics: [count],
+        chart: {
+          type: 'bar',
+          funnel: {
+            stages: {
+              from: 'group',
+              category: 'status',
+              value: 'orders',
+              order: ['NEW', 'PAID'],
+            },
+          },
+        },
+      }).funnel.reason,
+    ).toBe('chart.fit.needs-two-stages');
     // A chart that names no funnel names no stages.
     expect(
       fitCharts({
