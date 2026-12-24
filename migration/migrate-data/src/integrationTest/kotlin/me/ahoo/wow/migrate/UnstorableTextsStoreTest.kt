@@ -238,7 +238,7 @@ internal class UnstorableTextsStoreTest {
         // The key PostgreSQL's import leaves out is free in V10: it differs, and nothing else does (#10685).
         output.reset()
         run("compare", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.DIFFERS)
-        output.toString().lines().filter { it.startsWith("DIFFERS") }.assert().containsExactly(
+        output.toString().lines().filter { it.startsWith("DIFFERS") || it.startsWith("MISSING") }.assert().containsExactly(
             "DIFFERS PrepareKey order_no/no-2\\u0000: it holds \\u0000, which PostgreSQL keeps in no text",
         )
         output.reset()
