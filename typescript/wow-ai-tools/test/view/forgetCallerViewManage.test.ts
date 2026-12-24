@@ -87,8 +87,19 @@ describe('forgetCaller with view_manage', () => {
     const create = vi.spyOn(store, 'create');
     const told = expect(
       executeManageAction(
-        'duplicate',
-        { action: 'duplicate', instanceId: 'view' },
+        {
+          action: 'duplicate',
+          targetId: null,
+          view: {
+            id: 'view',
+            title: 'view',
+            scope: 'shared',
+            definitionId: 'orders',
+            revision: '1',
+          },
+          newTitle: 'view (Copy)',
+          audience: 'personal',
+        },
         undefined,
         engine,
         new AbortController().signal,

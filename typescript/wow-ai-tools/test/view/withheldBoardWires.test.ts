@@ -384,20 +384,37 @@ describe('a board’s filter wired to a withheld field', () => {
     const { engine, runtime } = await openBoard(withDefault());
     const { executeManageAction } =
       await import('../../src/view/manageViewExec.js');
+    const { resolveManageEffect } =
+      await import('../../src/view/manageViewConfirm.js');
     const { signal } = new AbortController();
-    const copied = await executeManageAction(
-      'save_as',
+    const entry = {
+      targetId: 'it',
+      binding: { kind: 'dashboard', engine, runtime },
+    } as never;
+    const copyPlan = await resolveManageEffect(
+      engine,
+      entry,
       { action: 'save_as', title: 'Copy' },
-      {
-        targetId: 'it',
-        binding: { kind: 'dashboard', engine, runtime },
-      } as never,
+      signal,
+      {},
+    );
+    if (!copyPlan.ok) throw new Error('expected save_as effect');
+    const copied = await executeManageAction(
+      copyPlan.effect,
+      entry,
       engine,
       signal,
     );
-    const twin = await executeManageAction(
-      'duplicate',
+    const twinPlan = await resolveManageEffect(
+      engine,
+      null,
       { action: 'duplicate', instanceId: copied.instanceId! },
+      signal,
+      {},
+    );
+    if (!twinPlan.ok) throw new Error('expected duplicate effect');
+    const twin = await executeManageAction(
+      twinPlan.effect,
       undefined,
       engine,
       signal,

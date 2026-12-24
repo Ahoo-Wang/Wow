@@ -1090,9 +1090,9 @@ describe('a view saved by a tool from a withheld group', () => {
       ok: true,
       effect: { newTitle: definition.title },
     });
+    if (!effect.ok) throw new Error('expected save effect');
     const saved = await executeManageAction(
-      'save',
-      args,
+      effect.effect,
       entry,
       engine,
       signal,
