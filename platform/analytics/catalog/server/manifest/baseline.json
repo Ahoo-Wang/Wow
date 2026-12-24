@@ -254,7 +254,7 @@
       "description" : "A data source of the warehouse: a Wow table or an analyst's table, its scope and its sensitivity",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.source",
-        "fingerprint" : "a023539636a2bd99"
+        "fingerprint" : "73ee80de8127de56"
       },
       "snapshot" : {
         "enabled" : true
@@ -1762,6 +1762,11 @@
       "required" : [ "aggregate", "context", "path" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceReference"
     },
+    "analytics-catalog.TableReadMode" : {
+      "type" : "string",
+      "enum" : [ "DIRECT", "FINAL", "UNSUPPORTED" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.TableReadMode"
+    },
     "analytics-catalog.WowEnrichment" : {
       "type" : "object",
       "properties" : {
@@ -2327,6 +2332,16 @@
         "tableEngine" : {
           "type" : "string"
         },
+        "tableReadMode" : {
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/analytics-catalog.TableReadMode"
+          } ]
+        },
+        "tableReadProblem" : {
+          "type" : [ "string", "null" ]
+        },
         "tableUuid" : {
           "type" : "string"
         },
@@ -2465,6 +2480,16 @@
         "tableEngine" : {
           "type" : "string"
         },
+        "tableReadMode" : {
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/analytics-catalog.TableReadMode"
+          } ]
+        },
+        "tableReadProblem" : {
+          "type" : [ "string", "null" ]
+        },
         "tableUuid" : {
           "type" : "string"
         }
@@ -2537,6 +2562,16 @@
         },
         "tableEngine" : {
           "type" : "string"
+        },
+        "tableReadMode" : {
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/analytics-catalog.TableReadMode"
+          } ]
+        },
+        "tableReadProblem" : {
+          "type" : [ "string", "null" ]
         },
         "tableUuid" : {
           "type" : "string"
@@ -2645,6 +2680,16 @@
         },
         "tableEngine" : {
           "type" : "string"
+        },
+        "tableReadMode" : {
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/analytics-catalog.TableReadMode"
+          } ]
+        },
+        "tableReadProblem" : {
+          "type" : [ "string", "null" ]
         },
         "tableUuid" : {
           "type" : "string"

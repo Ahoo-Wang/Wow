@@ -19,12 +19,12 @@ import com.clickhouse.data.ClickHouseFormat
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.BatchedWarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
@@ -35,15 +35,14 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalog
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.resumeWithException
 
 /**
  * The [WarehouseCatalog] of a ClickHouse server, over the host's client-v2 `client`:
@@ -93,33 +92,152 @@ class ClickHouseWarehouseCatalog(
 
     override val engine: String = ENGINE
 
-    override suspend fun tables(database: String): List<WarehouseTableInfo> = rows(
-        "SELECT name, toString(uuid) AS uuid, engine, toString(metadata_modification_time) AS modified, " +
-            "toString(fingerprint) AS columns FROM system.tables " +
-            "LEFT JOIN (SELECT table, cityHash64(arraySort(groupArray((position, name, type)))) AS fingerprint " +
-            "FROM system.columns WHERE database = {database:String} GROUP BY table) AS columns " +
-            "ON columns.table = system.tables.name " +
-            "WHERE database = {database:String} AND ${ClickHouseCatalogProtocol.SOURCE_TABLES_FILTER} ORDER BY name",
-        mapOf("database" to database),
-    ).map {
-        WarehouseTableInfo(it.text("name"), it.text("uuid"), it.text("engine"), it.text("modified"), it.text("columns"))
+    override suspend fun tables(database: String): List<WarehouseTableInfo> {
+        val listed = rows(
+            "SELECT name, toString(uuid) AS uuid, engine, engine_full, comment, sorting_key, " +
+                "toString(metadata_modification_time) AS modified, " +
+                "toString(fingerprint) AS columns FROM system.tables " +
+                "LEFT JOIN (SELECT table, cityHash64(arraySort(groupArray((position, name, type)))) AS fingerprint " +
+                "FROM system.columns WHERE database = {database:String} GROUP BY table) AS columns " +
+                "ON columns.table = system.tables.name " +
+                "WHERE database = {database:String} AND ${ClickHouseCatalogProtocol.SOURCE_TABLES_FILTER} ORDER BY name",
+            mapOf("database" to database),
+        )
+        val scanned = listed.associate { row ->
+            (database to row.text("name")) to
+                ScannedTableMeta(row.text("engine"), row.text("engine_full"), row.text("sorting_key"))
+        }
+        return listed.map { row -> tableInfoOf(database, row, scanned) }
+    }
+
+    private suspend fun tableInfoOf(
+        database: String,
+        row: JsonNode,
+        scanned: Map<Pair<String, String>, ScannedTableMeta>,
+    ): WarehouseTableInfo {
+        val name = row.text("name")
+        val engine = row.text("engine")
+        val (mode, problem) = readModeOf(
+            database,
+            name,
+            engine,
+            row.text("engine_full"),
+            row.text("comment"),
+            scanned,
+        )
+        return WarehouseTableInfo(
+            name = name,
+            uuid = row.text("uuid"),
+            tableEngine = engine,
+            modifiedAt = row.text("modified"),
+            columns = row.text("columns"),
+            readState = readStateOf(mode, problem),
+        )
     }
 
     override suspend fun table(database: String, table: String): WarehouseTable? {
         val parameters = mapOf("database" to database, "table" to table)
         val info = rows(
-            "SELECT toString(uuid) AS uuid, engine FROM system.tables " +
+            "SELECT toString(uuid) AS uuid, engine, engine_full, comment FROM system.tables " +
                 "WHERE database = {database:String} AND name = {table:String} " +
                 "AND ${ClickHouseCatalogProtocol.SOURCE_TABLES_FILTER}",
             parameters,
         ).firstOrNull() ?: return null
+        val engine = info.text("engine")
+        val engineFull = info.text("engine_full")
+        val comment = info.text("comment")
+        val (readMode, readProblem) = readModeOf(database, table, engine, engineFull, comment)
         val columns = rows(
             "SELECT name, type FROM system.columns WHERE database = {database:String} AND table = {table:String} " +
                 "ORDER BY position",
             parameters,
         ).map { SourceColumn(it.text("name"), it.text("type")) }
-        return WarehouseTable(database, table, info.text("uuid"), info.text("engine"), columns)
+        return WarehouseTable(database, table, info.text("uuid"), engine, columns, readMode, readProblem)
     }
+
+    private suspend fun readModeOf(
+        database: String,
+        table: String,
+        engine: String,
+        engineFull: String,
+        comment: String = "",
+        scanned: Map<Pair<String, String>, ScannedTableMeta>? = null,
+    ): Pair<TableReadMode, String?> {
+        if (engine == VIEW_ENGINE && table.endsWith(STATE_FLAT_SUFFIX)) {
+            return stateFlatReadModeOf(database, table, comment, scanned)
+        }
+        return evaluateTableReadMode(database, engine, engineFull, scanned)
+    }
+
+    private suspend fun stateFlatReadModeOf(
+        database: String,
+        table: String,
+        comment: String,
+        scanned: Map<Pair<String, String>, ScannedTableMeta>?,
+    ): Pair<TableReadMode, String?> {
+        val backing = table.removeSuffix(STATE_FLAT_SUFFIX) + STATE_SUFFIX
+        val backingMeta = if (scanned != null) {
+            scanned[database to backing]?.let { it.engine to it.engineFull }
+        } else {
+            rows(
+                "SELECT engine, engine_full FROM system.tables " +
+                    "WHERE database = {database:String} AND name = {table:String}",
+                mapOf("database" to database, "table" to backing),
+            ).firstOrNull()?.let { it.text("engine") to it.text("engine_full") }
+        }
+        val sinkFormat = ClickHouseSinkSchema.hasFormat(comment)
+        if (backingMeta == null) {
+            return if (sinkFormat) {
+                TableReadMode.UNSUPPORTED to "reads backing table [$backing], which does not exist"
+            } else {
+                TableReadMode.DIRECT to null
+            }
+        }
+        val (backingMode, backingProblem) = evaluateTableReadMode(
+            database,
+            backingMeta.first,
+            backingMeta.second,
+            scanned,
+        )
+        return when (backingMode) {
+            TableReadMode.FINAL -> TableReadMode.DIRECT to null
+            TableReadMode.UNSUPPORTED -> TableReadMode.UNSUPPORTED to "reads backing table [$backing] which $backingProblem"
+            TableReadMode.DIRECT -> if (sinkFormat) {
+                TableReadMode.UNSUPPORTED to
+                    "reads backing table [$backing] with engine [${backingMeta.first}], which does not support FINAL"
+            } else {
+                TableReadMode.DIRECT to null
+            }
+        }
+    }
+
+    private suspend fun evaluateTableReadMode(
+        database: String,
+        engine: String,
+        engineFull: String,
+        scanned: Map<Pair<String, String>, ScannedTableMeta>?,
+    ): Pair<TableReadMode, String?> {
+        val local = if (engine == DistributedFinal.DISTRIBUTED) {
+            DistributedFinal.localTarget(database, engineFull)?.let { (localDb, localTable) ->
+                scanned?.get(localDb to localTable)?.let { it.engine to it.sortingKey }
+                    ?: rows(
+                        "SELECT engine, sorting_key FROM system.tables " +
+                            "WHERE database = {database:String} AND name = {table:String}",
+                        mapOf("database" to localDb, "table" to localTable),
+                    ).firstOrNull()?.let { it.text("engine") to it.text("sorting_key") }
+            }
+        } else {
+            null
+        }
+        return when (val verdict = DistributedFinal.evaluate(engine, engineFull, local?.first, local?.second)) {
+            DistributedFinal.Verdict.Direct -> TableReadMode.DIRECT to null
+            DistributedFinal.Verdict.Final -> TableReadMode.FINAL to null
+            is DistributedFinal.Verdict.Unsupported -> TableReadMode.UNSUPPORTED to verdict.reason
+        }
+    }
+
+    private fun readStateOf(mode: TableReadMode, problem: String?): String =
+        if (problem == null) mode.name else "${mode.name}:$problem"
 
     override suspend fun catalogRows(database: String, table: String): List<CatalogRow> =
         catalogRows(database, table, tableUuid = null)
@@ -136,22 +254,26 @@ class ClickHouseWarehouseCatalog(
             return emptyMap()
         }
         val scanned = rows(WATCH_TABLES_SQL, mapOf("databases" to databases))
+        val scannedMeta = HashMap<Pair<String, String>, ScannedTableMeta>(scanned.size)
+        scanned.forEach { row ->
+            scannedMeta[row.text("database") to row.text("name")] =
+                ScannedTableMeta(row.text("engine"), row.text("engine_full"), row.text("sorting_key"))
+        }
         val tablesByDb = databases.associateWith { mutableListOf<WarehouseTableInfo>() }
         val catalogDatabases = linkedSetOf<String>()
-        val spreads = mutableListOf<Spread>()
-        scanned.forEach { row ->
+        val spreads = mutableListOf<WarehouseSpread>()
+        for (row in scanned) {
             val database = row.text("database")
             val name = row.text("name")
             val engine = row.text("engine")
             if (name == CATALOG) {
                 catalogDatabases += database
             } else if (isSourceTable(name, engine)) {
-                tablesByDb[database]?.add(
-                    WarehouseTableInfo(name, row.text("uuid"), engine, row.text("modified"), row.text("columns")),
-                )
+                tablesByDb[database]?.add(tableInfoOf(database, row, scannedMeta))
             }
             if (engine == DISTRIBUTED_ENGINE) {
-                spreadOf(database, name, row.text("engine_full"))?.let(spreads::add)
+                ClickHouseWarehouseSpreads.spreadOf(database, name, row.text("engine_full"), unreadDefinitions)
+                    ?.let(spreads::add)
             }
         }
         databases.forEach { database -> updateCatalogPresence(database, database in catalogDatabases) }
@@ -173,51 +295,30 @@ class ClickHouseWarehouseCatalog(
             val failure = failuresByDb[database]
             DatabaseWatchSnapshot(
                 tables = tablesByDb[database].orEmpty(),
-                changes = if (failure == null) changesFor(database, listingsByDb, spreads) else emptyMap(),
+                changes = if (failure == null) {
+                    ClickHouseWarehouseSpreads.changesFor(database, listingsByDb, spreads, databases)
+                } else {
+                    emptyMap()
+                },
                 failure = failure,
             )
         }
     }
 
     override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> =
-        sameRows(WarehouseTableName(database, table), spreads())
+        ClickHouseWarehouseSpreads.sameRows(WarehouseTableName(database, table), spreads(), databases)
 
-    /** The tables [spreads] links to [table], over it or under it, through any number of them; not itself. */
-    private fun sameRows(table: WarehouseTableName, spreads: List<Spread>): List<WarehouseTableName> {
-        val found = linkedSetOf(table)
-        val next = ArrayDeque(listOf(table))
-        while (next.isNotEmpty()) {
-            val at = next.removeFirst()
-            spreads.forEach { (whole, local) ->
-                val other = if (whole == at) local else whole.takeIf { local == at }
-                if (other != null && found.add(other)) next += other
-            }
-        }
-        return found.filter { it != table && it.database in databases }
-    }
-
-    /**
-     * A `Distributed` table of [databases], and the table of this server it reads. Of which cluster's nodes is not asked:
-     * one over another cluster's table of the same name counts as over this server's, the side that protects more.
-     */
-    private data class Spread(val whole: WarehouseTableName, val local: WarehouseTableName)
-
-    private suspend fun spreads(): List<Spread> = rows(
+    private suspend fun spreads(): List<WarehouseSpread> = rows(
         "SELECT database, name, engine_full FROM system.tables " +
             "WHERE engine = '$DISTRIBUTED_ENGINE' AND database IN {databases:Array(String)} ORDER BY database, name",
         mapOf("databases" to databases),
-    ).mapNotNull { row -> spreadOf(row.text("database"), row.text("name"), row.text("engine_full")) }
-
-    private fun spreadOf(database: String, name: String, engineFull: String): Spread? {
-        val whole = WarehouseTableName(database, name)
-        val local = DistributedTable.localOf(whole.database, engineFull)
-        if (local == null && unreadDefinitions.add("${whole.database}.${whole.table}")) {
-            logger.warn {
-                "The catalog cannot tell which table ${whole.database}.${whole.table} is over: what a wow_catalog row says " +
-                    "of either holds for that one alone. Its reviewer has to look."
-            }
-        }
-        return local?.let { Spread(whole, it) }
+    ).mapNotNull { row ->
+        ClickHouseWarehouseSpreads.spreadOf(
+            row.text("database"),
+            row.text("name"),
+            row.text("engine_full"),
+            unreadDefinitions,
+        )
     }
 
     private suspend fun queryCatalogRows(
@@ -268,7 +369,7 @@ class ClickHouseWarehouseCatalog(
         }
         val listing = queryCatalogListing(database)
         return try {
-            changesFor(database, mapOf(database to listing), spreads())
+            ClickHouseWarehouseSpreads.changesFor(database, mapOf(database to listing), spreads(), databases)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
@@ -278,23 +379,6 @@ class ClickHouseWarehouseCatalog(
             catalogStates.remove(database)
             throw failure
         }
-    }
-
-    private fun changesFor(
-        database: String,
-        listingsByDb: Map<String, Map<String, String>>,
-        spreads: List<Spread>,
-    ): Map<String, String> {
-        val listing = listingsByDb[database].orEmpty()
-        // What changes of the rows of a table changes what is said of each one that has the same rows.
-        val linked = spreads.flatMap { listOf(it.whole, it.local) }.filter { it.database == database }.distinct()
-        val said = linked.associate { table ->
-            table.table to sameRows(table, spreads).mapNotNull { other ->
-                val token = listingsByDb[other.database]?.get(other.table) ?: return@mapNotNull null
-                if (other.database == database) "${other.table}=$token" else "${other.database}.${other.table}=$token"
-            }.sorted()
-        }.filterValues { it.isNotEmpty() }
-        return listing + said.mapValues { (table, others) -> (listOfNotNull(listing[table]) + others).joinToString("|") }
     }
 
     private fun updateCatalogPresence(database: String, present: Boolean) {
@@ -407,12 +491,15 @@ class ClickHouseWarehouseCatalog(
         const val FORMAT: Int = ClickHouseCatalog.FORMAT
         private const val DISTRIBUTED_ENGINE: String = "Distributed"
         private const val MATERIALIZED_VIEW_ENGINE: String = "MaterializedView"
+        private const val VIEW_ENGINE: String = "View"
+        private const val STATE_FLAT_SUFFIX: String = "__state_flat"
+        private const val STATE_SUFFIX: String = "__state"
         private val UUID_PATTERN: Regex =
             Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
         private const val WATCH_TABLES_SQL: String =
             "SELECT database, name, toString(uuid) AS uuid, engine, " +
                 "toString(metadata_modification_time) AS modified, toString(fingerprint) AS columns, " +
-                "if(engine = '$DISTRIBUTED_ENGINE', engine_full, '') AS engine_full " +
+                "if(engine = '$DISTRIBUTED_ENGINE', engine_full, '') AS engine_full, comment, sorting_key " +
                 "FROM system.tables " +
                 "LEFT JOIN (SELECT database AS col_database, table AS col_table, " +
                 "cityHash64(arraySort(groupArray((position, name, type)))) AS fingerprint " +
@@ -509,23 +596,3 @@ class ClickHouseWarehouseCatalog(
         }
     }
 }
-
-/**
- * Waits for the client's response, which the caller closes; one that arrives after the wait was cancelled is closed
- * here, since nothing else holds it, which releases its HTTP connection to the client's pool (#5796, #9303).
- *
- * The client's future is not cancelled: cancelled, it would drop the response its request still returns. A client
- * with synchronous operations (client-v2's default) answers with a future already completed, so the response is the
- * caller's at once.
- */
-internal suspend fun <R : AutoCloseable> CompletableFuture<R>.awaitResponse(): R =
-    suspendCancellableCoroutine { continuation ->
-        whenComplete { response, failure ->
-            if (failure == null) {
-                // Nobody waits for a late response: closing it is cleanup, never a failure of its own.
-                continuation.resume(response) { _, late, _ -> runCatching { late.close() } }
-            } else {
-                continuation.resumeWithException((failure as? CompletionException)?.cause ?: failure)
-            }
-        }
-    }

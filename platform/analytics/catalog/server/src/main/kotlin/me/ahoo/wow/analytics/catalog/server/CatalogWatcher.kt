@@ -121,7 +121,7 @@ class CatalogWatcher(
         val changes = snapshot.changes
         val now = snapshot.tables.associate { table ->
             keyOf(database, table.name) to
-                "${table.uuid}|${table.modifiedAt}|${table.columns}|${changes[table.name].orEmpty()}"
+                "${table.uuid}|${table.modifiedAt}|${table.columns}|${table.readState}|${changes[table.name].orEmpty()}"
         }
         backoffs.keys.removeIf { it.startsWith(prefix) && it !in now && it !in seen }
         val gone = seen.keys.filter { it.startsWith(prefix) && it !in now }

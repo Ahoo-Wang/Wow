@@ -21,6 +21,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
@@ -108,6 +109,190 @@ class ClickHouseWarehouseCatalogTest {
         catalog.sameRows("a", "far").assert().isEmpty()
         catalog.sameRows("a", "odd").assert().isEmpty()
         catalog.catalogChanges("a").assert().isEqualTo(mapOf("part" to "t1|7", "whole" to "part=t1|7"))
+    }
+
+    @Test
+    fun `Distributed tables should be classified by local engine and sorting-key sharding alignment`(): Unit =
+        runBlocking {
+            val client = mockk<Client>()
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                val sql = firstArg<String>()
+                val params = secondArg<Map<String, Any>>()
+                when {
+                    "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
+                    "SELECT engine, sorting_key FROM system.tables" in sql -> when (params["table"]) {
+                        "state_local" -> responseOf(
+                            """{"engine":"ReplicatedReplacingMergeTree","sorting_key":"tenant_id, aggregate_id"}""" + "\n",
+                        )
+                        "plain_local" -> responseOf(
+                            """{"engine":"ReplicatedMergeTree","sorting_key":"tenant_id, aggregate_id"}""" + "\n",
+                        )
+                        else -> responseOf("")
+                    }
+                    "FROM system.tables" in sql -> when (params["table"]) {
+                        "aligned" -> responseOf(
+                            """{"uuid":"u1","engine":"Distributed","engine_full":"Distributed('c', 'db', 'state_local', sipHash64(tenant_id, aggregate_id))"}""" + "\n",
+                        )
+                        "misaligned" -> responseOf(
+                            """{"uuid":"u2","engine":"Distributed","engine_full":"Distributed('c', 'db', 'state_local', sipHash64(id))"}""" + "\n",
+                        )
+                        "plain_dist" -> responseOf(
+                            """{"uuid":"u3","engine":"Distributed","engine_full":"Distributed('c', 'db', 'plain_local', rand())"}""" + "\n",
+                        )
+                        "missing_local" -> responseOf(
+                            """{"uuid":"u4","engine":"Distributed","engine_full":"Distributed('c', 'db', 'gone_local', sipHash64(tenant_id, aggregate_id))"}""" + "\n",
+                        )
+                        else -> responseOf("")
+                    }
+                    else -> error("Unexpected SQL: $sql")
+                }
+            }
+            val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"))
+
+            val aligned = checkNotNull(catalog.table("db", "aligned"))
+            aligned.readMode.assert().isEqualTo(TableReadMode.FINAL)
+            aligned.readProblem.assert().isNull()
+
+            val misaligned = checkNotNull(catalog.table("db", "misaligned"))
+            misaligned.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
+            misaligned.readProblem.assert().contains("sipHash64(id)", "outside the local sorting key")
+
+            val plain = checkNotNull(catalog.table("db", "plain_dist"))
+            plain.readMode.assert().isEqualTo(TableReadMode.DIRECT)
+            plain.readProblem.assert().isNull()
+
+            val missingLocal = checkNotNull(catalog.table("db", "missing_local"))
+            missingLocal.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
+            missingLocal.readProblem.assert().contains("local table cannot be inspected")
+        }
+
+    @Test
+    fun `state_flat views inherit UNSUPPORTED read mode from their backing _state table`(): Unit = runBlocking {
+        val catalog = ClickHouseWarehouseCatalog(stateFlatClient(), "ch", listOf("db"))
+
+        val listed = catalog.tables("db").associateBy { it.name }
+        listed.getValue("shop__bad__state_flat").readState.assert()
+            .contains("UNSUPPORTED", "shop__bad__state", "rand()")
+        listed.getValue("shop__good__state_flat").readState.assert().isEqualTo("DIRECT")
+
+        val badFlat = checkNotNull(catalog.table("db", "shop__bad__state_flat"))
+        badFlat.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
+        badFlat.readProblem.assert().contains("shop__bad__state", "rand()")
+
+        val goodFlat = checkNotNull(catalog.table("db", "shop__good__state_flat"))
+        goodFlat.readMode.assert().isEqualTo(TableReadMode.DIRECT)
+        goodFlat.readProblem.assert().isNull()
+    }
+
+    @Test
+    fun `state_flat with missing or non-merging backing _state is UNSUPPORTED for sink format and DIRECT for plain views`(): Unit =
+        runBlocking {
+            val catalog = ClickHouseWarehouseCatalog(stateFlatEdgeClient(), "ch", listOf("db"))
+
+            val sinkMissing = checkNotNull(catalog.table("db", "shop__gone__state_flat"))
+            sinkMissing.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
+            sinkMissing.readProblem.assert().contains("shop__gone__state", "does not exist")
+
+            val sinkNonMerging = checkNotNull(catalog.table("db", "shop__plain__state_flat"))
+            sinkNonMerging.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
+            sinkNonMerging.readProblem.assert().contains("shop__plain__state", "MergeTree")
+
+            val userMissing = checkNotNull(catalog.table("db", "user__gone__state_flat"))
+            userMissing.readMode.assert().isEqualTo(TableReadMode.DIRECT)
+            userMissing.readProblem.assert().isNull()
+
+            val userNonMerging = checkNotNull(catalog.table("db", "user__plain__state_flat"))
+            userNonMerging.readMode.assert().isEqualTo(TableReadMode.DIRECT)
+            userNonMerging.readProblem.assert().isNull()
+        }
+
+    @Test
+    fun `watchSnapshot evaluates Distributed and state_flat readState in one system tables query`(): Unit =
+        runBlocking {
+            val watchRows = listOf(
+                """{"database":"db","name":"shop__good__state_local","uuid":"u0","engine":"ReplicatedReplacingMergeTree","engine_full":"","comment":"wow-sink-format:1","sorting_key":"tenant_id, aggregate_id","modified":"2026-01-01 00:00:00","columns":"0"}""",
+                """{"database":"db","name":"shop__good__state","uuid":"u1","engine":"Distributed","engine_full":"Distributed('c', 'db', 'shop__good__state_local', sipHash64(tenant_id, aggregate_id))","comment":"wow-sink-format:1","sorting_key":"","modified":"2026-01-01 00:00:00","columns":"1"}""",
+                """{"database":"db","name":"shop__good__state_flat","uuid":"u2","engine":"View","engine_full":"","comment":"wow-sink-format:1","sorting_key":"","modified":"2026-01-01 00:00:00","columns":"2"}""",
+                """{"database":"db","name":"shop__bad__state_local","uuid":"u3","engine":"ReplicatedReplacingMergeTree","engine_full":"","comment":"wow-sink-format:1","sorting_key":"tenant_id, aggregate_id","modified":"2026-01-01 00:00:00","columns":"3"}""",
+                """{"database":"db","name":"shop__bad__state","uuid":"u4","engine":"Distributed","engine_full":"Distributed('c', 'db', 'shop__bad__state_local', rand())","comment":"wow-sink-format:1","sorting_key":"","modified":"2026-01-01 00:00:00","columns":"4"}""",
+                """{"database":"db","name":"shop__bad__state_flat","uuid":"u5","engine":"View","engine_full":"","comment":"wow-sink-format:1","sorting_key":"","modified":"2026-01-01 00:00:00","columns":"5"}""",
+            ).joinToString("\n")
+            var queryCount = 0
+            val client = mockk<Client>()
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                queryCount++
+                val sql = firstArg<String>()
+                if ("FROM system.tables LEFT JOIN" in sql) responseOf("$watchRows\n") else error("Unexpected SQL: $sql")
+            }
+            val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"))
+            val byName = catalog.watchSnapshot().getValue("db").tables.associateBy { it.name }
+            queryCount.assert().isEqualTo(1)
+            byName.getValue("shop__good__state").readState.assert().isEqualTo("FINAL")
+            byName.getValue("shop__good__state_flat").readState.assert().isEqualTo("DIRECT")
+            byName.getValue("shop__bad__state").readState.assert().contains("UNSUPPORTED", "rand()")
+            byName.getValue("shop__bad__state_flat").readState.assert().contains("UNSUPPORTED", "shop__bad__state")
+        }
+
+    private fun stateFlatEdgeClient(): Client {
+        val backingRows = mapOf(
+            "shop__plain__state" to """{"engine":"MergeTree","engine_full":"MergeTree"}""" + "\n",
+            "user__plain__state" to """{"engine":"MergeTree","engine_full":"MergeTree"}""" + "\n",
+        )
+        val viewRows = mapOf(
+            "shop__gone__state_flat" to """{"uuid":"u1","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
+            "shop__plain__state_flat" to """{"uuid":"u2","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
+            "user__gone__state_flat" to """{"uuid":"u3","engine":"View","engine_full":"","comment":""}""" + "\n",
+            "user__plain__state_flat" to """{"uuid":"u4","engine":"View","engine_full":"","comment":""}""" + "\n",
+        )
+        val client = mockk<Client>()
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            val sql = firstArg<String>()
+            val table = secondArg<Map<String, Any>>()["table"]?.toString()
+            when {
+                "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
+                "SELECT engine, engine_full FROM system.tables" in sql -> responseOf(backingRows[table].orEmpty())
+                "FROM system.tables" in sql -> responseOf(viewRows[table].orEmpty())
+                else -> error("Unexpected SQL: $sql")
+            }
+        }
+        return client
+    }
+
+    private fun stateFlatClient(): Client {
+        val localRows = mapOf(
+            "bad_local" to """{"engine":"ReplicatedReplacingMergeTree","sorting_key":"tenant_id, aggregate_id"}""" + "\n",
+            "good_local" to """{"engine":"ReplicatedReplacingMergeTree","sorting_key":"tenant_id, aggregate_id"}""" + "\n",
+        )
+        val backingRows = mapOf(
+            "shop__bad__state" to
+                """{"engine":"Distributed","engine_full":"Distributed('c', 'db', 'bad_local', rand())"}""" + "\n",
+            "shop__good__state" to
+                """{"engine":"Distributed","engine_full":"Distributed('c', 'db', 'good_local', sipHash64(tenant_id, aggregate_id))"}""" + "\n",
+        )
+        val viewRows = mapOf(
+            "shop__bad__state_flat" to """{"uuid":"u2","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
+            "shop__good__state_flat" to """{"uuid":"u4","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
+        )
+        val listBody = listOf(
+            """{"name":"shop__bad__state","uuid":"u1","engine":"Distributed","engine_full":"Distributed('c', 'db', 'bad_local', rand())","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"1"}""",
+            """{"name":"shop__bad__state_flat","uuid":"u2","engine":"View","engine_full":"","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"2"}""",
+            """{"name":"shop__good__state","uuid":"u3","engine":"Distributed","engine_full":"Distributed('c', 'db', 'good_local', sipHash64(tenant_id, aggregate_id))","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"3"}""",
+            """{"name":"shop__good__state_flat","uuid":"u4","engine":"View","engine_full":"","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"4"}""",
+        ).joinToString("\n")
+        val client = mockk<Client>()
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            val sql = firstArg<String>()
+            val table = secondArg<Map<String, Any>>()["table"]?.toString()
+            when {
+                "LEFT JOIN" in sql -> responseOf(listBody)
+                "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
+                "SELECT engine, sorting_key FROM system.tables" in sql -> responseOf(localRows[table].orEmpty())
+                "SELECT engine, engine_full FROM system.tables" in sql -> responseOf(backingRows[table].orEmpty())
+                "FROM system.tables" in sql -> responseOf(viewRows[table].orEmpty())
+                else -> error("Unexpected SQL: $sql")
+            }
+        }
+        return client
     }
 
     private fun spread(database: String, name: String, definition: String) =

@@ -262,5 +262,6 @@ class ClickHouseMaterializedViewTest {
         null,
         localTable,
         "'default'",
+        "sipHash64(tenant_id, aggregate_id)",
     )
 }

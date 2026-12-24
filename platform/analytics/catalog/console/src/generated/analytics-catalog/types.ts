@@ -442,6 +442,8 @@ export interface SourceDrafted {
   engine: string;
   table: string;
   tableEngine: string;
+  tableReadMode?: null | TableReadMode;
+  tableReadProblem?: string | null;
   tableUuid: string;
 }
 
@@ -511,6 +513,8 @@ export interface SourceState {
   supersededFingerprints: string[];
   table: string;
   tableEngine: string;
+  tableReadMode?: null | TableReadMode;
+  tableReadProblem?: string | null;
   tableUuid: string;
   tenantColumn?: string | null;
   tenantless: boolean;
@@ -525,6 +529,8 @@ export interface SourceTableChanged {
   columns: SourceColumn[];
   reopened?: boolean;
   tableEngine: string;
+  tableReadMode?: null | TableReadMode;
+  tableReadProblem?: string | null;
   tableUuid: string;
 }
 
@@ -534,6 +540,9 @@ export interface SourceTableChanged {
  * - key: `analytics-catalog.source.SourceTableMissing`
  */
 export type SourceTableMissing = Record<string, unknown>;
+
+/** - key: `analytics-catalog.TableReadMode` */
+export type TableReadMode = 'DIRECT' | 'FINAL' | 'UNSUPPORTED';
 
 /** - key: `wow.result.CommandResult` */
 export interface WowCommandResult {
@@ -599,6 +608,8 @@ export interface WowEnrichmentAdopted {
   supersededFingerprints?: string[];
   table: string;
   tableEngine: string;
+  tableReadMode?: null | TableReadMode;
+  tableReadProblem?: string | null;
   tableUuid: string;
   tenantColumn: string;
 }
