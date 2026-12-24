@@ -19,15 +19,20 @@
  * `publicSurface.test.ts` holds the names the entry exports; this holds what
  * each of those types contains. A member added, removed or retyped here is a
  * change to the public API, made on purpose in both places: the test and the
- * reference page. The members are the package's own, declared in
- * `src/types.ts`, so nothing another package adds to its types reaches them.
+ * reference page. The members are the package's own, declared in `src/types.ts`
+ * and the hook files, so nothing another package adds to its types reaches
+ * them.
  */
 
 import { expectTypeOf, it } from 'vitest';
+import type * as WowReact from '../src';
 import type {
-  RequestOptions,
+  DatasetClient,
+  DatasetEntry,
   Positioned,
   Problem,
+  QueryModelClient,
+  RequestOptions,
   StreamOptions,
 } from '@ahoo-wang/wow-client';
 import type {
@@ -39,36 +44,41 @@ import type {
   CursorQuery,
   ListQuery,
   ListResult,
-  SingleQuery,
-  PagedQuery,
   PagedList,
+  PagedQuery,
+  QueryModelDescriptor,
+  SingleQuery,
 } from '@ahoo-wang/wow-client/dsl';
 import type {
-  StreamExecutor,
   QueryExecutor,
   QueryHookOptions,
   QueryHookReturn,
   QueryStatus,
+  StreamExecutor,
   UseAggregateQueryOptions,
   UseAggregateQueryReturn,
   UseCountQueryOptions,
   UseCountQueryReturn,
   UseCursorQueryOptions,
   UseCursorQueryReturn,
+  UseDatasetsOptions,
+  UseDatasetsReturn,
   UseListQueryOptions,
   UseListQueryReturn,
-  UseStreamQueryOptions,
-  UseStreamQueryReturn,
   UsePagedQueryOptions,
   UsePagedQueryReturn,
+  UseQueryDescriptorOptions,
+  UseQueryDescriptorReturn,
   UseSingleQueryOptions,
   UseSingleQueryReturn,
+  UseStreamQueryOptions,
+  UseStreamQueryReturn,
 } from '../src';
 
 type Fields = 'id' | 'status';
 type Item = { id: string; status: string };
 
-/** What every hook takes. */
+/** What every query hook takes. */
 type OptionKeys =
   | 'query'
   | 'initialQuery'
@@ -97,6 +107,196 @@ type CursorReturnKeys =
   Exclude<ReturnKeys, 'result'> | 'items' | 'hasMore' | 'fetchNext';
 /** The query the cursor hook takes: the hook owns the cursor. */
 type PageQuery = Omit<CursorQuery<Fields>, 'cursor'>;
+/** What `useDatasets` takes and returns. */
+type DatasetsOptionKeys = 'tag' | 'enabled' | 'requestOptions';
+type DatasetsReturnKeys =
+  | 'datasets'
+  | 'missing'
+  | 'version'
+  | 'loading'
+  | 'error'
+  | 'problem'
+  | 'reload';
+/** What `useQueryDescriptor` takes and returns. */
+type QueryDescriptorOptionKeys = 'enabled' | 'requestOptions';
+type QueryDescriptorReturnKeys =
+  | 'descriptor'
+  | 'version'
+  | 'readyClient'
+  | 'loading'
+  | 'error'
+  | 'problem'
+  | 'reload';
+
+/**
+ * Every exported hook has a contract block here. Adding or removing a hook
+ * export in `src/index.ts` fails `pnpm test:type` until this map matches.
+ */
+const HOOK_CONTRACTS: Record<keyof typeof WowReact, () => void> = {
+  useSingleQuery: () => {
+    expectTypeOf<UseSingleQueryOptions<Item, Fields>>().toEqualTypeOf<
+      QueryHookOptions<SingleQuery<Fields>, Item | undefined>
+    >();
+    expectTypeOf<UseSingleQueryReturn<Item, Fields>>().toEqualTypeOf<
+      QueryHookReturn<SingleQuery<Fields>, Item | undefined>
+    >();
+  },
+  useListQuery: () => {
+    expectTypeOf<UseListQueryOptions<Item, Fields>>().toEqualTypeOf<
+      QueryHookOptions<ListQuery<Fields>, ListResult<Item>>
+    >();
+    expectTypeOf<UseListQueryReturn<Item, Fields>>().toEqualTypeOf<
+      QueryHookReturn<ListQuery<Fields>, ListResult<Item>>
+    >();
+  },
+  usePagedQuery: () => {
+    expectTypeOf<UsePagedQueryOptions<Item, Fields>>().toEqualTypeOf<
+      QueryHookOptions<PagedQuery<Fields>, PagedList<Item>>
+    >();
+    expectTypeOf<UsePagedQueryReturn<Item, Fields>>().toEqualTypeOf<
+      QueryHookReturn<PagedQuery<Fields>, PagedList<Item>>
+    >();
+  },
+  useCountQuery: () => {
+    expectTypeOf<UseCountQueryOptions<Fields>>().toEqualTypeOf<
+      QueryHookOptions<CountQuery<Fields>, CountResult>
+    >();
+    expectTypeOf<UseCountQueryReturn<Fields>>().toEqualTypeOf<
+      QueryHookReturn<CountQuery<Fields>, CountResult>
+    >();
+  },
+  useAggregateQuery: () => {
+    expectTypeOf<UseAggregateQueryOptions<Item, Fields>>().toEqualTypeOf<
+      QueryHookOptions<
+        AggregationQuery<Fields, string>,
+        AggregationResult<Item>
+      >
+    >();
+    expectTypeOf<UseAggregateQueryReturn<Item, Fields>>().toEqualTypeOf<
+      QueryHookReturn<AggregationQuery<Fields, string>, AggregationResult<Item>>
+    >();
+  },
+  useStreamQuery: () => {
+    type Options = UseStreamQueryOptions<Item, Fields>;
+    type Return = UseStreamQueryReturn<Item, Fields>;
+
+    expectTypeOf<keyof Options>().toEqualTypeOf<OptionKeys>();
+    expectTypeOf<Options['execute']>().toEqualTypeOf<
+      StreamExecutor<ListQuery<Fields>, Item>
+    >();
+    expectTypeOf<Options['requestOptions']>().toEqualTypeOf<
+      Omit<StreamOptions, 'signal'> | undefined
+    >();
+    expectTypeOf<Omit<Options, 'execute'>>().toEqualTypeOf<
+      Omit<
+        QueryHookOptions<ListQuery<Fields>, Item[], StreamOptions>,
+        'execute'
+      >
+    >();
+
+    expectTypeOf<keyof Return>().toEqualTypeOf<StreamReturnKeys>();
+    expectTypeOf<Return['items']>().toEqualTypeOf<Item[]>();
+    expectTypeOf<Return['position']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Return['done']>().toEqualTypeOf<boolean>();
+    expectTypeOf<Omit<Return, 'items' | 'position' | 'done'>>().toEqualTypeOf<
+      Omit<QueryHookReturn<ListQuery<Fields>, Item[]>, 'result'>
+    >();
+  },
+  useCursorQuery: () => {
+    type Options = UseCursorQueryOptions<Item, Fields>;
+    type Return = UseCursorQueryReturn<Item, Fields>;
+
+    expectTypeOf<keyof Options>().toEqualTypeOf<OptionKeys>();
+    expectTypeOf<Options['execute']>().toEqualTypeOf<
+      QueryExecutor<PageQuery & { cursor: string | null }, CursorPage<Item>>
+    >();
+    expectTypeOf<Omit<Options, 'execute'>>().toEqualTypeOf<
+      Omit<QueryHookOptions<PageQuery, CursorPage<Item>>, 'execute'>
+    >();
+
+    expectTypeOf<keyof Return>().toEqualTypeOf<CursorReturnKeys>();
+    expectTypeOf<Return['items']>().toEqualTypeOf<Item[]>();
+    expectTypeOf<Return['hasMore']>().toEqualTypeOf<boolean>();
+    expectTypeOf<Return['fetchNext']>().toEqualTypeOf<() => Promise<void>>();
+    expectTypeOf<
+      Omit<Return, 'items' | 'hasMore' | 'fetchNext'>
+    >().toEqualTypeOf<
+      Omit<QueryHookReturn<PageQuery, CursorPage<Item>>, 'result'>
+    >();
+  },
+  useDatasets: () => {
+    type Options = UseDatasetsOptions;
+    type Return = UseDatasetsReturn;
+
+    expectTypeOf<typeof WowReact.useDatasets>().toEqualTypeOf<
+      (
+        client: DatasetClient | null | undefined,
+        options?: UseDatasetsOptions,
+      ) => UseDatasetsReturn
+    >();
+
+    expectTypeOf<keyof Options>().toEqualTypeOf<DatasetsOptionKeys>();
+    expectTypeOf<Options['tag']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Options['enabled']>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<Options['requestOptions']>().toEqualTypeOf<
+      Omit<RequestOptions, 'signal'> | undefined
+    >();
+
+    expectTypeOf<keyof Return>().toEqualTypeOf<DatasetsReturnKeys>();
+    expectTypeOf<Return['datasets']>().toEqualTypeOf<readonly DatasetEntry[]>();
+    expectTypeOf<Return['missing']>().toEqualTypeOf<readonly string[]>();
+    expectTypeOf<Return['version']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Return['loading']>().toEqualTypeOf<boolean>();
+    expectTypeOf<Return['error']>().toEqualTypeOf<Error | undefined>();
+    expectTypeOf<Return['problem']>().toEqualTypeOf<Problem | undefined>();
+    expectTypeOf<Return['reload']>().toEqualTypeOf<() => Promise<void>>();
+  },
+  useQueryDescriptor: () => {
+    type Options = UseQueryDescriptorOptions;
+    type Return = UseQueryDescriptorReturn<Item, Fields>;
+    type DefaultReturn = UseQueryDescriptorReturn;
+
+    expectTypeOf<
+      typeof WowReact.useQueryDescriptor<Item, Fields>
+    >().toEqualTypeOf<
+      (
+        client: QueryModelClient<Item, Fields> | null | undefined,
+        options?: UseQueryDescriptorOptions,
+      ) => UseQueryDescriptorReturn<Item, Fields>
+    >();
+
+    expectTypeOf<keyof Options>().toEqualTypeOf<QueryDescriptorOptionKeys>();
+    expectTypeOf<Options['enabled']>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<Options['requestOptions']>().toEqualTypeOf<
+      Omit<RequestOptions, 'signal'> | undefined
+    >();
+
+    expectTypeOf<keyof Return>().toEqualTypeOf<QueryDescriptorReturnKeys>();
+    expectTypeOf<Return['descriptor']>().toEqualTypeOf<
+      QueryModelDescriptor | undefined
+    >();
+    expectTypeOf<Return['version']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Return['readyClient']>().toEqualTypeOf<
+      QueryModelClient<Item, Fields> | undefined
+    >();
+    expectTypeOf<DefaultReturn['readyClient']>().toEqualTypeOf<
+      QueryModelClient<Record<string, unknown>, string> | undefined
+    >();
+    expectTypeOf<Return['loading']>().toEqualTypeOf<boolean>();
+    expectTypeOf<Return['error']>().toEqualTypeOf<Error | undefined>();
+    expectTypeOf<Return['problem']>().toEqualTypeOf<Problem | undefined>();
+    expectTypeOf<Return['reload']>().toEqualTypeOf<() => Promise<void>>();
+  },
+};
+
+it('contracts every exported hook', () => {
+  expectTypeOf<keyof typeof WowReact>().toEqualTypeOf<
+    keyof typeof HOOK_CONTRACTS
+  >();
+  for (const check of Object.values(HOOK_CONTRACTS)) {
+    check();
+  }
+});
 
 it('names the four query statuses as a plain string union', () => {
   expectTypeOf<QueryStatus>().toEqualTypeOf<
@@ -156,84 +356,6 @@ it('holds the members of the shared options and return', () => {
   expectTypeOf<Return['setQuery']>().toEqualTypeOf<(query: string) => void>();
 });
 
-it('specializes the shared types for each request hook', () => {
-  expectTypeOf<UseSingleQueryOptions<Item, Fields>>().toEqualTypeOf<
-    QueryHookOptions<SingleQuery<Fields>, Item | undefined>
-  >();
-  expectTypeOf<UseSingleQueryReturn<Item, Fields>>().toEqualTypeOf<
-    QueryHookReturn<SingleQuery<Fields>, Item | undefined>
-  >();
-  expectTypeOf<UseListQueryOptions<Item, Fields>>().toEqualTypeOf<
-    QueryHookOptions<ListQuery<Fields>, ListResult<Item>>
-  >();
-  expectTypeOf<UseListQueryReturn<Item, Fields>>().toEqualTypeOf<
-    QueryHookReturn<ListQuery<Fields>, ListResult<Item>>
-  >();
-  expectTypeOf<UsePagedQueryOptions<Item, Fields>>().toEqualTypeOf<
-    QueryHookOptions<PagedQuery<Fields>, PagedList<Item>>
-  >();
-  expectTypeOf<UsePagedQueryReturn<Item, Fields>>().toEqualTypeOf<
-    QueryHookReturn<PagedQuery<Fields>, PagedList<Item>>
-  >();
-  expectTypeOf<UseCountQueryOptions<Fields>>().toEqualTypeOf<
-    QueryHookOptions<CountQuery<Fields>, CountResult>
-  >();
-  expectTypeOf<UseCountQueryReturn<Fields>>().toEqualTypeOf<
-    QueryHookReturn<CountQuery<Fields>, CountResult>
-  >();
-  expectTypeOf<UseAggregateQueryOptions<Item, Fields>>().toEqualTypeOf<
-    QueryHookOptions<AggregationQuery<Fields, string>, AggregationResult<Item>>
-  >();
-  expectTypeOf<UseAggregateQueryReturn<Item, Fields>>().toEqualTypeOf<
-    QueryHookReturn<AggregationQuery<Fields, string>, AggregationResult<Item>>
-  >();
-});
-
-it('streams records into items, position and done in place of result', () => {
-  type Options = UseStreamQueryOptions<Item, Fields>;
-  type Return = UseStreamQueryReturn<Item, Fields>;
-
-  expectTypeOf<keyof Options>().toEqualTypeOf<OptionKeys>();
-  expectTypeOf<Options['execute']>().toEqualTypeOf<
-    StreamExecutor<ListQuery<Fields>, Item>
-  >();
-  expectTypeOf<Options['requestOptions']>().toEqualTypeOf<
-    Omit<StreamOptions, 'signal'> | undefined
-  >();
-  expectTypeOf<Omit<Options, 'execute'>>().toEqualTypeOf<
-    Omit<QueryHookOptions<ListQuery<Fields>, Item[], StreamOptions>, 'execute'>
-  >();
-
-  expectTypeOf<keyof Return>().toEqualTypeOf<StreamReturnKeys>();
-  expectTypeOf<Return['items']>().toEqualTypeOf<Item[]>();
-  expectTypeOf<Return['position']>().toEqualTypeOf<string | undefined>();
-  expectTypeOf<Return['done']>().toEqualTypeOf<boolean>();
-  expectTypeOf<Omit<Return, 'items' | 'position' | 'done'>>().toEqualTypeOf<
-    Omit<QueryHookReturn<ListQuery<Fields>, Item[]>, 'result'>
-  >();
-});
-
-it('reads a cursor page by page into items, hasMore and fetchNext', () => {
-  type Options = UseCursorQueryOptions<Item, Fields>;
-  type Return = UseCursorQueryReturn<Item, Fields>;
-
-  expectTypeOf<keyof Options>().toEqualTypeOf<OptionKeys>();
-  expectTypeOf<Options['execute']>().toEqualTypeOf<
-    QueryExecutor<PageQuery & { cursor: string | null }, CursorPage<Item>>
-  >();
-  expectTypeOf<Omit<Options, 'execute'>>().toEqualTypeOf<
-    Omit<QueryHookOptions<PageQuery, CursorPage<Item>>, 'execute'>
-  >();
-
-  expectTypeOf<keyof Return>().toEqualTypeOf<CursorReturnKeys>();
-  expectTypeOf<Return['items']>().toEqualTypeOf<Item[]>();
-  expectTypeOf<Return['hasMore']>().toEqualTypeOf<boolean>();
-  expectTypeOf<Return['fetchNext']>().toEqualTypeOf<() => Promise<void>>();
-  expectTypeOf<Omit<Return, 'items' | 'hasMore' | 'fetchNext'>>().toEqualTypeOf<
-    Omit<QueryHookReturn<PageQuery, CursorPage<Item>>, 'result'>
-  >();
-});
-
 it("reports an Error, and a Wow service's answer as problem", () => {
   expectTypeOf<UseSingleQueryReturn<Item>['error']>().toEqualTypeOf<
     Error | undefined
@@ -242,6 +364,12 @@ it("reports an Error, and a Wow service's answer as problem", () => {
     Problem | undefined
   >();
   expectTypeOf<UseCursorQueryReturn<Item>['problem']>().toEqualTypeOf<
+    Problem | undefined
+  >();
+  expectTypeOf<UseDatasetsReturn['problem']>().toEqualTypeOf<
+    Problem | undefined
+  >();
+  expectTypeOf<UseQueryDescriptorReturn<Item>['problem']>().toEqualTypeOf<
     Problem | undefined
   >();
   expectTypeOf<NonNullable<UseSingleQueryOptions<Item, Fields>['onError']>>()
