@@ -22,7 +22,7 @@ import type {
 import { AggregationDateUnits, SortDirections } from '../model/index.js';
 import type { CartesianData } from './cartesian.js';
 import { isPercentStacked } from './chartOptions.js';
-import { timeGroup } from './timeAxis.js';
+import { partGroup, timeGroup } from './timeAxis.js';
 import { isAdditiveMetric } from './additive.js';
 import {
   isPrevious,
@@ -159,8 +159,13 @@ export function derivedGap(
     if (!running) return 'not-time';
     // Along categories, the order is the result's own: the one it is
     // sorted in, which must be the metric's for the running line to mean
-    // "the first N groups make up this much" (D38).
-    if (config.sort[0]?.alias !== derived.metric) return 'not-sorted';
+    // "the first N groups make up this much" (D38). A calendar part
+    // (`DATE_PART`) always stands in its cycle's order, never the metric's.
+    if (
+      partGroup(config, spec?.x) !== undefined ||
+      config.sort[0]?.alias !== derived.metric
+    )
+      return 'not-sorted';
   }
   if (spec && isPercentStacked(spec, data.chart)) return 'shares';
   // An earlier period is the source's alone: each point is the bucket's own.

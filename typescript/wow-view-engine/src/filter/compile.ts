@@ -12,11 +12,12 @@
  */
 
 import { filter, type FilterExpression } from '@ahoo-wang/wow-client/dsl';
-import type {
-  FieldDefinition,
-  FilterGroup,
-  FilterNode,
-  FilterTree,
+import {
+  FilterOperators,
+  type FieldDefinition,
+  type FilterGroup,
+  type FilterNode,
+  type FilterTree,
 } from '../model/index.js';
 import { isBlankLeafValue, type FieldKindRegistry } from './fieldKind.js';
 import { readFilter } from './read.js';
@@ -107,6 +108,27 @@ export function compileFilter(
     : null;
   // An empty tree means "no condition", which Wow spells as MATCH_ALL.
   return compiled ?? filter.matchAll();
+}
+
+/**
+ * Matches records holding an amount (`IS_NOT_NULL`) yet no currency
+ * (`IS_NULL`), intersected with `predicate` when present (#10776). Flattens
+ * an `AND` predicate so it adds two leaves rather than a nested group.
+ */
+export function missingCurrencyFilter(
+  amount: string,
+  currency: string,
+  predicate?: FilterExpression,
+): FilterExpression {
+  const checks: FilterExpression[] = [
+    filter.isNotNull(amount),
+    filter.isNull(currency),
+  ];
+  if (!predicate || predicate.op === FilterOperators.MATCH_ALL)
+    return filter.and(checks);
+  if (predicate.op === FilterOperators.AND)
+    return filter.and([...checks, ...predicate.operands]);
+  return filter.and([...checks, predicate]);
 }
 
 function compileNode(
