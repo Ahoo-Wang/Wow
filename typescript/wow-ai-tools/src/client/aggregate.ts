@@ -431,6 +431,12 @@ export function createWowAggregateTool(
               )
             : undefined;
 
+        // Without a sort the service refuses queries with more groups than
+        // limit, so returning `limit` rows is complete; only a sorted query
+        // can be truncated at `limit`.
+        const limitReached =
+          (admitted.sort?.length ?? 0) > 0 && rows.length >= clampedLimit;
+
         const { payload } = truncateListToBudget(
           rows,
           (sliced, outputTruncated) => {
@@ -439,9 +445,9 @@ export function createWowAggregateTool(
               warnings.push(
                 'Output was truncated to fit the response byte budget. Narrow filter, reduce groupBy cardinality, or lower limit.',
               );
-            } else if (rows.length >= clampedLimit) {
+            } else if (limitReached) {
               warnings.push(
-                `Result reached limit (${clampedLimit}); additional groups may exist. Add sort or raise limit (up to ${maxAllowedLimit}) to inspect more.`,
+                `Result reached limit (${clampedLimit}); additional groups may exist. Raise limit (up to ${maxAllowedLimit}) to inspect more.`,
               );
             }
             if (containsRedactedMarker(sliced, REDACTED_VALUE)) {
@@ -459,7 +465,7 @@ export function createWowAggregateTool(
               service: serviceName,
               target,
               rowCount: rows.length,
-              truncated: outputTruncated || rows.length >= clampedLimit,
+              truncated: outputTruncated || limitReached,
               rows: sliced,
               ...(visualSuggestion === undefined
                 ? {}
