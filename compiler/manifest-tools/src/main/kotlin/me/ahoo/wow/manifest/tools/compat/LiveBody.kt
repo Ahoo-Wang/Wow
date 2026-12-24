@@ -19,6 +19,7 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ADDITIONAL_PROPERTIES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.additionalPropertiesOf
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
@@ -52,14 +53,29 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
     /** The objects, those in a property under each name it is read from. */
     val objects = mutableListOf<Place>()
 
-    private val seen = mutableSetOf<Any?>()
+    private val seen = mutableMapOf<Any?, String>()
+
+    /** Where a type stands within itself, where the walk ends, and where it stands around it. */
+    private val within = linkedMapOf<String, String>()
 
     init {
         walk(mapOf(REF to schema), "", "", properties)
     }
 
+    /** The path [key] with each type it names within itself left out: its fields are those of the first. */
+    fun unfolded(key: String): String {
+        val (inner, outer) = within.entries.firstOrNull { key.startsWith("${it.key}.") } ?: return key
+        return unfolded(join(outer, key.removePrefix("$inner.")))
+    }
+
     private fun walk(root: Any?, key: String, at: String, into: MutableMap<String, Property>) {
-        if (refers(root) && !seen.add(root)) return
+        if (refers(root)) {
+            val outer = seen.putIfAbsent(root, key)
+            if (outer != null) {
+                if (outer != key) within[key] = outer
+                return
+            }
+        }
         val resolved = resolve(root, defs)
         // A type that has one subtype: its one subtype, at the type's own key (#8960).
         val sole = soleMember(resolved)
@@ -86,7 +102,9 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
         val held = objectProperties(resolved, defs)
         when {
             !told && holdsAnyObject(resolved, defs) -> objects += Place(key, at, null)
-            isObject(resolved, defs) -> objects += Place(key, at, held.keys)
+            // Of a class with an any-setter too, which reads each other name into its map.
+            isObject(resolved, defs) ->
+                objects += Place(key, at, held.keys.takeIf { additionalPropertiesOf(resolved, defs) == false })
         }
         held.forEach { (name, schema) ->
             if (isReadOnly(schema, defs)) {

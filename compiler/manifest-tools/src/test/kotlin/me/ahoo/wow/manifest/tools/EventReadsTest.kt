@@ -166,6 +166,10 @@ class EventReadsTest {
     @JsonIgnoreProperties("extra")
     data class NoteGiven(val sku: String, val note: String = "")
     data class HeldGiven(@JsonAlias("pair") val two: NoteGiven? = null)
+    data class HeldGrown(@JsonAlias("pair") val two: Pair? = null)
+    data class HeldListed(@JsonAlias("pair") val two: ListedNote? = null)
+    data class HeldWide(@JsonAlias("pair") val two: WideOfNote? = null)
+    data class WideOfNote(val sku: String, @JsonAlias("note") val remark: Long = 0)
 
     data class Holding(val line: Line? = null, val lines: List<Line> = emptyList(), val by: Map<String, Line> = emptyMap())
     data class HoldingLess(
@@ -182,6 +186,15 @@ class EventReadsTest {
 
     data class ItemOfLine(val sku: String, @JsonAlias("line") val item: Line? = null)
     data class ItemAndLine(val sku: String, val line: LineLess? = null, val item: Line? = null)
+
+    data class Node(val name: String, val child: Node? = null, val note: String = "")
+
+    @JsonIgnoreProperties("note")
+    data class NodeGiven(val name: String, val child: NodeGiven? = null)
+    data class NodeLess(val name: String, val child: NodeLess? = null)
+    data class Noded(val node: Node)
+    data class NodedGiven(val node: NodeGiven? = null)
+    data class NodedLess(val node: NodeLess? = null)
 
     data class Dotted(val a: String, @get:JsonProperty("a.b") @param:JsonProperty("a.b") val b: String = "")
     data class DottedLess(val a: String)
@@ -512,6 +525,14 @@ class EventReadsTest {
     }
 
     @Test
+    fun `the refusal of a name an any-setter reads now should not say that its value is lost`() {
+        refused(OpenNote::class.java, Open::class.java).single().run {
+            path.assert().endsWith(".schema.note")
+            description.assert().contains("records hold 'note', which", "any-setter").doesNotContain("lost")
+        }
+    }
+
+    @Test
     fun `a new revision should let every such change pass`() {
         val raised = completed(Remark::class.java).let { built ->
             val context = built.contexts.single()
@@ -549,6 +570,14 @@ class EventReadsTest {
             served.assert().contains("sku").doesNotContain(GIVEN_UP, ALIAS, READER)
         }
     }
+
+    /** The schema of an object the baseline recorded as removed: its first field a required text, the others [of] a type. */
+    private fun lost(first: String, vararg others: String, of: Map<String, Any?> = TEXT): Map<String, Any?> =
+        mapOf(
+            "type" to "object",
+            "properties" to mapOf(first to TEXT) + others.associateWith { of },
+            "required" to listOf(first),
+        )
 
     /** The refusals of a build of [row]'s classes over a baseline that records [key], of the schema [was], as removed. */
     private fun recorded(row: Row, key: String, was: Map<String, Any?>): List<String> {
@@ -594,6 +623,29 @@ class EventReadsTest {
             Triple(row<HeldNote, HeldGiven>(), "pair.extra", text),
             // Taken over by a property that does not read it.
             Triple(row<RemarkOfNumber, RemarkOfNumber>(".remark"), "note", text),
+            Triple(row<Bare, RemarkOfNumber>(".remark"), "note", text),
+            // Taken over by one new property, which every record has where it is required.
+            Triple(row<Bare, RemarkOfNote>(), "note", text),
+            Triple(row<Bare, NeededAlias>(".note", ".remark"), "note", text),
+            Triple(row<Bare, GivenAlias>(".note"), "note", text),
+            Triple(row<Bare, TrimmedOfNote>(".note"), "note", text),
+            // Of the object taken over, each name it was recorded with is asked for; what it gained since is not.
+            Triple(row<HeldRemark, HeldRemark>(".two.note"), "pair", lost("sku", "note")),
+            Triple(row<HeldAlias, HeldAlias>(".two.note"), "pair", lost("sku", "note", "remark")),
+            Triple(row<HeldAlias, HeldAlias>(), "pair", lost("sku", "note")),
+            Triple(row<HeldSame, HeldSame>(), "pair", lost("sku", "note")),
+            Triple(row<HeldGiven, HeldGiven>(), "pair", lost("sku", "note", "extra")),
+            Triple(row<HeldGrown, HeldGrown>(), "pair", lost("sku", "note")),
+            Triple(row<HeldListed, HeldListed>(), "pair", lost("sku")),
+            Triple(row<HeldWide, HeldWide>(), "pair", lost("sku", "note", of = INT32)),
+            // Of a type within itself, a name is asked for where the type is first.
+            Triple(row<Noded, NodedGiven>(), "node.child.note", text),
+            Triple(row<NodedGiven, NodedGiven>(), "node.child.child.child.note", text),
+            Triple(row<NodedLess, NodedLess>(".node.note"), "node.child.child.child.note", text),
+            Triple(row<Noded, Noded>(".node.child.note"), "node.child.child.note", mapOf("type" to "integer")),
+            // An any-setter reads each name still.
+            Triple(row<Open, Open>(), "note", text),
+            Triple(row<Bare, Open>(), "note", text),
             // A name with a dot is no field of the string before it.
             Triple(row<Note, Note>(".note.by"), "note.by", text),
         ).map { (row, key, was) ->
@@ -632,8 +684,8 @@ class EventReadsTest {
         fun build(manifest: Manifest) =
             ManifestJson.write(manifest.copyWith(service = ServiceInfo("shop-service", "10.0.0-rc.1")), current)
 
-        fun record(discardHistory: Boolean = false) =
-            ManifestTools.recordBaseline(current, baseline, false, report, "shop", discardHistory = discardHistory)
+        fun record(discardHistory: Boolean = false, warn: (String) -> Unit = {}) =
+            ManifestTools.recordBaseline(current, baseline, false, report, "shop", emptyList(), discardHistory, warn)
 
         fun check() = ManifestTools.checkCompatibility(baseline, current, report, "shop")
     }
@@ -658,15 +710,15 @@ class EventReadsTest {
             }
         }
 
-    /** [type]'s build as a Wow before #10338 recorded it, with the field [lost] recorded; none for null. */
-    private fun earlier(type: Class<*>, lost: String?): Baseline {
+    /** [type]'s build as a Wow before #10338 recorded it, with the field [lost], of the schema [was], recorded; none for null. */
+    private fun earlier(type: Class<*>, lost: String?, was: Map<String, Any?> = TEXT): Baseline {
         fun unsaid(node: Any?): Any? = when (node) {
             is Map<*, *> -> (node - setOf(GIVEN_UP, ALIAS, READER)).mapValues { unsaid(it.value) }
             is List<*> -> node.map(::unsaid)
             else -> node
         }
         val manifest = completed(type).let { it.copyWith(defs = it.defs.mapValues { (_, def) -> unsaid(def) }) }
-        val fields = listOfNotNull(lost).associateWith { mapOf("type" to "string") }
+        val fields = listOfNotNull(lost).associateWith { was }
         val tombstones = mapOf("shop.plan.Noted" to EventTombstone(1, fields)).filterValues { lost != null }
         return Baseline.of(manifest, 10, generatorRevision = 1, eventTombstones = tombstones)
     }
@@ -680,6 +732,7 @@ class EventReadsTest {
         AssignedAlias::class.java to null,
         IncludedAlias::class.java to null,
         OpenAlias::class.java to null,
+        OrderAlias::class.java to null,
         PrefixedAlias::class.java to null,
         CaptionOfAll::class.java to null,
         GivenAlias::class.java to null,
@@ -736,18 +789,49 @@ class EventReadsTest {
             .contains("shop refuses to record 1 change(s)", "events[Noted].schema.pair.extra: records hold 'extra'")
     }
 
-    @Test
+    @TestFactory
     fun `a property that takes over a name whose values it does not read should be refused, whatever the flag`(
         @TempDir directory: File,
-    ) {
-        val gate = Gate(directory)
-        earlier(RemarkOfNumber::class.java, "note").write(gate.baseline)
-        gate.build(completed(RemarkOfNumber::class.java))
-        assertThrows<IllegalStateException> { gate.record(discardHistory = true) }.message.assert()
-            .contains("no flag allows", "events[Noted].schema.remark: ", "field 'note' was previously removed")
+    ): List<DynamicTest> {
+        return listOf(
+            Triple(RemarkOfNumber::class.java, "note" to TEXT, ".remark: "),
+            Triple(HeldRemark::class.java, "pair" to lost("sku", "note"), ".two.note: records hold 'note'"),
+        ).map { (type, recorded, refusal) ->
+            dynamicTest(type.simpleName) {
+                val gate = Gate(File(directory, type.simpleName))
+                earlier(type, recorded.first, recorded.second).write(gate.baseline)
+                gate.build(completed(type))
+                assertThrows<IllegalStateException> { gate.record(discardHistory = true) }.message.assert()
+                    .contains("no flag allows", "events[Noted].schema$refusal")
+            }
+        }
+    }
+
+    @TestFactory
+    fun `a former name an earlier baseline does not tell of should be warned of, once`(
+        @TempDir directory: File,
+    ): List<DynamicTest> = listOf(
+        row<Remark, RemarkOfNote>("note") to "note",
+        row<RemarkOfNote, RemarkOfNote>("note") to "note",
+        row<Order, OrderAlias>("status") to null,
+        // One new property takes the name over: nothing else was read into it.
+        row<Bare, RemarkOfNote>() to "note",
+        row<Bare, Given>() to "note",
+    ).map { (row, lost) ->
+        dynamicTest("${row.before.simpleName} to ${row.after.simpleName}") {
+            val gate = Gate(File(directory, "${row.before.simpleName}-${row.after.simpleName}"))
+            earlier(row.before, lost).write(gate.baseline)
+            gate.build(completed(row.after))
+            val told = List(2) { mutableListOf<String>().also { gate.record(warn = it::add) } }
+            told.first().filter { "@JsonAlias" in it }.map { it.substringAfter(".schema.").substringBefore(':') }
+                .assert().containsExactly(*row.at)
+            told.last().assert().isEmpty()
+        }
     }
 
     private companion object {
+        val TEXT = mapOf("type" to "string")
+        val INT32 = mapOf("type" to "integer", "format" to "int32")
         const val GIVEN_UP = "x-wow-given-up"
         const val ALIAS = "x-wow-json-alias"
         const val READER = "x-wow-json-reader"

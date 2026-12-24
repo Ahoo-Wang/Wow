@@ -180,7 +180,7 @@ internal object BaselineGate {
         revisionNote?.let(warn::accept)
         val discarded = unreadable.map { "With -P$DISCARD_HISTORY: recorded ${it.path}: ${it.description}" }
         discarded.forEach { warn.accept(it) }
-        result?.changes.orEmpty().filter { SNAPSHOTS_STAY in it.description }
+        result?.changes.orEmpty().filter { SNAPSHOTS_STAY in it.description || ASSUMED_FORMER in it.description }
             .forEach { warn.accept("${it.path}: ${it.description}") }
         report.writeText(
             "Recorded on the compatibility line ${recorded.line ?: "(none)"} (version ${version ?: "(none)"})\n" +

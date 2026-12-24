@@ -266,14 +266,16 @@ internal object EventTombstones {
         val bodies = baseline.schema to baselineDefs
         // A name that another property takes over stays recorded, so no flag gets past it.
         val fields = tombstone.fields
-        return listOf(false, true).flatMap { takenOver ->
-            readded("$path.schema", bodies, current.schema, fields, comparator, takenOver) { fieldPath, change ->
+        val taken = EventRead(baseline.revision, past = true)
+        return listOf(null, taken).flatMap { event ->
+            readded("$path.schema", bodies, current.schema, fields, comparator, event) { fieldPath, change ->
+                if (change.pinned) return@readded change
                 change.copy(
                     description = "${change.description}: field '$fieldPath' was previously removed from " +
                         "${baseline.name} at revision ${baseline.revision}, so records stored before its removal " +
                         "still hold its earlier value and no longer read as written. Raise the event's " +
                         "@Revision, with its @Upgrade from revision ${baseline.revision}, or use a new field name",
-                    pinned = takenOver,
+                    pinned = event != null,
                 )
             }
         }
@@ -286,7 +288,7 @@ internal object EventTombstones {
      * two bodies reports the field at (an alternative by its index), each as [describe] words it for the field, by the
      * key the baseline keeps. A key kept at a type's own path is read as the alternative its values are read as, which
      * the baseline's body tells ([baseline], its schema and its `$defs`; [OwnPathKeys.read], #8980). With [takenOver],
-     * each that a property of another name reads instead (`@JsonAlias`), compared with that property.
+     * each that a property of another name reads instead (`@JsonAlias`), compared with that property by its rule.
      */
     fun readded(
         schemaPath: String,
@@ -294,12 +296,12 @@ internal object EventTombstones {
         currentSchema: String,
         removed: Map<String, Any?>,
         comparator: SchemaCompatibility,
-        takenOver: Boolean = false,
+        takenOver: EventRead? = null,
         describe: (String, ManifestChange) -> ManifestChange,
     ): List<ManifestChange> {
         if (removed.isEmpty()) return emptyList()
         val body = LiveBody(currentSchema, comparator.currentDefs)
-        val live = if (takenOver) body.former - body.properties.keys else body.properties
+        val live = if (takenOver != null) body.former - body.properties.keys else body.properties
         val places = live.keys.associateWith(TombstoneAlternatives::placed)
         val (baselineSchema, baselineDefs) = baseline
         val readAs = OwnPathKeys.read(
@@ -311,9 +313,9 @@ internal object EventTombstones {
             comparator.currentDefs,
         )
         return removed.entries.flatMap { (fieldPath, oldSchema) ->
-            val key = readAs[fieldPath] ?: fieldPath
+            val key = body.unfolded(readAs[fieldPath] ?: fieldPath)
             (live[key]?.let(::listOf) ?: atStoredPlace(key, live, places)).flatMap { field ->
-                comparator.Comparison(SchemaDirection.STORED, commandBody = false)
+                comparator.Comparison(SchemaDirection.STORED, commandBody = false, event = takenOver)
                     .also { it.compare("$schemaPath.${field.at}", oldSchema, field.schema, null) }
                     .reported
                     .filter { it.kind == ChangeKind.UNREADABLE }

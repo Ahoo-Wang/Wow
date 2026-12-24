@@ -40,13 +40,16 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
  *
  * [recorded] are the names the baseline keeps of releases before it, by the path of their object ([EventTombstones]);
  * [plain] is false below a reader of its own. [untold] is a baseline of before [JsonReading.SINCE], which does not say how
- * a class is read: a former name of a property it had is taken as one it had.
+ * a class is read: a former name of a property it had is taken as one it had, and told ([ASSUMED_FORMER]). [past] is no
+ * baseline but a value as it was when its name was lost, beside the property that takes it over: only a name that is
+ * lost since is asked for.
  */
 internal data class EventRead(
     val revision: Int,
     val recorded: Map<String, Set<String>> = emptyMap(),
     val untold: Boolean = false,
     val plain: Boolean = true,
+    val past: Boolean = false,
 ) {
     /** The refusal at [path] of what does not pass, for [reason]; [orElse] a way out beside a revision. */
     fun refusal(path: String, reason: String, orElse: String = ""): ManifestChange {
@@ -70,17 +73,17 @@ internal fun SchemaCompatibility.recordedNames(
     if (tombstone == null || setOf(tombstone.revision, baseline.revision, current.revision).size > 1) return emptyMap()
     val (fields, defs) = tombstone.fields to tombstone.defs
     val readAs = OwnPathKeys.read(fields, defs, baseline.schema, baselineDefs, current.schema, currentDefs)
-    val objects = LiveBody(current.schema, currentDefs).objects
+    val body = LiveBody(current.schema, currentDefs)
     val names = linkedMapOf<String, Set<String>>()
     val stored = fields.filterValues { !isReadOnly(it, defs) && TombstoneAlternatives.constOf(it, defs) == null }
-    stored.keys.map { TombstoneAlternatives.placed(readAs[it] ?: it) }.forEach { field ->
-        objects.forEach { holder ->
+    stored.keys.map { TombstoneAlternatives.placed(body.unfolded(readAs[it] ?: it)) }.forEach { field ->
+        body.objects.forEach { holder ->
             val held = holder.names ?: return@forEach
             val name = field.within(holder.place) ?: return@forEach
             // A longer path than a name: a deeper object's field, one of an object that is gone, or a name with a dot.
             val first = name.substringBefore('.').substringBefore('[').substringBefore('{')
             val inside = EventTombstones.join(holder.place.stored, first)
-            if (first == name || objects.none { it.place.stored.isUnder(inside) }) {
+            if (first == name || body.objects.none { it.place.stored.isUnder(inside) }) {
                 val at = if (holder.at.isEmpty() || holder.at[0] in "[{") holder.at else ".${holder.at}"
                 names.merge(schemaPath + at, setOf(if (first in held) name else first), Set<String>::plus)
             }
@@ -131,7 +134,14 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
     private val plain = event.plain && was.plain && now.plain
 
     /** The names to ask of: one no record holds is a field added, which a plain class may. */
-    val names = was.names + if (plain) now.aliased else now.names
+    val names = when {
+        event.past -> was.names
+        plain -> was.names + now.aliased
+        else -> was.names + now.names
+    }
+
+    /** The stored names taken as read as they were, which the baseline does not say ([isUntold]). */
+    val assumed = names.filter { it in was.names && isUntold(it) }
 
     /** The new property of a class read plainly that takes [name] over, and nothing else; null for none. */
     fun heirOf(name: String): String? = now.of(name).by.singleOrNull()?.takeIf { heir ->
@@ -152,13 +162,23 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
         name !in was.names && was.closed && now.of(name).by.let { name !in it && now.of(name).isOnly(it.singleOrNull()) }
 
     /**
-     * Whether the baseline does not say that [name] is a former name of properties it had: one that no property had then
-     * or has now, or a computed one both times. What an older record holds there is read as before this build.
+     * Whether the baseline does not say that [name] is a former name of properties it had, all that is told of it, the
+     * property of that name, being as it was. What an older record holds there is read as before this build.
      */
     private fun isUntold(name: String): Boolean {
         val (before, after) = was.properties.keys to now.properties.keys
-        val former = now.of(name).by.let { by -> by.isNotEmpty() && by.none { it == name || it in after - before } }
-        return event.untold && former && setOf(name in before, was.of(name).computed, name in after).size == 1
+        val former = now.of(name).by - name
+        return event.untold && former.isNotEmpty() && former.none { it in after - before } &&
+            (name in before) == (name in after) && was.of(name).computed == now.of(name).computed
+    }
+
+    /** Tells that [name] is taken as read as it was, at [path]. */
+    fun assumption(path: String, name: String): ManifestChange {
+        val former = (now.of(name).by - name).joinToString("' and '")
+        val text = "$ASSUMED_FORMER '$former' of ${now.type} was read from already (@JsonAlias), which this baseline does " +
+            "not say. If this build adds the alias, a record that holds both is read otherwise from now on: raise the " +
+            "event's @Revision, with its @Upgrade from revision ${event.revision}"
+        return ManifestChange(ChangeKind.ADDITIVE, path, text)
     }
 
     /** Why [name] may not be read as it is now, at [path]. */
@@ -166,7 +186,11 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
         val after = now.of(name)
         return when {
             after.by.isEmpty() && !after.givenUp && was.of(name).by.all { it == name } ->
-                event.refusal(path, "records hold '$name', which ${now.type} $LOST", ", or name \"$name\" $GIVE_UP")
+                event.refusal(
+                    path,
+                    "records hold '$name', which ${now.type} ${if (now.closed) LOST else AMONG_OTHERS}",
+                    ", or name \"$name\" $GIVE_UP",
+                )
             !plain && after.isOnly(name) -> event.refusal(path, "field added to ${now.type}, which $NOT_PLAIN")
             else -> event.refusal(path, "'$name' of ${now.type} $RULE")
         }
@@ -187,21 +211,36 @@ internal fun Comparison.compareReads(path: String, old: Map<String, Any?>, new: 
         changes += event.refusal("$path{}", reason)
     }
     val pair = ObjectPair(event, was, now)
+    pair.assumed.forEach { changes += pair.assumption("$path.$it", it) }
     val changed = pair.names.filterNot(pair::isKept)
     val heirs = changed.mapNotNull { name -> pair.heirOf(name)?.let { name to it } }.toMap()
-        .filter { (name, heir) -> isSameType("$path.$heir", was.properties[name], now.properties[heir]) }
+        .filter { (name, heir) ->
+            val taking = now.properties[heir]
+            // What the baseline recorded is compared by the schema it had then ([EventTombstones.check]).
+            if (name in was.gone) {
+                !readApart(taking, schemas.currentDefs)
+            } else {
+                isTaken("$path.$heir", was.properties[name], taking)
+            }
+        }
     val refused = changed.filterNot { it in heirs || pair.isOver(it) }
     refused.forEach { changes += pair.refusal("$path.$it", it) }
     val settled = refused + was.names.filter(pair::isOver)
     return settled.toSet().intersect(now.properties.keys) + heirs.values
 }
 
-/** Whether a value stored as [old] is one of [new], at [path], and nothing in it is read otherwise, which is told there. */
-private fun Comparison.isSameType(path: String, old: Any?, new: Any?): Boolean {
+/**
+ * Whether a value stored as [old] is one of [new], at [path], and nothing in it is read otherwise, which is told there;
+ * for a [EventRead.past] one, whose type may have grown since, what no longer reads is told alone.
+ */
+private fun Comparison.isTaken(path: String, old: Any?, new: Any?): Boolean {
     val taken = schemas.Comparison(direction, commandBody, comparing.toMutableSet(), event = event)
     taken.compare(path, old, new, null)
-    changes += taken.changes.filter { it.pinned }
-    return taken.unchanged && readApart(old, schemas.baselineDefs) == readApart(new, schemas.currentDefs)
+    val past = event?.past == true
+    val (told, others) = taken.changes.partition { it.pinned || ASSUMED_FORMER in it.description }
+    changes += if (past) taken.changes else told
+    return past || others.isEmpty() && told.none { it.pinned } &&
+        readApart(old, schemas.baselineDefs) == readApart(new, schemas.currentDefs)
 }
 
 /** The rule for a value and all it holds: nothing may be added below a reader of its own, on either side. */
@@ -222,7 +261,11 @@ internal fun holdsAnyObject(schema: Map<String, Any?>, defs: Map<String, Any?>):
 private fun readApart(schema: Any?, defs: Map<String, Any?>): Boolean =
     schema is Map<*, *> && SchemaShapes.parts(schema, defs).any { it[JsonReading.READER] == JsonReading.OWN }
 
+/** The mark of a stored name that a baseline does not say is a former one: [BaselineGate] warns of each it records. */
+internal const val ASSUMED_FORMER = "taken for a name that"
+
 private const val LOST = "neither reads nor names as given up, so its value is lost without a word"
+private const val AMONG_OTHERS = "reads among any other names now (an any-setter), no longer as the property it was"
 private const val GIVE_UP = "in @JsonIgnoreProperties on that class to give the value up (with allowGetters = true where " +
     "the class computes it now), or list it as the @JsonAlias of the one new property of the same type"
 private const val NOT_PLAIN = "Jackson does not read plainly (a @JsonUnwrapped member, @JsonIncludeProperties, an " +
