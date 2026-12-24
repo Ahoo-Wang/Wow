@@ -19,9 +19,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.suspendCancellableCoroutine
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Fatals
 import java.util.function.LongSupplier
+import kotlin.coroutines.resume
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -48,9 +50,6 @@ open class AttemptSlot {
     @PublishedApi
     internal var attempt: Job? = null
 
-    /** Whether the lane's last attempt threw, its block or its wait for its children; the lane's alone. */
-    private var threw = false
-
     /** Whether the lane's last attempt threw once its watch had timed it out; the lane's alone. */
     private var timedOut = false
 
@@ -70,7 +69,6 @@ open class AttemptSlot {
     /** The lane starts [job]'s attempt at [now] ([System.nanoTime]). */
     @PublishedApi
     internal fun begin(job: Job, now: Long) {
-        threw = false
         timedOut = false
         startedAt = now
         attempt = job
@@ -82,8 +80,7 @@ open class AttemptSlot {
      */
     @PublishedApi
     internal fun threw(job: Job) {
-        threw = true
-        timedOut = cancellationOf(job) is TimedOutAttempt
+        timedOut = isOwnTimeout(cancellationOf(job), job)
     }
 
     /**
@@ -127,7 +124,10 @@ open class AttemptSlot {
      */
     @PublishedApi
     internal fun outcome(ended: Throwable): Nothing? =
-        if (timedOut || (!threw && ended is TimedOutAttempt)) null else throw ended
+        if (timedOut || isOwnTimeout(ended, attempt)) null else throw ended
+
+    private fun isOwnTimeout(failure: Throwable?, job: Job?): Boolean =
+        failure is TimedOutAttempt && failure.attempt === job
 }
 
 /** What cancelled [job], or ended it with a failure, as its cancellation; null while it is active. */
@@ -166,7 +166,11 @@ suspend fun awaitChildren(job: Job) {
     while (true) {
         // One at a time: a sequence read before a child ended may miss a sibling that child launched.
         val child = job.children.firstOrNull { !it.isCompleted } ?: break
-        child.join()
+        // Wait without calling child.join(), which starts an unstarted CoroutineStart.LAZY child.
+        suspendCancellableCoroutine<Unit> { cont ->
+            val handle = child.invokeOnCompletion { cont.resume(Unit) }
+            cont.invokeOnCancellation { handle.dispose() }
+        }
     }
     // A child may have failed, and ended, after the timeout but before the block returned.
     job.ensureActive()
@@ -216,7 +220,7 @@ class AttemptWatch(
 
     /** Times out each attempt of [slots] that has run [timeout] or longer by [now] ([nanos]). */
     fun sweep(slots: Collection<AttemptSlot>, now: Long = nanos.asLong) {
-        slots.forEach { slot -> slot.overdue(now, timeoutNanos)?.cancel(TimedOutAttempt()) }
+        slots.forEach { slot -> slot.overdue(now, timeoutNanos)?.let { it.cancel(TimedOutAttempt(it)) } }
     }
 
     @InternalWowApi
@@ -272,9 +276,12 @@ class AttemptWatch(
     }
 }
 
-/** The cancellation of an attempt its [AttemptWatch] timed out. */
+/**
+ * The cancellation of an attempt its [AttemptWatch] timed out, naming its [attempt] job so another attempt never
+ * mistakes it for its own.
+ */
 @InternalWowApi
-class TimedOutAttempt : CancellationException("The attempt ran past its timeout.")
+class TimedOutAttempt(internal val attempt: Job? = null) : CancellationException("The attempt ran past its timeout.")
 
 /**
  * An executor's lane as the kernel sees it: the [AttemptSlot] its commands' decisions run in, bounded by [timeout], the
@@ -302,7 +309,7 @@ open class DecideSlot(
 
     /** Times out the decision running here if it has run its own [timeout] or longer by [now] ([nanos]). */
     fun sweep(now: Long = nanos.asLong) {
-        overdue(now, timeoutNanos)?.cancel(TimedOutAttempt())
+        overdue(now, timeoutNanos)?.let { it.cancel(TimedOutAttempt(it)) }
     }
 }
 

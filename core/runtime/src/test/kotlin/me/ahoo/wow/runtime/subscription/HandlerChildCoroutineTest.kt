@@ -124,7 +124,7 @@ class HandlerChildCoroutineTest {
 
     private suspend fun reason(): String = ledger.parked(id, cart("x"))!!.reason
 
-    private suspend fun checkpoint(): Long = checkpoints.load(testGroup("group"), NAME, 0) ?: 0L
+    private suspend fun checkpoint(): Long = checkpoints.loadCheckpoint(testGroup("group"), NAME, 0)?.position ?: 0L
 
     /** The lanes go on: x's later entry waits behind its park, y is handled, and the checkpoint passes them all. */
     private suspend fun lanesGoOn() {

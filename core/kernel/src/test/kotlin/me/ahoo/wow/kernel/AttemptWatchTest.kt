@@ -523,6 +523,32 @@ class AttemptWatchTest {
     }
 
     @Test
+    fun `an unstarted lazy child should not be started by waiting for children, and should time out`(): Unit =
+        runBlocking {
+            val slot = AttemptSlot()
+            val created = CompletableDeferred<Unit>()
+            val ran = AtomicInteger()
+            val call = scope.async {
+                watch.run(slot) {
+                    CoroutineScope(currentCoroutineContext()).async(start = CoroutineStart.LAZY) {
+                        ran.incrementAndGet()
+                    }
+                    created.complete(Unit)
+                    "returned"
+                }
+            }
+            withTimeout(WITHIN) { created.await() }
+            // Give the attempt a moment to reach awaitChildren; the lazy child must remain unstarted.
+            delay(20.milliseconds)
+            ran.get().assert().isEqualTo(0)
+            call.isActive.assert().isTrue()
+            advance(TIMEOUT)
+            watch.sweep(listOf(slot))
+            withTimeout(WITHIN) { call.await() }.assert().isNull()
+            ran.get().assert().isEqualTo(0)
+        }
+
+    @Test
     fun `an attempt that meets another's timeout should fail with it, not pass for timed out itself`(): Unit =
         runBlocking {
             val slot = AttemptSlot()
