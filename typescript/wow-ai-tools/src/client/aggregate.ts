@@ -68,7 +68,7 @@ import { type ToolArgRule, validateToolArgs } from './schemaIssues.js';
 import {
   formatClientError,
   isAccessAllowed,
-  type ListedModel,
+  type ModelLookupWarnings,
   modelAccessSubject,
   rejectForbiddenArgs,
   type ServiceRegistry,
@@ -228,7 +228,7 @@ export function createWowAggregateTool(
       }
 
       let activeDescriptor: QueryModelDescriptor | undefined;
-      let listed: Pick<ListedModel, 'unchecked'> = {};
+      let listed: ModelLookupWarnings = {};
       try {
         const model = await registry.findModel(
           serviceName,

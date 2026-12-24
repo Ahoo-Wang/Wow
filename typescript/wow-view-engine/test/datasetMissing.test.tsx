@@ -16,8 +16,8 @@
  * the reader, all the way from the BFF's answer: what is held of it stays,
  * the pages over the listing name it, and what shows its data, a panel, a
  * view on its own or a widget, does not say that it is gone — nor does the
- * view a press on a panel opens (#10821). Not held here: a widget that finds
- * the name with another upstream (#10822).
+ * view a press on a panel opens (#10821), and a widget that resolves a name
+ * from an incomplete listing names the missing upstreams (#10822).
  */
 
 import {
@@ -47,7 +47,7 @@ import {
   useDatasets,
   ViewSurfaceHostContext,
 } from '../src/react/index.js';
-import { QuickTable } from '../src/ui/embed.js';
+import { QuickAnalysis, QuickTable } from '../src/ui/embed.js';
 import {
   createWowViewApp,
   DashboardWorkbench,
@@ -553,5 +553,99 @@ describe('a press on a panel whose view reads a dataset of an upstream that is d
     expect(runtime.getSnapshot().issues.map(found => found.code)).not.toContain(
       'dashboard.panel.opens-unknown',
     );
+  });
+});
+
+describe('a dataset resolved while another upstream is down (#10822)', () => {
+  it('hands the missing upstreams back on resolveDatasetEntry, and omits them when whole or given a path', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: [ID] });
+    bff.down.add('ordering');
+
+    const partial = await resolveDatasetEntry(bff.fetcher, ID);
+    expect(partial?.path).toBe(at('catalog'));
+    expect(partial?.missing).toEqual(['ordering']);
+
+    // An explicit entry with its path skips the listing and carries no missing upstreams.
+    const explicit = await resolveDatasetEntry(bff.fetcher, {
+      context: 'shop',
+      dataset: 'orders',
+      path: at('catalog'),
+    });
+    expect(explicit?.path).toBe(at('catalog'));
+    expect(explicit?.missing).toBeUndefined();
+
+    // Once the first upstream is back, the whole listing wins and omits missing.
+    bff.down.clear();
+    const whole = await resolveDatasetEntry(bff.fetcher, ID);
+    expect(whole?.path).toBe(at('ordering'));
+    expect(whole?.missing).toBeUndefined();
+  });
+
+  it('shows a warning notice naming the missing upstream on QuickTable, and none when given an explicit path', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: [ID] });
+    bff.down.add('ordering');
+
+    const { unmount } = render(
+      <QuickTable fetcher={bff.fetcher} dataset={ID} />,
+    );
+    await waitFor(() =>
+      expect(bff.requests).toContain(`POST ${at('catalog')}`),
+    );
+    const strip = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(
+        '[data-slot="dataset-missing-strip"]',
+      );
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(strip.textContent).toContain('ordering');
+    unmount();
+
+    // Chinese wording also names the missing upstream.
+    const zh = render(
+      <QuickTable fetcher={bff.fetcher} dataset={ID} messages={zhCN} />,
+    );
+    const zhStrip = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(
+        '[data-slot="dataset-missing-strip"]',
+      );
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(zhStrip.textContent).toContain('ordering');
+    zh.unmount();
+
+    // A host that gives the entry with its path avoids the notice.
+    bff.requests.length = 0;
+    render(
+      <QuickTable
+        fetcher={bff.fetcher}
+        dataset={{ context: 'shop', dataset: 'orders', path: at('catalog') }}
+      />,
+    );
+    await waitFor(() =>
+      expect(bff.requests).toContain(`POST ${at('catalog')}`),
+    );
+    expect(
+      document.querySelector('[data-slot="dataset-missing-strip"]'),
+    ).toBeNull();
+  });
+
+  it('shows the missing-upstream notice on QuickAnalysis as well', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: [ID] });
+    bff.down.add('ordering');
+
+    render(<QuickAnalysis fetcher={bff.fetcher} dataset={ID} />);
+    await waitFor(() =>
+      expect(bff.requests).toContain(`POST ${at('catalog')}`),
+    );
+    const strip = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(
+        '[data-slot="dataset-missing-strip"]',
+      );
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(strip.textContent).toContain('ordering');
   });
 });

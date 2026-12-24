@@ -54,7 +54,7 @@ import { type ToolArgRule, validateToolArgs } from './schemaIssues.js';
 import {
   formatClientError,
   isAccessAllowed,
-  type ListedModel,
+  type ModelLookupWarnings,
   modelAccessSubject,
   rejectForbiddenArgs,
   type ServiceRegistry,
@@ -238,7 +238,7 @@ export function createWowQueryTool(
       }
       const clientOpts = registry.clientOptionsOf(serviceResolved.endpoint);
       let activeDescriptor: QueryModelDescriptor | undefined;
-      let listed: Pick<ListedModel, 'unchecked'> = {};
+      let listed: ModelLookupWarnings = {};
 
       try {
         // State and trace modes talk directly to StateClient / OwnStateClient.

@@ -560,6 +560,7 @@ interface CachedDatasetEntry {
     readonly dataset: string;
     // (undocumented)
     readonly description?: string | null;
+    readonly missing?: readonly string[];
     // (undocumented)
     readonly name: string;
     // (undocumented)
@@ -1682,6 +1683,7 @@ const enCatalogue: {
     'label.dataset.none': string;
     'label.dataset.none-hint': string;
     'label.dataset.missing': string;
+    'label.dataset.resolved-with-missing': string;
     'label.dataset.loading': string;
     'label.dataset.refresh': string;
     'label.dataset.view.overview': string;

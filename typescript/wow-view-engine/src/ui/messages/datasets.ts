@@ -52,6 +52,10 @@ export const datasetMessages = {
   // datasets listed, and beside 'No dataset yet'.
   'label.dataset.missing':
     'Datasets may be missing here: {services} gave no listing.',
+  // An embedded dataset resolved by name while upstreams gave no listing:
+  // another service's dataset of the same name may have been opened (#10822).
+  'label.dataset.resolved-with-missing':
+    '{services} gave no listing when this dataset was opened; another service’s dataset of the same name may be shown.',
   'label.dataset.loading': 'Reading the datasets…',
   'label.dataset.refresh': 'Read the datasets again',
   'label.dataset.view.overview': 'Overview',

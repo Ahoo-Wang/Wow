@@ -11,12 +11,21 @@
  * limitations under the License.
  */
 
-import type { AnalysisViewConfig, RecordViewConfig } from '../model/index.js';
+import {
+  listParam,
+  type AnalysisViewConfig,
+  type RecordViewConfig,
+} from '../model/index.js';
 import { retryableOpen } from '../react/useOpenView.js';
 import { Skeleton } from './components/skeleton.js';
+import { useViewMessages } from './kit/MessagesProvider.js';
+import { StatusStrip } from './kit/StatusStrip.js';
 import { ViewSurface } from './kit/ViewSurface.js';
 import { Unopenable } from './workbench/Unopenable.js';
-import { EmbeddedView, type EmbeddedViewProps } from './EmbeddedView.js';
+import {
+  EmbeddedViewWithNotice,
+  type EmbeddedViewProps,
+} from './EmbeddedView.js';
 import type { QuickDatasetProps } from './QuickAnalysis.js';
 import { resolveEmbedColorMode } from './embed/options.js';
 import { ScopeWaiting } from './embed/ScopeWaiting.js';
@@ -107,13 +116,34 @@ export function QuickDataset({
   }
 
   return (
-    <EmbeddedView
-      {...rest}
-      scopeFilter={normalizeScopeFilter(scopeFilter)}
-      engine={quick.engine}
-      instanceId={quick.instanceId}
-      interaction={interaction}
-      openInWorkbench={openInWorkbench}
+    <EmbeddedViewWithNotice
+      props={{
+        ...rest,
+        scopeFilter: normalizeScopeFilter(scopeFilter),
+        engine: quick.engine,
+        instanceId: quick.instanceId,
+        interaction,
+        openInWorkbench,
+      }}
+      notice={
+        quick.missing.length > 0 ? (
+          <DatasetMissingNotice missing={quick.missing} />
+        ) : undefined
+      }
+    />
+  );
+}
+
+/** Warning strip naming upstreams that gave no listing when this dataset opened (#10822). */
+function DatasetMissingNotice({ missing }: { missing: readonly string[] }) {
+  const messages = useViewMessages();
+  return (
+    <StatusStrip
+      tone="warning"
+      slot="dataset-missing-strip"
+      title={messages.label('label.dataset.resolved-with-missing', {
+        services: listParam(missing),
+      })}
     />
   );
 }
