@@ -15,11 +15,13 @@ import { useEffect, useId, useState } from 'react';
 import type { FinalFocus } from '../kit/focus.js';
 import { SearchIcon } from 'lucide-react';
 import { cn } from 'cn';
+import { coversScope } from '../../dashboard/index.js';
 import {
   audienceOf,
   isSystemScope,
   type Issue,
   type ViewInstanceSummary,
+  type ViewScope,
 } from '../../model/index.js';
 import type { ViewEngine } from '../../runtime/index.js';
 import { toIssue } from '../../runtime/failure/issues.js';
@@ -82,10 +84,12 @@ interface ViewPickerProps {
   /** The saved views the board already shows, marked 「已在板上」. */
   onBoard: ReadonlySet<string>;
   /**
-   * Whether the board is shared: a personal view on it is then marked
-   * 「只有你看得到」 — it may go on (D22 B), and its panel says the same.
+   * The board's scope: views narrower than it (`!coversScope`) are marked —
+   * they may still go on (D22 B), and their panel says the same.
    */
-  shared: boolean;
+  scope?: ViewScope;
+  /** @deprecated Pass `scope` instead; kept so callers passing `shared` need not churn. */
+  shared?: boolean;
   onPick(view: ViewInstanceSummary): void;
 }
 
@@ -105,11 +109,13 @@ export function ViewPicker({
   onClose,
   finalFocus,
   onBoard,
-  shared,
+  scope,
+  shared = false,
   onPick,
 }: ViewPickerProps) {
   const messages = useViewMessages();
   const boards = intent?.mode === 'board';
+  const boardScope: ViewScope = scope ?? (shared ? 'shared' : 'personal');
   return (
     <Dialog open={open} onOpenChange={next => !next && onClose()}>
       <DialogContent
@@ -148,7 +154,7 @@ export function ViewPicker({
             engine={engine}
             boards={boards}
             onBoard={onBoard}
-            shared={shared}
+            scope={boardScope}
             onPick={view => {
               onPick(view);
               onClose();
@@ -177,7 +183,12 @@ type KindFilter = 'all' | 'record' | 'analysis';
 interface Listing {
   views: ViewInstanceSummary[];
   failed: Issue[];
+  cut?: number;
   loading: boolean;
+}
+
+function ownedIssue(found: Issue, definitionId: string): Issue {
+  return found.path.length > 0 ? found : { ...found, path: [definitionId] };
 }
 
 export function useCatalogue(engine: ViewEngine, boards = false): Listing {
@@ -193,17 +204,41 @@ export function useCatalogue(engine: ViewEngine, boards = false): Listing {
     );
     const reading = new AbortController();
     void Promise.all(
-      data.map(definition =>
-        engine.list(definition.id, { signal: reading.signal }),
-      ),
+      data.map(async definition => {
+        try {
+          const found = await engine.list(definition.id, {
+            signal: reading.signal,
+          });
+          return {
+            views: found.items.filter(
+              item => (item.kind === 'dashboard') === boards,
+            ),
+            failed: found.failed
+              ? [ownedIssue(found.failed, definition.id)]
+              : [],
+            cut: found.cut,
+          };
+        } catch (error) {
+          if (reading.signal.aborted) throw error;
+          return {
+            views: [] as ViewInstanceSummary[],
+            failed: [
+              ownedIssue(toIssue(error, 'view.list.failed'), definition.id),
+            ],
+            cut: undefined as number | undefined,
+          };
+        }
+      }),
     ).then(
       listings => {
         if (!live) return;
+        const cuts = listings.flatMap(({ cut }) =>
+          cut === undefined ? [] : [cut],
+        );
         setListing({
-          views: listings.flatMap(({ items }) =>
-            items.filter(item => (item.kind === 'dashboard') === boards),
-          ),
-          failed: listings.flatMap(({ failed }) => failed ?? []),
+          views: listings.flatMap(({ views }) => views),
+          failed: listings.flatMap(({ failed }) => failed),
+          ...(cuts.length > 0 ? { cut: Math.min(...cuts) } : {}),
           loading: false,
         });
       },
@@ -231,15 +266,16 @@ function Catalogue({
   engine,
   boards,
   onBoard,
-  shared,
+  scope,
   onPick,
-}: Pick<ViewPickerProps, 'engine' | 'onBoard' | 'shared' | 'onPick'> & {
+}: Pick<ViewPickerProps, 'engine' | 'onBoard' | 'onPick'> & {
+  scope: ViewScope;
   /** Boards rather than data views: one kind, so no kind to narrow by. */
   boards: boolean;
 }) {
   const messages = useViewMessages();
   const ids = useId();
-  const { views, failed, loading } = useCatalogue(engine, boards);
+  const { views, failed, cut, loading } = useCatalogue(engine, boards);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<KindFilter>('all');
   const [data, setData] = useState('');
@@ -339,11 +375,7 @@ function Catalogue({
         </div>
       </FieldGroup>
 
-      {failed.map(found => (
-        <LineAlert key={found.code} tone="warning" frame="bare">
-          <AlertTitle>{messages.issue(found)}</AlertTitle>
-        </LineAlert>
-      ))}
+      <CatalogueFailures engine={engine} failed={failed} titleOf={titleOf} />
 
       <div
         data-slot="picker-list"
@@ -398,7 +430,8 @@ function Catalogue({
                         view={view}
                         data={titleOf(view.definitionId)}
                         onBoard={onBoard.has(view.id)}
-                        private={shared && group === 'personal'}
+                        narrow={!coversScope(scope, view.scope)}
+                        personal={group === 'personal'}
                         onPick={() => onPick(view)}
                       />
                     </li>
@@ -409,28 +442,71 @@ function Catalogue({
           })
         )}
       </div>
+      {cut !== undefined && (
+        <p
+          data-slot="picker-cut"
+          className={cn('fve:text-muted-foreground fve:px-1', TEXT_UI)}
+        >
+          {messages.label('label.view.list-cut', { limit: cut })}
+        </p>
+      )}
     </div>
   );
 }
 
 const KINDS: readonly KindFilter[] = ['all', 'record', 'analysis'];
 
+function CatalogueFailures({
+  engine,
+  failed,
+  titleOf,
+}: {
+  engine: ViewEngine;
+  failed: readonly Issue[];
+  titleOf(id: string): string;
+}) {
+  const messages = useViewMessages();
+  return failed.map((found, index) => {
+    const owner = typeof found.path[0] === 'string' ? found.path[0] : undefined;
+    const sentence = messages.issue(found);
+    const text =
+      owner && engine.definitions.has(owner)
+        ? messages.label('label.panel.finding', {
+            panel: titleOf(owner),
+            finding: sentence,
+          })
+        : sentence;
+    return (
+      <LineAlert
+        key={`${found.code}-${owner ?? index}`}
+        tone="warning"
+        frame="bare"
+        data-slot="picker-failed"
+      >
+        <AlertTitle>{text}</AlertTitle>
+      </LineAlert>
+    );
+  });
+}
+
 /**
  * One view to pick: its kind as the switcher draws it, its name, the data
- * it is of, and what is true of it here — already on the board, or seen by
- * its author alone on a board others read.
+ * it is of, and what is true of it here — already on the board, or narrower
+ * than the board's scope (`!coversScope`).
  */
 function PickerRow({
   view,
   data,
   onBoard,
-  private: personal,
+  narrow,
+  personal,
   onPick,
 }: {
   view: ViewInstanceSummary;
   data: string;
   onBoard: boolean;
-  private: boolean;
+  narrow: boolean;
+  personal: boolean;
   onPick(): void;
 }) {
   const messages = useViewMessages();
@@ -455,16 +531,26 @@ function PickerRow({
           {messages.label(`label.kind.${view.kind}`)} · {data}
         </ItemDescription>
       </ItemContent>
-      {(onBoard || personal) && (
+      {(onBoard || narrow) && (
         <ItemActions>
           {onBoard && (
             <Badge variant="secondary" data-slot="picker-on-board">
               {messages.label('label.picker.on-board')}
             </Badge>
           )}
-          {personal && (
-            <Badge variant="outline" data-slot="picker-private">
-              {messages.label('label.picker.private')}
+          {narrow && (
+            <Badge
+              variant="outline"
+              data-slot="picker-private"
+              className={
+                personal
+                  ? undefined
+                  : 'fve:h-auto fve:max-w-48 fve:whitespace-normal'
+              }
+            >
+              {messages.label(
+                personal ? 'label.picker.private' : 'label.panel.out.private',
+              )}
             </Badge>
           )}
         </ItemActions>
