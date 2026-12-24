@@ -177,7 +177,7 @@ async function opened(
       ],
     }),
   });
-  const onExportCsv = vi.fn(() => Promise.resolve({ ok: true }));
+  const onExportCsv = vi.fn(() => true);
   const registry = createViewToolRegistry();
   const tools = createViewEngineTools({
     registry,
@@ -350,7 +350,7 @@ describe.each(places)(
         });
 
         // Opened again it is as one the page opens for the first time.
-        const is = then.at(-1)!;
+        const is = then[then.length - 1];
         one.engine.close(one.board);
         await one.open();
         expect(await said(one, tab)).toEqual(saidAs(is));
@@ -498,7 +498,7 @@ describe('what is written of a board described anew', () => {
     expect(one.onExportCsv).not.toHaveBeenCalled();
   });
 
-  it.each([
+  it.each<ToolJsonObject>([
     { action: 'save' },
     { action: 'save_as', title: 'Copy' },
     { action: 'duplicate', panelId: 'p0', title: 'Copy' },
