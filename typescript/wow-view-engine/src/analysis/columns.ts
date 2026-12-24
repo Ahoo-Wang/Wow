@@ -36,6 +36,7 @@ import {
   type NumberFormat,
   type RecordData,
   type EpochTimeUnit,
+  AggregationFunctions,
   AggregationGroupTypes,
   AggregationMetricTypes,
 } from '../model/index.js';
@@ -320,6 +321,7 @@ export function numericOf(
     case AggregationMetricTypes.COUNT:
     case AggregationMetricTypes.DISTINCT_COUNT:
     case AggregationMetricTypes.DERIVED:
+    case AggregationFunctions.VARIANCE:
       return {};
     default:
       return { numeric: field.numeric };
@@ -369,10 +371,11 @@ export function metricCurrencies(
     found.set(metric.alias, {
       companions: told,
       writes:
-        metric.type !== AggregationMetricTypes.DERIVED ||
-        (metric.format?.style === 'currency' &&
-          metric.format.currency === undefined &&
-          isMoneyExpression(metric, byAlias, money)),
+        metricFunctionOf(metric) !== AggregationFunctions.VARIANCE &&
+        (metric.type !== AggregationMetricTypes.DERIVED ||
+          (metric.format?.style === 'currency' &&
+            metric.format.currency === undefined &&
+            isMoneyExpression(metric, byAlias, money))),
     });
   }
   return found;
