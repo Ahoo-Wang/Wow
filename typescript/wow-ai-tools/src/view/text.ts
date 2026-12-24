@@ -89,6 +89,54 @@ export function normalizeSortDirection(
   return null;
 }
 
+/** Parses a raw sort array into typed entries, returning a structured refusal on invalid items. */
+export function parseSort<T>(
+  rawSort: readonly unknown[],
+  options: {
+    readonly acceptAlias?: boolean;
+    readonly extra: Readonly<Record<string, unknown>>;
+    readonly build: (name: string, direction: SortDirectionName) => T;
+  },
+):
+  | { readonly ok: true; readonly sort: T[] }
+  | { readonly ok: false; readonly error: ToolJsonObject } {
+  const nextSort: T[] = [];
+  for (const item of rawSort) {
+    const name = isRecordObject(item)
+      ? typeof item.field === 'string'
+        ? item.field
+        : options.acceptAlias && typeof item.alias === 'string'
+          ? item.alias
+          : null
+      : null;
+    if (name === null) {
+      return {
+        ok: false,
+        error: toolError(
+          'invalid_arguments',
+          'Each sort entry must be an object { field, direction }.',
+          options.extra,
+        ),
+      };
+    }
+    const dir = normalizeSortDirection(
+      (item as Record<string, unknown>).direction,
+    );
+    if (!dir) {
+      return {
+        ok: false,
+        error: toolError(
+          'invalid_arguments',
+          'Invalid sort direction; expected "asc" or "desc".',
+          options.extra,
+        ),
+      };
+    }
+    nextSort.push(options.build(name, dir));
+  }
+  return { ok: true, sort: nextSort };
+}
+
 /** Converts an arbitrary value into a strictly valid `ToolJsonValue`, stripping `undefined` keys. */
 export function toToolJson(value: unknown, depth = 0): ToolJsonValue {
   if (depth > 24) return '[depth_limit]';
