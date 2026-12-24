@@ -197,7 +197,7 @@ class AlternativeTombstonesTest {
             "allOf" to listOf(
                 mapOf(
                     "type" to "object",
-                    "properties" to mapOf("scheme" to mapOf("type" to "string", "const" to "VISA")),
+                    "properties" to mapOf("scheme" to mapOf("allOf" to listOf(mapOf("const" to "VISA"), STRING))),
                 ),
                 // defaultImpl discriminator has no `required`
                 mapOf("type" to "object", "properties" to mapOf("kind" to mapOf("const" to "card"))),
@@ -218,7 +218,7 @@ class AlternativeTombstonesTest {
                     cyclicBank,
                     mapOf(
                         "type" to "object",
-                        "properties" to mapOf("scheme" to mapOf("type" to "string", "const" to "SWIFT")),
+                        "properties" to mapOf("scheme" to mapOf("allOf" to listOf(mapOf("const" to "SWIFT"), STRING))),
                     ),
                     mapOf(
                         "type" to "object",

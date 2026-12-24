@@ -230,7 +230,7 @@ Manifest 中的每个名称都遵循同一套语法。编译器要求领域遵�
 
 同一上下文的两个类不能有同一个键。构建会停止，并指明这个键和两个类：用 [`@Name`](../reference/annotations#name) 给其中之一另取名称（一个字母，后接字母、数字、`_` 和 `-`），标在这个类或包着它的类上（状态以它的聚合为键，所以要给另一个取名）；两者都不能由你取名时，用你自己的类型代替其中之一。同一上下文的两个模块各描述其中一个类时，服务在合并它们时以同样的方式拒绝。命令或事件上的 `@Name` 也会改变它在线上的名称（[演进事件](./event-evolution)）。只由另一个上下文的命令或事件触及的类不受此限：对端契约为那个命令给出名称后，它的定义在合并之前就离开各个片段。没有唯一名称时它会留下，例如那个上下文的几个聚合都接收的命令。
 
-schema 以 `#/$defs/<key>` 引用一个定义。这些键在每份文档中都相同，公开端口的和 OpenAPI 文档的也不例外：JVM 二进制类名只写在 `x-wow-class` 关键字中，契约和内部端口保留它，公开端口略去它。另有三个关键字也是如此，它们说明 Jackson 怎样读取这个类，供[兼容检查](#the-compatibility-check)使用：`x-wow-given-up` 是 `@JsonIgnoreProperties` 列出的名称；`x-wow-json-alias` 是每个属性还能从哪些名称读取；`x-wow-json-reader` 为 `own` 时，由自己的读取器、转换器或构建器读取这个值，或者持有它的属性用 `@JsonIgnoreProperties` 点名了字段；为 `partial` 时，这个类列出了要读哪些属性，或者还写出自己不读取的属性（`@JsonAppend`）；持有这个值的属性用 `@JsonIncludeProperties` 列出名称时，它就是这些名称。
+schema 以 `#/$defs/<key>` 引用一个定义。这些键在每份文档中都相同，公开端口的和 OpenAPI 文档的也不例外：JVM 二进制类名只写在 `x-wow-class` 关键字中，契约和内部端口保留它，公开端口略去它。另有三个关键字也是如此，它们说明 Jackson 怎样读取这个类，供[兼容检查](#the-compatibility-check)使用：`x-wow-given-up` 是 `@JsonIgnoreProperties` 列出的名称；`x-wow-json-alias` 是每个属性还能从哪些名称读取；`x-wow-json-reader` 为 `own` 时，由自己的读取器、转换器或构建器读取这个值，或者持有它的属性用 `@JsonIgnoreProperties` 或 `@JsonIncludeProperties` 点名了字段；为 `partial` 时，这个类列出了要读哪些属性，或者还写出自己不读取的属性（`@JsonAppend`）。
 
 可为 null 的引用写作 `"anyOf": [{"type": "null"}, {"$ref": "#/$defs/<key>"}]`，`null` 选项在前；可为 null 的类型值则在其类型中含有 `null`，例如 `"type": ["string", "null"]`。无论怎样使用，一个类型只有一个定义：没有哪个键指称类型的可为 null 的变体，只在可为 null 处使用的类型也以它自己的键定义，并照此引用。手写的 schema（`schemaOverrides`）可以用 `oneOf` 写可为 null 的引用，或者把引用放在前面：契约生成器和 TypeScript 生成器把每种写法都读作该引用或 `null`。兼容检查把 `anyOf` 写法读作可为 null 的该引用，而把 `oneOf` 按它列出的选项比较。
 

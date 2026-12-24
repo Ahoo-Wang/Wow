@@ -39,8 +39,7 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
  *   [JsonReading.READER]. From any other a node of the release before may leave the field out without knowing.
  *
  * [recorded] are the names the baseline keeps of releases before it, by the path of their object ([EventTombstones]);
- * [plain] is false below a reader of its own, and [alike] below a property whose `@JsonIncludeProperties` changed: whether
- * it reads a former name still is not asked. [untold] is a baseline of before [JsonReading.SINCE], which does not say how
+ * [plain] is false below a reader of its own. [untold] is a baseline of before [JsonReading.SINCE], which does not say how
  * a class is read: a former name of a property it had is taken as one it had, and told ([ASSUMED_FORMER]). [past] is no
  * baseline but a value as it was when its name was lost, beside the property that takes it over: only a name that is
  * lost since is asked for.
@@ -50,7 +49,6 @@ internal data class EventRead(
     val recorded: Map<String, Set<String>> = emptyMap(),
     val untold: Boolean = false,
     val plain: Boolean = true,
-    val alike: Boolean = true,
     val past: Boolean = false,
 ) {
     /** The refusal at [path] of what does not pass, for [reason]; [orElse] a way out beside a revision. */
@@ -63,42 +61,55 @@ internal data class EventRead(
 /**
  * The names [tombstone] records that the records of an event [current] at its [baseline]'s revision may hold, by the path
  * below [schemaPath] that the comparison reports their object at. None for what nothing ever read (a computed property and
- * what it holds, a type id), nor for what a value of any names holds, which reads it still, nor for the fields of a
- * subtype removed whole, whose loss the comparison refused itself.
+ * what it holds, a type id), nor for what a value of any names holds, which reads it still unless its class computes it,
+ * nor for the fields of a subtype removed whole, whose loss the comparison refused itself. A baseline [untold] does not
+ * say that a computed property was no field before, so what one holds is asked for.
  */
 internal fun SchemaCompatibility.recordedNames(
     schemaPath: String,
     baseline: EventManifest,
     current: EventManifest,
     tombstone: EventTombstone?,
+    untold: Boolean,
 ): Map<String, Set<String>> {
     if (tombstone == null || setOf(tombstone.revision, baseline.revision, current.revision).size > 1) return emptyMap()
     val (fields, defs) = tombstone.fields to tombstone.defs
     val readAs = OwnPathKeys.read(fields, defs, baseline.schema, baselineDefs, current.schema, currentDefs)
     val body = LiveBody(current.schema, currentDefs)
     val names = linkedMapOf<String, Set<String>>()
-    val stored = storedOf(tombstone, LiveBody(baseline.schema, baselineDefs).computed)
+    val stored = storedOf(tombstone, LiveBody(baseline.schema, baselineDefs).computed.takeUnless { untold })
     stored.map { TombstoneAlternatives.placed(body.unfolded(readAs[it] ?: it)) }.forEach { field ->
         body.objects.forEach { holder ->
-            val held = holder.names ?: return@forEach
-            val name = field.within(holder.place, holder.lone) ?: return@forEach
-            // A longer path than a name: a deeper object's field, one of an object that is gone, or a name with a dot.
-            val first = name.substringBefore('.').substringBefore('[').substringBefore('{')
-            val inside = EventTombstones.join(holder.place.stored, first)
-            if (first == name || body.objects.none { it.place.stored.isUnder(inside) }) {
+            body.asked(field, holder)?.let { name ->
                 val at = if (holder.at.isEmpty() || holder.at[0] in "[{") holder.at else ".${holder.at}"
-                names.merge(schemaPath + at, setOf(if (first in held) name else first), Set<String>::plus)
+                names.merge(schemaPath + at, setOf(name), Set<String>::plus)
             }
         }
     }
     return names
 }
 
-/** The keys of [tombstone] whose values were read: no type id, nor computed, nor below a property that is, or is [computed]. */
-private fun storedOf(tombstone: EventTombstone, computed: Set<String>): List<String> {
+/** The name a recorded [field] is asked for by of the object at [holder]; null where it is not, or of an object within. */
+private fun LiveBody.asked(field: TombstoneAlternatives.Placed, holder: LiveBody.Place): String? {
+    val held = holder.names ?: return null
+    val name = field.within(holder.place, holder.lone) ?: return null
+    // A longer path than a name: a deeper object's field, one of an object that is gone, or a name with a dot.
+    val first = name.substringBefore('.').substringBefore('[').substringBefore('{')
+    if (holder.open && first !in held) return null
+    val inside = EventTombstones.join(holder.place.stored, first)
+    val within = first != name && objects.any { it.place.stored.isUnder(inside) }
+    return (if (first in held) name else first).takeUnless { within }
+}
+
+/**
+ * The keys of [tombstone] whose values were read: no type id, nor computed, nor below a property that is, or is [computed],
+ * which is null where the baseline does not say that it always was.
+ */
+private fun storedOf(tombstone: EventTombstone, computed: Set<String>?): List<String> {
     val (unread, read) = tombstone.fields.keys.partition { isReadOnly(tombstone.fields[it], tombstone.defs) }
+    val never = computed?.plus(unread).orEmpty()
     return read.filterNot { key ->
-        TombstoneAlternatives.isTypeId(tombstone.fields[key]) || (computed + unread).any { key != it && key.isUnder(it) }
+        TombstoneAlternatives.isTypeId(tombstone.fields[key]) || never.any { key != it && key.isUnder(it) }
     }
 }
 
@@ -159,16 +170,17 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
             now.aliasOf(heir) == name && (heir !in now.required || name in was.required)
     }
 
-    /** Whether nothing reads [name] any more and nothing may: it is given up, or nothing ever read it. */
+    /** Whether nothing reads [name] any more and nothing may: it is given up, or nothing ever read it, an any-setter neither. */
     fun isOver(name: String): Boolean {
         val before = was.of(name)
-        val unread = before.by.isEmpty() && !before.givenUp || was.isTypeId(name)
+        val among = was.readsAnyName && now.readsAnyName && !before.computed
+        val unread = before.by.isEmpty() && !before.givenUp && !among || was.isTypeId(name)
         return now.of(name).by.isEmpty() && (unread || now.of(name).givenUp && before.by.all { it == name })
     }
 
     /** Whether [name] is read as it was, or is a former name that nothing is stored under. */
     fun isKept(name: String): Boolean = isUntold(name) ||
-        was.of(name) == now.of(name) && (plain || name !in was.gone) && (event.alike || name !in was.aliased) ||
+        was.of(name) == now.of(name) && (plain || name !in was.gone) ||
         name !in was.names && was.closed && now.of(name).by.let { name !in it && now.of(name).isOnly(it.singleOrNull()) }
 
     /**
@@ -198,7 +210,8 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
             after.by.isEmpty() && !after.givenUp && was.of(name).by.all { it == name } ->
                 event.refusal(
                     path,
-                    "records hold '$name', which ${now.type} ${if (now.readsAnyName) AMONG_OTHERS else LOST}",
+                    "records ${if (was.of(name).by.isEmpty()) "may hold" else "hold"} '$name', which ${now.type} " +
+                        if (now.readsAnyName && !after.computed) AMONG_OTHERS else LOST,
                     ", or name \"$name\" $GIVE_UP",
                 )
             !plain && after.isOnly(name) -> event.refusal(path, "field added to ${now.type}, which $NOT_PLAIN")
@@ -230,7 +243,7 @@ internal fun Comparison.compareReads(path: String, old: Map<String, Any?>, new: 
             val taking = now.properties[heir]
             // What the baseline recorded is compared by the schema it had then ([EventTombstones.check]).
             if (name in was.gone) {
-                readApart(taking, schemas.currentDefs).isEmpty()
+                !readsApart(taking, schemas.currentDefs)
             } else {
                 isTaken("$path.$heir", was.properties[name], taking)
             }
@@ -252,15 +265,12 @@ private fun Comparison.isTaken(path: String, old: Any?, new: Any?): Boolean {
     val (told, others) = taken.changes.partition { it.pinned || it.isWarned }
     changes += if (past) taken.changes else told
     return past || others.isEmpty() && told.none { it.pinned } &&
-        readApart(old, schemas.baselineDefs) == readApart(new, schemas.currentDefs)
+        readsApart(old, schemas.baselineDefs) == readsApart(new, schemas.currentDefs)
 }
 
-/** The rule for a value and all it holds: below a reader of its own, on either side, or below a property's list. */
-internal fun Comparison.eventWithin(old: Any?, new: Any?): EventRead? {
-    val event = event ?: return null
-    val (before, after) = readApart(old, schemas.baselineDefs) to readApart(new, schemas.currentDefs)
-    val alike = before - JsonReading.OWN == after - JsonReading.OWN
-    return event.copy(plain = event.plain && (before + after).isEmpty(), alike = event.alike && alike)
+/** The rule for a value and all it holds: below a reader of its own, on either side. */
+internal fun Comparison.eventWithin(old: Any?, new: Any?): EventRead? = event?.let {
+    it.copy(plain = it.plain && !readsApart(old, schemas.baselineDefs) && !readsApart(new, schemas.currentDefs))
 }
 
 internal fun isObject(schema: Map<String, Any?>, defs: Map<String, Any?>): Boolean =
@@ -272,10 +282,9 @@ internal fun holdsAnyObject(schema: Map<String, Any?>, defs: Map<String, Any?>):
         SchemaShapes.admitsObject(schema, defs) && SchemaShapes.ENUM !in schema && SchemaShapes.CONST !in schema &&
         additionalPropertiesOf(schema, defs) != false && SchemaShapes.parts(schema, defs).none { CLASS_KEYWORD in it }
 
-/** What reads the value of [schema], and all it holds, in Jackson's place, or lists for the property what it reads. */
-private fun readApart(schema: Any?, defs: Map<String, Any?>): Set<Any> =
-    (schema as? Map<*, *>)?.let { SchemaShapes.parts(it, defs) }.orEmpty().mapNotNull { it[JsonReading.READER] }.toSet() -
-        JsonReading.PARTIAL
+/** Whether the value of [schema], and all it holds, is read in Jackson's place, or as the property holding it says. */
+private fun readsApart(schema: Any?, defs: Map<String, Any?>): Boolean =
+    schema is Map<*, *> && SchemaShapes.parts(schema, defs).any { it[JsonReading.READER] == JsonReading.OWN }
 
 /** The mark of a stored name that a baseline does not say is a former one ([isWarned]). */
 private const val ASSUMED_FORMER = "taken for a name that"

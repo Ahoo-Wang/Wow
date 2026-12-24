@@ -87,6 +87,11 @@ class EventReadsTest {
         fun getNote() = remark
     }
 
+    @JvmRecord
+    data class RecordOfNoteCounted(val sku: String, @JsonAlias("note") val remark: String = "") {
+        fun getNote() = remark
+    }
+
     data class RemarkOfNumber(val sku: String, @JsonAlias("note") val remark: Int = 0)
 
     class Trimmed : ValueDeserializer<String>() {
@@ -113,6 +118,12 @@ class EventReadsTest {
     @JsonIgnoreProperties("note")
     data class GivenAlias(val sku: String, @JsonAlias("note") val remark: String = "")
 
+    /** A property it neither writes nor reads has the former name. */
+    @JsonIgnoreProperties("note")
+    data class GivenAliasDerived(val sku: String, @JsonAlias("note") val remark: String = "") {
+        val note: String = "of $sku"
+    }
+
     data class Counted(val sku: String) {
         val note: Int get() = sku.length
     }
@@ -135,6 +146,27 @@ class EventReadsTest {
 
     @JsonIncludeProperties("sku", "remark")
     data class IncludedAlias(val sku: String, @JsonAlias("note") val remark: String = "")
+
+    @JsonIncludeProperties("sku", "remark")
+    class IncludedLater(val sku: String) {
+        @JsonAlias("note")
+        var remark: String = ""
+    }
+
+    @JsonIncludeProperties("sku", "remark", "note")
+    data class IncludedNote(val sku: String, @JsonAlias("note") val remark: String = "")
+
+    data class ComputedOfNote(val sku: String) {
+        @get:JsonAlias("note")
+        val remark: String get() = sku
+    }
+
+    /** Read from neither name: it is given up. */
+    @JsonIgnoreProperties(value = ["remark"], allowGetters = true)
+    data class DerivedOfNote(val sku: String) {
+        @JsonAlias("note")
+        val remark: String = "of $sku"
+    }
 
     class Assigned(val sku: String) {
         var text: String = ""
@@ -177,15 +209,15 @@ class EventReadsTest {
     data class WideOfNote(val sku: String, @JsonAlias("note") val remark: Long = 0)
 
     data class HeldRemarks(val one: RemarkOfNote, val many: List<RemarkOfNote> = emptyList())
-    data class HeldRemarksListed(
-        @field:JsonIncludeProperties("sku", "remark") val one: RemarkOfNote,
-        @field:JsonIncludeProperties("sku", "remark") val many: List<RemarkOfNote> = emptyList(),
-    )
-
+    data class RemarkListed(@field:JsonIncludeProperties("sku", "remark") val one: RemarkOfNote)
+    data class RemarksListed(@field:JsonIncludeProperties("sku", "remark") val many: List<RemarkOfNote> = emptyList())
     data class HeldRemarksListedNote(
         @field:JsonIncludeProperties("sku", "remark", "note") val one: RemarkOfNote,
         @field:JsonIncludeProperties("sku", "remark", "note") val many: List<RemarkOfNote> = emptyList(),
     )
+
+    data class HeldDeep(val held: HeldRemarks)
+    data class HeldDeepListed(@field:JsonIncludeProperties("one", "many") val held: HeldRemarks)
 
     data class Holding(val line: Line? = null, val lines: List<Line> = emptyList(), val by: Map<String, Line> = emptyMap())
     data class HoldingLess(
@@ -220,6 +252,11 @@ class EventReadsTest {
 
     @JsonAppend(attrs = [JsonAppend.Attr("tenant")])
     data class AppendedNote(val sku: String, val note: String? = null)
+
+    @JsonAppend(attrs = [JsonAppend.Attr("tenant")])
+    data class AppendedCounted(val sku: String) {
+        val note: Int get() = sku.length
+    }
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     sealed interface Pay {
@@ -399,6 +436,30 @@ class EventReadsTest {
         @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
     )
 
+    data class OpenCounted(
+        val sku: String,
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    ) {
+        val note: Int get() = sku.length
+    }
+
+    @JsonIgnoreProperties(value = ["note"], allowGetters = true)
+    data class OpenCountedGiven(
+        val sku: String,
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    ) {
+        val note: Int get() = sku.length
+    }
+
+    @JsonIncludeProperties("sku", "more")
+    data class OpenListed(
+        val sku: String,
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    )
+
+    data class HeldOpenListed(@field:JsonIncludeProperties("sku", "more") val held: Open)
+    data class TagsListed(@field:JsonIncludeProperties("a") val tags: List<Map<String, String>>)
+
     data class OpenAlias(
         @JsonAlias("label") val sku: String,
         @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
@@ -412,6 +473,8 @@ class EventReadsTest {
 
     data class ListedAt(@field:JsonIncludeProperties("sku") val line: Bare)
     data class ListedAtNote(@field:JsonIncludeProperties("sku", "note") val line: Note)
+    data class ListedItems(@field:JsonIncludeProperties("sku") val lines: List<Bare>)
+    data class ListedItemsNote(@field:JsonIncludeProperties("sku", "note") val lines: List<Note>)
     data class GivenAt(@field:JsonIgnoreProperties("extra") val line: Bare)
     data class GivenAtNote(@field:JsonIgnoreProperties("extra") val line: Note)
     data class UnnamedAt(@field:JsonIgnoreProperties(ignoreUnknown = true) val lines: List<Bare>)
@@ -523,6 +586,9 @@ class EventReadsTest {
         row<Prefixed, PrefixedOwn>(".qty", ".line_qty"),
         row<Open, Bare>("{}"),
         row<Open, Appended>("{}"),
+        // Among what an any-setter took, which gets no name its class computes.
+        row<Open, OpenCounted>(".note"),
+        row<Open, AppendedCounted>("{}"),
         row<Boxes, BoxesLess>(".box.anyOf[0].a.a"),
         row<BoxOne, BoxOneLess>(".box.a.a", ".maybe.anyOf[1].a.a"),
     ).tests()
@@ -547,12 +613,7 @@ class EventReadsTest {
         row<Note, GivenAlias>(".note"),
         row<Note, CountedAlias>(".note"),
         row<Note, InheritedAlias>(".note"),
-        row<Note, IncludedAlias>(".note", ".remark"),
-        row<RemarkOfNote, IncludedAlias>(".note"),
-        row<HeldRemarks, HeldRemarksListed>(".one.note", ".many[].note"),
-        row<HeldRemarksListedNote, HeldRemarksListed>(".one.note", ".many[].note"),
-        row<Note, RecordOfNoteHidden>(".note", ".remark"),
-        row<Counted, RecordOfNoteHidden>(".note", ".remark"),
+        row<Note, IncludedNote>(".note", ".remark"),
         row<Remark, CountedAlias>(".note"),
         row<Assigned, AssignedAlias>(".note"),
         row<Counted, RemarkOfNote>(".note"),
@@ -582,6 +643,7 @@ class EventReadsTest {
         row<Open, OpenNote>(".note"),
         row<Appended, AppendedNote>(".note"),
         row<ListedAt, ListedAtNote>(".line.note"),
+        row<ListedItems, ListedItemsNote>(".lines[].note"),
         row<GivenAt, GivenAtNote>(".line.note"),
         row<HoldsOwn, HoldsOwnNote>(".own.line.note"),
         row<Converted, ConvertedNote>(".lines[].note"),
@@ -589,6 +651,8 @@ class EventReadsTest {
         // On either side.
         row<Listed, Note>(".note"),
         row<Bare, ListedNote>(".note"),
+        row<Converted, UnnamedAtNote>(".lines[].note"),
+        row<UnnamedAt, ConvertedNote>(".lines[].note"),
         // Known to the older class already, which computes it.
         row<Counted, Note>(".note"),
     ).tests()
@@ -616,6 +680,17 @@ class EventReadsTest {
         row<UnnamedAt, UnnamedAtNote>(),
         // A plain class within one that is not.
         row<ListedHolding, ListedHoldingNote>(),
+        // A list, of the class or of the property that holds it, that names the former name too, or that is not its own.
+        row<RemarkOfNote, IncludedNote>(),
+        row<IncludedNote, RemarkOfNote>(),
+        row<HeldRemarks, HeldRemarksListedNote>(),
+        row<HeldRemarksListedNote, HeldRemarks>(),
+        row<HeldDeep, HeldDeepListed>(),
+        // What an any-setter's class computes, given up, or gone; and what one that has none computes.
+        row<Open, OpenCountedGiven>(),
+        row<OpenCounted, Open>(),
+        row<Bare, OpenCounted>(),
+        row<Appended, AppendedCounted>(),
         // Nothing ever read what a class computes, nor a type id.
         row<Counted, Bare>(),
         row<Computes, ComputesNote>(),
@@ -625,10 +700,37 @@ class EventReadsTest {
     ).tests()
 
     @TestFactory
+    fun `a name that the Manifest says is read and Jackson passes over should stop the build`(): List<DynamicTest> {
+        val leftOut = "which an @JsonIncludeProperties list leaves out: name it there"
+        val alone = "which gets no name but those of an @JsonIncludeProperties list: drop the list"
+        return listOf(
+            Triple(IncludedAlias::class.java, "'note' of ", "IncludedAlias.remark, $leftOut"),
+            Triple(IncludedLater::class.java, "'note' of ", "IncludedLater.remark, $leftOut"),
+            Triple(RemarkListed::class.java, "'note' of ", "RemarkOfNote.remark, $leftOut"),
+            Triple(RemarksListed::class.java, "'note' of ", "RemarkOfNote.remark, $leftOut"),
+            Triple(
+                RecordOfNoteHidden::class.java,
+                "'note' of ",
+                "RecordOfNoteHidden.remark, which the record has as a property it ignores: drop that one",
+            ),
+            Triple(OpenListed::class.java, "the any-setter of ", "OpenListed, $alone"),
+            Triple(HeldOpenListed::class.java, "the any-setter of ", "Open, $alone"),
+            Triple(TagsListed::class.java, "the map ", "TagsListed.tags, $alone"),
+        ).map { (type, name, told) ->
+            dynamicTest(type.simpleName) {
+                val outer = EventReadsTest::class.java.name
+                assertThrows<IllegalStateException> { completed(type) }.message.assert()
+                    .contains("shop.plan event Noted (${type.name}): $name$outer$$told.")
+            }
+        }
+    }
+
+    @TestFactory
     fun `what passes should read what was stored`(): List<DynamicTest> = listOf(
         Note("s", "gift") to RemarkOfNote("s", "gift"),
         Note("s", "gift") to RemarkOfNoteField("s", "gift"),
         Note("s", "gift") to RemarkOfNoteHidden("s", "gift"),
+        RemarkOfNote("s", "gift") to IncludedNote("s", "gift"),
         Needed("s", "gift") to NeededAlias("s", "gift"),
         HeldNote(Note("s", "gift")) to HeldSame(Note("s", "gift")),
         Paid(Pay.Card("1", "me")) to PaidRenamed(PayRenamed.Card("1", "me")),
@@ -669,6 +771,9 @@ class EventReadsTest {
         // Open for what a writer adds (`@JsonAppend`), which nothing reads.
         refused(Note::class.java, Appended::class.java).single().description.assert()
             .contains("lost").doesNotContain("any-setter")
+        // Nor does one get a name its class computes.
+        refused(Open::class.java, OpenCounted::class.java).single().description.assert()
+            .contains("records may hold 'note', which", "lost").doesNotContain("any-setter")
     }
 
     @Test
@@ -703,8 +808,12 @@ class EventReadsTest {
         Unnamed::class.java to emptyMap(),
         UnnamedAt::class.java to emptyMap(),
         Listed::class.java to mapOf(READER to "partial"),
-        IncludedAlias::class.java to mapOf(READER to "partial"),
-        RecordOfNoteHidden::class.java to mapOf(ALIAS to mapOf("remark" to listOf("note")), READER to "partial"),
+        IncludedNote::class.java to mapOf(ALIAS to mapOf("remark" to listOf("note")), READER to "partial"),
+        RecordOfNoteCounted::class.java to mapOf(ALIAS to mapOf("remark" to listOf("note"))),
+        GivenAliasDerived::class.java to
+            mapOf(GIVEN_UP to listOf("note"), ALIAS to mapOf("remark" to listOf("note"))),
+        ComputedOfNote::class.java to emptyMap(),
+        DerivedOfNote::class.java to mapOf(GIVEN_UP to listOf("remark")),
         Appended::class.java to mapOf(READER to "partial"),
         Open::class.java to emptyMap(),
         Built::class.java to mapOf(READER to "own"),
@@ -805,6 +914,8 @@ class EventReadsTest {
             // An any-setter reads each name still.
             Triple(row<Open, Open>(), "note", text),
             Triple(row<Bare, Open>(), "note", text),
+            Triple(row<OpenCounted, OpenCounted>(".note"), "note", text),
+            Triple(row<OpenCountedGiven, OpenCountedGiven>(), "note", text),
             Triple(row<Appended, Appended>(".note"), "note", text),
             // A name with a dot is no field of the string before it.
             Triple(row<Note, Note>(".note.by"), "note.by", text),
@@ -889,15 +1000,17 @@ class EventReadsTest {
         }
 
     /** [type]'s build as a Wow before #10338 recorded it, with the field [lost], of the schema [was], recorded; none for null. */
-    private fun earlier(type: Class<*>, lost: String?, was: Map<String, Any?> = TEXT): Baseline {
+    private fun earlier(type: Class<*>, lost: String?, was: Map<String, Any?> = TEXT): Baseline =
+        earlier(type, listOfNotNull(lost).associateWith { was })
+
+    private fun earlier(type: Class<*>, lost: Map<String, Any?>): Baseline {
         fun unsaid(node: Any?): Any? = when (node) {
             is Map<*, *> -> (node - setOf(GIVEN_UP, ALIAS, READER)).mapValues { unsaid(it.value) }
             is List<*> -> node.map(::unsaid)
             else -> node
         }
         val manifest = completed(type).let { it.copyWith(defs = it.defs.mapValues { (_, def) -> unsaid(def) }) }
-        val fields = listOfNotNull(lost).associateWith { was }
-        val tombstones = mapOf("shop.plan.Noted" to EventTombstone(1, fields)).filterValues { lost != null }
+        val tombstones = mapOf("shop.plan.Noted" to EventTombstone(1, lost)).filterValues { lost.isNotEmpty() }
         return Baseline.of(manifest, 10, generatorRevision = 1, eventTombstones = tombstones)
     }
 
@@ -908,7 +1021,7 @@ class EventReadsTest {
         CountedAlias::class.java to null,
         InheritedAlias::class.java to null,
         AssignedAlias::class.java to null,
-        IncludedAlias::class.java to null,
+        IncludedNote::class.java to null,
         OpenAlias::class.java to null,
         Appended::class.java to null,
         OrderAlias::class.java to null,
@@ -951,6 +1064,23 @@ class EventReadsTest {
             gate.build(completed(row.after))
             val message = assertThrows<IllegalStateException> { gate.record() }.message
             row.at.forEach { message.assert().contains("events[Noted].schema.$it: ") }
+        }
+    }
+
+    /** A field was lost of an object that was stored; then the class computed it, which no schema of that time says. */
+    @TestFactory
+    fun `an object that is gone, computed or not, should be asked for over such a baseline by a field it lost`(
+        @TempDir directory: File,
+    ): List<DynamicTest> = listOf(
+        Computes::class.java to mapOf("line.qty" to TEXT),
+        Bare::class.java to mapOf("line" to lost("sku") + ("readOnly" to true), "line.qty" to TEXT),
+    ).map { (type, recorded) ->
+        dynamicTest(type.simpleName) {
+            val gate = Gate(File(directory, type.simpleName))
+            earlier(type, recorded).write(gate.baseline)
+            gate.build(completed(Bare::class.java))
+            assertThrows<IllegalStateException> { gate.record() }.message.assert()
+                .contains("events[Noted].schema.line: records hold 'line', which")
         }
     }
 
@@ -998,6 +1128,8 @@ class EventReadsTest {
         // One new property takes the name over: nothing else was read into it.
         row<Bare, RemarkOfNote>() to "note",
         row<Bare, Given>() to "note",
+        // Such a baseline tells no @JsonAppend from an any-setter, which the class may have had none of.
+        row<Appended, AppendedCounted>() to null,
     ).map { (row, lost) ->
         dynamicTest("${row.before.simpleName} to ${row.after.simpleName}") {
             val gate = Gate(File(directory, "${row.before.simpleName}-${row.after.simpleName}"))

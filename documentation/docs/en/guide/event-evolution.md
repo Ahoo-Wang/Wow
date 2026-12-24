@@ -23,9 +23,15 @@ What an event reads is fixed at its revision. Wow's JSON leaves out a name the c
 - **Given up**: `@JsonIgnoreProperties("note")` on the class that had the field. For a field that is now computed, write `@JsonIgnoreProperties(value = ["note"], allowGetters = true)`; without `allowGetters` the property is no longer written. `ignoreUnknown = true` names no field, so it gives none up.
 - **Renamed**: `@JsonAlias("note")` on the one new property of the same type that takes the value over, in a class that Jackson reads plainly (see below). A getter kept under the former name for your own callers is marked `@get:JsonIgnore`.
 
-Either is said once on a value type for every event that holds it, and stays for as long as the event is at that revision: a name given up is not used again, and an alias is neither dropped nor moved. Every other change around an alias is refused too: one put on a name that is stored beside it, given up or computed, one that an `@JsonIncludeProperties` list leaves out, or the former name used again. The build does not ask whether the stored records would still read, so it also refuses a few changes after which they would, such as a rename turned back, or a second one. The way out is always a new revision with its upgrade.
+Either is said once on a value type for every event that holds it, and stays for as long as the event is at that revision: a name given up is not used again, and an alias is neither dropped nor moved. Every other change around an alias is refused too: one put on a name that is stored beside it, given up or computed, or the former name used again. The build does not ask whether the stored records would still read, so it also refuses a few changes after which they would, such as a rename turned back, or a second one. The way out is always a new revision with its upgrade.
 
-An object that took any name, such as a map, and now holds only its properties needs a new revision: nothing tells the names it held. A reader of your own is taken at its word: whether it still reads what was stored is for your tests to show.
+The build stops at an event with a name that the Manifest says is read and that Jackson, or one version of it, passes over:
+
+- a former name that an `@JsonIncludeProperties` list leaves out, on the class or on the property that holds it: name it there too;
+- such a list on a map or on a class with an any-setter (`@JsonAnySetter`), which then gets no name but those of the list: drop the list;
+- a former name that a record also has as a property it ignores, such as a `getNote()` under `@JsonIgnore`: drop that property.
+
+An object that took any name, such as a map, and now holds only its properties needs a new revision: nothing tells the names it held. So does a class with an any-setter that now computes a property, unless it gives the name up: the any-setter no longer gets it. A reader of your own is taken at its word: whether it still reads what was stored is for your tests to show.
 
 A name is given up for the stored events alone. Where a command holds the class too, a caller who still sends the name is refused, as for any property the class does not have (`unknown-property`).
 

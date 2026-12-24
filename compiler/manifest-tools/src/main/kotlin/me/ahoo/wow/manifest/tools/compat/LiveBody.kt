@@ -34,11 +34,18 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
     class Property(val schema: Any?, val at: String)
 
     /**
-     * An object of properties of the [names], reported [at]. No [names] for a place that nothing is asked of below: a
-     * computed property, which nothing reads; a value of any names, which reads them all; and a union whose type id
-     * cannot be told. [lone] is what names the one subtype of a type on its path, by the place of the type.
+     * An object of properties of the [names], reported [at]; of an [open] class, which reads any other name too, those it
+     * computes. No [names] for a place that nothing is asked of below: a computed property, which nothing reads; a value
+     * of any names, which reads them all; and a union whose type id cannot be told. [lone] is what names the one subtype
+     * of a type on its path, by the place of the type.
      */
-    class Place(key: String, val at: String, val names: Set<String>?, val lone: Map<Int, List<String>>) {
+    class Place(
+        key: String,
+        val at: String,
+        val names: Set<String>?,
+        val open: Boolean,
+        val lone: Map<Int, List<String>>,
+    ) {
         val place = TombstoneAlternatives.placed(key)
     }
 
@@ -109,26 +116,27 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
         told: Boolean,
     ) {
         val held = objectProperties(resolved, defs)
+        val reads = JsonReading.reads(resolved, defs)
+        val computes = held.keys - reads.map { it.second }.toSet()
         when {
             !told && holdsAnyObject(resolved, defs) -> place(key, at, null)
             isObject(resolved, defs) -> {
-                val asked = !JsonReading.readsAnyName(resolved, defs)
-                place(key, at, held.keys.takeIf { asked })
+                val open = JsonReading.readsAnyName(resolved, defs)
+                place(key, at, if (open) computes else held.keys, open)
             }
         }
-        val reads = JsonReading.reads(resolved, defs)
-        (held.keys - reads.map { it.second }).forEach { name ->
+        computes.forEach { name ->
             computed += join(key, name)
             place(join(key, name), join(at, name), null)
         }
-        reads.filter { it.second in held }.forEach { (name, property) ->
+        reads.forEach { (name, property) ->
             walkProperty(held[property], join(key, name), join(at, property), if (name == property) into else former)
         }
     }
 
-    private fun place(key: String, at: String, names: Set<String>?) {
+    private fun place(key: String, at: String, names: Set<String>?, open: Boolean = false) {
         val on = lone.filterKeys { it.isEmpty() || key.isUnder(it) }
-        objects += Place(key, at, names, on.mapKeys { (type) -> TombstoneAlternatives.placed(type).stored.length })
+        objects += Place(key, at, names, open, on.mapKeys { (type) -> TombstoneAlternatives.placed(type).stored.length })
     }
 
     private fun walkProperty(schema: Any?, key: String, at: String, into: MutableMap<String, Property>) {

@@ -290,7 +290,9 @@ internal object TombstoneAlternatives {
 
     /**
      * Whether [schema] is a type id's: a `const` alone, or the `allOf` of one and the property of the class that holds it
-     * too (`EXISTING_PROPERTY`). A property of one value (an enum's) says its type beside the `const`.
+     * too (`EXISTING_PROPERTY`), whatever it held: another id the type reads (a `defaultImpl`'s, a second name of its one
+     * subtype) counts as this one, whose removal is told as breaking its readers alone. A property of one value (an
+     * enum's) says its type beside the `const`.
      */
     fun isTypeId(schema: Any?): Boolean = (schema as? Map<*, *>)
         ?.let { it.keys == setOf(CONST) || (it[ALL_OF] as? List<*>).orEmpty().any(::isTypeId) } == true

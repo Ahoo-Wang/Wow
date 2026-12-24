@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.schema
 import com.github.victools.jsonschema.generator.FieldScope
 import me.ahoo.wow.manifest.tools.compat.EventRead
 import me.ahoo.wow.manifest.tools.probe.JacksonReads
+import me.ahoo.wow.manifest.tools.probe.PassedOverNames
 import me.ahoo.wow.manifest.tools.probe.attempt
 import me.ahoo.wow.manifest.tools.probe.isReadWhole
 import me.ahoo.wow.spi.json.StateJson
@@ -36,26 +37,24 @@ internal object JsonReading {
     /** The other names each property is read from (`@JsonAlias`), by the property's name. */
     const val ALIAS = "x-wow-json-alias"
 
-    /** That Jackson does not tell of each name the class lacks: [OWN], [PARTIAL], or the names the property's list reads. */
+    /** That Jackson does not tell of each name the class lacks: [OWN] or [PARTIAL]. */
     const val READER = "x-wow-json-reader"
 
     /**
      * A reader, a converter or a builder of the class's own or of the property's reads the value, and all it holds; or the
-     * property that holds it gives names up (`@JsonIgnoreProperties`).
+     * property that holds it names fields (`@JsonIgnoreProperties`, `@JsonIncludeProperties`).
      */
     const val OWN = "own"
 
-    /**
-     * The class passes names over, or may: it lists those it reads (`@JsonIncludeProperties`), writes more (`@JsonAppend`),
-     * or is a record with a former name that is a property it ignores.
-     */
+    /** The class passes names over: it lists those it reads (`@JsonIncludeProperties`) or writes more (`@JsonAppend`). */
     const val PARTIAL = "partial"
 
     private val config get() = StateJson.mapper.deserializationConfig()
 
     /**
      * Each name the object of [schema] reads, and the property it is read into: that of the name, then those that have it
-     * as another name. Nothing is read into a computed property.
+     * as another name, which a computed property has none of. That Jackson passes over none of an event's is checked first
+     * ([PassedOverNames]).
      */
     fun reads(schema: Map<String, Any?>, defs: Map<String, Any?>): List<Pair<String, String>> {
         val properties = SchemaShapes.objectProperties(schema, defs)
@@ -66,7 +65,7 @@ internal object JsonReading {
         val parts = if (wraps(schema, defs)) emptyList() else SchemaShapes.parts(schema, defs)
         val aliases = parts.flatMap { (it[ALIAS] as? Map<*, *>).orEmpty().entries }
             .flatMap { (property, listed) -> namesOf(listed).map { it to "$property" } }
-        return (properties.keys - computed).map { it to it } + aliases.filter { it.second !in computed }
+        return (properties.keys - computed).map { it to it } + aliases
     }
 
     /**
@@ -97,25 +96,17 @@ internal object JsonReading {
         val classInfo = description.classInfo
         val givenUp = config.getDefaultPropertyIgnorals(type, classInfo)?.findIgnoredForDeserialization().orEmpty()
         if (givenUp.isNotEmpty()) attributes.putArray(GIVEN_UP).let { givenUp.sorted().forEach(it::add) }
-        val listed = config.getDefaultPropertyInclusions(type, classInfo)?.included
-        val properties = description.findProperties()
-        // Jackson 3.2 reads no name that the class's list leaves out, a former one neither; 3.1 does.
-        val aliases = properties.filter(JacksonReads::reads).associate { property ->
-            val names = property.findAliases().map { it.simpleName }.toSet() - property.name
-            property.name to names.filter { listed?.contains(it) != false }.sorted()
-        }.filterValues { it.isNotEmpty() }.toSortedMap()
-        aliases.forEach { (name, others) ->
-            attributes.withObjectProperty(ALIAS).putArray(name).let { others.forEach(it::add) }
+        JacksonReads.formerNames(description, StateJson.mapper).toSortedMap().forEach { (property, names) ->
+            attributes.withObjectProperty(ALIAS).putArray(property).let { names.sorted().forEach(it::add) }
         }
-        // Of a record Jackson keeps a property it ignores on an accessor: 3.2 reads its name into another, 3.1 does not.
-        val unsure = type.isRecord && aliases.values.flatten().any { name -> properties.any { it.name == name } }
         val introspector = config.annotationIntrospector
         val own = introspector.findDeserializer(config, classInfo)
             ?: introspector.findDeserializationConverter(config, classInfo)
             ?: introspector.findPOJOBuilder(config, classInfo)
+        val listed = config.getDefaultPropertyInclusions(type, classInfo)?.included
         when {
             own != null -> attributes.put(READER, OWN)
-            listed != null || unsure || writesMore(attributes, type) -> attributes.put(READER, PARTIAL)
+            listed != null || writesMore(attributes, type) -> attributes.put(READER, PARTIAL)
         }
     }
 
@@ -134,13 +125,9 @@ internal object JsonReading {
             .firstOrNull { it.internalName == field.declaredName || it.field?.name == field.declaredName } ?: return
         val member = property.mutator ?: property.getter ?: return
         val introspector = config.annotationIntrospector
-        val listed = introspector.findPropertyInclusionByName(config, member).included
+        val listed = JacksonReads.listed(property, StateJson.mapper)
         val givenUp = introspector.findPropertyIgnoralByName(config, member).findIgnoredForDeserialization()
-        when {
-            isReadWhole(StateJson.mapper._deserializationContext(), member, property.primaryType) ->
-                attributes.put(READER, OWN)
-            listed != null -> attributes.putArray(READER).let { listed.sorted().forEach(it::add) }
-            givenUp.isNotEmpty() -> attributes.put(READER, OWN)
-        }
+        val whole = isReadWhole(StateJson.mapper._deserializationContext(), member, property.primaryType)
+        if (whole || listed != null || givenUp.isNotEmpty()) attributes.put(READER, OWN)
     }
 }
