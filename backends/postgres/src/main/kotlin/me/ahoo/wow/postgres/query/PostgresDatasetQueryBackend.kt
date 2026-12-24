@@ -13,15 +13,10 @@
 
 package me.ahoo.wow.postgres.query
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -31,9 +26,12 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.postgres.CommitCheck
 import me.ahoo.wow.postgres.PostgresServerVersion
+import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inTransaction
+import me.ahoo.wow.postgres.jdbcRead
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.FALSE
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
@@ -47,6 +45,7 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.VirtualThreads
@@ -55,7 +54,6 @@ import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 import java.sql.Connection
-import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.Timestamp
@@ -84,18 +82,22 @@ class PostgresDatasetBindings @JvmOverloads constructor(
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
 ) : CachedQueryBindings<QueryDataset>(QueryDataset::name), QueryDatasetSources by sources {
     private val versionChecked = AtomicBoolean(false)
+    private val metadataSource = PostgresTimeouts.timed(dataSource, PostgresTimeouts.OPERATION, CommitCheck.REFUSING)
 
     private fun checkServerVersionOnce() {
-        PostgresServerVersion.checkOnce(versionChecked, dataSource, "postgres-dataset")
+        PostgresServerVersion.checkOnce(versionChecked, metadataSource, "postgres-dataset")
     }
 
     override fun createBinding(key: QueryDataset): QueryBackendBinding<QueryBackend> {
         val storage = PostgresDatasetStorage.of(key, options.schema)
         val metadata = PostgresDatasetTableMetadata(options.metadataTtl) {
-            withContext(dispatcher) {
-                checkServerVersionOnce()
-                loadTable(storage)
-            }
+            withTimeoutOrNull(PostgresTimeouts.OPERATION) {
+                dispatcher.jdbcRead {
+                    loadTable(storage).also { checkServerVersionOnce() }
+                }
+            } ?: throw QuerySchemaUnavailableException(
+                "Timed out reading PostgreSQL dataset [${key.name}] metadata after ${PostgresTimeouts.OPERATION}.",
+            )
         }
         return QueryBackendBinding(
             PostgresDatasetQueryBackend(key, storage, dataSource, options, metadata, dispatcher),
@@ -104,7 +106,7 @@ class PostgresDatasetBindings @JvmOverloads constructor(
     }
 
     private fun loadTable(storage: PostgresDatasetStorage): PostgresDatasetTable =
-        dataSource.autoCommitted(readCommitted = false) { connection ->
+        metadataSource.autoCommitted(readCommitted = false) { connection ->
             inTransaction(connection, readOnly = true) { bound ->
                 bound.prepareStatement(CATALOG_SQL).use { statement ->
                     statement.setString(1, storage.schema)
@@ -183,22 +185,21 @@ internal class PostgresDatasetQueryBackend(
         val table = table()
         val select = Select(query, table)
         val statement = select.records(query.query.limit, 0)
-        val rows = readTransaction(query.timeout) { connection, job ->
-            executeList(connection, statement, job, options.fetchSize) { select.record(it) }
+        val rows = readTransaction(query.timeout) { connection ->
+            executeList(connection, statement, options.fetchSize) { select.record(it) }
         }
         rows.forEach { emit(it) }
-    }.flowOn(dispatcher)
+    }
 
-    override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage =
-        withContext(dispatcher) {
-            if (window is PageWindow.Offset) requireOffsetWindow(window)
-            val table = table()
-            val select = Select(query, table)
-            when (window) {
-                is PageWindow.Offset -> offsetPage(query, window, table, select)
-                is PageWindow.Keyset -> keysetPage(query, window, select)
-            }
+    override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
+        if (window is PageWindow.Offset) requireOffsetWindow(window)
+        val table = table()
+        val select = Select(query, table)
+        return when (window) {
+            is PageWindow.Offset -> offsetPage(query, window, table, select)
+            is PageWindow.Keyset -> keysetPage(query, window, select)
         }
+    }
 
     private suspend fun offsetPage(
         query: AdmittedQuery<Queryable<*>>,
@@ -213,14 +214,14 @@ internal class PostgresDatasetQueryBackend(
         }
         if (window.limit == 0) {
             val total = countStatement?.let { stmt ->
-                readTransaction(query.timeout) { connection, job -> executeCount(connection, stmt, job) }
+                readTransaction(query.timeout) { connection -> executeCount(connection, stmt) }
             }
             return BackendPage(emptyList(), total)
         }
         val rowsStatement = select.records(window.limit, window.offset)
-        return readTransaction(query.timeout) { connection, job ->
-            val rows = executeList(connection, rowsStatement, job, options.fetchSize) { select.record(it) }
-            val total = countStatement?.let { executeCount(connection, it, job) }
+        return readTransaction(query.timeout) { connection ->
+            val rows = executeList(connection, rowsStatement, options.fetchSize) { select.record(it) }
+            val total = countStatement?.let { executeCount(connection, it) }
             BackendPage(rows, total)
         }
     }
@@ -231,9 +232,9 @@ internal class PostgresDatasetQueryBackend(
         select: Select,
     ): BackendPage {
         val statement = select.keyset(window)
-        return readTransaction(query.timeout) { connection, job ->
+        return readTransaction(query.timeout) { connection ->
             val positions = ArrayList<CursorPosition>()
-            val rows = executeList(connection, statement, job, options.fetchSize) { row ->
+            val rows = executeList(connection, statement, options.fetchSize) { row ->
                 positions += select.position(row)
                 select.record(row)
             }
@@ -241,10 +242,10 @@ internal class PostgresDatasetQueryBackend(
         }
     }
 
-    override suspend fun count(query: AdmittedQuery<CountQuery>): Long = withContext(dispatcher) {
+    override suspend fun count(query: AdmittedQuery<CountQuery>): Long {
         val table = table()
         val statement = countStatement(query, query.query.filter, query.query.limit?.let { it + 1L }, table)
-        readTransaction(query.timeout) { connection, job -> executeCount(connection, statement, job) }
+        return readTransaction(query.timeout) { connection -> executeCount(connection, statement) }
     }
 
     override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
@@ -252,8 +253,8 @@ internal class PostgresDatasetQueryBackend(
         val statement = PostgresDatasetAggregationCompiler(dataset, table).compile(query, window)
         val groups = query.query.groupBy.map { it.alias }
         val metrics = query.query.metrics.map { it.alias }
-        val rows = readTransaction(query.timeout) { connection, job ->
-            executeList(connection, statement, job, options.fetchSize) { row ->
+        val rows = readTransaction(query.timeout) { connection ->
+            executeList(connection, statement, options.fetchSize) { row ->
                 nodes.objectNode().apply {
                     groups.forEachIndexed { index, alias ->
                         set(alias, row.getObject(PostgresAggregationCompiler.group(index)).toJsonNode())
@@ -265,7 +266,7 @@ internal class PostgresDatasetQueryBackend(
             }
         }
         rows.forEach { emit(it) }
-    }.flowOn(dispatcher)
+    }
 
     private fun countStatement(
         admitted: AdmittedQuery<*>,
@@ -293,73 +294,53 @@ internal class PostgresDatasetQueryBackend(
         }
     }
 
-    @Suppress("ThrowsCount")
     private suspend fun <T> readTransaction(
         timeout: Duration?,
-        block: (Connection, Job?) -> T,
+        block: (Connection) -> T,
     ): T {
-        val context = currentCoroutineContext()
-        if (!context.isActive) throw CancellationException("Query coroutine was cancelled.")
         if (timeout != null && !timeout.isPositive) throw StorageTimeoutException(timeout)
-        val job = context[Job]
-        return try {
-            dataSource.autoCommitted(readCommitted = false) { connection ->
-                inTransaction(
-                    connection,
-                    timeout?.let(PostgresQueryBackend::statementTimeout),
-                    readOnly = true,
-                ) { bound ->
-                    block(bound, job)
+        return dispatcher.jdbcRead {
+            try {
+                dataSource.autoCommitted(readCommitted = false) { connection ->
+                    inTransaction(
+                        connection,
+                        timeout?.let(PostgresQueryBackend::statementTimeout),
+                        readOnly = true,
+                    ) { bound ->
+                        block(bound)
+                    }
+                }
+            } catch (error: SQLException) {
+                throw if (error.sqlState == PostgresQueryBackend.UNDEFINED_TABLE) {
+                    PostgresTableMissingException(storage.schema, storage.table).unavailable()
+                } else {
+                    PostgresQueryBackend.queryFailure(error, timeout)
                 }
             }
-        } catch (error: SQLException) {
-            if (!context.isActive && error.sqlState == PostgresQueryBackend.QUERY_CANCELED) {
-                throw CancellationException("PostgreSQL query was cancelled.", error)
-            }
-            if (error.sqlState == PostgresQueryBackend.UNDEFINED_TABLE) {
-                throw PostgresTableMissingException(storage.schema, storage.table).unavailable()
-            }
-            throw PostgresQueryBackend.queryFailure(error, timeout)
         }
     }
 
     private fun <T> executeList(
         connection: Connection,
         statement: SqlStatement,
-        job: Job?,
         fetchSize: Int,
         map: (ResultSet) -> T,
     ): List<T> = statement.prepare(connection).use { prepared ->
         prepared.fetchSize = fetchSize
-        cancellable(prepared, job) {
-            prepared.executeQuery().use { rows ->
-                val result = ArrayList<T>()
-                while (rows.next()) result += map(rows)
-                result
-            }
+        prepared.executeQuery().use { rows ->
+            val result = ArrayList<T>()
+            while (rows.next()) result += map(rows)
+            result
         }
     }
 
-    private fun executeCount(connection: Connection, statement: SqlStatement, job: Job?): Long =
+    private fun executeCount(connection: Connection, statement: SqlStatement): Long =
         statement.prepare(connection).use { prepared ->
-            cancellable(prepared, job) {
-                prepared.executeQuery().use { rows ->
-                    rows.next()
-                    rows.getLong(1)
-                }
+            prepared.executeQuery().use { rows ->
+                rows.next()
+                rows.getLong(1)
             }
         }
-
-    private inline fun <T> cancellable(statement: PreparedStatement, job: Job?, block: () -> T): T {
-        val registration = job?.invokeOnCompletion { cause ->
-            if (cause != null) runCatching { statement.cancel() }
-        }
-        return try {
-            block()
-        } finally {
-            registration?.dispose()
-        }
-    }
 
     override fun toString(): String = "PostgresDatasetQueryBackend(${dataset.name} on ${storage.schema}.${storage.table})"
 

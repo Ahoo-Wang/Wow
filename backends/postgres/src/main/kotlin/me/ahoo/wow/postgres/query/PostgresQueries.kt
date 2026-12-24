@@ -136,6 +136,7 @@ private class PostgresSnapshotQueries(private val store: PostgresStore, options:
             queryOptions,
             ddlDataSource = store.dataSource,
             missed = ::refuseMissed,
+            operationTimeout = store.operationTimeout,
         )
     }
 

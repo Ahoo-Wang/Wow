@@ -15,6 +15,7 @@ package me.ahoo.wow.postgres
 
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -186,6 +187,22 @@ class PostgresFailuresTest {
         val defect = SQLException("syntax error", "42601")
         val thrown: Throwable = assertThrows<SQLException> { PostgresFailures.refusedOrThrow(defect) }
         thrown.assert().isSameAs(defect)
+    }
+
+    @Test
+    fun `jdbcRead turns a translated exception thrown while interrupted into cancellation (#10642)`() {
+        val unavailable = StorageUnavailableException("translated while interrupted")
+        assertThrows<CancellationException> {
+            runBlocking {
+                Dispatchers.IO.jdbcRead {
+                    Thread.currentThread().interrupt()
+                    throw unavailable
+                }
+            }
+        }
+        assertThrows<StorageUnavailableException> {
+            runBlocking { Dispatchers.IO.jdbcRead { throw unavailable } }
+        }.causes().assert().contains(unavailable)
     }
 
     private fun failing(failure: SQLException): DataSource = mockk {

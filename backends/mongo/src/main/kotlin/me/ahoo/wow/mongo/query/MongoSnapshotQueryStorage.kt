@@ -62,8 +62,8 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
      */
     private val storeDdl: Ddl = Ddl.AUTO,
     /**
-     * How long each call of the index management may take but an index build, the store's
-     * (`wow.mongo.operation-timeout`).
+     * How long the schema's catalog reads and each call of the index management may take (besides an index build),
+     * the store's (`wow.mongo.operation-timeout`).
      */
     operationTimeout: Duration = MongoTimeouts.OPERATION,
     /** The store's name, which the refusal of a removed collection logs; its type's when none is given. */
@@ -97,7 +97,7 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
         val collection = collection(key.name)
         return QueryBackendBinding(
             MongoSnapshotQueryBackend(key, collectionOf(key), options, dispatcher) { refuseRemoved(key) },
-            MongoQuerySchemaAdapter(database, collection, dispatcher),
+            MongoQuerySchemaAdapter(stores, collection, dispatcher),
         )
     }
 

@@ -17,9 +17,9 @@ import com.mongodb.MongoException
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.mongo.mongoRead
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
@@ -51,7 +51,7 @@ internal class MongoQuerySchemaAdapter internal constructor(
     private val collection: String,
     private val dispatcher: CoroutineDispatcher,
 ) : QueryStorageAdapter {
-    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = withContext(dispatcher) {
+    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = dispatcher.mongoRead {
         val (info, indexes) = try {
             val info = database.listCollections().filter(Filters.eq("name", collection)).first()
             val indexes = if (info == null) {

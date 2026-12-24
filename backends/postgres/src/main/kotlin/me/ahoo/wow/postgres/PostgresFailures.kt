@@ -96,17 +96,24 @@ internal suspend fun <T> CoroutineDispatcher.jdbc(block: suspend CoroutineScope.
 /**
  * [jdbc] for a read its caller may give up on: cancelling the caller interrupts the thread blocked in the driver, which
  * closes the connection's socket, so the read ends at once and the pool replaces its broken connection instead of
- * waiting out the store's operation timeout. Only for reads in autocommit: a write interrupted half-way has an unknown
- * outcome.
+ * waiting out the store's operation timeout. Only for reads in autocommit, read-only query transactions, or idempotent
+ * metadata checks: a write interrupted half-way has an unknown outcome.
  */
 internal suspend fun <T> CoroutineDispatcher.jdbcRead(block: () -> T): T = runInterruptible(this) {
     try {
         block()
+    } catch (failure: InterruptedException) {
+        throw failure
     } catch (failure: SQLException) {
-        // The driver reports its interruption as an I/O failure: it is the caller's cancellation.
         if (Thread.currentThread().isInterrupted) {
             throw InterruptedException(failure.message).apply { initCause(failure) }
         }
         throw PostgresFailures.translate(failure)
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+        // A read that translated the driver's interruption failure still ends as the caller's cancellation.
+        if (Thread.currentThread().isInterrupted) {
+            throw InterruptedException(failure.message).apply { initCause(failure) }
+        }
+        throw failure
     }
 }

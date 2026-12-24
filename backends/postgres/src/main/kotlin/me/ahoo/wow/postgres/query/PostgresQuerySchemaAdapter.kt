@@ -14,8 +14,10 @@
 package me.ahoo.wow.postgres.query
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.autoCommitted
+import me.ahoo.wow.postgres.jdbcRead
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
@@ -23,6 +25,7 @@ import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
 import java.sql.SQLException
 import javax.sql.DataSource
+import kotlin.time.Duration
 
 /**
  * The storage adapter of one aggregate type's snapshot table: it reads the table's columns from the
@@ -35,17 +38,24 @@ internal class PostgresQuerySchemaAdapter internal constructor(
     private val dataSource: DataSource,
     private val tables: PostgresSnapshotTables,
     private val dispatcher: CoroutineDispatcher,
+    private val operationTimeout: Duration = PostgresTimeouts.OPERATION,
 ) : QueryStorageAdapter {
-    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = withContext(dispatcher) {
-        val columns = try {
-            columns()
-        } catch (error: SQLException) {
-            throw QuerySchemaUnavailableException(
-                "Failed to read the PostgreSQL snapshot table ${tables.snapshot}.",
-                error
-            )
-        }
-        if (columns.isEmpty()) {
+    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
+        val columns = withTimeoutOrNull(operationTimeout) {
+            dispatcher.jdbcRead {
+                try {
+                    columns()
+                } catch (error: SQLException) {
+                    throw QuerySchemaUnavailableException(
+                        "Failed to read the PostgreSQL snapshot table ${tables.snapshot}.",
+                        error
+                    )
+                }
+            }
+        } ?: throw QuerySchemaUnavailableException(
+            "Timed out reading the PostgreSQL snapshot table ${tables.snapshot} after $operationTimeout.",
+        )
+        return if (columns.isEmpty()) {
             PostgresSnapshotStorageAdapter.facts(
                 logicalSchema,
                 PostgresSnapshotStorageAdapter.COLUMNS,
