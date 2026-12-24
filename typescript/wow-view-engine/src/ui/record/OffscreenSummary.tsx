@@ -98,7 +98,7 @@ export function OffscreenSummary({
   // Whose number it is, then the number and how many more there are: the
   // order the two lines show them in, and so the order the name and the
   // tooltip say them in.
-  const label = `${field} ${fn}`;
+  const label = messages.label('label.summary.of', { fn, field });
   const shown = [label, value, more].filter(Boolean).join(' ');
   // The row's scope, where the hint shares the scope's cell: still the
   // scope label, in its own quiet colour, ahead of whichever line opens

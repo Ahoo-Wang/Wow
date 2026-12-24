@@ -120,7 +120,7 @@ describe('what a board calls itself (D26 Q34)', () => {
       code: 'label.dashboard.system-read-only',
     });
     expect(formatIssue(zhCN, kindIssue(found, 'dashboard'))).toBe(
-      '系统仪表盘不能改（rename）。',
+      '系统仪表盘不能改（重命名）。',
     );
   });
 

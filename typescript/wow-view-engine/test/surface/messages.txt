@@ -2194,6 +2194,12 @@ label.write.action.preferences
 label.write.action.rename
 label.write.action.save
 label.write.conflict
+label.write.noun.changeAudience
+label.write.noun.create
+label.write.noun.delete
+label.write.noun.preferences
+label.write.noun.rename
+label.write.noun.save
 label.write.unknown
 record.action.unfetched
 record.capability.missing

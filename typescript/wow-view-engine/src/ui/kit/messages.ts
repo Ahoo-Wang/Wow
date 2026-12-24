@@ -62,9 +62,24 @@ const WORDED: Readonly<Record<string, string>> = {
   dropped: '',
 };
 
+const WRITE_ACTION_KEYS = new Set([
+  'view.system.read-only',
+  'view.write.unknown-pending',
+  'view.write.conflict-pending',
+  'view.write.rejected-pending',
+  'label.dashboard.write-conflict-pending',
+  'label.dashboard.system-read-only',
+]);
+
+const VIEW_KIND_KEYS = new Set([
+  'view.open.wrong-kind',
+  'label.dashboard.wrong-kind',
+]);
+
 /** One param item in the catalogue's words, where its name says how. */
 function worded(
   messages: ViewMessages,
+  key: string,
   name: string,
   item: string,
   locale?: string,
@@ -74,6 +89,10 @@ function worded(
     if (Number.isFinite(index))
       return formatMessage(messages, 'label.panel.untitled', { index }, locale);
   }
+  if (name === 'action' && WRITE_ACTION_KEYS.has(key))
+    return messages[`label.write.noun.${item}`] ?? item;
+  if (name === 'kind' && VIEW_KIND_KEYS.has(key))
+    return messages[`label.kind.${item}`] ?? item;
   const prefix = WORDED[name];
   if (prefix === undefined) return item;
   return messages[prefix ? `${prefix}.${item}` : item] ?? item;
@@ -110,9 +129,9 @@ export function formatMessage(
       ? listFormat(locale ?? messages['label.language']).format(
           value
             .split(LIST_PARAM_SEPARATOR)
-            .map(item => worded(messages, name, item, locale)),
+            .map(item => worded(messages, key, name, item, locale)),
         )
-      : worded(messages, name, value, locale);
+      : worded(messages, key, name, value, locale);
   });
 }
 
@@ -170,7 +189,7 @@ function pluralForm(
   locale: string | undefined,
 ): string | undefined {
   if (typeof count !== 'number' || !Number.isFinite(count)) return undefined;
-  const form = pluralRules(locale).select(count);
+  const form = pluralRules(messages['label.language'] ?? locale).select(count);
   return form === 'other' ? undefined : messages[`${key}-${form}`];
 }
 
