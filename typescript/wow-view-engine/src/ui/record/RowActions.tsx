@@ -13,7 +13,10 @@
 
 import type * as React from 'react';
 
-/** Props of `RowActions`. */
+/**
+ * Props of `RowActions`.
+ * @experimental
+ */
 export interface RowActionsProps {
   children?: React.ReactNode;
 }
@@ -25,6 +28,7 @@ export interface RowActionsProps {
  * host hands over are its own. This layer is what keeps them looking alike in
  * both: the same gap, the same edge to align on, and one `data-slot` a test
  * or a host stylesheet can address.
+ * @experimental
  */
 export function RowActions({ children }: RowActionsProps) {
   return (

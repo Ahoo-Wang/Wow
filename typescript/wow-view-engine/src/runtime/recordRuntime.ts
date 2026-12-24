@@ -418,6 +418,7 @@ export function dataViewRuntime(
 /**
  * Whether a data view's runtime is a Record view's, with its rows' commands:
  * a dashboard panel's runtime (`DashboardPanelState.runtime`) is either kind.
+ * @experimental
  */
 export function isRecordRuntime(
   runtime: ViewRuntime | null | undefined,

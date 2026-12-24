@@ -23,6 +23,7 @@ import { isNamedError } from '../model/index.js';
  * refused it when it came to its turn. It carries the reason as the host
  * gave it (a key stays a key), where a thrown error is read for the
  * source's words.
+ * @experimental
  */
 export class ActionRefusedError extends Error {
   readonly reason: string;
@@ -60,6 +61,7 @@ export class ActionInputError extends Error {
  * (`isViewStoreError`): an `ActionInputError` a host's action throws from
  * another copy of this package, or one it builds itself, is the same
  * refusal of the form.
+ * @experimental
  */
 export function isActionInputError(error: unknown): error is ActionInputError {
   if (!isNamedError(error, 'ActionInputError')) return false;

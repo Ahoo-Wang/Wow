@@ -203,6 +203,7 @@ function resultSchema(config: AnalysisViewConfig): string[] {
 
 /**
  * How `projectAnalysis` reads a result, beside the result itself.
+ * @experimental
  */
 export interface ProjectAnalysisOptions {
   /** The totals row's answer, when the config asked for one. */
@@ -230,6 +231,7 @@ export interface ProjectAnalysisOptions {
  *
  * `limits` are the runtime's the query was compiled under: whether a probe
  * row was asked for depends on `maxAnalysisRows` (`analysisProbeLimit`).
+ * @experimental
  */
 export function projectAnalysis(
   definition: DataViewDefinition,

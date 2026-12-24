@@ -34,10 +34,14 @@ const NO_OP = () => {};
  * What a dashboard opens with, as a host's address has it: the tab on screen
  * and what the filters hold (F), and what an embedding page holds of
  * them (`held`). Read as the view opens.
+ * @experimental
  */
 export type DashboardOpening = Pick<OpenOptions, 'tab' | 'filters' | 'held'>;
 
-/** How `useOpenView` opens: what narrows the view, and what it opens on. */
+/**
+ * How `useOpenView` opens: what narrows the view, and what it opens on.
+ * @experimental
+ */
 export interface OpenViewOptions {
   /**
    * A condition in force from the opening query (`OpenOptions.scopeFilter`),
@@ -53,6 +57,7 @@ export interface OpenViewOptions {
   ) => Omit<OpenOptions, 'scopeFilter'> | undefined;
 }
 
+/** @experimental */
 export interface OpenViewState {
   runtime: AnyViewRuntime | null;
   /**
@@ -162,6 +167,7 @@ const NO_REOPEN: Reopen = { after: null, attempt: 0 };
  * (`OpenOptions.tab`, `OpenOptions.filters`), and which definition the
  * caller draws (`OpenOptions.definitionId`), asked of the caller as each
  * view opens — only then does it mean anything.
+ * @experimental
  */
 export function useOpenView(
   engine: ViewEngine,

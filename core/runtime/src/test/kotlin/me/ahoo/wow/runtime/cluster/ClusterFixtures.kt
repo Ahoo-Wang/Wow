@@ -424,6 +424,13 @@ class EventCheckpoints(
     override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<me.ahoo.wow.spi.subscription.Checkpoint>) {
         checkpoints.forEach { save(group, it.subscription, it.partition, it.position) }
     }
+
+    override suspend fun begin(
+        group: CheckpointGroup,
+        checkpoints: List<me.ahoo.wow.spi.subscription.Checkpoint>,
+    ): List<me.ahoo.wow.spi.subscription.Checkpoint> = delegate.begin(group, checkpoints).also {
+        events += checkpoints.map { "checkpoint ${it.partition} ${it.position}" }
+    }
 }
 
 /**

@@ -66,7 +66,10 @@ import {
 import { validateTabs } from './tabs.js';
 import { validateLayout } from './grid.js';
 
-/** The definition a panel's view is of, and what its bindings may name. */
+/**
+ * The definition a panel's view is of, and what its bindings may name.
+ * @experimental
+ */
 export interface PanelDefinition {
   definition: ViewDefinition;
   /**
@@ -77,7 +80,10 @@ export interface PanelDefinition {
   fields: readonly FieldDefinition[];
 }
 
-/** What a panel refers to, once the engine has loaded it. */
+/**
+ * What a panel refers to, once the engine has loaded it.
+ * @experimental
+ */
 export interface PanelReference extends PanelDefinition {
   instance: ViewInstance;
 }
@@ -86,12 +92,14 @@ export interface PanelReference extends PanelDefinition {
  * References by instance id. A `null` entry is an answer rather than a gap:
  * the instance was deleted or this user may not read it, and the panel is
  * reported as unavailable instead of holding up the dashboard.
+ * @experimental
  */
 export type PanelReferences = ReadonlyMap<string, PanelReference | null>;
 
 /**
  * Options of `validateDashboard`: the limits, and the definitions its panels
  * name.
+ * @experimental
  */
 export interface ValidateDashboardOptions {
   limits?: Partial<RuntimeLimits>;
@@ -133,6 +141,7 @@ export interface ValidateDashboardOptions {
  * grouping, its tabs, and a count of panels over the limit, said at
  * `['panels']` — a board none of whose panels can be drawn in their place,
  * or whose filters mean nothing, has nothing true to show in any of them.
+ * @experimental
  */
 export function validateDashboard(
   config: DashboardViewConfig,

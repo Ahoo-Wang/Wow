@@ -30,6 +30,7 @@ import type { ViewPermissions } from '../../store/index.js';
  * that gives none simply offers no new view. A template is the host's own
  * first view of one kind; a kind without one starts from the default built
  * from the definition.
+ * @experimental
  */
 export interface NewViewOptions {
   /** The name a new view opens under, until the first save names it. */

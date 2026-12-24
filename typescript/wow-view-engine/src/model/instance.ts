@@ -86,6 +86,7 @@ export const CODE_REVISION = 'code';
  * the source, this mirrors it (`test/storeLimits.test.ts` reads both), the
  * engine refuses a longer one before sending (`view.title.too-long`), and
  * `MemoryViewStore` refuses it as the server does.
+ * @experimental
  */
 export const MAX_VIEW_TITLE_LENGTH: number = 120;
 
@@ -94,6 +95,7 @@ export const MAX_VIEW_TITLE_LENGTH: number = 120;
  * the server's `ViewConfigs.MAX_CONFIG_BYTES`, mirrored as the title's
  * limit is — below the 256 KB request body a WebFlux server buffers by
  * default, so the server's refusal is the one a larger config meets.
+ * @experimental
  */
 export const MAX_VIEW_CONFIG_BYTES = 240 * 1024;
 

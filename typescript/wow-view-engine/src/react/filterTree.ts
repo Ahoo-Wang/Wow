@@ -127,6 +127,7 @@ function reseedValue(
  * condition that holds a condition — an element match — is another, bound to
  * a leaf's value, and the two render through the same components because the
  * thing being edited is the same thing.
+ * @experimental
  */
 export interface FilterTreeController {
   tree: FilterTree;

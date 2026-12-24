@@ -59,7 +59,10 @@ export function text(key: string): Text {
   return `${MARK}${key}${END}` as Text;
 }
 
-/** The key a label stands for, or `null` for a label that is words already. */
+/**
+ * The key a label stands for, or `null` for a label that is words already.
+ * @experimental
+ */
 export function textKeyOf(value: string): string | null {
   const key = value.slice(MARK.length, -END.length);
   return value === `${MARK}${key}${END}` && !/[\uE000\uE001]/.test(key)
@@ -126,6 +129,7 @@ export function textKeysIn(value: unknown): Set<string> {
  * it holds none. A key `resolve` has no words for is said as the key itself
  * — visible, rather than blank — and reported to `missing` with where it
  * sits, so admission can say so.
+ * @experimental
  */
 export function withText<T>(
   value: T,

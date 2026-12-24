@@ -223,8 +223,9 @@ internal object MongoFailures {
      * - `state should be: server session pool is open`: a call in that round trip selected a server, and the session
      *   pool refused it its implicit session.
      * - `state should be: open`: the cluster refused a call before it selected a server, once the client was closed.
-     *   The driver says the same of its other closed resources, a client session and a pooled connection; no store of
-     *   this backend holds either, so here it is the closed client.
+     *   The driver says the same of its other closed resources, a client session and a pooled connection. Neither is
+     *   ever used closed here: a call that opens a session (the log's tails, a checkpoint store's `begin`) closes it
+     *   once it is done with it, and the connections are the driver's own. So here it is the closed client.
      */
     fun isClientClosed(failure: Throwable): Boolean =
         failure is IllegalStateException && failure.message in CLIENT_CLOSED

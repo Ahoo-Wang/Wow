@@ -75,7 +75,10 @@ export function ContentPanel({ panel, headingLevel }: ContentPanelProps) {
   }
 }
 
-/** Props of `HeadingPanel`. */
+/**
+ * Props of `HeadingPanel`.
+ * @experimental
+ */
 export interface HeadingPanelProps {
   content: string;
   /**
@@ -94,6 +97,7 @@ export interface HeadingPanelProps {
  * board the grid draws a heading card as its panel title alone
  * (`DashboardPanelCard`), at the level of every other panel title; this is
  * the same words for a host that renders a content panel by itself.
+ * @experimental
  */
 export function HeadingPanel({ content, headingLevel }: HeadingPanelProps) {
   const say = useSay();
@@ -109,7 +113,10 @@ export function HeadingPanel({ content, headingLevel }: HeadingPanelProps) {
   );
 }
 
-/** Props of `MarkdownPanel`. */
+/**
+ * Props of `MarkdownPanel`.
+ * @experimental
+ */
 export interface MarkdownPanelProps {
   content: string;
   /**
@@ -235,7 +242,10 @@ function shiftedHeadings(under: number) {
   };
 }
 
-/** Markdown with raw HTML left off, which is the whole point of using it. */
+/**
+ * Markdown with raw HTML left off, which is the whole point of using it.
+ * @experimental
+ */
 export function MarkdownPanel({
   content,
   headingLevel = 3,
@@ -258,7 +268,10 @@ export function MarkdownPanel({
   );
 }
 
-/** Props of `ImagePanel`. */
+/**
+ * Props of `ImagePanel`.
+ * @experimental
+ */
 export interface ImagePanelProps {
   src: string;
   alt?: string;
@@ -279,6 +292,7 @@ export interface ImagePanelProps {
  * the picture of another address, tried afresh: the address keys the part
  * that holds the failure, so the failure goes with the address it was for,
  * and an error the old load raises late lands on nothing.
+ * @experimental
  */
 export function ImagePanel({ src, ...rest }: ImagePanelProps) {
   return <AddressedImage key={src} src={src} {...rest} />;
@@ -358,7 +372,10 @@ function AddressedImage({
   );
 }
 
-/** Props of `LinksPanel`. */
+/**
+ * Props of `LinksPanel`.
+ * @experimental
+ */
 export interface LinksPanelProps {
   items: readonly { label: string; href: string; description?: string }[];
 }
@@ -379,6 +396,7 @@ export interface LinksPanelProps {
  *
  * The `<ul>` stays around the rows as well: `ItemGroup` says `role="list"`
  * over `div`s, and a list of links is a real list.
+ * @experimental
  */
 export function LinksPanel({ items }: LinksPanelProps) {
   const say = useSay();

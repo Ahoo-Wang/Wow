@@ -22,6 +22,7 @@ import {
  * Page visibility as the browser reports it, so a hidden tab stops
  * auto-refreshing. Falls back to "always visible" where there is no document,
  * which is what server rendering and a plain Node test are.
+ * @experimental
  */
 export function documentVisibility(): VisibilitySource {
   if (typeof document === 'undefined') return ALWAYS_VISIBLE;

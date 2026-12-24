@@ -67,7 +67,7 @@ import {
 import { useInputWriters } from './readerInput.js';
 import { SYSTEM_CLOCK, useAskedAt, useRulesClock } from './rulesClock.js';
 
-/** What of a record table the actions read and act on. */
+/** What of a record table the actions read and act on. @experimental */
 export interface RecordActionTable {
   rows: readonly RecordRow[];
   selection: readonly RecordKey[];
@@ -81,6 +81,7 @@ export interface RecordActionTable {
   rowName?: string;
 }
 
+/** @experimental */
 export interface RecordActionsOptions {
   /** The declared actions (`actions()`); none leaves only the runner. */
   actions?: RecordActions;
@@ -119,7 +120,7 @@ export interface RecordActionsOptions {
   runtime?: { readonly definition: DataViewDefinition } | null;
 }
 
-/** One action as a record's row, menu or detail draws it. */
+/** One action as a record's row, menu or detail draws it. @experimental */
 export interface RowActionView {
   action: RecordAction;
   available: boolean;
@@ -133,7 +134,7 @@ export interface RowActionView {
   choices: readonly { option: FieldOption; available: boolean }[] | null;
 }
 
-/** One action as the selection's bar draws it. */
+/** One action as the selection's bar draws it. @experimental */
 export interface BulkActionView {
   action: RecordAction;
   /** How many records are picked: what the primary action's button counts. */
@@ -152,7 +153,7 @@ export interface BulkActionView {
   choices: readonly FieldOption[] | null;
 }
 
-/** An action pressed and waiting on the reader: its question, its form. */
+/** An action pressed and waiting on the reader: its question, its form. @experimental */
 export interface PendingAction {
   action: RecordAction;
   place: ActionPlace;
@@ -206,7 +207,7 @@ export interface PendingAction {
  * stop, its outcome, the refresh after.
  *
  * Availability is asked at the engine's clock, which moves on by itself when
- * a record's rule says it will change (`changesAt`): the host keeps no timer.
+ * a record's rule says it will change (`changesAt`): the host keeps no timer. @experimental
  */
 export interface RecordActionsController extends Pick<
   ActionRunner,
@@ -384,13 +385,11 @@ function useActionViews(
   return { forRow, forSelection };
 }
 
-/**
- * The engine's own record actions: the public controller, and whether its
- * command is for a record (`KeyedActionRunner.isFor`). Not in any entry.
- */
+/** The engine's own record actions, with `KeyedActionRunner.isFor` (internal). */
 export interface KeyedRecordActions
   extends RecordActionsController, Pick<KeyedActionRunner, 'isFor'> {}
 
+/** @experimental */
 export function useRecordActions(
   input: RecordActionsOptions,
 ): RecordActionsController {

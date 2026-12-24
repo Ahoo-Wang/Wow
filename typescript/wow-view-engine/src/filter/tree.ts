@@ -142,6 +142,7 @@ export function mergeFilters(
 /**
  * Where a node sits: child indexes from the root outwards, so `[1, 0]` is the
  * first child of the second child. The root group itself is `[]`.
+ * @experimental
  */
 export type FilterPath = number[];
 

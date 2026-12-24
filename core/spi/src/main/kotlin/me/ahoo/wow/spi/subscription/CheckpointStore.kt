@@ -85,8 +85,9 @@ interface CheckpointStore {
     /**
      * [save]s each of [checkpoints] in [group]: what a subscription runtime's periodic save stores at once, one per
      * subscription and partition whose checkpoint moved. Each is saved as [save] would, on its own: a failure may leave
-     * some saved and others not, which only means those are saved again later. A backend stores them in as few round
-     * trips as it can; this default saves them one by one.
+     * some saved and others not, which only means those are saved again later. That holds for checkpoints that exist
+     * already: first ones go through [begin], since a set of them stored half-way makes the others look like late
+     * joiners. A backend stores them in as few round trips as it can; this default saves them one by one.
      */
     suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
         checkpoints.forEach {
@@ -97,6 +98,23 @@ interface CheckpointStore {
             }
         }
     }
+
+    /**
+     * Stores each of [checkpoints] that has none in [group] yet, all of them or none, and answers the checkpoint that
+     * stands for each, as stored, its [Checkpoint.leaderEpoch] included, in no order. One that stands already is left
+     * as it is, whatever position or epoch is asked: this moves nothing and fences nothing.
+     *
+     * For first checkpoints. Another subscription's checkpoint in a partition is what tells one that starts where its
+     * service joins that it comes late, so a set stored half-way would start the others at the end, and what was
+     * published before would never reach them (#10764). A caller starts each from what this answers, not from what it
+     * asked: another node, or an earlier call whose answer was lost, may have stored it first.
+     *
+     * An empty list is answered empty without a call to the store. A subscription and partition named twice is refused
+     * with [IllegalArgumentException] before anything is written. A failed call may have stored them all: calling again
+     * answers what stands. No default: one built on [saveAll] would store half a set with no sign; a wrapper forwards
+     * it.
+     */
+    suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint>
 
     /**
      * Records [incarnation] of a topic as one the subscriptions of [group] have read, [at] epoch milliseconds: once,
@@ -190,6 +208,22 @@ class Checkpoint @InternalWowApi constructor(
             val moved = next.position > stored.position ||
                 (next.position == stored.position && mergedEpoch != stored.leaderEpoch)
             return if (moved) Checkpoint(next.subscription, next.partition, next.position, mergedEpoch) else null
+        }
+
+        /**
+         * [checkpoints], first ones to store ([CheckpointStore.begin]), by subscription, then partition: the one order
+         * every store writes them in. Refuses a subscription and partition named twice: which of the two would stand is
+         * not for a store to choose.
+         */
+        @InternalWowApi
+        fun inKeyOrder(checkpoints: List<Checkpoint>): List<Checkpoint> {
+            val ordered = checkpoints.sortedWith(compareBy({ it.subscription }, { it.partition }))
+            ordered.zipWithNext { one, next ->
+                require(one.subscription != next.subscription || one.partition != next.partition) {
+                    "The first checkpoint of ${one.subscription} in partition ${one.partition} is named twice."
+                }
+            }
+            return ordered
         }
     }
 }

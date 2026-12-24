@@ -45,7 +45,10 @@ import { AnalysisEmpty, AnalysisUnmeasured } from './EmptyResult.js';
 import { sayAll, useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 
-/** Props of `AnalysisChart`. */
+/**
+ * Props of `AnalysisChart`.
+ * @experimental
+ */
 export interface AnalysisChartProps {
   data: ChartData;
   /** The saved spec; only `combo` and a few axis options still need it. */
@@ -105,6 +108,7 @@ export interface AnalysisChartProps {
  * table nobody looks at. A drawing is one image with a name, so the numbers
  * have to be said somewhere, and saying them off `ChartData` — not off the
  * row projection beside it — is what keeps the two from disagreeing.
+ * @experimental
  */
 export function AnalysisChart({
   data: given,

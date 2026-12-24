@@ -71,6 +71,7 @@ export type ValueLabel = (
  * Told which group of the result a mark stands for when it is pressed, and
  * where — the mark's element, or the point pressed — so the follow-up menu
  * opens against it. Left out, marks are not pressable.
+ * @experimental
  */
 export type OnPick = (
   row: RecordData,

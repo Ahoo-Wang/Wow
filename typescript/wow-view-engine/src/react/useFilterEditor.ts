@@ -63,6 +63,7 @@ import {
  * One view's filter editor: a tree to edit, plus the things that belong to
  * the view around it — which mode it shows, what is currently applied, and
  * when to run.
+ * @experimental
  */
 export interface FilterEditorController extends FilterTreeController {
   mode: FilterMode;
@@ -323,6 +324,7 @@ export function draftPathOf(
  * two editors over one view agree, and undo is just not submitting. Over a
  * dashboard there is no tree to edit (D27): the tree is empty, and every
  * edit of it does nothing.
+ * @experimental
  */
 export function useFilterEditor(
   runtime: ViewRuntime | null,

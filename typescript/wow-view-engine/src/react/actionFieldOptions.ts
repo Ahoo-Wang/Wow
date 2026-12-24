@@ -32,6 +32,7 @@ import { sourceReason } from '../runtime/failure/sourceReason.js';
 /**
  * Resolution state of an action form field whose options come from
  * `ActionFormField.optionsFor`.
+ * @experimental
  */
 export type PendingFieldOptions =
   | { readonly status: 'loading' }

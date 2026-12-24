@@ -136,7 +136,10 @@ export interface ScatterData {
   omitted?: number;
 }
 
-/** What shaping reads besides the config and the rows. */
+/**
+ * What shaping reads besides the config and the rows.
+ * @experimental
+ */
 export interface ShapeContext {
   /**
    * The metric types the source estimates (`AnalysisProjection.approximate`): a

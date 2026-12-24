@@ -82,7 +82,10 @@ export function recordResultLayout(
   return ran?.kind === 'record' && ran.layout === 'card' ? 'card' : 'table';
 }
 
-/** Props of `RecordKanban`. */
+/**
+ * Props of `RecordKanban`.
+ * @experimental
+ */
 export interface RecordKanbanProps {
   /** The cards, rows and status: the same controller the cards draw from. */
   table: RecordTableController;
@@ -129,6 +132,7 @@ export interface RecordKanbanProps {
  * lane by being dragged there where the host declared a move (`move`), and
  * is drawn there at once, until the read after the command shows where it
  * really is.
+ * @experimental
  */
 export function RecordKanban({
   table,

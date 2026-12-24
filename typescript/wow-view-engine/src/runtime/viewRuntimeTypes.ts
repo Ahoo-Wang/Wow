@@ -450,7 +450,7 @@ export interface ViewRuntimeState<C> {
  * one place each for it to start meaning something else.
  *
  * Structural in its argument, because it is asked of whatever holds a
- * snapshot: a runtime's state, a controller's, or nothing yet.
+ * snapshot: a runtime's state, a controller's, or nothing yet. @experimental
  */
 export function hasResult(
   state: { result: unknown } | null | undefined,
@@ -472,7 +472,7 @@ export function hasResult(
  * `applied` is a config the screen may describe.
  *
  * What it is not: a view whose config was refused before it ran. Nothing
- * was asked there, and the status line is what speaks.
+ * was asked there, and the status line is what speaks. @experimental
  */
 export function hasAsked(
   state: { result: unknown; query: { status: QueryStatus } } | null | undefined,

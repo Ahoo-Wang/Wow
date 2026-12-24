@@ -37,7 +37,10 @@ import {
 import { issue } from '../filter/index.js';
 import type { PanelDefinition, PanelReference } from './validate.js';
 
-/** How a board's admission reads a definition, by id. */
+/**
+ * How a board's admission reads a definition, by id.
+ * @experimental
+ */
 export type DefinitionLookup = (definitionId: string) => PanelDefinition | null;
 
 /**

@@ -35,7 +35,10 @@ export {
  * asks the very rules the screen draws by.
  */
 
-/** A record as an action is handed it: its key and its data. */
+/**
+ * A record as an action is handed it: its key and its data.
+ * @experimental
+ */
 export type ActionRow = RecordRow;
 
 /** Where a declared action is offered. */
@@ -529,7 +532,10 @@ export function asksFirst(
   return confirm !== null && confirm.ask !== 'bulk';
 }
 
-/** One record the command will not be sent to, and why. */
+/**
+ * One record the command will not be sent to, and why.
+ * @experimental
+ */
 export interface ActionRefusal {
   key: RecordKey;
   reason: string;
@@ -607,7 +613,10 @@ export function askedOver(
   return place === 'bulk' && able.length > 0 ? able : keys;
 }
 
-/** The refused, by reason, the commonest first; ties keep their order. */
+/**
+ * The refused, by reason, the commonest first; ties keep their order.
+ * @experimental
+ */
 export interface RefusalGroup {
   reason: string;
   keys: RecordKey[];

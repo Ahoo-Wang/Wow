@@ -42,7 +42,10 @@ import {
   type SelectionContext,
 } from '../record/SelectionBar.js';
 
-/** Props of `ResultToolbar`. */
+/**
+ * Props of `ResultToolbar`.
+ * @experimental
+ */
 export interface ResultToolbarProps {
   table: RecordTableController;
   /**
@@ -154,6 +157,7 @@ const LAYOUT_ICON: Record<RecordLayout, typeof Rows3Icon> = {
  * a selection is still three, because 406px of controls does not go into a
  * 317px bar however it wraps — but they are three grouped lines rather than
  * three scattered ones.
+ * @experimental
  */
 export function ResultToolbar({
   table,

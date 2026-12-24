@@ -37,7 +37,10 @@ export interface PinnedSlot {
   fixed: boolean;
 }
 
-/** Which pins the cap has taken back. Nothing here is stored in a config. */
+/**
+ * Which pins the cap has taken back. Nothing here is stored in a config.
+ * @experimental
+ */
 export interface ReleasedPins {
   /** Data columns, by field. */
   fields: ReadonlySet<string>;

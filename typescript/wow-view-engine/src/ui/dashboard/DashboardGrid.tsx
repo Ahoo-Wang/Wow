@@ -76,7 +76,7 @@ import {
   EmptyDescription,
 } from '../components/empty.js';
 
-/** Props of `DashboardGrid`. */
+/** Props of `DashboardGrid`. @experimental */
 export interface DashboardGridProps {
   dashboard: DashboardController;
   /**
@@ -163,7 +163,7 @@ export type { PanelHeadingLevel } from './DashboardPanelCard.js';
  * that would dirty a dashboard nobody touched, so those reports are not
  * listened to. Panels sit where the config put them, not where a compactor
  * would move them: the kernel admits `layout` as authored, and the screen
- * must show what was admitted.
+ * must show what was admitted. @experimental
  */
 export function DashboardGrid({
   dashboard,

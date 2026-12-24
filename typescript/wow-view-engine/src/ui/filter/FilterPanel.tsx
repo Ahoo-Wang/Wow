@@ -27,7 +27,10 @@ import {
 } from './conditionFocus.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 
-/** Props of `FilterPanel`. */
+/**
+ * Props of `FilterPanel`.
+ * @experimental
+ */
 export interface FilterPanelProps {
   filter: FilterEditorController;
   /**
@@ -83,6 +86,7 @@ export interface FilterPanelProps {
  * draft apart from what ran: typing in here never re-queries. Enter in a
  * value editor is the one shortcut to that submit — the same command the
  * Apply button runs, refused under the same conditions.
+ * @experimental
  */
 export function FilterPanel({
   filter,

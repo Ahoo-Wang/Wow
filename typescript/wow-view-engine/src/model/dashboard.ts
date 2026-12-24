@@ -392,6 +392,7 @@ export type PanelClick =
  * - `filter` — this board's filter of that name, as the reader has it at
  *   the press (「这块板的〈筛选〉」, approved 2026-09-23): its value, which is
  *   its default until a reader sets another; one left blank sends nothing.
+ * @experimental
  */
 export type DashboardValueSource = { dimension: string } | { filter: string };
 

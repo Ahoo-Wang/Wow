@@ -87,6 +87,21 @@ class IntakeIncarnationTest {
     }
 
     @Test
+    fun `the intake's first checkpoint is stored in its own group under its incarnation, and the standing one answered`():
+        Unit = runBlocking {
+        val intake = IntakeIncarnation(told, TOPIC, GROUP, store)
+        val log = CheckpointGroup.of(GROUP)
+        val first = Checkpoint.of(CommandIntake.NAME, 0, 5, leaderEpoch = 7)
+        intake.checkpoints.begin(log, listOf(first)).assert().containsExactly(first)
+        intake.checkpoints.begin(log, listOf(Checkpoint.of(CommandIntake.NAME, 0, 9))).assert().containsExactly(first)
+        store.list(CheckpointGroup.of(INTAKE, A)).assert().containsExactly(first)
+        store.list(log).assert().isEmpty()
+        // Another group is the store's as it is.
+        intake.checkpoints.begin(testGroup("other"), listOf(first)).assert().containsExactly(first)
+        store.list(testGroup("other")).assert().containsExactly(first)
+    }
+
+    @Test
     fun `a read of the command topic created again is refused, and one of a source that tells none is not checked`():
         Unit = runBlocking {
         val intake = IntakeIncarnation(told, TOPIC, GROUP, store)

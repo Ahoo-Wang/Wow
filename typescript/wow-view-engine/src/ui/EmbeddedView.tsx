@@ -147,6 +147,7 @@ const DATA_KINDS: readonly ViewKind[] = ['record', 'analysis'];
  * Everything it drops is chrome. Admission, paging, auto-refresh and the
  * request budget are the runtime's, identical to the workbench's, because
  * both are compositions over the same controllers.
+ * @experimental
  */
 export function EmbeddedView(given: EmbeddedViewProps) {
   return <EmbeddedViewWithNotice props={given} />;

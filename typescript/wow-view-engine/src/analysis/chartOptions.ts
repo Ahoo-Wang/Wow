@@ -29,7 +29,10 @@ import { familyOf, seriesMark, type OptionsTab } from './chartFamilies.js';
  * has a rule in it lives here, where it can be tested without a DOM.
  */
 
-/** What the panel shows as chosen: a chart type, or the table. */
+/**
+ * What the panel shows as chosen: a chart type, or the table.
+ * @experimental
+ */
 export type Picked = ChartType | 'table';
 
 /**

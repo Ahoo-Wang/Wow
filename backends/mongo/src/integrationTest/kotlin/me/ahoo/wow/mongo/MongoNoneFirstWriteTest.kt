@@ -207,6 +207,10 @@ class MongoNoneFirstWriteTest {
                 runBlocking { checkpoints.saveAll(group, listOf(Checkpoint.of("s", 0, 5))) }
             }.hasMessageContaining("The index checkpoint_key of wow_checkpoint is missing")
                 .hasMessageContaining("ddl none")
+            assertThrownBy<IllegalStateException> {
+                runBlocking { checkpoints.begin(group, listOf(Checkpoint.of("s", 0, 0))) }
+            }.hasMessageContaining("The index checkpoint_key of wow_checkpoint is missing")
+                .hasMessageContaining("ddl none")
         }
 
     @Test

@@ -212,7 +212,10 @@ export function recordProjection(
   };
 }
 
-/** How `compileRecord` compiles a config, beside the config itself. */
+/**
+ * How `compileRecord` compiles a config, beside the config itself.
+ * @experimental
+ */
 export interface CompileRecordOptions {
   /** The field kinds conditions are compiled with. */
   kinds: FieldKindRegistry;
@@ -226,6 +229,7 @@ export interface CompileRecordOptions {
  * Compiles the applied config into the query its source understands. Which of
  * the two it is comes from the definition, not from the config: paging is a
  * property of the backing query API.
+ * @experimental
  */
 export function compileRecord(
   definition: DataViewDefinition,

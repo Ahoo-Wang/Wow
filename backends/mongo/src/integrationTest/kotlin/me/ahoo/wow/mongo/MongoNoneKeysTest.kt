@@ -33,6 +33,7 @@ import me.ahoo.wow.mongo.subscription.MongoCheckpointStore
 import me.ahoo.wow.mongo.subscription.MongoLeaseStore
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.bson.Document
@@ -91,6 +92,13 @@ class MongoNoneKeysTest {
         MongoCheckpointStore(client, database).createSchema()
         val checkpoints = MongoCheckpointStore(counted, database, ddl = Ddl.NONE).also { it.createSchema() }
         checkedOnce("wow_checkpoint") { checkpoints.save(CheckpointGroup.of(LeaseGroup.of("svc", "g")), "s", it, 5) }
+        // Listed before the transaction of a first checkpoint, which may not list them, and once too.
+        val beginning = MongoCheckpointStore(counted, database, ddl = Ddl.NONE).also { it.createSchema() }
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "g"))
+        checkedOnce("wow_checkpoint") {
+            val first = Checkpoint.of("first", it, 0)
+            beginning.begin(group, listOf(first)).assert().containsExactly(first)
+        }
     }
 
     @Test
