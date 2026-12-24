@@ -32,11 +32,12 @@ import {
   drilledFields,
 } from '../analysis/drill.js';
 import { describeFilter, type FilterSummaryItem } from '../filter/index.js';
-import type {
-  AnalysisViewConfig,
-  ChartSpec,
-  FilterNode,
-  RecordData,
+import {
+  overlaid,
+  type AnalysisViewConfig,
+  type ChartSpec,
+  type FilterNode,
+  type RecordData,
 } from '../model/index.js';
 import { type ViewRuntime } from '../runtime/index.js';
 import type { AnalysisFieldOption } from './analysisFields.js';
@@ -237,7 +238,7 @@ export function followUpOf(
           moments,
         );
         if (patch)
-          workbench.follow({ ...drawn, ...patch }, title, conditions, subject);
+          workbench.follow(overlaid(drawn, patch), title, conditions, subject);
       },
     });
   actions.push({
