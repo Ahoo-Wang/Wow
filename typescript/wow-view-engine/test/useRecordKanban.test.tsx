@@ -12,7 +12,7 @@
  */
 
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
@@ -205,6 +205,63 @@ describe('useRecordKanban', () => {
     });
     await waitFor(() => expect(result.current.kanban.loadingLane).toBeNull());
     expect(result.current.kanban.lanes[0]?.rows).toHaveLength(3);
+  });
+
+  it('leaves loaded lane cards and selection intact on goTo(2) under a paged kanban (#10505)', async () => {
+    const twoLaneDef: DataViewDefinition = {
+      ...pagedDealsDefinition(),
+      fields: [
+        { name: 'id', label: 'Deal', kind: 'string', sortable: true },
+        {
+          name: 'stage',
+          label: 'Stage',
+          kind: 'enum',
+          options: [
+            { value: 'LEAD', label: 'Lead' },
+            { value: 'WON', label: 'Won' },
+          ],
+        },
+        { name: 'amount', label: 'Amount', kind: 'number', sortable: true },
+      ],
+    };
+    const rows = [
+      { id: 'l-1', stage: 'LEAD', amount: 10 },
+      { id: 'w-1', stage: 'WON', amount: 20 },
+      { id: 'w-2', stage: 'WON', amount: 30 },
+      { id: 'w-3', stage: 'WON', amount: 40 },
+    ];
+    const source = memorySource(rows);
+    const asked = vi.spyOn(source, 'paged');
+    const result = await openHook(dealsKanban, source, twoLaneDef);
+    const [, won] = result.current.kanban.lanes;
+    expect(won?.rows.map(row => row.key)).toEqual(['w-1', 'w-2']);
+
+    act(() => result.current.kanban.loadLane(won!.id));
+    await waitFor(() =>
+      expect(result.current.kanban.lanes[1]?.rows.map(row => row.key)).toEqual([
+        'w-1',
+        'w-2',
+        'w-3',
+      ]),
+    );
+    act(() => result.current.table.select(['w-3']));
+    const callsBefore = asked.mock.calls.length;
+
+    act(() => {
+      result.current.table.goTo(2);
+      result.current.table.previous();
+    });
+
+    expect(asked.mock.calls.length).toBe(callsBefore);
+    expect(result.current.kanban.lanes[0]?.rows.map(row => row.key)).toEqual([
+      'l-1',
+    ]);
+    expect(result.current.kanban.lanes[1]?.rows.map(row => row.key)).toEqual([
+      'w-1',
+      'w-2',
+      'w-3',
+    ]);
+    expect(result.current.table.selection).toEqual(['w-3']);
   });
 });
 

@@ -283,6 +283,57 @@ describe('a kanban over a paged source', () => {
     expect(lanesOf(runtime).map(lane => lane.total)).toEqual([3, 1, 0, 2]);
     runtime.dispose();
   });
+
+  it('ignores page() under a kanban so loaded lane cards and selection stay untouched (#10505)', async () => {
+    const twoLaneDef = dealsDefinition({
+      fields: [
+        { name: 'id', label: 'Deal', kind: 'string', sortable: true },
+        {
+          name: 'stage',
+          label: 'Stage',
+          kind: 'enum',
+          options: [
+            { value: 'LEAD', label: 'Lead' },
+            { value: 'WON', label: 'Won' },
+          ],
+        },
+        { name: 'amount', label: 'Amount', kind: 'number', sortable: true },
+      ],
+      record: {
+        rowKey: 'id',
+        paging: 'paged',
+        layouts: ['table', 'card', 'kanban'],
+      },
+    });
+    const rows = [
+      { id: 'l-1', stage: 'LEAD', amount: 10 },
+      { id: 'w-1', stage: 'WON', amount: 20 },
+      { id: 'w-2', stage: 'WON', amount: 30 },
+      { id: 'w-3', stage: 'WON', amount: 40 },
+    ];
+    const source = memorySource(rows);
+    const asked = vi.spyOn(source, 'paged');
+    const runtime = await openKanban(source, twoLaneDef);
+    const [, won] = lanesOf(runtime);
+    expect(keys(won)).toEqual(['w-1', 'w-2']);
+
+    runtime.loadLane(won!.id);
+    await vi.waitFor(() =>
+      expect(keys(lanesOf(runtime)[1])).toEqual(['w-1', 'w-2', 'w-3']),
+    );
+    runtime.select(['w-3']);
+    const callsBefore = asked.mock.calls.length;
+
+    runtime.page({ index: 2 });
+    runtime.page({ cursor: 'c-2' });
+
+    expect(asked.mock.calls.length).toBe(callsBefore);
+    expect(runtime.getSnapshot().query.status).toBe('success');
+    expect(keys(lanesOf(runtime)[0])).toEqual(['l-1']);
+    expect(keys(lanesOf(runtime)[1])).toEqual(['w-1', 'w-2', 'w-3']);
+    expect(runtime.getSnapshot().selection).toEqual(['w-3']);
+    runtime.dispose();
+  });
 });
 
 describe('one lane loading more', () => {
