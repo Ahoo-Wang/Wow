@@ -134,7 +134,7 @@ internal val EventStreamRecord.correlationId: String get() = causation?.correlat
  * | Committed with a rejection | REJECTED | the rejection's code, at its events' version ([rejectedResult]) |
  * | AlreadyCommitted | SUCCEEDED | `duplicate`, the committed stream's ref and version, no results |
  * | Unchanged | SUCCEEDED | the unchanged version |
- * | Rejected | REJECTED | the rejection's code |
+ * | Rejected | REJECTED | the rejection's code; `duplicate`, the ref and version it was committed at |
  * | Contended | FAILED | [ResultCodes.CONTENDED] |
  * | Unknown | FAILED | [ResultCodes.UNKNOWN] |
  *
@@ -164,7 +164,9 @@ internal fun CommandOutcome.toResult(command: Command<*>, function: FunctionInfo
             duplicate = true
         )
         is CommandOutcome.Unchanged -> result.copyWith(version = version)
+        // A committed rejection's aggregate is not always the command's either ([CommandOutcome.Rejected.ref]).
         is CommandOutcome.Rejected -> result.copyWith(
+            ref = ref ?: command.ref,
             status = CommandResult.Status.REJECTED,
             version = version,
             duplicate = duplicate,

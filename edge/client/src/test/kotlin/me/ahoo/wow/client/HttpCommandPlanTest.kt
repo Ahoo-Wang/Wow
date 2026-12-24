@@ -57,6 +57,7 @@ class HttpCommandPlanTest {
             "wait" to try {
                 commands.wait(request)
             } catch (rejected: CommandRejectedException) {
+                rejected.requestId.assert().isEqualTo(rejected.result.requestId)
                 rejected.result
             },
             "stream" to commands.stream(request).toList().single(),

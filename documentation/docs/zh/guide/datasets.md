@@ -42,7 +42,7 @@ outline: deep
 | `identity` | 在租户内标识一行的列：id 过滤的目标，也是每个列表、分页和游标在租户列之后的决胜排序列，所以不能是敏感列（[见下文](#protection)） |
 | `eventTime` | 相对时间过滤默认读取的列，也是 FIRST 和 LAST 指标的排序依据：同样不能是敏感列 |
 | `scope` | 每一行的租户、所有者和空间所在的列：只有作用域包含某一行的调用方才能看到它。改用 `"tenantless": true` 则声明一张没有租户列的表：它的每一行都属于默认租户，由该租户的调用方读取；ClickHouse sink 写的每张表都有租户列 `tenant_id`，所以基于它的 tenantless 数据集，或指明别的租户列的数据集，会被拒绝（[见下文](#protection)）。`access` 指明每一行属于哪个聚合，此时由该聚合的访问策略决定能读哪些行（[见下文](#rows-of-an-aggregate-with-an-access-policy)） |
-| `storage` | 后端的绑定：在 ClickHouse 上，是它读取的 `table` 以及可选的 `deduplicate`（默认为 `"NONE"`，或在替换/折叠 MergeTree 引擎上设为 `"FINAL"`）。`<ctx>__<agg>__state` 是 `ReplacingMergeTree`，因此直接基于 `_state` 声明却不写 `"deduplicate": "FINAL"` 的数据集，在 ClickHouse 合并分区之前会读到每次提交尚未合并的所有行；优先使用已经按 `_state FINAL` 读取且无需 `deduplicate` 的 `<ctx>__<agg>__state_flat`，或在 `_state` 上设置 `"deduplicate": "FINAL"` |
+| `storage` | 后端的绑定：在 ClickHouse 上，是它读取的 `table` 以及可选的 `deduplicate`（默认为 `"NONE"`，或在合并类 MergeTree 引擎，或本地引擎为合并类且分片键仅引用本地排序键列的 `Distributed` 表上设为 `"FINAL"`）。`<ctx>__<agg>__state` 是 `ReplacingMergeTree`，因此直接基于 `_state` 声明却不写 `"deduplicate": "FINAL"` 的数据集，在 ClickHouse 合并分区之前会读到每次提交尚未合并的所有行；优先使用已经按 `_state FINAL` 读取且无需 `deduplicate` 的 `<ctx>__<agg>__state_flat`，或在 `_state` 上设置 `"deduplicate": "FINAL"` |
 | `lineage` | 它的保护从哪里来：`source`（默认）或 `none`（[见下文](#protection)） |
 | `fields` | 每一列：它的 `types`、`nullable`、可选的 `semantic` 类型、`enum` 值和 `description`。状态里的 `BigDecimal` 是 `decimal` 列，`BigInteger` 是 `integer` 列，每一位都保留（[ClickHouse](../operate/clickhouse#the-columns-and-the-ddl)）；ClickHouse 答复的小数不带末尾的零，`2.50` 答 `2.5` |
 

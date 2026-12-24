@@ -111,7 +111,21 @@ internal class LocalExecution(
         if (outcome is CommandOutcome.Unknown) {
             logger.warn(outcome.cause) { "Whether command ${command.id} on ${command.ref} committed is unknown." }
         }
-        val committed = outcome.toResult(command, function, hop, clock.millis())
+        return settled(command, function, wait, outcome)
+    }
+
+    /**
+     * What [command], with the [wait] context it arrived with, reached at once by [outcome], the kernel's, as [execute]
+     * says: its result at COMMITTED, from [function], then its next HANDLED hop when that is already reached. Nothing
+     * runs here, so it settles an outcome known before the command was to run too ([KnownAnswer]).
+     */
+    suspend fun settled(
+        command: Command<*>,
+        function: FunctionInfo,
+        wait: WaitContext?,
+        outcome: CommandOutcome,
+    ): Settlement {
+        val committed = outcome.toResult(command, function, Hop.committed(command.ref.type.context), clock.millis())
         val after = wait?.afterCommitted()?.remaining.orEmpty()
         val reached = when (outcome) {
             is CommandOutcome.Unchanged -> after.firstOrNull()?.let {

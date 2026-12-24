@@ -88,7 +88,7 @@ class SchemaOverrideResourcesTest {
         val second = File(dir, "second")
         SchemaOverrideResources.write(
             linkedMapOf(
-                "z.Type" to """{"type":"integer"}""",
+                "z.Type" to """{"type":"integer","format":"int32"}""",
                 "a.Type" to """{"type":"string","pattern":"^[0-9]+$"}""",
             ),
             first,
@@ -96,7 +96,7 @@ class SchemaOverrideResourcesTest {
         SchemaOverrideResources.write(
             linkedMapOf(
                 "a.Type" to """{"type":"string","pattern":"^[0-9]+$"}""",
-                "z.Type" to """{"type":"integer"}""",
+                "z.Type" to """{"type":"integer","format":"int32"}""",
             ),
             second,
         )
@@ -159,7 +159,7 @@ class SchemaOverrideResourcesTest {
             "shared-api-1.0.0.jar",
             mapOf(
                 SharedMoney::class.java.name to """{"type":"string"}""",
-                "other.Code" to """{"type":"integer"}""",
+                "other.Code" to """{"type":"integer","format":"int32"}""",
             ),
         )
         URLClassLoader(arrayOf(jar.toURI().toURL()), javaClass.classLoader).use { loader ->
@@ -224,7 +224,7 @@ class SchemaOverrideResourcesTest {
         val jarB = jarFromOverrides(
             dir,
             "beta-api-1.0.0.jar",
-            mapOf(SharedMoney::class.java.name to """{"type":"integer"}"""),
+            mapOf(SharedMoney::class.java.name to """{"type":"integer","format":"int64"}"""),
         )
         URLClassLoader(arrayOf(jarB.toURI().toURL(), jarA.toURI().toURL()), javaClass.classLoader).use { loader ->
             val failure = assertThrows<IllegalStateException> {
@@ -339,5 +339,133 @@ class SchemaOverrideResourcesTest {
             .isEqualTo("/tmp/raw space/$resource")
         SchemaOverrideResources.sourceName(URI("https://example.com/$resource").toURL()).assert()
             .isEqualTo("https://example.com/$resource")
+    }
+
+    @Test
+    fun `unbounded integer overrides without a width format should be refused for classes, properties, and classpath`(
+        @TempDir dir: File,
+    ) {
+        // Class override at root.
+        assertThrows<IllegalArgumentException> {
+            SchemaOverrideResources.parse("a.Count", """{"type":"integer"}""")
+        }.message.assert().contains("a.Count", "int32", "int64", "bigint")
+
+        // Property override nested under object properties, array items, maps, and union branches.
+        listOf(
+            """{"type":"object","properties":{"amount":{"type":"integer"}}}""" to "properties.amount",
+            """{"type":"object","properties":{"lines":{"type":"array","items":{"type":["integer","null"]}}}}""" to
+                "properties.lines.items",
+            """{"type":"object","additionalProperties":{"type":"integer"}}""" to "additionalProperties",
+            """{"oneOf":[{"type":"string"},{"type":"integer"}]}""" to "oneOf[1]",
+            """{"anyOf":[{"type":"null"},{"type":"integer","format":"decimal"}]}""" to "anyOf[1]",
+            """{"allOf":[{"type":"integer"},{"format":"int64"}]}""" to "allOf[0]",
+            """{"type":"array","prefixItems":[{"type":"string"},{"type":"integer","format":"unknown"}]}""" to
+                "prefixItems[1]",
+        ).forEach { (schema, place) ->
+            assertThrows<IllegalArgumentException> {
+                SchemaOverrideResources.parse("a.Order#payload", schema)
+            }.message.assert().describedAs(place).contains("a.Order#payload", place, "int32", "int64", "bigint")
+        }
+
+        // Classpath jar override fails naming the key, source jar, and schema place.
+        val jar = jarWith(
+            dir,
+            "unbounded-int.jar",
+            """{"format":1,"overrides":{"a.Money":{"type":"object","properties":{"cents":{"type":"integer"}}}}}""",
+        )
+        URLClassLoader(arrayOf(jar.toURI().toURL()), javaClass.classLoader).use { loader ->
+            assertThrows<IllegalArgumentException> {
+                SchemaOverrideResources.resolve(loader, emptyMap())
+            }.message.assert().contains(
+                "a.Money",
+                "unbounded-int.jar!/${SchemaOverrideResources.RESOURCE}",
+                "properties.cents",
+                "int32",
+                "int64",
+                "bigint",
+            )
+        }
+    }
+
+    @Test
+    fun `integer overrides with one-sided, unsafe, or invalid bounds should be refused without a format`() {
+        // One-sided bounds, unsafe bounds past ±(2^53 - 1), fractional exclusive bounds past 2^53,
+        // non-integral or empty enums/consts, and huge exponents are all refused without a format.
+        listOf(
+            """{"type":"integer","minimum":0}""",
+            """{"type":"integer","maximum":100}""",
+            """{"type":"integer","exclusiveMinimum":0}""",
+            """{"type":"integer","exclusiveMaximum":100}""",
+            """{"type":"integer","minimum":0,"maximum":9007199254740992}""",
+            """{"type":"integer","minimum":-9007199254740992,"maximum":0}""",
+            """{"type":"integer","minimum":0,"maximum":9223372036854775807}""",
+            """{"type":"integer","minimum":-9223372036854775808,"maximum":9223372036854775807}""",
+            """{"type":"integer","exclusiveMinimum":0,"exclusiveMaximum":9007199254740992.4}""",
+            """{"type":"integer","exclusiveMinimum":-9007199254740992.4,"exclusiveMaximum":0}""",
+            """{"type":"integer","minimum":0,"maximum":1e100000000}""",
+            """{"type":"integer","minimum":"0","maximum":"10"}""",
+            """{"type":"integer","const":9007199254740992}""",
+            """{"type":"integer","const":-9007199254740992}""",
+            """{"type":"integer","const":9223372036854775807}""",
+            """{"type":"integer","const":1.5}""",
+            """{"type":"integer","const":"1"}""",
+            """{"type":"integer","const":null}""",
+            """{"type":"integer","enum":[]}""",
+            """{"type":"integer","enum":[null]}""",
+            """{"type":"integer","enum":[1,9007199254740992]}""",
+            """{"type":"integer","enum":[1,-9007199254740992]}""",
+            """{"type":"integer","enum":[1,1.5]}""",
+            """{"type":"integer","enum":[1,"2"]}""",
+            """{"type":"integer","enum":"invalid"}""",
+            """{"type":"integer","format":32}""",
+        ).forEach { schema ->
+            assertThrows<IllegalArgumentException> {
+                SchemaOverrideResources.parse("a.Range", schema)
+            }.message.assert().describedAs(schema).contains("a.Range", "int32", "int64", "bigint")
+        }
+    }
+
+    @Test
+    fun `integer overrides with a width format or safe bounds within 2^53 - 1 should pass`(@TempDir dir: File) {
+        val valid = listOf(
+            """{"type":"integer","format":"int32"}""",
+            """{"type":"integer","format":"int64"}""",
+            """{"type":"integer","format":"bigint"}""",
+            """{"type":["integer","null"],"format":"int64"}""",
+            """{"type":"integer","const":0}""",
+            """{"type":"integer","const":-2147483648}""",
+            """{"type":"integer","const":2147483647}""",
+            """{"type":"integer","const":9007199254740991}""",
+            """{"type":"integer","const":-9007199254740991}""",
+            """{"type":"integer","enum":[0,1]}""",
+            """{"type":"integer","enum":[-2147483648,2147483647]}""",
+            """{"type":"integer","enum":[-9007199254740991,9007199254740991]}""",
+            """{"type":["integer","null"],"enum":[1,2,null]}""",
+            """{"type":"integer","minimum":-2147483648,"maximum":2147483647}""",
+            """{"type":"integer","minimum":0,"maximum":4294967295}""",
+            """{"type":"integer","minimum":-9007199254740991,"maximum":9007199254740991}""",
+            """{"type":"integer","exclusiveMinimum":-9007199254740992,"exclusiveMaximum":9007199254740992}""",
+            """{"type":"integer","minimum":-9007199254740991.5,"maximum":9007199254740991.9}""",
+            """{"type":"integer","minimum":-9223372036854775808,"exclusiveMinimum":-9007199254740992,""" +
+                """"maximum":9223372036854775807,"exclusiveMaximum":9007199254740992}""",
+            """{"type":"number"}""",
+        )
+        valid.forEach { schema ->
+            SchemaOverrideResources.parse("a.Bounded", schema).assert().describedAs(schema).isNotNull()
+        }
+
+        val jar = jarFromOverrides(
+            dir,
+            "bounded-int.jar",
+            mapOf(
+                "a.Code" to """{"type":"integer","enum":[1,2,3]}""",
+                "a.Order#qty" to """{"type":"integer","minimum":0,"maximum":9007199254740991}""",
+                "a.Amount" to """{"type":"integer","format":"int64"}""",
+            ),
+        )
+        URLClassLoader(arrayOf(jar.toURI().toURL()), javaClass.classLoader).use { loader ->
+            SchemaOverrideResources.resolve(loader, emptyMap()).keys.assert()
+                .containsExactly("a.Amount", "a.Code", "a.Order#qty")
+        }
     }
 }

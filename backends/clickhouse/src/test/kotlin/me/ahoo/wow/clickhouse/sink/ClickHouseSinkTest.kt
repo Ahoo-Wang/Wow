@@ -497,4 +497,42 @@ class ClickHouseSinkTest {
             sink.stampAll(listOf(stamp))
             commentReads.assert().isEqualTo(readsAfterFirstSuccess)
         }
+
+    @Test
+    fun `resolveEngine carries shardingKey and falls back to unresolved Distributed for missing or macro targets`() {
+        val local = ClientStatements.TableRow(
+            engine = "ReplacingMergeTree",
+            engineFull = "ReplacingMergeTree(version)",
+            sortingKey = "tenant_id, aggregate_id",
+            partitionKey = "toYYYYMM(commit_time)",
+        )
+        val dist = ClientStatements.TableRow(
+            engine = "Distributed",
+            engineFull = "Distributed('default', 'db', 'state_local', sipHash64(tenant_id, aggregate_id))",
+            sortingKey = "",
+            partitionKey = "",
+        )
+        ClientStatements.resolveEngine("db", local) { _, _ -> null }.assert().isEqualTo(local.engine())
+        ClientStatements.resolveEngine("db", dist) { db, name ->
+            if (db == "db" && name == "state_local") local else null
+        }.assert().isEqualTo(
+            local.engine().copy(
+                table = "`db`.`state_local`",
+                cluster = "'default'",
+                shardingKey = "sipHash64(tenant_id, aggregate_id)",
+            ),
+        )
+        ClientStatements.resolveEngine("db", dist) { _, _ -> null }.assert().isEqualTo(
+            ClickHouseEngine("Distributed", null, "", "", null, null, null, "sipHash64(tenant_id, aggregate_id)"),
+        )
+        val macroTarget = ClientStatements.TableRow(
+            engine = "Distributed",
+            engineFull = "Distributed('default', '{database}', 'state_local', sipHash64(tenant_id))",
+            sortingKey = "",
+            partitionKey = "",
+        )
+        ClientStatements.resolveEngine("db", macroTarget) { _, _ -> local }.assert().isEqualTo(
+            ClickHouseEngine("Distributed", null, "", "", null, null, null, "sipHash64(tenant_id)"),
+        )
+    }
 }

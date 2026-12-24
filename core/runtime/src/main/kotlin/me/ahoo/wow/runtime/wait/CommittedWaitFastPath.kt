@@ -298,6 +298,26 @@ internal fun waitTimedOutMessage(hop: Hop): String = if (hop.stage >= Stage.COMM
 }
 
 /**
+ * Hands [settlement] to this wait at [now]: the hops reached at once, then its commit; the deadline's end if withdrawn.
+ */
+internal fun Waiting.offer(settlement: Settlement, now: Long) {
+    if (isWithdrawn(settlement)) {
+        // Withdrawn because the deadline passed: the wait ends as the deadline ends it,
+        // whichever of the lane's timer and the deadline thread fired first.
+        expire(now, ::waitTimedOutMessage)
+        return
+    }
+    // The later hops it reached at once first: a duplicate's commit then ends the wait (WaitState). As one, so the
+    // hop that the commit lets apply is not held for its grace in between.
+    val reached = settlement.reached
+    when (reached.size) {
+        0 -> offer(settlement.committed)
+        1 -> offerPair(reached[0], settlement.committed)
+        else -> offerAll(reached + settlement.committed)
+    }
+}
+
+/**
  * Whether [settlement] is a command withdrawn because its wait's deadline passed before it ran or before it was
  * forwarded: FAILED with [ResultCodes.WAIT_TIMEOUT] at COMMITTED, nothing committed.
  */

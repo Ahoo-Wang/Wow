@@ -21,6 +21,8 @@ export const AnalyticsCatalogEnumWordingKeys = {
   SOURCE_STATE__KIND: 'SourceState.kind',
   /** Values: `'DRAFT' | 'REVIEWED' | 'ADOPTED'` */
   SOURCE_STATE__STATUS: 'SourceState.status',
+  /** Values: `'DIRECT' | 'FINAL' | 'UNSUPPORTED'` */
+  TABLE_READ_MODE: 'TableReadMode',
   /** Values: `'command' | 'project' | 'react' | 'saga' | 'system'` */
   WOW_COMMAND_RESULT__FUNCTION__KIND: 'WowCommandResult.function.kind',
   /** Values: `'succeeded' | 'rejected' | 'failed'` */

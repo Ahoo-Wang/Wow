@@ -26,10 +26,11 @@ import kotlin.time.Duration.Companion.nanoseconds
  * The `subscriptions` component of a node's health ([NodeHealth]): each subscription of each runtime, by its group and
  * name, from the node's last sample: its lag, its parked entries, the partitions it has paused ([pausedOf]), those it
  * has stalled in ([stalledOf]: an attempt that has run its `stalled-after` or longer, under `stalled`, with how long,
- * never the aggregate, whose id may carry data and is in the log), and those whose reads fail
+ * never the aggregate, whose id may carry data and is in the log), those whose reads fail
  * ([SubscriptionRuntime.progressOf], under `failing`, with how long, the failure's class and, where it waits for the
- * operator, the `remedy`). Each of them degrades it. So does a log or a topic whose heads the sample could not read: the
- * subscription is marked `unread`, without a lag.
+ * operator, the `remedy`), and those of a log where it waits idle behind the head for a minute ([WaitingPartitions],
+ * under `waiting`, with how long, #10643). Each of them degrades it. So does a log or a topic whose heads the sample
+ * could not read: the subscription is marked `unread`, without a lag.
  */
 internal class SubscriptionsHealth(
     private val options: HealthOptions,
@@ -39,22 +40,28 @@ internal class SubscriptionsHealth(
     private val pausedOf: (SubscriptionRuntime) -> List<PausedPartition>,
     private val stalledOf: (SubscriptionRuntime) -> List<StalledPartition>,
 ) {
+    /** The partitions of the logs the subscriptions wait in, as the samples told so far ([sampled]) saw them. */
+    private val waits = WaitingPartitions(nanos)
+
+    /** Takes [sample], the node's next: what each subscription of [runtimes] waits in is told by the samples alone. */
+    fun sampled(runtimes: List<SubscriptionRuntime>, sample: NodeSample) = waits.sampled(sample) {
+        runtimes.flatMap { runtime ->
+            val held = heldIn(runtime, includeWaiting = false)
+            runtime.progressOf.reading()
+                .filter { it.inFlight == 0 && it.partition !in held(it.subscription).listed }
+                .map { runtime.shown() to it }
+        }
+    }
+
     /** The component of [runtimes], from [sample]. */
     fun of(runtimes: List<SubscriptionRuntime>, sample: NodeSample): ComponentHealth = ComponentHealth.of(
         NodeHealth.SUBSCRIPTIONS,
         runtimes.map { runtime ->
-            val paused = pausedOf(runtime).groupBy { it.subscription }
-            val stalled = stalledOf(runtime).groupBy { it.subscription }
-            val failing = runtime.progressOf.failing().groupBy { it.subscription }
+            val held = heldIn(runtime, includeWaiting = true)
             ComponentHealth.of(
                 runtime.shown().display,
                 runtime.subscriptionIds.map { it.name }.sorted().map { subscription ->
-                    val held = Held(
-                        paused[subscription].orEmpty(),
-                        stalled[subscription].orEmpty(),
-                        failing[subscription].orEmpty(),
-                    )
-                    subscriptionHealth(runtime, subscription, sample, held)
+                    subscriptionHealth(runtime, subscription, sample, held(subscription))
                 },
             )
         },
@@ -65,13 +72,33 @@ internal class SubscriptionsHealth(
         },
     )
 
-    /** What holds a subscription's partitions back: those it paused, those it stalled in, and those it cannot read. */
+    /**
+     * What holds a subscription's partitions back: those it paused, those it stalled in, those it cannot read, and
+     * those it waits in for an entry its log lacks, none of which is [listed] for another reason.
+     */
     private class Held(
         val paused: List<PausedPartition>,
         val stalled: List<StalledPartition>,
         val failing: List<FailingPartition>,
+        waits: List<WaitingPartition>,
     ) {
-        val any: Boolean get() = paused.isNotEmpty() || stalled.isNotEmpty() || failing.isNotEmpty()
+        val listed: Set<Int> =
+            (paused.map { it.partition } + stalled.map { it.partition } + failing.map { it.partition }).toSet()
+        val waiting: List<WaitingPartition> = waits.filterNot { it.partition in listed }
+        val any: Boolean get() = listed.isNotEmpty() || waiting.isNotEmpty()
+    }
+
+    /** What holds the partitions of each subscription of [runtime] back, by its name: only those it runs here now. */
+    private fun heldIn(runtime: SubscriptionRuntime, includeWaiting: Boolean): (String) -> Held {
+        val here = if (includeWaiting) runtime.partitions else emptySet()
+        val paused = pausedOf(runtime).groupBy { it.subscription }
+        val stalled = stalledOf(runtime).groupBy { it.subscription }
+        val failing = runtime.progressOf.failing().groupBy { it.subscription }
+        val group = runtime.shown()
+        return { name ->
+            val waiting = if (includeWaiting) waits.of(group, name).filter { it.partition in here } else emptyList()
+            Held(paused[name].orEmpty(), stalled[name].orEmpty(), failing[name].orEmpty(), waiting)
+        }
     }
 
     private fun subscriptionHealth(
@@ -104,7 +131,7 @@ internal class SubscriptionsHealth(
         return ComponentHealth(subscription, status, details)
     }
 
-    /** The details of what holds a subscription's partitions back, each of `paused`, `stalled` and `failing` if any. */
+    /** The details of what holds a subscription's partitions back: `paused`, `stalled`, `failing`, and `waiting`. */
     private fun heldDetails(held: Held): Map<String, Any?> {
         val details = linkedMapOf<String, Any?>()
         if (held.paused.isNotEmpty()) {
@@ -131,6 +158,11 @@ internal class SubscriptionsHealth(
                     put("failure", it.failure)
                     it.remedy?.let { remedy -> put("remedy", remedy) }
                 }
+            }
+        }
+        if (held.waiting.isNotEmpty()) {
+            details["waiting"] = held.waiting.map {
+                mapOf("partition" to it.partition, "waitingMillis" to it.waitingFor.inWholeMilliseconds)
             }
         }
         return details

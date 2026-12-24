@@ -26,6 +26,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceStatus
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableMissing
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
@@ -62,6 +63,10 @@ class SourceState {
     var engine: String = ""
         private set
     var tableEngine: String = ""
+        private set
+    var tableReadMode: TableReadMode? = null
+        private set
+    var tableReadProblem: String? = null
         private set
     var columns: List<SourceColumn> = emptyList()
         private set
@@ -143,6 +148,24 @@ class SourceState {
     /** Whether the source exists: it was drafted or adopted. */
     val exists: Boolean get() = table.isNotEmpty()
 
+    /**
+     * Effective read mode for dataset compilation: the warehouse-evaluated [tableReadMode] when recorded, otherwise
+     * inferred from [tableEngine] (fail-closed to [TableReadMode.UNSUPPORTED] for unverified `Distributed` tables).
+     */
+    internal fun effectiveReadMode(): TableReadMode = tableReadMode ?: when {
+        MERGING_ENGINE.matches(tableEngine) -> TableReadMode.FINAL
+        tableEngine == DISTRIBUTED_ENGINE -> TableReadMode.UNSUPPORTED
+        else -> TableReadMode.DIRECT
+    }
+
+    /** Refusal message when this source cannot be read safely by a dataset view, or null when readable. */
+    internal fun unsupportedReadProblem(id: String): String? {
+        if (effectiveReadMode() != TableReadMode.UNSUPPORTED) return null
+        val reason = tableReadProblem
+            ?: "is a Distributed table whose local table and sharding key alignment have not been verified"
+        return "The source $id ($database.$table) cannot be read by a dataset: table [$table] $reason."
+    }
+
     /** The protection of [key], or null when it has none. */
     fun sensitivityOf(key: String): FieldSensitivity? = sensitivity.firstOrNull { it.keyOf() == key }
 
@@ -164,6 +187,8 @@ class SourceState {
         table = event.table
         tableUuid = event.tableUuid
         tableEngine = event.tableEngine
+        tableReadMode = event.tableReadMode
+        tableReadProblem = event.tableReadProblem
         columns = event.columns
         kind = SourceKind.ANALYST
         status = SourceStatus.DRAFT
@@ -201,6 +226,8 @@ class SourceState {
     fun onSourcing(event: SourceTableChanged) {
         tableUuid = event.tableUuid
         tableEngine = event.tableEngine
+        tableReadMode = event.tableReadMode
+        tableReadProblem = event.tableReadProblem
         columns = event.columns
         missing = false
         if (event.reopened) {
@@ -220,6 +247,8 @@ class SourceState {
         table = event.table
         tableUuid = event.tableUuid
         tableEngine = event.tableEngine
+        tableReadMode = event.tableReadMode
+        tableReadProblem = event.tableReadProblem
         columns = event.columns
         kind = SourceKind.WOW
         status = SourceStatus.ADOPTED
@@ -272,5 +301,12 @@ class SourceState {
 
     fun onSourcing(@Suppress("UNUSED_PARAMETER") event: SourceApproved) {
         approved = true
+    }
+
+    private companion object {
+        const val DISTRIBUTED_ENGINE = "Distributed"
+        val MERGING_ENGINE = Regex(
+            "^(Replicated|Shared)?(Replacing|Collapsing|VersionedCollapsing|Aggregating|Summing|Coalescing)MergeTree$",
+        )
     }
 }

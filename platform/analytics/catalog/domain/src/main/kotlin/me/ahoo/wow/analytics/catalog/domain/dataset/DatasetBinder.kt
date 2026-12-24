@@ -137,7 +137,7 @@ internal object DatasetBinder {
                 problems += "The alias ${source.alias} names one source only."
             } else {
                 val state = sources[source.sourceId]
-                forbidden = forbidden || state != null && unbindableGoverned(state)
+                forbidden = forbidden || state != null && unbindable(state)
                 val unusable = unusable(source.sourceId, state, approvedOnly)
                 if (unusable != null) {
                     problems.absent(unusable)
@@ -158,7 +158,7 @@ internal object DatasetBinder {
             approvals,
             ::unusable,
             onSensitive = sensitiveRollups::add,
-        ) { state -> forbidden = forbidden || unbindableGoverned(state) }
+        ) { state -> forbidden = forbidden || unbindable(state) }
         val warehouses = aliases.values.map { it.state.connection to it.state.engine }.distinct()
         if (warehouses.size > 1) problems += "A dataset reads one warehouse only, not $warehouses."
         val subject = aliases[definition.subject]
@@ -534,23 +534,20 @@ internal object DatasetBinder {
         state == null || !state.exists -> "The catalog has no source $id."
         state.missing -> "The source $id's table is gone."
         state.governedUntrusted() -> governed(id, state)
+        state.unsupportedReadProblem(id) != null -> state.unsupportedReadProblem(id)
         state.status == SourceStatus.DRAFT -> "The source $id is a draft: it is reviewed first."
         approvedOnly && !state.approved -> "The source $id awaits an approver's approval."
         unbindableGoverned(state) -> governed(id, state)
         else -> null
     }
 
-    /**
-     * Whether [state] is a Wow table whose aggregate's rows an access policy decides: only its service says an
-     * aggregate is read by the default rule, so a row that does not say reads as a policy's.
-     */
+    /** Whether [state] is a Wow table whose aggregate's rows an access policy decides. */
     internal fun governs(state: SourceState): Boolean =
         state.exists && state.kind == SourceKind.WOW && state.enrichment?.access != DEFAULT_RULE
 
-    /**
-     * Whether [state] is a table a row not adopted says an access policy governs ([SourceState.governedUntrusted]), or a
-     * governed Wow source that lacks usable `access_attributes` metadata or physical `access`/`access_*` columns.
-     */
+    private fun unbindable(state: SourceState): Boolean =
+        state.unsupportedReadProblem("") != null || unbindableGoverned(state)
+
     private fun unbindableGoverned(state: SourceState): Boolean {
         if (state.governedUntrusted()) return true
         if (!governs(state)) return false

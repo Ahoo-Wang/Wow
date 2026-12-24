@@ -102,6 +102,23 @@ internal class SubscriptionProgress(
         SubscriptionPosition(it.subscription.name, it.partition, it.watermark, it.inFlight)
     }.orEmpty()
 
+    /**
+     * [positions], in the partitions of its context's log this runtime reads now. None of a topic, whose head may stand
+     * past its last record for good (#10556); nor of a partition held back, waiting for a catch-up permit
+     * ([PartitionRunner.reading]) or stopping; nor of an unprepared [me.ahoo.wow.spi.sink.PreparableSink] still waiting
+     * for `prepare()` to succeed, which stands still though its log lacks nothing (#10643).
+     */
+    fun reading(): List<SubscriptionPosition> {
+        val run = running()?.takeIf { source.topic == null } ?: return emptyList()
+        return run.workers.values.mapNotNull { worker ->
+            if (run.partitions[worker.partition]?.reading == true && !worker.subscription.needsPreparation) {
+                SubscriptionPosition(worker.subscription.name, worker.partition, worker.watermark, worker.inFlight)
+            } else {
+                null
+            }
+        }
+    }
+
     /** What each of [partitions] of the source holds now ([EntrySource.offsetsOf]): what the [positions] stand in. */
     suspend fun offsets(partitions: Collection<Int>): Map<Int, PartitionOffsets> = source.offsetsOf(partitions)
 

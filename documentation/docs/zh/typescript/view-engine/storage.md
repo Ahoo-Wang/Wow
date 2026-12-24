@@ -87,7 +87,7 @@ export const devStore = new MemoryViewStore({
 });
 ```
 
-`local: true` 告诉引擎这些视图没有别人读取：它不共享任何视图，拒绝每一次受众变更，保存副本时不询问给谁，也不为保存的视图提供链接。浏览器拒绝的写入，例如配额已满，以 `UNAVAILABLE` 失败。标签页之间不会互相覆盖：每次写入之前，存储重新读取文档，合并进另一个标签页已存的内容，并拒绝已被另一个标签页超越的写入。ops 控制台默认（`wow.console.view-store.enabled: false`）就是这样保存运维人员的视图的，直到设置 `wow.console.view-store.enabled: true` 将其指向 `view-store-service`。
+`local: true` 告诉引擎这些视图没有别人读取：它不共享任何视图，拒绝每一次受众变更，保存副本时不询问给谁，也不为保存的视图提供链接。浏览器拒绝的写入，例如配额已满，以 `UNAVAILABLE` 失败。标签页之间不会互相覆盖：每次写入之前，存储重新读取文档，合并进另一个标签页已存的内容，并拒绝已被另一个标签页超越的写入。ops 控制台默认（`wow.console.view-store.enabled: false`）就是这样保存运维人员的视图的。仅设置 `wow.console.view-store.enabled: true` 只会让控制台向自身来源请求 `/view-store/**`，在网关将其路由到 `view-store-service` 或设置 `wow.console.view-store.upstream-url` 开启服务端转发之前，没有任何东西响应这个路径（[ops 服务与控制台](../../operate/ops-console#work-with-the-console)）。
 
 ## 在 Wow 的视图存储上 {#wowviewstore-views-on-a-wow-service}
 

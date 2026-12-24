@@ -180,8 +180,8 @@ class IdentityReferenceSchemasTest {
     fun `explicit schemaOverrides allow an overridden property or class while still refusing unoverridden alwaysAsId`() {
         val propertyKey = "${ReferencedState::class.java.name}#customer"
         val classKey = ReferencedCustomer::class.java.name
-        val intSchema = """{"type":"integer"}"""
-        val objSchema = """{"type":"object","properties":{"id":{"type":"integer"}}}"""
+        val intSchema = """{"type":"integer","format":"int32"}"""
+        val objSchema = """{"type":"object","properties":{"id":{"type":"integer","format":"int32"}}}"""
 
         val propCompleted = SchemaIntrospector(javaClass.classLoader, mapOf(propertyKey to intSchema))
             .complete(stateFragment(ReferencedState::class.java))

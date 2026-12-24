@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.DistributedFinal
 
 /**
  * How a table of the Sink keeps its rows, as `system.tables` reads it: its [engine], the column a row of the same key
@@ -27,8 +28,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * The TTL is the history's (`history.ttl`), which `ddl: auto` changes in place ([ClickHouseSinkSchema.ttlStatement]).
  *
  * On a cluster the Sink's name is a `Distributed` table in front of a replicated local one on each shard: its engine
- * is then the local [table]'s, read on the node the Sink reaches, and [cluster] is the cluster the `Distributed` table
- * names, on which a statement changing it runs (`ON CLUSTER`).
+ * is then the local [table]'s, read on the node the Sink reaches, [cluster] is the cluster the `Distributed` table
+ * names, on which a statement changing it runs (`ON CLUSTER`), and [shardingKey] is the `Distributed` sharding key
+ * expression, which must reference columns of the local [sortingKey] only so `FINAL` merges rows within one shard.
  */
 @InternalWowApi
 data class ClickHouseEngine(
@@ -39,9 +41,13 @@ data class ClickHouseEngine(
     val ttl: String?,
     val table: String? = null,
     val cluster: String? = null,
+    val shardingKey: String? = null,
 ) {
     /** Why [actual] keeps its rows otherwise than this, its TTL aside; null when it does not. */
     fun mismatch(actual: ClickHouseEngine): String? {
+        if (actual.engine == DistributedFinal.DISTRIBUTED && actual.table == null) {
+            return "is a Distributed table whose local table cannot be inspected to verify FINAL sharding alignment"
+        }
         val differences = buildList {
             if (actual.engine != engine || actual.version != version) {
                 add("is a ${actual.described()}, where the Sink makes a ${described()}")
@@ -54,6 +60,9 @@ data class ClickHouseEngine(
                     "is partitioned ${partitioned(actual.partitionKey)}, where the Sink partitions it " +
                         partitioned(partitionKey),
                 )
+            }
+            if (actual.table != null) {
+                DistributedFinal.shardingKeyProblem(actual.shardingKey, actual.sortingKey)?.let { add(it) }
             }
         }
         return differences.takeIf { it.isNotEmpty() }?.joinToString(" and ")

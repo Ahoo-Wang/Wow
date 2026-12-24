@@ -16,7 +16,6 @@ package me.ahoo.wow.runtime.admission
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateIdSource
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.kernel.AggregateModel
@@ -49,10 +48,11 @@ import me.ahoo.wow.spi.log.RequestLookup
  * not seen here; outside clients keep the request id until `settlesCommand` is true, while sagas, intake, and timers
  * still take a validator's refusal while the first attempt is in flight as final.
  *
- * Admission asks here for its validators' refusals alone. What it refuses a caller for (its authorizer, before or after a
- * transformation, a call permit, a platform role, a tenant) comes before any store is read, and says nothing of what a
- * caller who may no longer reach the aggregate once committed. Malformed, unreadable, too-long, unaddressed, or
- * transformer-refused commands (#10876) are not looked up either, even where a release tightened a schema or limit.
+ * Admission asks here for its validators' refusals alone; what a transformer makes of a request, a refusal too, is
+ * [TransformedRetries]' to look up, which finds a request here that a transformer sent elsewhere before. What admission
+ * refuses a caller for before that (its authorizer, a call permit, a platform role, a tenant) is looked up by neither,
+ * and says nothing of what a caller who may no longer reach the aggregate once committed. Malformed, unreadable,
+ * too-long or unaddressed commands are not looked up either, even where a release tightened a schema or limit.
  */
 internal class RefusedRetries(private val creations: CreationIds) {
     /**
@@ -69,7 +69,7 @@ internal class RefusedRetries(private val creations: CreationIds) {
         }
         val owned = !command.ref.isAssigned && model.idSource == AggregateIdSource.OWNER
         val sent = (if (owned) AdmissionIdentity.toItsOwners(command) else command) ?: return null
-        return when (val held = findOrUnknown(sent.ref, sent.requestId)) {
+        return when (val held = findOrUnknown { creations.find(sent.ref, sent.requestId) }) {
             null -> null
             RequestLookup.Voided -> RefusedRetry.Voided(CreationIds.voided(sent.requestId))
             is EventStreamRecord -> {
@@ -78,19 +78,24 @@ internal class RefusedRetries(private val creations: CreationIds) {
             }
         }
     }
+}
 
-    @Suppress("TooGenericExceptionCaught") // Non-storage lookup failures leave commitment unknown, never refused.
-    private suspend fun findOrUnknown(ref: AggregateRef, requestId: String): RequestLookup? = try {
-        creations.find(ref, requestId)
-    } catch (unavailable: StorageUnavailableException) {
-        throw unavailable
-    } catch (failure: Throwable) {
-        if (NodeFatals.isFatal(failure)) {
-            throw failure
-        }
-        currentCoroutineContext().ensureActive()
-        throw RetryCheckUnknownException(failure)
+/**
+ * What [find], admission's lookup of a request it would otherwise refuse, answers. One that fails leaves unknown whether
+ * the request committed, never refused: a store that is unavailable is thrown as it is, any other failure as a
+ * [RetryCheckUnknownException].
+ */
+@Suppress("TooGenericExceptionCaught")
+internal suspend fun findOrUnknown(find: suspend () -> RequestLookup?): RequestLookup? = try {
+    find()
+} catch (unavailable: StorageUnavailableException) {
+    throw unavailable
+} catch (failure: Throwable) {
+    if (NodeFatals.isFatal(failure)) {
+        throw failure
     }
+    currentCoroutineContext().ensureActive()
+    throw RetryCheckUnknownException(failure)
 }
 
 /** What a command its validators refuse is, when its request was used before ([RefusedRetries.of]). */
