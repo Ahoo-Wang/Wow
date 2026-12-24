@@ -31,7 +31,13 @@ import org.junit.jupiter.api.assertThrows
  */
 class StateFingerprintParityTest {
     /** The property [name] of [state] is declared as [type], whose type id is the property [typeId]. */
-    private class Row(val state: Class<*>, val name: String, val type: Class<*>, val typeId: String)
+    private class Row(
+        val state: Class<*>,
+        val name: String,
+        val type: Class<*>,
+        val typeId: String,
+        val shape: String = StateJson.shape(type),
+    )
 
     private val rows = listOf(
         // Sealed types: a CLASS id, a sealed class between, a Java type, an inherited id, one subclass alone.
@@ -68,13 +74,21 @@ class StateFingerprintParityTest {
             "payment",
             PolymorphicEdgeSchemasTest.DefaultImplSelf::class.java,
         ),
+        // A value class: only as a property holds it is the value within written with its type id.
+        Row(
+            VsMediumHolderProperty::class.java,
+            "v",
+            VsMediumHolder::class.java,
+            "kind",
+            StateJson.shape(VsMediumHolderProperty::class.java).substringAfter(",v:").removeSuffix("}"),
+        ),
     )
 
     private fun self(state: Class<*>, name: String, type: Class<*>) = Row(state, name, type, "kind")
 
     @Test
     fun `a polymorphic value's type ids are the discriminators of its schema`() = rows.forEach { row ->
-        val written = Shape.of(row.type)
+        val written = Shape.of(row.shape)
         written.typeId.assert().describedAs(row.type.name).isEqualTo(row.typeId)
         written.ids.assert().describedAs(row.type.name).isNotEmpty()
             .containsExactlyInAnyOrderElementsOf(discriminators(row.state, row.name, row.typeId))
@@ -104,7 +118,7 @@ class StateFingerprintParityTest {
 
     @Test
     fun `a sealed type that lists some of its subclasses has the ids of all, and the build refuses it`() {
-        Shape.of(Partial::class.java).ids.assert().containsExactly("left-out", "listed")
+        Shape.of(StateJson.shape(Partial::class.java)).ids.assert().containsExactly("left-out", "listed")
         assertThrows<IllegalStateException> { discriminators(HoldsPartial::class.java, "partial", "kind") }
             .message.assert().contains("${Partial::class.java.name}): polymorphic union has 2 subtypes")
     }
@@ -112,7 +126,7 @@ class StateFingerprintParityTest {
     /** A snapshot may hold it, since it is written and read back as any other. */
     @Test
     fun `the fingerprint also tells a default that nothing lists, which the schema leaves out`() {
-        Shape.of(Defaulted::class.java).ids.assert().containsExactly("known", "unknown")
+        Shape.of(StateJson.shape(Defaulted::class.java)).ids.assert().containsExactly("known", "unknown")
         discriminators(HoldsDefaulted::class.java, "defaulted", "kind").assert().containsExactly("known")
     }
 
@@ -127,8 +141,7 @@ class StateFingerprintParityTest {
         companion object {
             private val POLYMORPHIC = Regex("""oneOf\((?:EXISTING_)?PROPERTY ([^;]+);(.*)\)""")
 
-            fun of(type: Class<*>): Shape {
-                val shape = StateJson.shape(type)
+            fun of(shape: String): Shape {
                 val (typeId, alternatives) = checkNotNull(POLYMORPHIC.matchEntire(shape)) { shape }.destructured
                 return Shape(typeId, split(alternatives).map { it.substringBefore(':').removePrefix("*") })
             }

@@ -73,16 +73,20 @@ object StateJson {
      *   described in turn (type arguments resolved);
      * - an enum is `enum(A,B,...)` over its serialized constants, sorted;
      * - a primitive, a container or a `java.*`, `javax.*` or `kotlin.*` type is its class name with its type arguments
-     *   described, `java.util.List<{...}>`; an array is its element's shape followed by `[]`;
+     *   described, `java.util.List<{...}>`, a map's key as its declared type; an array is its element's shape followed
+     *   by `[]`;
      * - a type Jackson writes as a scalar (a custom serializer, `@JsonValue`) is its class name;
-     * - a type met again inside itself is a back-reference `^n`, `n` levels up, so recursive states terminate;
+     * - a type met again inside itself is a back-reference `^n`, `n` levels up, so recursive states terminate. An
+     *   object, a container, an array and a polymorphic value are one level each;
      * - a polymorphic value, one that may be written as another class than its declared one, is
      *   `oneOf(<where>;<id>:shape,...)` over the concrete classes it may be written as, sorted by type id. `<where>` is
      *   how the type id is written: `PROPERTY <name>`, `EXTERNAL_PROPERTY <name>`, `EXISTING_PROPERTY <name>`,
      *   `WRAPPER_OBJECT` or `WRAPPER_ARRAY`; it is absent, as each `<id>:` is, where none is written. A `*` marks the
      *   `defaultImpl`. Without ids that tell them apart (none, or a resolver of the domain's own), the shapes
-     *   themselves are sorted, equal ones kept;
-     * - a polymorphic value met again is `#n`, the `n`-th the description began, within itself or beside.
+     *   themselves are sorted, equal ones kept. A `\` stands before a `\`, `,`, `:` or `;` in an id or a `<name>`, and
+     *   before a `*` that begins one;
+     * - a polymorphic value met again is `#n`, the `n`-th the description began, within itself or beside. Where no ids
+     *   tell a value's classes apart, those begun within one class count neither in the next nor after the value.
      *
      * An object, an enum or a subtype is not named by its class, except where that name is the type id in the JSON, and
      * every list is sorted. So the description does not depend on the JVM run, the order of declarations or of listed
@@ -92,18 +96,23 @@ object StateJson {
      * it, as does adding or removing an enum constant or a subtype. `Int` and `Int?` differ, as the JVM's `int` and
      * `java.lang.Integer` do; no other nullability, nor required-ness, is part of it.
      *
-     * Some of what a state holds is told only in part, by what is declared: a type whose subtypes nothing lists is its
-     * base type, a value its property writes by a serializer or converter of its own is its declared type, and a class
-     * that extends a container and has no type arguments is its name. A state whose shape changes there raises its
-     * `stateRevision`, as one whose evolution changes does: the fingerprint is a safety net beside the revision, and
-     * starts no rebuild.
+     * Some of what a state holds is told only in part:
+     * - a type whose subtypes nothing lists is its base type;
+     * - a value its property writes by a serializer or converter of its own is its declared type, and so is a
+     *   polymorphic value that a class writes for itself by a `@JsonValue` or a converter, or that is within a value
+     *   class held in a container;
+     * - a class that extends a container and has no type arguments is its name;
+     * - the type ids of a resolver of the domain's own are left out, so one that changes is not seen.
+     *
+     * A state whose JSON changes there raises its `stateRevision`, as one whose evolution changes does: the fingerprint
+     * is a safety net beside the revision, and starts no rebuild.
      *
      * It is computed from the classes, not from the Manifest's schemas, whose corrections would discard every snapshot,
      * and its algorithm is fixed for 10.x: another text for the same classes discards every snapshot of such a state.
      *
-     * It is stored with every snapshot and published with every state, so it is short: 64 bits tell two shapes of one
-     * type apart, and two shapes that share them (a chance of 2⁻⁶⁴) cost a replay, never a wrong state, since a
-     * snapshot whose text does not read back exactly is replayed from the log too.
+     * It is stored with every snapshot and published with every state, so it is short: that two shapes of one type
+     * share their 64 bits by accident has a chance of 2⁻⁶⁴. A snapshot of an equal fingerprint whose state does not
+     * write back as the same JSON is replayed from the log all the same.
      */
     fun fingerprint(stateType: Class<*>, mapper: JsonMapper = this.mapper): String =
         hex(MessageDigest.getInstance("SHA-256").digest(shape(stateType, mapper).toByteArray(Charsets.UTF_8)))

@@ -23,6 +23,8 @@ import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.ser.std.ToStringSerializer
 import tools.jackson.databind.util.StdConverter
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Optional
 
 /** What a property's own annotations tell [StateJson.shape] of its value: subtypes and a type id, or a serializer. */
@@ -100,6 +102,8 @@ class StateShapePropertyTest {
     class Added(@field:JsonSubTypes(JsonSubTypes.Type(Typed.One::class, name = "ignored")) val held: Typed)
     class Beside(val held: Map<Typed, Int>, val again: Typed)
 
+    class Scalar(@field:JsonSubTypes(JsonSubTypes.Type(ZoneOffset::class)) val held: ZoneId)
+
     @JsonAppend(attrs = [JsonAppend.Attr("extra")])
     class Appended(val held: Typed)
 
@@ -110,7 +114,10 @@ class StateShapePropertyTest {
             Untagged::class.java to "{held:oneOf({x:int},{y:int})}",
             // Jackson takes the names a property lists only with a type id of the property's own.
             Added::class.java to "{held:$typed}",
-            Beside::class.java to "{again:$typed,held:java.util.Map<#1,java.lang.Integer>}",
+            // Jackson writes a map's key as a name, without a type id.
+            Beside::class.java to "{again:$typed,held:java.util.Map<{},java.lang.Integer>}",
+            // Without a type id, an abstract type that the mapper writes as a string is that alone.
+            Scalar::class.java to "{held:java.time.ZoneId}",
             Appended::class.java to "{extra:java.lang.Object,held:$typed}",
         )
     }
@@ -131,8 +138,109 @@ class StateShapePropertyTest {
         Converted::class.java to "{held:{}}",
         SerializedMap::class.java to "{held:java.util.Map<{},java.util.List<{}>>}",
         SerializedContent::class.java to "{held:java.util.List<{}>}",
-        ConvertedContent::class.java to
-            "{held:java.util.Map<oneOf(PROPERTY type;one:{x:int},two:{y:int}),{}>}",
+        ConvertedContent::class.java to "{held:java.util.Map<{},{}>}",
+    )
+
+    @JvmInline
+    value class Tender(val payment: Typed)
+
+    @JvmInline
+    value class Perhaps(val payment: Typed?)
+
+    @JvmInline
+    value class Wrapped(val tender: Tender)
+
+    @JvmInline
+    value class Several(val payments: List<Typed>)
+
+    class HoldsTender(val held: Tender)
+    class HoldsNullable(val held: Tender?)
+    class HoldsPerhaps(val held: Perhaps)
+    class HoldsWrapped(val held: Wrapped)
+    class HoldsSeveral(val held: Several)
+    class HoldsMany(val list: List<Tender>, val map: Map<String, Tender>)
+
+    class TenderAsText : StdConverter<Tender, String>() {
+        override fun convert(value: Tender): String = value.toString()
+    }
+
+    class SerializedTender(@get:JsonSerialize(using = ToStringSerializer::class) val held: Tender)
+    class ConvertedTender(@get:JsonSerialize(converter = TenderAsText::class) val held: Tender)
+
+    /** The getter returns the value within, and the Kotlin module boxes it again by a converter of its own. */
+    @Test
+    fun `a value class over a polymorphic value is that value`() {
+        val typed = "oneOf(PROPERTY type;one:{x:int},two:{y:int})"
+        shapes(
+            HoldsTender::class.java to "{held:$typed}",
+            HoldsNullable::class.java to "{held:$typed}",
+            HoldsPerhaps::class.java to "{held:$typed}",
+            HoldsWrapped::class.java to "{held:$typed}",
+            HoldsSeveral::class.java to "{held:java.util.List<$typed>}",
+            // Boxed in a container, it is written with neither a type id nor a field of its subtype.
+            HoldsMany::class.java to "{list:java.util.List<{}>,map:java.util.Map<java.lang.String,{}>}",
+            SerializedTender::class.java to "{held:{}}",
+            // Jackson takes the Kotlin module's converter before the one a property names: the type id is written.
+            ConvertedTender::class.java to "{held:$typed}",
+        )
+        StateJson.mapper.writeValueAsString(HoldsTender(Tender(Typed.One(1)))).assert().contains(""""type":"one"""")
+        StateJson.mapper.writeValueAsString(ConvertedTender(Tender(Typed.One(1)))).assert()
+            .contains(""""type":"one"""")
+        StateJson.mapper.writeValueAsString(HoldsMany(listOf(Tender(Typed.One(1))), emptyMap())).assert()
+            .isEqualTo("""{"list":[{}],"map":{}}""")
+    }
+
+    class Point(val x: Int)
+
+    @JvmInline
+    value class Code(val text: String)
+
+    @JvmInline
+    value class Count(val number: Int)
+
+    @JvmInline
+    value class At(val point: Point)
+
+    class HoldsPlain(val at: At, val atOrNull: At?, val code: Code, val count: Count, val countOrNull: Count?)
+    class HoldsPlains(val ats: List<At>, val codes: Map<String, Code>)
+
+    @Test
+    fun `a value class over any other value is described as before`() = shapes(
+        HoldsPlain::class.java to
+            "{at:{x:int},atOrNull:{x:int},code:java.lang.String,count:int,countOrNull:${Count::class.java.name}}",
+        HoldsPlains::class.java to
+            "{ats:java.util.List<{x:int}>,codes:java.util.Map<java.lang.String,${Code::class.java.name}>}",
+    )
+
+    /** Says nothing of its subtypes itself, and holds its own type. */
+    interface Part
+
+    @JacksonAnnotationsInside
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "k")
+    @JsonSubTypes(JsonSubTypes.Type(Joint::class, name = "joint"))
+    annotation class JointsOnly
+
+    @JacksonAnnotationsInside
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "k")
+    @JsonSubTypes(JsonSubTypes.Type(Joint::class, name = "joint"), JsonSubTypes.Type(Bolt::class, name = "bolt"))
+    annotation class AllParts
+
+    class Joint(@field:AllParts val parts: List<Part>) : Part
+    class Bolt(val size: Int) : Part
+    class Machine(@field:JointsOnly val parts: List<Part>)
+
+    class Tree(val children: List<Tree>)
+    class Grove(val trees: List<Tree>)
+    class SerializedGrove(@get:JsonSerialize(contentUsing = ToStringSerializer::class) val trees: List<Tree>)
+
+    @Test
+    fun `a container met within itself is a level up only where its content has the same subtypes`() = shapes(
+        // The outer list holds no bolt, so a level up would not tell a bolt's fields.
+        Machine::class.java to "{parts:java.util.List<oneOf(PROPERTY k;joint:{parts:" +
+            "java.util.List<oneOf(PROPERTY k;bolt:{size:int},joint:^3)>})>}",
+        // Of content that is no polymorphic value, a property's annotations tell nothing.
+        Grove::class.java to "{trees:java.util.List<{children:^2}>}",
+        SerializedGrove::class.java to "{trees:java.util.List<{children:^2}>}",
     )
 
     private fun shapes(vararg expected: Pair<Class<*>, String>) =

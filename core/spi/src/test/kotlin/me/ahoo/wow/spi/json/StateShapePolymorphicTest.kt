@@ -20,9 +20,16 @@ import com.fasterxml.jackson.annotation.JsonTypeName
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.DatabindContext
+import tools.jackson.databind.JavaType
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.annotation.JsonTypeIdResolver
+import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
 import tools.jackson.databind.jsontype.impl.TypeIdResolverBase
+import tools.jackson.databind.ser.std.StdSerializer
+import tools.jackson.databind.util.StdConverter
 import java.time.ZoneId
 
 /**
@@ -152,6 +159,12 @@ class StateShapePolymorphicTest {
         class One(val x: Int) : ByClass
     }
 
+    @JsonTypeInfo(use = JsonTypeInfo.Id.MINIMAL_CLASS)
+    @JsonSubTypes(JsonSubTypes.Type(ByMinimalClass.One::class))
+    interface ByMinimalClass {
+        class One(val x: Int) : ByMinimalClass
+    }
+
     @JsonTypeInfo(use = JsonTypeInfo.Id.SIMPLE_NAME)
     @JsonSubTypes(JsonSubTypes.Type(BySimpleName.One::class))
     interface BySimpleName {
@@ -167,7 +180,51 @@ class StateShapePolymorphicTest {
         InObject::class.java to "oneOf(WRAPPER_OBJECT;one:{x:int})",
         InArray::class.java to "oneOf(WRAPPER_ARRAY;one:{x:int})",
         ByClass::class.java to "oneOf(PROPERTY @class;${ByClass.One::class.java.name}:{x:int})",
+        ByMinimalClass::class.java to
+            "oneOf(PROPERTY @c;.StateShapePolymorphicTest\$ByMinimalClass\$One:{x:int})",
         BySimpleName::class.java to "oneOf(PROPERTY @type;One:{x:int})",
+    )
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type", defaultImpl = MarkedDefault.Fallback::class)
+    @JsonSubTypes(
+        JsonSubTypes.Type(MarkedDefault.Fallback::class, name = "x"),
+        JsonSubTypes.Type(MarkedDefault.Other::class, name = "y"),
+    )
+    interface MarkedDefault {
+        class Fallback(val a: Int) : MarkedDefault
+        class Other(val a: Int) : MarkedDefault
+    }
+
+    /** No default: one of its ids begins as the mark of one does. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    @JsonSubTypes(
+        JsonSubTypes.Type(MarkedName.Starred::class, name = "*x"),
+        JsonSubTypes.Type(MarkedName.Other::class, name = "y"),
+    )
+    interface MarkedName {
+        class Starred(val a: Int) : MarkedName
+        class Other(val a: Int) : MarkedName
+    }
+
+    /** One id that would read as the ids of two alternatives, `x` and `y`. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    @JsonSubTypes(JsonSubTypes.Type(JoinedName.Other::class, name = "x:{a:int},y"))
+    interface JoinedName {
+        class Other(val a: Int) : JoinedName
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "a;b\\c")
+    @JsonSubTypes(JsonSubTypes.Type(Punctuated.One::class, name = "a-b.c_d*e/f"))
+    interface Punctuated {
+        class One(val x: Int) : Punctuated
+    }
+
+    @Test
+    fun `a delimiter within a type id or its property's name is told from the text's own`() = shapes(
+        MarkedDefault::class.java to "oneOf(PROPERTY type;*x:{a:int},y:{a:int})",
+        MarkedName::class.java to """oneOf(PROPERTY type;\*x:{a:int},y:{a:int})""",
+        JoinedName::class.java to """oneOf(PROPERTY type;x\:{a\:int}\,y:{a:int})""",
+        Punctuated::class.java to """oneOf(PROPERTY a\;b\\c;a-b.c_d*e/f:{x:int})""",
     )
 
     // Which classes a value is written as.
@@ -197,6 +254,14 @@ class StateShapePolymorphicTest {
 
     @JsonTypeName("unknown")
     class Unknown(val raw: String) : Defaulted
+
+    /** Nothing is written as the default, which is abstract: it is no alternative, and marks none. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type", defaultImpl = AbstractDefault.Base::class)
+    @JsonSubTypes(JsonSubTypes.Type(AbstractDefault.One::class, name = "one"))
+    interface AbstractDefault {
+        abstract class Base : AbstractDefault
+        class One(val x: Int) : Base()
+    }
 
     /** An id only a value tells: asking for a class alone fails. */
     class ValueIds : TypeIdResolverBase() {
@@ -234,6 +299,7 @@ class StateShapePolymorphicTest {
             "van:{seats:int})",
         // Written and read back whole, though nothing but the default names it.
         Defaulted::class.java to "oneOf(PROPERTY type;known:{x:int},*unknown:{raw:java.lang.String})",
+        AbstractDefault::class.java to "oneOf(PROPERTY type;one:{x:int})",
         Custom::class.java to "oneOf(PROPERTY type;{x:int},{x:int})",
         Deduced::class.java to "oneOf({code:int},{name:java.lang.String})",
         Untyped::class.java to "oneOf({height:int},{width:int})",
@@ -327,6 +393,43 @@ class StateShapePolymorphicTest {
         shape.split("b:{others:").assert().hasSize(3)
     }
 
+    sealed interface Loosest {
+        class Holding(val at: Animal) : Loosest
+        class Leading(val by: Animal) : Loosest
+    }
+
+    /** [loose] comes first and holds an [Animal] in each of its alternatives. */
+    class LooseFirst(val loose: Loosest, val then: Animal, val thenAgain: Animal)
+
+    /** Two alternatives of one id, each of which holds a [Coin]. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    @JsonSubTypes(
+        JsonSubTypes.Type(SameId.One::class, name = "same"),
+        JsonSubTypes.Type(SameId.Two::class, name = "same"),
+    )
+    interface SameId {
+        class One(val coin: Coin, val x: Int) : SameId
+        class Two(val coin: Coin, val a: Int) : SameId
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface Coin {
+        @JsonTypeName("cent")
+        class Cent(val count: Int) : Coin
+    }
+
+    @Test
+    fun `no number counts from within alternatives that no id tells apart`() {
+        val animal = "oneOf(PROPERTY type;dog:{name:java.lang.String},none:{}," +
+            "sparrow:{wingspan:int},tag:${Animal.Tag::class.java.name})"
+        val coin = "oneOf(PROPERTY kind;cent:{count:int})"
+        shapes(
+            // `then` is described in full, as the second value begun, though each alternative before it held an animal.
+            LooseFirst::class.java to "{loose:oneOf({at:$animal},{by:$animal}),then:$animal,thenAgain:#2}",
+            SameId::class.java to "oneOf(PROPERTY type;same:{a:int,coin:$coin},same:{coin:$coin,x:int})",
+        )
+    }
+
     // What is no polymorphic value: described as before #10489.
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
@@ -350,6 +453,41 @@ class StateShapePolymorphicTest {
         class Long(override val text: String) : Text
     }
 
+    /** Whatever it is, one object of another class is written for it: by a converter, a serializer or `@JsonValue`. */
+    @JsonSerialize(converter = AsWritten::class)
+    sealed interface Converted {
+        class One(val x: Int) : Converted
+        class Two(val y: Int) : Converted
+    }
+
+    @JsonSerialize(using = WrittenSerializer::class)
+    sealed interface Serialized {
+        class One(val x: Int) : Serialized
+        class Two(val y: Int) : Serialized
+    }
+
+    sealed interface Valued {
+        @get:JsonValue
+        val written: Written
+
+        class One(override val written: Written) : Valued
+        class Two(override val written: Written) : Valued
+    }
+
+    class Written(val text: String)
+    class AsWritten : StdConverter<Converted, Written>() {
+        override fun convert(value: Converted): Written = Written(value.toString())
+    }
+
+    class WrittenSerializer : StdSerializer<Serialized>(Serialized::class.java) {
+        override fun serialize(value: Serialized, gen: JsonGenerator, provider: SerializationContext) {
+            gen.writePOJO(Written(value.toString()))
+        }
+
+        override fun acceptJsonFormatVisitor(visitor: JsonFormatVisitorWrapper, typeHint: JavaType) = visitor.context
+            .findValueSerializer(Written::class.java).acceptJsonFormatVisitor(visitor, typeHint)
+    }
+
     class Lines : ArrayList<Animal>()
 
     @Test
@@ -363,6 +501,10 @@ class StateShapePolymorphicTest {
         Listing::class.java to "{amount:int}",
         // Written as a scalar.
         Text::class.java to Text::class.java.name,
+        // Written as one object.
+        Converted::class.java to "{text:java.lang.String}",
+        Serialized::class.java to "{text:java.lang.String}",
+        Valued::class.java to "{text:java.lang.String}",
         // Sealed, and the platform's.
         ZoneId::class.java to "java.time.ZoneId",
         JavaTransport.Bike::class.java to "enum(CARGO,CITY)",

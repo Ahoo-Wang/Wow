@@ -18,14 +18,21 @@ import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.spi.log.AggregateTail
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 
 /** The newer release's subtype state in the log, the older one's snapshot without it, and what the newer decides on. */
@@ -214,6 +221,41 @@ class SubtypeFieldSnapshotTest {
         passLeftOut = true,
     )
 
+    /** The one of the same subtypes is read instead of the log; the older release's costs the whole of it. */
+    @Test
+    fun `a snapshot whose subtypes are the node's own is gone on from`() = runTest {
+        val older = order({ OldOrder() }, { OldPaid(OldCard("1")) }, { payment = it.payment }, { it.payment })
+        val newer = order({ Order() }, { Paid(Card("1", it.coupon)) }, { payment = it.payment }, { it.payment })
+        val log = CountingLog(InMemoryEventLog(partitions = 1))
+        val ref = newer.type.ref("t", "o-1")
+        Kernel(log).execute(newer, Command("c-0", "r-0", ref, Pay("C10")))
+        repeat(5) { Kernel(log).execute(newer, Command("c-1$it", "r-1$it", ref, Look("from the log alone"))) }
+        val streams = log.read(ref).toList()
+
+        suspend fun streamsReadFrom(snapshot: SnapshotRecord): Int {
+            val kernel = Kernel(log, snapshots = InMemorySnapshotStore().also { it.save(snapshot) })
+            log.streamsRead = 0
+            val command = "from-${snapshot.schemaFingerprint}"
+            val outcome = kernel.execute(newer, Command(command, command, ref, Look("from the snapshot")))
+            val seen = (outcome as CommandOutcome.Committed).stream.events.single().body
+            seen.assert().contains("coupon=C10")
+            return log.streamsRead
+        }
+        // The stream of the snapshot's version comes with it, and what was committed since.
+        streamsReadFrom(snapshotOf(newer, streams, passLeftOut = true)).assert().isEqualTo(1)
+        streamsReadFrom(snapshotOf(older, streams, passLeftOut = false)).assert().isEqualTo(2 + 7)
+    }
+
+    private class CountingLog(private val delegate: EventLog) : EventLog by delegate {
+        var streamsRead = 0
+
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+            delegate.read(ref, fromVersion, toVersion).onEach { streamsRead++ }
+
+        override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
+            delegate.readTail(ref, fromVersion, earlier).also { streamsRead += it.streams.size }
+    }
+
     private fun <O : Any, N : Any> decidesAsTheLogAlone(
         older: AggregateModel<O>,
         newer: AggregateModel<N>,
@@ -223,45 +265,52 @@ class SubtypeFieldSnapshotTest {
         val snapshots = InMemorySnapshotStore()
         val ref = newer.type.ref("t", "o-1")
         Kernel(log).execute(newer, Command("c-1", "r-1", ref, Pay("C10")))
-        val paid = log.read(ref).toList()
-        val old = Kernel(log).replayed(older, ref, paid)!!
-        val codec = EventCodec()
-
-        @Suppress("UNCHECKED_CAST")
-        val oldState = old.state as O
-        val snapshot = if (passLeftOut) {
-            // Production path: no unknown field was heard by the older node, so leftOut is empty.
-            old.leftOut.assert().isEmpty()
-            codec.snapshotOf(
-                older,
-                ref,
-                codec.stateText(oldState),
-                1,
-                paid[0].scope,
-                paid[0].commitTime,
-                paid[0].commitTime,
-                operator = paid[0].operator,
-                firstOperator = paid[0].operator,
-                access = codec.accessOf(older, oldState),
-                leftOut = old.leftOut,
-            )
-        } else {
-            codec.snapshotOf(
-                older,
-                ref,
-                oldState,
-                1,
-                paid[0].scope,
-                paid[0].commitTime,
-                paid[0].commitTime,
-                operator = paid[0].operator,
-                firstOperator = paid[0].operator,
-            )
-        }
-        snapshots.save(snapshot)
+        snapshots.save(snapshotOf(older, log.read(ref).toList(), passLeftOut))
         Kernel(log, snapshots = snapshots).execute(newer, Command("c-2", "r-2", ref, Look("from the snapshot")))
         Kernel(log).execute(newer, Command("c-3", "r-3", ref, Look("from the log alone")))
         val (fromSnapshot, fromLog) = log.read(ref).toList().drop(1).map { it.events.single().body }
         fromSnapshot.assert().isEqualTo(fromLog)
+    }
+
+    private suspend fun <S : Any> snapshotOf(
+        model: AggregateModel<S>,
+        streams: List<EventStreamRecord>,
+        passLeftOut: Boolean,
+    ): SnapshotRecord {
+        val (first, last) = streams.first() to streams.last()
+        val replayed = Kernel(InMemoryEventLog()).replayed(model, first.ref, streams)!!
+        val codec = EventCodec()
+
+        @Suppress("UNCHECKED_CAST")
+        val state = replayed.state as S
+        return if (passLeftOut) {
+            // Production path: no unknown field was heard by the older node, so leftOut is empty.
+            replayed.leftOut.assert().isEmpty()
+            codec.snapshotOf(
+                model,
+                first.ref,
+                codec.stateText(state),
+                last.version,
+                last.scope,
+                first.commitTime,
+                last.commitTime,
+                operator = last.operator,
+                firstOperator = first.operator,
+                access = codec.accessOf(model, state),
+                leftOut = replayed.leftOut,
+            )
+        } else {
+            codec.snapshotOf(
+                model,
+                first.ref,
+                state,
+                last.version,
+                last.scope,
+                first.commitTime,
+                last.commitTime,
+                operator = last.operator,
+                firstOperator = first.operator,
+            )
+        }
     }
 }

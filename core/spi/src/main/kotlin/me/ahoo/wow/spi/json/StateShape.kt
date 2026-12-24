@@ -47,32 +47,33 @@ internal class StateShape(private val mapper: JsonMapper) {
     /** The number of each polymorphic value met so far, in the order the text begins them. */
     private var numbers = emptyMap<Place, Int>()
 
-    fun of(type: Class<*>): String = describe(mapper.constructType(type), Position.PLAIN, emptyList())
+    fun of(type: Class<*>): String = describe(placeOf(mapper.constructType(type), Position.PLAIN), emptyList())
 
-    /** The shape of a value declared as [type] at [position], met within [path]. */
-    private fun describe(type: JavaType, position: Position, path: List<Place>): String {
-        val union = if (position.isWhole) null else unionOf(type, position.holder)
-        return if (union == null) describeType(type, position, path) else describeUnion(Place(type, union), union, path)
-    }
+    /** The shape of the value at [place], met within [path]. */
+    private fun describe(place: Place, path: List<Place>): String =
+        if (place.union == null) describeType(place, path) else describeUnion(place, place.union, path)
 
-    /** The shape of a value written as [type] itself. */
-    private fun describeType(type: JavaType, position: Position, path: List<Place>): String {
-        val place = Place(type)
+    /** The shape of a value written as the type of [place] itself. */
+    private fun describeType(place: Place, path: List<Place>): String {
         val level = path.lastIndexOf(place)
         if (level >= 0) {
             return "^${path.size - level}"
         }
+        val type = place.type
         val within = path + place
-        if (type.isArrayType) {
-            return describe(type.contentType, position.content, within) + "[]"
+        val parts = place.parts.map { describe(it, within) }
+        return when {
+            type.isArrayType -> parts.single() + "[]"
+            isNamed(type) -> type.rawClass.name + if (parts.isEmpty()) "" else parts.joinToString(",", "<", ">")
+            else -> describeClass(type, within)
         }
-        if (type.isPrimitive || type.isContainerType || StateJson.isPlatform(type.rawClass)) {
-            return type.rawClass.name + describeArguments(type, position, within)
-        }
+    }
+
+    private fun describeClass(type: JavaType, within: List<Place>): String {
         val visitor = visit(type)
         return when {
             visitor.isObject -> visitor.properties.entries.joinToString(",", "{", "}") { (name, property) ->
-                "$name:${describe(property.type, positionOf(property.member), within)}"
+                "$name:${describe(placeOf(property.type, positionOf(property.member)), within)}"
             }
 
             visitor.constants.isNotEmpty() -> visitor.constants.joinToString(",", "enum(", ")")
@@ -80,15 +81,31 @@ internal class StateShape(private val mapper: JsonMapper) {
         }
     }
 
-    private fun describeArguments(type: JavaType, position: Position, within: List<Place>): String {
-        val arguments = type.bindings.typeParameters
-        if (arguments.isEmpty()) {
-            return ""
+    /** Whether [type] is known by its class name and its arguments, not by what the class holds. */
+    private fun isNamed(type: JavaType): Boolean =
+        type.isPrimitive || type.isContainerType || StateJson.isPlatform(type.rawClass)
+
+    private fun placeOf(type: JavaType, position: Position): Place =
+        Place(type, if (position.isWhole) null else unionOf(type, position.holder), partsOf(type, position))
+
+    /** What a value of [type] at [position] holds: an array's elements, or a value of each type argument. */
+    private fun partsOf(type: JavaType, position: Position): List<Place> = when {
+        type.isArrayType -> listOf(placeOf(type.contentType, position.content))
+        isNamed(type) -> {
+            val arguments = type.bindings.typeParameters
+            val content = arguments.lastIndexOf(type.contentType)
+            arguments.mapIndexed { index, argument ->
+                val part = when {
+                    index == content -> position.content
+                    // A key serializer writes a map's key: as a name, with no type id.
+                    type.isMapLikeType -> Position.WHOLE
+                    else -> position.beside
+                }
+                placeOf(argument, part)
+            }
         }
-        val content = arguments.lastIndexOf(type.contentType)
-        return arguments.withIndex().joinToString(",", "<", ">") { (index, argument) ->
-            describe(argument, if (index == content) position.content else position.beside, within)
-        }
+
+        else -> emptyList()
     }
 
     /**
@@ -117,9 +134,12 @@ internal class StateShape(private val mapper: JsonMapper) {
     private fun describeAlternative(alternative: Alternative, base: JavaType, within: List<Place>): String {
         val type = context.constructSpecializedType(base, alternative.type)
         val mark = if (alternative.isDefault) "*" else ""
-        val id = alternative.id?.let { "$it:" }.orEmpty()
-        return mark + id + describeType(type, Position.PLAIN, within)
+        val id = alternative.id?.let { escaped(it) + ":" }.orEmpty()
+        return mark + id + describeType(Place(type, union = null, partsOf(type, Position.PLAIN)), within)
     }
+
+    /** [name], a type id or its property's, with a `\` before each character the text would take for its own. */
+    private fun escaped(name: String): String = name.replace(DELIMITER, """\\$0""")
 
     /**
      * What a value declared as [type] is written as, where [holder] is the property whose annotations speak of it;
@@ -143,14 +163,24 @@ internal class StateShape(private val mapper: JsonMapper) {
         } else {
             context.findPropertyTypeSerializer(type, holder)
         }
-        // Without a type id, a concrete type is read back as itself, and an abstract one may be written as a scalar.
-        if (serializer == null && !(type.isAbstract && visit(type).isObject)) {
+        if (serializer == null && !isWrittenAsSubtype(type, annotated)) {
             return null
         }
         val ids = serializer?.typeIdResolver
         val alternatives = classes.mapTo(LinkedHashSet()) { Alternative(it, idOf(ids, it), it == defaultType) }
         return Union(if (ids == null) "" else whereOf(serializer, typeInfo), alternatives)
     }
+
+    /**
+     * Whether a value declared as [type] and written without a type id is an object of its own class's properties. A
+     * concrete [type] is read back as itself. An abstract one may say itself what each of its values is written as, by
+     * a serializer, a converter or a `@JsonValue` of its own: a scalar, or an object that no subtype tells.
+     */
+    private fun isWrittenAsSubtype(type: JavaType, annotated: AnnotatedClass): Boolean = type.isAbstract &&
+        introspector.findSerializer(config, annotated) == null &&
+        introspector.findSerializationConverter(config, annotated) == null &&
+        context.introspectBeanDescription(type, annotated).findJsonValueAccessor() == null &&
+        visit(type).isObject
 
     /** [type] and the subtypes [mapper] knows of it: by its class unless that is a platform one, and by [holder]. */
     private fun subtypesOf(type: JavaType, annotated: AnnotatedClass, holder: AnnotatedMember?): List<Class<*>> {
@@ -190,22 +220,26 @@ internal class StateShape(private val mapper: JsonMapper) {
     private fun whereOf(serializer: TypeSerializer, typeInfo: JsonTypeInfo.Value?): String {
         val name = when (serializer.typeInclusion) {
             JsonTypeInfo.As.WRAPPER_OBJECT, JsonTypeInfo.As.WRAPPER_ARRAY -> ""
-            else -> " " + (
+            else -> " " + escaped(
                 serializer.propertyName
                     ?: typeInfo?.propertyName?.ifEmpty { null }
-                    ?: typeInfo?.idType?.defaultPropertyName
-                )
+                    ?: typeInfo?.idType?.defaultPropertyName.orEmpty(),
+            )
         }
         return "${serializer.typeInclusion}$name;"
     }
 
     /**
      * Where the value of the property read by [member] stands. One that a serializer or converter of the property's own
-     * writes is what its declared type says, as is a container's content written so: no type id is written there.
+     * writes is its declared type, as is a container's content written so: what is written there, the subtypes do not
+     * tell.
+     *
+     * An annotation names such a converter by its class. An instance is the Kotlin module's: it boxes a value class
+     * again that the getter returns unboxed, and what is written is still the value within, with its type id.
      */
     private fun positionOf(member: AnnotatedMember): Position {
         val isWhole = introspector.findSerializer(config, member) != null ||
-            introspector.findSerializationConverter(config, member) != null
+            introspector.findSerializationConverter(config, member) is Class<*>
         val isContentWhole = introspector.findContentSerializer(config, member) != null ||
             introspector.findSerializationContentConverter(config, member) != null
         return when {
@@ -217,8 +251,11 @@ internal class StateShape(private val mapper: JsonMapper) {
 
     private fun visit(type: JavaType): Visitor = Visitor().also { mapper.acceptJsonFormatVisitor(type, it) }
 
-    /** A type met, with its [union] where it stands for a polymorphic value. */
-    private data class Place(val type: JavaType, val union: Union? = null)
+    /**
+     * A value met: its declared [type], with its [union] where it is polymorphic and with the [parts] its text is made
+     * of. Two places of one type are one unless a property's annotations make a value in them another union.
+     */
+    private data class Place(val type: JavaType, val union: Union?, val parts: List<Place>)
 
     /** What a polymorphic value is written as, and [where] its type id is; a set, since Jackson keeps no order. */
     private data class Union(val where: String, val alternatives: Set<Alternative>)
@@ -238,7 +275,7 @@ internal class StateShape(private val mapper: JsonMapper) {
         /** The position of the elements, the map's values or the content referred to. */
         val content: Position = content ?: this
 
-        /** The position of any other type argument, a map's key. */
+        /** The position of any other type argument but a map's key. */
         val beside: Position get() = if (isWhole) this else PLAIN
 
         companion object {
@@ -272,5 +309,10 @@ internal class StateShape(private val mapper: JsonMapper) {
                     constants += enums
                 }
             }
+    }
+
+    private companion object {
+        /** What ends a type id or its property's name in the text, what marks a default, and the mark of these. */
+        val DELIMITER = Regex("""^\*|[\\,:;]""")
     }
 }
