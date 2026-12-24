@@ -48,8 +48,8 @@ class ElasticsearchSinkGenerationTest {
         // The sink's next generation: a new subscription, from the beginning of the log.
         startHost(*properties(), "wow.stores.es.sink.generation" to 2, sources = sources()).use { host ->
             val client = host.context.getBean(Rest5Client::class.java)
-            // Not made again at the start: the next write makes the pair (ddl auto).
-            client.exists(index).assert().describedAs("the events index after the host started again").isFalse()
+            // The sink is a PreparableSink: the index is made at the start before any new commit arrives (#10433).
+            eventually { client.exists(index) }
             host.post("/bank/account/$id/deposit", """{"amount":1}""").status.assert().isEqualTo(OK)
             // Its latest commit indexed: the sink, started from the beginning, wrote every earlier one first.
             eventually { client.versions(index).contains(DEPOSITS + 2) }

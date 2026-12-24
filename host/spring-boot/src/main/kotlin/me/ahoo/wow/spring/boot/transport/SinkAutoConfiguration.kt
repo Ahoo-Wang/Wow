@@ -264,7 +264,8 @@ internal data class SinkPreparationTarget(val name: String, val sink: () -> Sink
  * and `wow_catalog` metadata are created/validated and recorded even for idle aggregates that receive no new events.
  *
  * Runs asynchronously in a supervised coroutine cancelled cleanly on [stop]: any target that fails resolution, fails
- * preparation, or reports [PreparableSink.prepared] as `false` is retried with exponential backoff until settled, and
+ * preparation, or reports [PreparableSink.prepared] as `false` is retried with exponential backoff until settled
+ * (beside its subscription's preparation gate, which retries before taking entries or saving a checkpoint), and
  * surfaced in node health as `DEGRADED` (never `DOWN`).
  */
 @InternalWowApi
@@ -367,7 +368,8 @@ class SinkPreparationLifecycle internal constructor(
         val failureClass = failure.javaClass.name
         if (failureClass != state.failure) {
             logger.warn(failure) {
-                "$phase of sink ${state.target.name} failed; it will retry in the background and on the next write."
+                "$phase of sink ${state.target.name} failed; " +
+                    "it will retry in the background and its subscription will retry preparation."
             }
         }
         state.failure = failureClass

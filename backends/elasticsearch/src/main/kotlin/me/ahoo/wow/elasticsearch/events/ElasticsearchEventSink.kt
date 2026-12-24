@@ -21,6 +21,8 @@ import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem
 import co.elastic.clients.elasticsearch.core.bulk.OperationType
 import co.elastic.clients.elasticsearch.core.get.GetResult
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -38,6 +40,7 @@ import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
+import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import tools.jackson.databind.node.ObjectNode
@@ -105,7 +108,8 @@ class ElasticsearchEventSink internal constructor(
     /** One-shot advisory server version check run on first preparation. */
     private val checkServerVersion: suspend () -> Unit = {},
 ) : Sink,
-    AccessStamps {
+    AccessStamps,
+    PreparableSink {
     init {
         require(maxBatch >= 1) { "A write takes at least one record." }
     }
@@ -114,6 +118,7 @@ class ElasticsearchEventSink internal constructor(
     val index: String = names.events(type.context, type.name)
 
     private val indices = ElasticsearchIndices(client)
+    private val preparation = Mutex()
 
     @Volatile
     private var ensured = false
@@ -490,16 +495,19 @@ class ElasticsearchEventSink internal constructor(
      * Makes sure of the events index, once, as the DDL mode says; under `none` again while it does not exist, as a later
      * version of Wow may make it in another layout.
      */
-    suspend fun prepare() {
+    override suspend fun prepare() {
         checkServerVersion()
         if (ensured) return
-        ensured = indices.ensure(
-            index,
-            ElasticsearchEventIndex.KIND,
-            ElasticsearchEventIndex.FORMAT,
-            ElasticsearchEventIndex.DEFINITION,
-            ddl,
-        ) == ElasticsearchIndices.Ensured.PRESENT
+        preparation.withLock {
+            if (ensured) return
+            ensured = indices.ensure(
+                index,
+                ElasticsearchEventIndex.KIND,
+                ElasticsearchEventIndex.FORMAT,
+                ElasticsearchEventIndex.DEFINITION,
+                ddl,
+            ) == ElasticsearchIndices.Ensured.PRESENT
+        }
     }
 
     private fun create(record: StateEventRecord): BulkOperation = BulkOperation.of { operation ->
