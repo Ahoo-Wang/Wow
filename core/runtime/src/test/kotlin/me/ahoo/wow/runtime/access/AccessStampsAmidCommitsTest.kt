@@ -13,6 +13,11 @@
 
 package me.ahoo.wow.runtime.access
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -25,6 +30,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
@@ -33,11 +39,18 @@ import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.runtime.sink.SinkSubscription
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.state.SharedStates
+import me.ahoo.wow.runtime.subscription.RetryOutcome
+import me.ahoo.wow.runtime.subscription.Subscription
+import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
+import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
@@ -52,7 +65,8 @@ import java.util.TreeMap
 /**
  * Every copy of an event ends with the attributes of the latest version, also when a commit comes while they are
  * stamped: the log's streams, which `wow.access` follows, and a Sink's index of them, which the Sink's subscription
- * follows, beside the walk of a raised access revision, an operator's retry and the follower's catch-up.
+ * follows, beside the walk of a raised access revision, an operator's retry, the follower's catch-up and the retry of
+ * what a parking of either held back.
  */
 class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
     /** The document of the fixtures at access revision 2, which derives `sales` as `eng` and `eng` as `sales`. */
@@ -71,8 +85,9 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
     }
 
     /**
-     * An index of the streams as a Sink that stamps keeps it: a record whose attributes are not those of the stream
-     * before it is written with a stamp of the earlier ones, and a stamp passes over a stream of a later version's.
+     * An index of the streams as a Sink that stamps keeps it ([AccessStamps]): a record whose attributes are not those
+     * of the stream before it, or are of a later version than its own and than that stream's, is written with a stamp
+     * of the earlier ones, and a stamp passes over a stream of a later version's.
      */
     private class Index : Sink, AccessStamps {
         private class Held(var access: Map<String, Any?>?, var asOf: Int?)
@@ -88,9 +103,12 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         override suspend fun write(records: List<StateEventRecord>) = records.forEach { record ->
             val held = streams.getOrPut(record.ref) { TreeMap() }
             held.putIfAbsent(record.version, Held(record.access, record.accessVersion))
-            val access = record.access
-            if (access != null && record.version > 1 && held[record.version - 1]?.access != access) {
-                write(AccessStamp(record.ref, access, checkNotNull(record.accessVersion), 1, record.version))
+            val access = checkNotNull(record.access)
+            val asOf = checkNotNull(record.accessVersion)
+            val before = held[record.version - 1]
+            val owes = asOf > record.version && (before?.asOf ?: 0) < asOf
+            if (record.version > 1 && (owes || before?.access != access)) {
+                write(AccessStamp(record.ref, access, asOf, 1, record.version))
             }
         }
 
@@ -175,13 +193,14 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             time = walkTime,
             skips = MaintenanceSkips("office", Work.ACCESS_WALK, { SkipLedger(ledger, 4) }),
         ).also { it.target(type, index) }
-        private val stamping = AccessStamping("office", listOf(raised), kernel, { log }, options, walking).subscription
-        private val sink = SinkSubscription(
+        val stamping = AccessStamping("office", listOf(raised), kernel, { log }, options, walking).subscription
+        val sink = SinkSubscription(
             SINK,
             type,
             index,
             SharedStateReader(SINK, listOf(raised), kernel, codec, SharedStates(codec, mapOf(SINK to setOf(type)))),
             masks = null,
+            retried = walking::stampRetried,
         ).subscription
         private var commands = 0
 
@@ -202,6 +221,9 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             return log.readEntries(ref).toList().last()
         }
 
+        /** The entry of [id] at [version], as a subscription that reads it now does. */
+        suspend fun entry(id: String, version: Int): LogEntry = log.readEntries(ref(id), version).first()
+
         /** `wow.access` handles [entry] as it read it. */
         suspend fun follow(entry: LogEntry) =
             stamping.handle(stamping.decoder.decode(entry.stream, entry.position, null))
@@ -214,6 +236,41 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             val entry = commit(id, department, model)
             follow(entry)
             index(entry)
+        }
+
+        /** The log to a retry: [meanwhile] comes once the entries of an aggregate are read, before it handles them. */
+        private fun reading(meanwhile: Meanwhile) = object : EventLog by log {
+            override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> = flow {
+                val read = log.readEntries(ref, fromVersion, toVersion).toList()
+                meanwhile.comes()
+                emitAll(read.asFlow())
+            }
+        }
+
+        /**
+         * [subscription], which holds [id] back from its first stream on, runs and retries it: it reads the streams,
+         * then [meanwhile] comes, then it handles what it read.
+         */
+        suspend fun retries(subscription: Subscription, id: String, meanwhile: suspend () -> Unit) {
+            ledger.park(ParkedAggregate(subscription.id, ref(id), 0, 1, "It failed.", 1)).assert().isTrue()
+            val runs = SubscriptionRuntime(
+                testGroup("office"),
+                reading(Meanwhile().also { it += meanwhile }),
+                InMemoryCheckpointStore(),
+                ledger,
+                listOf(subscription),
+                testOptions(),
+            )
+            runs.start(setOf(0))
+            try {
+                // Until the partition is taken up.
+                var outcome = RetryOutcome.NOT_HERE
+                eventually { runs.retry(subscription.name, ref(id)).also { outcome = it } != RetryOutcome.NOT_HERE }
+                outcome.assert().isEqualTo(RetryOutcome.RESOLVED)
+                ledger.parked(subscription.id, ref(id)).assert().isNull()
+            } finally {
+                runs.stop()
+            }
         }
 
         /** The walk of the model before is completed, with two commits of each of [ids] moved to `sales`. */
@@ -316,28 +373,116 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
     }
 
     @Test
+    fun `a commit a Sink that lags reads with a later one's attributes leaves every copy with the later one's`(): Unit =
+        runBlocking {
+            val service = Service()
+            service.walkedBefore("d-1")
+            // The look finds 3, `sales`, and 4, `eng`, which the subscriptions have not read yet.
+            service.beforeLook += {
+                service.followed("d-1", "eng")
+                service.commit("d-1", "sales")
+            }
+            service.index.before += {}
+            // The log is stamped as of 4; 5 is `sales`, as 3 was, before the index is.
+            service.index.before += {
+                service.commit("d-1", "eng")
+                service.follow(service.entry("d-1", 4))
+                service.follow(service.entry("d-1", 5))
+                service.index(service.entry("d-1", 4))
+            }
+            service.walking.maintain().assert().isFalse()
+            service.index(service.entry("d-1", 5))
+            service.index.stamps.assert().containsExactly(listOf("d-1@2"), listOf("d-1@4"))
+            service.holds("d-1", *Array(5) { "sales" })
+        }
+
+    @Test
     fun `a page whose lease is lost before each of its aggregates is looked at and stamped again is walked again`(): Unit =
         runBlocking {
             val lease = LeaseGroup.of("service", "office#access-walk/document")
-            for (lostAt in listOf("the page's stamps", "a look", "the stamps of those that moved on")) {
+            // Where the lease is lost, and a commit comes before the page's stamps of the index.
+            val losses = mapOf<String, Service.(commits: suspend () -> Unit, loses: suspend () -> Unit) -> Unit>(
+                "the page's stamps" to { commits, loses ->
+                    index.before += {
+                        commits()
+                        loses()
+                    }
+                },
+                "a look" to { commits, loses ->
+                    index.before += commits
+                    beforeLook += loses
+                },
+                "a look the store refuses" to { commits, loses ->
+                    index.before += commits
+                    beforeLook += {
+                        loses()
+                        throw StorageBusyException("The log store runs as many reads as it allows at once.")
+                    }
+                },
+                "the log's stamp of one that moved on" to { commits, loses ->
+                    index.before += commits
+                    beforeLog += {}
+                    beforeLog += loses
+                },
+                "the index's stamps of those that moved on" to { commits, loses ->
+                    index.before += commits
+                    index.before += loses
+                },
+            )
+            losses.forEach { (lostAt, losing) ->
                 val service = Service()
                 service.walkedBefore("d-1")
-                val loses: suspend () -> Unit = {
+                service.losing({ service.followed("d-1", "eng") }) {
                     service.leases.release(lease, 0, "n-1")
                     walkTime += options.leaseTtl
                 }
-                service.index.before += {
-                    service.followed("d-1", "eng")
-                    if (lostAt == "the page's stamps") loses()
+                service.walking.maintain().assert().describedAs(lostAt).isFalse()
+                // The page is not recorded: the next run stamps its aggregate again.
+                service.log.walk(type)!!.let {
+                    it.schema.assert().isEqualTo(AccessSchema.of(raised))
+                    it.cursor.assert().describedAs(lostAt).isNull()
+                    it.walked.assert().describedAs(lostAt).isEqualTo(0)
+                    it.completed.assert().describedAs(lostAt).isFalse()
                 }
-                if (lostAt == "a look") service.beforeLook += loses
-                service.index.before += { if (lostAt == "the stamps of those that moved on") loses() }
-                service.walking.maintain().assert().isFalse()
-                service.log.walk(type)!!.completed.assert().describedAs(lostAt).isFalse()
                 service.walking.maintain()
                 service.log.walk(type)!!.completed.assert().describedAs(lostAt).isTrue()
                 service.holds("d-1", "sales", "sales", "sales")
             }
+        }
+
+    @Test
+    fun `streams a retry read before the walk stamped them, and handled after, leave every copy with their attributes`(): Unit =
+        runBlocking {
+            Service().let { service ->
+                service.walkedBefore("d-1")
+                service.retries(service.stamping, "d-1") {
+                    service.walking.maintain().assert().isFalse()
+                    service.holds("d-1", "eng", "eng")
+                }
+                service.holds("d-1", "eng", "eng")
+            }
+            // The Sink's: the index holds none of the streams until the retry writes them.
+            Service().let { service ->
+                repeat(2) { service.follow(service.commit("d-1", "sales", model)) }
+                service.walkedAs(model)
+                service.retries(service.sink, "d-1") { service.walking.maintain().assert().isFalse() }
+                service.holds("d-1", "eng", "eng")
+                // The next commit's change is compared with what the retry left.
+                service.followed("d-1", "eng")
+                service.holds("d-1", "sales", "sales", "sales")
+            }
+        }
+
+    @Test
+    fun `a commit that comes while a retry's streams are stamped leaves every copy with its attributes`(): Unit =
+        runBlocking {
+            val service = Service()
+            repeat(2) { service.follow(service.commit("d-1", "sales", model)) }
+            service.walkedAs(model)
+            service.beforeLog += { service.follow(service.commit("d-1", "eng")) }
+            service.retries(service.sink, "d-1") {}
+            service.index(service.entry("d-1", 3))
+            service.holds("d-1", "sales", "sales", "sales")
         }
 
     @Test

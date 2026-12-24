@@ -23,9 +23,9 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 /**
  * The retry of a parked aggregate in its lane, which [SubscriptionWorker.retry] queues there: it streams the
  * aggregate's entries from where it is parked, handles them in order without materializing the whole history
- * ([RetryWalk]), and resolves the ledger entry, or parks the aggregate again from the entry that still fails. The park
- * state is the worker's ([parking]), read and changed under the worker's monitor ([lock]), as the worker's own paths
- * do.
+ * ([RetryWalk]), does what the subscription does after them ([Subscription.retried]), and resolves the ledger entry, or
+ * parks the aggregate again from the entry that still fails. The park state is the worker's ([parking]), read and
+ * changed under the worker's monitor ([lock]), as the worker's own paths do.
  */
 internal class ParkedRetryRun(
     private val subscription: Subscription,
@@ -71,9 +71,10 @@ internal class ParkedRetryRun(
                         return heldUnread(ref, item, pass.named())
                     }
                 }
+                stoppedAt = stoppedAt ?: pass.ended()
                 // And past those another worker of the partition held back behind the parking meanwhile (#10760).
                 while (stoppedAt == null && !pass.resolved()) {
-                    stoppedAt = walk.run(source.retryEntries(pass.readOnFrom()), pass::step)
+                    stoppedAt = walk.run(source.retryEntries(pass.readOnFrom()), pass::step) ?: pass.ended()
                 }
                 stoppedAt
             } catch (gone: UnrecoverableException) {
@@ -172,6 +173,17 @@ internal class ParkedRetryRun(
                 unrecorded = entry
             }
             return handled.exceptionOrNull()
+        }
+
+        /**
+         * Does what the subscription does once the entries read are handled ([Subscription.retried]), the parking still
+         * on the ledger, so a retry cut short before does it when it runs again. Its failure stops the retry at the
+         * last entry.
+         */
+        suspend fun ended(): RetryStopped? {
+            val entry = last ?: return null
+            val failure = handling.afterRetry(entry, lane).exceptionOrNull() ?: return null
+            return RetryStopped(entry, failure, source.sourcePosition(entry))
         }
 
         /** Where it reads on from (#9782): the last entry it read, which the walk passes over as a copy. */

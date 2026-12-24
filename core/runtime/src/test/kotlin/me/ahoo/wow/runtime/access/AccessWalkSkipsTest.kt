@@ -32,6 +32,7 @@ import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
@@ -44,6 +45,7 @@ import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.Duration
 
 /**
  * An aggregate the walk cannot read: one whose history does not replay is parked under `wow.access.walk` and the walk
@@ -274,6 +276,40 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         stampedRefs.assert().containsExactlyInAnyOrder("a", "c")
         runBlocking { ledger.isParked(parked, poisoned) }.assert().isTrue()
         runBlocking { ledger.isParked(parked, type.ref("tenant", "a")) }.assert().isFalse()
+    }
+
+    @Test
+    fun `a batched target failure that a retry gets past parks none, and the walk writes the page again`() {
+        for (failure in listOf(StorageUnavailableException("down"), StorageTimeoutException(Duration.ofSeconds(1)))) {
+            val log = InMemoryEventLog()
+            unstamped(log, listOf("a", "b", "c"), "finance")
+            val written = ArrayList<List<String>>()
+            var failing = true
+            val target = object : AccessStamps {
+                override suspend fun stamp(
+                    ref: AggregateRef,
+                    access: Map<String, Any?>,
+                    asOf: Int,
+                    from: Int,
+                    until: Int,
+                ): Int = 0
+
+                override suspend fun stampAll(stamps: List<AccessStamp>): Int {
+                    if (stamps.size > 1 && failing) throw failure
+                    written += stamps.map { it.ref.id }
+                    return stamps.size
+                }
+            }
+            val walking = walkingOf(log)
+            walking.target(type, target)
+
+            assertThrows<Exception> { runBlocking { walking.maintain() } }.assert().isSameAs(failure)
+            walking.walks().getValue(type).completed.assert().isFalse()
+            failing = false
+            completed(walking).walked.assert().isEqualTo(3)
+            written.assert().containsExactly(listOf("a"), listOf("b", "c"))
+            runBlocking { ledger.isParked(parked, poisoned) }.assert().isFalse()
+        }
     }
 
     @Test

@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.sink
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.kernel.AggregateModel
@@ -109,6 +110,8 @@ internal class SinkSubscription(
     private val published: Boolean = false,
     private val clock: Clock = Clock.systemUTC(),
     private val history: SinkHistory? = null,
+    /** What it does once a retry handled what a parking held back ([Subscription.retried]): a Sink that stamps, so. */
+    retried: (suspend (AggregateRef) -> Unit)? = null,
 ) {
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
@@ -148,6 +151,7 @@ internal class SinkSubscription(
             decoder = EntryDecoder.stateEvents(reader, decodeEvents = false),
             takesEventless = everyCommit,
             externalSink = ExternalSink(history),
+            retried = retried,
             handler = ::write,
         )
     } else {
@@ -160,6 +164,7 @@ internal class SinkSubscription(
             startFrom = startFrom,
             decoder = EntryDecoder.stateEvents(reader, decodeEvents = false),
             takesEventless = everyCommit,
+            retried = retried,
             runHandler = ::writeRun,
             handler = ::write,
         )

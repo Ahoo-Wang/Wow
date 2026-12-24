@@ -25,7 +25,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  * writes the type's history from log entries (`wow.access` and each stamping target Sink registered via
  * [AccessWalking.target]) has saved a checkpoint at or past `walk.heads` in every non-empty partition of the type's
  * log group (#7473). Ordering by checkpoint ensures no buffered or late entry at or before `walk.heads` can stamp older
- * attributes back over walked history at the same version.
+ * attributes back over walked history at the same version. A checkpoint passes what a parking holds back: its retry
+ * stamps the aggregate's history once more after it handled those entries ([AccessWalking.stampRetried]).
  *
  * The walk's heads are the log's frontiers when it was claimed ([AccessWalkClaims.covers]), which lie below its heads
  * while a lower sequence may still commit (MongoDB, #8429). A stream committed between them before the claim is in the

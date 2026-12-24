@@ -247,7 +247,7 @@ sealed class ObservedEvent {
             /** The walk of the type stamped one of its aggregates. */
             WALK("walk"),
 
-            /** The follower read a stream without attributes after the walk's heads, and stamped its aggregate. */
+            /** The follower read a stream without attributes after the walk's heads, or a retry what a parking held. */
             CATCH_UP("catch-up"),
         }
     }

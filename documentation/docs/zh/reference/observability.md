@@ -64,7 +64,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 
 | 指标 | 类型 | 标签 | 度量 |
 | --- | --- | --- | --- |
-| `wow.access.stamped` | Counter | `wow.context`, `wow.aggregate.name`, `wow.reason` | 盖上聚合当前访问属性的流：`change`（一次提交改变了它们，它之前的流随之盖章）、`walk`（该类型的访问遍历）、`catch-up`（`wow.access` 在遍历的日志头之后读到不带它们的流） |
+| `wow.access.stamped` | Counter | `wow.context`, `wow.aggregate.name`, `wow.reason` | 盖上聚合当前访问属性的流：`change`（一次提交改变了它们，它之前的流随之盖章）、`walk`（该类型的访问遍历）、`catch-up`（`wow.access` 在遍历的日志头之后读到不带它们的流，或者重试处理完了 `wow.access` 或会盖章的 Sink 停放时扣住的流） |
 | `wow.access.stamp.duration` | Timer | `wow.context`, `wow.aggregate.name`, `wow.reason` | 为一个聚合的历史盖章所用的时间：`change`、`walk`、`catch-up` |
 | `wow.access.walked` | Counter | `wow.context`, `wow.aggregate.name` | 该类型的访问遍历在本节点盖过章的聚合 |
 | `wow.maintenance.skipped` | Counter | `wow.context`, `wow.aggregate.name`, `wow.kind` | 类型历史上的后台工作读不了、为运维停放的聚合，每次停放计一次，按工作区分：`access-walk` 或 `snapshot-rewrite`（[重建与重放](../operate/replay#access-attributes)）。重试或跳过不会让它减少；仍在停放的由停放计量计数 |

@@ -29,10 +29,13 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
+import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -82,6 +85,12 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
         subscription.handle(subscription.decoder.decode(entry.stream, entry.position, null))
     }
 
+    /** Follows every stream of [id], as the log holds them now. */
+    private suspend fun AccessStamping.follows(log: InMemoryEventLog, id: String) =
+        log.readEntries(type.ref("tenant", id)).toList().forEach {
+            subscription.handle(subscription.decoder.decode(it.stream, it.position, null))
+        }
+
     private fun rev2Walking(log: InMemoryEventLog, leases: InMemoryLeaseStore, node: String = "n-1") =
         AccessWalking(
             "office", LeaseGroup.of("service", "office"), node, listOf(rev2), Kernel(log), {
@@ -91,6 +100,81 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
 
     private fun rev2Stamping(log: InMemoryEventLog, walking: AccessWalking) =
         AccessStamping("office", listOf(rev2), Kernel(log), { log }, options, walking)
+
+    /** Runs [this] past the time in which a node that started compares with the log alone. */
+    private suspend fun AccessWalking.settled() {
+        maintain()
+        walkTime += options.memberTtl
+        maintain()
+        unsettled(type).assert().isFalse()
+    }
+
+    @Test
+    fun `a node that started once another schema's last node had left compares a commit with what the log holds`(): Unit =
+        runBlocking {
+            for (refreshed in listOf(false, true)) {
+                val log = InMemoryEventLog()
+                val leases = InMemoryLeaseStore()
+                val nodeA = rev2Walking(log, leases, node = "n-1")
+                executeAndFollow(log, rev2Stamping(log, nodeA), rev2, "d-1", 1, "rev2-sales")
+                nodeA.maintain().assert().isFalse()
+                nodeA.pending(type).assert().isFalse()
+
+                // A node of the older revision comes back, commits d-1@2 as sales and leaves; Node A saw it.
+                leases.serving(AccessSchema.of(model))
+                nodeA.maintain().assert().isFalse()
+                Kernel(log).execute(
+                    model,
+                    Command("c-2", "r-2", type.ref("tenant", "d-1"), Move("sales"), scope = Scope("alice")),
+                )
+                leases.leave("service", "n-0", members)
+
+                // Node B starts, reads the walk completed and follows d-1@2; Node A then walks once more.
+                val nodeB = rev2Walking(log, leases, node = "n-2")
+                nodeB.maintain().assert().isFalse()
+                nodeB.pending(type).assert().isFalse()
+                val stamping = rev2Stamping(log, nodeB)
+                stamping.follows(log, "d-1")
+                nodeA.maintain().assert().isFalse()
+                history(log, "d-1").assert().containsExactly(access("eng"), access("eng"))
+
+                if (refreshed) {
+                    nodeB.maintain().assert().isFalse()
+                    nodeB.ownWalk(type).assert().isEqualTo(log.walk(type))
+                }
+                executeAndFollow(log, stamping, rev2, "d-1", 3, "rev2-sales")
+                history(log, "d-1").assert().containsExactly(access("sales"), access("sales"), access("sales"))
+            }
+        }
+
+    @Test
+    fun `a node reads a completed walk again until a member's time passed since its first run, then no more`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            val reads = AtomicInteger()
+            val counted = object : EventLog by log, AccessWalks by log {
+                override suspend fun walk(type: AggregateType): AccessWalk? {
+                    reads.incrementAndGet()
+                    return log.walk(type)
+                }
+            }
+            unstamped(log, listOf("d-1"), "sales")
+            log.claim(type, AccessWalk(AccessSchema.of(model), mapOf(0 to 1L), completed = true), expected = null)
+            val walking = walkingOf(counted)
+            walking.unsettled(type).assert().isTrue()
+            repeat(2) { walking.maintain().assert().isFalse() }
+            walkTime += options.memberTtl - 1.seconds
+            walking.maintain().assert().isFalse()
+            reads.get().assert().isEqualTo(3)
+            // Its walk is completed all along: only what it remembers waits.
+            walking.pending(type).assert().isFalse()
+            walking.unsettled(type).assert().isTrue()
+
+            walkTime += 1.seconds
+            repeat(3) { walking.maintain().assert().isFalse() }
+            reads.get().assert().isEqualTo(4)
+            walking.unsettled(type).assert().isFalse()
+        }
 
     @Test
     fun `a walk's re-stamp invalidates the follower's memory on the same node so the next commit stamps history`(): Unit =
@@ -142,7 +226,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
 
             // Phase 2: Node B observes completion, then a delayed Rev-1 node crosses W1 and writes d-2@1 (sales)
             // before Node B sees the crossing. Node A runs W2; Node B sees W2 complete, then follows d-2@2 (sales).
-            nodeB.maintain().assert().isFalse()
+            nodeB.settled()
             nodeB.pending(type).assert().isFalse()
 
             leases.serving(rev1Schema)
@@ -171,7 +255,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             // Walk already completed for rev2.
             executeAndFollow(log, stamping, model, "d-1", 1, "sales")
             log.claim(type, AccessWalk(AccessSchema.of(rev2), mapOf(0 to 1L), completed = true), expected = null)
-            walking.maintain().assert().isFalse()
+            walking.settled()
             walking.pending(type).assert().isFalse()
 
             // Re-cache d-1@2 as sales (from older node) while pending == false, then stampCurrent re-stamps 1..2 as eng.
@@ -213,14 +297,16 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             val probe = checkNotNull(pendingProbe)
             probe().assert().isTrue()
 
-            // Completing the walk notifies the target and flips pending to false.
+            // Completing the walk notifies the target; the probe turns false once the node is past its first runs.
             Kernel(log).execute(
                 model,
                 Command("c-1", "r-1", type.ref("tenant", "d-1"), Move("sales"), scope = Scope("alice")),
             )
             walking.maintain().assert().isFalse()
-            probe().assert().isFalse()
             forgotten.assert().contains(type)
+            probe().assert().isTrue()
+            walking.settled()
+            probe().assert().isFalse()
 
             // Seeing an older schema cross triggers forget again and flips pending back to true.
             val rev1Schema = AccessSchema.of(model)

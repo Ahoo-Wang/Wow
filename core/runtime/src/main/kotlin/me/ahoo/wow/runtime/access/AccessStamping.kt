@@ -108,9 +108,10 @@ class AccessStampOptions @InternalWowApi constructor(
  * - **Every type**: the built-in owner and space are among the attributes, and any aggregate's scope can be
  *   transferred, so it follows every type of the context, from the beginning of the log.
  * - **The stream before**: the attributes this subscription last saw of the aggregate, when that was the stream right
- *   before ([AccessStampOptions.capacity] aggregates remembered) and no access walk of its type is pending, else the
- *   stream before as the log holds it. The memory is evicted when a walk changes state or re-stamps an aggregate's
- *   history, so a commit after a walk always compares against what the log holds rather than stale pre-walk attributes.
+ *   before ([AccessStampOptions.capacity] aggregates remembered) and no access walk of its type may be stamping
+ *   ([AccessWalking.unsettled]), else the stream before as the log holds it. The memory is evicted when a walk changes
+ *   state or re-stamps an aggregate's history, so a commit after a walk always compares against what the log holds
+ *   rather than stale pre-walk attributes.
  * - **Idempotent**: a stamp writes only the streams not stamped as of a later version, so a replay, a retry or two
  *   owners of a partition at once leave each stream with its aggregate's latest attributes. A stream before that
  *   carries none (appended by a node of an earlier version, or imported) is stamped with the rest.
@@ -121,6 +122,9 @@ class AccessStampOptions @InternalWowApi constructor(
  *   [AccessWalking.covers]); after them (a node of an earlier version still running, an import), the follower stamps
  *   its aggregate's whole history with the attributes of its current state ([AccessWalking.stampCurrent]), once, and
  *   passes over its streams up to that version.
+ * - **A retry**: once one handled what a parking held back, the aggregate's whole history is stamped with the attributes
+ *   of its current state ([AccessWalking.stampRetried]): the retry read those streams before a walk may have stamped
+ *   them.
  * - **Run as [FunctionKind.SYSTEM]**, as every built-in subscription is: its name, `wow.access`, says which one.
  */
 @InternalWowApi
@@ -161,6 +165,7 @@ class AccessStamping(
         SubscriptionFilter(context, this.models.keys.mapTo(LinkedHashSet()) { it.name }),
         FunctionKind.SYSTEM,
         ::stamp,
+        retried = { walking?.stampRetried(it) },
     )
 
     private suspend fun stamp(entry: SubscribedEntry) {
@@ -179,9 +184,9 @@ class AccessStamping(
             return
         }
         val startedEpoch = epoch.get()
-        val pending = walking?.pending(ref.type) == true
+        val unsettled = walking?.unsettled(ref.type) == true
         if (version > 1) {
-            val before = last[ref]?.takeIf { !pending && it.version == version - 1 }?.access
+            val before = last[ref]?.takeIf { !unsettled && it.version == version - 1 }?.access
                 ?: kernel.streamAt(ref, version - 1)?.access
             if (before != access) {
                 val started = time.markNow()
@@ -191,7 +196,7 @@ class AccessStamping(
                 logger.debug { "Stamped the access attributes of $ref@$version over $written streams before it." }
             }
         }
-        if (walking?.pending(ref.type) != true && epoch.get() == startedEpoch) {
+        if (walking?.unsettled(ref.type) != true && epoch.get() == startedEpoch) {
             last[ref] = Stamped(version, access)
         } else {
             last.remove(ref)

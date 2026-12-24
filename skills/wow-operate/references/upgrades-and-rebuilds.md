@@ -72,7 +72,7 @@ Adding/removing `@Access` attributes or raising `@AggregateRoot(accessRevision =
   - Automatically backs off (halving down to 1/8 of `walk-share`) under write pressure when the store's adaptive query bound is active (disabled if `wow.query.max-concurrent` is fixed).
   - On PostgreSQL, raising `walk-share` in a maintenance window mainly costs CPU; on **MongoDB**, full speed roughly doubles median command latency, and the first commit to an unstamped aggregate triggers unthrottled `wow.access` stamping — schedule new `@Access` attributes off-peak on MongoDB and lower `walk-share` if command latency spikes.
 - **Monitoring:** Watch `wow.access.walk.pending` (`1` while pending or during mixed-schema rollout), `wow.access.walk.walked` (registry total), `wow.access.walked` (per-node counter), and `wow.access.stamped`. Estimate remaining aggregates against a snapshot count query (`{"kind": "count", "filter": {"op": "match-all"}}`) or `version = 1` log count.
-- **Failures:** Unreadable aggregates park under `wow.access.walk` (`wow.maintenance.skipped`, kind `access-walk`) without blocking the walk; retry after deploying a fix.
+- **Failures:** Unreadable aggregates park under `wow.access.walk` (`wow.maintenance.skipped`, kind `access-walk`) without blocking the walk; retry after deploying a fix. An aggregate parked under `wow.access` or a stamping Sink does not block it either: its retry stamps its history once more.
 
 ## Projection replay and backups
 

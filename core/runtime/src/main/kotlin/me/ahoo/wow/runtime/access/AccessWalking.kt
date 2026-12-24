@@ -62,11 +62,11 @@ import kotlin.time.TimeSource
  *   for its schema of each type, heartbeated on a timer of its own from [enter] until [stop] whatever a run takes,
  *   [AccessMembership]): a rolling deployment that changes the schema starts the walk once the last node of
  *   the old one stopped, so the walk reaches what that node wrote. A walk of this node's schema, once completed, is
- *   not read again. A type whose log holds no store of its history yet ([AccessWalks.holds]) is not claimed, and its
- *   store is not created. The step that creates it records the walk completed for this node's schema, which the
- *   node's assembly tells each log ([serve]), since every stream it then holds was committed with its attributes; a
- *   store another writer created (an import, a tool) records none, and the first run after its first append claims
- *   its walk.
+ *   not read again from [AccessStampOptions.memberTtl] after the node's first run on ([unsettled]). A type whose log
+ *   holds no store of its history yet ([AccessWalks.holds]) is not claimed, and its store is not created. The step
+ *   that creates it records the walk completed for this node's schema, which the node's assembly tells each log
+ *   ([serve]), since every stream it then holds was committed with its attributes; a store another writer created (an
+ *   import, a tool) records none, and the first run after its first append claims its walk.
  * - **The walk**: the node that holds the type's walk lease (`<group>#access-walk/<aggregate>`) pages its aggregates
  *   ([AccessWalks.aggregates], at most [AccessStampOptions.walkBatch] a page) and stamps each one's whole history with
  *   its current attributes ([stampCurrent]), one aggregate after another, each in statements of its own. After a
@@ -86,6 +86,8 @@ import kotlin.time.TimeSource
  * - **After the heads**: the walk reaches every stream up to its heads. A stream after them that carries no attributes
  *   (a node of an earlier version still running, an import) is the follower's: [AccessStamping] stamps its aggregate
  *   when it reads it ([covers]).
+ * - **Behind a parking**: what a parking of `wow.access` or of a stamping Sink holds back does not hold the walk
+ *   ([AccessWalkWriters]); its retry stamps the aggregate once more ([stampRetried]).
  *
  * - **An aggregate it cannot read**: one whose history does not replay, or whose read or stamps fail in a way no retry
  *   changes, is parked under `wow.access.walk` ([skips]) and the walk goes on; any other failure stops the run, which
@@ -128,10 +130,18 @@ class AccessWalking(
     private val membership = AccessMembership(group, node, schemas, leases, options.memberTtl, address, time)
 
     /** The claims and cached walks of each type, tracking schema crossings and absent stores. */
-    private val claims = AccessWalkClaims(schemas, logOf, membership, ::walkChanged) { writers.forget(it) }
+    private val claims = AccessWalkClaims(
+        schemas,
+        logOf,
+        membership,
+        onChanged = ::walkChanged,
+        onClaimed = { writers.forget(it) },
+        settling = options.memberTtl,
+        time,
+    )
 
     /** The other stores of each type's history ([target]): the indices of its streams. */
-    private val targets = ConcurrentHashMap<AggregateType, MutableList<AccessStamps>>()
+    private val targets = AccessWalkTargets(options.stampBatch, isolates = skips != null, ::attempt)
 
     /** Listeners notified when a type's walk state changes or an aggregate's history is stamped. */
     private val onTypeChanged = CopyOnWriteArrayList<(AggregateType) -> Unit>()
@@ -162,6 +172,13 @@ class AccessWalking(
      */
     fun pending(type: AggregateType): Boolean = claims.pending(type)
 
+    /**
+     * Whether a walk of [type] may be stamping its streams: it is [pending], or this node started less than
+     * [AccessStampOptions.memberTtl] ago and another may claim it again without this one knowing yet. A follower then
+     * compares a commit with the stream before it as its store holds it, not as it remembers it.
+     */
+    fun unsettled(type: AggregateType): Boolean = claims.unsettled(type)
+
     /** The share of the time the walk of [type] takes now on this node ([WalkPace.share]); null before it walked here. */
     fun share(type: AggregateType): Double? = paces[type]?.share
 
@@ -172,8 +189,8 @@ class AccessWalking(
      */
     fun target(type: AggregateType, stamps: AccessStamps, subscription: String? = null) {
         if (type in models) {
-            targets.computeIfAbsent(type) { CopyOnWriteArrayList() } += stamps
-            stamps.observeWalk { pending(type) }
+            targets.add(type, stamps)
+            stamps.observeWalk { unsettled(type) }
             subscription?.let { writers.register(type, it) }
         }
     }
@@ -189,14 +206,14 @@ class AccessWalking(
 
     private fun walkChanged(type: AggregateType) {
         onTypeChanged.forEach { it(type) }
-        targets[type]?.forEach { it.forget(type) }
+        targets.of(type).forEach { it.forget(type) }
     }
 
     /**
      * Whether a store besides the log stamps [type]'s history ([target]): a Sink that indexes its streams, excluding
      * targets that stamp only the current state ([AccessStamps.stampsHistory]).
      */
-    fun targeted(type: AggregateType): Boolean = targets[type].orEmpty().any { it.stampsHistory }
+    fun targeted(type: AggregateType): Boolean = targets.of(type).any { it.stampsHistory }
 
     /** [type]'s log as its store gives it, before the hand-over wraps it: what stamps and walks its history. */
     fun logOf(type: AggregateType): EventLog? = logOf.invoke(type)
@@ -325,12 +342,26 @@ class AccessWalking(
         if (targetStamps != null) {
             targetStamps += stamp
         } else {
-            targets[ref.type]?.forEach { it.stampAllIn(listOf(stamp), options.stampBatch) }
+            targets.stamp(stamp)
         }
         rewrites.rewrite(ref, replayed)
         val millis = started.elapsedNow().inWholeMilliseconds
         observer.observed(ObservedEvent.AccessStamped(ref.type, cause, written, millis))
         return Stamped(head, access)
+    }
+
+    /**
+     * Stamps the whole history of [ref] as [stampCurrent] does, without rewriting its snapshot, once more when a commit
+     * came meanwhile ([walkPage]): what a subscription that stamps does once a retry handled the entries a parking held
+     * back ([Subscription.retried][me.ahoo.wow.runtime.subscription.Subscription.retried]). Its checkpoint passed them
+     * ([AccessWalkWriters]), so a walk may have stamped the history since the retry read them: every copy ends with the
+     * attributes of the latest version all the same.
+     */
+    internal suspend fun stampRetried(ref: AggregateRef) {
+        val model = models[ref.type] ?: return
+        stampedLast(ref) {
+            stampCurrent(model, ref, ObservedEvent.AccessStamped.Cause.CATCH_UP, walked = false, AccessSnapshots.NONE)
+        }
     }
 
     /**
@@ -427,8 +458,11 @@ class AccessWalking(
      * they are stamped. Returns how many it stamped, null when the [run] lost its lease.
      *
      * The walk stamps over what a copy's own follower (`wow.access`, a stamping Sink) compares a commit with, so the
-     * look comes after the page's last stamp. Once is enough: the walk was claimed after the last commit of another
-     * schema, so whoever compares a commit that comes later finds the current schema's attributes before it.
+     * look comes after the page's last stamp. Once is enough, by two things together: the walk was claimed after the
+     * last commit of another schema, so a follower that compares a later commit with what its copy holds
+     * ([unsettled]) finds the current schema's attributes before it; and one that lags, which reads a stream when the
+     * log already has a later version's attributes on it, stamps those over the streams before it that hold an earlier
+     * version's, whether they differ or not ([AccessStamps]).
      */
     private suspend fun walkPage(
         type: AggregateType,
@@ -472,12 +506,8 @@ class AccessWalking(
         if (run.held.lost) {
             return null
         }
-        val typeTargets = targets[type].orEmpty()
-        if (typeTargets.isNotEmpty() && stamps.isNotEmpty()) {
-            flushTargets(typeTargets, stamps)
-            if (!run.held.keep()) {
-                return null
-            }
+        if (targets.flush(type, stamps) && !run.held.keep()) {
+            return null
         }
         return stamped
     }
@@ -485,38 +515,6 @@ class AccessWalking(
     /** Whether a commit came to [ref] after [version]: one seek of a key, no replay the gate would hold. */
     private suspend fun movedOn(ref: AggregateRef, version: Int): Boolean =
         logOf(ref.type)?.positionOf(ref, version + 1) != null
-
-    private suspend fun flushTargets(typeTargets: List<AccessStamps>, stamps: List<AccessStamp>) {
-        typeTargets.forEach { target -> flushTarget(target, stamps) }
-    }
-
-    // Isolates an unrecoverable target failure to its aggregate when skips is set.
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun flushTarget(target: AccessStamps, stamps: List<AccessStamp>) {
-        if (stamps.size == 1) {
-            attempt(stamps.single().ref) { target.stampAllIn(stamps, options.stampBatch) }
-            return
-        }
-        try {
-            target.stampAllIn(stamps, options.stampBatch)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            if (!isolatableTargetFailure(failure)) {
-                throw failure
-            }
-            stamps.forEach { stamp ->
-                attempt(stamp.ref) { target.stampAllIn(listOf(stamp), options.stampBatch) }
-            }
-        }
-    }
-
-    private fun isolatableTargetFailure(failure: Exception): Boolean {
-        if (skips == null || PacedWalk.refused(failure)) {
-            return false
-        }
-        return failure !is StorageUnavailableException && failure !is StorageTimeoutException
-    }
 
     /**
      * Stamps [ref] as the walk does, its history read under the log store's query bulkhead, then waits as the pace of
@@ -561,11 +559,16 @@ class AccessWalking(
         val model = models[ref.type] ?: return RetryOutcome.PARKED
         val skips = skips ?: return RetryOutcome.PARKED
         return skips.retry(ref, failedAt) {
-            val stamped = stampWalked(model, ref)
-            if (stamped != null && movedOn(ref, stamped.version)) {
-                stampWalked(model, ref)
-            }
+            stampedLast(ref) { stampWalked(model, ref) }
             true
+        }
+    }
+
+    /** Runs [stamp], which stamps [ref], and again when a commit came meanwhile ([walkPage]). */
+    private suspend fun stampedLast(ref: AggregateRef, stamp: suspend () -> Stamped?) {
+        val stamped = stamp() ?: return
+        if (movedOn(ref, stamped.version)) {
+            stamp()
         }
     }
 

@@ -18,6 +18,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -46,11 +47,14 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.runtime.snapshot.LogProgress
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.access.AccessWalk
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -60,10 +64,13 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -272,6 +279,80 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                 } finally {
                     runBlocking { node.stop() }
                 }
+            }
+        }
+
+    @Test
+    fun `a node's stamping Sink that reads a stream before the walk stamps it, and writes it after, ends with the walk's`() =
+        listOf(1, 10).forEach(::writtenAfterTheWalk)
+
+    /** The stream a retry of the node's Sink, of [batch] records a write, reads before the walk and writes after it. */
+    private fun writtenAfterTheWalk(batch: Int): Unit =
+        runBlocking {
+            val revisedModel = revisedDocumentModel()
+            val type = revisedModel.type
+            val backends = InMemoryBackends(partitions = 1)
+            val (log, ledger, leases) = backends.backends("office").let { Triple(it.log, it.ledger, it.leases) }
+            val ref = type.ref("tenant", "d-1")
+            appendStamped(log, ref, 1, "sales")
+            // The walk waits for a node of the revision before.
+            val before = AccessSchema.of(model)
+            (log as AccessWalks).claim(type, AccessWalk(before, mapOf(0 to 1L), completed = true), expected = null)
+            val served = setOf("document@${AccessSchema.hashOf(before)}")
+            leases.heartbeat("office-service", "node-0", "node-0", 1.hours, served, "office#access")
+
+            val written = GatedStampingSink(gateVersion = 0)
+            val failing = AtomicBoolean(true)
+            val retried = CompletableDeferred<Unit>()
+            val writes = CompletableDeferred<Unit>()
+            val sink = object : Sink, AccessStamps by written {
+                override val maxBatch: Int = batch
+
+                override suspend fun write(records: List<StateEventRecord>) {
+                    if (failing.get()) throw StorageRefusedException("The document is refused.")
+                    retried.complete(Unit)
+                    writes.await()
+                    written.write(records)
+                }
+            }
+            val published = PublishedManifest(aggregate = "document", topic = "office.document", includeState = false)
+            val sinks = PublishedSinks(
+                published = mapOf("office" to listOf(published)),
+                processor = "wow.events.search",
+                masks = null,
+            ) { _, _ -> sink }
+            val node = ServiceNode(
+                "office-service",
+                "node-1",
+                "node-1.internal:9090",
+                listOf(revisedModel),
+                publishedDocumentManifest(published),
+                backends,
+                LoopbackClusterChannel(),
+                subscriptions = sinks.factory,
+                options = fastNodeOptions().copyWith(
+                    access = AccessStampOptions(walkBatch = 2, walkRate = 1_000_000, interval = 25.milliseconds),
+                    handoff = HandoffOptions(probeInterval = 25.milliseconds),
+                ),
+            )
+            try {
+                node.start()
+                val name = "wow.events.search.document"
+                eventually { ledger.parked(SubscriptionId("office", name), ref) != null }
+                failing.set(false)
+                val retry = async { node.context("office").subscriptions.retry(name, ref) }
+                retried.await()
+
+                leases.leave("office-service", "node-0", "office#access")
+                val walking = checkNotNull(node.context("office").accessWalking)
+                eventually { walking.ownWalk(type)?.completed == true }
+                writes.complete(Unit)
+                retry.await().assert().isEqualTo(RetryOutcome.RESOLVED)
+                val expected = AccessValues.ofStream(mapOf("department" to "new-sales"), Scope("alice"))
+                log.read(ref).toList().map { it.access }.assert().containsExactly(expected)
+                written.accessOf(ref, 1).assert().isEqualTo(expected)
+            } finally {
+                node.stop()
             }
         }
 

@@ -64,7 +64,7 @@ Tags are written as `name=value`; a tag without a value takes the value its name
 
 | Metric | Type | Tags | Measures |
 | --- | --- | --- | --- |
-| `wow.access.stamped` | Counter | `wow.context`, `wow.aggregate.name`, `wow.reason` | Streams stamped with their aggregate's current access attributes: `change` (a commit changed them, so the streams before it take them), `walk` (the type's access walk), `catch-up` (`wow.access` read a stream without them after the walk's heads) |
+| `wow.access.stamped` | Counter | `wow.context`, `wow.aggregate.name`, `wow.reason` | Streams stamped with their aggregate's current access attributes: `change` (a commit changed them, so the streams before it take them), `walk` (the type's access walk), `catch-up` (`wow.access` read a stream without them after the walk's heads, or a retry handled what a parking of `wow.access` or a stamping Sink held back) |
 | `wow.access.stamp.duration` | Timer | `wow.context`, `wow.aggregate.name`, `wow.reason` | How long stamping one aggregate's history took: `change`, `walk`, `catch-up` |
 | `wow.access.walked` | Counter | `wow.context`, `wow.aggregate.name` | Aggregates the type's access walk stamped on this node |
 | `wow.maintenance.skipped` | Counter | `wow.context`, `wow.aggregate.name`, `wow.kind` | Aggregates of the type the background work on its histories could not read and parked for an operator, once per parking, by the work: `access-walk` or `snapshot-rewrite` ([Rebuild and Replay](../operate/replay#access-attributes)). A retry or a skip does not lower it; the parked gauge counts those still parked |

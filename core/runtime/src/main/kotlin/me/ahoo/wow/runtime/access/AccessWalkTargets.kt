@@ -1,0 +1,77 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.access
+
+import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.StorageTimeoutException
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessStamp
+import me.ahoo.wow.spi.access.AccessStamps
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * The stores of each type's history an [AccessWalking] stamps besides its log ([AccessWalking.target]), at most [batch]
+ * streams in one stamp: the indices of its streams, which Sinks write.
+ */
+internal class AccessWalkTargets(
+    private val batch: Int,
+    /** Whether an aggregate whose stamps a store refuses is skipped, not the run stopped. */
+    private val isolates: Boolean,
+    /** Runs the stamps of an aggregate, skipped when they fail in a way no retry changes. */
+    private val attempt: suspend (AggregateRef, suspend () -> Unit) -> Boolean,
+) {
+    private val stores = ConcurrentHashMap<AggregateType, MutableList<AccessStamps>>()
+
+    fun add(type: AggregateType, store: AccessStamps) {
+        stores.computeIfAbsent(type) { CopyOnWriteArrayList() } += store
+    }
+
+    fun of(type: AggregateType): List<AccessStamps> = stores[type].orEmpty()
+
+    /** Writes [stamp] to each store of its type. */
+    suspend fun stamp(stamp: AccessStamp) = of(stamp.ref.type).forEach { it.stampAllIn(listOf(stamp), batch) }
+
+    /** Writes [stamps], a page's of [type], to each of its stores; false when there is nothing to write or none. */
+    suspend fun flush(type: AggregateType, stamps: List<AccessStamp>): Boolean {
+        val written = of(type)
+        if (written.isEmpty() || stamps.isEmpty()) return false
+        written.forEach { flush(it, stamps) }
+        return true
+    }
+
+    // Isolates an unrecoverable failure of a store to its aggregate.
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun flush(store: AccessStamps, stamps: List<AccessStamp>) {
+        if (stamps.size == 1) {
+            attempt(stamps.single().ref) { store.stampAllIn(stamps, batch) }
+            return
+        }
+        try {
+            store.stampAllIn(stamps, batch)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (!isolatable(failure)) {
+                throw failure
+            }
+            stamps.forEach { stamp -> attempt(stamp.ref) { store.stampAllIn(listOf(stamp), batch) } }
+        }
+    }
+
+    private fun isolatable(failure: Exception): Boolean = isolates && !PacedWalk.refused(failure) &&
+        failure !is StorageUnavailableException && failure !is StorageTimeoutException
+}
