@@ -2289,6 +2289,7 @@ const enCatalogue: {
     'dashboard.click.board-filter-unknown': string;
     'dashboard.click.board-filter-mismatch': string;
     'dashboard.click.board-source-unknown': string;
+    'dashboard.click.board-fixed-not-carried': string;
     'label.filters.bar': string;
     'label.filters.required': string;
     'label.filters.clear': string;
@@ -4031,6 +4032,7 @@ const enCatalogue: {
     'label.value.mixed-currencies': string;
     'label.export.currency-column': string;
     'label.analysis.missing-group': string;
+    'label.value.blank': string;
     'label.chart.ongoing': string;
     'label.summary.of': string;
     'label.analysis.row-count': string;

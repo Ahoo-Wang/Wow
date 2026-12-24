@@ -241,9 +241,12 @@ describe('memorySource', () => {
         const page = {
           filter: where,
           sort,
-          pagination: { index: 1, size: 5000 },
+          pagination: { index: 1, size: 100 },
         };
         expect(await indexed.paged(page)).toEqual(await plain.paged(page));
+        expect(await indexed.cursor({ filter: where, sort })).toEqual(
+          await plain.cursor({ filter: where, sort }),
+        );
         const totals = query(
           [
             count(),
@@ -268,12 +271,11 @@ describe('memorySource', () => {
     );
 
     it('reads the rows oldest first when the query has no sort', async () => {
-      const { list } = await indexed.paged({
+      const { list } = await indexed.cursor({
         filter: {
           op: FilterOperator.DELETION,
           state: DeletionState.ALL,
         } as FilterExpression,
-        pagination: { index: 1, size: 5000 },
       });
       const times = list.map(row => row.firstEventTime as number);
       expect(times).toEqual([...times].sort((left, right) => left - right));

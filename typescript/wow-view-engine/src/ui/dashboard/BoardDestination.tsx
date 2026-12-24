@@ -121,6 +121,7 @@ export function BoardDestination({
   tab,
   onTab,
   missing,
+  hasFixed = false,
   onPick,
   ids,
 }: {
@@ -136,6 +137,8 @@ export function BoardDestination({
   onTab(tab: string): void;
   /** Whether 完成 was pressed without a board to open. */
   missing: boolean;
+  /** Whether this dashboard carries a fixed scope that will not carry over (#10574). */
+  hasFixed?: boolean;
   onPick(): void;
   ids: string;
 }) {
@@ -167,6 +170,13 @@ export function BoardDestination({
           <FieldError>{messages.label('label.click.board-missing')}</FieldError>
         )}
       </Field>
+      {hasFixed && (
+        <LineAlert tone="info" frame="bare" data-slot="click-board-fixed">
+          <AlertTitle>
+            {messages.label('dashboard.click.board-fixed-not-carried')}
+          </AlertTitle>
+        </LineAlert>
+      )}
       {read.status === 'loading' && (
         <div
           role="status"

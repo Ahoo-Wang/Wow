@@ -368,6 +368,7 @@ export function DashboardBoard({
           onClose={() => setClicking(closing)}
           finalFocus={() => returnTo(clicking?.what ?? null)}
           routed={onNavigate !== undefined}
+          hasFixed={(fixed?.length ?? 0) > 0}
         />
         <ContentEditor
           target={content?.what ?? null}

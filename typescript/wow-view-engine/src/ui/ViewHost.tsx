@@ -214,6 +214,13 @@ export function ViewHost({
       ...(own ? { router: own } : {}),
       ...(messages ? { textWords: messages } : {}),
     });
+    return () => {
+      activeSurfaceHost.setHostContext({
+        ...(engine ? { engine: undefined } : {}),
+        ...(own ? { router: undefined } : {}),
+        ...(messages ? { textWords: undefined } : {}),
+      });
+    };
   }, [activeSurfaceHost, engine, own, messages]);
   const content = (
     <ViewEngineProvider

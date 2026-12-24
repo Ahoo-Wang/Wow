@@ -25,7 +25,12 @@ import type { RecordData } from '../model/record.js';
 import type { ViewSource } from '../runtime/source.js';
 import { summarise } from './aggregate.js';
 import { atNow, withDeletionDefault } from './filter.js';
-import { invalidCursor } from './refusal.js';
+import {
+  checkAggregationBudget,
+  checkCursorBudget,
+  checkPagedBudget,
+  invalidCursor,
+} from './refusal.js';
 import { valueAt } from './values.js';
 
 /**
@@ -100,6 +105,7 @@ export function memorySource(
   return {
     paged: asked =>
       settled(() => {
+        checkPagedBudget(asked);
         const query = atNow(asked, clock, units);
         const matched = matchedIn(table, query.filter, query.sort);
         const { index, size } = query.pagination ?? DEFAULT_PAGINATION;
@@ -113,6 +119,7 @@ export function memorySource(
       }),
     cursor: asked =>
       settled(() => {
+        checkCursorBudget(asked);
         const query = atNow(asked, clock, units);
         const matched = matchedIn(table, query.filter, query.sort);
         const start = cursorStart(query.cursor);
@@ -124,6 +131,7 @@ export function memorySource(
       }),
     aggregate: asked =>
       settled(() => {
+        checkAggregationBudget(asked);
         // Keyed by the moment asked about, not by the words 「晚于现在」.
         const query = atNow(asked, clock, units);
         if (!options.remember) return { rows: aggregateOver(table, query) };

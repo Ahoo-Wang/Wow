@@ -106,6 +106,12 @@ export const COMPARISON_SIGN: Readonly<Record<ComparisonOperatorName, string>> =
     [ComparisonOperators.NE]: '≠',
   };
 
+/**
+ * The English word for the empty string (`''`) where a condition or a group
+ * names it as a value rather than through `IS_EMPTY_STRING` (#10560).
+ */
+export const BLANK_TEXT = '(blank)';
+
 /** The three answers of a deletion condition, as the reader chose them. */
 export const DELETION_TEXT: Readonly<Record<DeletionState, string>> = {
   [DeletionStates.ACTIVE]: 'Not deleted',
