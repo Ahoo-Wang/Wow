@@ -51,10 +51,10 @@ import kotlin.random.Random
  *
  * State touched from several coroutines is guarded by this object's monitor; the sections under it never suspend.
  *
- * When an entry carries a wait context whose next hop is this subscription, the worker signals the waiting node once
- * the entry is done with: handled, or passed over by the filter, SUCCEEDED; parked, FAILED; a rejection the handler
- * met ([HandledEntry.rejection], [HandlingRejectedException]), REJECTED with its error, whether it handled it or
- * parked. The signal is a side path: it never fails the entry nor holds the checkpoint.
+ * When an entry carries a wait context whose next hop is this subscription, whoever handles, passes over, or holds it
+ * — live or in a parked retry — signals the waiting node once it is done with ([WaitHops.signal]). A skipped copy of
+ * an entry already handled signals nothing, so it never answers with an empty success (#10766). The signal is a side
+ * path: it never fails the entry nor holds the checkpoint.
  *
  * A handler that fails is retried, then parks its aggregate; one that fails with a [HandlingRejectedException], a
  * business outcome, or with an unrecoverable failure, parks it at once (the latter marked
@@ -251,7 +251,7 @@ internal class SubscriptionWorker(
         parkCoordinator::tellParked,
         parkCoordinator::awaitUnrecordedInRetry,
         parkCoordinator::drainRetriedLocked,
-        parkCoordinator::signalSkipped,
+        hops,
         ::rememberRetried,
         heldEntries,
         parking,
@@ -383,7 +383,7 @@ internal class SubscriptionWorker(
                 cursorLeaderEpoch = epoch
             }
             cursor = entry.position.sequence
-            val passed = if (fastSkipOnly) {
+            val answers = if (fastSkipOnly) {
                 val before = watermark
                 watermark = cursor
                 if (epoch != null) watermarkLeaderEpoch = epoch
@@ -395,19 +395,19 @@ internal class SubscriptionWorker(
                 pending.addLast(slot)
                 outstanding.set(pending.size)
                 val gap = gapOf(entry)
+                val passes = !takes || passesOverLive(entry)
                 // A copy of what a retry handled is never held back: that retry may wait for it to complete (#8967).
-                val passes = !takes || passesOverLive(entry) ||
-                    parking.retriedCopy(entry.stream.ref, source.ordinalOf(entry))
-                val held = gap == null && !passes && parkedAt(entry)
-                val skipped = gap == null && (passes || held)
+                val copy = !passes && parking.retriedCopy(entry.stream.ref, source.ordinalOf(entry))
+                val held = gap == null && !passes && !copy && parkedAt(entry)
+                val skipped = gap == null && (passes || copy || held)
                 when {
                     held -> heldEntries.addLocked(LaneItem.Live(entry, slot))
                     skipped -> completeLocked(slot)
                     else -> dispatchAction = enqueueLocked(entry.stream.ref, LaneItem.Live(entry, slot, gap), false)
                 }
-                skipped
+                skipped && !copy
             }
-            if (passed && (waitsHere || hops.toldOfHeld)) {
+            if (answers && (waitsHere || hops.toldOfHeld)) {
                 signalParked = parkedAt(entry)
                 shouldSignal = waitsHere || signalParked
             }

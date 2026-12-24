@@ -60,6 +60,9 @@ internal class WaitHops(
      *
      * An entry that waits for no hop of this subscription and that its aggregate's park holds ([parked]) is told to a
      * subscription that asks ([held]): the command intake, whose waits name the hops after it, not its own.
+     *
+     * Called by whoever handles, passes over, or holds the entry — live or in a parked retry ([ParkedRetryRun]). A
+     * skipped copy of an entry already handled never calls this, so it never answers with an empty success (#10766).
      */
     @Suppress("TooGenericExceptionCaught") // A signal is best effort: whatever fails, the entry is done with.
     suspend fun signal(entry: SourcedEntry, handled: Result<HandledEntry>, parked: Boolean = false) {

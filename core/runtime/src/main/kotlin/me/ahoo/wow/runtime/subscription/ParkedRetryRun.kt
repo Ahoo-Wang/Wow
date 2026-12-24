@@ -40,9 +40,9 @@ internal class ParkedRetryRun(
     /** Waits for the stored checkpoint to pass an unrecorded entry before running the next (#8967). */
     private val awaitUnrecorded: suspend (AggregateRef, Lane<LaneItem>, Long, SourcedEntry) -> Unit,
     /** Completes live copies already queued in the lane up to an unrecorded entry before returning to hold (#8967). */
-    private val drainRetried: (Lane<LaneItem>, Long, Long) -> List<SourcedEntry>,
-    /** Signals wait hops of drained skipped live entries outside the monitor (#8967). */
-    private val signalSkipped: (List<SourcedEntry>) -> Unit,
+    private val drainRetried: (Lane<LaneItem>, Long, Long) -> Unit,
+    /** Signals wait hops for entries this retry handles, passes over, or stops at (#10766). */
+    private val hops: WaitHops,
     /** Records the highest ordinal handled by a retry on a repeating source so later duplicates stay skipped (#8426). */
     private val rememberRetried: (AggregateRef, Long) -> Unit,
     /** What the worker holds back, released when a retry's parking is gone that the worker did not hold (#10760). */
@@ -160,6 +160,7 @@ internal class ParkedRetryRun(
         suspend fun step(entry: SourcedEntry): Throwable? {
             last = entry
             if (!subscription.takes(entry.stream) || passesOver(entry)) {
+                hops.signal(entry, Result.success(HandledEntry.NOTHING))
                 return null
             }
             unrecorded?.let { pending ->
@@ -168,6 +169,9 @@ internal class ParkedRetryRun(
                 unrecorded = null
             }
             val handled = handling.handle(entry, lane, parkedRetry = true)
+            if (handled.isSuccess) {
+                hops.signal(entry, handled)
+            }
             if (handled.getOrNull()?.unrecorded == true) {
                 unrecorded = entry
             }
@@ -194,16 +198,15 @@ internal class ParkedRetryRun(
             pass.item.result.complete(RetryOutcome.PARKED)
             return null
         }
-        val signaled = synchronized(lock) {
+        synchronized(lock) {
             // As the ledger held it, for the marks ([ResolutionMarks]).
             parking.resolved(ref, pass.removed ?: pass.parked)
             retried?.let {
                 parking.retried(ref, it.ordinal, it.sequence)
                 rememberRetried(ref, it.ordinal)
             }
-            pass.unrecorded?.let { drainRetried(pass.lane, Long.MIN_VALUE, source.ordinalOf(it)) }.orEmpty()
+            pass.unrecorded?.let { drainRetried(pass.lane, Long.MIN_VALUE, source.ordinalOf(it)) }
         }
-        signalSkipped(signaled)
         pass.item.result.complete(RetryOutcome.RESOLVED)
         return pass.unrecorded?.position?.sequence
     }
@@ -284,6 +287,7 @@ internal class ParkedRetryRun(
         if (item.replay && changed) {
             tellParked(reparked)
         }
+        hops.signal(stopped.entry, Result.failure(stopped.failure))
         return reparked
     }
 

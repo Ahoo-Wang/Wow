@@ -76,7 +76,10 @@ internal interface LaneOps<I, L : AttemptSlot> {
 }
 
 /** An entry a lane took: its worker's [item], whether the lane [skipped] it, and whether it was [parked] there. */
-internal class Taken<I>(val item: I, val entry: SourcedEntry, val skipped: Boolean, val parked: Boolean)
+internal class Taken<I>(val item: I, val entry: SourcedEntry, val skipped: Boolean, val parked: Boolean) {
+    /** Whether this entry is a skipped copy of one already handled (not held behind a park, #10766). */
+    val copy: Boolean get() = skipped && !parked
+}
 
 /**
  * How a lane runs its live entries together, for a subscription that does not run each alone: one that
@@ -114,10 +117,9 @@ internal class LaneRuns<I, L : AttemptSlot>(
         result.exceptionOrNull()?.let { ops.park(handled.first().entry, it) }
         ops.settle(batch, result.isSuccess, lane, emptyList())
         batch.forEach {
-            if (it.skipped) {
-                hops.signal(it.entry, Result.success(HandledEntry.NOTHING), it.parked)
-            } else {
-                hops.signal(it.entry, result)
+            when {
+                !it.skipped -> hops.signal(it.entry, result)
+                it.parked -> hops.signal(it.entry, Result.success(HandledEntry.NOTHING), parked = true)
             }
         }
     }
@@ -154,7 +156,9 @@ internal class LaneRuns<I, L : AttemptSlot>(
             rest.forEach { ops.held(it.item)?.abandoned() }
         }
         settled.forEach {
-            hops.signal(it.entry, Result.success(HandledEntry.NOTHING), it.skipped && it.parked)
+            if (!it.copy) {
+                hops.signal(it.entry, Result.success(HandledEntry.NOTHING), it.skipped && it.parked)
+            }
         }
         failing?.let { ops.handleAlone(it.item, lane) }
     }
