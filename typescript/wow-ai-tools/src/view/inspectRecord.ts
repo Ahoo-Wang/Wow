@@ -421,12 +421,20 @@ export function buildRecordInspect(options: {
         }
       : undefined;
 
+  const detailRow =
+    !closed && detail && detail.openKey !== null
+      ? detail.record
+        ? { key: detail.openKey, data: detail.record }
+        : (listed.find(row => row.key === detail.openKey) ?? null)
+      : null;
+
   const actionsOut =
     include.has('actions') && (declaredActions || actionProvider)
       ? buildRecordActionsSummary({
           declaredActions: actionsOver(declaredActions, runtime),
           actionProvider,
           allRows: listed,
+          detailRow,
           selectedKeys: shownSelection,
           actionRowKeys,
           now: runtime.environment.now(),
