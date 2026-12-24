@@ -140,7 +140,9 @@ import kotlin.time.Duration.Companion.seconds
  *    takes the receipt, handles the command again: a rejection is decided again, on the state its aggregate's later
  *    commands of the topic were held from unless a commit reached it another way (then it may commit, and sends a
  *    receipt only when the record asked for a commit's), and a commit, which the log holds, is answered as a
- *    duplicate, sending its receipt, also when the node's validators refuse the command by now (#10852).
+ *    duplicate, sending its receipt, also when the node's validators refuse the command by now (#10852), unless a
+ *    non-validator admission check (caller admission, a call permit, an authorizer, or an unreadable body) refuses the
+ *    record before validation.
  *    A skip drops the receipt: the sender's saga never hears of the command.
  *
  * An aggregate type or command type the context does not know is the sender's mistake, or a contract the sender has

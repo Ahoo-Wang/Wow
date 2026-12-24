@@ -13,14 +13,22 @@
 
 package me.ahoo.wow.runtime.admission
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.spi.id.AggregateIdGenerator
 import me.ahoo.wow.spi.id.IdGenerators
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 
@@ -143,6 +151,36 @@ class RefusedRetriesTest : CommandGatewayFixtures() {
             gateway.execute(creating).assertDuplicateOf(first)
 
             commands.assert().containsExactly(decidedOnce)
+        }
+
+    @Test
+    fun `a refused retry whose kernel check is undecidable fails as command unknown at the gateway`(): Unit =
+        runBlocking {
+            val base = gateway(committed = CommittedRequests.of(reads))
+            base.execute(request("OpenCart", "{}", requestId = "r-open", wait = WaitPlan.COMMITTED))
+                .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            val transfer = request(
+                Lifecycle.TRANSFER_OWNER,
+                """{"ownerId":"bob"}""",
+                requestId = "r-transfer",
+                wait = WaitPlan.COMMITTED,
+            )
+            base.execute(transfer).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            val missingHistory = object : EventLog by log {
+                override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                    emptyFlow()
+            }
+            val undecidable = gateway(
+                validators = listOf(REFUSING),
+                coordinator = coordinator(executor = Executor(Kernel(missingHistory))),
+                committed = CommittedRequests.of(reads),
+            )
+
+            val failed = undecidable.execute(transfer)
+
+            failed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            failed.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            failed.error!!.violations.assert().isEmpty()
         }
 
     private companion object {

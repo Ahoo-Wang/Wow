@@ -240,6 +240,17 @@ class RefusedRetriesSecurityTest : CommandGatewayFixtures() {
         reads.lookups.assert().isEmpty()
     }
 
+    /** A voided request holds no scope and says nothing committed, matching the kernel. */
+    @Test
+    fun `a stranger's refused command on a voided request id answers request-voided without leaking a commit`(): Unit =
+        runBlocking {
+            log.voidRequest(model.type.ref(TENANT, "cart-1"), "r-void-stranger")
+            val gateway = refusing()
+
+            gateway.execute(request(caller = bob, requestId = "r-void-stranger"))
+                .assertRefused(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        }
+
     private companion object {
         const val USED = "r-used"
     }

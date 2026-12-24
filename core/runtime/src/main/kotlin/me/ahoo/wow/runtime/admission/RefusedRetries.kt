@@ -38,12 +38,15 @@ import me.ahoo.wow.spi.log.RequestLookup
  *    validators' refusal, word for word what an unused request id gets: it tells no caller of another's commit.
  * 3. A request that was voided is refused for good, as every attempt of it is ([CreationIds.voided]).
  *
- * A lookup that fails is thrown, never answered as the refusal: whether the request committed is not known.
+ * A lookup that fails is thrown, never answered as the refusal: whether the request committed is not known. The lookup
+ * reads the log outside the aggregate's lane, so a first attempt that is still in flight has not yet committed and is
+ * not seen here; outside clients keep the request id until `settlesCommand` is true, while sagas, intake, and timers
+ * still take a validator's refusal while the first attempt is in flight as final.
  *
  * Admission asks here for its validators' refusals alone. What it refuses a caller for (its authorizer, before or after a
  * transformation, a call permit, a platform role, a tenant) comes before any store is read, and says nothing of what a
- * caller who may no longer reach the aggregate once committed. What it refuses as malformed, too long or unaddressed is
- * looked up neither: it is no request that could have committed as it is.
+ * caller who may no longer reach the aggregate once committed. Malformed, unreadable, too-long, unaddressed, or
+ * transformer-refused commands (#10876) are not looked up either, even where a release tightened a schema or limit.
  */
 internal class RefusedRetries(private val creations: CreationIds) {
     /**

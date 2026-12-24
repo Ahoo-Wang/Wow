@@ -44,6 +44,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.RejectionLog
+import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.ZeroAwaitingCounter
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.BodyId
@@ -497,6 +498,9 @@ class CommandGateway @InternalWowApi constructor(
         } catch (unavailable: StorageUnavailableException) {
             logger.warn(unavailable) { "Request ${facts.requestId} was not admitted: a store is unavailable." }
             facts.refuse(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE, CommandResult.Status.FAILED)
+        } catch (unknown: RetryCheckUnknownException) {
+            logger.warn(unknown) { "Request ${facts.requestId} committed, but its retry could not be decided." }
+            facts.refuse(FrameworkCodes.COMMAND_UNKNOWN, RETRY_UNKNOWN, CommandResult.Status.FAILED)
         }
     }
 
@@ -671,6 +675,9 @@ class CommandGateway @InternalWowApi constructor(
 
         /** Fixed detail when a store is unavailable at admission, keeping backend specifics in the log. */
         private const val STORAGE_UNAVAILABLE: String = "The storage is unavailable."
+
+        /** Fixed detail when a committed retry's duplicate check is undecidable, keeping internals in the log. */
+        private const val RETRY_UNKNOWN: String = "The outcome of this request is not known."
 
         private val logger = KotlinLogging.logger {}
 
