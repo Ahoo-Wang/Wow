@@ -14,7 +14,10 @@
 package me.ahoo.wow.test
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.client.CommandRequest
@@ -32,6 +35,7 @@ import org.junit.jupiter.api.Timeout
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -104,6 +108,45 @@ class BlockingTimeoutSpecTest {
         reactorSpec(listOf(failing)) {
             givenAggregate(orderModel, "order-1", OrderPlaced(10))
             // Not the copy coroutines' stack-trace recovery makes as it leaves the timeout's scope.
+            whenEvent(OrderPaid(1)) { expectParked().assert().isSameAs(refused) }
+        }
+    }
+
+    @Test
+    fun `a coroutine a handler launched on its context should fail it under its timeout, not pass for one`() {
+        childFails(timeout = 5.seconds)
+    }
+
+    @Test
+    fun `a fatal error from a handler's launched coroutine should propagate out of a timed specification`() {
+        val fatal = OutOfMemoryError("child fatal under timeout")
+        val retry = HandlerRetry(maxAttempts = 1, timeout = 5.seconds)
+        val failing = ProcessorBinding.react("Notifier", "onPaid", Order::class.java, retry = retry) { _, _ ->
+            CoroutineScope(currentCoroutineContext()).launch { throw fatal }.join()
+        }
+        val thrown = runCatching {
+            reactorSpec(listOf(failing)) {
+                givenAggregate(orderModel, "order-1", OrderPlaced(10))
+                whenEvent(OrderPaid(1)) { expectParked() }
+            }
+        }.exceptionOrNull()
+        thrown.assert().isSameAs(fatal)
+    }
+
+    @Test
+    fun `a coroutine a handler with no timeout launched on its context should fail it`() {
+        childFails(timeout = Duration.INFINITE)
+    }
+
+    /** A handler with [timeout] joins a coroutine it launched on its own context, which fails (#10761). */
+    private fun childFails(timeout: Duration) {
+        val refused = Refused("order-1 is refused in a child")
+        val retry = HandlerRetry(maxAttempts = 1, timeout = timeout)
+        val launching = ProcessorBinding.react("Notifier", "onPaid", Order::class.java, retry = retry) { _, _ ->
+            CoroutineScope(currentCoroutineContext()).launch { throw refused }.join()
+        }
+        reactorSpec(listOf(launching)) {
+            givenAggregate(orderModel, "order-1", OrderPlaced(10))
             whenEvent(OrderPaid(1)) { expectParked().assert().isSameAs(refused) }
         }
     }

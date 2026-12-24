@@ -13,9 +13,11 @@
 
 package me.ahoo.wow.test
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -43,10 +45,13 @@ import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.kernel.MemberCallRejectedException
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
+import me.ahoo.wow.kernel.cancellationOf
 import me.ahoo.wow.kernel.committedContextOf
 import me.ahoo.wow.kernel.contextOf
+import me.ahoo.wow.kernel.failureOf
 import me.ahoo.wow.kernel.invokeShared
 import me.ahoo.wow.kernel.rejectionContextOf
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.test.ProcessorSpec.Handled
@@ -328,27 +333,33 @@ internal class ProcessorHandling(
     }
 
     /**
-     * [call] within [timeout]; null once it ran out. A failure leaves as [call] threw it, not as the copy coroutines'
-     * stack-trace recovery (on with assertions) makes of it out of the timeout's scope, as the runtime's attempt does.
+     * [call] within [timeout]; null once it ran out. A failure leaves as [call], or a coroutine it launched on its
+     * context, threw it, as the runtime's attempt does ([failureOf]).
      */
     @Suppress("TooGenericExceptionCaught") // Rethrown as it is, whatever it is.
     private suspend fun <T> within(timeout: Duration, call: suspend () -> T): T? {
-        var thrown: Throwable? = null
-        var cancelled = false
+        var attempt: Job? = null
+        var timedOut = false
         return try {
             withTimeoutOrNull(timeout) {
+                val job = coroutineContext.job
+                attempt = job
                 try {
                     call()
                 } catch (failure: Throwable) {
-                    thrown = failure
-                    cancelled = !currentCoroutineContext().isActive
+                    // Read while the scope runs: once it ended, it names what it ended with, not what cancelled it.
+                    timedOut = cancellationOf(job) is TimeoutCancellationException
                     throw failure
                 }
             }
         } catch (failure: Throwable) {
-            // Whatever a handler cancelled by its timeout threw, wrapping the cancellation say, the timeout wins.
-            currentCoroutineContext().ensureActive()
-            if (cancelled) null else throw thrown ?: failure
+            val ended = attempt?.let { failureOf(it, failure) } ?: failure
+            if (!Fatals.isFatal(ended)) {
+                currentCoroutineContext().ensureActive()
+                // Whatever a handler cancelled by its timeout threw, wrapping the cancellation say, the timeout wins.
+                if (timedOut) return null
+            }
+            throw ended
         }
     }
 

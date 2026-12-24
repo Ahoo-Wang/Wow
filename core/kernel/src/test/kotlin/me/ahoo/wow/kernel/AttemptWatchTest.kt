@@ -16,6 +16,7 @@ package me.ahoo.wow.kernel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -26,6 +27,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -276,6 +278,136 @@ class AttemptWatchTest {
         thrown.exceptionOrNull().assert().isSameAs(refused)
     }
 
+    /** Launches [work] on the attempt's own context, outside any scope of the attempt's making (#10761). */
+    private suspend fun child(
+        start: CoroutineStart = CoroutineStart.DEFAULT,
+        work: suspend CoroutineScope.() -> Unit,
+    ): Job = CoroutineScope(currentCoroutineContext()).launch(start = start, block = work)
+
+    /** What an attempt running [block] fails with; null when it is answered, as one the watch timed out is. */
+    private suspend fun thrownBy(block: suspend () -> Unit): Throwable? = withTimeout(WITHIN) {
+        scope.async { runCatching { watch.run(AttemptSlot()) { block() } }.exceptionOrNull() }.await()
+    }
+
+    @Test
+    fun `a child an attempt joined should fail it with the child's own failure, not as a timeout`(): Unit =
+        runBlocking {
+            val refused = Refused("the child is refused")
+            thrownBy { child { throw refused }.join() }.assert().isSameAs(refused)
+        }
+
+    @Test
+    fun `a child's fatal error should leave the attempt, not pass for a timeout`(): Unit = runBlocking {
+        val fatal = OutOfMemoryError("The child ran out of memory.")
+        thrownBy { child { throw fatal }.join() }.assert().isSameAs(fatal)
+    }
+
+    @Test
+    fun `a child's fatal error that comes second should leave the attempt, whatever failed it first`(): Unit =
+        runBlocking {
+            val fatal = OutOfMemoryError("The second child ran out of memory.")
+            val thrown = thrownBy {
+                // Undispatched: it waits by the time the other child's failure cancels it, so its error comes second.
+                val second = child(CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } catch (cancelled: CancellationException) {
+                        throw fatal
+                    }
+                }
+                child { throw Refused("the first child is refused") }
+                second.join()
+            }
+            thrown.assert().isSameAs(fatal)
+        }
+
+    @Test
+    fun `a fatal error suppressed in what a scope ended with, or in what it threw, should come first`() {
+        val fatal = OutOfMemoryError("Suppressed.")
+        val refused = Refused("the scope ended with it")
+        val job = Job().apply { completeExceptionally(refused) }
+        val copy = Refused("the scope threw its copy")
+        failureOf(job, copy).assert().isSameAs(refused)
+
+        copy.addSuppressed(fatal)
+        failureOf(job, copy).assert().isSameAs(fatal)
+        refused.addSuppressed(fatal)
+        failureOf(job, Refused("another copy, with nothing suppressed")).assert().isSameAs(fatal)
+    }
+
+    @Test
+    fun `an attempt should run until its children ended, and be timed out while one still runs`(): Unit = runBlocking {
+        val slot = AttemptSlot()
+        // Undispatched: the block has returned once async does, and the attempt waits for its child alone.
+        val call = scope.async(start = CoroutineStart.UNDISPATCHED) {
+            watch.run(slot) {
+                child { awaitCancellation() }
+                "returned"
+            }
+        }
+        slot.running.assert().isTrue()
+
+        advance(TIMEOUT)
+        watch.sweep(listOf(slot))
+        withTimeout(WITHIN) { call.await() }.assert().isNull()
+        slot.running.assert().isFalse()
+    }
+
+    @Test
+    fun `a child that fails once the attempt's block returned should fail it with the child's own failure`(): Unit =
+        runBlocking {
+            val refused = Refused("the child is refused late")
+            val release = CompletableDeferred<Unit>()
+            // Undispatched, as above: the child fails only after the block returned.
+            val thrown = scope.async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching {
+                    watch.run(AttemptSlot()) {
+                        child {
+                            release.await()
+                            throw refused
+                        }
+                        "returned"
+                    }
+                }.exceptionOrNull()
+            }
+            thrown.isActive.assert().isTrue()
+            release.complete(Unit)
+            withTimeout(WITHIN) { thrown.await() }.assert().isSameAs(refused)
+        }
+
+    @Test
+    fun `an attempt that cancels its own context should fail with that cancellation, not as a timeout`(): Unit =
+        runBlocking {
+            val gaveUp = CancellationException("The attempt gave itself up.")
+            val thrown = thrownBy {
+                currentCoroutineContext().cancel(gaveUp)
+                awaitCancellation()
+            }
+            thrown.assert().isSameAs(gaveUp)
+        }
+
+    @Test
+    fun `a child that fails as the timeout cancels it should leave its attempt timed out`(): Unit = runBlocking {
+        val slot = AttemptSlot()
+        val entered = CompletableDeferred<Unit>()
+        val call = scope.async {
+            watch.run(slot) {
+                child {
+                    entered.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } catch (cancelled: CancellationException) {
+                        throw Wrapped(cancelled)
+                    }
+                }.join()
+            }
+        }
+        withTimeout(WITHIN) { entered.await() }
+        advance(TIMEOUT)
+        watch.sweep(listOf(slot))
+        withTimeout(WITHIN) { call.await() }.assert().isNull()
+    }
+
     @Test
     fun `a decision's slot should time out at its own bound, and never when it has none`(): Unit = runBlocking {
         val bounded = DecideSlot(TIMEOUT) { now.get() }
@@ -302,6 +434,23 @@ class AttemptWatchTest {
             runCatching { DecideSlot(it) }.exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
         }
     }
+
+    @Test
+    fun `failureOf returns the given failure when the job is still active, and a cancelled caller fails cleanly`(): Unit =
+        runBlocking {
+            val active = Job()
+            val direct = Refused("still active")
+            failureOf(active, direct).assert().isSameAs(direct)
+            active.complete()
+
+            val cancelled = Job().apply { cancel(CancellationException("already stopped")) }
+            val thrown = runCatching {
+                withContext(cancelled) {
+                    watch.run(AttemptSlot()) { "unreachable" }
+                }
+            }.exceptionOrNull()
+            thrown.assert().isInstanceOf(CancellationException::class.java)
+        }
 
     @Test
     fun `the sweep period should be a tenth of the timeout, at least a tenth of a second`() {

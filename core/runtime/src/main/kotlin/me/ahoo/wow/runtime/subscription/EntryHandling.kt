@@ -119,14 +119,7 @@ internal class EntryHandling(
     suspend fun attemptRun(first: SourcedEntry, slot: AttemptSlot, block: suspend () -> RunHandled): RunHandled {
         val probing = if (pause.tryAdmitFast() && throttle.tryAcquireFast()) false else enter(first.stream.ref)
         val handled = try {
-            val watch = watch
-            if (watch == null) {
-                AttemptWatch.unwatched(slot) { block() }
-            } else if (slot is AggregateLanes.Lane<*>) {
-                slot.runWatched(watch, block) ?: RunHandled(0, timeoutOf(first))
-            } else {
-                watch.run(slot) { block() } ?: RunHandled(0, timeoutOf(first))
-            }
+            AttemptWatch.watched(slot) { block() } ?: RunHandled(0, timeoutOf(first))
         } catch (failure: Throwable) {
             if (NodeFatals.isFatal(failure)) {
                 throw failure
@@ -275,17 +268,13 @@ internal class EntryHandling(
             }
         } ?: failure.javaClass.name
 
-    /** One attempt of the handler, recorded in [slot], within the budget's timeout when it has one. */
-    private suspend fun attempt(sourced: SourcedEntry, slot: AttemptSlot, parkedRetry: Boolean = false): HandledEntry {
-        val watch = watch
-        if (watch == null) {
-            return AttemptWatch.unwatched(slot) { decodeAndHandle(sourced, parkedRetry) }
-        }
-        if (slot is AggregateLanes.Lane<*>) {
-            return slot.runWatched(watch) { decodeAndHandle(sourced, parkedRetry) } ?: throw timeoutOf(sourced)
-        }
-        return watch.run(slot) { decodeAndHandle(sourced, parkedRetry) } ?: throw timeoutOf(sourced)
-    }
+    /**
+     * One attempt of the handler, recorded in [slot], in a scope of its own whether the budget has a timeout or not: a
+     * coroutine the handler launched on its context that fails fails the attempt, never the lane (#10761). It is timed
+     * out by the [watch] alone, which sweeps [slot]; with none, nothing does.
+     */
+    private suspend fun attempt(sourced: SourcedEntry, slot: AttemptSlot, parkedRetry: Boolean = false): HandledEntry =
+        AttemptWatch.watched(slot) { decodeAndHandle(sourced, parkedRetry) } ?: throw timeoutOf(sourced)
 
     private fun timeoutOf(sourced: SourcedEntry) =
         HandlerTimeoutException(subscription.name, sourced.stream.ref, sourced.stream.version, retry.timeout)
