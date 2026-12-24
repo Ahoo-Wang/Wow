@@ -59,13 +59,16 @@ internal class AccessWalkClaims(
 
     /**
      * The types a run saw a member of another schema serve while this node's schema's walk was recorded, completed or
-     * not, or none was known: [pending] stays true from the crossing until the second walk completes, which the first
-     * run that sees none left claims over the new heads ([refresh], #7462).
+     * not, or none was known: [pending] stays true from the crossing until the second walk completes, which this node
+     * claims over the new heads once a run sees none left ([reclaim], #7462).
      */
     private val crossed = ConcurrentHashMap<AggregateType, Crossing>()
 
     /** The [heads] of the walk that was crossed; null when this node knew of none, so it may be any it reads later. */
     private class Crossing(val heads: Map<Int, Long>?)
+
+    /** The types whose walk this node claimed again while it was under way, and has not since it completed. */
+    private val restarted = HashSet<AggregateType>()
 
     /** When this node's first run started; null before it. */
     private var since: TimeMark? = null
@@ -154,8 +157,8 @@ internal class AccessWalkClaims(
      * Reads the walk of each type, claiming it for this node's schema as the class says; returns what failed, by type.
      *
      * Once the walk of a newer schema has begun, no node of an older one is to run beside its nodes. One that does all
-     * the same is seen as a rule ([look]): the type stays [pending], and the first run that sees none left claims the
-     * walk again over the log's new heads, also while it is under way, from the start at each return.
+     * the same is seen as a rule ([look]): the type stays [pending], and once a run sees none left, the walk is claimed
+     * again over the log's new heads and starts over, one under way too ([reclaim]).
      *
      * That rests on what a node of this schema saw and still knows, so it is not sure. What is sure rests on the log's
      * record alone: once those nodes are gone, an access revision raised to a number no version has run with, whose
@@ -217,6 +220,10 @@ internal class AccessWalkClaims(
      * another was claimed since, by another node that saw the crossing, and is taken as it is. The crossing goes once
      * the store took the claim, so a failure leaves the type [pending] and the next run claims. Nodes that find the same
      * heads, no stream being appended since, or that knew no walk, each claim it once, within a run of one another.
+     *
+     * A node starts a walk that is under way over once. Crossed again, that walk ends first and is claimed again then:
+     * however often nodes of another schema come and go, a walk ends, and every aggregate is reached.
+     *
      * A type still without a store was not crossed: no node of another schema is left to append to one.
      */
     private suspend fun reclaim(type: AggregateType, crossing: Crossing) {
@@ -228,7 +235,11 @@ internal class AccessWalkClaims(
             return
         }
         if (crossing.heads == null || crossing.heads == walk.heads) {
+            if (!walk.completed && type in restarted) {
+                return
+            }
             record(type, checkNotNull(walksOf(type)), walk.schema, expected = walk.schema)
+            if (walk.completed) restarted -= type else restarted += type
         }
         crossed.remove(type, crossing)
     }

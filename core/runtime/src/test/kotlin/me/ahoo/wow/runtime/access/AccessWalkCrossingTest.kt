@@ -144,6 +144,62 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         }
 
     @Test
+    fun `a walk ends and reaches every aggregate though a node of another schema comes and goes faster than it walks`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            val leases = InMemoryLeaseStore()
+            val time = TestTimeSource()
+            val ids = (1..6).map { "d-$it" }
+            unstamped(log, ids, "sales")
+            var ended = 0
+            // A run walks a page of one aggregate, then its deadline passed.
+            val stepping = object : EventLog by log, AccessWalks by log {
+                override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+                    log.aggregates(type, after, limit).also { time += 2.seconds }
+
+                override suspend fun advance(
+                    type: AggregateType,
+                    expected: AccessWalk,
+                    cursor: String?,
+                    walked: Long,
+                    completed: Boolean,
+                ): Boolean {
+                    if (completed) ended++
+                    return log.advance(type, expected, cursor, walked, completed)
+                }
+            }
+            val walking = walkingOf(
+                stepping,
+                leases,
+                AccessStampOptions(walkBatch = 1, walkRate = 1_000_000, interval = 1.seconds),
+                time,
+            )
+            walking.maintain().assert().isTrue()
+            log.walk(type)!!.walked.assert().isEqualTo(1L)
+
+            // It comes for one run and is gone for the next: the walk starts over once, then ends before it is repeated.
+            suspend fun comesAndGoes(times: Int) = repeat(times) {
+                leases.olderNode()
+                walking.maintain()
+                leases.leave("service", "n-0", members)
+                walking.maintain()
+                walking.pending(type).assert().isTrue()
+            }
+            comesAndGoes(1)
+            log.walk(type)!!.walked.assert().isEqualTo(1L)
+            comesAndGoes(3)
+            ended.assert().isEqualTo(1)
+            ids.forEach { history(log, it).assert().containsExactly(access("sales")) }
+
+            // What it left meanwhile is walked once it stays away.
+            unstamped(log, listOf("d-0"), "hr")
+            comesAndGoes(6)
+            repeat(12) { walking.maintain() }
+            walking.pending(type).assert().isFalse()
+            history(log, "d-0").assert().containsExactly(access("hr"))
+        }
+
+    @Test
     fun `of two nodes that saw a crossing after a completed walk, the second adopts the first's new walk`(): Unit =
         runBlocking {
             val log = InMemoryEventLog()
