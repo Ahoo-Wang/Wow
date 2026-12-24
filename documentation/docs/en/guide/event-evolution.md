@@ -37,7 +37,21 @@ A name is given up for the stored events alone. Where a command holds the class 
 
 ### What an older node does with a new field {#what-an-older-node-does-with-a-new-field}
 
-During a rolling upgrade, an older node that takes an aggregate over reads a newer node's event without the new field and computes the state by its own code. The snapshot it writes says which field was left out ([Snapshot](../reference/protocols#snapshot)), and a newer node does not go on from it: commands and `GET .../state` compute the state from the log there. Snapshot queries, the published stream and the warehouse show the older node's state of that aggregate until its next commit. Where that is not acceptable, raise the event's revision with an upgrade that returns the record unchanged: an older node then stops at the event, and commands on that aggregate fail there until a newer node owns it.
+During a rolling upgrade, an older node that takes an aggregate over reads a newer node's event without the new field and computes the state by its own code. The snapshot it writes says which field was left out ([Snapshot](../reference/protocols#snapshot)), and a newer node does not go on from it: commands and `GET .../state` compute the state from the log there. What the older node wrote and published stays behind until the aggregate's next commit, however, and nothing rewrites it by itself if the aggregate commits no more: the ClickHouse current-state row, the record on the state topic, and whatever other services or your own projections built from them stay as published because the sink's checkpoint has already passed the commit, and snapshot queries still read the stored snapshot until a rebuild. To refill ClickHouse from the log, raise the sink's generation ([Rebuild the warehouse](../operate/clickhouse#rebuild-the-warehouse)); to rebuild stored snapshots, raise `stateRevision` ([Change the state's structure](#change-the-state-s-structure)). Where that window is not acceptable, raise the event's revision with an upgrade that returns the record unchanged: an older node then stops at the event instead of computing and publishing state without the field, and commands on that aggregate fail there until a newer node owns it.
+
+Because the published `schemaFingerprint` carries the same ` without ` suffix (`<fingerprint> without <Event>:<class>.<field>, ...`, or ` without *` for more than 128; [Snapshot](../reference/protocols#snapshot)), one query on the ClickHouse current-state table lists every row with omitted fields after a rollout (including any imported rows that omitted fields; the same suffix appears on `state.schemaFingerprint` on the state topic):
+
+```sql
+SELECT tenant_id, aggregate_id, version, schema_fingerprint
+FROM shop__order__state FINAL
+WHERE schema_fingerprint LIKE '% without %'
+-- To narrow to one field (still keeping overflowed `without *` rows):
+-- AND (
+--   has(splitByString(', ', substring(schema_fingerprint, position(schema_fingerprint, ' without ') + 9)),
+--       'OrderPlaced:com.shop.OrderPlaced.discount')
+--   OR endsWith(schema_fingerprint, ' without *')
+-- )
+```
 
 A node logs one `WARN` for each field it leaves out, naming the event, the class and the field. There are two ways out: finish the upgrade; or, when no release is to read the field any more, name it on the class with `@JsonIgnoreProperties("field")`. `@JsonIgnoreProperties(ignoreUnknown = true)` names no field, so it changes nothing here.
 
