@@ -37,7 +37,7 @@ import {
   type ViewInstance,
   type ViewSource,
 } from '../src/index.js';
-import type { ViewRuntime } from '../src/runtime/index.js';
+import type { RuntimeEnvironment, ViewRuntime } from '../src/runtime/index.js';
 import { useAnalysisEditor, useFilterEditor } from '../src/react/index.js';
 import { useAutoRefresh } from '../src/react/useAutoRefresh.js';
 import {
@@ -54,6 +54,7 @@ import {
   analysisConfig,
   ordersDefinition,
   resourcesOf,
+  testEnvironment,
   testSource,
 } from './fixtures.js';
 import { openTray } from './fixtures/workbench.js';
@@ -167,6 +168,7 @@ interface Opened {
 async function open(
   config: Partial<AnalysisViewConfig> = {},
   others: ViewInstance[] = [],
+  environment?: RuntimeEnvironment,
 ): Promise<Opened> {
   const source = testSource();
   const store = new MemoryViewStore({
@@ -175,6 +177,7 @@ async function open(
   const engine = new ViewEngine({
     resources: resourcesOf([chainedDefinition()], () => source),
     store,
+    ...(environment ? { environment } : {}),
   });
   const workbench = (instanceId: string) => (
     <DataWorkbench
@@ -364,7 +367,11 @@ describe('an expansion level’s gate (#7918)', () => {
    * asked, and the page says that every item would be expanded.
    */
   it('is refused when Apply runs past it open and empty', async () => {
-    const { engine, source } = await open();
+    const { engine, source } = await open(
+      {},
+      [],
+      testEnvironment().environment,
+    );
     await expandItems();
     fireEvent.click(gate());
     const before = asked(source);
@@ -721,7 +728,7 @@ describe('a save past an open, empty condition (#7918)', () => {
   });
 
   it('refuses Apply and save over an open, empty gate', async () => {
-    const { engine, store } = await open();
+    const { engine, store } = await open({}, [], testEnvironment().environment);
     await expandItems();
     fireEvent.click(gate());
 
