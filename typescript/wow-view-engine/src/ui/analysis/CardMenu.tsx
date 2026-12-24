@@ -143,13 +143,11 @@ function NameBox({ name, given, label, onRename, onDone }: CardNameProps) {
  */
 export function CardMenu({
   name,
-  disabled,
   onRename,
   children,
   ref,
 }: {
   name: string;
-  disabled?: boolean;
   /** Starts renaming the card. */
   onRename(): void;
   /** The dimension-only items, after the rename item. */
@@ -169,7 +167,6 @@ export function CardMenu({
             size="icon-xs"
             className="fve:ml-auto"
             data-slot="card-menu"
-            disabled={disabled}
           />
         }
       >

@@ -63,10 +63,8 @@ import { TermTip } from './TermTip.js';
  */
 export function ResultSlot({
   analysis,
-  disabled,
 }: {
   analysis: AnalysisEditorController;
-  disabled?: boolean;
 }) {
   const messages = useViewMessages();
   const having = useHaving(analysis);
@@ -84,16 +82,16 @@ export function ResultSlot({
         />
       }
     >
-      <HavingRows having={having} disabled={disabled} />
-      <TopRow top={top} disabled={disabled} />
+      <HavingRows having={having} />
+      <TopRow top={top} />
       <div
         data-slot="analysis-order"
         className="fve:flex fve:flex-wrap fve:items-center fve:gap-x-6 fve:gap-y-2"
       >
         <SortField analysis={analysis} />
-        <LimitField analysis={analysis} disabled={disabled} />
-        <AddHaving having={having} disabled={disabled} />
-        <AddTop top={top} disabled={disabled} />
+        <LimitField analysis={analysis} />
+        <AddHaving having={having} />
+        <AddTop top={top} />
       </div>
     </EditorSlot>
   );
@@ -183,13 +181,7 @@ function SortField({ analysis }: { analysis: AnalysisEditorController }) {
  * box back. A stored N out of range is marked the same way; admission refuses
  * it too, so the status line says so as well.
  */
-function LimitField({
-  analysis,
-  disabled,
-}: {
-  analysis: AnalysisEditorController;
-  disabled?: boolean;
-}) {
+function LimitField({ analysis }: { analysis: AnalysisEditorController }) {
   const messages = useViewMessages();
   const { locale } = useSurfaceDisplay();
   const errorId = useId();
@@ -227,7 +219,6 @@ function LimitField({
         label={messages.label('label.analysis.row-limit')}
         chrome="box"
         className="fve:w-20"
-        disabled={disabled}
         invalid={invalid}
         describedBy={described.length > 0 ? described.join(' ') : undefined}
         placeholder={formatNumber(fallback, undefined, locale)}
