@@ -208,9 +208,10 @@ const readingOf = (canvas: HTMLElement) =>
  * 审查（2026-09-23）：漏斗贴着边、颜色是按钮的 primary 而不是图表色板、百分比
  * 没说是什么的百分比。四个仓库是四个阶段，从图型网格选中即按行来的顺序画出，
  * 状态行什么也不说；图离结果区左右各留 16px，每一段都在漏斗自己的框里。图表审查
- * （同日 P0-1）：缺省不累计，漏斗读屏表里每一段的数就是切到表格后那个仓库的记录
- * 数。用户（2026-09-25）：画成真正的漏斗——库自己的漏斗，一段一个梯形，上沿的宽
- * 是这一段的数对最大那段的比，下沿收到下一段；段与段之间写流失。
+ * （同日 P0-1）：缺省不累计，漏斗读屏表里每一段的数就是切到表格后那个仓库的金额
+ * （从金额柱状图切入漏斗时延续主指标，不再掉回记录数）。用户（2026-09-25）：画成真
+ * 正的漏斗——库自己的漏斗，一段一个梯形，上沿的宽是这一段的数对最大那段的比，下沿
+ * 收到下一段；段与段之间写流失。
  */
 export const FunnelFromTheRows: Story = {
   ...DisplayBarChart,
@@ -283,8 +284,15 @@ export const FunnelFromTheRows: Story = {
     const stages = readingOf(canvasElement);
     await expect(stages).toHaveLength(4);
     // Each stage's top edge is its number against the largest, from zero:
-    // the path's first two points are its top corners.
-    const measured = stages.map(([, count]) => Number(count));
+    // the path's first two points are its top corners. Switching from
+    // `DisplayBarChart` carries its lead metric (`amount`, formatted as
+    // currency), so strip formatting before comparing against the geometry.
+    const measured = stages.map(([, amount]) => {
+      const value = Number((amount ?? '').replace(/[^0-9.-]/g, ''));
+      expect(Number.isFinite(value)).toBe(true);
+      expect(value).toBeGreaterThan(0);
+      return value;
+    });
     const tops = [...stageMarks]
       .sort(
         (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
@@ -296,9 +304,9 @@ export const FunnelFromTheRows: Story = {
         return Math.abs(x1! - x0!);
       });
     const largest = Math.max(...measured);
-    for (const [index, count] of measured.entries())
+    for (const [index, amount] of measured.entries())
       await expect(
-        Math.abs(tops[index]! / Math.max(...tops) - count / largest),
+        Math.abs(tops[index]! / Math.max(...tops) - amount / largest),
       ).toBeLessThan(0.02);
     // Each stage's name is written inside it or beside it, never a column
     // away: every one within the funnel's frame.
@@ -316,9 +324,9 @@ export const FunnelFromTheRows: Story = {
       }),
     );
     const table = await findDataTable(canvasElement);
-    const counts = readColumn(table, COUNT_HEADER);
+    const amounts = readColumn(table, AMOUNT_HEADER);
     await expect(stages).toEqual(
-      readColumn(table, '仓库').map((name, index) => [name, counts[index]]),
+      readColumn(table, '仓库').map((name, index) => [name, amounts[index]]),
     );
   },
 };

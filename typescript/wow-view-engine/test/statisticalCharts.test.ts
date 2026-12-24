@@ -429,8 +429,15 @@ describe('the boxplot', () => {
       high: '',
     });
     expect(leadMetric(filled)).toBe('amount_p50');
-    // A box is five numbers, not one carried over.
-    expect(switchChartType({ ...filled }, 'bar').cartesian).toBeUndefined();
+    // Unsplit bars never visited still draw all five numbers, and a box is
+    // five numbers, not one carried over.
+    expect(
+      fitChartSlots(
+        switchChartType({ ...filled }, 'bar'),
+        [WAREHOUSE],
+        FIVE,
+      ).cartesian?.series.map(series => series.metric),
+    ).toEqual(FIVE.map(metric => metric.alias));
     expect(
       switchChartType(
         {
