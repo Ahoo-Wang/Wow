@@ -60,7 +60,7 @@ A log table's keys are the position (`partition`, `sequence`), the version (`ten
 SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 ```
 
-**A snapshot table dropped under its record** in `wow_snapshot_table` is not created again: the first statement that misses it, or the next start, records it removed, and it is served no more until its generation is raised (`snapshot.generation`, or `query.snapshot.generation` for a query copy), which creates it again and fills it from the beginning of the log ([A snapshot table removed under its record](./replay#fill-it-again-raise-its-generation)).
+**A snapshot table dropped under its record** in `wow_snapshot_table` is not created again: the first statement that misses it, or the next start, records it removed, and it is served no more until its generation is raised (`snapshot.generation`, or `query.snapshot.generation` for a query copy), which creates it again and fills it from the beginning of the log ([A snapshot table removed under its record](./replay#fill-it-again-raise-its-generation)). Under `ddl: none` its queries are refused while it is missing, and nothing is written to the record, so one put back empty is answered from as it is: [fill it again in this order](./replay#fill-it-again-under-ddl-none).
 
 **Formats.** Every structure claims its format version in `wow_format` before it is created. A structure recorded under another version, or one that exists without a record, is refused: a build of Wow never reads or writes a layout it does not know.
 
@@ -227,7 +227,7 @@ So the table is checked under every `wow.ddl`, `none` included. A node whose sna
 
 Each node holds a few connections for its appends, its subscriptions, its timers and its leases, and more for its queries. The appends wait whenever the pool is exhausted, so give the queries a pool of their own:
 
-- Define a second `DataSource` bean and name it as the store's `query-data-source`: snapshot and `events` queries then draw from it, and never hold a connection an append waits for. It may point at a read replica.
+- Define a second `DataSource` bean and name it as the store's `query-data-source`: snapshot and `events` queries then draw from it, and never hold a connection an append waits for. It may point at a read replica. It must see the store's tables: a query of a table that the store's own `DataSource` sees and this one does not (another database, a `currentSchema` without it, a replica that has not caught up) is refused with `wow.query.dataset-unavailable` (409), which names `query-data-source`. A table neither sees was not made yet, and is answered as empty.
 - Without one, the queries share the appends' pool, and the node bounds them to a quarter of it, at least 2. It lowers the bound while appends slow down or wait for connections, and raises it as they recover, up to half of the pool ([Configuration Keys](../reference/configuration#wow-query-adaptive)).
 
 Count the connections per database before raising each node's pool size:

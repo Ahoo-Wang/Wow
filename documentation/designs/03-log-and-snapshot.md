@@ -131,11 +131,11 @@ PostgreSQL 的请求键在整个类型里唯一，靠的是一个类型只在一
 
 ### 快照表被删就停用，由人抬高 `generation` 才重建
 
-存储在第一次认领时建表并留下记录，此后不再建。记录在、表不在，就是被人删了：记上 `removed`，不再读写它，查询答 `wow.query.dataset-unavailable`，命令从日志重放。要重建，抬高它的代数，从头回填：自己的那份是 `snapshot.generation`，查询副本是 `query.snapshot.generation`。`ddl: none` 下今天不看记录，照样答空（#10345）。
+存储在第一次认领时建表并留下记录，此后不再建。记录在、表不在，就是被人删了：记上 `removed`，不再读写，查询答 `wow.query.dataset-unavailable`，命令从日志重放。要重建，抬高 `snapshot.generation`（查询副本是 `query.snapshot.generation`），从头回填。`ddl: none` 下查询同样拒绝，只是不写记录；没有记录的才答空；重建要先停节点、自己建表。PostgreSQL 上存储有表、`query-data-source` 看不见，也拒绝。
 
-- 没取：缺表就自动补建，订阅早已越过旧的提交，空表会把有的答成没有；每次读写前先查表在不在，健康的表也要多跑一趟
-- 守住：`SnapshotStoreSpec` `SnapshotRemovedTableTest` `PostgresSnapshotTableRemovedTest`
-- 来历：D497、#7276、#7285
+- 没取：缺表就自动补建，空表会把有的答成没有；每次读写前先查，健康的表也多跑一趟（只有 `none` 的 MongoDB 查询这样：语句不报缺，也没有维护去找）
+- 守住：`SnapshotStoreSpec` `SnapshotRemovedTableTest` `PostgresSnapshotTableRemovedTest` `RemovedSnapshotTableSpec` `PostgresUnseenTableTest`
+- 来历：D497、#7276、#7285、#10345
 
 ## 4. 历史状态
 

@@ -301,7 +301,7 @@ class ElasticsearchIndexMappingTest {
 
         listOf(Ddl.NONE, Ddl.VALIDATE).forEach { ddl ->
             val snapshotClient = clientReturning("${names.snapshots(type.context, type.name)}--2", higherSnapshot)
-            val snapshotQueries = ElasticsearchSnapshotQueries(snapshotClient, names, indexDdl = ddl, storeDdl = ddl)
+            val snapshotQueries = ElasticsearchSnapshotQueries(snapshotClient, names, indexDdl = ddl)
             val snapshotError = assertThrows<QuerySchemaUnavailableException> {
                 runBlocking { snapshotQueries.binding(type).storage.facts(logicalSchema) }
             }

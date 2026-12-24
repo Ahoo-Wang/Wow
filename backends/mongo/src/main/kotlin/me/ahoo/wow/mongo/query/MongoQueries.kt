@@ -113,6 +113,7 @@ private class MongoSnapshotQueries(private val store: MongoStore, options: Store
             readPreference = readPreference,
             storeDdl = store.config.ddl,
             operationTimeout = store.operationTimeout,
+            store = store.name,
         )
     }
 

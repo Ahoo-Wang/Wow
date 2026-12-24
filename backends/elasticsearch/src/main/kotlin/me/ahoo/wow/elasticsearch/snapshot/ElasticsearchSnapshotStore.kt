@@ -125,7 +125,7 @@ class ElasticsearchSnapshotStore internal constructor(
     /**
      * Whether [aggregate]'s index, which a call missed, was removed under its table's record, then served no more;
      * creating nothing, so that one with no record is created by its next use, as before. A store whose structures it
-     * does not manage (`none`) cannot tell, and its miss fails as it did. Told once, here.
+     * does not manage (`none`) does not ask, and its miss fails as it did. Told once, here.
      */
     private suspend fun missed(aggregate: String): Boolean {
         if (!ddl.checks) return false

@@ -78,7 +78,7 @@ class PostgresQueryBackend internal constructor(
     private val layout: PostgresQueryLayout = PostgresQueryLayout.SNAPSHOT,
     /**
      * Asked when a read finds the table missing, before it is answered as empty: it throws the refusal of a table that
-     * was removed, and returns for one that does not exist yet.
+     * was removed, or that the store holds where the read did not see it, and returns for one that does not exist yet.
      */
     private val missed: () -> Unit = {},
 ) : QueryBackend {

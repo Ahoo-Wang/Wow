@@ -193,13 +193,15 @@ internal class MongoSnapshotTables(
         private val logger = KotlinLogging.logger(MongoSnapshotStore::class.java.name)
 
         /**
-         * Whether [structure]'s table in [database] was removed under its record, read only: its record says so, or,
-         * for a store that manages its structures ([ddl]), the collection or its owner index is missing. What creates
-         * a snapshot collection beside the store asks it first, so that it does not create one again.
+         * Whether [structure]'s table in [database] was removed under its record, read only, whatever the store's
+         * `ddl`: its record says so, or it has a record and the collection or its owner index is missing. The record is
+         * read first: a first claim makes the collection and the index before it writes the record. What creates a
+         * snapshot collection beside the store asks it first, so that it does not create one again; so does a query
+         * where no maintenance round looks for the index (`ddl: none`).
          */
-        fun removedUnder(database: MongoDatabase, structure: String, ddl: Ddl): Boolean {
+        fun removedUnder(database: MongoDatabase, structure: String): Boolean {
             val record = database.getCollection(TABLES).find(Filters.eq(ID, structure)).first() ?: return false
-            return tableOf(record, store = null).removed || ddl.checks && !indexed(database, structure)
+            return tableOf(record, store = null).removed || !indexed(database, structure)
         }
 
         /**

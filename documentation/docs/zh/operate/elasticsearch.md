@@ -56,7 +56,7 @@ wow:
 - 在 `auto` 和 `validate` 下，已存在的别名之后的索引必须持有 Wow 定义所声明的每一项设置（例如 `index.mapping.ignore_malformed`），并按定义映射它声明的每个参数：`dynamic`、`date_detection`、`numeric_detection`、动态模板，以及每个属性的类型和参数，逐层深入每个 object 和 nested 属性。否则存储被拒绝，并按设置键或路径逐一指出不同之处（`index.mapping.ignore_malformed is "false", where this version declares "true"`、`properties.tenant_id.type is "text", where this version maps "keyword"`）。定义之外的设置（例如 `refresh_interval`、`number_of_shards` 或 `number_of_replicas`）以及索引在定义之外映射的东西（例如动态对象新增的属性）不构成理由。索引里没有日志之外的数据：删除 `<name>--1` 并从日志重建，`ddl: auto` 会按声明创建它。
 - `ddl: none` 什么都不创建，只检查一件事：已存在的索引必须在映射的 `_meta`（`wow_index`、`wow_format`）里记录着本版本读取的布局，记录着别的布局的，在第一次使用时被拒绝。还不存在的索引每次使用都会再查一次，所以更新的版本在节点运行期间以另一种布局建出的索引也会被拒绝。写入一个缺失的别名会失败，并指名它。
 - 指向多个索引的别名，或不是其索引写入别名的别名，会被拒绝并指名；Wow 不经由这样的别名写入。
-- **节点运行中被删除的索引**会让下一次写入失败，而不是以猜测的映射被重新建出。在 `wow_snapshot_table` 中有记录的快照索引不会被重新建出：它的表在记录之下被删除了，在提高它的代数之前不再对外服务（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。其他索引在 `ddl: auto` 下由再下一次写入重新建出（空的），并记录一条指名该别名的警告。
+- **节点运行中被删除的索引**会让下一次写入失败，而不是以猜测的映射被重新建出。在 `wow_snapshot_table` 中有记录的快照索引不会被重新建出：它的表在记录之下被删除了，在提高它的代数之前不再对外服务（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）；在每一种 `ddl` 下它的查询都被拒绝，包括 `none`。其他索引在 `ddl: auto` 下由再下一次写入重新建出（空的），并记录一条指名该别名的警告。
 - **与别名同名的具体索引**（而非写入别名）会被存储拒绝并指名：删除它，再从日志重新填充（[重建](#rebuild)）。
 
 `--1` 为以后的版本在同一个别名之后重新索引留出余地；10.0 中没有任何东西会移动它。这样的重新索引需要在别名移到新索引之前，把每个文档都放进新索引，并让别名只指向它：事件检索 Sink 的盖章按 ID 读取每个文档，经由指向多个索引的别名时，Elasticsearch 会拒绝这种读取；索引不持有的版本会被略过（[事件检索](#event-search)）。`ddl: auto` 和 `validate` 拒绝指向多个索引的别名；在 `ddl: none` 下没有任何检查，经由这种别名的盖章会失败。若节点的账号不能建索引，就用能建索引的账号以 `ddl: auto` 建出这一对一次。或者手工建出：`<name>--1`，带上 `ddl: auto` 会给它的映射，以及 `"aliases": {"<name>": {"is_write_index": true}}`。
@@ -214,7 +214,7 @@ wow:
 
 ## 重建 {#rebuild}
 
-两种副本都来自日志。快照索引通过重建聚合的快照来重写（[重建与重放](./replay)）。被删除的快照索引是在记录之下被删除的表，任何重建都不向它写入：提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`）会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。事件索引由它的 Sink 的新一代重新填充，新一代从日志开头开始：
+两种副本都来自日志。快照索引通过重建聚合的快照来重写（[重建与重放](./replay)）。被删除的快照索引是在记录之下被删除的表，任何重建都不向它写入：提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`）会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）；`ddl: none` 下由你[按这个顺序](./replay#fill-it-again-under-ddl-none)建出它。事件索引由它的 Sink 的新一代重新填充，新一代从日志开头开始：
 
 1. 清空索引：删除它的具体索引 `<name>--1`，因为 Elasticsearch 不经由别名删除索引。若保留文档就重放，每次写入都可能重新读取聚合的整段历史。
 2. 把存储的 Sink 代数加一：`wow.stores.<name>.sink.generation`，默认 1。

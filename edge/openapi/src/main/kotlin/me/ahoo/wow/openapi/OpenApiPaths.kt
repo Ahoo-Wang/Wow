@@ -397,12 +397,7 @@ internal class OpenApiPaths(
                 ),
             ) + errors.of(
                 if (dataset) "dataset-query" else "query",
-                when {
-                    dataset -> ErrorResponses.DATASET_QUERY
-                    // A snapshot model can be rebuilt, and its table may be removed meanwhile.
-                    rebuilt -> ErrorResponses.SNAPSHOT_QUERY
-                    else -> ErrorResponses.QUERY
-                },
+                if (dataset) ErrorResponses.DATASET_QUERY else ErrorResponses.QUERY,
                 body = true,
                 unexpected = true,
             ),

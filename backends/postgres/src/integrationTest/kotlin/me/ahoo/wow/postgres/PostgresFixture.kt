@@ -58,17 +58,18 @@ object PostgresFixture {
 
     /**
      * A pool of a schema of its own, named [prefix] and a random suffix, whose tables and registries no other test
-     * shares: one its test may drop or change.
+     * shares: one its test may drop or change. Its search path ends with the schema [behind], when one is given.
      */
-    fun isolated(prefix: String): HikariDataSource {
+    fun isolated(prefix: String, behind: String? = null): HikariDataSource {
         val schema = prefix + "_" + UUID.randomUUID().toString().replace("-", "").take(SCHEMA_SUFFIX)
         dataSource.connection.use { connection ->
             connection.createStatement().use { it.execute("CREATE SCHEMA $schema") }
         }
         val url = container.jdbcUrl
+        val path = listOfNotNull(schema, behind).joinToString(",")
         return HikariDataSource(
             HikariConfig().apply {
-                jdbcUrl = url + (if ('?' in url) "&" else "?") + "currentSchema=$schema"
+                jdbcUrl = url + (if ('?' in url) "&" else "?") + "currentSchema=$path"
                 username = container.username
                 password = container.password
                 maximumPoolSize = 2
