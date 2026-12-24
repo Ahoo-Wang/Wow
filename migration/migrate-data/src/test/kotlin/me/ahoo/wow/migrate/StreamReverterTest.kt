@@ -157,6 +157,151 @@ class StreamReverterTest {
         )
     }
 
+    private val lifecycleMap: MigrationMap = NineXExample.map.order {
+        copy(
+            events = events + listOf(
+                EventMapping(
+                    from = "order_cancelled",
+                    to = "OrderCancelled",
+                    lifecycle = LifecycleMapping(Lifecycle.AGGREGATE_DELETED),
+                ),
+                EventMapping(
+                    from = "order_transferred",
+                    to = "OrderTransferred",
+                    lifecycle = LifecycleMapping(
+                        Lifecycle.OWNER_TRANSFERRED,
+                        fields = mapOf("toOwnerId" to "ownerId"),
+                    ),
+                ),
+                EventMapping(
+                    from = "order_reassigned",
+                    to = "OrderReassigned",
+                    fields = mapOf("toOwnerId" to "newOwner"),
+                    lifecycle = LifecycleMapping(
+                        Lifecycle.OWNER_TRANSFERRED,
+                        fields = mapOf("toOwnerId" to "ownerId"),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `a domain event and its composed deletion lifecycle event should go back as the one 9x event`() {
+        val reverter = reverter(lifecycleMap)
+        val converter = StreamConverter(plan(lifecycleMap)) { NineXExample.IMPORTED_AT }
+        val deleted = paid.copyWith(
+            events = listOf(
+                EventRecord("example.order.OrderCancelled", 1, """{"reason":"customer"}"""),
+                EventRecord(Lifecycle.AGGREGATE_DELETED, 1, "{}"),
+                EventRecord("example.order.OrderPaid", 1, """{"amount":5,"paid":true}"""),
+            ),
+        )
+        reverter.problemsOf(deleted).assert().isEmpty()
+        val back = reverter.revert(deleted)
+        back.events.map { it.id to it.name }.assert().containsExactly(
+            "${back.id}-1" to "order_cancelled",
+            "${back.id}-2" to "order_paid",
+        )
+        back.events.first().body.toString().assert().isEqualTo("""{"reason":"customer"}""")
+        converter.convert(back).assert().isEqualTo(deleted)
+    }
+
+    @Test
+    fun `a domain event and its composed transfer lifecycle event with fields should go back as the one 9x event`() {
+        val reverter = reverter(lifecycleMap)
+        val converter = StreamConverter(plan(lifecycleMap)) { NineXExample.IMPORTED_AT }
+
+        val transferred = paid.copyWith(
+            scope = Scope("customer-2", null),
+            events = listOf(
+                EventRecord("example.order.OrderTransferred", 1, """{"toOwnerId":"customer-2","note":"moved"}"""),
+                EventRecord(Lifecycle.OWNER_TRANSFERRED, 1, """{"ownerId":"customer-2"}"""),
+            ),
+        )
+        reverter.problemsOf(transferred).assert().isEmpty()
+        val transferredBack = reverter.revert(transferred)
+        transferredBack.events.single().name.assert().isEqualTo("order_transferred")
+        transferredBack.events.single().body.toString().assert()
+            .isEqualTo("""{"toOwnerId":"customer-2","note":"moved"}""")
+        converter.convert(transferredBack).assert().isEqualTo(transferred)
+
+        val reassigned = paid.copyWith(
+            scope = Scope("customer-2", null),
+            events = listOf(
+                EventRecord("example.order.OrderReassigned", 1, """{"newOwner":"customer-2"}"""),
+                EventRecord(Lifecycle.OWNER_TRANSFERRED, 1, """{"ownerId":"customer-2"}"""),
+            ),
+        )
+        reverter.problemsOf(reassigned).assert().isEmpty()
+        val reassignedBack = reverter.revert(reassigned)
+        reassignedBack.events.single().name.assert().isEqualTo("order_reassigned")
+        reassignedBack.events.single().body.toString().assert().isEqualTo("""{"toOwnerId":"customer-2"}""")
+        converter.convert(reassignedBack).assert().isEqualTo(reassigned)
+    }
+
+    @Test
+    fun `a lifecycle event alone or with another payload than lifecycle fields build should be refused`() {
+        val reverter = reverter(lifecycleMap)
+        val cases = listOf(
+            listOf(EventRecord(Lifecycle.AGGREGATE_DELETED, 1, "{}")) to Lifecycle.AGGREGATE_DELETED,
+            listOf(
+                EventRecord("example.order.OrderTransferred", 1, """{"toOwnerId":"customer-2"}"""),
+                EventRecord(Lifecycle.OWNER_TRANSFERRED, 1, """{"ownerId":"customer-3"}"""),
+            ) to Lifecycle.OWNER_TRANSFERRED,
+            listOf(
+                EventRecord("example.order.OrderCancelled", 1, "{}"),
+                EventRecord(Lifecycle.AGGREGATE_DELETED, 1, """{"extra":true}"""),
+            ) to Lifecycle.AGGREGATE_DELETED,
+            listOf(
+                EventRecord("example.order.OrderTransferred", 1, """{"toOwnerId":"customer-2"}"""),
+                EventRecord(Lifecycle.OWNER_TRANSFERRED, 1, """{"ownerId":"customer-2","extra":"x"}"""),
+            ) to Lifecycle.OWNER_TRANSFERRED,
+        )
+        cases.forEach { (events, refused) ->
+            val record = paid.copyWith(events = events)
+            reverter.problemsOf(record).assert()
+                .containsExactly("the V10 event $refused@1 of example.order has no 9.x event in the map")
+            assertThrows<MigrationException> { reverter.revert(record) }
+        }
+    }
+
+    @Test
+    fun `a misplaced, duplicated, upgraded or unbuilt lifecycle event should be refused`() {
+        val reverter = reverter(lifecycleMap)
+        val cases = listOf(
+            listOf(
+                EventRecord(Lifecycle.AGGREGATE_DELETED, 1, "{}"),
+                EventRecord("example.order.OrderCancelled", 1, "{}"),
+            ) to "${Lifecycle.AGGREGATE_DELETED}@1",
+            listOf(
+                EventRecord("example.order.OrderCancelled", 1, "{}"),
+                EventRecord(Lifecycle.AGGREGATE_DELETED, 1, "{}"),
+                EventRecord(Lifecycle.AGGREGATE_DELETED, 1, "{}"),
+            ) to "${Lifecycle.AGGREGATE_DELETED}@1",
+            listOf(
+                EventRecord("example.order.OrderCancelled", 1, "{}"),
+                EventRecord(Lifecycle.AGGREGATE_DELETED, 2, "{}"),
+            ) to "${Lifecycle.AGGREGATE_DELETED}@2",
+            listOf(
+                EventRecord("example.order.OrderTransferred", 1, "{}"),
+                EventRecord(Lifecycle.OWNER_TRANSFERRED, 1, """{"ownerId":"customer-2"}"""),
+            ) to "${Lifecycle.OWNER_TRANSFERRED}@1",
+            listOf(
+                EventRecord("example.order.OrderTransferred", 1, """{"toOwnerId":null}"""),
+                EventRecord(Lifecycle.OWNER_TRANSFERRED, 1, """{"ownerId":null}"""),
+            ) to "${Lifecycle.OWNER_TRANSFERRED}@1",
+            listOf(
+                EventRecord("example.order.OrderTransferred", 1, "[1]"),
+                EventRecord(Lifecycle.OWNER_TRANSFERRED, 1, """{"ownerId":"customer-2"}"""),
+            ) to "${Lifecycle.OWNER_TRANSFERRED}@1",
+        )
+        cases.forEach { (events, refused) ->
+            reverter.problemsOf(paid.copyWith(events = events)).assert()
+                .containsExactly("the V10 event $refused of example.order has no 9.x event in the map")
+        }
+    }
+
     @Test
     fun `a decimal Decimal128 cannot hold exactly is refused by event and field name instead of NumberFormatException`() {
         val tooManyDigits = "12345678901234567890123456789012345.67"
