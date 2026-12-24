@@ -70,13 +70,12 @@ const BUDGET_CODES: ReadonlySet<string> = new Set([
  * Whether a scalar, non-fieldless field in `scope.fields` may appear in a
  * metric's own condition.
  *
- * When the definition has been narrowed against a source descriptor
- * (`definition.narrowing`), this is an allow-list over `scope.aggregations`
- * (requiring an entry whose `inMetricFilter !== false`), so a field whose
- * capability entry narrowing removed — or omitted because the source cannot
- * aggregate it — is refused (#9910). On an unnarrowed hand-written definition,
- * any non-sensitive scalar field is admitted unless its capability entry
- * explicitly sets `inMetricFilter: false`.
+ * If the field has an entry in `scope.aggregations`, `inMetricFilter !== false`
+ * decides. If `narrowDefinition` dropped the field's aggregation entry
+ * (`capability.analysis.field-unavailable` in `definition.narrowing.findings`),
+ * it is refused (#9910) so narrowing cannot accidentally widen a field whose
+ * `inMetricFilter: false` entry was removed. Otherwise, any non-sensitive
+ * filterable scalar field in `scope.fields` is admitted.
  */
 export function allowsMetricFilterField(
   definition: Pick<DataViewDefinition, 'narrowing'> | undefined,
@@ -85,7 +84,14 @@ export function allowsMetricFilterField(
 ): boolean {
   const entry = scope.aggregations.get(field);
   if (entry !== undefined) return entry.inMetricFilter !== false;
-  if (definition?.narrowing !== undefined) return false;
+  if (
+    definition?.narrowing?.findings.some(
+      finding =>
+        finding.code === 'capability.analysis.field-unavailable' &&
+        finding.params?.field === field,
+    )
+  )
+    return false;
   const declared = scope.fields.get(field);
   return (
     declared?.sensitivity?.mask === undefined &&

@@ -18,8 +18,9 @@
  *    `capability.limits.maxMetrics`) and within `maxQueryFilterNodes`.
  * 3. Hidden currency companion aliases (`*__currency`, `*__currencies`,
  *    `*__currencyMissing`) are reserved.
- * 4. A metric's condition uses an allow-list over `scope.aggregations` so a
- *    field removed by narrowing is refused.
+ * 4. A metric's condition refuses a field whose capability entry narrowing
+ *    removed while still admitting valid filterable scalar fields that were
+ *    never in `analysis.fields`.
  */
 
 import {
@@ -381,5 +382,47 @@ describe('analysis money, companion budgets, reserved aliases and metric filter 
     expect(issues.map(found => found.code)).toContain(
       'analysis.metric.filter-field-unsupported',
     );
+  });
+
+  it('still admits a valid filterable scalar field not in analysis.fields on a narrowed definition', () => {
+    const base = analysisDefinition();
+    const withStatus: DataViewDefinition = {
+      ...base,
+      fields: [
+        ...base.fields,
+        { name: 'status', label: 'Status', kind: 'string' },
+      ],
+      narrowing: {
+        version: '1',
+        findings: [],
+        renamed: { warehouse: 'warehouse' },
+      },
+    };
+    const issues = validateAnalysis(
+      withStatus,
+      analysisKernelConfig({
+        groups: [],
+        metrics: [
+          {
+            type: AggregationMetricType.COUNT,
+            alias: 'paid',
+            filter: {
+              op: 'and',
+              children: [
+                {
+                  field: 'status',
+                  operator: FilterOperator.EQ,
+                  value: 'PAID',
+                },
+              ],
+            },
+          },
+        ],
+        sort: [],
+        layout: 'table',
+      }),
+      builtinFieldKindRegistry,
+    );
+    expect(issues).toEqual([]);
   });
 });
