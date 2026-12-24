@@ -18,7 +18,7 @@ import type { RecordRow } from '../../record/index.js';
 import { useOpenRows } from './openRows.js';
 import { RangeHint } from './RowCheckbox.js';
 import { CardSummaries } from './CardSummaries.js';
-import { EmptyResult } from './EmptyResult.js';
+import { EmptyResult, FilterRequiredEmpty } from './EmptyResult.js';
 import type { EmptyWayOut } from './emptyWayOut.js';
 import { RecordCard } from './RecordCard.js';
 import { SkeletonCards } from './SkeletonCards.js';
@@ -111,7 +111,13 @@ export function RecordCards({
   const opening = useOpenRows(grid, onOpen, 'row', 'column');
   const rangeId = useId();
   // The same three gates the table keeps, for the same reasons it gives.
-  if (!table.hasResult && table.status !== 'loading') return null;
+  if (!table.hasResult && table.status !== 'loading')
+    return table.filterRequired ? (
+      <FilterRequiredEmpty
+        emptyWayOut={emptyWayOut}
+        onEmptyAction={onEmptyAction}
+      />
+    ) : null;
   if (table.status === 'loading' && table.rows.length === 0)
     return <SkeletonCards fields={card.fields.length} />;
   if (table.status === 'success' && table.rows.length === 0)

@@ -33,7 +33,7 @@ import { recordColumns, recordSort, recordSummaries } from './recordDraft.js';
 import {
   reordered,
   repinned,
-  resized,
+  resizedColumns,
   withColumnsShown,
 } from './recordColumns.js';
 import {
@@ -660,14 +660,13 @@ export function useRecordTable(
       (field: string, width: number | null) => {
         if (!runtime) return;
         const { table } = runtime.getSnapshot().draft;
-        editAndApply({
-          table: withTableColumns(
-            table,
-            recordColumns(table?.columns).map(column =>
-              column.field === field ? resized(column, width) : column,
-            ),
-          ),
-        });
+        const next = resizedColumns(
+          recordColumns(table?.columns),
+          field,
+          width,
+        );
+        if (!next) return;
+        editAndApply({ table: withTableColumns(table, next) });
       },
       [editAndApply, runtime],
     ),

@@ -85,6 +85,27 @@ export function resized(
 }
 
 /**
+ * The column list with one column given a new width, or `null` when that
+ * column already carries that width (including `null` on a column with no
+ * width) or is absent — so a no-op resize neither marks the view edited nor
+ * asks the source again.
+ */
+export function resizedColumns(
+  columns: readonly RecordColumn[],
+  field: string,
+  width: number | null,
+): RecordColumn[] | null {
+  const nextWidth = width ?? undefined;
+  let changed = false;
+  const next = columns.map(column => {
+    if (column.field !== field || column.width === nextWidth) return column;
+    changed = true;
+    return resized(column, width);
+  });
+  return changed ? next : null;
+}
+
+/**
  * One column switched on or off. Everything else about it stays: hiding a
  * column clears neither its width nor its pinning, because the entry is
  * kept precisely so that showing it again puts back the column that was

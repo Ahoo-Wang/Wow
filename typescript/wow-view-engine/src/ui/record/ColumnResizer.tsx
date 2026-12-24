@@ -109,6 +109,7 @@ export function ColumnResizer({ column, onResize }: ColumnResizerProps) {
     const from = event.clientX;
     const was = measure(node);
     let width = was;
+    let dragged = false;
 
     // Bound to the pointer where the platform tracks it, so a drag that
     // leaves the window still ends in this handle's own `pointerup`. Where
@@ -134,12 +135,19 @@ export function ColumnResizer({ column, onResize }: ColumnResizerProps) {
     };
     const moved = (step: PointerEvent) => {
       if (step.pointerId !== pointerId) return;
+      dragged = true;
       width = Math.max(MIN_COLUMN_WIDTH, Math.round(was + step.clientX - from));
       draw(node, width);
     };
     const released = (last: PointerEvent) => {
       if (last.pointerId !== pointerId) return;
       ended();
+      // A click that moved nothing, or a drag brought back where it started,
+      // decided nothing: restore any preview styles and leave the config alone.
+      if (width === was) {
+        if (dragged) draw(node, column.width ?? null);
+        return;
+      }
       onResize(column.field, width);
     };
     // A cancelled pointer is not a decision: the column goes back to the
@@ -238,7 +246,9 @@ export function resizeByKey(
     event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
   if (towards === 0) return false;
   const by = towards * (event.shiftKey ? LEAP : STEP);
-  const width = Math.max(MIN_COLUMN_WIDTH, measure(handle) + by);
+  const was = measure(handle);
+  const width = Math.max(MIN_COLUMN_WIDTH, was + by);
+  if (width === was) return true;
   draw(handle, width);
   onResize(field, width);
   return true;
