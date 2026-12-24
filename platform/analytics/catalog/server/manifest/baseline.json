@@ -548,6 +548,22 @@
       },
       "start" : "end"
     }, {
+      "name" : "DatasetRecompilation.onDatasetPublished",
+      "kind" : "saga",
+      "source" : {
+        "context" : "analytics-catalog",
+        "aggregates" : [ "dataset" ],
+        "events" : [ "DatasetPublished" ]
+      },
+      "function" : {
+        "kind" : "saga",
+        "context" : "analytics-catalog",
+        "processor" : "DatasetRecompilation",
+        "name" : "onDatasetPublished"
+      },
+      "derives" : [ "analytics-catalog.dataset.RecompileDataset" ],
+      "start" : "end"
+    }, {
       "name" : "DatasetRecompilation.onSourceChanged",
       "kind" : "saga",
       "source" : {
