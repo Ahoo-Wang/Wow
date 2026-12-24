@@ -41,6 +41,7 @@ import { describe, expect, it } from 'vitest';
 import {
   builtinFieldKindRegistry,
   compileAnalysis,
+  projectAnalysis,
   type AnalysisViewConfig,
   type CartesianData,
   type DerivedSeries,
@@ -309,12 +310,178 @@ describe('a line Wow computed', () => {
   });
 
   it('holds a running value over a day without records', () => {
-    const data = shaped(daily([{ kind: 'cumulative', metric: 'orders' }]), [
-      { day: 0, orders: 2, orders__cumulative: 2 },
-      { day: 2 * DAY, orders: 3, orders__cumulative: 5 },
-    ]);
+    const data = shaped(
+      daily([
+        { kind: 'cumulative', metric: 'orders' },
+        { kind: 'cumulative-share', metric: 'orders' },
+      ]),
+      [
+        { day: 0, orders: 2, orders__cumulative: 2, orders__share: 0.4 },
+        { day: 2 * DAY, orders: 3, orders__cumulative: 5, orders__share: 1 },
+      ],
+    );
     expect(data.points.map(point => point.x)).toEqual([0, DAY, 2 * DAY]);
     expect(data.derived?.[0]?.values).toEqual([2, 2, 5]);
+    expect(data.derived?.[1]?.values).toEqual([0.4, 0.4, 1]);
+  });
+
+  it('gives no running value over a day dropped by having or limit, and holds it where the bucket is known empty (#10769)', () => {
+    const def = windowed();
+    const runningLines: DerivedSeries[] = [
+      { kind: 'cumulative', metric: 'orders' },
+      { kind: 'cumulative-share', metric: 'orders' },
+    ];
+    const project = (config: AnalysisViewConfig, rows: RecordData[]) =>
+      projectAnalysis(def, config, rows, {
+        context: { timeZone: 'UTC' },
+      });
+
+    // Having drops day 1 (5 orders): the chart keeps day 1 on the axis,
+    // without a bar, and must not repeat day 0's running value there.
+    const narrowed = project(
+      daily(runningLines, {
+        having: {
+          type: HavingExpressionType.CONDITION,
+          metric: 'orders',
+          operator: ComparisonOperator.GT,
+          value: 10,
+        },
+      }),
+      [
+        {
+          day: 0,
+          orders: 100,
+          orders__cumulative: 100,
+          orders__share: 100 / 195,
+        },
+        {
+          day: 2 * DAY,
+          orders: 90,
+          orders__cumulative: 195,
+          orders__share: 1,
+        },
+      ],
+    );
+    const narrowedChart = narrowed.chart as CartesianData;
+    expect(narrowedChart.gaps).toBeUndefined();
+    expect(narrowedChart.points.map(point => point.x)).toEqual([
+      0,
+      DAY,
+      2 * DAY,
+    ]);
+    expect(narrowedChart.derived?.[0]?.values).toEqual([100, null, 195]);
+    expect(narrowedChart.derived?.[1]?.values).toEqual([100 / 195, null, 1]);
+
+    // Consecutive dropped days stay null until the next returned row.
+    const multiGap = project(
+      daily([{ kind: 'cumulative', metric: 'orders' }], {
+        having: {
+          type: HavingExpressionType.CONDITION,
+          metric: 'orders',
+          operator: ComparisonOperator.GT,
+          value: 10,
+        },
+      }),
+      [
+        { day: 0, orders: 100, orders__cumulative: 100 },
+        { day: 3 * DAY, orders: 90, orders__cumulative: 250 },
+      ],
+    );
+    expect((multiGap.chart as CartesianData).derived?.[0]?.values).toEqual([
+      100,
+      null,
+      null,
+      250,
+    ]);
+
+    // Sorted by metric DESC with limit: 2 plus the probe row for day 1.
+    const cutByMetric = project(
+      daily(runningLines, {
+        limit: 2,
+        sort: [{ alias: 'orders', direction: SortDirection.DESC }],
+      }),
+      [
+        {
+          day: 0,
+          orders: 100,
+          orders__cumulative: 100,
+          orders__share: 100 / 195,
+        },
+        {
+          day: 2 * DAY,
+          orders: 90,
+          orders__cumulative: 195,
+          orders__share: 1,
+        },
+        {
+          day: DAY,
+          orders: 5,
+          orders__cumulative: 105,
+          orders__share: 105 / 195,
+        },
+      ],
+    );
+    expect(cutByMetric.truncated).toBe(true);
+    const cutChart = cutByMetric.chart as CartesianData;
+    expect(cutChart.gaps).toBeUndefined();
+    expect(cutChart.derived?.[0]?.values).toEqual([100, null, 195]);
+    expect(cutChart.derived?.[1]?.values).toEqual([100 / 195, null, 1]);
+
+    // Unsorted with limit: 2 plus a probe row: day 1 may have been cut too.
+    const cutUnsorted = project(
+      daily([{ kind: 'cumulative', metric: 'orders' }], {
+        limit: 2,
+        sort: [],
+      }),
+      [
+        { day: 0, orders: 100, orders__cumulative: 100 },
+        { day: 2 * DAY, orders: 90, orders__cumulative: 195 },
+        { day: DAY, orders: 5, orders__cumulative: 105 },
+      ],
+    );
+    expect(cutUnsorted.truncated).toBe(true);
+    expect((cutUnsorted.chart as CartesianData).derived?.[0]?.values).toEqual([
+      100,
+      null,
+      195,
+    ]);
+
+    // Sorted by day DESC with limit: 2 (newest days kept, older day cut):
+    // day 1 sits before the cutoff edge (day 0), so it is known empty and
+    // still holds day 0's running value.
+    const cutByDayDesc = project(
+      daily([{ kind: 'cumulative', metric: 'orders' }], {
+        limit: 2,
+        sort: [{ alias: 'day', direction: SortDirection.DESC }],
+      }),
+      [
+        { day: 2 * DAY, orders: 90, orders__cumulative: 290 },
+        { day: 0, orders: 100, orders__cumulative: 200 },
+        { day: -DAY, orders: 100, orders__cumulative: 100 },
+      ],
+    );
+    expect(cutByDayDesc.truncated).toBe(true);
+    expect((cutByDayDesc.chart as CartesianData).derived?.[0]?.values).toEqual([
+      200, 200, 290,
+    ]);
+
+    // Sorted by day ASC with limit: 2 (earliest days kept, later day cut):
+    // day 1 sits before the cutoff edge (day 2), so it is known empty too.
+    const cutByDayAsc = project(
+      daily([{ kind: 'cumulative', metric: 'orders' }], {
+        limit: 2,
+        sort: [{ alias: 'day', direction: SortDirection.ASC }],
+      }),
+      [
+        { day: 0, orders: 100, orders__cumulative: 100 },
+        { day: 2 * DAY, orders: 90, orders__cumulative: 190 },
+        { day: 3 * DAY, orders: 50, orders__cumulative: 240 },
+      ],
+    );
+    expect(cutByDayAsc.truncated).toBe(true);
+    expect((cutByDayAsc.chart as CartesianData).derived?.[0]?.values).toEqual([
+      100, 100, 190,
+    ]);
   });
 
   it('has no moving average before its window fills, nor over a day no row stands for', () => {

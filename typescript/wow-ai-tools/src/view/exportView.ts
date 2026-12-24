@@ -23,7 +23,11 @@ import {
   defineConfirmedTool,
   type ConfirmedPlanOutcome,
 } from '../core/confirmedTool.js';
-import { buildCsvExport, isBuiltExport } from './exploreExport.js';
+import {
+  buildCsvExport,
+  isBuiltExport,
+  staleExportError,
+} from './exploreExport.js';
 import { isClosedKanbanEntry } from './inspectRecord.js';
 import {
   deliverExport,
@@ -260,6 +264,14 @@ export function createViewExportTool(deps: ExportViewDeps): WowTool {
         args.scope !== 'selected'
       ) {
         return { allowed: false, reason: 'scope must be "all" or "selected".' };
+      }
+      const stale = staleExportError(
+        resolved.entry,
+        typeof args.panelId === 'string' ? args.panelId : undefined,
+        args.scope === 'selected' ? 'selected' : 'all',
+      );
+      if (stale) {
+        return { allowed: false, reason: String(stale.message) };
       }
       return { allowed: true };
     },

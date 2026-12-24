@@ -45,12 +45,12 @@ import tools.jackson.databind.node.ObjectNode
 class StateSpellingsFlatDatasetTest {
     private val properties = linkedMapOf<String, Any?>(
         "status" to mapOf("type" to "string", "enum" to listOf("OPEN", "CLOSED")),
-        "total" to mapOf("type" to listOf("number", "null"), "x-wow-decimal" to mapOf("scale" to 2)),
+        "total" to mapOf("type" to listOf("number", "null"), "format" to "decimal"),
         "wow_note" to mapOf("type" to "string"),
-        "pin" to mapOf("type" to "integer", "writeOnly" to true),
+        "pin" to mapOf("type" to "integer", "format" to "int32", "writeOnly" to true),
         "code" to mapOf("type" to "string", "writeOnly" to true),
         // A name no query path takes: a column all the same, and as protected.
-        "card.pin" to mapOf("type" to "integer", "writeOnly" to true),
+        "card.pin" to mapOf("type" to "integer", "format" to "int32", "writeOnly" to true),
     )
     private val state =
         """{"status":"OPEN","total":99999999999999999.90,"wow_note":"n","pin":1234,"code":"s3cr3t","card.pin":5678}"""
@@ -110,7 +110,7 @@ class StateSpellingsFlatDatasetTest {
         write(manifest, state).assert().containsAllEntriesOf(
             mapOf(
                 "status" to "String",
-                "total" to "Nullable(Decimal(38, 2))",
+                "total" to "Nullable(Decimal(76, 38))",
                 "state_wow_note" to "String",
                 "pin" to "Int64",
                 "code" to "String",
@@ -134,7 +134,7 @@ class StateSpellingsFlatDatasetTest {
             ),
         )
         row.path("status").stringValue().assert().isEqualTo("OPEN")
-        row.path("total").asString().assert().isEqualTo("99999999999999999.90")
+        row.path("total").asString().assert().isEqualTo("99999999999999999.9")
         row.path("state_wow_note").stringValue().assert().isEqualTo("n")
         // Masked whole, as a string; of another type, refused.
         row.path("code").stringValue().assert().matches("\\*+")

@@ -18,7 +18,7 @@ import {
   AggregationDateUnit,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
-import { drillConditions } from '../src/analysis/index.js';
+import { drillConditions } from './fixtures/drill.js';
 import {
   builtinFieldKindRegistry,
   compileFilter,

@@ -307,6 +307,99 @@ class DatasetCompilerTest {
         }
     }
 
+    /** A Wow table's exact decimal is a `Decimal(76, 38)`, whose product and quotient ClickHouse overflows (#10400). */
+    @Test
+    fun `an expression should compute with the double of a wide decimal, and a column keep the decimal`() {
+        val prices = DatasetFixtures.analyst(
+            "prices",
+            listOf(
+                SourceColumn("tenant", "String"),
+                SourceColumn("total", "Decimal(76, 38)"),
+                SourceColumn("rate", "Nullable(Decimal(76, 38))"),
+                SourceColumn("paid", "Decimal(38, 2)"),
+                SourceColumn("sum", "SimpleAggregateFunction(sum, Decimal(76, 38))"),
+                SourceColumn("fine", "Decimal(76, 40)"),
+            ),
+            tenant = "tenant",
+        )
+        val total = "JSONExtractFloat(concat(toString(`p`.`total`), 'e0'))"
+        val rate = "JSONExtractFloat(concat(toString(`p`.`rate`), 'e0'))"
+        listOf(
+            "p.total * p.rate" to "($total * $rate)",
+            "-p.total / p.paid" to "(-($total) / `p`.`paid`)",
+            "round(p.total, 2)" to "round($total, 2)",
+            "p.rate = 0.1" to "($rate = 0.1)",
+            "p.rate != 0.1" to "(($rate != 0.1) OR isNull($rate))",
+            "p.total in (0.1, p.rate)" to "$total IN (0.1, $rate)",
+            "p.total between 0.1 and p.rate" to "($total BETWEEN 0.1 AND $rate)",
+            "p.rate is null" to "`p`.`rate` IS NULL",
+            "p.sum * 2" to "(JSONExtractFloat(concat(toString(`p`.`sum`), 'e0')) * 2)",
+            // A conversion computes nothing: it reads every digit, where 0.29 as a double is 0.28 of two digits.
+            "toDecimal64(p.total, 2)" to "toDecimal64(`p`.`total`, 2)",
+            "toString(p.total)" to "toString(`p`.`total`)",
+            "toFloat64(p.total)" to "toFloat64($total)",
+            "concat(p.total, ' CNY')" to "concat(`p`.`total`, ' CNY')",
+            // Nor does a call that gives one of its arguments, each such a decimal, a whole literal or null.
+            "ifNull(p.rate, 0)" to "ifNull(`p`.`rate`, 0)",
+            "ifNull(p.rate, -1)" to "ifNull(`p`.`rate`, -(1))",
+            "coalesce(p.rate, p.total, 0)" to "coalesce(`p`.`rate`, `p`.`total`, 0)",
+            "nullIf(p.total, 0)" to "nullIf(`p`.`total`, 0)",
+            "greatest(p.total, least(p.rate, 1))" to "greatest(`p`.`total`, least(`p`.`rate`, 1))",
+            "if(p.rate > 1, p.total, null)" to "if(($rate > 1), `p`.`total`, NULL)",
+            "multiIf(p.rate > 1, p.total, p.rate > 0, p.rate, 0)" to
+                "multiIf(($rate > 1), `p`.`total`, ($rate > 0), `p`.`rate`, 0)",
+            // What computes with it reads its double all the same.
+            "ifNull(p.rate, 0) * 2" to "(JSONExtractFloat(concat(toString(ifNull(`p`.`rate`, 0)), 'e0')) * 2)",
+            // ClickHouse has no common type of it and a fraction, a double, a number past 64 bits or another scale.
+            "ifNull(p.rate, 0.5)" to "ifNull($rate, 0.5)",
+            "if(p.paid > 1, p.total, p.total * p.rate)" to "if((`p`.`paid` > 1), $total, ($total * $rate))",
+            "ifNull(p.rate, 1000000000000000000000)" to "ifNull($rate, 1000000000000000000000)",
+            "ifNull(p.rate, p.fine)" to "ifNull($rate, JSONExtractFloat(concat(toString(`p`.`fine`), 'e0')))",
+        ).forEach { (expression, sql) ->
+            val definition = DatasetDefinition(
+                sources = listOf(DatasetSource("p", "prices")),
+                subject = "p",
+                columns = listOf(DatasetColumn("total", from = "p.total"), DatasetColumn("v", expression = expression)),
+            )
+            DatasetCompiler.compile(bound(definition, mapOf("prices" to prices)), "shop", "prices", 1).ddl.assert()
+                .describedAs(expression).contains("    `p`.`total` AS `total`,\n    $sql AS `v`\n")
+        }
+    }
+
+    @Test
+    fun `a version should name the columns it reads of its sources, once each, with their types`() {
+        val definition = DEFINITION.copy(
+            rollups = listOf(
+                DatasetRollup(
+                    "w",
+                    ORDERS_ID,
+                    groupBy = listOf(DatasetRollupKey("tenant", "w.tenant"), DatasetRollupKey("member", "w.member_id")),
+                    metrics = listOf(DatasetRollupMetric("total", DatasetRollupFunction.SUM, "w.amount")),
+                ),
+            ),
+            joins = DEFINITION.joins + DatasetJoin(
+                "w",
+                on = listOf(DatasetJoinKey("o.tenant", "w.tenant"), DatasetJoinKey("o.member_id", "w.member")),
+            ),
+            columns = DEFINITION.columns.filter { it.name != "phone" },
+        )
+        DatasetCompiler.compile(bound(definition), "shop", "orders", 1).sourceColumns.assert().isEqualTo(
+            listOf(
+                SourceColumn("$ORDERS_ID/amount", "Decimal(18, 2)"),
+                SourceColumn("$ORDERS_ID/member_id", "String"),
+                SourceColumn("$ORDERS_ID/owner", "String"),
+                SourceColumn("$ORDERS_ID/placed_at", "DateTime64(3, 'UTC')"),
+                SourceColumn("$ORDERS_ID/region", "String"),
+                SourceColumn("$ORDERS_ID/tenant", "String"),
+                SourceColumn("$REGIONS_ID/code", "String"),
+                SourceColumn("$REGIONS_ID/name", "String"),
+                SourceColumn("$MEMBERS_ID/id", "String"),
+                SourceColumn("$MEMBERS_ID/state", "String"),
+                SourceColumn("$MEMBERS_ID/tenant_id", "String"),
+            ),
+        )
+    }
+
     @Test
     fun `a left join's values should keep their nulls under != and not in`() {
         val definition = DEFINITION.copy(filters = listOf("m.state.customer.name not in ('x')", "m.id != 'y'"))

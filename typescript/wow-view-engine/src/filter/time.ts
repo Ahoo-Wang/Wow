@@ -105,25 +105,24 @@ export function wallIn(ms: number, timeZone: string): Dayjs {
 }
 
 /**
- * Anchors a UTC-mode wall clock `wall` in `timeZone`, returning the real
- * instant as a UTC-mode Dayjs (or an invalid Dayjs if `wall` is invalid or
- * the anchored instant overflows `Date`).
+ * Anchors a UTC-mode wall clock `wall` in `timeZone`, returning its earliest
+ * real instant (or an invalid Dayjs if `wall` is invalid or overflows `Date`).
  */
 export function anchorWall(wall: Dayjs, timeZone: string): Dayjs {
   if (!wall.isValid()) return dayjs.utc(NaN);
   const asUtc = wall.valueOf();
   const offsetAt = (ms: number) => wallMs(ms, timeZone) - ms;
-  const first = offsetAt(asUtc);
-  const guess = asUtc - first;
-  if (Math.abs(guess) > MAX_INSTANT_MS) return dayjs.utc(NaN);
-  const second = offsetAt(guess);
-  if (second === first) return dayjs.utc(guess);
-  const settled = asUtc - second;
-  if (Math.abs(settled) <= MAX_INSTANT_MS && offsetAt(settled) === second)
-    return dayjs.utc(settled);
-  // A skipped wall-clock time (spring-forward gap): take the offset before the
-  // transition, moving forward by the gap, matching DateBuckets.
-  return dayjs.utc(asUtc - Math.min(first, second));
+  const before = offsetAt(Math.max(-MAX_INSTANT_MS, asUtc - DAY_MS));
+  const after = offsetAt(Math.min(MAX_INSTANT_MS, asUtc + DAY_MS));
+  const earlier = asUtc - before;
+  if (before === after) return dayjs.utc(earlier);
+  if (Math.abs(earlier) <= MAX_INSTANT_MS && offsetAt(earlier) === before)
+    return dayjs.utc(earlier);
+  const later = asUtc - after;
+  if (Math.abs(later) <= MAX_INSTANT_MS && offsetAt(later) === after)
+    return dayjs.utc(later);
+  // Skipped wall clock (spring-forward): shift forward by the gap, matching DateBuckets.
+  return dayjs.utc(earlier);
 }
 
 /**
@@ -186,7 +185,7 @@ function relativeWindow(
       )
     : bounds(
         anchorWall(today.add(-amount, unit).add(1, 'day'), timeZone),
-        anchorWall(wall.endOf('day'), timeZone),
+        beforeDay(anchorWall(today.add(1, 'day'), timeZone)),
       );
 }
 
@@ -215,8 +214,8 @@ function period(
     const end = shift === 0 ? dayjs.utc(now) : anchorWall(at, timeZone);
     return bounds(anchorWall(start, timeZone), end);
   }
-  const end = unit === 'isoWeek' ? at.endOf('isoWeek') : at.endOf(unit);
-  return bounds(anchorWall(start, timeZone), anchorWall(end, timeZone));
+  const next = anchorWall(shiftWall(start, unit, 1), timeZone);
+  return bounds(anchorWall(start, timeZone), beforeDay(next));
 }
 
 /**
@@ -275,7 +274,7 @@ function bounds(from: Dayjs, to: Dayjs): ClosedInstantRange {
  * epoch, on either side; dayjs returns an invalid instant past them.
  */
 const MAX_INSTANT_MS = 8.64e15;
-
+const DAY_MS = 86_400_000;
 /**
  * An instant as ISO 8601, or the farthest instant on that side when the
  * arithmetic ran off the calendar. `validateFilter` bounds a relative amount
@@ -323,10 +322,10 @@ function instantIn(text: string, timeZone: string, edge: RangeEdge): string {
   // guess at; passing it through keeps compilation total.
   if (!read.isValid()) return text;
   const wholeDay = edge === 'end' && DATE_ONLY.test(text);
-  return anchorWall(
-    wholeDay ? read.endOf('day') : read,
-    timeZone,
-  ).toISOString();
+  const instant = wholeDay
+    ? beforeDay(anchorWall(read.add(1, 'day'), timeZone))
+    : anchorWall(read, timeZone);
+  return instant.toISOString();
 }
 
 /**

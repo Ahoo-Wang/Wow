@@ -23,9 +23,9 @@ import type {
   ViewConfig,
 } from '../model/index.js';
 import {
-  clearFilter,
   countLeaves,
   describeFilter,
+  emptyFilter,
   impliedDeletion,
   filterIndexes,
   isRootFilterIssue,
@@ -523,7 +523,7 @@ export function useFilterEditor(
       (mode: FilterMode) => owner?.edit({ filterMode: mode }),
       [owner],
     ),
-    clear: useCallback(() => change(clearFilter), [change]),
+    clear: useCallback(() => change(emptyFilter), [change]),
     submit: useCallback(() => {
       settleOpenConditions(runtime);
       runtime?.apply();

@@ -35,6 +35,7 @@ import {
   formatBoundedList,
   isRecordObject,
   resolveJsonText,
+  summarizeIssues,
   toolError,
   toToolJsonObject,
 } from './text.js';
@@ -186,11 +187,7 @@ function handleSetFilter(
         ...(!held && !declared && hasFilters
           ? { availableFilters: filterNames }
           : {}),
-        issues: issues.map(found => ({
-          severity: found.severity,
-          code: found.code,
-          path: found.path.join('.'),
-        })),
+        issues: summarizeIssues(issues),
         hint,
       },
     );

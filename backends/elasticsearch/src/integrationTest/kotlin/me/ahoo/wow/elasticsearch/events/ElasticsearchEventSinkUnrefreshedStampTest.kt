@@ -126,10 +126,9 @@ class ElasticsearchEventSinkUnrefreshedStampTest {
     }
 
     @Test
-    fun `stamps of one document are written in their order, in requests of one document each as in one request`(): Unit =
+    fun `stamps of one document are written in their order, in requests of one document each too`(): Unit =
         runBlocking {
-            // The counts and the order are exact: the Sink sends a stamp's requests one after another, and Elasticsearch
-            // runs the items of one request for one shard in their order.
+            // The counts and the order are exact: stamps that share a document are written one after another.
             listOf(sink(maxBatch = 1) to ref, sink() to other).forEach { (sink, ref) ->
                 sink.write(listOf(record(1, access("east"), ref), record(2, access("east"), ref)))
                 // Of one version with other attributes, a new model's: the second is written over the first.

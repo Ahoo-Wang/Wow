@@ -20,8 +20,9 @@ import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.snapshots
 
 /**
- * The catalog's sources as a dataset's definition reads them: each source's latest committed state, read as trusted
- * code, the catalog's own, in the catalog's tenant.
+ * The catalog's sources as a dataset's definition reads them: each source's snapshot, read as trusted code, the
+ * catalog's own, in the catalog's tenant. It may be behind the source's last commit, which `DatasetRecompilation`
+ * waits for.
  */
 class QueriedDatasetSources(private val queries: () -> NodeQueryApi) : DatasetSources {
     override suspend fun source(id: String): SourceState? =

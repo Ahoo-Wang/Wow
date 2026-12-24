@@ -60,8 +60,7 @@ import kotlin.time.Duration.Companion.minutes
  *   window is dropped at once, the views' included. Paced, that window of 1,000 inserts covers about five minutes of
  *   them at one a second per node and type, where unpaced it covered some 18 s. Beyond it, and for a batch made up
  *   differently (a retry that other commits joined), the history tables are `ReplacingMergeTree`s keyed by
- *   `ref@version` ([ClickHouseSinkSchema]): a replayed record is merged away, and a read with `FINAL` never sees it
- *   twice.
+ *   `ref@version` ([ClickHouseSinkSchema]): a replayed record is merged away, and a read with `FINAL` sees it once.
  * - **DDL**: before its first write, and again once [recheckEvery] has passed since, the Sink creates
  *   or validates its tables as [ddl] says; a failure fails the write, which the subscription retries. The check
  *   repeated finds what changed since: a table dropped or altered fails the writes until it is as the Sink expects.
@@ -150,6 +149,7 @@ class ClickHouseSink internal constructor(
         if (records.isEmpty()) {
             return
         }
+        HeldNumbers.require(records, schema.flatColumns)
         prepare()
         val table = schema.qualified(schema.target)
         val history = schema.aggregate.history

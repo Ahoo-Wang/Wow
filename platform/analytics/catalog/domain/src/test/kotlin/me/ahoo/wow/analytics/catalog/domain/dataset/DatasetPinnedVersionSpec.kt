@@ -37,6 +37,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
+import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
@@ -171,7 +172,9 @@ class DatasetPinnedVersionSpec {
         }
         whenCommand(PromoteDatasetChannel("stable", 1)) {
             expectRejected(DatasetRejections.DEFINITION_INVALID) {
+                // No rollback to it would be accepted either.
                 message.assert().contains("the access policy of shop.member decides its rows")
+                    .doesNotContain("RollbackDataset")
             }
         }
     }
@@ -239,6 +242,46 @@ class DatasetPinnedVersionSpec {
         whenCommand(PromoteDatasetChannel("stable", 1)) {
             expectRejected(DatasetRejections.DEFINITION_INVALID) {
                 message.assert().contains("reads its sources otherwise now")
+            }
+        }
+    }
+
+    @Test
+    fun `a pin to a version that reads a source column of another type now should move`() = spec {
+        firstVersionPinned()
+        givenCommands(ReviseDataset(fewer(members = false)), PublishDataset)
+        // Only the first version reads the members' state.
+        catalog[MEMBERS_ID] = DatasetFixtures.members().apply {
+            val native = columns.map { if (it.name == "state") it.copy(type = "JSON") else it }
+            onSourcing(SourceTableChanged(tableUuid, tableEngine, native))
+        }
+        whenCommand(RecompileDataset) {
+            expectEvents(
+                DatasetDistributionConfigured(
+                    pinnedToFirst.copy(channels = mapOf("stable" to 2), appOverrides = mapOf("web" to 2)),
+                ),
+            )
+        }
+    }
+
+    /** What an earlier release candidate published says nothing of the types: it is never taken for a match (#10400). */
+    @Test
+    fun `a version that does not say which types it read should be served to no one until it is published again`() = spec {
+        givenState(version = 3) {
+            onSourcing(DatasetDrafted("shop", "orders", DEFINITION, listOf(ORDERS_ID), title = "Orders"))
+            onSourcing(DatasetPublished(artifact(1).copy(sourceColumns = null), DEFINITION))
+            serving().assert().isNull()
+        }
+        whenCommand(RecompileDataset) {
+            expectEvents(DatasetNeedsRevision(listOf("$UNRECORDED $PUBLISH_AGAIN"), serving = false))
+        }
+        whenCommand(PublishDataset) {
+            expectEventTypes(DatasetPublished::class)
+            expectState { serving()!!.version.assert().isEqualTo(2) }
+        }
+        whenCommand(PromoteDatasetChannel("canary", 1)) {
+            expectRejected(DatasetRejections.DEFINITION_INVALID) {
+                message.assert().contains(UNRECORDED).doesNotContain(PUBLISH_AGAIN)
             }
         }
     }

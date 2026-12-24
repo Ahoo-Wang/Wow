@@ -1,6 +1,6 @@
 # 08 ClickHouse 的表
 
-ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样分。每张表的列、怎么部署与重建，写在文档站的 [ClickHouse](../docs/zh/operate/clickhouse.md)，那里的 DDL 由 `PublishedDdlTest` 对着代码守。Sink 作为订阅怎么跑见 [04](04-subscriptions.md)，这些表怎么被查见 [11](11-datasets-and-platform.md)。
+ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样分。每张表的列、怎么部署与重建，写在文档站的 [ClickHouse](../docs/zh/operate/clickhouse.md)，那里的 DDL 由 `PublishedDdlTest` 对着代码守。Sink 作为订阅怎么跑见 [04](04-subscriptions.md)，这些表怎么被查见 [11](11-datasets-and-platform.md)，查的时候收哪些 ClickHouse 设置在本页末尾。
 
 ## 怎么填
 
@@ -14,7 +14,7 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 
 - **每张表都由日志推出**，坏了就重填。重放会写出重复的行，由表的引擎按提交的标识合并，合并之前查得到两份，所以查的时候要带 `FINAL`。
 - **重填只有一条路**：删掉表和填它的物化视图，把 `sink.generation` 加一，从日志重放。不从 `_state_events` 灌 `_state`：历史里是每次提交当时的访问属性，撤销过的权限会回来；设了保留期的，早的提交也已经没了。
-- **数字另存一份原文**：ClickHouse 的 JSON 函数把数字读成 `Float64`，多的位数就丢了。状态顶层的数字以文本存进 `state_numbers`，定点数的列从那里取。
+- **数字另存一份原文**：ClickHouse 的 JSON 函数把数字读成 `Float64`，多的位数就丢了。状态顶层的数字以文本存进 `state_numbers`，精确数的列从那里取。
 - **列名只由属性自己决定**，分析师的 SQL 与数据集都按列名引用，加一个属性或访问属性不能让别的列改名。属性名（或去掉开头的 `state_` 之后）是 Wow 的列名，或以 `access_`、`wow_` 开头的，前面加 `state_`；Wow 以后给 `_state` 加列，一律以 `wow_` 开头。守 `FlatColumnsTest` `FlatColumnSpellingsTest`。
 - **格式号写在每张表与视图的注释里**（`wow-sink-format:1`），对不上就拒写；`ddl: none` 时不核对。同一格式里只加有默认值的列，`ddl: auto` 就地补上。
 - 今天的 Sink 还认候选版留下的表：给缺的列补上，对旧的表名与 `wow_catalog` 旧的键告警。[08](08-data-protocols.md) §9 说 10.0.0 之前不为旧形状留代码，这里不合。
@@ -35,6 +35,14 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 - 守住：`ClickHouseSinkSchemaTest` `ClickHouseSinkTest` `PublishedDdlTest`
 - 来历：D406、D412
 
+### 精确的数按格式定列，装不下就拒绝这次提交
+
+列按 Manifest 的 `format` 定：定点数 `Decimal(76, 38)`，大整数 `Int256`；标注的小数位数只管显示。ClickHouse 装不下一个数不报错，所以 Sink 发送前自己查（`HeldNumbers`）：定点数至多 29 位整数、38 位小数，合计才不绕回；状态里任何一层有超出 64 位的整数，它的 JSON 函数就整段读不出，别的列全成空。代价：更大的 `BigInteger` 进不了数仓，以后放宽不用重填；256 位定点数相乘除会溢出而不报错，所以 Wow 编的 SQL 转成双精度再算。
+
+- 没取：按显示的小数位数定列（切掉位数）；没标的 `BigDecimal` 用 `Float64`（合计不精确）；写 `NULL`（合计少了它，答复不说）
+- 守住：`FlatColumnRefusalTest` `ExactFlatColumnsTest`
+- 来历：#10400
+
 ### 同一次提交的几行，留访问属性较新的那行
 
 访问属性随提交自己的行写下，提交改了它，新的一行就带着。模型换了属性或算法，或有提交没带属性，才由[访问遍历](10-data-access.md#数据权限)（`AccessWalking`）读出现在的行，换上新属性再写一行。两行谁先到不一定；按插入先后留，迟到的旧行就会把旧属性盖回去，直到这个聚合下次提交。所以行里记下属性是哪一版的（`access_as_of`），引擎的版本列 `replacing_order` 依次比提交版本、属性版本、是不是补盖的。
@@ -50,3 +58,12 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 - 没取：写在表与列的注释里，别的账号能改、看不出谁写的、重建视图就没了、`ddl: none` 时写不了；由各服务发命令登记，同一张表多一个入口，能绕过 `@Sensitive`，还是得读元数据来核对
 - 守住：`CatalogTrustTest` `ClickHouseCatalogIntegrationTest`
 - 来历：D241、D639
+
+### ClickHouse 数据集只接受名单里的资源设置
+
+`wow.clickhouse.query.settings.<name>` 只收 `ClickHouseDatasetOptions` 列出的：内存、行数、线程、带宽与并发。会改变答案的设置列不全，漏掉一个，数据集就悄悄算错；不在名单里的，连它的默认值也在启动时拒绝。要加一项，先确认它取任何值都不改变读到哪些行、答什么。`*_overflow_mode` 只能是 `throw`，每条语句都带上：超限就失败，不拿一部分当全部。
+
+- 没取：只拦已知不安全的设置：用过，每审一轮都又找到没列上的
+- 代价：不改变答案的性能设置（如 `max_block_size`）也不收，写进 ClickHouse 用户的 settings profile
+- 守住：`ClickHouseDatasetSettingsTest` `ClickHouseDatasetSettingsServerTest`
+- 来历：D634 #9827

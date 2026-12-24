@@ -83,6 +83,7 @@ class DatasetReferenceActionsTest {
             scope = DatasetScope(tenant = "tenant"),
             fields = listOf(DatasetField("member", reference = reference), DatasetField("total")),
             sources = emptyList(),
+            sourceColumns = emptyList(),
         )
         return DatasetState().apply {
             onSourcing(DatasetDrafted("shop", "invoices", definition, emptyList()))

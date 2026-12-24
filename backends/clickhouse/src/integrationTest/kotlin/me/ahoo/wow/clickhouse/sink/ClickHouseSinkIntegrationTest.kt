@@ -88,9 +88,8 @@ class ClickHouseSinkIntegrationTest {
 
         val columns = ClientStatements(client).columns(database, "shop__order__state_flat")
             .associate { it.name to it.type }
-        columns.assert().containsEntry("total", "Decimal(38, 2)")
-            .containsEntry("price", "Decimal(38, 0)")
-            .containsEntry("discount", "Nullable(Decimal(38, 18))")
+        columns.assert().containsEntry("total", "Decimal(76, 38)")
+            .containsEntry("discount", "Nullable(Decimal(76, 38))")
             .containsEntry("quantity", "Int64")
             .containsEntry("rate", "Float64")
             .containsEntry("paid", "Bool")
@@ -101,8 +100,8 @@ class ClickHouseSinkIntegrationTest {
             .doesNotContainKeys("items", "address")
         val flat = row("SELECT * FROM $database.shop__order__state_flat")
         flat.getLong("version").assert().isEqualTo(2)
-        flat.getBigDecimal("total").assert().isEqualTo(BigDecimal("0.10"))
-        flat.getBigDecimal("price").assert().isEqualTo(BigDecimal("1500"))
+        flat.getBigDecimal("total").assert().isEqualByComparingTo(BigDecimal("0.10"))
+        flat.getBigDecimal("price").assert().isEqualByComparingTo(BigDecimal("1500"))
         flat.getObject("discount").assert().isNull()
         flat.getLong("quantity").assert().isEqualTo(2)
         flat.getDouble("rate").assert().isEqualTo(0.5)
@@ -358,7 +357,7 @@ class ClickHouseSinkIntegrationTest {
                 sinksOf(withWeight("integer")).sinkOf("shop", "order").prepare()
             }.exceptionOrNull()
             error?.message.assert().contains("shop__order__state has weight Float64 (wow:")
-                .contains("which this version computes as Int64")
+                .contains("which this version computes as Int256")
             val missing = runCatching {
                 sinksOf(withWeight("number", "height"), Ddl.VALIDATE).sinkOf("shop", "order").prepare()
             }.exceptionOrNull()

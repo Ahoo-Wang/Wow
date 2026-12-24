@@ -33,7 +33,6 @@ import {
 } from '../src/index.js';
 import { compileSummaries, FIRST_PAGE } from '../src/record/compile.js';
 import { maxSortFields } from '../src/record/validate.js';
-import { recordCapabilityOf } from '../src/record/defaults.js';
 import { recordValue } from '../src/record/project.js';
 import { summaryAlias } from '../src/record/summaryAlias.js';
 
@@ -165,10 +164,6 @@ describe('defaultRecordConfig', () => {
   it('refuses a definition without the capability it needs', () => {
     const def = definition({ record: undefined });
     expect(() => defaultRecordConfig(def)).toThrow(/no record capability/);
-    expect(recordCapabilityOf(def)).toBeUndefined();
-    expect(
-      recordCapabilityOf({ id: 'd', title: 'D', kind: 'dashboard' }),
-    ).toBeUndefined();
   });
 });
 

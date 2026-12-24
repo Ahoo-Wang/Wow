@@ -28,6 +28,7 @@ export {
 import { say, type TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import { SortDirections } from './wire.js';
 import type {
+  Issue,
   SortDirectionName,
   TextResolver,
 } from '@ahoo-wang/wow-view-engine';
@@ -116,6 +117,20 @@ export function toToolJsonObject(
   value: Readonly<Record<string, unknown>>,
 ): ToolJsonObject {
   return toToolJson(value) as ToolJsonObject;
+}
+
+/**
+ * Writes engine issues for tool responses (`severity`, `code`, `path`),
+ * leaving out `params` so refused values are never echoed back.
+ */
+export function summarizeIssues(
+  issues: readonly Issue[],
+): readonly ToolJsonObject[] {
+  return issues.map(found => ({
+    severity: found.severity,
+    code: found.code,
+    path: found.path.join('.'),
+  }));
 }
 
 /** Recursively resolves any marked `Text` tokens inside a `ToolJsonValue`. */

@@ -676,6 +676,7 @@ label.chart.axis-scale.not-positive
 label.chart.axis-title
 label.chart.axis-title.none
 label.chart.axis.left
+label.chart.axis.marks-outside
 label.chart.axis.max-ignored
 label.chart.axis.min-ignored
 label.chart.axis.right

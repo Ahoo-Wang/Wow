@@ -16,7 +16,7 @@ import type { AnalysisMetric } from '../src/index.js';
 import type { AnalysisFieldOption } from '../src/react/index.js';
 import type { MessageFormatters, ViewMessages } from '../src/ui/index.js';
 import {
-  metricName,
+  metricFallbackName,
   metricReference,
   type MetricNaming,
 } from '../src/ui/analysis/editing.js';
@@ -93,8 +93,8 @@ describe('metricReference', () => {
 
   it('tells two summaries of one field apart, where the card title cannot', () => {
     const analysis = naming(sum, average);
-    expect(metricName(analysis, sum, en_)).toBe('Amount');
-    expect(metricName(analysis, average, en_)).toBe('Amount');
+    expect(metricFallbackName(analysis, sum, en_)).toBe('Amount');
+    expect(metricFallbackName(analysis, average, en_)).toBe('Amount');
     expect(metricReference(analysis, sum, en_)).toBe('Sum of Amount');
     expect(metricReference(analysis, average, en_)).toBe('Average of Amount');
   });

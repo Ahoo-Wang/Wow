@@ -27,6 +27,7 @@ import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
@@ -131,6 +132,10 @@ class ClickHouseFilterBindingTest {
         target.ids(LessThanFilter(d, BigDecimal("1.255"))).assert().containsExactly("a")
         target.ids(EqualFilter(u, 255)).assert().containsExactly("b")
         target.ids(EqualFilter(d, BigDecimal("1.26"))).assert().containsExactly("b")
+        // One past the bits of the column's type, which ClickHouse fails to turn into it.
+        val listed = listOf(BigDecimal("1.26"), BigDecimal("1e20"))
+        target.ids(InFilter(d, listed)).assert().containsExactly("b")
+        target.ids(NotInFilter(d, listed)).assert().containsExactly("a", "c")
     }
 
     @Test

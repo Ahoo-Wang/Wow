@@ -166,9 +166,9 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state`
     `status` String MATERIALIZED JSONExtractString(state, 'status') COMMENT 'wow:7770d215250c3cc1',
     `note` Nullable(String) MATERIALIZED JSONExtract(state, 'note', 'Nullable(String)') COMMENT 'wow:8e528fd6dd433f30',
     `quantity` Int64 MATERIALIZED JSONExtract(state, 'quantity', 'Int64') COMMENT 'wow:de224aeb8bf7629c',
-    `total` Decimal(38, 2) MATERIALIZED toDecimal128OrZero(state_numbers['total'], 2) COMMENT 'wow:336ba53b0b5c800e',
-    `price` Decimal(38, 0) MATERIALIZED toDecimal128OrZero(state_numbers['price'], 0) COMMENT 'wow:f273feebcfeba26b',
-    `discount` Nullable(Decimal(38, 18)) MATERIALIZED toDecimal128OrNull(state_numbers['discount'], 18) COMMENT 'wow:f41862a517046c64',
+    `total` Decimal(76, 38) MATERIALIZED toDecimal256OrZero(state_numbers['total'], 38) COMMENT 'wow:4911008890d2a307',
+    `price` Decimal(76, 38) MATERIALIZED toDecimal256OrZero(state_numbers['price'], 38) COMMENT 'wow:a1b2e1adf56199e7',
+    `discount` Nullable(Decimal(76, 38)) MATERIALIZED toDecimal256OrNull(state_numbers['discount'], 38) COMMENT 'wow:a539c666b4fa2204',
     `rate` Float64 MATERIALIZED JSONExtract(state, 'rate', 'Float64') COMMENT 'wow:7bd9491e8e41a742',
     `paid` Bool MATERIALIZED JSONExtract(state, 'paid', 'Bool') COMMENT 'wow:9239a7d46de01f6e',
     `state_version` Int64 MATERIALIZED JSONExtract(state, 'version', 'Int64') COMMENT 'wow:4e0c748d3474d842'
@@ -249,7 +249,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | `operator_id`、`operator_tenant_id`、`operator_acted_elsewhere` | 谁提交的；没有时为空和 false |
 | `events` | 这次提交的事件，每个是 `(name, revision, body)`，body 即事件的数据，为 JSON 文本；仅 `_state_events` 有 |
 | `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和这段 JSON 的形状的指纹，指纹还会写明计算状态时略过的字段（[线上协议](../reference/protocols#snapshot)）；发布事件但不带状态的聚合（`publishState = false`）也有，因为数仓是服务自己的。大的状态每次提交都在 `_state_events` 占一份空间：`history.ttl` 让它只留一段时间，`history.enabled: false` 只留当前状态。它也占堆，每个等待插入的提交一份（[Sink 多久插入一次](#how-often-the-sink-inserts)） |
-| `state_numbers` | 状态每个顶层数字的原文，`_state_flat` 从中读取小数 |
+| `state_numbers` | 状态每个顶层数字的原文，`_state_flat` 从中读取精确的数 |
 | `access_as_of` | 访问属性所属的聚合版本；没有访问属性的行为 0，`_state_events` 中加入此列之前写入的行也为 0 |
 | `access_is_stamp` | 该行的访问属性是否由之后的盖章（访问遍历）写入，覆盖了提交自己的属性；仅 `_state` 有 |
 
@@ -259,19 +259,29 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 
 - **`replacing_order`**，由 `version`、`access_as_of` 和 `access_is_stamp` 计算：ClickHouse 合并时保留一个聚合的哪一行。先取最新的提交；同一提交的多行中，取访问属性所属版本最新的；再相同时，取盖章写入的，而不是提交自己的；同一版本的两次盖章，取后插入的。所以无论插入以什么顺序到达，较早版本的属性都不会替换更新的属性。
 - **每个访问属性一列**，`access_<name>`，从 `access` 读取：先是内置的 `owner` 与 `space`，`Nullable(String)`，再是聚合声明的每一个，按属性的类型是 `Nullable(String)`、`Nullable(Int64)` 或 `Nullable(Bool)`，多值属性是 `Array(String)`、`Array(Int64)` 或 `Array(Bool)`。没有该属性的行是 `NULL` 或空数组。声明的属性不会叫 `owner` 或 `space`，所以不会有两列同名。绑定到该聚合的数据集按这些列读取其访问策略的限制（[数据集](../guide/datasets)）。
-- **状态 schema 的每个顶层标量属性一列展平列**，顺序与 schema 相同，从 `state` 读取（小数从 `state_numbers` 读取），列名与类型见下文。
+- **状态 schema 的每个顶层标量属性一列展平列**，顺序与 schema 相同，从 `state` 读取（精确的数从 `state_numbers` 读取），列名与类型见下文。
 
 **`_state_flat`** 是 `_state FINAL` 的视图：`id`、`tenant_id`、`aggregate_id`、`version`、`commit_time`、`owner_id`、`space_id`、`deleted` 和 `access`，随后是展平列：
 
 | 属性 | 它的列 |
 | --- | --- |
 | `string`、枚举 | `String` |
-| `integer` | `Int64` |
-| 带 `x-wow-decimal` 或 `x-wow-money` 的 `number` | `Decimal(38, scale)`：scale 取关键字给出的值，否则取币种的默认小数位数，再否则为 18 |
+| `format` 为 `int32` 或 `int64` 的 `integer`：`Int`、`Long` | `Int64` |
+| 其他 `integer`：`BigInteger`、`ULong` | `Int256` |
+| `format` 为 `decimal` 的 `number`：`BigDecimal` | `Decimal(76, 38)` |
 | 其他 `number` | `Float64` |
 | `boolean` | `Bool` |
 
 允许 `null` 的属性是 `Nullable`。在其他列中，状态 JSON 里没有的属性读作该类型的空值（`''`、`0`、`false`）；例如展开成员为 `null` 时，Jackson 不写出它的任何属性。列取决于属性的类型，与 schema 的写法无关：就地写出的类型、指向共享定义的 `$ref`（例如模块里用到两次的枚举）、可空的引用，以及展开成员（`@JsonUnwrapped`）的属性，得到的列都相同。对象、数组和有多种类型的值不生成列；联合（`anyOf` 或 `oneOf` 中除 `null` 外不止一个 schema）也不生成列，即使其中每个 schema 的类型都相同；用 ClickHouse 的 JSON 函数从 `state` 读取。
+
+**精确的数要么每一位都存下，要么这次提交不写入。** `@QueryDecimal`、`@QueryMoney` 声明的小数位数只管显示，不决定列。ClickHouse 遇到它装不下的数什么也不说，所以由 Sink 自己找出来，在发送任何内容之前就拒绝这次提交：
+
+- **整数部分超过 29 位，或小数部分超过 38 位的 `BigDecimal`。** 它的列会切掉多出的位数，或者读成 0；整数部分到 38 位虽然装得下，求和却会绕回：29 位时，2^32 个数的和仍装得下。类型为 `Number` 的属性用同样的列；它装着双精度的 `NaN` 或无穷大时，列会读成 0，所以也拒绝。
+- **小于 -2^63 或不小于 2^64、写出来不带小数和指数的整数，以及超出双精度范围的数**，不论在状态的哪一层。文本里有这样一个数，ClickHouse 的 JSON 函数就什么也读不出来，从 `state` 读取的列都会是空的。所以 `BigInteger` 只有在这个范围内才进得了数仓。
+
+订阅立即停放这一个聚合，其他聚合照常进行。停放条目的原因写明是哪个属性：`state property '<property>' has a number clickhouse does not hold`，节点的日志还写明是哪次提交。请在领域计算这个值的地方舍入，或者把它存成 `String`，再跳过停放的条目（[ops 服务与控制台](./ops-console)）：重试遇到的仍是同一次提交。此后数仓里缺少这个条目拦下的那些提交，在该聚合下一次提交之前，看到的是它们之前的状态。
+
+**自己写 SQL 时，先转换小数再计算。** ClickHouse 不检查 256 位小数的运算：两个 `Decimal(76, 38)` 的积或商超出它们的位数，得到的是另一个数，而且不报错（`10.5 * 2` 得 `-2.158…`）。请写 `multiplyDecimal(a, b)`、`divideDecimal(a, b)`，或者把两边都转换到需要的位数，如 `toDecimal128(total, 4)`。比较时用小数，`total = toDecimal256('0.1', 38)`：`total = 0.1` 比较的是双精度值，结果为假。求和、最小值、最大值、加减，以及与整数的积，只要结果的整数部分不超过 38 位，都是精确的。数据集的查询和分析目录的表达式不必这样做：它们用离每个值最近的双精度值计算。
 
 **列名**就是属性名。属性名属于 Wow，或者去掉开头的 `state_` 之后属于 Wow 时，加前缀 `state_`：
 
@@ -309,16 +319,16 @@ Sink 不使用 ClickHouse 的 `async_insert`，也不需要它：Sink 自己把�
 
 Sink 保有的每张表和每个视图都在注释里写明 Sink 表的格式：`wow-sink-format:1`。Sink 期望的表或视图存在、至少有上面的列且各列类型相同（顺序不限）、并写明这个格式，才算 Sink 的：其他列，无论是运维自己加的（普通、`MATERIALIZED` 或 `ALIAS`）还是更新版本在同一格式内加的，都不构成理由。否则 Sink 拒绝写入，逐一指出是哪一个、哪里不对（`<table> is not of format 1`、`<table> has no <column> <type>`、`<table> has <column> <type>, not <type>`）。表还必须以 Sink 的方式保存行，才算 Sink 的：它的引擎（`ReplacingMergeTree`，`_state` 带 `replacing_order`；`Replicated…` 或 `Shared…` 视为同一个引擎）、`ORDER BY` 和 `PARTITION BY`（`<table> is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)`），因为换了它们，`FINAL` 读取的计数就不同；`Distributed` 表按它指向的本地表检查，读的是 Sink 所连节点上的那张。物化视图（`_state_mv`、`_events_mv`）还必须满足引擎为 `MaterializedView`、`TO` 指向 `_state` 或 `_events`（分布式表下解析为其本地表），且 `SELECT` 与 Sink 的定义一致（`<view> is a View, where the Sink makes a MaterializedView`、`<view> writes to …, where the Sink writes to …`、`<view> selects (…), where the Sink selects (…)`）。`auto` 用这个注释创建缺失的部分；对已存在的表，只添加 Wow 在同一格式内新增的列（带默认值：`ALTER TABLE <db>.<table> ADD COLUMN IF NOT EXISTS <column> <type> DEFAULT <default>`；10.0 中是 `_state_events` 的 `access_as_of`）以及下面的计算列，`validate` 会给出这些语句。别的格式的表，或缺少格式中其他列、或列类型不同的表，在任何模式下都会被拒绝，并保持原样。这些表里没有日志之外的东西：删掉它们，Sink 的新一代即可从日志重新填充（[重建数仓](#rebuild-the-warehouse)）。`none` 在写入前什么也不检查，但任何写入都不会悄悄丢掉值：每次插入都设置 `input_format_skip_unknown_fields=0` 与 `input_format_json_ignore_unknown_keys_in_named_tuple=0`，所以表里没有对应列、或其具名元组里没有对应元素的字段会让插入被拒绝，并指出该字段；订阅会重试，最终搁置该聚合。搁置条目的原因写的是 ClickHouse 的错误码 `com.clickhouse.client.api.ServerException: clickhouse server error code 117`，不写字段，因为 ClickHouse 的消息还可能接着引用该行；字段见节点搁置时的警告日志 `Subscription wow.clickhouse-sink@2.<aggregate> parks <context>.<aggregate>/<tenant>/<id> from version <n> after <n> attempts.`，其异常即 ClickHouse 的消息。Sink 不写的列（运维自己的列）取其默认值。
 
-10.0 预发布版建的 `_state` 是 `ReplacingMergeTree(version)`，而 ClickHouse 不能修改已有表的引擎：Sink 拒绝写入它（`<ctx>__<agg>__state is a ReplacingMergeTree(version), where the Sink makes a ReplacingMergeTree(replacing_order)`），读取它的数据集在重建之前停留在原来的内容。请把重建与升级一起安排：停掉旧版本的所有节点，删掉该聚合的 `_state` 和 `_state_mv`，或删掉它的全部表和视图，再提高 Sink 的 generation，由它从日志重新填充（[重建数仓](#rebuild-the-warehouse)）。重放追上之前，读取 `_state` 的数据集，或由访问策略按它限制行的数据集，返回的行会偏少，绝不会偏多。在 `ddl: validate` 下以及集群上，Sink 什么也不建：在节点停止时删掉该聚合的全部表和视图，按[DDL](#the-columns-and-the-ddl)建好它们。在 `ddl: none` 下则是插入被拒绝，因为表没有 `access_as_of`。
+10.0 预发布版建的 `_state` 是 `ReplacingMergeTree(version)`，而 ClickHouse 不能修改已有表的引擎：Sink 拒绝写入它（`<ctx>__<agg>__state is a ReplacingMergeTree(version), where the Sink makes a ReplacingMergeTree(replacing_order)`），读取它的数据集在重建之前停留在原来的内容。请把重建与升级一起安排：停掉旧版本的所有节点，删掉该聚合的 `_state`、`_state_mv` 和 `_state_flat`，或删掉它的全部表和视图，再提高 Sink 的 generation，由它从日志重新填充（[重建数仓](#rebuild-the-warehouse)）。留在原处的展平视图保持各列原来的类型，会被拒绝。重放追上之前，读取 `_state` 的数据集，或由访问策略按它限制行的数据集，返回的行会偏少，绝不会偏多。在 `ddl: validate` 下以及集群上，Sink 什么也不建：在节点停止时删掉该聚合的全部表和视图，按[DDL](#the-columns-and-the-ddl)建好它们。在 `ddl: none` 下则是插入被拒绝，因为表没有 `access_as_of`。
 
 要一次处理一个数据库中的所有聚合，请在节点停止之后、新版本的第一个节点启动之前运行下面的语句，它写出要执行的语句，视图在前：
 
 ```sql
-SELECT concat('DROP ', if(engine = 'MaterializedView', 'VIEW', 'TABLE'), ' IF EXISTS `', database, '`.`', name, '`;')
+SELECT concat('DROP ', if(endsWith(engine, 'View'), 'VIEW', 'TABLE'), ' IF EXISTS `', database, '`.`', name, '`;')
 FROM system.tables
 WHERE database = '<db>' AND startsWith(comment, 'wow-sink-format:1')
-  AND (endsWith(name, '__state') OR endsWith(name, '__state_mv'))
-ORDER BY engine = 'MaterializedView' DESC, name
+  AND (endsWith(name, '__state') OR endsWith(name, '__state_mv') OR endsWith(name, '__state_flat'))
+ORDER BY endsWith(engine, 'View') DESC, name
 FORMAT TSVRaw
 ```
 
@@ -352,7 +362,7 @@ Sink 既不检查也不更改列的编解码器，所以早先版本建的表保
 `_state` 至少有写入者期望的计算列、且每一列的指纹相同，才算 Sink 的。写入者不期望的计算列（别的写入者的）保持原样。
 
 - **新增属性或访问属性。** `auto` 在展平视图选取它之前加上它的列：`ALTER TABLE <db>.<ctx>__<agg>__state ADD COLUMN IF NOT EXISTS <列> <类型> MATERIALIZED <表达式> COMMENT 'wow:<指纹>' AFTER <它前面的列>`。这只改元数据：之前写入的 part 在读取时计算，直到合并重写它，而 `_state` 随写入不断合并。要立即在每个 part 里算出来，可执行 `ALTER TABLE <db>.<ctx>__<agg>__state MATERIALIZE COLUMN <列>`，这是一次 mutation，可选。在 `validate` 下，Sink 拒绝写入，并给出添加这些列的语句。旧的写入者遇到自己不计算的列，照常写入。
-- **属性的类型变了**（字段变为可空、小数的标度变了、字符串变成数字）。这一列的定义不同，ClickHouse 不重写每一行就无法修改它：Sink 拒绝写入，指出这一列、它的类型以及这个版本计算的类型。类型变化不能滚动进行：旧的写入者会一直写到被替换；之后删除这些表并调高 Sink 的代数（[重建数仓](#rebuild-the-warehouse)）。
+- **属性的类型变了**（字段变为可空、`Double` 变成 `BigDecimal`、字符串变成数字）。这一列的定义不同，ClickHouse 不重写每一行就无法修改它：Sink 拒绝写入，指出这一列、它的类型以及这个版本计算的类型。类型变化不能滚动进行：旧的写入者会一直写到被替换；之后删除这些表并调高 Sink 的代数（[重建数仓](#rebuild-the-warehouse)）。分析目录中读取这一列的数据集停止提供，直到重新发布（[源改变时](../data/datasets#when-a-source-changes)）。
 - **删除属性。** 它的列保留，每次插入仍然计算，直到你删除它：没有写入者再计算它之后，执行 `ALTER TABLE <db>.<ctx>__<agg>__state DROP COLUMN <列>`。
 - **后来声明的访问属性** 立即有它的列，但每一行保留写入时的属性：聚合最新的一行没有这个属性的值，直到旧版本的最后一个节点停下之后新版本的访问遍历为它盖章（[重放](./replay#access-attributes)），或直到它的下一次提交。
 
@@ -442,9 +452,9 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_local` ON CLUSTER '{clu
     `status` String MATERIALIZED JSONExtractString(state, 'status') COMMENT 'wow:7770d215250c3cc1',
     `note` Nullable(String) MATERIALIZED JSONExtract(state, 'note', 'Nullable(String)') COMMENT 'wow:8e528fd6dd433f30',
     `quantity` Int64 MATERIALIZED JSONExtract(state, 'quantity', 'Int64') COMMENT 'wow:de224aeb8bf7629c',
-    `total` Decimal(38, 2) MATERIALIZED toDecimal128OrZero(state_numbers['total'], 2) COMMENT 'wow:336ba53b0b5c800e',
-    `price` Decimal(38, 0) MATERIALIZED toDecimal128OrZero(state_numbers['price'], 0) COMMENT 'wow:f273feebcfeba26b',
-    `discount` Nullable(Decimal(38, 18)) MATERIALIZED toDecimal128OrNull(state_numbers['discount'], 18) COMMENT 'wow:f41862a517046c64',
+    `total` Decimal(76, 38) MATERIALIZED toDecimal256OrZero(state_numbers['total'], 38) COMMENT 'wow:4911008890d2a307',
+    `price` Decimal(76, 38) MATERIALIZED toDecimal256OrZero(state_numbers['price'], 38) COMMENT 'wow:a1b2e1adf56199e7',
+    `discount` Nullable(Decimal(76, 38)) MATERIALIZED toDecimal256OrNull(state_numbers['discount'], 38) COMMENT 'wow:a539c666b4fa2204',
     `rate` Float64 MATERIALIZED JSONExtract(state, 'rate', 'Float64') COMMENT 'wow:7bd9491e8e41a742',
     `paid` Bool MATERIALIZED JSONExtract(state, 'paid', 'Bool') COMMENT 'wow:9239a7d46de01f6e',
     `state_version` Int64 MATERIALIZED JSONExtract(state, 'version', 'Int64') COMMENT 'wow:4e0c748d3474d842'
@@ -580,3 +590,7 @@ Sink 是一个有自己检查点的订阅，所以数仓从来不是任何东西
 3. 滚动重启节点。
 
 Sink 随后作为新的订阅 `wow.clickhouse-sink@<n>.<aggregate>` 运行，它写的每个流一个，各自从日志开头写起；在 `ddl: auto` 下，它在第一次插入之前重新建表。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，表会像吸收重放一样吸收它：它们的 `ReplacingMergeTree` 引擎以提交的 `ref@version` 为键，每个提交只留一份。不删表就调高代数，新一代会把每个提交再写一遍，表会把第二份合并掉。这不会刷新 `_state` 中访问遍历盖过章的行：它留在重新写入的提交行之上，状态和扁平列也不变；要重新填充 `_state`，先删掉它和 `_state_mv`。对历史表，带 `FINAL` 的读取（扁平视图就是这样读的）立刻只数到每个提交和事件一次，不带 `FINAL` 读表则可能在 ClickHouse 合并分片之前数到两次。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。
+
+**分析目录的数据集，如果它读取的表里有列换了类型**（例如 `Float64` 现在是 `Decimal(76, 38)`），要重新发布之后才能读取。它们的视图是按原来的类型建的，而 ClickHouse 什么也不说：视图给出的值被强制转换成建视图时的类型，0.1 变成 0.09999999999999999；两个小数相乘则超出它们的位数。分析目录读到新表之后，即新表建好后的一个 `refresh-interval`（30 秒）之内，就停止提供这些数据集，并写明换了类型的每一列（[源改变时](../data/datasets#when-a-source-changes)）。在那之前，原来的视图会在新表上给出答案：重建期间请让分析目录的服务保持运行，重新发布之前不要采信这种数据集的任何数字。设了 `wow.analytics.catalog.watch.enabled: false` 时，它完全注意不到类型的改变，重新发布的数据集仍按原来的类型编译：请先打开它。
+
+**你自己建在这种表上的视图**保留着建视图时表中各列的类型，而且没有什么会发现它：ClickHouse 列出的视图列仍是原来的样子，所以分析目录看不到改变。在两个 `Float64` 列上建的 `price * rate`，现在对 `10.5 * 2` 给出 `-2.158…`；读取这个视图的数据集也一样，不论是否重新发布。请重新创建这个视图，并先转换其中的小数（[列与 DDL](#the-columns-and-the-ddl)），再发布读取它的数据集。

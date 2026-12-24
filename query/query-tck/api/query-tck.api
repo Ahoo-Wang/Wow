@@ -279,6 +279,7 @@ public abstract class me/ahoo/wow/query/tck/EventQueryBackendSpec : me/ahoo/wow/
 	public final fun a body condition matches only the events that declare its path, at a revision the node knows ()V
 	public final fun a body field an upgraded event declares is not filtered ()V
 	public final fun a caller's exists reads a declared attribute's key, null or not, and a built-in's value ()V
+	public final fun a commit's numbers read as committed after its access attributes are stamped again ()V
 	public final fun a commit's numbers read as committed, whatever the projection keeps beside its events ()V
 	public final fun a condition that matches an absent field reads the path as absent on the events that do not declare it ()V
 	public final fun a cursor traverses every commit once by tenant, aggregate and version ()V

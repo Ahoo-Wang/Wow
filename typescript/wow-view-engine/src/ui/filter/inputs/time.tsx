@@ -79,7 +79,7 @@ export function TimeOfDay({
 }) {
   const messages = useViewMessages();
   const announcer = useSurfaceAnnouncer('date-time-status');
-  const timed = from.time !== '' || to.time !== '';
+  const timed = from.time !== '' || (range && to.time !== '');
   const [open, setOpen] = useState(timed);
   // A time that arrives from elsewhere — a saved view, a brush — opens it.
   if (timed && !open) setOpen(true);

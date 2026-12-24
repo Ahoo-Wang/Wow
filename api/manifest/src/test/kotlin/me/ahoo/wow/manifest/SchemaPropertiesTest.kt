@@ -73,12 +73,9 @@ class SchemaPropertiesTest {
 
     @Test
     fun `what is written beside a reference should come before what the definition says`() {
-        val money = mapOf("currency" to "CNY")
-        val told = property(Manifest.refSchema("Status") + ("description" to "Now.") + ("x-wow-money" to money))
+        val told = property(Manifest.refSchema("Status") + ("description" to "Now."))
         told["description"].assert().isEqualTo("Now.")
         told["format"].assert().isNull()
-        told.saying("x-wow-decimal", "x-wow-money")?.get("x-wow-money").assert().isEqualTo(money)
-        told.saying("x-wow-decimal").assert().isNull()
     }
 
     @Test

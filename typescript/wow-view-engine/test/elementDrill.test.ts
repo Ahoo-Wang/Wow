@@ -12,11 +12,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import {
-  drillConditions,
-  drillFilter,
-  drillGroups,
-} from '../src/analysis/index.js';
+import { drillFilter, drillGroups } from '../src/analysis/index.js';
+import { drillConditions } from './fixtures/drill.js';
 import { drillGap, drillSpan } from '../src/analysis/drill.js';
 import {
   builtinFieldKindRegistry,

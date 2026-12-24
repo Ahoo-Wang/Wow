@@ -203,21 +203,6 @@ export function fieldOfMetric(metric: AnalysisMetric): string {
 }
 
 /**
- * What a metric is called on the tray: the name the analyst gave, else
- * what the metric composes — the record count's own word, a formula or a
- * derived metric said as its author would, a field's label otherwise.
- */
-export function metricName(
-  analysis: MetricNaming,
-  metric: AnalysisMetric,
-  messages: MessageFormatters,
-): string {
-  return metric.label === undefined
-    ? metricFallbackName(analysis, metric, messages)
-    : messages.say(metric.label);
-}
-
-/**
  * What a metric is called *away from its own card* — in「只保留」, in the
  * sort, as an operand of a derived metric, and in any label that names one.
  *

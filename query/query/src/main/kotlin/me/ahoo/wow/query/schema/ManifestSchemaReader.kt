@@ -18,6 +18,7 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.SchemaProperties
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.single
@@ -32,18 +33,17 @@ private const val PREFIX_ITEMS = "prefixItems"
 /**
  * Reads a JSON Schema 2020-12 of the Manifest's `$defs`, as `manifest-tools` writes them with Jackson's own
  * serializers, into a [QueryFieldDeclaration]: local `$ref`s (a recursive one is left opaque, and fails when its values
- * hold a sensitive one, which no mask path below it would reach), `anyOf`
- * and `oneOf` as unions (a `null` branch makes the value nullable), `allOf` merged, `type` (a list with `null` is
- * nullable), `properties` and `required`, `items` and `prefixItems`, `additionalProperties`, `enum` and `const`, `title`,
- * `description`,
- * `deprecated`, the `date`/`date-time` formats as [Temporal.Date], the `duration` format and the `time` format of a
- * time with its offset as [UnorderedText] (the `time` of a `LocalTime`, named by `x-wow-class`, orders as its text),
- * and the `x-wow-*` keywords
- * ([ManifestQueryKeywords]). A `writeOnly` property ([SensitiveSchemas.writeOnly]) is never answered nor published,
- * sensitive or not (#7711): it is left out of the queries, and its object's declaration names it removed, so a masked
- * read and a writer's mask remove a stored value of it, by its name; a shape where that would not be decided
- * ([SensitiveSchemas.removals]) is refused. A property whose name is not a query path segment is left out of the
- * queries, unless it is sensitive, which fails rather than drop the protection.
+ * hold a sensitive one, which no mask path below it would reach), `anyOf` and `oneOf` as unions (a `null` branch makes
+ * the value nullable), `allOf` merged, `type` (a list with `null` is nullable), `properties` and `required`, `items`
+ * and `prefixItems`, `additionalProperties`, `enum` and `const`, `title`, `description`, `deprecated`, an `integer` of
+ * no Long's format as [QueryValueSchema.bigInteger], the `date`/`date-time` formats as [Temporal.Date], the `duration`
+ * format and the `time` format of a time with its offset as [UnorderedText] (the `time` of a `LocalTime`, named by
+ * `x-wow-class`, orders as its text), and the `x-wow-*` keywords ([ManifestQueryKeywords]). A `writeOnly` property
+ * ([SensitiveSchemas.writeOnly]) is never answered nor published, sensitive or not (#7711): it is left out of the
+ * queries, and its object's declaration names it removed, so a masked read and a writer's mask remove a stored value of
+ * it, by its name; a shape where that would not be decided ([SensitiveSchemas.removals]) is refused. A property whose
+ * name is not a query path segment is left out of the queries, unless it is sensitive, which fails rather than drop the
+ * protection.
  *
  * A `const`, or an `enum` without `type`, narrows a scalar: it names the type of its values only where no `type` beside
  * it does, so `allOf` of `{"type": "string"}` and `{"const": "Shelf"}` is a string, as a sealed type's discriminator
@@ -241,6 +241,7 @@ internal class ManifestSchemaReader(
                     DeclarationValue.Set(UnorderedText(format))
                 else -> DeclarationValue.Unset
             },
+            bigInteger = if (format in SchemaProperties.LONG_FORMATS) false else null,
         )
     }
 
@@ -488,6 +489,8 @@ private fun QueryFieldDeclaration.settled(field: String): QueryFieldDeclaration 
     return copyRemoving(
         removed,
         valueTypes = types,
+        // Any integer, as the build and the ClickHouse Sink read it, unless a part names a Long's format or its values.
+        bigInteger = bigInteger ?: (types == DeclarationValue.Set(setOf(QueryValueType.INTEGER)) && values.isEmpty()),
         unqueried = unqueried.mapValues { (name, property) -> property.settled("$field.$name") },
         properties = properties.mapSet { it.mapValues { (name, property) -> property.settled("$field.$name") } },
         items = items.mapSet { it?.settled(field) },
@@ -499,20 +502,6 @@ private fun QueryFieldDeclaration.settled(field: String): QueryFieldDeclaration 
 private fun <T> DeclarationValue<T>.mapSet(transform: (T) -> T): DeclarationValue<T> = when (this) {
     is DeclarationValue.Set -> DeclarationValue.Set(transform(value))
     DeclarationValue.Unset -> this
-}
-
-/** The value type of a scalar JSON value: a whole number is an integer. */
-private fun JsonNode.valueType(): QueryValueType = when {
-    isString -> QueryValueType.STRING
-    isBoolean -> QueryValueType.BOOLEAN
-    isIntegralNumber || isNumber && decimalValue().stripTrailingZeros().scale() <= 0 -> QueryValueType.INTEGER
-    else -> QueryValueType.DECIMAL
-}
-
-/** Whether this scalar JSON value is one of [type]: an integer is a decimal too. */
-private fun JsonNode.fits(type: QueryValueType): Boolean = when (val own = valueType()) {
-    QueryValueType.INTEGER -> type == QueryValueType.INTEGER || type == QueryValueType.DECIMAL
-    else -> own == type
 }
 
 private fun invalid(field: String, keyword: String): Nothing =

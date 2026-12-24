@@ -16,7 +16,7 @@ import { hostTimeZone } from '../../../analysis/timeAxis.js';
 import { CalendarIcon } from 'lucide-react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DateRange } from 'react-day-picker';
-import type { FilterValue } from '../../../model/index.js';
+import { overlaid, type FilterValue } from '../../../model/index.js';
 import {
   isValidTimeZone,
   writeValue,
@@ -53,6 +53,7 @@ export function AbsoluteDate({
   invalid,
   range,
   withTime,
+  edge = 'start',
   oneDay = false,
 }: {
   value: AbsoluteDateTimeValue;
@@ -63,6 +64,8 @@ export function AbsoluteDate({
   invalid?: boolean;
   range: boolean;
   withTime: boolean;
+  /** Which edge of a stored two-bound value a single-bound control shows (`'end'` for `LTE`). */
+  edge?: 'start' | 'end';
   /**
    * One whole day, as a one-day filter holds it: the day picked is both
    * ends (`DashboardField.oneDay`), never 「from this day on」.
@@ -82,7 +85,11 @@ export function AbsoluteDate({
       ? { ...surface, timeZone: value.timeZone }
       : surface;
   const blank = messages.label('label.date.pick');
-  const from = readBound(value.from, withTime, display.timeZone);
+  // A stored `LTE` holding both ends is read and shown by its `to`, matching
+  // `resolveDateTimeBound` and the applied bar (#10842).
+  const startStored =
+    range || oneDay || edge !== 'end' ? value.from : (value.to ?? value.from);
+  const from = readBound(startStored, withTime, display.timeZone);
   const to = readBound(value.to, withTime, display.timeZone);
 
   /**
@@ -105,16 +112,21 @@ export function AbsoluteDate({
       writeValue(
         range
           ? onOneClock(
-              {
-                ...value,
+              overlaid(value, {
                 from: storeBound(start, from, value.from),
                 to: end.day === '' ? undefined : storeBound(end, to, value.to),
-              },
+              }),
               display.timeZone,
             )
           : oneDay
-            ? { ...value, from: storeBound(start), to: storeBound(start) }
-            : { ...value, from: storeBound(start, from, value.from) },
+            ? overlaid(value, {
+                from: storeBound(start),
+                to: storeBound(start),
+              })
+            : overlaid(value, {
+                from: storeBound(start, from, startStored),
+                to: undefined,
+              }),
       ),
     );
   };
@@ -162,11 +174,11 @@ export function AbsoluteDate({
   // What the trigger shows. A range of one day is that day: 「9月21日 –
   // 9月21日」 said it twice, and read as a span.
   const shown = onItsClock(
-    formatDate(value.from, withTime, blank, display) +
+    formatDate(startStored, withTime, blank, display) +
       (range && !(value.from !== '' && value.to === value.from)
         ? ` – ${formatDate(value.to, withTime, blank, display)}`
         : ''),
-    value.from,
+    startStored,
     display.timeZone,
     surface,
   );

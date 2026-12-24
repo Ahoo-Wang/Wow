@@ -18,7 +18,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
@@ -45,55 +45,56 @@ class DatasetRecompilationSpec {
         block()
     }
 
-    /** The second version, which no longer reads the regions. */
-    private fun withoutRegions(): DatasetPublished {
-        val definition = DEFINITION.copy(
-            sources = DEFINITION.sources.filter { it.sourceId != REGIONS_ID },
-            joins = DEFINITION.joins.filter { it.alias != "r" },
-            columns = DEFINITION.columns.filter { it.name != "region" },
-        )
-        val compiled = DatasetCompiler.compile(definition, SOURCES, "shop", "orders", 2)
+    private val withoutRegions = DEFINITION.copy(
+        sources = DEFINITION.sources.filter { it.sourceId != REGIONS_ID },
+        joins = DEFINITION.joins.filter { it.alias != "r" },
+        columns = DEFINITION.columns.filter { it.name != "region" },
+    )
+
+    private fun publication(definition: DatasetDefinition, version: Int = 1): DatasetPublished {
+        val compiled = DatasetCompiler.compile(definition, SOURCES, "shop", "orders", version)
         return DatasetPublished((compiled as DatasetCompilation.Compiled).artifact, definition)
     }
 
-    private fun published(name: String, block: DatasetState.() -> Unit = {}) = state(name) {
-        val artifact = (
-            DatasetCompiler.compile(
-                DEFINITION,
-                SOURCES,
-                "shop",
-                name,
-                1
-            ) as DatasetCompilation.Compiled
-            ).artifact
-        onSourcing(DatasetPublished(artifact, DEFINITION))
+    private fun published(
+        name: String,
+        first: DatasetDefinition = DEFINITION,
+        block: DatasetState.() -> Unit = {},
+    ) = state(name) {
+        onSourcing(publication(first))
         block()
     }
 
     @Test
-    fun `a source's change should recompile each published dataset whose published definition reads it`() {
+    fun `a source's change should recompile each dataset one of whose definitions reads it, published or not`() {
         val datasets = listOf(
             published("orders"),
             published("broken") { onSourcing(DatasetNeedsRevision(listOf("gone"))) },
+            // A publication of these may be under way, with the source read before it changed: no snapshot shows it.
             state("draft"),
             published("retired") { onSourcing(DatasetRetired(1)) },
-            // Revised to read no region since, but still published as it was: recompiled.
-            published(
-                "revised"
-            ) { onSourcing(DatasetRevised(DEFINITION.copy(sources = DEFINITION.sources.take(2)), listOf())) },
-            // Published since without the regions, which the version its channel gives still reads: recompiled.
-            published("pinned") {
-                onSourcing(withoutRegions())
-                onSourcing(DatasetChannelPromoted("stable", 1))
+            published("extended", withoutRegions) { onSourcing(DatasetRevised(DEFINITION, listOf(REGIONS_ID))) },
+            // Revised to read no region since, but still published as it was.
+            published("revised") { onSourcing(DatasetRevised(withoutRegions, listOf())) },
+            // Published and revised since without the regions, which the first version still reads: a channel gives it, or
+            // a rollback or a promotion to it may be under way.
+            published("moved") {
+                onSourcing(DatasetRevised(withoutRegions, listOf()))
+                onSourcing(publication(withoutRegions, 2))
             },
-            // The same, with no pin to that version: nothing of it reads the regions.
-            published("moved") { onSourcing(withoutRegions()) },
+            published("other", withoutRegions) { onSourcing(DatasetRevised(withoutRegions, listOf())) },
         )
         // The saga lists the datasets as trusted code, through the real query engine.
         val queries = memoryQueries {
             snapshots(
                 dataset,
                 *datasets.map { "shop.${it.name}" to it }.toTypedArray(),
+                tenantId = AnalyticsCatalogContext.TENANT_ID,
+            )
+            snapshots(
+                source,
+                REGIONS_ID to DatasetFixtures.REGIONS,
+                "other" to DatasetFixtures.REGIONS,
                 tenantId = AnalyticsCatalogContext.TENANT_ID,
             )
         }
@@ -106,10 +107,10 @@ class DatasetRecompilationSpec {
                     SourceTableMissing
                 )
             ) {
-                expectCommands(RecompileDataset, RecompileDataset, RecompileDataset, RecompileDataset)
                 // One command per dataset; the saga lists them unsorted, so their order is not what it does.
+                expectCommands(*Array(datasets.size - 1) { RecompileDataset })
                 commands.map { it.ref.id }.assert()
-                    .containsExactlyInAnyOrder("shop.orders", "shop.broken", "shop.revised", "shop.pinned")
+                    .containsExactlyInAnyOrder(*(datasets.map { "shop.${it.name}" } - "shop.other").toTypedArray())
             }
             whenEvent(
                 stateEvent(
@@ -120,6 +121,23 @@ class DatasetRecompilationSpec {
             ) {
                 expectNoCommand()
             }
+        }
+    }
+
+    @Test
+    fun `a source's change should be tried again until the datasets read the source as it left it`() {
+        val tenant = AnalyticsCatalogContext.TENANT_ID
+        val regions = DatasetFixtures.REGIONS
+        val queries = memoryQueries {
+            snapshots(dataset, "shop.orders" to published("orders"), tenantId = tenant)
+            snapshot(source, REGIONS_ID, regions, tenant, version = 1)
+        }
+        val changed = stateEvent(source.ref(tenant, REGIONS_ID), regions, SourceTableMissing, version = 2)
+        sagaSpec(datasetRecompilationHandlers()) {
+            givenQueries(queries)
+            whenEvent(changed) { expectRetried() }
+            queries.snapshot(source, REGIONS_ID, regions, tenant, version = 2)
+            whenEvent(changed) { expectCommands(RecompileDataset) }
         }
     }
 }

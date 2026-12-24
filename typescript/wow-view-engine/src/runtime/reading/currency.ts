@@ -53,7 +53,7 @@ export function currencyText(
 }
 
 /**
- * The currency column a file writes beside money (`csvCellText`): the
+ * The currency column a file writes beside money (`csvCell`): the
  * field's fixed currency, or the one this row's `reading` says — the
  * record's own, or an aggregate's, which reads 「多种货币」 where its
  * records are in several. Empty where none is known.

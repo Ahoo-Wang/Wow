@@ -11,7 +11,10 @@
  * limitations under the License.
  */
 
-import type { ChartSpec } from '../../model/index.js';
+import type { ChartSpec, ReferenceBand } from '../../model/index.js';
+import { axisId } from './axis.js';
+import type { CartesianPlan } from './cartesianPlan.js';
+import { exact } from './scale.js';
 
 type YAxes = NonNullable<ChartSpec['cartesian']>['yAxis'];
 
@@ -65,4 +68,102 @@ export function zeroBasedAxes<
 /** Whether an axis carries a bound the analyst set. */
 export function hasBound(axis: { min?: number; max?: number } | undefined) {
   return axis?.min !== undefined || axis?.max !== undefined;
+}
+
+/**
+ * The bounds an axis draws with: on a log scale only a positive bound is
+ * usable (`logBounds`), while a linear scale uses both ends as set.
+ */
+export function activeBounds(
+  axis: { min?: number; max?: number } | undefined,
+  log: boolean,
+): { min?: number; max?: number } {
+  if (axis === undefined) return {};
+  return {
+    min:
+      axis.min !== undefined && (!log || axis.min > 0) ? axis.min : undefined,
+    max:
+      axis.max !== undefined && (!log || axis.max > 0) ? axis.max : undefined,
+  };
+}
+
+/** Whether a drawn value lies outside the axis bounds in use. */
+export function outsideBounds(
+  value: number,
+  bounds: { min?: number; max?: number },
+): boolean {
+  return (
+    Number.isFinite(value) &&
+    ((bounds.min !== undefined && value < bounds.min) ||
+      (bounds.max !== undefined && value > bounds.max))
+  );
+}
+
+/**
+ * Value axes where a bound in use cuts something drawn on that side (#10670):
+ * a point, a bar, an area, a stack, a derived line, a statistic line or a
+ * target band. Never anchored at 0 (unlike `plan.reach`), so a line chart
+ * from 600 to 900 with a minimum of 500 is not reported as cut.
+ */
+export function axesOutside(
+  plan: Pick<
+    CartesianPlan,
+    | 'data'
+    | 'series'
+    | 'sides'
+    | 'stackOf'
+    | 'stacked'
+    | 'drawnAt'
+    | 'logOn'
+    | 'lines'
+    | 'derived'
+  >,
+  yAxis: YAxes,
+  bands: readonly ReferenceBand[] = [],
+): ('left' | 'right')[] {
+  const used = zeroBasedAxes(yAxis, plan.series, plan.stacked).yAxis;
+  return plan.sides.filter(side => {
+    const bounds = activeBounds(used?.[side], plan.logOn(side));
+    if (!hasBound(bounds)) return false;
+    const onSide = plan.series.filter(entry => entry.side === side);
+    for (let index = 0; index < plan.data.points.length; index += 1) {
+      const sums = new Map<string, { up: number; down: number }>();
+      for (const entry of onSide) {
+        const value = plan.drawnAt(entry, index);
+        if (typeof value !== 'number') continue;
+        const stack = plan.stacked(entry) ? plan.stackOf(entry) : undefined;
+        if (stack === undefined) {
+          if (outsideBounds(value, bounds)) return true;
+          continue;
+        }
+        const sum = sums.get(stack) ?? { up: 0, down: 0 };
+        if (value > 0) {
+          sum.up += value;
+          if (outsideBounds(exact(sum.up), bounds)) return true;
+        } else if (value < 0) {
+          sum.down += value;
+          if (outsideBounds(exact(sum.down), bounds)) return true;
+        }
+        sums.set(stack, sum);
+      }
+    }
+    for (const line of plan.derived)
+      if (line.side === side)
+        for (const value of line.values)
+          if (value !== null && outsideBounds(value, bounds)) return true;
+    for (const line of plan.lines)
+      if (
+        axisId(line.axis) === side &&
+        line.statistic !== undefined &&
+        outsideBounds(line.value, bounds)
+      )
+        return true;
+    for (const band of bands)
+      if (
+        axisId(band.axis) === side &&
+        (outsideBounds(band.from, bounds) || outsideBounds(band.to, bounds))
+      )
+        return true;
+    return false;
+  });
 }
