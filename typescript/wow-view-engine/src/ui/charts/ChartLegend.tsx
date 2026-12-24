@@ -71,7 +71,8 @@ export function ChartLegend({
   const messages = useViewMessages();
   const list = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState(false);
-  const [hidden, setHidden] = useState(0);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const hidden = folded.size;
   const folds = at !== 'right';
   useLayoutEffect(() => {
     const element = list.current;
@@ -80,7 +81,17 @@ export function ChartLegend({
     const count = () => {
       const items = [...element.children] as HTMLElement[];
       const top = items[0]?.offsetTop ?? 0;
-      setHidden(items.filter(item => item.offsetTop > top).length);
+      const next = new Set<string>();
+      for (const item of items) {
+        if (item.offsetTop <= top) continue;
+        const key = item.dataset.key;
+        if (key !== undefined) next.add(key);
+      }
+      setFolded(prev =>
+        prev.size === next.size && [...prev].every(key => next.has(key))
+          ? prev
+          : next,
+      );
     };
     count();
     const observer = new ResizeObserver(count);
@@ -118,32 +129,38 @@ export function ChartLegend({
         )}
       >
         {lead}
-        {entries.map(entry => (
-          <li
-            key={entry.key}
-            data-slot="chart-legend-item"
-            data-hidden={entry.hidden || undefined}
-            className={cn(
-              'fve:flex fve:min-w-0 fve:items-center fve:gap-1.5',
-              switches ? 'fve:h-6' : 'fve:h-4',
-            )}
-          >
-            {switches ? (
-              <Button
-                data-slot="chart-legend-toggle"
-                variant="ghost"
-                size="xs"
-                aria-pressed={!entry.hidden}
-                className="fve:min-w-0"
-                onClick={() => onToggle(entry.key)}
-              >
+        {entries.map(entry => {
+          const outOfSight = folds && !open && folded.has(entry.key);
+          return (
+            <li
+              key={entry.key}
+              data-slot="chart-legend-item"
+              data-key={entry.key}
+              data-hidden={entry.hidden || undefined}
+              aria-hidden={outOfSight || undefined}
+              className={cn(
+                'fve:flex fve:min-w-0 fve:items-center fve:gap-1.5',
+                switches ? 'fve:h-6' : 'fve:h-4',
+              )}
+            >
+              {switches ? (
+                <Button
+                  data-slot="chart-legend-toggle"
+                  variant="ghost"
+                  size="xs"
+                  aria-pressed={!entry.hidden}
+                  tabIndex={outOfSight ? -1 : undefined}
+                  className="fve:min-w-0"
+                  onClick={() => onToggle(entry.key)}
+                >
+                  <EntryText entry={entry} />
+                </Button>
+              ) : (
                 <EntryText entry={entry} />
-              </Button>
-            ) : (
-              <EntryText entry={entry} />
-            )}
-          </li>
-        ))}
+              )}
+            </li>
+          );
+        })}
       </ul>
       {folds && (open || hidden > 0) && (
         <Button

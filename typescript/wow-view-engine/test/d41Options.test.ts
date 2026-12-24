@@ -380,6 +380,10 @@ describe('the D41 options say what the library asks', () => {
     const cells = (calendar.series as { data: object[] }[])[0]!.data;
     expect(cells[0]).toHaveProperty('itemStyle');
     expect(cells[1]).not.toHaveProperty('itemStyle');
+    const calendarScale = calendar.visualMap as {
+      formatter?: (value: number) => string;
+    };
+    expect(calendarScale.formatter?.(0.35)).toBe('~0.35');
     const river: ThemeRiverData = {
       type: 'themeRiver',
       times: ['t0', 't1'],

@@ -67,6 +67,7 @@ export function Cartesian({
   spec,
   className,
   label,
+  change,
   column,
   seriesName,
   toneOf,
@@ -139,6 +140,7 @@ export function Cartesian({
       cartesianPlan(data, {
         spec,
         label,
+        change,
         column,
         seriesName,
         toneOf,
@@ -159,6 +161,7 @@ export function Cartesian({
       data,
       spec,
       label,
+      change,
       column,
       seriesName,
       toneOf,
@@ -444,7 +447,7 @@ function referenceOutsideNote(
     shares
       ? specTick(value, 'percent', locale)
       : formatNumber(value, undefined, locale);
-  const value = formatNumber(line.value, undefined, locale);
+  const value = bound(line.value);
   const name = line.label?.trim();
   return name
     ? messages.label('label.chart.reference-outside', {

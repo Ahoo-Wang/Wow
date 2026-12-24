@@ -22,7 +22,11 @@ import { chartNotes } from './ChartNotes.js';
 import { EChart, type ChartClick } from './EChart.js';
 import { faded, type Lit } from './highlight.js';
 import type { FamilyProps } from './family.js';
-import { heatmapLabelsFit, heatmapOption } from './heatmapOption.js';
+import {
+  heatmapLabelsFit,
+  heatmapLogRefused,
+  heatmapOption,
+} from './heatmapOption.js';
 import { measureText } from './measure.js';
 import { useChartMotion } from './motion.js';
 import type { ChartTheme } from './theme.js';
@@ -49,6 +53,9 @@ export function Heatmap({
     ...estimateNotes(messages, [column(spec?.heatmap?.value)]),
     ...(hasMixedChartCurrencies(data)
       ? [messages.label('label.chart.mixed-currencies')]
+      : []),
+    ...(heatmapLogRefused(data, spec)
+      ? [messages.label('label.chart.scale.not-positive')]
       : []),
   ];
   // The cell pressed, when a press set the board's filter (D22 I): the

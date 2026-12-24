@@ -505,27 +505,27 @@ export function EChart({
   }, [library]);
 
   useLayoutEffect(() => {
-    if (chart.current && theme) {
-      frame.current?.removeAttribute('data-drawn');
-      // A new result opens at its whole range; anything else keeps the zoom.
-      if (zoom.current.for !== zoomFor) {
-        zoom.current = { for: zoomFor };
-        frame.current?.removeAttribute('data-zoomed');
-      }
-      const window = zoom.current.window;
-      try {
-        const drawing = composed(option(theme), patterned, window);
-        cursor.current = { brush: Boolean(drawing.brush), taken: false };
-        draw(
-          chart.current,
-          drawing,
-          adapt?.(size.current.width, size.current.height, window, theme.text),
-        );
-      } catch (error) {
-        // Thrown from an effect, it reaches the boundary as it is; wrapped,
-        // the boundary knows it for a chart's.
-        throw new ChartFailure('draw', error);
-      }
+    if (!chart.current || !theme) return;
+    disarm(armed, frame.current);
+    frame.current?.removeAttribute('data-drawn');
+    // A new result opens at its whole range; anything else keeps the zoom.
+    if (zoom.current.for !== zoomFor) {
+      zoom.current = { for: zoomFor };
+      frame.current?.removeAttribute('data-zoomed');
+    }
+    const window = zoom.current.window;
+    try {
+      const drawing = composed(option(theme), patterned, window);
+      cursor.current = { brush: Boolean(drawing.brush), taken: false };
+      draw(
+        chart.current,
+        drawing,
+        adapt?.(size.current.width, size.current.height, window, theme.text),
+      );
+    } catch (error) {
+      // Thrown from an effect, it reaches the boundary as it is; wrapped,
+      // the boundary knows it for a chart's.
+      throw new ChartFailure('draw', error);
     }
   }, [theme, option, adapt, patterned, zoomFor]);
 
