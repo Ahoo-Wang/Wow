@@ -162,7 +162,7 @@ class PostgresHotPathAllocationsTest {
             val sqls = mutableListOf<String>()
             val connection = mockk<Connection>(relaxed = true) {
                 every { autoCommit } returns true
-                every { transactionIsolation } returns Connection.TRANSACTION_READ_COMMITTED
+                answersSession()
                 every { prepareStatement(any<String>()) } answers {
                     val sql = firstArg<String>()
                     sqls += sql
@@ -262,7 +262,7 @@ class PostgresHotPathAllocationsTest {
         var holder: GroupAppenderFixture? = null
         val connection = mockk<Connection>(relaxed = true) {
             every { autoCommit } returns true
-            every { transactionIsolation } returns Connection.TRANSACTION_READ_COMMITTED
+            answersSession()
             every { createArrayOf(any(), any()) } answers {
                 boundArrays += firstArg<String>() to secondArg<Array<out Any?>>()
                 mockk<SqlArray>(relaxed = true)
@@ -416,7 +416,7 @@ class PostgresHotPathAllocationsTest {
         var calls = 0
         val connection = mockk<Connection>(relaxed = true) {
             every { autoCommit } returns true
-            every { transactionIsolation } returns Connection.TRANSACTION_READ_COMMITTED
+            answersSession()
             every { prepareStatement(any<String>()) } answers {
                 val sql = firstArg<String>()
                 mockk<PreparedStatement>(relaxed = true) {
@@ -467,7 +467,7 @@ class PostgresHotPathAllocationsTest {
             var auto = true
             every { autoCommit } answers { auto }
             every { autoCommit = any() } answers { auto = firstArg() }
-            every { transactionIsolation } returns Connection.TRANSACTION_READ_COMMITTED
+            answersSession()
             every { createArrayOf(any(), any()) } answers {
                 boundArrays += firstArg<String>() to secondArg<Array<out Any?>>()
                 mockk<SqlArray>(relaxed = true)

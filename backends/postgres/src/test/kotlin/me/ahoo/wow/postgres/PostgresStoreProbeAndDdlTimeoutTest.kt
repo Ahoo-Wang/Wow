@@ -140,6 +140,7 @@ class PostgresStoreProbeAndDdlTimeoutTest {
         val rows = mockk<ResultSet>(relaxed = true)
         val dataSource = mockk<DataSource>()
         every { dataSource.connection } returns connection
+        connection.answersSession()
         every { connection.autoCommit } returns true
         every { connection.prepareStatement(any()) } returns statement
         every { statement.executeQuery() } returns rows

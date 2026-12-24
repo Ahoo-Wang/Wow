@@ -216,7 +216,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 
 | `store` | 视图保存在哪里 |
 | --- | --- |
-| `'local'`（默认）、`{ kind: 'local', ... }`、`'auto'` | 当前浏览器；不询问服务端 |
+| `'local'`（默认）、`{ kind: 'local', ... }` | 当前浏览器；不询问服务端 |
 | `'ephemeral'`、`{ kind: 'ephemeral', seed }` | 内存，离开页面为止 |
 | 一个存储，例如 `WowViewStore` | 就是这个存储，从不换成别的：它的服务端说没有视图存储时，`ready()` 与每次调用都以 `UNAVAILABLE` 失败 |
 | `{ kind: 'auto', remote, fallback }` | `remote`；服务端说没有视图存储时用 `fallback`（`'local'` 或 `'ephemeral'`） |

@@ -328,9 +328,8 @@ export function MonthlySalesBoardScene() {
     let cancelled = false;
     const memStorage = createMemoryStorage();
     const nextStore = localViewStore('retail-monthly-sales-board', {
-      portable: true,
       storage: () => memStorage,
-      seed: buildMonthlyBoardSeed(),
+      instances: buildMonthlyBoardSeed(),
     });
     const boardDef: DashboardDefinition = {
       kind: 'dashboard',

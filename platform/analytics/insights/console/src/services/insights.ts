@@ -114,14 +114,12 @@ export function createInsightsServices(
           kind: "auto",
           remote: remoteStore,
           namespace: "wow-insights",
-          portable: true,
           fallback: "local",
           ...(options.storage ? { storage: () => options.storage! } : {}),
         }
       : {
           kind: "local",
           namespace: "wow-insights",
-          portable: true,
           ...(options.storage ? { storage: () => options.storage! } : {}),
         },
   });

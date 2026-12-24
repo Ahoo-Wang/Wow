@@ -433,7 +433,7 @@ class PostgresFailureLedger(
     }
 
     private suspend fun <T> jdbc(block: (Connection) -> T): T =
-        dispatcher.jdbc { dataSource.autoCommitted(block) }
+        dispatcher.jdbc { dataSource.autoCommitted(block = block) }
 
     internal companion object {
         const val DEFAULT_TABLE = "wow_failure_ledger"

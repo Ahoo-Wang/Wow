@@ -25,6 +25,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.postgres.UnknownStoredValues
+import me.ahoo.wow.postgres.answersSession
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.timer.Timer
 import org.junit.jupiter.api.Test
@@ -158,6 +159,7 @@ class PostgresTimerRulesTest {
         val dueRows = dueResultSet(dataRows)
         val dueStmt = mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns dueRows }
         val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { createArrayOf(any(), any()) } returns mockk<SqlArray>(relaxed = true)
             every { prepareStatement(any()) } answers {

@@ -30,7 +30,7 @@ import {
   defineDataset,
   defaultRecordConfig,
   emptyPreferences,
-  ephemeralViewStore,
+  MemoryViewStore,
   systemInstanceId,
   ViewEngine,
   type CapabilityAwareViewStore,
@@ -197,7 +197,7 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
     const app = createWowViewApp({
       fetcher,
       datasets: true,
-      store: 'auto',
+      store: 'local',
       entities: [
         bindEntity('order.order', {
           renderChip: id => <span data-slot="order-chip">Order {id}</span>,
@@ -434,7 +434,7 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
           }),
         },
       ],
-      store: ephemeralViewStore(),
+      store: new MemoryViewStore(),
       optionSource: remote => ({
         search: async () => ({ items: [], nextCursor: null }),
         resolve: async () =>
@@ -736,7 +736,6 @@ describe('L1 full-featured QuickAnalysis & QuickTable and boundary states (D623/
       store: {
         kind: 'local',
         namespace: 'custom-local',
-        portable: false,
         events: null,
       },
       datasets: {
@@ -747,13 +746,13 @@ describe('L1 full-featured QuickAnalysis & QuickTable and boundary states (D623/
     expect((await localObj.ready()).storeTier).toBe('local');
     localObj.dispose();
 
-    const directStore = ephemeralViewStore();
+    const directStore = new MemoryViewStore();
     const directApp = createWowViewApp({ fetcher, store: directStore });
     expect((await directApp.ready()).storeTier).toBe('remote');
     expect(directApp.engine.permissions('d1').createPersonal).toBe(true);
     directApp.dispose();
 
-    const backing = ephemeralViewStore();
+    const backing = new MemoryViewStore();
     const remoteAvailable: CapabilityAwareViewStore = {
       list: (id, opt) => backing.list(id, opt),
       get: (id, opt) => backing.get(id, opt),

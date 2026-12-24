@@ -1557,14 +1557,6 @@ export interface EnumOptionsFromDescriptorOptions {
 }
 
 // @public
-export function ephemeralViewStore(options?: EphemeralViewStoreOptions): MemoryViewStore;
-
-// @public
-export interface EphemeralViewStoreOptions extends Omit<MemoryViewStoreOptions, 'snapshot'> {
-    readonly seed?: readonly ViewInstance[];
-}
-
-// @public
 export interface EpochTemporal {
     timeUnit?: EpochTimeUnit;
     // (undocumented)
@@ -2355,8 +2347,6 @@ export function localViewStore(namespace: string, options?: LocalViewStoreOption
 
 // @public
 export interface LocalViewStoreOptions extends Omit<MemoryViewStoreOptions, 'snapshot' | 'local'>, LocalStorageSnapshotOptions {
-    readonly portable?: boolean;
-    readonly seed?: readonly ViewInstance[];
 }
 
 // @public

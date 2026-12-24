@@ -28,6 +28,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.mongo.MongoDatabases
+import me.ahoo.wow.postgres.PostgresConnections
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
@@ -290,7 +291,7 @@ internal class PostgresReservationBatchOps(
         """.trimIndent()
         return blocking {
             val found = HashMap<ReservationKeyRef, Reservation>(distinct.size)
-            dataSource.connection.use { connection ->
+            PostgresConnections.use(dataSource) { connection ->
                 val tenants = connection.createArrayOf("text", distinct.map { it.scope.tenantId }.toTypedArray())
                 val namespaces = connection.createArrayOf("text", distinct.map { it.scope.namespace }.toTypedArray())
                 val digests = connection.createArrayOf("text", distinct.map { it.digest }.toTypedArray())
@@ -327,7 +328,7 @@ internal class PostgresReservationBatchOps(
             ON CONFLICT (tenant_id, namespace, key_digest) DO NOTHING
         """.trimIndent()
         val counts = blocking {
-            dataSource.connection.use { connection ->
+            PostgresConnections.use(dataSource) { connection ->
                 connection.prepareStatement(sql).use { insert ->
                     entries.forEach { entry ->
                         insert.setString(1, entry.scope.tenantId)

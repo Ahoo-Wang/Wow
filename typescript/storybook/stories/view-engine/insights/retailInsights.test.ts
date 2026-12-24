@@ -17,7 +17,7 @@ import {
   ViewEngine,
   builtinFieldKindRegistry,
   defineDataset,
-  ephemeralViewStore,
+  MemoryViewStore,
   validateDefinition,
 } from '@ahoo-wang/wow-view-engine';
 import { findDeveloperJargon } from './developerJargon.js';
@@ -105,7 +105,7 @@ describe('retail insights data and wire server', () => {
     });
     const engine = new ViewEngine({
       resources: [{ definition: def, source: opened.client }],
-      store: ephemeralViewStore(),
+      store: new MemoryViewStore(),
     });
     const page = await opened.client.paged({
       filter: { op: FilterOperator.AND, operands: [] },

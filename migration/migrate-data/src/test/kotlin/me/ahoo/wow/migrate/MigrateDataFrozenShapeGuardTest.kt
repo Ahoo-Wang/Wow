@@ -65,6 +65,7 @@ class MigrateDataFrozenShapeGuardTest {
     fun `migrate-data PostgreSQL checkpoint and imported-key DDL should match the frozen golden schema`() {
         val executed = mutableListOf<String>()
         val statement = mockk<Statement>(relaxed = true) {
+            answersSession()
             every { execute(any<String>()) } answers {
                 val sql = firstArg<String>()
                 if (sql.startsWith("CREATE TABLE") || sql.startsWith("CREATE INDEX")) {
