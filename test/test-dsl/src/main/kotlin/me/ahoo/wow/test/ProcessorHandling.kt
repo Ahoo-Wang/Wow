@@ -45,6 +45,7 @@ import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.kernel.MemberCallRejectedException
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
+import me.ahoo.wow.kernel.awaitChildren
 import me.ahoo.wow.kernel.cancellationOf
 import me.ahoo.wow.kernel.committedContextOf
 import me.ahoo.wow.kernel.contextOf
@@ -333,8 +334,8 @@ internal class ProcessorHandling(
     }
 
     /**
-     * [call] within [timeout]; null once it ran out. A failure leaves as [call], or a coroutine it launched on its
-     * context, threw it, as the runtime's attempt does ([failureOf]).
+     * [call], and the coroutines it launched on its context, within [timeout]; null once it ran out. A failure leaves
+     * as [call], or one of them, threw it, as the runtime's attempt does ([awaitChildren], [failureOf]).
      */
     @Suppress("TooGenericExceptionCaught") // Rethrown as it is, whatever it is.
     private suspend fun <T> within(timeout: Duration, call: suspend () -> T): T? {
@@ -345,7 +346,9 @@ internal class ProcessorHandling(
                 val job = coroutineContext.job
                 attempt = job
                 try {
-                    call()
+                    val result = call()
+                    awaitChildren(job)
+                    result
                 } catch (failure: Throwable) {
                     // Read while the scope runs: once it ended, it names what it ended with, not what cancelled it.
                     timedOut = cancellationOf(job) is TimeoutCancellationException
@@ -356,7 +359,8 @@ internal class ProcessorHandling(
             val ended = attempt?.let { failureOf(it, failure) } ?: failure
             if (!Fatals.isFatal(ended)) {
                 currentCoroutineContext().ensureActive()
-                // Whatever a handler cancelled by its timeout threw, wrapping the cancellation say, the timeout wins.
+                // Whatever a handler cancelled by its timeout, or a coroutine it launched, threw, wrapping the
+                // cancellation say, the timeout wins.
                 if (timedOut) return null
             }
             throw ended

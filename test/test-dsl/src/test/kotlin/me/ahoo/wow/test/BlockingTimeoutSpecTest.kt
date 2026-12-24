@@ -175,6 +175,25 @@ class BlockingTimeoutSpecTest {
     }
 
     @Test
+    fun `a coroutine a handler launched and left should not hide its timeout by wrapping the cancellation`() {
+        val retry = HandlerRetry(maxAttempts = 2, timeout = TIMEOUT, unrecoverable = listOf(Wrapped::class.java))
+        val leaving = ProcessorBinding.react("Notifier", "onPaid", Order::class.java, retry = retry) { _, _ ->
+            CoroutineScope(currentCoroutineContext()).launch {
+                try {
+                    delay(BLOCKED)
+                } catch (cancelled: CancellationException) {
+                    throw Wrapped(cancelled)
+                }
+            }
+        }
+        reactorSpec(listOf(leaving)) {
+            givenAggregate(orderModel, "order-1", OrderPlaced(10))
+            // As above, though the handler had returned: a timeout, retried, not the coroutine's Wrapped.
+            whenEvent(OrderPaid(1)) { expectRetried().assert().isInstanceOf(HandlerTimeoutException::class.java) }
+        }
+    }
+
+    @Test
     fun `a handler that asks for no timeout should run as long as it takes`() {
         val unbounded = ProcessorBinding.react(
             "Notifier",

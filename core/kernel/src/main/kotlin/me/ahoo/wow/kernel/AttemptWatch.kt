@@ -48,6 +48,9 @@ open class AttemptSlot {
     @PublishedApi
     internal var attempt: Job? = null
 
+    /** Whether the lane's last attempt threw, its block or its wait for its children; the lane's alone. */
+    private var threw = false
+
     /** Whether the lane's last attempt threw once its watch had timed it out; the lane's alone. */
     private var timedOut = false
 
@@ -67,6 +70,7 @@ open class AttemptSlot {
     /** The lane starts [job]'s attempt at [now] ([System.nanoTime]). */
     @PublishedApi
     internal fun begin(job: Job, now: Long) {
+        threw = false
         timedOut = false
         startedAt = now
         attempt = job
@@ -78,6 +82,7 @@ open class AttemptSlot {
      */
     @PublishedApi
     internal fun threw(job: Job) {
+        threw = true
         timedOut = cancellationOf(job) is TimedOutAttempt
     }
 
@@ -114,14 +119,15 @@ open class AttemptSlot {
      * After the lane's last attempt [ended] with a failure, the lane's own cancellation thrown on before: null when its
      * watch timed it out, else that failure, thrown.
      *
-     * The watch timed it out when it threw after the watch's cancel, whatever it threw (a handler that wraps the
-     * cancellation in a failure of its own still timed out), or when that cancel is what it ended with, its block
-     * having returned. Any other failure is the attempt's own, its scope cancelled or not: a coroutine it launched on
-     * its context that fails cancels the scope too (#10761), and so may the attempt itself.
+     * The watch timed it out when it threw after the watch's cancel, whatever it threw (a handler, or a coroutine it
+     * launched, that wraps the cancellation in a failure of its own still timed out), or when that cancel is what it
+     * ended with, having thrown nothing itself: it came as the attempt ended. Any other failure is the attempt's own,
+     * its scope cancelled or not: a coroutine it launched on its context that fails cancels the scope too (#10761), and
+     * so may the attempt itself. So is another attempt's [TimedOutAttempt], met by waiting for that one's work.
      */
     @PublishedApi
     internal fun outcome(ended: Throwable): Nothing? =
-        if (timedOut || ended is TimedOutAttempt) null else throw ended
+        if (timedOut || (!threw && ended is TimedOutAttempt)) null else throw ended
 }
 
 /** What cancelled [job], or ended it with a failure, as its cancellation; null while it is active. */
@@ -148,6 +154,25 @@ fun failureOf(job: Job, failure: Throwable): Throwable {
 }
 
 /**
+ * Waits, in the scope of [job], until every coroutine launched on its context ended, those launched meanwhile too, and
+ * throws what cancelled the scope if anything did. The scope waits for them anyway as it ends, but then keeps only the
+ * failure that wins: of a timeout, and a child that wrapped its cancellation in a failure of its own, the child's.
+ *
+ * With no child it costs the sequence of [Job.children], some 170 bytes, and returns without suspending. A child being
+ * cancelled is no longer active but still runs, so it is waited for until it completed.
+ */
+@InternalWowApi
+suspend fun awaitChildren(job: Job) {
+    while (true) {
+        // One at a time: a sequence read before a child ended may miss a sibling that child launched.
+        val child = job.children.firstOrNull { !it.isCompleted } ?: break
+        child.join()
+    }
+    // A child may have failed, and ended, after the timeout but before the block returned.
+    job.ensureActive()
+}
+
+/**
  * Times out the attempts of lanes that run [timeout] or longer: every [period] what owns the lanes runs [sweep] over
  * them (a subscription worker's lanes loop over its lanes), so no timer is set per attempt and nothing shared between
  * lanes is touched per attempt. An attempt is timed out no sooner than [timeout] after it started and no later than
@@ -157,7 +182,11 @@ fun failureOf(job: Job, failure: Throwable): Throwable {
  * alone) and one reading of [nanos], a monotonic clock: a timeout is time that passed, whatever the wall clock does.
  *
  * The scope is also what holds the coroutines an attempt launches on its own context (#10761): the attempt ends once
- * they ended, within its timeout, and one that fails fails the attempt, never the lane that runs it.
+ * they ended, within its timeout, and one that fails fails the attempt, never the lane that runs it. One that ends with
+ * a [CancellationException], its own `withTimeout` running out say, did not fail, by Kotlin's rule: the attempt goes on
+ * without what it was to do. And what one does or throws is not the handler's own: a saga's call rejected in it does
+ * not reach the `@OnRejected` handler, and a schedule it sets once the handler returned is lost. A handler that runs
+ * work concurrently does so in a `coroutineScope { }` of its own, and awaits it (`async { }.await()`).
  */
 @InternalWowApi
 class AttemptWatch(
@@ -224,7 +253,9 @@ class AttemptWatch(
                 val job = coroutineContext.job
                 slot.begin(job, nanos.asLong)
                 try {
-                    block()
+                    val result = block()
+                    awaitChildren(job)
+                    result
                 } catch (failure: Throwable) {
                     slot.threw(job)
                     throw failure
@@ -235,7 +266,7 @@ class AttemptWatch(
             currentCoroutineContext().ensureActive()
             slot.outcome(ended)
         } finally {
-            // Only now: the scope waited for the coroutines the block launched, and they are timed as the block is.
+            // Only now: the coroutines the block launched have ended too, timed as the block is.
             slot.end()
         }
     }
