@@ -24,6 +24,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.WaitPlan
@@ -277,11 +278,21 @@ class NamedCommandTest {
     }
 
     @Test
-    fun `a peer's Manifest that cannot be read should fail the send`(): Unit = runBlocking {
-        peer.reply(Reply.problem(403, mapOf("code" to "wow.auth.forbidden", "detail" to "No.")))
-        assertThrownBy<me.ahoo.wow.api.problem.WowProblemException> {
-            runBlocking { client().of(alice).wait(CommandRequest.to(ref, deliver())) }
-        }.hasMessageContaining("The Manifest of mail")
+    fun `a peer's Manifest that cannot be read should fail the send, naming the id its request gave (#10682)`() {
+        val unread = Reply.problem(503, mapOf("code" to "wow.auth.unavailable", "retry" to "none"))
+        val commands = client().of(alice)
+
+        /** The id the exception of [command] names, sent with [requestId], whose Manifest is not read. */
+        fun named(command: NamedCommand, requestId: String?): String? = caught<WowProblemException> {
+            runBlocking { commands.wait(CommandRequest.builder(ref, command).requestId(requestId).build()) }
+        }.also { it.message.assert().contains("The Manifest of mail") }.requestId
+        peer.reply(unread)
+        // The command of an attempt before may have committed under it: whoever keeps the id an exception names has it.
+        named(deliver(), "mine").assert().isEqualTo("mine")
+        named(deliver(), null).assert().isNull()
+        peer.reply(Reply.json(ManifestTree.write(MANIFEST)), Reply.json(resultOf(ref)), unread)
+        runBlocking { commands.wait(CommandRequest.to(ref, deliver())) }
+        named(NamedCommand("mail.box.Burn", WowJson.mapper.readTree("{}")), "mine").assert().isEqualTo("mine")
     }
 
     @Test

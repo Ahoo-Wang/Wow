@@ -103,6 +103,7 @@ internal class ImportPasses(
             connections,
             checkpoints,
             cutover,
+            warn = out::println,
         )
         val problems = plan.aggregates.keys.mapNotNull { importer.finalProblem(it, config.final.maxTailAgeMillis) }
         if (problems.isNotEmpty()) {
@@ -165,7 +166,7 @@ internal class ImportPasses(
             }
         }
         val cutover = CutoverRecorder.of(plan, connections)
-        val importer = importer(plan, config.options(), connections, checkpoints, cutover)
+        val importer = importer(plan, config.options(), connections, checkpoints, cutover, warn = out::println)
         do {
             plan.aggregates.keys.forEach { importer.tailOnce(it) }
             recordCutover(cutover)
@@ -208,6 +209,7 @@ internal class ImportPasses(
         connections: MigrationConnections,
         checkpoints: CheckpointRepository,
         cutover: CutoverRecorder,
+        warn: (String) -> Unit = {},
     ): EventStreamImporter = EventStreamImporter(
         source = connections.source,
         plan = plan,
@@ -217,5 +219,6 @@ internal class ImportPasses(
         progress = { out.println(it.render()) },
         cutover = cutover,
         running = running,
+        warn = warn,
     )
 }

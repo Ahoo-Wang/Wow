@@ -79,6 +79,7 @@ object ClickHouseCatalogProtocol {
         ClickHouseCatalog.ACCESS_POLICY_MODE,
         ClickHouseCatalog.ACCESS_POLICY_DIGEST,
         ClickHouseCatalog.ACCESS_POLICY_RULE,
+        ClickHouseCatalog.PATH_TYPES,
     )
 
     /**

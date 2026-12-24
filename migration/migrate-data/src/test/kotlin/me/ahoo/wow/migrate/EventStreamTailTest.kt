@@ -195,6 +195,50 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
         assertThrows<MigrationException> { importer(InMemoryNineXEventSource()).tailOnce(order) }
     }
 
+    @Test
+    fun `the tail warns once per run for each unmapped header across streams, aggregates, and passes`(): Unit = runTest {
+        val map = NineXExample.map.copy(headers = mapOf("app_id" to "app_id"))
+        val plan = MigrationPlan(map, NineXExample.manifest)
+        val firstOrder = NineXExample.stream("order-stream-v1.json")
+        val firstCart = NineXExample.stream("cart-stream-v1.json")
+        val source = InMemoryNineXEventSource(listOf(firstOrder, firstCart))
+        now = maxOf(firstOrder.createTime, firstCart.createTime) + 1
+        importer(source, plan = plan).also {
+            it.importAll(order)
+            it.importAll(cart)
+        }
+        warnings.clear()
+
+        // Pass 1: two order streams and one cart stream carry unmapped headers beside a mapped header and framework headers.
+        val orderLate1 = copyOf(firstOrder, "late-1", createTime = now + 1).let {
+            it.copy(header = it.header + mapOf("app_id" to "web", "x_extra" to "1", "x_second" to "2"))
+        }
+        val orderLate2 = copyOf(firstOrder, "late-2", createTime = now + 2).let {
+            it.copy(header = it.header + mapOf("x_extra" to "3"))
+        }
+        val cartLate = copyOf(firstCart, "cart-late", createTime = now + 3).let {
+            it.copy(header = it.header + mapOf("x_extra" to "4"))
+        }
+        listOf(orderLate1, orderLate2, cartLate).forEach(source::add)
+
+        val tail = importer(source, ImportOptions(concurrency = 1, lookbackMillis = 10_000L), plan = plan)
+        tail.tailOnce(order).imported.assert().isEqualTo(2)
+        tail.tailOnce(cart).imported.assert().isEqualTo(1)
+
+        // Pass 2 on the same run: another stream with x_extra must not warn again.
+        val orderLate3 = copyOf(firstOrder, "late-3", createTime = now + 4).let {
+            it.copy(header = it.header + mapOf("x_extra" to "5"))
+        }
+        source.add(orderLate3)
+        tail.tailOnce(order).imported.assert().isEqualTo(1)
+
+        warnings.assert().hasSize(2)
+            .anyMatch { it.startsWith("WARNING 9.x stream ${orderLate1.id} ") && "\"x_extra\"" in it }
+            .anyMatch { it.startsWith("WARNING 9.x stream ${orderLate1.id} ") && "\"x_second\"" in it }
+        warnings.none { "app_id" in it || NineXHeaders.TRACE_ID in it || NineXHeaders.UPSTREAM_NAME in it }
+            .assert().isTrue()
+    }
+
     private companion object {
         const val MAX_TAIL_AGE = 60_000L
         const val WRITES = 40

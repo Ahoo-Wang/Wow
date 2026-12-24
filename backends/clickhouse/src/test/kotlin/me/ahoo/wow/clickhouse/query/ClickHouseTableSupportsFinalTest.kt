@@ -14,18 +14,24 @@
 package me.ahoo.wow.clickhouse.query
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.clickhouse.DistributedFinal
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
 /**
- * Table-driven contract for [ClickHouseTable.supportsFinal] and [DistributedEngine]:
- * merging MergeTree engines (including `Replicated*` / `Shared*`), `Distributed` tables with deterministic sharding
- * keys, and fail-closed rejection of non-deterministic, missing, or malformed sharding keys and non-merging engines.
+ * Table-driven contract for [ClickHouseTable.supportsFinal] and [DistributedFinal]:
+ * merging MergeTree engines (including `Replicated*` / `Shared*`), `Distributed` tables whose local engine merges and
+ * whose sharding key names columns of the local sorting key only using accepted deterministic expressions, and
+ * fail-closed rejection of misaligned, non-deterministic, disallowed, missing, or uninspectable local tables.
  */
 class ClickHouseTableSupportsFinalTest {
-    private fun table(engine: String, engineFull: String = "", localEngine: String? = null) =
-        ClickHouseTable("db", "t", engine, emptyList(), engineFull, localEngine)
+    private fun table(
+        engine: String,
+        engineFull: String = "",
+        localEngine: String? = null,
+        localSortingKey: String? = null,
+    ) = ClickHouseTable("db", "t", engine, emptyList(), engineFull, localEngine, localSortingKey)
 
     @ParameterizedTest
     @ValueSource(
@@ -93,11 +99,44 @@ class ClickHouseTableSupportsFinalTest {
             "Distributed('c', 'db', 't_local', 1)",
         ],
     )
-    fun `Distributed tables with deterministic sharding keys should support FINAL`(engineFull: String) {
-        table("Distributed", engineFull).supportsFinal.assert().isTrue()
-        table("Distributed", engineFull, localEngine = "ReplacingMergeTree").supportsFinal.assert().isTrue()
-        table("Distributed", engineFull, localEngine = "ReplicatedReplacingMergeTree").supportsFinal.assert().isTrue()
-        table("Distributed", engineFull, localEngine = "SharedCollapsingMergeTree").supportsFinal.assert().isTrue()
+    fun `Distributed tables with sorting-key-aligned sharding keys over merging local engines should support FINAL`(
+        engineFull: String,
+    ) {
+        val sortingKey = "tenant_id, aggregate_id, id, random_seed"
+        table("Distributed", engineFull, localEngine = "ReplacingMergeTree", localSortingKey = sortingKey)
+            .supportsFinal.assert().isTrue()
+        table("Distributed", engineFull, localEngine = "ReplicatedReplacingMergeTree", localSortingKey = sortingKey)
+            .supportsFinal.assert().isTrue()
+        table("Distributed", engineFull, localEngine = "SharedCollapsingMergeTree", localSortingKey = sortingKey)
+            .supportsFinal.assert().isTrue()
+        // Without an inspected local table, FINAL must fail closed.
+        table("Distributed", engineFull).supportsFinal.assert().isFalse()
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "Distributed('default', 'db', 't_local', sipHash64(id))",
+            "Distributed('default', 'db', 't_local', id)",
+            "Distributed('default', 'db', 't_local', sipHash64(tenant_id, owner_id))",
+            "Distributed('default', 'db', 't_local', sipHash64(tenant_id, aggregate_id, version))",
+            "Distributed('default', 'db', 't_local', xxHash64(concat(tenant_id, ':', status)))",
+            "Distributed('default', 'db', 't_local', cityHash64(commit_time))",
+            "Distributed('default', 'db', 't_local', `id`)",
+        ],
+    )
+    fun `Distributed tables with deterministic sharding keys outside the local sorting key should reject FINAL`(
+        engineFull: String,
+    ) {
+        val t = table(
+            "Distributed",
+            engineFull,
+            localEngine = "ReplacingMergeTree",
+            localSortingKey = "tenant_id, aggregate_id, toDate(commit_time)",
+        )
+        t.supportsFinal.assert().isFalse()
+        val verdict = t.finalVerdict as DistributedFinal.Verdict.Unsupported
+        verdict.reason.assert().contains("outside the local sorting key")
     }
 
     @ParameterizedTest
@@ -145,6 +184,8 @@ class ClickHouseTableSupportsFinalTest {
             "Distributed('default', 'db', 't_local', sipHash64(tenant_id, rand()))",
             "Distributed('default', 'db', 't_local', cityHash64(id, now()))",
             "Distributed('default', 'db', 't_local', `rand`())",
+            "Distributed('default', 'db', 't_local', unknownHash(id))",
+            "Distributed('default', 'db', 't_local', sipHash64())",
             "Distributed('default', 'db', 't_local', NULL)",
             "Distributed('default', 'db', 't_local', CURRENT_TIMESTAMP)",
             "Distributed('default', 'db', 't_local', id; DROP TABLE x)",
@@ -153,40 +194,142 @@ class ClickHouseTableSupportsFinalTest {
             "Distributed('default', 'db', 't_local', id */)",
         ],
     )
-    fun `Distributed tables with missing, malformed, or non-deterministic sharding keys should reject FINAL`(
+    fun `Distributed tables with missing, malformed, or disallowed sharding keys should reject FINAL`(
         engineFull: String,
     ) {
+        val sortingKey = "tenant_id, id"
         table("Distributed", engineFull).supportsFinal.assert().isFalse()
-        table("Distributed", engineFull, localEngine = "ReplacingMergeTree").supportsFinal.assert().isFalse()
+        table("Distributed", engineFull, localEngine = "ReplacingMergeTree", localSortingKey = sortingKey)
+            .supportsFinal.assert().isFalse()
     }
 
     @ParameterizedTest
     @ValueSource(strings = ["MergeTree", "ReplicatedMergeTree", "SharedMergeTree", "Memory", "Log", "Distributed"])
     fun `Distributed tables over a non-merging local engine should reject FINAL`(localEngine: String) {
         val engineFull = "Distributed('default', 'db', 't_local', sipHash64(tenant_id, id))"
-        table("Distributed", engineFull, localEngine = localEngine).supportsFinal.assert().isFalse()
+        val t = table("Distributed", engineFull, localEngine = localEngine, localSortingKey = "tenant_id, id")
+        t.supportsFinal.assert().isFalse()
+        if (localEngine == "Distributed") {
+            t.finalVerdict.assert().isInstanceOf(DistributedFinal.Verdict.Unsupported::class.java)
+        } else {
+            t.finalVerdict.assert().isEqualTo(DistributedFinal.Verdict.Direct)
+        }
     }
 
     @Test
-    fun `DistributedEngine should resolve concrete local targets and skip macros or malformed definitions`() {
-        DistributedEngine.localTarget("analytics", "Distributed('default', 'bi', 'orders_local', sipHash64(id))")
+    fun `DistributedFinal should parse sorting keys and resolve concrete local targets`() {
+        DistributedFinal.sortingKeyColumns("tenant_id, aggregate_id")
+            .assert().containsExactly("tenant_id", "aggregate_id")
+        DistributedFinal.sortingKeyColumns("(tenant_id, `aggregate_id` DESC, toDate(commit_time))")
+            .assert().containsExactly("tenant_id", "aggregate_id")
+        DistributedFinal.sortingKeyColumns("tuple()").assert().isEmpty()
+        DistributedFinal.sortingKeyColumns("").assert().isEmpty()
+
+        DistributedFinal.localTarget("analytics", "Distributed('default', 'bi', 'orders_local', sipHash64(id))")
             .assert().isEqualTo("bi" to "orders_local")
-        DistributedEngine.localTarget("analytics", "Distributed('default', `bi`, `orders_local`, id)")
+        DistributedFinal.localTarget("analytics", "Distributed('default', `bi`, `orders_local`, id)")
             .assert().isEqualTo("bi" to "orders_local")
-        DistributedEngine.localTarget("analytics", "Distributed('default', currentDatabase(), 'orders_local', id)")
+        DistributedFinal.localTarget("analytics", "Distributed('default', currentDatabase(), 'orders_local', id)")
             .assert().isEqualTo("analytics" to "orders_local")
-        DistributedEngine.localTarget("analytics", "Distributed('{cluster}', '{database}', 'orders_local', id)")
+        DistributedFinal.localTarget("analytics", "Distributed('{cluster}', '{database}', 'orders_local', id)")
             .assert().isNull()
-        DistributedEngine.localTarget("analytics", "Distributed('{cluster}', 'bi', '{table}', id)")
+        DistributedFinal.localTarget("analytics", "Distributed('{cluster}', 'bi', '{table}', id)")
             .assert().isNull()
-        DistributedEngine.localTarget("analytics", "Distributed('default', '', 'orders_local', id)")
+        DistributedFinal.localTarget("analytics", "Distributed('default', '', 'orders_local', id)")
             .assert().isNull()
-        DistributedEngine.localTarget("analytics", "Distributed('default', 'bi')")
+        DistributedFinal.localTarget("analytics", "Distributed('default', 'bi')")
             .assert().isNull()
-        DistributedEngine.localTarget("analytics", "MergeTree()")
+        DistributedFinal.localTarget("analytics", "MergeTree()")
             .assert().isNull()
-        DistributedEngine.isDeterministic("").assert().isFalse()
-        DistributedEngine.isDeterministic("'unclosed").assert().isFalse()
-        DistributedEngine.isDeterministic("`unclosed").assert().isFalse()
+        DistributedFinal.shardingKeyProblem("", "id").assert().contains("no sharding key")
+        DistributedFinal.shardingKeyProblem("'unclosed", "id").assert().contains("unsupported sharding key")
+        DistributedFinal.shardingKeyProblem("`unclosed", "id").assert().contains("unsupported sharding key")
+    }
+
+    @Test
+    fun `DistributedFinal should handle grouping, unary minus, quoted functions, sorting key modifiers, and malformed syntax`() {
+        val sorting = "tenant_id, id"
+        // Valid expressions: parenthesized, arithmetic, unary minus, quoted allowed function, string literal in call.
+        listOf(
+            "(id)",
+            "(tenant_id + 1) % 8",
+            "-id",
+            "`sipHash64`(tenant_id, id)",
+            "\"cityHash64\"(id)",
+            "sipHash64(tenant_id, 'salt', (id * 2) - 1)",
+        ).forEach { expr ->
+            DistributedFinal.shardingKeyProblem(expr, sorting).assert().describedAs(expr).isNull()
+        }
+
+        // Malformed / disallowed expressions: unclosed parens, trailing operators, float/bad int, empty quotes, comments.
+        listOf(
+            "(id",
+            "id)",
+            "id +",
+            "id + 'a'",
+            "'a' + 1",
+            "1.5",
+            "1abc",
+            "``",
+            "\"\"",
+            "sipHash64(id, )",
+            "sipHash64(id",
+            "sipHash64(id extra)",
+            "sipHash64(id, 'unclosed)",
+            "id + /* comment */ 1",
+            "/* comment */ id",
+            "-",
+            "sipHash64(tenant_id) + 1 -- trailing",
+        ).forEach { expr ->
+            DistributedFinal.shardingKeyProblem(expr, sorting).assert().describedAs(expr)
+                .contains("unsupported sharding key")
+        }
+
+        // Sorting-key parsing edge cases: quotes, modifiers, multiple top-level parens, unclosed/unbalanced parens, keywords.
+        DistributedFinal.sortingKeyColumns("`tenant_id` ASC NULLS FIRST, \"id\" DESC NULLS LAST")
+            .assert().containsExactly("tenant_id", "id")
+        DistributedFinal.sortingKeyColumns("(a), (b)").assert().isEmpty()
+        DistributedFinal.sortingKeyColumns("('a,b'), tenant_id").assert().containsExactly("tenant_id")
+        DistributedFinal.sortingKeyColumns("(tenant_id").assert().isEmpty()
+        DistributedFinal.sortingKeyColumns("tenant_id)").assert().isEmpty()
+        DistributedFinal.sortingKeyColumns("toString(`a,b`), tenant_id").assert().containsExactly("tenant_id")
+        DistributedFinal.sortingKeyColumns("NULL, `a` extra, `unclosed").assert().isEmpty()
+        DistributedFinal.sortingKeyColumns("('unclosed").assert().isEmpty()
+
+        // Malformed local targets.
+        DistributedFinal.localTarget("db", "Distributed('c', 'a'extra, 't', id)").assert().isNull()
+        DistributedFinal.localTarget("db", "Distributed('c', 123, 't', id)").assert().isNull()
+        DistributedFinal.localTarget("db", "Distributed('c', 'db', 't', id, 'p', 'extra')").assert().isNull()
+        DistributedFinal.localTarget("db", "Distributed('c', 'unclosed, 't', id)").assert().isNull()
+
+        // Direct default-arg evaluate calls.
+        DistributedFinal.evaluate("MergeTree", "MergeTree").assert().isEqualTo(DistributedFinal.Verdict.Direct)
+        DistributedFinal.evaluate("ReplacingMergeTree", "ReplacingMergeTree").assert()
+            .isEqualTo(DistributedFinal.Verdict.Final)
+        DistributedFinal.evaluate("Distributed", "Distributed('c', 'db', 't', id)").assert()
+            .isInstanceOf(DistributedFinal.Verdict.Unsupported::class.java)
+    }
+
+    @Test
+    fun `Distributed over indirect local engines should be refused while plain storage engines return Direct`() {
+        listOf("View", "MaterializedView", "Merge", "Buffer", "Distributed").forEach { localEngine ->
+            val verdict = DistributedFinal.evaluate(
+                engine = "Distributed",
+                engineFull = "Distributed('c', 'db', 'local_t', sipHash64(id))",
+                localEngine = localEngine,
+                localSortingKey = "id",
+            )
+            verdict.assert().describedAs(localEngine).isInstanceOf(DistributedFinal.Verdict.Unsupported::class.java)
+            (verdict as DistributedFinal.Verdict.Unsupported).reason.assert().contains(localEngine)
+        }
+        listOf("MergeTree", "ReplicatedMergeTree", "SharedMergeTree", "Memory", "Log", "TinyLog", "StripeLog")
+            .forEach { localEngine ->
+                DistributedFinal.evaluate(
+                    engine = "Distributed",
+                    engineFull = "Distributed('c', 'db', 'local_t', rand())",
+                    localEngine = localEngine,
+                    localSortingKey = "id",
+                ).assert().describedAs(localEngine).isEqualTo(DistributedFinal.Verdict.Direct)
+            }
     }
 }

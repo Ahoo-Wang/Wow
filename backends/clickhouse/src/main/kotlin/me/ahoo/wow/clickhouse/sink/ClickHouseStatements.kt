@@ -21,6 +21,7 @@ import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
+import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
@@ -86,7 +87,7 @@ internal interface ClickHouseStatements {
 internal class ClientStatements(
     private val client: Client,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
-) : ClickHouseStatements {
+) : BatchedClickHouseStatements {
     override suspend fun execute(sql: String) {
         dispatcher.clickhouse { client.execute(sql).awaitResponse().close() }
     }
@@ -159,29 +160,8 @@ internal class ClientStatements(
     }
 
     override suspend fun engine(database: String, name: String): ClickHouseEngine? = dispatcher.clickhouse {
-        localOf(database, name)?.let { it.row.engine().copy(table = it.table, cluster = it.cluster) }
-    }
-
-    /** A table as it keeps its rows: the local [table] on [cluster] of a `Distributed` one, else the table itself. */
-    private class LocalTable(val row: TableRow, val table: String? = null, val cluster: String? = null)
-
-    private fun localOf(database: String, name: String): LocalTable? {
-        val found = tableOf(database, name) ?: return null
-        if (found.engine != DISTRIBUTED) {
-            return LocalTable(found)
-        }
-        // A Distributed table in front of a local one: Distributed('<cluster>', <database>, <table>[, <sharding key>]).
-        val (cluster, localDatabase, localTable) =
-            ClickHouseEngine.arguments(DISTRIBUTED, found.engineFull).takeIf { it.size >= DISTRIBUTED_ARGUMENTS }
-                ?: return null
-        val localDb = unquoted(localDatabase)
-        val localName = unquoted(localTable)
-        val local = tableOf(localDb, localName) ?: return null
-        return LocalTable(
-            local,
-            table = "${ClickHouseSql.identifier(localDb)}.${ClickHouseSql.identifier(localName)}",
-            cluster = cluster,
-        )
+        val found = tableOf(database, name) ?: return@clickhouse null
+        resolveEngine(database, found, ::tableOf)
     }
 
     override suspend fun view(database: String, name: String): ClickHouseMaterializedView? = dispatcher.clickhouse {
@@ -199,8 +179,130 @@ internal class ClientStatements(
         }
     }
 
+    override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {
+        val queried = names.toCollection(LinkedHashSet())
+        if (queried.isEmpty()) {
+            return TableMetadataSnapshot.empty(database, queried)
+        }
+        return dispatcher.clickhouse {
+            val tableRows = snapshotTables(database, queried.toList())
+            if (tableRows.isEmpty()) {
+                return@clickhouse TableMetadataSnapshot.empty(database, queried)
+            }
+            val locals = resolveDistributedLocals(database, tableRows)
+            val columnsByTable = snapshotColumns(database, tableRows.keys.toList())
+            val objects = LinkedHashMap<String, TableObjectMetadata>(tableRows.size)
+            for ((name, row) in tableRows) {
+                objects[name] = TableObjectMetadata(
+                    name = name,
+                    uuid = row.uuid,
+                    comment = row.comment,
+                    columns = columnsByTable[name].orEmpty(),
+                    engine = resolveEngine(database, row.table) { localDb, localName -> locals[localDb to localName] },
+                    view = ClickHouseMaterializedView.of(
+                        database = database,
+                        engine = row.engine,
+                        asSelect = row.asSelect,
+                        createTableQuery = row.createTableQuery,
+                    ),
+                )
+            }
+            TableMetadataSnapshot(database, objects, queried)
+        }
+    }
+
+    private fun snapshotTables(database: String, names: List<String>): Map<String, SnapshotTableRow> {
+        val result = LinkedHashMap<String, SnapshotTableRow>(names.size)
+        client.queryAll(
+            "SELECT name, toString(uuid) AS uuid, comment, engine, engine_full, sorting_key, partition_key, " +
+                "as_select, create_table_query FROM system.tables " +
+                "WHERE database = {database:String} AND name IN {names:Array(String)}",
+            mapOf<String, Any>("database" to database, "names" to names),
+        ).forEach {
+            val name = it.getString("name")
+            result[name] = SnapshotTableRow(
+                uuid = it.getString("uuid"),
+                comment = it.getString("comment"),
+                asSelect = it.getString("as_select"),
+                createTableQuery = it.getString("create_table_query"),
+                table = TableRow(
+                    it.getString("engine"),
+                    it.getString("engine_full"),
+                    it.getString("sorting_key"),
+                    it.getString("partition_key"),
+                ),
+            )
+        }
+        return result
+    }
+
+    private fun snapshotColumns(database: String, names: List<String>): Map<String, List<ClickHouseColumn>> {
+        val result = LinkedHashMap<String, MutableList<ClickHouseColumn>>(names.size)
+        client.queryAll(
+            "SELECT table, name, type, default_kind, comment FROM system.columns " +
+                "WHERE database = {database:String} AND table IN {names:Array(String)} ORDER BY table, position",
+            mapOf<String, Any>("database" to database, "names" to names),
+        ).forEach {
+            val table = it.getString("table")
+            val computed = it.getString("comment").takeIf { _ -> it.getString("default_kind") == MATERIALIZED }
+            result.computeIfAbsent(table) { ArrayList() }
+                .add(ClickHouseColumn(it.getString("name"), it.getString("type"), computed))
+        }
+        return result
+    }
+
+    private fun resolveDistributedLocals(
+        database: String,
+        tableRows: Map<String, SnapshotTableRow>,
+    ): Map<Pair<String, String>, TableRow> {
+        val locals = LinkedHashMap<Pair<String, String>, TableRow>()
+        val missingByDb = LinkedHashMap<String, LinkedHashSet<String>>()
+        for (row in tableRows.values) {
+            if (row.engine != DistributedFinal.DISTRIBUTED) continue
+            val (localDb, localName) = DistributedFinal.localTarget(database, row.table.engineFull) ?: continue
+            val key = localDb to localName
+            val existing = if (localDb == database) tableRows[localName]?.table else null
+            if (existing != null) {
+                locals[key] = existing
+            } else {
+                missingByDb.computeIfAbsent(localDb) { LinkedHashSet() }.add(localName)
+            }
+        }
+        for ((localDb, localNames) in missingByDb) {
+            client.queryAll(
+                "SELECT name, engine, engine_full, sorting_key, partition_key FROM system.tables " +
+                    "WHERE database = {database:String} AND name IN {names:Array(String)}",
+                mapOf<String, Any>("database" to localDb, "names" to localNames.toList()),
+            ).forEach {
+                locals[localDb to it.getString("name")] = TableRow(
+                    it.getString("engine"),
+                    it.getString("engine_full"),
+                    it.getString("sorting_key"),
+                    it.getString("partition_key"),
+                )
+            }
+        }
+        return locals
+    }
+
+    private fun resolveEngine(
+        database: String,
+        row: TableRow,
+        localOf: (String, String) -> TableRow?,
+    ): ClickHouseEngine = Companion.resolveEngine(database, row, localOf)
+
+    private class SnapshotTableRow(
+        val uuid: String,
+        val comment: String,
+        val asSelect: String,
+        val createTableQuery: String,
+        val table: TableRow,
+    ) {
+        val engine: String get() = table.engine
+    }
+
     /** A row of `system.tables`, its engine's columns. */
-    private class TableRow(
+    internal class TableRow(
         val engine: String,
         val engineFull: String,
         val sortingKey: String,
@@ -222,9 +324,6 @@ internal class ClientStatements(
         )
     }
 
-    /** An identifier as an engine's argument writes it: bare, or in backquotes or single quotes. */
-    private fun unquoted(identifier: String): String = identifier.trim().removeSurrounding("`").removeSurrounding("'")
-
     companion object {
         const val DEDUPLICATE_VIEWS: String = "deduplicate_blocks_in_dependent_materialized_views"
         const val INSERT_DISTRIBUTED_SYNC: String = "insert_distributed_sync"
@@ -233,13 +332,39 @@ internal class ClientStatements(
         const val SKIP_UNKNOWN_FIELDS: String = "input_format_skip_unknown_fields"
         const val IGNORE_UNKNOWN_TUPLE_KEYS: String = "input_format_json_ignore_unknown_keys_in_named_tuple"
         private const val MATERIALIZED = "MATERIALIZED"
-        private const val DISTRIBUTED = "Distributed"
-
-        /** The cluster, the database and the table a `Distributed` engine names first. */
-        private const val DISTRIBUTED_ARGUMENTS = 3
 
         /** Maximum `(tenant_id, aggregate_id)` pairs queried per `SELECT ... FINAL` round-trip. */
         internal const val STATE_READ_BATCH: Int = 64
+
+        internal fun resolveEngine(
+            database: String,
+            row: TableRow,
+            localOf: (String, String) -> TableRow?,
+        ): ClickHouseEngine {
+            if (row.engine != DistributedFinal.DISTRIBUTED) {
+                return row.engine()
+            }
+            val shardingKey = DistributedFinal.shardingKey(row.engineFull)
+            val target = DistributedFinal.localTarget(database, row.engineFull)
+            val local = target?.let { (localDb, localName) -> localOf(localDb, localName) }
+            if (target == null || local == null) {
+                return ClickHouseEngine(
+                    engine = DistributedFinal.DISTRIBUTED,
+                    version = null,
+                    sortingKey = "",
+                    partitionKey = "",
+                    ttl = null,
+                    shardingKey = shardingKey,
+                )
+            }
+            val (localDb, localName) = target
+            val cluster = checkNotNull(DistributedFinal.arguments(row.engineFull))[0]
+            return local.engine().copy(
+                table = "${ClickHouseSql.identifier(localDb)}.${ClickHouseSql.identifier(localName)}",
+                cluster = cluster,
+                shardingKey = shardingKey,
+            )
+        }
 
         private val STATE_COLUMNS_SQL: String =
             ClickHouseSinkSchema.STATE_COLUMNS.joinToString(", ") { ClickHouseSql.identifier(it.name) }

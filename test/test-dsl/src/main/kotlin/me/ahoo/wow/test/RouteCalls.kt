@@ -191,8 +191,9 @@ private class TestRouteCall(
  * A command client a test answers, as a specification answers a saga's calls ([ProcessorSpec.answerCalls]): every
  * request it takes ([send], [wait], [stream], as [of] a caller or not) goes to [answer], and it keeps each in [calls].
  * As a real client does ([CommandClient]): [send] and [wait] throw an answer whose result is REJECTED as a
- * [CommandRejectedException], and one that FAILED as a [me.ahoo.wow.api.problem.WowProblemException]; [stream] emits
- * every answer, whatever its status. [answer] may also throw one, as a target that is down does.
+ * [CommandRejectedException], and one that FAILED as a [me.ahoo.wow.api.problem.WowProblemException], each naming the
+ * call's [CommandCall.requestId]; [stream] emits every answer, whatever its status. [answer] may also throw one, as a
+ * target that is down does.
  */
 fun answeringCommandClient(answer: suspend (CommandCall) -> CommandResult): AnsweringCommandClient =
     AnsweringCommandClient(answer, null, CopyOnWriteArrayList())
@@ -214,31 +215,30 @@ class AnsweringCommandClient internal constructor(
     override suspend fun wait(request: CommandRequest<*>): CommandResult = answered(request)
 
     /** Emits the answer, whatever its status, as a real client's stream emits every result. */
-    override fun stream(request: CommandRequest<*>): Flow<CommandResult> = flow { emit(take(request)) }
+    override fun stream(request: CommandRequest<*>): Flow<CommandResult> = flow { emit(answer(take(request))) }
 
     private suspend fun answered(request: CommandRequest<*>): CommandResult {
-        val result = take(request)
+        val call = take(request)
+        val result = answer(call)
         return when (result.status) {
-            CommandResult.Status.REJECTED -> throw CommandRejectedException(result)
+            CommandResult.Status.REJECTED -> throw CommandRejectedException(result, call.requestId)
             CommandResult.Status.FAILED -> throw CommandCalls.failure(
                 "${result.ref} failed the command.",
-                result = result
+                result = result,
+                requestId = call.requestId,
             )
             else -> result
         }
     }
 
     /**
-     * [request]'s answer, the call kept in [calls]. Sent while a decide function decides, a request that gives no id
-     * takes the one a node's client gives it ([requestIdOf]): its command's next call, the same at every attempt, a
-     * call that changes at a later attempt failing the command as on a node. Sent through a route call's commands
-     * ([routeCall]), it takes the call's next id, the same for every call of one request id and caller (#8973).
+     * [request] as a call, kept in [calls]. Sent while a decide function decides, a request that gives no id takes the
+     * one a node's client gives it ([requestIdOf]): its command's next call, the same at every attempt, a call that
+     * changes at a later attempt failing the command as on a node. Sent through a route call's commands ([routeCall]),
+     * it takes the call's next id, the same for every call of one request id and caller (#8973).
      */
-    private suspend fun take(request: CommandRequest<*>): CommandResult {
-        val call = CommandCall(caller, request, currentCoroutineContext().requestIdOf(request))
-        taken += call
-        return answer(call)
-    }
+    private suspend fun take(request: CommandRequest<*>): CommandCall =
+        CommandCall(caller, request, currentCoroutineContext().requestIdOf(request)).also { taken += it }
 }
 
 /**

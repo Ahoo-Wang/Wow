@@ -52,7 +52,7 @@ object SchemaProperties {
      * it for the value: the schema itself, its reference's definition in [defs], its parts, and its one alternative
      * that is not null. The definitions [resolving] are not entered again.
      */
-    internal fun layersOf(
+    fun layersOf(
         schema: Map<*, *>,
         defs: Map<String, Any?>,
         resolving: Set<String> = emptySet(),
@@ -67,6 +67,17 @@ object SchemaProperties {
         (schema.list("allOf") + alternatives).filterIsInstance<Map<*, *>>()
             .forEach { addAll(layersOf(it, defs, resolving)) }
     }
+
+    /** The JSON types [layer] names, or its `const`/`enum` values', or its structure's; null when it says none. */
+    fun typesOf(layer: Map<*, *>): Set<String>? = when (val type = layer["type"]) {
+        null -> valuesOf(layer)?.mapTo(LinkedHashSet(), ::jsonTypeOf)
+            ?: SensitiveSchemas.structures(layer).takeIf { it.isNotEmpty() }
+        is List<*> -> type.mapTo(LinkedHashSet()) { "$it" }
+        else -> setOf("$type")
+    }
+
+    internal fun valuesOf(layer: Map<*, *>): List<Any?>? =
+        if ("const" in layer) listOf(layer["const"]) else layer["enum"] as? List<*>
 }
 
 /**
@@ -84,7 +95,7 @@ class SchemaProperty internal constructor(
     private val layers: List<Map<*, *>> = declared.flatMap { SchemaProperties.layersOf(it, defs) }
 
     /** The JSON types of its values, `null` among them: what the first layer that names a type or a value says. */
-    private val types: Set<String> = layers.firstNotNullOfOrNull(::typesOf).orEmpty()
+    private val types: Set<String> = layers.firstNotNullOfOrNull(SchemaProperties::typesOf).orEmpty()
 
     /** The one type of its values that are not null, `string`, `integer`, `number` or `boolean`; null for any other. */
     val scalar: String? = (types - NULL).singleOrNull()?.takeIf { it in SensitiveSchemas.SCALARS }
@@ -95,7 +106,7 @@ class SchemaProperty internal constructor(
     }
 
     /** The values of an enumeration, the one of a `const` alike; null for a property that lists none. */
-    val values: List<Any?>? = layers.firstNotNullOfOrNull(::valuesOf)
+    val values: List<Any?>? = layers.firstNotNullOfOrNull(SchemaProperties::valuesOf)
 
     /** Whether the service writes it and never reads it (`readOnly`). */
     val readOnly: Boolean = layers.any { it["readOnly"] == true }
@@ -111,17 +122,6 @@ class SchemaProperty internal constructor(
 
     private companion object {
         const val NULL = "null"
-
-        /** The types [layer] names, or its values', or its structure's; null when it says none of them. */
-        fun typesOf(layer: Map<*, *>): Set<String>? = when (val type = layer["type"]) {
-            null -> valuesOf(layer)?.mapTo(LinkedHashSet(), ::jsonTypeOf)
-                ?: SensitiveSchemas.structures(layer).takeIf { it.isNotEmpty() }
-            is List<*> -> type.mapTo(LinkedHashSet()) { "$it" }
-            else -> setOf("$type")
-        }
-
-        fun valuesOf(layer: Map<*, *>): List<Any?>? =
-            if ("const" in layer) listOf(layer["const"]) else layer["enum"] as? List<*>
     }
 }
 

@@ -36,6 +36,9 @@ internal sealed interface LaneItem {
         var parked: Boolean = false
         var prePopped: Boolean = false
         var coalescedBatch: List<Taken<Live>>? = null
+
+        /** Whether this entry is a skipped copy of one already handled (not held behind a park, #10766). */
+        val copy: Boolean get() = skipped && !parked
     }
 
     /** An operator's action on the aggregate, answered with [result]. */

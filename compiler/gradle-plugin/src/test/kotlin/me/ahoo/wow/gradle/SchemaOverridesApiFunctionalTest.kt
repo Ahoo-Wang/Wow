@@ -323,7 +323,7 @@ class SchemaOverridesApiFunctionalTest {
             WowPlugin.API_ID,
             extra = """
             wow {
-                schemaOverrides.put("shared.Money", ${"\"\"\""}{"type":"integer"}${"\"\"\""})
+                schemaOverrides.put("shared.Money", ${"\"\"\""}{"type":"integer","format":"int64"}${"\"\"\""})
             }
             """,
         )

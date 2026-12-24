@@ -144,6 +144,47 @@ class MissingOwnerTest {
     }
 
     @Test
+    fun `with missingOwner, a stream with neither an aggregate id nor an owner does not fail check when excluded`() {
+        NineXMongoStore.insert(nineX, unowned(NineXExample.CART_STREAMS.first()))
+        NineXMongoStore.insert(nineX, NineXExample.resource(NineXExample.CART_STREAMS.first())) {
+            it.append("_id", "cart-empty-both").remove("aggregateId")
+            it.remove("ownerId")
+        }
+        val database = "wow_missing_owner_empty_${databases.incrementAndGet()}"
+        val target = """{ "type": "mongo", "uri": "${WowContainers.mongoUrl}", "database": "$database" }"""
+        val fillingMap = MigrationMap.read(NineXExample.fillingMapText())
+        val excludingEmpty = WowJson.mapper.writeValueAsString(
+            fillingMap.copy(
+                excluded = fillingMap.excluded +
+                    Exclusion(aggregate = "example-service.cart", stream = "(empty)", reason = "Empty id"),
+            ),
+        )
+        Files.writeString(directory.resolve("migration-map.json"), excludingEmpty)
+        Files.writeString(
+            directory.resolve("manifest.json"),
+            NineXExample.manifestText(NineXExample.ownedCartManifest),
+        )
+        val config = directory.resolve("migrate-data.json").also {
+            Files.writeString(
+                it,
+                """
+                {
+                  "map": "migration-map.json",
+                  "manifests": ["manifest.json"],
+                  "source": { "uri": "${WowContainers.mongoUrl}", "database": "${nineX.name}" },
+                  "target": $target,
+                  "partitions": { "${NineXExample.CONTEXT}": $PARTITIONS }
+                }
+                """.trimIndent(),
+            )
+        }
+        run("check", "--config", config.toString()).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        output.toString().lines().single { it.startsWith("WARNING example-service.cart: missingOwner fills") }.assert()
+            .contains("the owner of 1 streams of 1 9.x instances")
+            .contains("\"$CART\"")
+    }
+
+    @Test
     fun `on MongoDB, a cart with no owner takes its id, reaches its owner, and compares equal`() {
         val database = "wow_missing_owner_${databases.incrementAndGet()}"
         val target = """{ "type": "mongo", "uri": "${WowContainers.mongoUrl}", "database": "$database" }"""

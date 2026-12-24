@@ -53,28 +53,103 @@ internal object DatasetExposure {
     }
 
     /**
-     * The source columns [published] reads that have another type now than when it was published, `Nullable` included:
-     * ClickHouse casts what a view made for the former type gives, or computes with it, mostly without an error, and
-     * which it does is not guessed. All of a version that does not say which types they had. A column that is not there
-     * now has no type to compare, and fails the view itself.
+     * The source columns and typed JSON sub-paths [published] reads that have another type now than when it was
+     * published, `Nullable` included (and bidirectionally when a previously text-read JSON path becomes typed or
+     * reverts to `String`): ClickHouse casts what a view made for the former type gives, or computes with it, mostly
+     * without an error, and which it does is not guessed. All of a version that does not say which types they had. A
+     * physical column that is not there now has no type to compare, and fails the view itself.
      */
     fun retyped(published: DatasetArtifact, compiled: DatasetCompilation): List<String> {
         val read = published.sourceColumns ?: return listOf(UNRECORDED)
-        val now = when (compiled) {
+        val nowList = when (compiled) {
             is DatasetCompilation.Invalid -> compiled.sourceColumns
             is DatasetCompilation.Compiled -> compiled.artifact.sourceColumns.orEmpty()
-        }.associate { it.name to it.type }
-        return read.filter { column -> now[column.name].let { it != null && it != column.type } }.map {
-            "The source column ${it.name} was ${it.type} when version ${published.version} was published and is " +
-                "${now[it.name]} now."
         }
+        val readMap = read.associate { it.name to it.type }
+        val nowMap = nowList.associate { it.name to it.type }
+        val problems = LinkedHashSet<String>()
+        read.forEach { column ->
+            val current = matchType(nowMap, column.name)
+            when {
+                current != null && current != column.type ->
+                    problems += retypedMessage(column.name, column.type, current, published.version)
+                current == null && compiled is DatasetCompilation.Compiled &&
+                    jsonParentOf(column.name, nowMap.keys) != null ->
+                    problems += retypedMessage(column.name, column.type, DatasetPathTypes.CH_STRING, published.version)
+            }
+        }
+        collectNewlyTyped(published, compiled, readMap, nowList, nowMap, problems)
+        return problems.toList()
+    }
+
+    private fun retypedMessage(name: String, was: String, now: String, version: Int): String =
+        "The source column $name was $was when version $version was published and is $now now."
+
+    @Suppress("LongParameterList")
+    private fun collectNewlyTyped(
+        published: DatasetArtifact,
+        compiled: DatasetCompilation,
+        readMap: Map<String, String>,
+        nowList: List<me.ahoo.wow.analytics.catalog.api.source.SourceColumn>,
+        nowMap: Map<String, String>,
+        problems: MutableSet<String>,
+    ) {
+        if (compiled is DatasetCompilation.Compiled) {
+            nowList.forEach { column ->
+                if (jsonParentOf(column.name, readMap.keys) != null && matchType(readMap, column.name) == null) {
+                    problems += retypedMessage(column.name, DatasetPathTypes.CH_STRING, column.type, published.version)
+                }
+            }
+            return
+        }
+        published.fields.flatMap { it.inputs }.distinct().forEach { input ->
+            if (jsonParentOf(input, readMap.keys) != null && matchType(readMap, input) == null) {
+                matchType(nowMap, input)
+                    ?.takeIf { it != DatasetPathTypes.CH_STRING && it != DatasetPathTypes.CH_ARRAY }
+                    ?.let { current ->
+                        problems += retypedMessage(input, DatasetPathTypes.CH_STRING, current, published.version)
+                    }
+            }
+        }
+    }
+
+    /** Matches exact `<source>/<path>` first, falling back to the most specific `{key}` wildcard on the same source. */
+    private fun matchType(columns: Map<String, String>, name: String): String? {
+        columns[name]?.let { return it }
+        val slash = name.indexOf('/')
+        if (slash < 0) return null
+        val sourcePrefix = name.substring(0, slash + 1)
+        val segments = name.substring(slash + 1).split('.')
+        if (segments.size < 2) return null
+        return columns.entries
+            .filter { (key, _) ->
+                if (!key.startsWith(sourcePrefix) || "{key}" !in key) return@filter false
+                val pattern = key.substring(slash + 1).split('.')
+                pattern.size == segments.size && pattern.indices.all { i -> pattern[i] == "{key}" || pattern[i] == segments[i] }
+            }
+            .minByOrNull { (key, _) -> key.substring(slash + 1).split('.').count { it == "{key}" } }
+            ?.value
+    }
+
+    /**
+     * Returns `<source>/<column>` if [name] is a JSON sub-path whose parent physical column is in [presentKeys],
+     * distinguishing JSON sub-paths from physical `Nested` columns whose names contain dots.
+     */
+    private fun jsonParentOf(name: String, presentKeys: Set<String>): String? {
+        val slash = name.indexOf('/')
+        if (slash < 0) return null
+        val dot = name.indexOf('.', slash + 1)
+        if (dot < 0) return null
+        val parent = name.substring(0, dot)
+        return parent.takeIf { it in presentKeys }
     }
 
     /**
      * What [artifact]'s view reads its rows from and scopes them by: its DDL without its name, which holds the version,
-     * and without its fields' own lines. A field of one definition reads another way only as its source's type or its
-     * protection changes, and the fields' protections are compared as such. The scope's columns are held to what they
-     * read, whether one is a field or not and shown by its text or not: both are its protection's.
+     * and without its fields' own lines. A field's extraction changes when its source column type or `path_types`
+     * entry changes (tracked in [retyped]) or its protection changes (compared on [DatasetArtifact.fields]). The
+     * scope's columns are held to what they read, whether one is a field or not and shown by its text or not: both are
+     * its protection's.
      */
     private fun readOf(artifact: DatasetArtifact): List<String> {
         val fields = artifact.fields.filter { it.name !in DatasetBinder.SCOPE }.map(::ending)

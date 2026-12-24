@@ -46,8 +46,11 @@ class MemoryWarehouse(override val connection: String = "warehouse") : Warehouse
     override suspend fun tables(database: String): List<WarehouseTableInfo> = tables.values
         .also { listings.incrementAndGet() }
         .filter { it.database == database }
-        // A metadata time that never changes: the watcher tells a change by the columns' fingerprint.
-        .map { WarehouseTableInfo(it.name, it.uuid, it.tableEngine, "0", it.columns.hashCode().toString()) }
+        // A metadata time that never changes: the watcher tells a change by the columns' fingerprint and read state.
+        .map {
+            val readState = listOfNotNull(it.readMode?.name, it.readProblem).joinToString(":")
+            WarehouseTableInfo(it.name, it.uuid, it.tableEngine, "0", it.columns.hashCode().toString(), readState)
+        }
 
     override suspend fun table(database: String, table: String): WarehouseTable? = tables["$database.$table"]
 

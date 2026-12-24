@@ -27,9 +27,11 @@ import java.io.StringReader
  *   front, those no document holds a value of yet among them
  *   ([me.ahoo.wow.elasticsearch.query.ElasticsearchPayload.Access]).
  * - The state is **not** mapped dynamically (`dynamic: false`): a state field is indexed only once the index maps it,
- *   and the query side maps the fields of the aggregate's state schema (`ElasticsearchStateMappings`). An untyped
- *   state (an array mixing numbers and objects, say) is kept in `_source` all the same, so a save never fails on the
- *   state's shape, and a value of another type than its field's is kept unindexed (`index.mapping.ignore_malformed`).
+ *   and the query side maps the fields of the aggregate's state schema (`ElasticsearchStateMappings`). An unmapped
+ *   field (an array mixing numbers and objects, say) is kept in `_source` without failing the save, and a scalar of
+ *   another type than its mapped field's is kept unindexed (`index.mapping.ignore_malformed`); Elasticsearch still
+ *   refuses an object where a mapped field holds a value (or the reverse) or more than
+ *   `index.mapping.nested_objects.limit` (10,000 by default) objects in a `nested` field.
  * - The schema fingerprint is kept, not indexed.
  */
 internal object ElasticsearchSnapshotIndex {

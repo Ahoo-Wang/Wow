@@ -20,6 +20,8 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.RequestWire
 import me.ahoo.wow.api.wire.TargetWire
 import me.ahoo.wow.api.wire.WowHeaders
@@ -27,10 +29,12 @@ import me.ahoo.wow.spi.wire.CallWires
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What the HTTP client sends of a request's target (D483 ⑤): a scope it names replaces the caller's, a tenant alone
- * keeps the caller's own scope, and a target tenant that is the caller's own targets nothing.
+ * keeps the caller's own scope, and a target tenant that is the caller's own targets nothing. And that what a request
+ * says itself goes out once, over what the caller's credential forwards (#10682).
  */
 class HttpCommandTargetsTest {
     data class DeliverItems(val items: List<String>)
@@ -92,6 +96,33 @@ class HttpCommandTargetsTest {
     fun `a user-mode target naming the caller's own tenant alone should target nothing`() {
         userMode(TargetScope.of("t1")).containsKey(WowHeaders.SCOPE).assert().isFalse()
     }
+
+    @Test
+    fun `what a user-mode request says itself should go out once, whatever its credential forwards`(): Unit =
+        runBlocking {
+            peer.reply(Reply.problem(503, mapOf("code" to "wow.command.unknown")))
+            val sent = CommandRequest.builder(BOX.ref("t1", "x"), DeliverItems(emptyList()))
+                .wait(WaitPlan.COMMITTED.within(3.seconds))
+                .targetTenant("t2")
+                .expectedVersion(2)
+                .requestId("mine")
+                .build()
+            val said = mapOf(
+                WowHeaders.REQUEST_ID to "mine",
+                WowHeaders.WAIT to "committed",
+                WowHeaders.WAIT_TIMEOUT to "3s",
+                WowHeaders.SCOPE to "tenant=\"t2\", owner=\"alice\"",
+                WowHeaders.IF_MATCH to "\"2\"",
+            )
+            val forwarded = said.mapValues { "the incoming one" } + ("CoSec-App-Id" to "console")
+            val failure = withContext(ForwardedHeaders(forwarded)) {
+                caught<WowProblemException> { client(ClientMode.User(UserCredential.FORWARDED)).wait(sent) }
+            }
+            val headers = peer.taken.first().headers
+            forwarded.keys.associateWith { headers[it] }.assert().isEqualTo(said + ("CoSec-App-Id" to "console"))
+            // The id the peer took is the one the exception names.
+            failure.requestId.assert().isEqualTo("mine")
+        }
 
     @Test
     fun `a service-mode target naming only a scope should assert it beside the caller's own root, acting elsewhere`(): Unit =

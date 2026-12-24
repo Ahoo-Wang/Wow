@@ -336,7 +336,10 @@ class ContractShapesStep4Test {
 
         // Row 2: enum with class-level @JsonFormat(shape = OBJECT) — refused even with schemaOverrides on round-tripped payloads
         val enumOverride =
-            mapOf(S4ObjectEnum::class.java.name to """{"type":"object","properties":{"code":{"type":"integer"}}}""")
+            mapOf(
+                S4ObjectEnum::class.java.name to
+                    """{"type":"object","properties":{"code":{"type":"integer","format":"int32"}}}""",
+            )
         assertRoundTripRefused(S4HoldsObjectEnum::class.java, enumOverride)
         complete(response = S4HoldsObjectEnum::class.java, overrides = enumOverride)
 

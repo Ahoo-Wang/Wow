@@ -64,6 +64,7 @@ import tools.jackson.databind.node.ObjectNode
  */
 internal class StreamConverter(
     private val plan: MigrationPlan,
+    private val onDroppedHeader: (String, String) -> Unit = { _, _ -> },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** The headers the map lists, renamed, and when the stream is written ([clock]) when that is after it occurred. */
@@ -117,8 +118,11 @@ internal class StreamConverter(
         )
         if (!plan.keepsNul) {
             refuseNul(stream, record, converted, subject)
-            refuseLong(stream, record, subject)
+            refuseLong(aggregate, stream, record, converted, subject)
         }
+        stream.header.keys.filterNot { it in aggregate.headers || NineXHeaders.isFramework(it) }
+            .sorted()
+            .forEach { onDroppedHeader(subject, it) }
         return record to converted
     }
 
@@ -169,10 +173,18 @@ internal class StreamConverter(
      * lengths, and never with their values. PostgreSQL compresses a long text first, by what it holds, so a row that
      * would have fitted is refused too.
      */
-    private fun refuseLong(stream: NineXStream, record: EventStreamRecord, subject: String) {
+    private fun refuseLong(
+        aggregate: AggregatePlan,
+        stream: NineXStream,
+        record: EventStreamRecord,
+        converted: List<Pair<NineXEvent, List<EventRecord>>>,
+        subject: String,
+    ) {
         val tenant = "tenantId" to record.ref.tenantId
         val request = if (stream.requestId.isBlank()) "commandId" else "requestId"
-        val scope = listOf("ownerId" to record.scope.ownerId.orEmpty(), "spaceId" to record.scope.spaceId.orEmpty())
+        val ownerField = scopeField(aggregate, converted, Lifecycle.OWNER_TRANSFERRED, "ownerId")
+        val spaceField = scopeField(aggregate, converted, Lifecycle.SPACE_TRANSFERRED, "spaceId")
+        val scope = listOf(ownerField to record.scope.ownerId.orEmpty(), spaceField to record.scope.spaceId.orEmpty())
         val rows = listOf(
             listOf(tenant, "aggregateId" to record.ref.id),
             listOf(tenant, request to record.requestId, "_id" to stream.id),
@@ -188,6 +200,30 @@ internal class StreamConverter(
                     "exclude it with ${exclusionOf(stream)}.",
             )
         }
+    }
+
+    /**
+     * Where [v10Field] of the stream's final scope came from: the stream's own field, or the 9.x event and payload
+     * field whose [lifecycle] transfer last set it, named as [refuseNul] names event fields.
+     */
+    private fun scopeField(
+        aggregate: AggregatePlan,
+        converted: List<Pair<NineXEvent, List<EventRecord>>>,
+        lifecycle: String,
+        v10Field: String,
+    ): String {
+        var source = v10Field
+        converted.forEachIndexed { position, (event, records) ->
+            val mapping = aggregate.eventOf(event.name, event.revision)
+            records.forEachIndexed { index, record ->
+                if (record.name == lifecycle && field(record, v10Field) != null) {
+                    val fields = if (index == 1) mapping?.lifecycle?.fields else mapping?.fields
+                    val nineXField = fields?.entries?.firstOrNull { it.value == v10Field }?.key ?: v10Field
+                    source = "event $position (${event.name}) ${RefusedIds.shown(nineXField)}"
+                }
+            }
+        }
+        return source
     }
 
     /**

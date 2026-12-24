@@ -86,7 +86,7 @@ internal class CheckCommand(
                 if (plan.compensation.covers(execution.function)) {
                     // Throws for one that would stop the import; the import names each it leaves out.
                     plan.compensation.parkedOf(execution) { 0 }
-                    execution.holdingNul()
+                    plan.compensation.unstorableReason(execution)
                         ?.let { warnLeftOut("9.x execution $execution", it, "retry or skip it in 9.x") }
                 }
             }

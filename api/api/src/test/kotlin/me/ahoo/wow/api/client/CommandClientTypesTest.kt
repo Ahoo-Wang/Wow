@@ -266,6 +266,7 @@ class CommandClientTypesTest {
         val rejected = CommandRejectedException(result(CommandResult.Status.REJECTED))
         rejected.code.assert().isEqualTo("shop.cart.full")
         rejected.message.assert().contains("shop.cart/t/c-1").contains("Full.")
+        rejected.requestId.assert().isNull()
         assertThrows<IllegalArgumentException> { CommandRejectedException(result(CommandResult.Status.FAILED)) }
         val problem = WowProblemException("wow.command.busy", 429, RetryAdvice.SAME_REQUEST, 1.seconds, "Busy.")
         problem.result.assert().isNull()
@@ -273,6 +274,7 @@ class CommandClientTypesTest {
         problem.message.assert().isEqualTo("Busy.")
         problem.retryAfter.assert().isEqualTo(1.seconds)
         problem.relayed.assert().isFalse()
+        problem.requestId.assert().isNull()
         val relayed = WowProblemException(
             "wow.auth.unauthenticated",
             401,

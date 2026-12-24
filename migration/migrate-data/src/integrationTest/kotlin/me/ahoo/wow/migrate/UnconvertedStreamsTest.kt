@@ -20,6 +20,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
+import org.bson.types.Binary
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -31,6 +32,7 @@ import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Date
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -94,13 +96,40 @@ class UnconvertedStreamsTest {
     @MethodSource("strangers")
     fun `a stream that names no aggregate is named, as no walk reads it`(field: String, name: Any?) {
         insert("broken") { it.append(field, name) }
+        val effect =
+            if (field == "contextName") "so the import would never read it" else "and the import would stop at it"
         listOf("check", "import").forEach { command ->
             run(command, "--config", config(NineXExample.MAP_TEXT)).assert().isEqualTo(MigrateData.FAILED)
             output.toString().lines().filter { it.isNotEmpty() }.assert().containsExactly(
-                "FAILED 9.x stream s-broken of order_event_stream has no $field that is a text, so the import would " +
-                    "never read it; correct it in the 9.x store, or remove the stream.",
+                "FAILED 9.x stream s-broken of order_event_stream has no $field that is a text, $effect; correct it " +
+                    "in the 9.x store, or remove the stream.",
             )
         }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("nonScalarCommands")
+    fun `a command header that is an object, array, date or binary is not counted when excluded`(
+        @Suppress("UNUSED_PARAMETER") kind: String,
+        value: Any,
+    ) {
+        insert("broken") { it.append("header", Document("upstream_name", value)) }
+        source.inventory().first { it.aggregate == order }.run {
+            commands.keys.assert().containsExactlyInAnyOrder(
+                "create_order",
+                "change_address",
+                "pay_order",
+                "ship_order",
+            )
+            streamsWithoutCommand.assert().isEqualTo(0)
+        }
+        val excluding = NineXExample.MAP_TEXT.replaceFirst(
+            "{",
+            """{ "excluded": [{ "aggregate": "example-service.order", "stream": "broken", "reason": "By hand" }],""",
+        )
+        val config = config(excluding)
+        run("check", "--config", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
+        run("import", "--config", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
     }
 
     /** What reads the store beside the walk goes on past such a stream, as past one without the field. */
@@ -255,6 +284,14 @@ class UnconvertedStreamsTest {
             Arguments.of("contextName", null),
             Arguments.of("aggregateName", listOf("order")),
             Arguments.of("aggregateName", " "),
+        )
+
+        @JvmStatic
+        fun nonScalarCommands(): List<Arguments> = listOf(
+            Arguments.of("object", Document("a", 1)),
+            Arguments.of("array", listOf("create_order")),
+            Arguments.of("date", Date(1)),
+            Arguments.of("binary", Binary(byteArrayOf(1, 2, 3))),
         )
 
         private const val OBJECT_ID = "65f0c0c0c0c0c0c0c0c0c0c0"

@@ -21,6 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
@@ -49,13 +50,15 @@ import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.ZeroAwaitingCounter
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.BodyId
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.OwnId
-import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.bodyId
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.callProblem
+import me.ahoo.wow.runtime.admission.AdmissionIdentity.callerOf
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.headersOf
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.identityConflict
+import me.ahoo.wow.runtime.admission.AdmissionIdentity.operatorOf
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.ownId
 import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.wait.KnownAnswer
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.commandFunction
 import me.ahoo.wow.runtime.wait.isAcceptedOnly
@@ -92,7 +95,7 @@ import kotlin.time.Duration
  *      that names another tenant for it is [FrameworkCodes.COMMAND_MALFORMED];
  *    - the aggregate id is the request's; a command that may create the aggregate may name none: it is authorized,
  *      read, transformed and validated with the id [UNADDRESSED], and takes its id at step 7, so that a request
- *      admission refuses claims nothing for it, and one it refuses before step 6 reads nothing. A
+ *      admission refuses claims nothing for it, and one it refuses before step 5 reads nothing. A
  *      request of a type one of [transformers] takes, a mounted command among them, may name none: its transformer
  *      finds the aggregate. A command whose body names its aggregate
  *      ([AggregateId][me.ahoo.wow.api.annotation.AggregateId]) has its body decoded here, as step 4 says, and its
@@ -132,15 +135,18 @@ import kotlin.time.Duration
  *    [FrameworkCodes.AGGREGATE_NOT_FOUND] otherwise. The command's headers then name the input
  *    ([CommandTransformer.TRANSFORMED_FROM]), and so does every result ([CommandResult.transformedFrom]). A
  *    transformer that throws a [RejectedException] refuses the command with its rejection, as the kernel answers a
- *    decide function's: its code qualified with the input's aggregate type, with its message and extensions.
+ *    decide function's: its code qualified with the input's aggregate type, with its message and extensions. A request
+ *    that may have been sent before is looked up in [committed] once its transformer answered: one that committed is
+ *    answered by that commit, whatever its transformer makes of it now (#10876, [TransformedRetries]).
  * 6. Validate the [CommandCandidate] with [validators]: their violations, together, are [FrameworkCodes.COMMAND_INVALID].
  *    A request that may have been sent before, under the request id it names, is looked up in [committed] first: one that
  *    committed, which the kernel would answer as its duplicate, is no refused command but that commit's retry, and goes
  *    on to be answered by it (#10852, [RefusedRetries]).
  * 7. Give a creation that names no aggregate its id: the id of the aggregate its request id already created in
  *    [committed], within the caller's scope, else a new one from [ids]' generator of the aggregate type, so a retry
- *    keeps it ([CreationIds]). That or step 6's is admission's one read of a store for the request, and under a generator
- *    that cannot aim, the request's claim is its one write.
+ *    keeps it ([CreationIds]). Admission reads a store for a request here and in steps 5 and 6 alone, each at most once
+ *    (step 5 once per type served, for one its transformer rejects), and under a generator that cannot aim, the
+ *    request's claim is its one write.
  *    Then build the [Command], its wait plan the request's, or [WaitPlan.DEFAULT] within the coordinator's
  *    [default timeout][me.ahoo.wow.runtime.wait.WaitOptions.defaultTimeout] ([defaultWaitTimeout]) when it names none;
  *    its timeout capped by the coordinator's [maximum][me.ahoo.wow.runtime.wait.WaitOptions.maxTimeout].
@@ -174,8 +180,8 @@ class CommandGateway @InternalWowApi constructor(
     private val clock: Clock = Clock.systemUTC(),
     detachedContext: CoroutineContext = Dispatchers.Default,
     /**
-     * The streams committed for a request and the claims of creations, which a creation without an id and a command the
-     * validators refuse read first: the node passes its contexts' logs' ([CommittedRequests.of]), with no default, so that no caller forgets them.
+     * The streams committed for a request and the claims of creations, which a creation without an id, a command the
+     * validators refuse and a retry of a transformed one read first: the node passes its contexts' logs' ([CommittedRequests.of]), with no default, so that no caller forgets them.
      */
     committed: CommittedRequests,
     /**
@@ -230,7 +236,14 @@ class CommandGateway @InternalWowApi constructor(
     private val peerAdmission: PeerAdmission?
 
     /** Step 5: the transformers, and the command each makes of the one a request names. */
-    private val transformations = Transformations(registry, transformers, tenants, this.authorizer, policies)
+    private val transformations = Transformations(
+        registry,
+        transformers,
+        tenants,
+        this.authorizer,
+        policies,
+        TransformedRetries(registry, tenants, this.authorizer, policies, committed, this.coordinators),
+    )
 
     /** Whether the node admits commands now, by its state; the node's lifecycle opens it once the node can join. */
     internal val gate = NodeGate(started)
@@ -307,19 +320,25 @@ class CommandGateway @InternalWowApi constructor(
                 val call = admission.call
                 if (call != null) {
                     // Apart from the caller and bounded by its plan's timeout.
-                    tagged(traced(trace) { executeAdmitted(coordinator, admission.model, admission.command, call) })
+                    val (model, command) = admission.model to admission.command
+                    tagged(traced(trace) { executeAdmitted(coordinator, model, command, call, admission.known) })
                 } else if (accepted != null) {
                     tagged(accepted)
-                } else if (streaming) {
-                    val streamed = coordinator.stream(admission.model, admission.command)
+                } else if (streaming || admission.known != null) {
+                    val streamed = streamed(coordinator, admission)
                     val results = if (trace === EmptyCoroutineContext) streamed else streamed.flowOn(trace)
-                    results.collect { tagged(it) }
+                    if (streaming) results.collect { tagged(it) } else tagged(results.last())
                 } else {
                     tagged(traced(trace) { executeAdmitted(coordinator, admission.model, admission.command, null) })
                 }
             }
         }
     }
+
+    /** The results of [admission]'s command as its wait reaches them: executed, or answered as it is known. */
+    private fun streamed(coordinator: WaitCoordinator, admission: Admission.Admitted): Flow<CommandResult> =
+        admission.known?.let { coordinator.answer(admission.model, admission.command, it) }
+            ?: coordinator.stream(admission.model, admission.command)
 
     /**
      * [admission]'s result when its plan is ACCEPTED only, run while the admission is counted: a command of this node,
@@ -328,7 +347,10 @@ class CommandGateway @InternalWowApi constructor(
      */
     private suspend fun acceptedOnly(admission: Admission): CommandResult? = when (admission) {
         is Admission.Refused -> null
-        is Admission.Admitted -> admission.takeIf { it.call == null && it.command.wait.isAcceptedOnly }?.let {
+        // One that committed before does not run: its wait, answered at ACCEPTED, launches nothing.
+        is Admission.Admitted -> admission.takeIf {
+            it.call == null && it.known == null && it.command.wait.isAcceptedOnly
+        }?.let {
             val coordinator = coordinators.getValue(it.command.ref.type.context)
             if (it.shards.isEmpty()) {
                 coordinator.accept(it.model, it.command, detached)
@@ -342,14 +364,15 @@ class CommandGateway @InternalWowApi constructor(
         }
     }
 
-    /** Executes one admitted command on [coordinator], as a synchronous call when [call] is set. */
+    /** Executes one admitted command on [coordinator], as a synchronous call when [call] is set, or answers it [known]. */
     private suspend fun executeAdmitted(
         coordinator: WaitCoordinator,
         model: AggregateModel<*>,
         command: Command<*>,
         call: CallContext?,
+        known: KnownAnswer? = null,
     ): CommandResult = if (call != null) {
-        coordinator.call(model, command, call.wait)
+        coordinator.call(model, command, call.wait, known)
     } else {
         coordinator.execute(model, command)
     }
@@ -528,14 +551,10 @@ class CommandGateway @InternalWowApi constructor(
         }
         val call = request.call
         callProblem(request)?.let { (code, message) -> return facts.refuse(code, message) }
-        // The service's own call (a saga's, or the service as itself) is a derived command, trusted in its root's
-        // tenant and scope. A call made for a caller's request is that caller's request, in the target it names (#7509,
-        // #7692).
-        val asked = call?.request
-        val derived = call?.isOwn == true
-        val sender = if (call != null && !call.isOwn) call.callerOf(request.caller) else request.caller
+        val root = call?.request
+        val sender = if (call != null && !request.derived) call.callerOf(request.caller) else request.caller
         val target = when {
-            asked != null -> asked.target
+            root != null -> root.target
             call != null -> TargetScope(call.tenantId, call.scope)
             else -> request.targetScope
         }
@@ -547,7 +566,7 @@ class CommandGateway @InternalWowApi constructor(
             target,
             request.tenantId,
             tenants,
-            called = derived,
+            called = request.derived,
             acting = call?.actingTenant,
         )
         val origin = when (answer) {
@@ -603,37 +622,16 @@ class CommandGateway @InternalWowApi constructor(
         val headers = headersOf(request, origin)
         var command = Resolved(model, commandType, decoded.value, headers)
         if (transformer != null) {
-            val transformed = transformations.transform(
-                transformer,
-                request,
-                sender,
-                facts,
-                commandType,
-                decoded,
-                headers,
-                tenantId,
-                // The target admission kept: none for the caller's own tenant and scope, so both decide alike (#7498).
-                origin.target,
-                scope,
-                called = derived,
-                acting = call?.actingTenant,
-            )
-            command = when (transformed) {
+            val asked = TransformerRequest(request, facts, commandType, decoded.value, headers, sender, origin)
+            command = when (val transformed = transformations.transform(transformer, asked)) {
                 is Admission.Refused -> return transformed
-                is Resolved -> Resolved(
-                    transformed.model,
-                    transformed.type,
-                    transformed.body,
-                    headersOf(request, origin, transformed.headers),
-                )
+                is Admission.Admitted -> return transformed
+                is Resolved -> transformed
             }
         }
         // 6. Validation.
-        // A derived command keeps its root's operator; a request's is its caller's, as admission recorded it.
-        val operator = if (derived) call.operator else origin.operator
-        // A saga's call, the service's own, is derived and carries no caller: the access policies trust it. A request,
-        // the caller's own or one a service makes for a caller, records that caller, which they decide (#7692).
-        val caller = if (derived) null else actingCaller(sender, facts.ref, scope)
+        val operator = operatorOf(request, origin)
+        val caller = callerOf(request, sender, facts.ref, scope)
         val coordinator = coordinators.getValue(facts.ref.type.context)
         val drafted = commandOf(request, facts, command, scope, operator, caller, coordinator.options)
         val job = command.model.type.name == ScheduleJobs.AGGREGATE && command.type.name != ScheduleJobs.TICK_JOB
@@ -642,8 +640,9 @@ class CommandGateway @InternalWowApi constructor(
         if (violations.isNotEmpty()) {
             val invalid = "${command.type.name} is invalid."
             val refused = facts.refuse(FrameworkCodes.COMMAND_INVALID, invalid, violations = violations)
-            // A new request id was never used, and a sharded job's request commits under its shards' ids alone.
-            if (!facts.sentBefore || sharded != null) return refused
+            // A new request id was never used, a sharded job's request commits under its shards' ids alone, and a
+            // commit withheld from the caller is not told here either.
+            if (!facts.sentBefore || sharded != null || facts.withheld) return refused
             return when (val retry = refusedRetries.of(command.model, drafted, coordinator)) {
                 null -> refused
                 is RefusedRetry.Voided -> facts.refuse(retry.error.code, retry.error.message)
@@ -653,6 +652,8 @@ class CommandGateway @InternalWowApi constructor(
                 }
             }
         }
+        // Committed on an aggregate the caller may not hear of: neither told of it nor committed again on this one.
+        if (facts.withheld) return facts.refuseWithheld()
         // 7. The command. Only now is a claim written, for the id of a creation that names none.
         if (job && !ScheduleJobs.isJobName(facts.ref.id)) {
             val unnamed = "A job command addresses a job by its name, not ${facts.ref.id}."

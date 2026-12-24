@@ -11,7 +11,7 @@ Every command and every read answers the same questions: which aggregate, in whi
 
 An aggregate's identity is one value, its **reference**: context, aggregate type, tenant and id, written `context.aggregate/tenant/id`. The reference is decided once, at admission, and nothing changes it afterwards.
 
-- The **tenant is part of the identity.** Two tenants can use the same id without affecting each other: the reference differs, so does the partition it hashes to, and every unique key, versions, request ids and reserved keys, includes the tenant.
+- The **tenant is part of the identity.** Two tenants can use the same id without affecting each other: the reference differs, so does the partition it hashes to, and every unique key — versions, request ids and reserved keys — includes the tenant, unless a key is reserved across tenants (`ReservationTenancy.SYSTEM`).
 - The **id** comes from the route or the message, or is generated at admission for a new aggregate.
 - **The command body holds no identity.** It carries business data only. A command function that needs its aggregate's reference reads it from the admitted command.
 

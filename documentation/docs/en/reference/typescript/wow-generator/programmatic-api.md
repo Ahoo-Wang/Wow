@@ -22,7 +22,7 @@ The package root exports `CodeGenerator`, `DEFAULT_CONFIG_PATH`, the loggers `Co
 | `inputPath`              | Required                         | Path or HTTP/HTTPS URL of the Wow Manifest or OpenAPI 3.x document             |
 | `outputDir`              | Required                         | Directory the generated files are written to                                   |
 | `configPath`             | `DEFAULT_CONFIG_PATH` if present | Path or URL of the [configuration](./configuration); a named one has to exist  |
-| `logger`                 | `new ConsoleLogger()`            | Receives progress, warnings and errors                                         |
+| `logger`                 | `new ConsoleLogger()`            | Receives progress (`debug`) and warnings (`warn`)                              |
 | `headers`                | None                             | Request headers used when `inputPath` or `configPath` is an HTTP/HTTPS URL     |
 | `timeoutMs`              | `30000`                          | Milliseconds before fetching an HTTP/HTTPS document is abandoned               |
 | `schemaDocs`             | `'summary'`                      | `'full'` also embeds each model's JSON schema in its doc comment               |
@@ -40,7 +40,7 @@ The internal ts-morph Project and the index and formatting steps are private, an
 
 <span id="logger"></span>
 
-A `Logger` implements four methods, each `(message: string, ...params: unknown[]) => void`: `debug` for every step and detail, `info` for the outcome of the run, `warn` for something the run carried on past but the user probably did not intend, and `error` for a failure. The generator counts its `warn` calls for `GenerationResult.warnings`.
+A `Logger` implements four methods, each `(message: string, ...params: unknown[]) => void`. `CodeGenerator.generate()` calls `debug` (every step and detail) and `warn` (something the run carried on past but the user probably did not intend) alone, and answers with its `GenerationResult` or throws; the generator counts its `warn` calls for `GenerationResult.warnings`. `info` (the outcome of the run) and `error` (a failure) are called by the command line (`src/cli/runGenerate.ts`).
 
 <span id="consolelogger"></span>
 

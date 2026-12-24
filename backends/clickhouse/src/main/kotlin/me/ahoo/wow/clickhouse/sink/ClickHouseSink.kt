@@ -27,6 +27,8 @@ import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkCheckpoints
+import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
+import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.sink.StateSink
 import me.ahoo.wow.spi.state.StateEventRecord
 import java.io.OutputStream
@@ -102,6 +104,8 @@ class ClickHouseSink internal constructor(
     private val sinkCheckpoints: SinkCheckpoints? = null,
 ) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
+    private val validator = ClickHouseSinkValidator(schema, statements)
+    private val refusalBackoff = RefusalBackoff()
     private val stampSeq = AtomicLong(0L)
     private val instanceId: String = UUID.randomUUID().toString().replace("-", "").take(INSTANCE_ID_LENGTH)
     private val catalogWriter =
@@ -118,8 +122,6 @@ class ClickHouseSink internal constructor(
     /** With `ddl=none`, whether the `wow_catalog` rows were described without failing; a failure is tried again. */
     @Volatile
     private var catalogTried = false
-
-    private val validator = ClickHouseSinkValidator(schema, statements)
 
     init {
         require(batchSize >= 1) { "A batch holds at least one record." }
@@ -236,10 +238,10 @@ class ClickHouseSink internal constructor(
         if (due()) {
             preparation.withLock {
                 if (due()) {
-                    validator.checkNotRemoved(processor, sinkCheckpoints)
-                    val lineage = if (ddl.creates) create() else lineage()
-                    validator.validate(lineage)
-                    catalogWriter.describe()
+                    refusalBackoff.activeAt(clock())?.let { throw it }
+                    val finalSnapshot = prepareTables()
+                    refusalBackoff.clear()
+                    catalogWriter.describe(snapshot = finalSnapshot)
                     checkedAt = clock()
                 }
             }
@@ -302,6 +304,57 @@ class ClickHouseSink internal constructor(
         }
     }
 
+    private suspend fun prepareTables(): TableMetadataSnapshot = try {
+        val names = inspectedNames()
+        val initial = TableMetadataSnapshot.load(statements, schema.database, names)
+        validator.checkNotRemoved(processor, sinkCheckpoints, snapshot = initial)
+        if (ddl.creates) {
+            prepareAuto(initial, names)
+        } else {
+            validator.validate(validator.lineage(initial), initial)
+            initial
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (unavailable: StorageUnavailableException) {
+        refusalBackoff.clear()
+        throw unavailable
+    } catch (removed: SinkDestinationRemovedException) {
+        refusalBackoff.clear()
+        throw removed
+    } catch (refused: SinkRefusedException) {
+        throw refusalBackoff.record(clock(), refused)
+    } catch (
+        // Non-transient prepare errors (e.g. missing grants) back off as refusals.
+        @Suppress("TooGenericExceptionCaught")
+        other: Exception,
+    ) {
+        if (ClickHouseFailures.isUnavailable(other)) {
+            refusalBackoff.clear()
+            throw other
+        }
+        val message = other.message ?: "Failed to prepare ClickHouse tables of ${schema.type} in ${schema.database}."
+        throw refusalBackoff.record(clock(), SinkRefusedException(message, other))
+    }
+
+    private fun inspectedNames(): List<String> = schema.expected.map { it.name } + ClickHouseCatalog.TABLE
+
+    private suspend fun prepareAuto(initial: TableMetadataSnapshot, names: List<String>): TableMetadataSnapshot {
+        val initialLineage = validator.lineage(initial)
+        if (validator.isSteadyState(initial, initialLineage)) {
+            validator.checkSupersededFlatView(
+                initialLineage,
+                initialLineage.supersedes(schema.flatFingerprint),
+                initial,
+            )
+            return initial
+        }
+        val lineage = create(initial)
+        val after = TableMetadataSnapshot.load(statements, schema.database, names)
+        validator.validate(lineage, after)
+        return after
+    }
+
     private fun due(): Boolean {
         if (!ddl.checks) {
             return false
@@ -310,30 +363,28 @@ class ClickHouseSink internal constructor(
         return clock() - last >= recheckEvery.inWholeMilliseconds
     }
 
-    /** The lineage of the flat view as its comment keeps it; empty when there is no view. */
-    private suspend fun lineage(): FlatLineage = FlatLineage.of(statements.comment(schema.database, schema.stateFlat))
-
     /**
      * Creates what is missing, and the flat view unless its lineage has this writer's definition already or a newer
      * one ([FlatLineage.supersedes]). Returns the flat view's lineage.
      */
-    private suspend fun create(): FlatLineage {
+    private suspend fun create(initial: TableMetadataSnapshot): FlatLineage {
         // A table or view of the Sink's names that is not the Sink's is refused before anything is created: a view's
         // statement over it would fail ClickHouse's own analysis first, which names neither it nor the remedy.
-        val foreign = schema.expected
-            .filter { it.name != schema.stateFlat }
-            .mapNotNull { validator.foreignProblemOf(it) }
+        val foreign = schema.expected.filter { it.name != schema.stateFlat }.mapNotNull {
+            validator.foreignProblemOf(it, initial)
+        }
         if (foreign.isNotEmpty()) {
             throw validator.refusal(foreign)
         }
         statements.execute(ClickHouseCatalog.ddl(schema.database))
-        catalogWriter.addMissingColumns()
+        catalogWriter.addMissingColumns(snapshot = initial)
         // Before the views are created: a view selects the columns a table made before them lacks.
-        addStored()
+        addStored(initial)
         schema.ddl.forEach { statements.execute(it) }
-        addComputed()
-        changeTtl()
-        val lineage = lineage()
+        addComputed(initial)
+        changeTtl(initial)
+        // Re-read the flat view's comment right before replacing it so a concurrent newer writer's view is not overwritten.
+        val lineage = FlatLineage.of(statements.comment(schema.database, schema.stateFlat))
         val fingerprint = schema.flatFingerprint
         if (lineage.current == fingerprint || lineage.supersedes(fingerprint)) {
             return lineage
@@ -346,12 +397,12 @@ class ClickHouseSink internal constructor(
      * default; only to a table that is the Sink's, of its format and no other mismatch ([ClickHouseObject.mismatch]).
      * Any other is left as it is, and [validate] refuses it.
      */
-    private suspend fun addStored() {
+    private suspend fun addStored(snapshot: TableMetadataSnapshot) {
         schema.expected.filter { it.columns != null }.forEach { expected ->
-            if (!ClickHouseSinkSchema.hasFormat(statements.comment(schema.database, expected.name))) {
+            if (!ClickHouseSinkSchema.hasFormat(snapshot.comment(expected.name))) {
                 return@forEach
             }
-            val actual = statements.columns(schema.database, expected.name)
+            val actual = snapshot.columns(expected.name)
             if (expected.mismatch(actual) == null) {
                 schema.addStoredColumns(expected.name, expected.lacking(actual)).forEach { statements.execute(it) }
             }
@@ -363,12 +414,12 @@ class ClickHouseSink internal constructor(
      * before the flat view selects them; only to a `_state` that is the Sink's, of its format, its stored columns and
      * no computed column of another definition. Any other is left as it is, and [validate] refuses it.
      */
-    private suspend fun addComputed() {
+    private suspend fun addComputed(snapshot: TableMetadataSnapshot) {
         val expected = schema.expected.first { it.name == schema.state }
-        if (!ClickHouseSinkSchema.hasFormat(statements.comment(schema.database, schema.state))) {
+        if (!ClickHouseSinkSchema.hasFormat(snapshot.comment(schema.state))) {
             return
         }
-        val actual = statements.columns(schema.database, schema.state)
+        val actual = snapshot.columns(schema.state)
         if (expected.mismatch(actual) == null) {
             schema.addColumns(expected.missing(actual)).forEach { statements.execute(it) }
         }
@@ -379,10 +430,10 @@ class ClickHouseSink internal constructor(
      * ([ClickHouseSinkSchema.ttlStatement]); only to a table that is the Sink's, of its format, its columns and its
      * engine. Any other is left as it is, and [validate] refuses it.
      */
-    private suspend fun changeTtl() {
+    private suspend fun changeTtl(snapshot: TableMetadataSnapshot) {
         schema.expected.filter { it.engine != null }.forEach { expected ->
-            val ttl = validator.ttlStatementOf(expected) ?: return@forEach
-            if (validator.foreignProblemOf(expected) == null) {
+            val ttl = validator.ttlStatementOf(expected, snapshot) ?: return@forEach
+            if (validator.foreignProblemOf(expected, snapshot) == null) {
                 statements.execute(ttl)
             }
         }

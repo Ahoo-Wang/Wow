@@ -29,6 +29,8 @@ data class SourceDrafted(
     val tableUuid: String,
     val tableEngine: String,
     val columns: List<SourceColumn>,
+    val tableReadMode: TableReadMode? = null,
+    val tableReadProblem: String? = null,
 )
 
 /**
@@ -63,6 +65,8 @@ data class SourceTableChanged(
     val tableEngine: String,
     val columns: List<SourceColumn>,
     val reopened: Boolean = false,
+    val tableReadMode: TableReadMode? = null,
+    val tableReadProblem: String? = null,
 )
 
 /** The source's table is no longer in the warehouse. */
@@ -98,6 +102,9 @@ data class WowEnrichmentAdopted(
     val declaredPaths: List<String> = emptyList(),
     val describedColumns: List<SourceColumn> = emptyList(),
     val supersededFingerprints: List<String> = emptyList(),
+    val tableReadMode: TableReadMode? = null,
+    val tableReadProblem: String? = null,
+    val pathTypes: List<SourcePathType> = emptyList(),
 )
 
 /**
