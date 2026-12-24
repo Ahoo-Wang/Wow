@@ -17,7 +17,6 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.postgres.AsynchronousCommitException
-import me.ahoo.wow.spi.causesOf
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -216,9 +215,6 @@ internal class MigrateData(
             val target = try {
                 connections.targetIdentity()
             } catch (unopened: IllegalStateException) {
-                if (causesOf(unopened).any { it is AsynchronousCommitException }) {
-                    throw unopened
-                }
                 // A resume of a checkpoint file an earlier version wrote goes on, as it did, where the target's
                 // checkpoint table cannot be opened (ddl validate or none, without it): unchecked, recording nothing.
                 val stored = repository.load()
@@ -296,6 +292,9 @@ internal class MigrateData(
     } catch (stopped: RunStopped) {
         out.println("STOPPED ${stopped.where}")
         OK
+    } catch (failure: AsynchronousCommitException) {
+        out.println("FAILED ${failure.message}")
+        FAILED
     } catch (failure: MigrationException) {
         out.println("FAILED ${failure.message}")
         if (retryable(failure)) UNAVAILABLE else FAILED
