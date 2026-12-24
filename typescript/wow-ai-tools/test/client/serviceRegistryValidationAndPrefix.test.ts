@@ -248,7 +248,7 @@ describe('normalizeModelName and dataset/route double-prefix normalization', () 
   });
 });
 
-describe('ServiceRegistry.getDescriptor local manifest & dataset validation (#9660)', () => {
+describe('ServiceRegistry local manifest & dataset validation (#9660)', () => {
   it('blocks blind 404 HTTP probes for unknown manifest aggregates and suggests close matches', async () => {
     const { requests } = stubFetch(() => new Response(null, { status: 404 }));
 
@@ -409,7 +409,13 @@ describe('ServiceRegistry.getDescriptor local manifest & dataset validation (#96
       { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
       'crm',
     );
-    await registry.getDescriptor('crm', 'snapshot', 'crm', 'crm.customer');
+    const customer = await registry.findModel(
+      'crm',
+      'snapshot',
+      'crm',
+      'crm.customer',
+    );
+    await registry.describe('crm', customer);
     expect(
       registry.peekDescriptor('crm', 'snapshot', 'crm', 'customer'),
     ).toBeDefined();
