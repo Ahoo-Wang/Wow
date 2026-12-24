@@ -379,6 +379,25 @@ describe('ViewEngine creating and saving', () => {
     );
   });
 
+  it('opens an unsaved view with a title past the store limit, refusing it on first save', async () => {
+    const { engine, store } = harness({ instances: [] });
+    const write = vi.spyOn(store, 'create');
+    const title = 'x'.repeat(MAX_VIEW_TITLE_LENGTH + 1);
+    const runtime = engine.create('orders', {
+      title,
+      audience: 'personal',
+      config: recordConfig(),
+    });
+    await nextTask();
+    expect(runtime.getSnapshot().title).toBe(title);
+    expect(runtime.getSnapshot().query.status).toBe('success');
+    expect(await refused(engine.save(runtime))).toMatchObject({
+      code: 'view.title.too-long',
+      params: { max: MAX_VIEW_TITLE_LENGTH },
+    });
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it('creates on first save and overwrites afterwards', async () => {
     const { engine, store } = harness({ instances: [] });
     const runtime = engine.create('orders', {

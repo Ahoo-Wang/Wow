@@ -15,26 +15,27 @@
  * What the column commands write: one column with one member changed, and
  * the whole list with the switched-off ones marked.
  *
- * **Every column here is rebuilt rather than spread over**, because a config
- * is JSON and `{ pinned: undefined }` is not the same object as one without
- * the key: it survives a `dequal` against the saved baseline as a
- * difference, and a view that was only unpinned back to where it started
- * would stay marked as unsaved for the rest of the session. The same holds
- * of a width back at automatic and of a column switched off and on again.
+ * **Every column here starts from the stored column and deletes cleared keys**
+ * (`overlaid`), because a config is JSON: unknown members a newer engine wrote
+ * stay untouched, while `{ pinned: undefined }` is not the same object as one
+ * without the key and would survive a `dequal` against the saved baseline as a
+ * difference. Deleting the key keeps a width back at automatic, an unpinned
+ * column and a column switched off and on again equal to the saved baseline.
  *
  * They are pure functions of a column list, which is what lets the rule
  * "hiding a column keeps everything else about it" be read in one place
  * rather than inferred from every call site.
  */
 
-import type { RecordColumn } from '../model/index.js';
+import { overlaid, type RecordColumn } from '../model/index.js';
 
 /**
- * One column entry, carrying only the members it has something to say with.
+ * One column entry, carrying only the members it has something to say with
+ * and keeping any unknown members already on `base`.
  *
  * The one place a `RecordColumn` is built, so the rule above is kept once: a
- * member that is nothing — no width, not pinned, not hidden — leaves the key
- * out altogether rather than writing `undefined` under it. The three commands
+ * member that is nothing — no width, not pinned, not hidden — deletes the key
+ * altogether rather than writing `undefined` under it. The three commands
  * below and the draft's own reading of a stored list all come through here;
  * each of them used to spell the three spreads out, and four spellings of
  * "leave the key out" is four chances for one of them to write
@@ -50,22 +51,25 @@ export function recordColumn(
     /** Whether the table leaves it undrawn; only `true` is ever written. */
     hidden?: boolean;
   },
+  base?: Record<string, unknown>,
 ): RecordColumn {
-  return {
-    field,
-    ...(members.width == null ? {} : { width: members.width }),
-    ...(members.pinned ? { pinned: true as const } : {}),
-    ...(members.hidden ? { hidden: true as const } : {}),
-  };
+  return overlaid<RecordColumn>(
+    { ...base, field },
+    {
+      width: members.width == null ? undefined : members.width,
+      pinned: members.pinned ? true : undefined,
+      hidden: members.hidden ? true : undefined,
+    },
+  );
 }
 
 /** One column held against the table's left edge, or let go. */
 export function repinned(column: RecordColumn, pinned: boolean): RecordColumn {
-  return recordColumn(column.field, {
-    width: column.width,
-    pinned,
-    hidden: column.hidden,
-  });
+  return recordColumn(
+    column.field,
+    { width: column.width, pinned, hidden: column.hidden },
+    column as unknown as Record<string, unknown>,
+  );
 }
 
 /** One column at a fixed pixel width, or back to sizing itself. */
@@ -73,11 +77,11 @@ export function resized(
   column: RecordColumn,
   width: number | null,
 ): RecordColumn {
-  return recordColumn(column.field, {
-    width,
-    pinned: column.pinned,
-    hidden: column.hidden,
-  });
+  return recordColumn(
+    column.field,
+    { width, pinned: column.pinned, hidden: column.hidden },
+    column as unknown as Record<string, unknown>,
+  );
 }
 
 /**
@@ -87,11 +91,11 @@ export function resized(
  * there.
  */
 export function shown(column: RecordColumn, visible: boolean): RecordColumn {
-  return recordColumn(column.field, {
-    width: column.width,
-    pinned: column.pinned,
-    hidden: !visible,
-  });
+  return recordColumn(
+    column.field,
+    { width: column.width, pinned: column.pinned, hidden: !visible },
+    column as unknown as Record<string, unknown>,
+  );
 }
 
 /**

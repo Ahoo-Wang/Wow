@@ -37,6 +37,16 @@ import type {
 import { ViewCommandError } from './write.js';
 
 /**
+ * A view needs a non-empty title (`view.title.empty`). Used where a view is
+ * created without writing to the store (`create`): the length limit is the
+ * store's and is checked wherever a title is stored (`requireTitle`).
+ */
+export function requireNonEmptyTitle(title: string): void {
+  if (titleProblem(title) === 'empty')
+    throw new ViewCommandError(issue('view.title.empty', ['title']));
+}
+
+/**
  * A view needs a title, and the store keeps one of at most
  * `MAX_VIEW_TITLE_LENGTH` (`view.title.empty`, `view.title.too-long`): the
  * engine refuses it here rather than send what the store refuses. Answers

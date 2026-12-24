@@ -447,6 +447,9 @@ function SourceField({
   const labelOf = (value: string | number): string =>
     remote !== undefined && labels ? labels.text(remote, value) : String(value);
   const listed = Array.isArray(field.options);
+  const existing = new Map(
+    (field.options ?? []).map(option => [optionKey(option.value), option]),
+  );
   const values = (field.options ?? []).map(option => option.value);
   return (
     <>
@@ -491,7 +494,15 @@ function SourceField({
               unparsable={messages.label('label.filter.not-a-number')}
               inputMode={numeric ? 'decimal' : 'text'}
               onChange={next =>
-                onChange(next.map(value => ({ value, label: labelOf(value) })))
+                onChange(
+                  next.map(
+                    value =>
+                      existing.get(optionKey(value)) ?? {
+                        value,
+                        label: labelOf(value),
+                      },
+                  ),
+                )
               }
             />
           </ControlFrame>
@@ -499,4 +510,9 @@ function SourceField({
       )}
     </>
   );
+}
+
+/** Stable key distinguishing string and numeric option values. */
+function optionKey(value: FieldOption['value']): string {
+  return `${typeof value}:${String(value)}`;
 }

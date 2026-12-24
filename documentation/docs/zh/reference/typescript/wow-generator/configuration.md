@@ -44,6 +44,7 @@ description: '生成器配置 — @ahoo-wang/wow-generator'
 | 文件读不到，或既不是 JSON 也不是 YAML                           | 失败，退出码 3                                        |
 | 块或选项形状错误（`apiClients` 不是对象、`ignorePathParameters` 不是字符串数组、`methodNames` 的值不是合法方法名） | 失败，退出码 3 |
 | 未知键，例如拼错的 `apiClient`                                  | 警告并点名该键，然后忽略                              |
+| 配置的 tag、`methodNames` 中的 `operationId` 或 `ignorePathParameters` 参数名在文档中没有匹配项 | 警告并点名未匹配项；继续生成（`--strict` 失败）       |
 
 CLI 的摘要行会写出读取的配置，`--verbose` 还会记录解析出的设置（`apiClients=Items, Orders`）。没有环境变量合并或自动多文件配置层级。
 

@@ -76,7 +76,7 @@ type KeptViews = Record<string, ViewEphemeralState>;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function hasBlockingError(issues: readonly Issue[]): boolean {
-  return issues.some(entry => entry.severity !== 'warning');
+  return issues.some(entry => entry.severity === 'error');
 }
 
 function isSafeKey(key: string): boolean {
@@ -337,6 +337,13 @@ export interface AddressedViewStateOptions {
   limits?: AddressLengthLimits;
 }
 
+interface PendingWrite {
+  targetSearch: string;
+  targetStateViews: KeptViews | undefined;
+  searchChanged: boolean;
+  knownSearches: Set<string>;
+}
+
 /**
  * Syncs a data workbench's ephemeral query state (active `applied` filter and
  * sort where they differ from the saved baseline) to and from `ViewRouter`.
@@ -364,7 +371,7 @@ export function useAddressedViewState({
     runtime: ViewRuntime<DataViewConfig>;
     search: string;
   } | null>(null);
-  const lastWrittenSearch = useRef<string | null>(null);
+  const pendingWrite = useRef<PendingWrite | null>(null);
 
   const dataRuntime =
     runtime && runtime.kind !== 'dashboard'
@@ -379,6 +386,7 @@ export function useAddressedViewState({
     state && state.applied.kind !== 'dashboard' ? state.applied : null;
   const viewKey = savedInstance?.id ?? null;
   const search = router?.location.search ?? '';
+  const locationState = router?.location.state;
   const maxParamLength = limits?.maxParamLength;
   const maxSearchLength = limits?.maxSearchLength;
 
@@ -397,14 +405,31 @@ export function useAddressedViewState({
 
     const location = activeRouter.location;
     const isSameRuntime = hydrated.current?.runtime === dataRuntime;
+    const pending = isSameRuntime ? pendingWrite.current : null;
+    if (
+      pending !== null &&
+      location.search === pending.targetSearch &&
+      (pending.searchChanged ||
+        sameJson(
+          routeStateOf(location).views ?? null,
+          pending.targetStateViews ?? null,
+        ))
+    ) {
+      pendingWrite.current = null;
+      hydrated.current = { runtime: dataRuntime, search: location.search };
+    }
+    const activePending = isSameRuntime ? pendingWrite.current : null;
     const isExternalSearchChange =
       isSameRuntime &&
       hydrated.current?.search !== location.search &&
-      lastWrittenSearch.current !== location.search;
+      !(
+        activePending !== null &&
+        activePending.knownSearches.has(location.search)
+      );
 
     if (!isSameRuntime || isExternalSearchChange) {
       hydrated.current = { runtime: dataRuntime, search: location.search };
-      lastWrittenSearch.current = null;
+      pendingWrite.current = null;
       // On initial open of a view handed over from a dashboard, let the
       // hand-over filter win rather than overwriting it with an older URL.
       if (!isSameRuntime && handedOver) return;
@@ -467,6 +492,24 @@ export function useAddressedViewState({
       ...(maxSearchLength === undefined ? {} : { maxSearchLength }),
     });
 
+    if (activePending !== null) {
+      if (
+        written.search === activePending.targetSearch &&
+        sameJson(
+          written.state.views ?? null,
+          activePending.targetStateViews ?? null,
+        )
+      )
+        return;
+      activePending.targetSearch = written.search;
+      activePending.targetStateViews = written.state.views;
+      activePending.searchChanged = written.search !== location.search;
+      activePending.knownSearches.add(location.search);
+      activePending.knownSearches.add(written.search);
+      activeRouter.go(written.path, { state: written.state, replace: true });
+      return;
+    }
+
     const pathChanged = written.path !== currentPath;
     const viewsStateChanged = !sameJson(
       currentState.views ?? null,
@@ -474,8 +517,12 @@ export function useAddressedViewState({
     );
     if (!pathChanged && !viewsStateChanged) return;
 
-    lastWrittenSearch.current = written.search;
-    hydrated.current = { runtime: dataRuntime, search: written.search };
+    pendingWrite.current = {
+      targetSearch: written.search,
+      targetStateViews: written.state.views,
+      searchChanged: written.search !== location.search,
+      knownSearches: new Set([location.search, written.search]),
+    };
     activeRouter.go(written.path, { state: written.state, replace: true });
   }, [
     enabled,
@@ -486,6 +533,7 @@ export function useAddressedViewState({
     held,
     handedOver,
     search,
+    locationState,
     maxParamLength,
     maxSearchLength,
   ]);

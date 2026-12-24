@@ -14,8 +14,12 @@
 import { useState } from 'react';
 import { PlusIcon, XIcon } from 'lucide-react';
 import { rankable } from '../../analysis/index.js';
-import type { AnalysisTop, SortDirectionName } from '../../model/index.js';
-import { SortDirections } from '../../model/index.js';
+import {
+  SortDirections,
+  without,
+  type AnalysisTop,
+  type SortDirectionName,
+} from '../../model/index.js';
 import type { AnalysisEditorController } from '../../react/index.js';
 import { cn } from 'cn';
 import { NumberInput } from '../filter/FilterValueEditor.js';
@@ -192,10 +196,9 @@ function withDirection(
   top: AnalysisTop,
   direction: SortDirectionName,
 ): AnalysisTop {
-  const { within, metric, count } = top;
   return direction === SortDirections.ASC
-    ? { within, metric, count, direction }
-    : { within, metric, count };
+    ? { ...top, direction }
+    : without(top, 'direction');
 }
 
 /** Whether a count is one the draft holds: 1 to the result's row limit. */
