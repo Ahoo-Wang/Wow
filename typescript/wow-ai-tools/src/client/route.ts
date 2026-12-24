@@ -371,7 +371,7 @@ export function createWowServiceRouteTool(
     };
   };
 
-  const writes = new SentWrites();
+  const writes = new SentWrites({ now: options?.now });
 
   return defineConfirmedTool<ToolJsonObject, ValidatedRoute, FrozenRoute>({
     name: 'wow_service_route',
