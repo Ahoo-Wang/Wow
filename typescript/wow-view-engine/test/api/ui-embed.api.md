@@ -2314,6 +2314,7 @@ const enCatalogue: {
     'label.chart.gap.statistic-not-additive': string;
     'label.chart.axis.min-ignored': string;
     'label.chart.axis.max-ignored': string;
+    'label.chart.axis.marks-outside': string;
     'label.chart.log-refused': string;
     'label.chart.reference-outside': string;
     'label.chart.reference-outside.unnamed': string;
