@@ -65,7 +65,10 @@ object WowHttpContract {
     const val CACHE_CONTROL: String = "private, no-cache"
     const val RETRY_AFTER_HEADER: String = "Retry-After"
 
-    /** On a snapshot model's answers, `true` while its snapshots are being rebuilt or backfilled. */
+    /**
+     * On a snapshot or dataset model's answers, `true` while snapshots are being rebuilt or backfilled or while a
+     * dataset's cold-start Sink table has not been created yet despite commits in the event log.
+     */
     const val REBUILDING_HEADER: String = "Wow-Rebuilding"
 
     /** The position a streamed list resumes after: the `id` of the last `row` event read. */

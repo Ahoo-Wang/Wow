@@ -147,9 +147,10 @@ internal class OpenApiPaths(
                 type("object"),
                 parameters,
                 dataset = true,
+                rebuilt = true,
             ),
         )
-        add(GET, path, describe("wow.dataset.describe", null, parameters, dataset = true))
+        add(GET, path, describe("wow.dataset.describe", null, parameters, dataset = true, rebuilt = true))
     }
 
     /**
@@ -398,7 +399,7 @@ internal class OpenApiPaths(
                 if (dataset) "dataset-query" else "query",
                 when {
                     dataset -> ErrorResponses.DATASET_QUERY
-                    // Only the snapshot model is rebuilt, and only its table may be removed meanwhile.
+                    // A snapshot model can be rebuilt, and its table may be removed meanwhile.
                     rebuilt -> ErrorResponses.SNAPSHOT_QUERY
                     else -> ErrorResponses.QUERY
                 },
@@ -410,7 +411,7 @@ internal class OpenApiPaths(
 
     /**
      * The descriptor of a model or a [dataset], whose caller a dataset's reads in the scope `Wow-Scope` names; with
-     * [rebuilt], its answers say whether the snapshots are being rebuilt.
+     * [rebuilt], its answers say whether the snapshots are being rebuilt or a cold-start dataset table is catching up.
      */
     private fun describe(
         operationId: String,
@@ -449,14 +450,14 @@ internal class OpenApiPaths(
 
     /**
      * The headers of a tagged answer: its `ETag`, its `Cache-Control` (the caller's alone), and `Wow-Rebuilding` of a
-     * snapshot model's ([rebuilt]).
+     * snapshot or dataset model's ([rebuilt]).
      */
     private fun tagged(rebuilt: Boolean): Map<String, Any?> = obj(
         Http.ETAG_HEADER to Json.ref(Json.HEADERS, Http.ETAG_HEADER),
         Http.CACHE_CONTROL_HEADER to Json.ref(Json.HEADERS, Http.CACHE_CONTROL_HEADER),
     ) + rebuilding(rebuilt).orEmpty()
 
-    /** The `Wow-Rebuilding` header of a snapshot model's answer ([rebuilt]), or none. */
+    /** The `Wow-Rebuilding` header of a snapshot or dataset model's answer ([rebuilt]), or none. */
     private fun rebuilding(rebuilt: Boolean): Map<String, Any?>? =
         obj(Http.REBUILDING_HEADER to Json.ref(Json.HEADERS, Http.REBUILDING_HEADER)).takeIf { rebuilt }
 

@@ -566,7 +566,7 @@ class OpenApiPathsTest {
     }
 
     @Test
-    fun `a snapshot model's answers should declare Wow-Rebuilding, and no other model's`() {
+    fun `snapshot and dataset answers should declare Wow-Rebuilding, and event answers should not`() {
         val rebuilding = mapOf("Wow-Rebuilding" to ref("headers", "Wow-Rebuilding"))
 
         @Suppress("UNCHECKED_CAST")
@@ -583,8 +583,11 @@ class OpenApiPathsTest {
         headers(operation("get", "/shop/cart/{id}/state"), "304").keys.assert().containsExactlyElementsOf(tags)
         headers(operation("post", "/shop/order/events/query"), "200").assert().isEmpty()
         headers(operation("get", "/shop/order/events/query"), "200").keys.assert().containsExactlyElementsOf(tags)
-        headers(operation("get", "/wow/dataset/{context}/{dataset}/query"), "200").keys.assert()
-            .containsExactlyElementsOf(tags)
+        headers(operation("post", "/wow/dataset/{context}/{dataset}/query"), "200").assert().isEqualTo(rebuilding)
+        headers(operation("get", "/wow/dataset/{context}/{dataset}/query"), "200").assert()
+            .isEqualTo(tagged + rebuilding)
+        headers(operation("get", "/wow/dataset/{context}/{dataset}/query"), "304").assert()
+            .isEqualTo(tagged + rebuilding)
         (document.components("headers")["Wow-Rebuilding"] as Map<*, *>)["schema"].assert()
             .isEqualTo(mapOf("type" to "string", "enum" to listOf("true")))
     }

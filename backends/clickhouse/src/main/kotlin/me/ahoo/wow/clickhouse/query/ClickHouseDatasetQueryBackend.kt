@@ -14,11 +14,13 @@
 package me.ahoo.wow.clickhouse.query
 
 import com.clickhouse.client.api.Client
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CountQuery
@@ -39,6 +41,9 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.backend.RebuildingAware
+import me.ahoo.wow.query.backend.RebuildingTracker
+import me.ahoo.wow.query.dataset.AggregateLogPresence
 import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
@@ -49,16 +54,53 @@ import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
+ * Tracks whether a cold-start Sink [table] is still missing while the [aggregate]'s event log already holds commits.
+ *
+ * Once the log reports at least one commit, that fact is remembered (logs are append-only) so the log is not queried
+ * repeatedly while the Sink catches up; [markPresent] clears [rebuilding] as soon as ClickHouse reports the table.
+ */
+internal class ColdStartStatus(
+    val table: ClickHouseTable,
+    val aggregate: AggregateType,
+    private val logs: AggregateLogPresence,
+) {
+    private val committed = AtomicBoolean(false)
+
+    @Volatile
+    var rebuilding: Boolean = false
+        private set
+
+    fun markPresent() {
+        rebuilding = false
+    }
+
+    suspend fun checkMissing(): Boolean {
+        val has = committed.get() || logs.hasCommits(aggregate).also { if (it) committed.set(true) }
+        rebuilding = has
+        return has
+    }
+}
+
+/**
  * The ClickHouse dataset backend: binds each declared dataset to the table
  * or view its storage binding names ([ClickHouseDatasetStorage]), with the facts [ClickHouseQuerySchemaAdapter] reads
  * from `system.columns`. A host builds one over the client-v2 [client] the Sink writes with.
  */
-class ClickHouseDatasetBindings @JvmOverloads constructor(
+class ClickHouseDatasetBindings @InternalWowApi constructor(
     private val client: Client,
-    private val options: ClickHouseDatasetOptions = ClickHouseDatasetOptions(),
+    private val options: ClickHouseDatasetOptions,
     /** What the tables of its datasets hold: the Sink's tables of the node's Manifest; none known by default. */
-    private val sources: QueryDatasetSources = QueryDatasetSources.NONE,
+    private val sources: QueryDatasetSources,
+    /** Tells whether an aggregate's log already holds commits when a cold-start Sink table is missing. */
+    private val logs: AggregateLogPresence,
 ) : CachedQueryBindings<QueryDataset>(QueryDataset::name), QueryDatasetSources by sources {
+    @JvmOverloads
+    constructor(
+        client: Client,
+        options: ClickHouseDatasetOptions = ClickHouseDatasetOptions(),
+        sources: QueryDatasetSources = QueryDatasetSources.NONE,
+    ) : this(client, options, sources, AggregateLogPresence.NONE)
+
     private val executor = ClickHouseExecutor(
         client,
         options.settings,
@@ -72,7 +114,8 @@ class ClickHouseDatasetBindings @JvmOverloads constructor(
 
     override fun createBinding(key: QueryDataset): QueryBackendBinding<QueryBackend> {
         val storage = ClickHouseDatasetStorage.of(key, options.database)
-        val provisionalTable = (sources as? ClickHouseDatasetSources)?.provisionalTable(storage)
+        val coldStart = (sources as? ClickHouseDatasetSources)?.provisionalTable(storage)
+            ?.let { ColdStartStatus(it.table, it.aggregate, logs) }
         val metadata = ClickHouseTableMetadata(options.metadataTtl) {
             checkServerVersionOnce()
             executor.table(storage.database, storage.table)
@@ -83,8 +126,8 @@ class ClickHouseDatasetBindings @JvmOverloads constructor(
             ClickHouseDatasetAccess(key, options.database, columns, storage)
         }
         return QueryBackendBinding(
-            ClickHouseDatasetQueryBackend(key, storage, executor, metadata, access, options.maxOffsetWindow),
-            ClickHouseQuerySchemaAdapter(key, storage, metadata, options.maxOffsetWindow, provisionalTable),
+            ClickHouseDatasetQueryBackend(key, storage, executor, metadata, access, options.maxOffsetWindow, coldStart),
+            ClickHouseQuerySchemaAdapter(key, storage, metadata, options.maxOffsetWindow, coldStart),
         )
     }
 }
@@ -111,11 +154,26 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     private val access: ClickHouseDatasetAccess? = null,
     /** The furthest record an offset page may reach (`offset + limit`); `null` removes the storage bound. */
     private val maxOffsetWindow: Int? = ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
-) : QueryBackend {
+    /** Cold-start status shared with [ClickHouseQuerySchemaAdapter] for known Sink tables; null for other tables. */
+    private val coldStart: ColdStartStatus? = null,
+) : QueryBackend, RebuildingAware {
     override val aggregateType: AggregateType = dataset.name
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
     private val fields: List<String> = dataset.declaration.fields.keys.map(QueryField<*>::path)
     private val hasMaskedSources: Boolean = dataset.scope.accessSources.any(DatasetAccessSql::isMaskSource)
+
+    override fun isRebuilding(): Boolean = coldStart?.rebuilding == true
+
+    override suspend fun checkRebuilding(): Boolean {
+        val status = coldStart ?: return false
+        return try {
+            table()
+            status.markPresent()
+            false
+        } catch (_: ClickHouseTableMissingException) {
+            status.checkMissing()
+        }
+    }
 
     /** The dataset's table, `_state`'s columns read too when the dataset may need a semi-join access check. */
     private suspend fun table(): ClickHouseTable {
@@ -128,9 +186,17 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
 
     /** The dataset's table, or `null` when a provisional query finds the cold-start Sink table not created yet. */
     private suspend fun tableOrMissing(query: AdmittedQuery<*>): ClickHouseTable? = try {
-        table()
+        table().also {
+            coldStart?.markPresent()
+            query.markPresent()
+        }
     } catch (missing: ClickHouseTableMissingException) {
-        if (query.provisional) null else throw missing.unavailable()
+        if (!query.provisional) throw missing.unavailable()
+        if (coldStart?.checkMissing() == true) {
+            query.markRebuilding()
+            currentCoroutineContext()[RebuildingTracker]?.markRebuilding()
+        }
+        null
     }
 
     private fun emptyPage(window: PageWindow): BackendPage = when (window) {

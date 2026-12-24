@@ -16,6 +16,7 @@ package me.ahoo.wow.http
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -61,6 +62,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.QueryGateway
 import me.ahoo.wow.query.backend.QueryBackendStorages
+import me.ahoo.wow.query.backend.RebuildingTracker
 import me.ahoo.wow.query.dataset.DatasetQueryGateway
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -619,6 +621,8 @@ class OpenApiAgreementTest {
             described.assert().containsExactlyInAnyOrder(
                 "POST /$CONTEXT/cart/snapshot/query",
                 "GET /$CONTEXT/cart/snapshot/query",
+                "POST /wow/dataset/{context}/{dataset}/query",
+                "GET /wow/dataset/{context}/{dataset}/query",
             )
             operations.filter { it.streamedQuery || it.path.endsWith("/query") }.forEach { operation ->
                 val answer = operation.send("while rebuilding")
@@ -759,10 +763,14 @@ class OpenApiAgreementTest {
             failure?.let { throw it() } ?: gateway.describe(entry, caller, defaultListSize)
     }
 
-    /** A dataset's gateway that fails as [Failing] does. */
+    /** A dataset's gateway that fails as [Failing] does and mirrors [rebuilding] when cold-starting. */
     private inner class FailingDataset(private val gateway: DatasetQueryGateway) : DatasetQueryGateway by gateway {
-        override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult =
-            failure?.let { throw it() } ?: gateway.count(query, caller)
+        override suspend fun checkRebuilding(): Boolean = rebuilding
+
+        override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult {
+            if (rebuilding) currentCoroutineContext()[RebuildingTracker]?.markRebuilding()
+            return failure?.let { throw it() } ?: gateway.count(query, caller)
+        }
 
         override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor =
             failure?.let { throw it() } ?: gateway.describe(entry, caller, defaultListSize)

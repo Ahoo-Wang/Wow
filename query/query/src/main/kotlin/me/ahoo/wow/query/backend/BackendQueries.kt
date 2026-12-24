@@ -131,7 +131,8 @@ internal fun <T> Flow<T>.executing(timeout: Duration?): Flow<T> {
 suspend fun QueryBackend.countBounded(query: AdmittedQuery<CountQuery>): CountResult {
     val count = executing(query.timeout) { count(query) }
     checkExecution(count >= 0) { "Backend count must be greater than or equal to 0." }
-    return bounded(count, query.query.limit)
+    val result = bounded(count, query.query.limit)
+    return if (query.rebuilding) CountResult(result.count, exact = false) else result
 }
 
 private fun bounded(count: Long, limit: Int?): CountResult =
@@ -182,7 +183,7 @@ internal suspend fun QueryBackend.paged(
     }
     val total = page.total ?: throw QueryExecutionException("Backend page must carry the total it was asked for.")
     val counted = bounded(total, bound)
-    return PagedList(counted.count, rows, counted.exact)
+    return PagedList(counted.count, rows, counted.exact && !query.rebuilding)
 }
 
 /**

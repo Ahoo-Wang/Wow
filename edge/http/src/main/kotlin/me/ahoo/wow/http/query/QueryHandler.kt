@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.http.query
 
-import com.fasterxml.jackson.annotation.JsonInclude
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,6 +25,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationQuery
@@ -66,6 +66,7 @@ import me.ahoo.wow.query.admission.QueryTargetException
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.admission.withDefaultLimit
 import me.ahoo.wow.query.admission.withDefaultSize
+import me.ahoo.wow.query.backend.RebuildingTracker
 import me.ahoo.wow.query.dataset.DatasetQueryGateway
 import me.ahoo.wow.query.error.QueryBusyException
 import me.ahoo.wow.query.error.QueryError
@@ -90,31 +91,6 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-
-/** A query model of an aggregate type: the `{model}` of its route. */
-internal data class QueryTarget(val type: AggregateType, val model: String)
-
-/**
- * One dataset of `GET /wow/dataset`: its name (`{context}.{dataset}`), title, optional description/version/tags, and
- * authoritative query route [path].
- */
-@JsonInclude(JsonInclude.Include.NON_NULL)
-internal data class DatasetEntry(
-    val name: String,
-    val context: String,
-    val dataset: String,
-    val title: String?,
-    val path: String,
-    val description: String? = null,
-    val version: String? = null,
-    val tags: List<String>? = null,
-)
-
-/** What `GET /wow/dataset` answers: the datasets the caller sees. */
-internal data class DatasetList(val datasets: List<DatasetEntry>)
-
-/** What a `kind: "aggregate"` query answers: its rows, one per group. */
-internal data class AggregationResult(val rows: List<ObjectNode>)
 
 /**
  * Answers the query routes, one path for every model:
@@ -192,7 +168,12 @@ internal class QueryHandler(
             val gateway = dataset(name, caller)
             Negotiation.checkAcceptable(request, alsoEventStream = false)
             val described = gateway.describe(QueryEntry.HTTP, caller, gateway.entryPolicy.http.listDefault())
-            tagged(request, described.version, QueryJson.mapper.writeValueAsBytes(described))
+            tagged(
+                request,
+                described.version,
+                QueryJson.mapper.writeValueAsBytes(described),
+                gateway.checkRebuilding(),
+            )
         }
 
     /**
@@ -283,8 +264,8 @@ internal class QueryHandler(
 
     /**
      * [descriptor] of [version], with the version as its `ETag` and the `Cache-Control` of a tagged answer
-     * ([EntityTags.CACHE_CONTROL]); 304 when `If-None-Match` names it. A descriptor of snapshots being [rebuilding]
-     * says so ([WowHeaders.REBUILDING]).
+     * ([EntityTags.CACHE_CONTROL]); 304 when `If-None-Match` names it. A descriptor of snapshots or a cold-starting
+     * dataset being [rebuilding] says so ([WowHeaders.REBUILDING]).
      */
     private suspend fun tagged(
         request: ServerRequest,
@@ -321,6 +302,7 @@ internal class QueryHandler(
      * [body]'s query on [gateway], the one path of every model: snapshots, events and datasets alike. A streamed list
      * resumes after [after], the position its `Last-Event-ID` names.
      */
+    @Suppress("TooGenericExceptionCaught") // Preserves original exception cause across withContext stacktrace recovery.
     private suspend fun run(
         gateway: QueryGateway,
         body: QueryBody,
@@ -328,24 +310,44 @@ internal class QueryHandler(
         eventStream: Boolean,
         after: String?,
         rebuilding: Boolean = false,
-    ): ServerResponse = when (body.kind) {
-        QueryKind.LIST -> if (eventStream) {
-            stream(gateway, body.query as ListQuery, caller, after, rebuilding)
+    ): ServerResponse {
+        if (body.kind == QueryKind.LIST && eventStream) {
+            return stream(gateway, body.query as ListQuery, caller, after, rebuilding)
+        }
+        val tracker = RebuildingTracker()
+        val outcome = withContext(tracker) {
+            try {
+                Result.success(execute(gateway, body, caller))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            }
+        }
+        val result = outcome.getOrThrow()
+        val marked = rebuilding || tracker.rebuilding
+        return if (body.kind == QueryKind.SINGLE) {
+            single(result as ObjectNode?, gateway.aggregateType, marked)
         } else {
-            val query = (body.query as ListQuery).withDefaultLimit(gateway.entryPolicy.http.listDefault())
-            json(gateway.listResult(query, caller), rebuilding)
+            json(checkNotNull(result), marked)
         }
-        QueryKind.PAGED -> json(gateway.paged(body.query as PagedQuery, caller), rebuilding)
-        QueryKind.CURSOR -> {
-            val default = gateway.entryPolicy.http.cursorDefault(queries.defaultListSize)
-            val query = (body.query as CursorQuery).withDefaultSize(default)
-            json(gateway.cursor(query, caller), rebuilding)
-        }
-        QueryKind.SINGLE ->
-            single(gateway.single(body.query as SingleQuery, caller), gateway.aggregateType, rebuilding)
-        QueryKind.COUNT -> json(gateway.count(body.query as CountQuery, caller), rebuilding)
-        QueryKind.AGGREGATE ->
-            json(AggregationResult(gateway.aggregate(body.query as AggregationQuery, caller).toList()), rebuilding)
+    }
+
+    private suspend fun execute(gateway: QueryGateway, body: QueryBody, caller: QueryCaller): Any? = when (body.kind) {
+        QueryKind.LIST -> gateway.listResult(
+            (body.query as ListQuery).withDefaultLimit(gateway.entryPolicy.http.listDefault()),
+            caller,
+        )
+        QueryKind.PAGED -> gateway.paged(body.query as PagedQuery, caller)
+        QueryKind.CURSOR -> gateway.cursor(
+            (body.query as CursorQuery).withDefaultSize(
+                gateway.entryPolicy.http.cursorDefault(queries.defaultListSize),
+            ),
+            caller,
+        )
+        QueryKind.SINGLE -> gateway.single(body.query as SingleQuery, caller)
+        QueryKind.COUNT -> gateway.count(body.query as CountQuery, caller)
+        QueryKind.AGGREGATE -> AggregationResult(gateway.aggregate(body.query as AggregationQuery, caller).toList())
     }
 
     /** The list default of [queries] under [budget]: what a list naming no limit runs with (null, every match). */
@@ -382,16 +384,19 @@ internal class QueryHandler(
         if (streams.closed) {
             throw ProblemException(statuses.problemOf(FrameworkCodes.NODE_CLOSING, NODE_STOPPING, context))
         }
+        val tracker = RebuildingTracker()
         if (gateway.resumes(query, caller)) {
             val records = gateway.stream(query, caller, after, streams.chunkSize)
-            return streamed(records.map { Streamed(it.record, it.position) }, true, context, rebuilding)
+            return streamed(records.map { Streamed(it.record, it.position) }, true, context, tracker) {
+                rebuilding || tracker.rebuilding
+            }
         }
         return streamed(
             unresumable(gateway, query, caller, after).map { Streamed(it, null) },
             false,
             context,
-            rebuilding
-        )
+            tracker,
+        ) { rebuilding || tracker.rebuilding }
     }
 
     /**
@@ -420,9 +425,10 @@ internal class QueryHandler(
         records: Flow<Streamed>,
         resumable: Boolean,
         context: String,
-        rebuilding: Boolean,
+        tracker: RebuildingTracker,
+        rebuilding: () -> Boolean,
     ): ServerResponse {
-        val rows = scope.produce(requestContext()) { records.collect { send(it) } }
+        val rows = scope.produce(requestContext() + tracker) { records.collect { send(it) } }
         val first = rows.receiveFirst()
         val held = TimeSource.Monotonic.markNow()
         val events = flow {
@@ -443,7 +449,7 @@ internal class QueryHandler(
             val reclaimed = failure is QueryBusyException
             emit(if (reclaimed) end(QueryStreams.PERMIT_RECLAIMED, resumable) else error(failure, context))
         }
-        return respond(rows, events, rebuilding)
+        return respond(rows, events, rebuilding())
     }
 
     /**

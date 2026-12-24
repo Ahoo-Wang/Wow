@@ -206,7 +206,7 @@ hop  := "accepted" ["(" context ")"]
 | --- | --- | --- |
 | `ETag` | 状态读取、描述符、`GET /wow/dataset` | 应答的版本，强标签（状态读取写的是 `"3-…"`），供 `If-None-Match` 使用，也供命令的 `If-Match` 使用（[实体标签](./protocols#entity-tags)） |
 | `Cache-Control` | 状态读取、描述符，以及它们的 `304`；Wow 的路由或错误处理所答的、没有自己设置它的其他 `GET` 或 `HEAD`。服务路由不能自己设置它 | `private, no-cache`：谁能读到这个应答、读到的是什么（状态读取所在的租户和作用域，调用方能看到的数据集），都取决于调用方。共享缓存不存储它；私有缓存可以保留它，但每次都带 `If-None-Match` 重新询问（[实体标签](./protocols#entity-tags)） |
-| `Wow-Rebuilding` | 快照查询、描述符 | 聚合类型的快照正在重建或回填时为 `true`：应答可能缺少重建尚未到达的内容 |
+| `Wow-Rebuilding` | 快照与数据集查询、描述符 | 聚合类型的快照正在重建或回填，或冷启动数据集的数仓表尚未创建而其背后聚合的事件日志已有提交时为 `true`：应答可能缺少尚未写入的内容 |
 | `Retry-After` | problem | 重试何时可能越过这个 problem，以整秒计 |
 
 **服务端推送事件。** 带 `Accept: text/event-stream` 的命令在被接受后以 `200` 回答，然后计划中列出的每一跳一到达，就为每个结果发一个事件（多条派生命令到达的同一跳各发一个），`id` 是结果的序号，事件以这一跳的阶段命名，数据是结果，直到等待结束。被接受之前的拒绝则返回一个带自身状态码的 problem：准入时的拒绝、节点已满（`429 wow.command.busy`）、无效的计划、命令主题没有接收它。响应头发出之后，拒绝、超时或失败是流的最后一个结果，失败是带错误码（`wow.storage.unavailable`、`wow.command.unknown`）的 FAILED 结果；在计划之前就结束的链（`chainEnded`）也一样。最后一个结果之后还有一个事件：`end`，数据为 `{"reason":"complete","resumable":false}`，没有 `id`，表示流是完整的；它不是结果，形状与流式 `list` 的 `end` 相同。没有它就结束的流，无论结束得多干净（节点停止、连接被切断），命令的结果都是未知的：用同一个 `Wow-Request-Id` 再次发送。读取方不根据计划推断流是否结束。立即写出一条注释 `: keep-alive`，之后在流运行期间每 15 秒写一条，使网关的空闲超时不会关闭这个流；服务端推送事件的读取方会跳过它。流式的 `list` 每条记录发一个 `row` 事件，它的 `id` 是这一行位置的游标（排序无法续读的列表没有 `id`），然后是一个 `end` 事件 `{"reason", "resumable"}`：全部记录发完为 `complete`（`"resumable":false`），`wow.query.stream.max-hold` 之后为 `hold-expired`，节点停止为 `node-stopping`，存储没能及时给下一块查询许可为 `permit-reclaimed`。可续读的流中，除 `complete` 外都可以用 `Last-Event-ID` 续读。第一行之后的失败以一个携带 problem 的 `error` 事件结束流。
