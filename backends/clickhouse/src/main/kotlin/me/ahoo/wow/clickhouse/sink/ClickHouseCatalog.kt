@@ -36,6 +36,10 @@ data class CatalogReference(val path: String, val context: String, val aggregate
 @InternalWowApi
 data class CatalogAccessAttribute(val name: String, val type: String, val multiple: Boolean = false)
 
+/** A column a `wow_catalog` row describes: its [name] and its ClickHouse [type]. */
+@InternalWowApi
+data class CatalogColumn(val name: String, val type: String)
+
 /**
  * What the Sink adds to the warehouse's own metadata of one of its tables, one row of `wow_catalog`
  * ([ClickHouseCatalog]): who the table is of, by the Manifest and never by its name.
@@ -49,6 +53,7 @@ data class CatalogAccessAttribute(val name: String, val type: String, val multip
  * - [references]: each value that refers to an aggregate, by path.
  * - [eventRevisions]: the revision of each event of the aggregate.
  * - [columnsHash]: [ClickHouseCatalog.columnsHash] of the columns the Sink expects the table to have.
+ * - [columns]: each column's name and ClickHouse type that the Sink expects the table to have.
  * - [access]: whether the aggregate's rows are read by an access policy of its own ([ClickHouseCatalog.ACCESS_POLICY])
  *   or by the default rule, its scope's columns ([ClickHouseCatalog.ACCESS_DEFAULT]), as the service that has the
  *   policies decides; empty when the Sink was told neither, which a reader takes as a policy's.
@@ -77,6 +82,7 @@ data class CatalogEntry(
     val accessPolicyMode: String = "",
     val accessPolicyDigest: String = "",
     val accessPolicyRule: String = "",
+    val columns: List<CatalogColumn> = emptyList(),
 ) {
     val fingerprint: String by lazy {
         ClickHouseCatalog.sha256(
@@ -87,6 +93,7 @@ data class CatalogEntry(
                     references.map { listOf(it.path, it.context, it.aggregate) },
                     eventRevisions.toSortedMap(),
                     columnsHash,
+                    columns.map { listOf(it.name, it.type) },
                     access,
                     declaredPaths,
                     accessAttributes.map { listOf(it.name, it.type, it.multiple) },
@@ -140,6 +147,9 @@ object ClickHouseCatalog {
      */
     const val ACCESS_DEFAULT: String = "default"
 
+    /** The column listing each column name and ClickHouse type the Sink expects the table to have. */
+    const val TABLE_COLUMNS: String = "columns"
+
     /** The column of declared schema sub-paths inside JSON document columns (#7829). */
     const val DECLARED_PATHS: String = "declared_paths"
 
@@ -192,6 +202,7 @@ object ClickHouseCatalog {
         ClickHouseColumn("event_revisions", "Map(String, UInt32)"),
         ClickHouseColumn("fingerprint", "String"),
         ClickHouseColumn("columns_hash", "String"),
+        ClickHouseColumn(TABLE_COLUMNS, "Array(Tuple(name String, type String))"),
         ClickHouseColumn("access", "LowCardinality(String)"),
         ClickHouseColumn(DECLARED_PATHS, "Array(String)"),
         ClickHouseColumn(ACCESS_ATTRIBUTES, "Array(Tuple(name String, type String, multiple Bool))"),
@@ -285,6 +296,11 @@ object ClickHouseCatalog {
             ).apply { entry.eventRevisions.forEach { (name, revision) -> put(name, revision) } }
             put("fingerprint", entry.fingerprint)
             put("columns_hash", entry.columnsHash)
+            putArray(TABLE_COLUMNS).apply {
+                entry.columns.forEach {
+                    addObject().put("name", it.name).put("type", it.type)
+                }
+            }
             put("access", entry.access)
             putArray(DECLARED_PATHS).apply { entry.declaredPaths.forEach(::add) }
             putArray(ACCESS_ATTRIBUTES).apply {

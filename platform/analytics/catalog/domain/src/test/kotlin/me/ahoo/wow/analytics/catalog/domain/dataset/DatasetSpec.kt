@@ -312,6 +312,7 @@ class DatasetSpec {
                         ),
                     ),
                     declaredPaths = members.declaredPaths,
+                    describedColumns = members.columns,
                 ),
             )
         }

@@ -72,6 +72,7 @@ object ClickHouseCatalogProtocol {
         "event_revisions",
         "fingerprint",
         "columns_hash",
+        "`${ClickHouseCatalog.TABLE_COLUMNS}`",
         "access",
         ClickHouseCatalog.DECLARED_PATHS,
         ClickHouseCatalog.ACCESS_ATTRIBUTES,

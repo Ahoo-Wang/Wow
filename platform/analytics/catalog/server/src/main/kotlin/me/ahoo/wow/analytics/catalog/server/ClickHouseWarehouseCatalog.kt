@@ -359,6 +359,9 @@ class ClickHouseWarehouseCatalog(
             }.orEmpty(),
             fingerprint = row.text("fingerprint"),
             columnsHash = row.text("columns_hash"),
+            columns = row[ClickHouseCatalog.TABLE_COLUMNS]?.values()?.map {
+                SourceColumn(it.text("name"), it.text("type"))
+            }.orEmpty(),
             writtenAt = row.text("written_at"),
             writer = row.text(ClickHouseCatalog.WRITER),
             access = row.text("access"),

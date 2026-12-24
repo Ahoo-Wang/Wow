@@ -79,6 +79,7 @@ class DatasetAdvancedBinderValidationTest {
                     "state.wallets.{key}.cards",
                     "state.wallets.{key}.cards.number",
                 ),
+                describedColumns = cols,
             ),
         )
     }
@@ -105,6 +106,7 @@ class DatasetAdvancedBinderValidationTest {
                 sensitivity = SourceSensitivity.claimed(sens, cols),
                 claimed = SourceSensitivity.claimed(sens, cols),
                 declaredPaths = emptyList(),
+                describedColumns = cols,
             ),
         )
     }

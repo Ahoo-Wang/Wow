@@ -94,11 +94,14 @@ class ClickHouseSink internal constructor(
     private val checkServerVersion: suspend () -> Unit = {},
     /** Whether `remote_ip` and `user_agent` headers are written into the history table; false strips them. */
     private val includeClientFacts: Boolean = false,
+    /** How long a running Sink waits before refreshing its unchanged `wow_catalog` rows so `written_at` stays current. */
+    private val catalogRefreshEvery: Duration = DEFAULT_CATALOG_REFRESH,
 ) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
     private val stampSeq = AtomicLong(0L)
     private val instanceId: String = UUID.randomUUID().toString().replace("-", "").take(INSTANCE_ID_LENGTH)
-    private val catalogWriter = ClickHouseCatalogWriter(schema, statements, catalog, instanceId)
+    private val catalogWriter =
+        ClickHouseCatalogWriter(schema, statements, catalog, instanceId, clock, catalogRefreshEvery)
 
     /** When the tables were last created or validated, by [clock]; null before the first time. */
     @Volatile
@@ -118,6 +121,7 @@ class ClickHouseSink internal constructor(
         require(batchSize >= 1) { "A batch holds at least one record." }
         require(maxBatchBytes >= 1) { "A batch allows at least one byte." }
         require(recheckEvery.isPositive()) { "The tables are checked again after a positive interval." }
+        require(catalogRefreshEvery.isPositive()) { "The catalog rows are refreshed after a positive interval." }
         require(!insertInterval.isNegative()) { "The interval between two inserts is never negative." }
     }
 
@@ -219,33 +223,41 @@ class ClickHouseSink internal constructor(
     override suspend fun prepare() {
         checkServerVersion()
         if (!ddl.checks) {
-            if (!formatChecked || !catalogTried) {
-                preparation.withLock {
-                    if (!formatChecked) {
-                        validator.checkFormats()
-                        formatChecked = true
-                    }
-                    if (!catalogTried) {
-                        val described = catalogWriter.describe()
-                        if (described || catalogWriter.issue?.reason == ClickHouseCatalogWriter.UUID_UNREADABLE) {
-                            catalogTried = true
-                        }
+            prepareUnchecked()
+            return
+        }
+        if (due()) {
+            preparation.withLock {
+                if (due()) {
+                    val lineage = if (ddl.creates) create() else lineage()
+                    validator.validate(lineage)
+                    catalogWriter.describe()
+                    checkedAt = clock()
+                }
+            }
+        } else if (catalogWriter.refreshDue()) {
+            preparation.withLock {
+                if (catalogWriter.refreshDue()) {
+                    catalogWriter.describe()
+                }
+            }
+        }
+    }
+
+    private suspend fun prepareUnchecked() {
+        if (!formatChecked || !catalogTried || catalogWriter.refreshDue()) {
+            preparation.withLock {
+                if (!formatChecked) {
+                    validator.checkFormats()
+                    formatChecked = true
+                }
+                if (!catalogTried || catalogWriter.refreshDue()) {
+                    val described = catalogWriter.describe()
+                    if (described || catalogWriter.issue?.reason == ClickHouseCatalogWriter.UUID_UNREADABLE) {
+                        catalogTried = true
                     }
                 }
             }
-            return
-        }
-        if (!due()) {
-            return
-        }
-        preparation.withLock {
-            if (!due()) {
-                return
-            }
-            val lineage = if (ddl.creates) create() else lineage()
-            validator.validate(lineage)
-            catalogWriter.describe()
-            checkedAt = clock()
         }
     }
 
@@ -258,7 +270,7 @@ class ClickHouseSink internal constructor(
             if (!prepared) {
                 preparation.withLock {
                     if (!prepared) {
-                        catalogWriter.describe()
+                        catalogWriter.describe(retryRefresh = true)
                     }
                 }
             }
@@ -277,7 +289,7 @@ class ClickHouseSink internal constructor(
                     statements.execute(ClickHouseCatalog.ddl(schema.database))
                     catalogWriter.addMissingColumns()
                 }
-                catalogWriter.describe()
+                catalogWriter.describe(retryRefresh = true)
             }
         }
     }
@@ -378,6 +390,9 @@ class ClickHouseSink internal constructor(
 
         /** How long the Sink writes before it checks its tables again. */
         val DEFAULT_RECHECK: Duration = 15.minutes
+
+        /** How long a running Sink waits before refreshing its unchanged `wow_catalog` rows. */
+        val DEFAULT_CATALOG_REFRESH: Duration = 15.minutes
 
         internal const val FLAT_VIEW_ISSUE: String = "flatView"
 

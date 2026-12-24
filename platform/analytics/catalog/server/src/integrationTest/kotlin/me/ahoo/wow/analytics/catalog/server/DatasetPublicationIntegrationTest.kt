@@ -65,6 +65,7 @@ class DatasetPublicationIntegrationTest {
                 "`sensitive` Array(Tuple(path String, level String, mask String, event String, revision UInt32)), " +
                 "`references` Array(Tuple(path String, context String, aggregate String)), " +
                 "`event_revisions` Map(String, UInt32), `fingerprint` String, `columns_hash` String, " +
+                "`columns` Array(Tuple(name String, type String)), " +
                 "`access` LowCardinality(String), `declared_paths` Array(String), " +
                 "`access_attributes` Array(Tuple(name String, type String, multiple Bool)), " +
                 "`access_policy_mode` LowCardinality(String), `access_policy_digest` String, " +
@@ -103,14 +104,15 @@ class DatasetPublicationIntegrationTest {
                     .table(DATABASE, "shop__order__state"),
             ).columns
         }
+        val cols = columns.joinToString(", ", "[", "]") { "('${it.name}', '${it.type}')" }
         execute(
             "INSERT INTO $DATABASE.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
                 "aggregate, ownership, tenant_column, owner_column, space_column, sensitive, `references`, " +
-                "event_revisions, fingerprint, columns_hash, access, declared_paths) VALUES (1, '$DATABASE', " +
+                "event_revisions, fingerprint, columns_hash, `columns`, access, declared_paths) VALUES (1, '$DATABASE', " +
                 "'shop__order__state', '$uuid', 'state', 'shop-service', 'shop', 'order', 'owner', 'tenant_id', " +
                 "'owner_id', '', [('state.phone', 'display', '{\"keepPrefix\":3,\"keepSuffix\":4}', '', 0)], [], {}, " +
                 // No access policy of the orders: the default rule reads their rows, which the catalog's datasets may.
-                "'f-1', '${CatalogTrust.columnsHash(columns)}', 'default', ['state.customerId', 'state.phone'])",
+                "'f-1', '${CatalogTrust.columnsHash(columns)}', $cols, 'default', ['state.customerId', 'state.phone'])",
         )
     }
 

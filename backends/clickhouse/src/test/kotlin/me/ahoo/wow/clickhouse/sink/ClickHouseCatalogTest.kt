@@ -115,6 +115,7 @@ class ClickHouseCatalogTest {
         // The current state's columns as system.columns lists them: the stored ones, then the computed ones.
         val stateTable = sinks().schemaOf(CatalogFixtures.MEMBER).expected.single { it.name == state.table }
         state.columnsHash.assert().isEqualTo(ClickHouseCatalog.columnsHash(stateTable.all))
+        state.columns.assert().isEqualTo(stateTable.all.map { CatalogColumn(it.name, it.type) })
         stateTable.computed.assert().isNotEmpty()
 
         val events = entries.getValue("events")
@@ -124,6 +125,7 @@ class ClickHouseCatalogTest {
             CatalogSensitive("body.command", "confidential", "", "wow.schedule.ScheduleSet", 1),
         )
         events.columnsHash.assert().isEqualTo(ClickHouseCatalog.columnsHash(ClickHouseSinkSchema.EVENT_COLUMNS))
+        events.columns.assert().isEqualTo(ClickHouseSinkSchema.EVENT_COLUMNS.map { CatalogColumn(it.name, it.type) })
         entries.getValue("state_events").sensitive.map { it.path }.assert()
             .contains("state.phone", "state_numbers", "events.body.phone", "events.body.command")
 
@@ -261,6 +263,11 @@ class ClickHouseCatalogTest {
         row["sensitive"].values().map { it["path"].asString() }.assert().contains("state.phone")
         row["references"].values().first()["aggregate"].asString().assert().isEqualTo("member")
         row["event_revisions"]["member_registered"].asInt().assert().isEqualTo(2)
+        row["columns"].values().map { it["name"].asString() to it["type"].asString() }.assert()
+            .isEqualTo(
+                sinks().schemaOf(CatalogFixtures.MEMBER).expected
+                    .first { it.name == "crm__member__state" }.all.map { it.name to it.type },
+            )
         row.has("writer").assert().isFalse()
         row.has("written_at").assert().isFalse()
         statements.inserts.size.assert().isEqualTo(2)

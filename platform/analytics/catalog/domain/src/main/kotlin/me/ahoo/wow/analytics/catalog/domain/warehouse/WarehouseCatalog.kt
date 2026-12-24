@@ -131,7 +131,7 @@ data class CatalogRow(
     val references: List<SourceReference>,
     val eventRevisions: Map<String, Int>,
     val fingerprint: String,
-    val columnsHash: String,
+    val columnsHash: String = "",
     val writtenAt: String,
     val writer: String,
     /**
@@ -152,4 +152,6 @@ data class CatalogRow(
     val accessPolicyDigest: String = "",
     /** Canonical JSON IR of the declarative read rule, or empty. */
     val accessPolicyRule: String = "",
+    /** Columns with their ClickHouse types that the Sink expects the table to have (`wow_catalog.columns`). */
+    val columns: List<SourceColumn> = emptyList(),
 )

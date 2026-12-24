@@ -91,6 +91,7 @@ class ReferenceActionsServerTest {
             eventRevisions = emptyMap(),
             fingerprint = "f-1",
             columnsHash = CatalogTrust.columnsHash(MEMBER_STATE.columns),
+            columns = MEMBER_STATE.columns,
             writtenAt = "2026-10-19 10:00:00.000",
             writer = "wow_sink",
             access = "default",

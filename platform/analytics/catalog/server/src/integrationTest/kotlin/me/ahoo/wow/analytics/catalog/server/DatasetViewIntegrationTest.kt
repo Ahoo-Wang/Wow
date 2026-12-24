@@ -162,6 +162,12 @@ class DatasetViewIntegrationTest {
         )
         val orderAdvId = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "shop__order_adv__state")
         val payId = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "order_payments")
+        val advCols = listOf(
+            SourceColumn("id", "String"),
+            SourceColumn("tenant_id", "String"),
+            SourceColumn("version", "UInt32"),
+            SourceColumn("state", "String"),
+        )
         val orderAdvSource = SourceState().apply {
             onSourcing(
                 WowEnrichmentAdopted(
@@ -171,16 +177,12 @@ class DatasetViewIntegrationTest {
                     table = "shop__order_adv__state",
                     tableUuid = "u-adv",
                     tableEngine = "ReplacingMergeTree",
-                    columns = listOf(
-                        SourceColumn("id", "String"),
-                        SourceColumn("tenant_id", "String"),
-                        SourceColumn("version", "UInt32"),
-                        SourceColumn("state", "String"),
-                    ),
+                    columns = advCols,
                     enrichment = WowEnrichment("shop-service", "shop", "order_adv", "state", "TENANT", "f", "w", "t", access = "default"),
                     tenantColumn = "tenant_id",
                     sensitivity = emptyList(),
                     declaredPaths = listOf("state.items", "state.items.sku", "state.items.qty"),
+                    describedColumns = advCols,
                 ),
             )
         }
@@ -425,6 +427,12 @@ class DatasetViewIntegrationTest {
                     tenantColumn = "tenant_id",
                     sensitivity = emptyList(),
                     declaredPaths = declaredPaths,
+                    describedColumns = listOf(
+                        SourceColumn("aggregate_id", "String"),
+                        SourceColumn("tenant_id", "String"),
+                        SourceColumn("version", "UInt32"),
+                        SourceColumn("state", "String"),
+                    ),
                 ),
             )
         }
@@ -543,6 +551,13 @@ class DatasetViewIntegrationTest {
                         "state.customer",
                         "state.customer.name",
                         "state.customer.phone",
+                    ),
+                    describedColumns = listOf(
+                        SourceColumn("id", "String"),
+                        SourceColumn("tenant_id", "String"),
+                        SourceColumn("owner_id", "String"),
+                        SourceColumn("version", "UInt32"),
+                        SourceColumn("state", "String"),
                     ),
                 ),
             )

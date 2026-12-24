@@ -129,6 +129,7 @@ object DatasetFixtures {
                     "state.customer.name",
                     "state.customer.phone",
                 ),
+                describedColumns = columns,
             ),
         )
     }

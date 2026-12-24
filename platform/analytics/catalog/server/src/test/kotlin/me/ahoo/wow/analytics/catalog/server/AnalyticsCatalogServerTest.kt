@@ -347,6 +347,7 @@ class AnalyticsCatalogServerTest {
                 eventRevisions = emptyMap(),
                 fingerprint = fingerprint,
                 columnsHash = CatalogTrust.columnsHash(STATE.columns),
+                columns = STATE.columns,
                 writtenAt = writtenAt,
                 writer = "wow_sink",
                 access = "default",

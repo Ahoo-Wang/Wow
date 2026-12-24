@@ -104,6 +104,7 @@ class DatasetUndeclaredSubPathTest {
                 sensitivity = claimed,
                 claimed = claimed,
                 declaredPaths = declaredPaths,
+                describedColumns = columns,
             ),
         )
     }
@@ -281,6 +282,7 @@ class DatasetUndeclaredSubPathTest {
                     ),
                     tenantColumn = "tenant_id",
                     declaredPaths = listOf("body.command", "body.sku"),
+                    describedColumns = listOf(SourceColumn("tenant_id", "String"), SourceColumn("body", "String")),
                 ),
             )
         }

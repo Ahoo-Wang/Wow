@@ -13,6 +13,16 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
@@ -22,6 +32,7 @@ import me.ahoo.wow.query.policy.GovernedAccessPolicy
 import me.ahoo.wow.query.policy.GovernedAggregates
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
 
 /**
  * The ClickHouse Sinks of a service: [sinkOf] gives the [ClickHouseSink] of an aggregate the
@@ -41,10 +52,15 @@ class ClickHouseSinks internal constructor(
     val options: ClickHouseSinkOptions = ClickHouseSinkOptions(),
     /** Which aggregates an access policy governs, which `wow_catalog` records; null: unknown, empty in each row. */
     private val governed: GovernedAggregates? = null,
-) {
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val catalogRefreshEvery: Duration = ClickHouseSink.DEFAULT_CATALOG_REFRESH,
+) : AutoCloseable {
     private val tables = SinkTables(manifest, options)
     private val versionChecked = AtomicBoolean(false)
     private val instances = ConcurrentHashMap<AggregateType, ClickHouseSink>()
+    private val refreshLock = Any()
+    private var ownedRefreshScope: CoroutineScope? = null
+    private var refreshJob: Job? = null
 
     init {
         val collisions = ClickHouseSinkSchema.collisionsOf(tables.types)
@@ -70,10 +86,61 @@ class ClickHouseSinks internal constructor(
                 options.batchSize,
                 options.insertInterval,
                 catalog = { catalogOf(schema) },
+                clock = clock,
                 maxBatchBytes = options.maxBatchBytes,
                 checkServerVersion = { ClickHouseServerVersion.checkOnce(versionChecked, statements::serverVersion) },
                 includeClientFacts = options.includeClientFacts,
+                catalogRefreshEvery = catalogRefreshEvery,
             )
+        }
+    }
+
+    /**
+     * Periodically prepares opened sinks so idle aggregates still refresh their `wow_catalog` rows while running.
+     * Stopped cleanly by [close].
+     */
+    internal fun startCatalogRefresh(
+        interval: Duration = catalogRefreshEvery,
+        scope: CoroutineScope? = null,
+    ) {
+        require(interval.isPositive()) { "The catalog refresh interval is positive." }
+        synchronized(refreshLock) {
+            if (refreshJob != null) return
+            val targetScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO).also {
+                ownedRefreshScope = it
+            }
+            refreshJob = targetScope.launch {
+                while (isActive) {
+                    delay(interval)
+                    refreshOpenedSinks()
+                }
+            }
+        }
+    }
+
+    internal suspend fun refreshOpenedSinks() {
+        for (sink in instances.values) {
+            try {
+                sink.prepare()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // A periodic refresh failure never stops other sinks.
+                failure: Exception,
+            ) {
+                logger.warn(failure) {
+                    "Periodic catalog refresh for ${sink.schema.type} in ${sink.schema.database} failed."
+                }
+            }
+        }
+    }
+
+    override fun close() {
+        synchronized(refreshLock) {
+            refreshJob?.cancel()
+            refreshJob = null
+            ownedRefreshScope?.cancel()
+            ownedRefreshScope = null
         }
     }
 
@@ -99,6 +166,7 @@ class ClickHouseSinks internal constructor(
     companion object {
         /** The processor name of the first generation's subscriptions, `wow.clickhouse-sink.<aggregate>`. */
         const val PROCESSOR: String = "wow.clickhouse-sink"
+        private val logger = KotlinLogging.logger {}
 
         /**
          * The processor name of the Sink's subscriptions in [generation] (`sink.generation`): [PROCESSOR] in the first,
