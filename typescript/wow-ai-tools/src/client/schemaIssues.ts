@@ -11,7 +11,12 @@
  * limitations under the License.
  */
 
-import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
+import type {
+  ToolJsonObject,
+  ToolJsonValue,
+  ToolSchemaObject,
+  WowToolErrorCode,
+} from '../core/contract.js';
 import { stableFingerprint } from '../core/fingerprint.js';
 import { hasOwnKey, ownValue } from '../core/ownKeys.js';
 import { formatBoundedList } from '../core/textUtils.js';
@@ -25,6 +30,65 @@ import {
   type SchemaPart,
   schemaPartsOf,
 } from './manifestSchema.js';
+import type { WowToolErrorOutput } from './types.js';
+
+export interface ToolArgRule {
+  readonly code?: WowToolErrorCode;
+  readonly hint?: string;
+}
+
+export interface ValidateToolArgsOptions {
+  /** Top-level optional keys whose `null` value is passed over instead of refused. */
+  readonly passOverNull?: readonly string[];
+  /** Paths whose schema upper bound (`maximum`/`maxLength`/`maxItems`) is clamped/truncated instead of refused. */
+  readonly ignoreUpperBound?: ReadonlySet<string>;
+  readonly defaultCode?: WowToolErrorCode;
+  readonly defaultHint?: string;
+  readonly rules?: Readonly<Record<string, ToolArgRule>>;
+}
+
+/**
+ * Validates a tool call's `args` against its own `parameters` JSON Schema via
+ * {@link SchemaReader}, returning the first error with its per-argument code
+ * and hint, or `undefined` when valid.
+ */
+export function validateToolArgs(
+  args: ToolJsonObject,
+  schema: ToolSchemaObject,
+  options: ValidateToolArgsOptions = {},
+): WowToolErrorOutput | undefined {
+  let checked = args;
+  if (
+    options.passOverNull?.some(key => ownValue(args, key) === null) === true
+  ) {
+    const skip = new Set(options.passOverNull);
+    checked = Object.fromEntries(
+      Object.entries(args).filter(
+        ([key, value]) => !(value === null && skip.has(key)),
+      ),
+    );
+  }
+  const issues = [
+    ...new Set(
+      new SchemaReader(
+        {},
+        { strictNumbers: true, ignoreUpperBound: options.ignoreUpperBound },
+      ).issuesAt(checked, schema, ''),
+    ),
+  ];
+  if (issues.length === 0) return undefined;
+  const path = /"([^"]+)"/.exec(issues[0])?.[1] ?? '';
+  const root = path.split(/[.[]/, 1)[0];
+  const rule = options.rules?.[path] ?? options.rules?.[root];
+  const code = rule?.code ?? options.defaultCode ?? 'invalid_arguments';
+  const hint = rule?.hint ?? options.defaultHint;
+  return {
+    ok: false,
+    code,
+    message: issues.join(' '),
+    ...(hint === undefined ? {} : { hints: [hint] }),
+  };
+}
 
 /**
  * Why `body` is not what `schema`, a schema over a Manifest's `defs`, takes:
@@ -50,7 +114,19 @@ export class SchemaReader {
    */
   private readonly answered = new WeakMap<object, Map<unknown, string[]>>();
 
-  constructor(readonly defs: ManifestDefinitions) {}
+  private readonly strictNumbers: boolean;
+  private readonly ignoreUpperBound?: ReadonlySet<string>;
+
+  constructor(
+    readonly defs: ManifestDefinitions,
+    options?: {
+      readonly strictNumbers?: boolean;
+      readonly ignoreUpperBound?: ReadonlySet<string>;
+    },
+  ) {
+    this.strictNumbers = options?.strictNumbers === true;
+    this.ignoreUpperBound = options?.ignoreUpperBound;
+  }
 
   /**
    * What holds of `value` at `path` under `schema`: its own parts, and those
@@ -105,10 +181,14 @@ export class SchemaReader {
     beside: readonly SchemaPart[] = [],
   ): string[] {
     const parts = schemaPartsOf(schema, this.defs, met);
-    const kind = parts.flatMap(part => kindIssue(value, part, path) ?? []);
+    const kind = parts.flatMap(
+      part => kindIssue(value, part, path, this.strictNumbers) ?? [],
+    );
     if (kind.length > 0) return kind;
     return [
-      ...parts.flatMap(part => boundIssues(value, part, path)),
+      ...parts.flatMap(part =>
+        boundIssues(value, part, path, this.ignoreUpperBound),
+      ),
       ...parts.flatMap(part =>
         [part.anyOf, part.oneOf].flatMap(branches =>
           Array.isArray(branches)
@@ -265,6 +345,7 @@ export function kindIssue(
   value: ToolJsonValue,
   part: SchemaPart,
   path: string,
+  strictNumbers = false,
 ): string | undefined {
   if (
     Array.isArray(part.enum) &&
@@ -280,7 +361,7 @@ export function kindIssue(
   );
   const format = typeof part.format === 'string' ? part.format : undefined;
   return types.length === 0 ||
-    types.some(type => matchesJsonType(value, type, format))
+    types.some(type => matchesJsonType(value, type, format, strictNumbers))
     ? undefined
     : `${named(path)} has invalid type; expected ${types.join(' | ')}.`;
 }
@@ -321,12 +402,17 @@ function boundIssues(
   value: ToolJsonValue,
   part: SchemaPart,
   path: string,
+  ignoreUpperBound?: ReadonlySet<string>,
 ): string[] {
   const measure = measureOf(numberOf(value, part) ?? value);
   if (!measure) return [];
-  const [least, most] = [part[measure.least], part[measure.most]].map(bound =>
-    typeof bound === 'number' || typeof bound === 'string' ? bound : undefined,
+  const [least, rawMost] = [part[measure.least], part[measure.most]].map(
+    bound =>
+      typeof bound === 'number' || typeof bound === 'string'
+        ? bound
+        : undefined,
   );
+  const most = ignoreUpperBound?.has(path) ? undefined : rawMost;
   return [
     ...(least !== undefined && measure.size < Number(least)
       ? [`${named(path)} ${measure.say('least', least)}.`]
@@ -418,12 +504,14 @@ function matchesJsonType(
   value: ToolJsonValue,
   expected: string,
   format: string | undefined,
+  strictNumbers = false,
 ): boolean {
   // Its digits stand for an integer without a format too: nothing bounds it.
   const digits =
-    format === undefined
+    !strictNumbers &&
+    (format === undefined
       ? expected === 'integer'
-      : EXACT_NUMBER_FORMATS.has(format);
+      : EXACT_NUMBER_FORMATS.has(format));
   switch (expected) {
     case 'null':
       return value === null;

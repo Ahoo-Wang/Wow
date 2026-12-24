@@ -1,0 +1,162 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Client tools validate their own arguments against their `parameters` schema
+ * through `schemaIssues`, refusing unknown keys while keeping null pass-over,
+ * runtime clamping, forbidden-key refusal, and wrong-name hints (#10567).
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ToolJsonObject } from '../../src/core/contract.js';
+import { createWowClientTools } from '../../src/client.js';
+import { testFetcher } from '../fixtures/fetchStub.js';
+import { TEST_MANIFEST } from './fixtures.js';
+
+afterEach(() => vi.unstubAllGlobals());
+
+function makeTools() {
+  const services = { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } };
+  const tools = createWowClientTools({
+    services,
+    profile: 'operator',
+    includeCatalogTool: true,
+    commandPolicy: {
+      enabled: true,
+      allowedCommands: ['crm.customer.CreateCustomer'],
+    },
+    routePolicy: {
+      enabled: true,
+      allowedRoutes: ['crm:customerSummary'],
+    },
+  });
+  return {
+    catalog: tools.find(t => t.name === 'catalog_discover')!,
+    command: tools.find(t => t.name === 'wow_command_execute')!,
+    route: tools.find(t => t.name === 'wow_service_route')!,
+  };
+}
+
+const ctx = {
+  signal: new AbortController().signal,
+  confirmedAt: Date.now(),
+};
+
+describe('client tools refuse arguments outside their parameters schema (#10567)', () => {
+  it('refuses unknown keys on catalog_discover, wow_command_execute, and wow_service_route', async () => {
+    const { catalog, command, route } = makeTools();
+
+    const catalogRes = (await catalog.execute(
+      { action: 'list', extraKey: 'ignored-before' },
+      ctx,
+    )) as ToolJsonObject;
+    expect(catalogRes).toMatchObject({ ok: false, code: 'invalid_arguments' });
+    expect(catalogRes.message).toContain('extraKey');
+
+    const commandRes = (await command.execute(
+      {
+        command: 'crm.customer.CreateCustomer',
+        body: { name: 'Alice', email: 'a@example.com' },
+        extraKey: 'ignored-before',
+      },
+      ctx,
+    )) as ToolJsonObject;
+    expect(commandRes).toMatchObject({ ok: false, code: 'invalid_arguments' });
+    expect(commandRes.message).toContain('extraKey');
+
+    const routeRes = (await route.execute(
+      {
+        context: 'crm',
+        route: 'customerSummary',
+        extraKey: 'ignored-before',
+      },
+      ctx,
+    )) as ToolJsonObject;
+    expect(routeRes).toMatchObject({ ok: false, code: 'invalid_arguments' });
+    expect(routeRes.message).toContain('extraKey');
+  });
+
+  it('rejects stringified integers for tool integer parameters (strictNumbers)', async () => {
+    const { catalog, command } = makeTools();
+
+    const catalogRes = (await catalog.execute(
+      { action: 'list', limit: '10' },
+      ctx,
+    )) as ToolJsonObject;
+    expect(catalogRes).toMatchObject({ ok: false, code: 'invalid_arguments' });
+
+    const commandRes = (await command.execute(
+      {
+        command: 'crm.customer.CreateCustomer',
+        body: { name: 'Alice', email: 'a@example.com' },
+        expectedVersion: '1',
+      },
+      ctx,
+    )) as ToolJsonObject;
+    expect(commandRes).toMatchObject({ ok: false, code: 'invalid_arguments' });
+  });
+
+  it('continues passing over null for service, context, keyword, and preferForm and clamping catalog limit > 100', async () => {
+    const { catalog, command } = makeTools();
+
+    const listRes = (await catalog.execute(
+      {
+        action: 'list',
+        service: null,
+        context: null,
+        keyword: null,
+        limit: 500,
+      },
+      ctx,
+    )) as ToolJsonObject;
+    expect(listRes.ok).not.toBe(false);
+
+    const cmdRes = (await command.execute(
+      {
+        command: 'crm.customer.CreateCustomer',
+        service: null,
+        preferForm: null,
+        body: { name: 'Alice', email: 'a@example.com' },
+      },
+      ctx,
+    )) as ToolJsonObject;
+    expect(cmdRes.code).not.toBe('invalid_arguments');
+  });
+
+  it('keeps forbidden-key refusal first and wrong-name hints intact', async () => {
+    const { catalog, command } = makeTools();
+
+    const forbidden = (await catalog.execute(
+      { action: 'list', headers: { Authorization: 'x' }, extraKey: 1 },
+      ctx,
+    )) as ToolJsonObject;
+    expect(forbidden).toMatchObject({ ok: false, code: 'forbidden_argument' });
+
+    const targetTypo = (await catalog.execute(
+      {
+        action: 'model_descriptor',
+        target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+      },
+      ctx,
+    )) as ToolJsonObject;
+    expect(targetTypo).toMatchObject({ ok: false, code: 'invalid_arguments' });
+    expect(targetTypo.message).toContain('not "target"');
+
+    const waitTypo = (await command.execute(
+      { command: 'crm.customer.CreateCustomer', waitStage: 'committed' },
+      ctx,
+    )) as ToolJsonObject;
+    expect(waitTypo).toMatchObject({ ok: false, code: 'invalid_arguments' });
+    expect(waitTypo.message).toContain('not "waitStage"');
+  });
+});
