@@ -32,6 +32,7 @@ import { isAdditiveMetric, readsOffSums } from './additive.js';
 /**
  * Whether a chart type can draw the analysis as it stands, and why not when it
  * cannot.
+ * @experimental
  */
 export interface ChartFit {
   available: boolean;

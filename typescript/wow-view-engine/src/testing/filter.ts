@@ -38,6 +38,7 @@ type Filter = FilterExpression | ElementFilterExpression;
  * document is a candidate too. `now` is the clock `BEFORE_NOW` and
  * `AFTER_NOW` compare against, read once (the current time by default),
  * every time counted in epoch milliseconds.
+ * @experimental
  */
 export function matches(
   document: RecordData,

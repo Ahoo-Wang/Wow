@@ -40,7 +40,10 @@ import {
   walkFilterShape,
 } from './tree.js';
 
-/** Options of `validateFilter`: the limits to hold the filter to. */
+/**
+ * Options of `validateFilter`: the limits to hold the filter to.
+ * @experimental
+ */
 export interface ValidateFilterOptions {
   limits?: Partial<RuntimeLimits>;
   /**
@@ -65,6 +68,7 @@ export interface ValidateFilterOptions {
  * is not a node at all is reported at its path instead of dereferenced by one.
  * Fields come as a list rather than as a definition, because a dashboard
  * validates its own global fields.
+ * @experimental
  */
 export function validateFilter(
   fields: readonly FieldDefinition[],

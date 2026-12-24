@@ -90,7 +90,10 @@ export interface LabelWant extends SourceOptions {
   lane?: LabelLane;
 }
 
-/** A lookup that took longer than `RuntimeLimits.referenceTimeout`. */
+/**
+ * A lookup that took longer than `RuntimeLimits.referenceTimeout`.
+ * @experimental
+ */
 export class ReferenceLabelTimeoutError extends Error {
   constructor(
     readonly remote: string,
@@ -107,6 +110,7 @@ export class ReferenceLabelTimeoutError extends Error {
  * receives for a lookup that ran past `RuntimeLimits.referenceTimeout`, and
  * what the lookup's signal is aborted with. By name, as every guard of the
  * engine's errors (`isViewStoreError`).
+ * @experimental
  */
 export function isReferenceLabelTimeoutError(
   error: unknown,

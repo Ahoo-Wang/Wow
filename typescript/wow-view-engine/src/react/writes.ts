@@ -60,6 +60,7 @@ export const UNSENT = '';
  *
  * The handle is absent when there is nothing left to replay: a command the
  * engine refused before dispatching, or a conflict it has already settled.
+ * @experimental
  */
 export interface SettledWrite {
   state: WriteState;
@@ -89,7 +90,10 @@ export function settle(
   return { state: refused(intent, toIssue(caught, code)), handle: null };
 }
 
-/** What replaying a write answered: whether it landed, and what it made. */
+/**
+ * What replaying a write answered: whether it landed, and what it made.
+ * @experimental
+ */
 export interface RecoveredWrite {
   /** The command is done: the outcome it was raised against is settled. */
   landed: boolean;
@@ -289,6 +293,7 @@ export async function settleFailedPreferenceWrite(
  * A preferences write that failed, and the read after it that failed too:
  * what the store holds is not known. `written` is the write's failure;
  * `read`, the read's.
+ * @experimental
  */
 export class PreferencesUnread extends Error {
   constructor(
@@ -303,6 +308,7 @@ export class PreferencesUnread extends Error {
 /**
  * Whether `error` is a {@link PreferencesUnread} rejection: the write failed
  * and the follow-up read failed too, so what the store holds is unknown.
+ * @experimental
  */
 export function isPreferencesUnread(
   error: unknown,

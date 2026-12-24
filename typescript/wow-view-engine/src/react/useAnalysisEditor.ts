@@ -85,6 +85,7 @@ const NO_WINDOWS: readonly WindowFunctionName[] = [];
 /**
  * What `useAnalysisEditor` answers: the analysis draft's groups, metrics and
  * chart, and the edits on them.
+ * @experimental
  */
 export interface AnalysisEditorController extends QuestionEditing {
   /**
@@ -303,6 +304,7 @@ const NO_MOMENTS: ReadonlySet<string> = new Set();
 const EMPTY_GROUPS: readonly FieldGroupDefinition[] = [];
 const NO_LIMIT_BOUNDS: AnalysisLimitBounds = { max: 0, fallback: 0 };
 
+/** @experimental */
 export function useAnalysisEditor(
   runtime: AnalysisViewRuntime | null,
 ): AnalysisEditorController {

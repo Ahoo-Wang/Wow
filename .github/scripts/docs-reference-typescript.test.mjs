@@ -305,6 +305,34 @@ test('a frozen declaration cannot reference an @experimental type of its own ent
       },
     ],
   );
+
+  // Sibling-entry types inlined by API Extractor as non-exported declarations are caught too.
+  const uiReport = [
+    '```ts',
+    'interface ViewSurfaceHost {',
+    '    id: string;',
+    '}',
+    '// @public',
+    'export interface HostProps {',
+    '    surfaceHost?: ViewSurfaceHost;',
+    '}',
+    '```',
+  ].join('\n');
+  assert.deepEqual(
+    unmarkedReportDependencies(
+      uiReport,
+      '@ahoo-wang/wow-view-engine/ui',
+      new Map(),
+      new Map([['ViewSurfaceHost', '@ahoo-wang/wow-view-engine/react']]),
+    ),
+    [
+      {
+        name: 'HostProps.surfaceHost',
+        entry: '@ahoo-wang/wow-view-engine/ui',
+        references: ['@ahoo-wang/wow-view-engine/react ViewSurfaceHost'],
+      },
+    ],
+  );
 });
 
 test('a stable exported declaration or member cannot depend on an imported @experimental symbol', () => {
@@ -494,18 +522,30 @@ test('the compatibility page lists the packages’ experimental declarations by 
     '@ahoo-wang/wow-view-engine MetricFunction',
     '@ahoo-wang/wow-view-engine NewFilter',
     '@ahoo-wang/wow-view-engine Text',
+    '@ahoo-wang/wow-view-engine ViewEngine',
+    '@ahoo-wang/wow-view-engine/react useDatasets',
+    '@ahoo-wang/wow-view-engine/react-router useReactRouter',
+    '@ahoo-wang/wow-view-engine/testing memorySource',
+    '@ahoo-wang/wow-view-engine/ui DataWorkbench',
+    '@ahoo-wang/wow-view-engine/ui ViewHost',
     '@ahoo-wang/wow-view-store datasetCatalogOf',
   ]) {
     assert.ok(allNamed.has(stable), stable);
     assert.ok(!experimentalNamed.has(stable), stable);
   }
+  assert.ok(!frozen.pendingEntries, 'no pendingEntries remain after PR 2');
   for (const expectedExperimental of [
     '@ahoo-wang/wow-ai-tools/client createWowCatalogProvider',
     '@ahoo-wang/wow-ai-tools/client createWowClientTools',
     '@ahoo-wang/wow-ai-tools runWowToolWithApproval',
     '@ahoo-wang/wow-generator CodeGenerator',
     '@ahoo-wang/wow-react useDatasets',
+    '@ahoo-wang/wow-view-engine compileAnalysis',
+    '@ahoo-wang/wow-view-engine/react useWorkbench',
     '@ahoo-wang/wow-view-engine/spi settleAction',
+    '@ahoo-wang/wow-view-engine/testing admit',
+    '@ahoo-wang/wow-view-engine/ui ViewHostProps.surfaceHost',
+    '@ahoo-wang/wow-view-engine/ui ViewManager',
   ])
     assert.ok(
       experimentalNamed.has(expectedExperimental),

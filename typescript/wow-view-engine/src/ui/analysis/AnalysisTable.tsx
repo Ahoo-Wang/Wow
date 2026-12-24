@@ -64,7 +64,7 @@ import {
   TableRow,
 } from '../components/table.js';
 
-/** Props of `AnalysisTable`. */
+/** Props of `AnalysisTable`. @experimental */
 export interface AnalysisTableProps {
   view: AnalysisProjection;
   /**
@@ -118,6 +118,7 @@ const NO_SORT: readonly RecordSort[] = [];
  * (`record/Filler.tsx`). The widths come from the columns and never from the
  * rows (`analysis/tableColumns.ts`), so a question asked again with other
  * answers leaves every column where it was.
+ * @experimental
  */
 export function AnalysisTable({
   view,

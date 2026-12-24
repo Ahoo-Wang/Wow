@@ -38,7 +38,10 @@ const RUN = 'all';
  */
 export type RecordExportExtent = 'selected' | 'all';
 
-/** The extents an export can cover, with their row counts. */
+/**
+ * The extents an export can cover, with their row counts.
+ * @experimental
+ */
 export interface RecordExportExtents {
   /**
    * Rows picked, and **absent** while nothing is picked: the dialog offers
@@ -58,6 +61,7 @@ export interface RecordExportExtents {
 /**
  * How far an export has come: its extent, the rows read, and the total when
  * known.
+ * @experimental
  */
 export interface RecordExportProgress {
   extent: RecordExportExtent;
@@ -67,7 +71,10 @@ export interface RecordExportProgress {
   total?: number;
 }
 
-/** What one finished export produced, until the next run or `reset()`. */
+/**
+ * What one finished export produced, until the next run or `reset()`.
+ * @experimental
+ */
 export interface RecordExportOutcome {
   extent: RecordExportExtent;
   /** Rows the file holds. */
@@ -86,6 +93,7 @@ export interface RecordExportOutcome {
 /**
  * What `useRecordExport` answers: the extents a view can export, the run and
  * its outcome.
+ * @experimental
  */
 export interface RecordExportController {
   extents: RecordExportExtents;
@@ -115,7 +123,10 @@ export interface RecordExportController {
   reset(): void;
 }
 
-/** What of a record table an export reads: the paging, and what is picked. */
+/**
+ * What of a record table an export reads: the paging, and what is picked.
+ * @experimental
+ */
 export type RecordExportTable = Pick<
   RecordTableController,
   'paging' | 'selection' | 'selectedRows'
@@ -124,6 +135,7 @@ export type RecordExportTable = Pick<
 /**
  * Options of `useRecordExport`: the table whose rows are exported, and how the
  * file is delivered.
+ * @experimental
  */
 export interface RecordExportOptions {
   /** The table whose rows are exported. */
@@ -175,6 +187,7 @@ const IDLE: ExportState = {
  * pressing it **is** the consent, and a hook that stopped to ask again would
  * be asking twice. Where no total is known there was never anything to ask,
  * and `outcome.capped` says afterwards that the ceiling cut the file short.
+ * @experimental
  */
 export function useRecordExport(
   runtime: RecordViewRuntime | null,

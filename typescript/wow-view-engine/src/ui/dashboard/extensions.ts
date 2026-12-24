@@ -13,7 +13,10 @@
 
 import { createContext, useContext, type ReactNode } from 'react';
 
-/** Where a panel added from the edit bar goes: its tab, from the first row on screen. */
+/**
+ * Where a panel added from the edit bar goes: its tab, from the first row on screen.
+ * @experimental
+ */
 export interface NewPanelSpot {
   /** The first grid row the reader can see; the panel lands there or below. */
   fromRow: number;
@@ -32,6 +35,7 @@ export interface NewPanelSpot {
  * The editing UI reads it from `DashboardEditExtensionsContext`, so whoever
  * implements a part provides it around `DashboardWorkbench` (or inside it)
  * without the grid, the bar or the menu learning a new prop.
+ * @experimental
  */
 export interface DashboardEditExtensions {
   /**
@@ -81,6 +85,7 @@ const NONE: DashboardEditExtensions = {};
 /**
  * Hands `DashboardEditExtensions` to the boards inside it; `DashboardWorkbench`
  * merges what it holds with its own.
+ * @experimental
  */
 export const DashboardEditExtensionsContext =
   createContext<DashboardEditExtensions>(NONE);

@@ -41,7 +41,10 @@ import {
 import { validateKanban } from './kanban.js';
 import { validateShape } from './validateShape.js';
 
-/** Options of `validateRecord`: the limits to hold the config to. */
+/**
+ * Options of `validateRecord`: the limits to hold the config to.
+ * @experimental
+ */
 export interface ValidateRecordOptions {
   limits?: Partial<RuntimeLimits>;
 }
@@ -53,6 +56,7 @@ export interface ValidateRecordOptions {
  * backend: a column that no longer exists, a sort on a field that is not
  * sortable, or a summary the field never offered is a fixable issue, not a
  * failed query.
+ * @experimental
  */
 export function validateRecord(
   definition: DataViewDefinition,

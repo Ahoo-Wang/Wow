@@ -65,7 +65,10 @@ const SYSTEM_ROLES: ReadonlySet<string> = new Set([
   QueryFieldRoles.DELETED,
 ]);
 
-/** Options for {@link synthesizeDefaultDatasetViews}. */
+/**
+ * Options for {@link synthesizeDefaultDatasetViews}.
+ * @experimental
+ */
 export interface SynthesizeDatasetViewsOptions extends DefineViewOptions {
   /** Pre-built definition to synthesize views against; derived from `descriptor` when omitted. */
   definition?: DataViewDefinition;
@@ -85,6 +88,7 @@ export interface SynthesizeDatasetViewsOptions extends DefineViewOptions {
  *    non-system categorical `TERMS` field, else a KPI summary — and measures
  *    the first valid semantic KPI from top-level `descriptor.metrics` (falling
  *    back to the first summable numeric metric or `COUNT`).
+ * @experimental
  */
 export function synthesizeDefaultDatasetViews(
   descriptor: QueryModelDescriptor,

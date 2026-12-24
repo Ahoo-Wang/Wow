@@ -34,7 +34,10 @@ import { offerIssues } from '../analysis/validateOffers.js';
 import { validateFields } from './validateFields.js';
 import { validateSystemViews } from './validateSystemViews.js';
 
-/** Options of `validateDefinition`: the limits to hold the definition to. */
+/**
+ * Options of `validateDefinition`: the limits to hold the definition to.
+ * @experimental
+ */
 export interface ValidateDefinitionOptions {
   limits?: Partial<RuntimeLimits>;
   /**
@@ -60,6 +63,7 @@ export interface ValidateDefinitionOptions {
  *
  * It lives beside the runtime rather than in a kernel because it needs all
  * three of them at once, and a kernel may not import another kernel.
+ * @experimental
  */
 export function validateDefinition(
   definition: ViewDefinition,

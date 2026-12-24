@@ -68,6 +68,7 @@ export type WritePayload =
 /**
  * Which write a pending write is: a save, a create, a rename, a change of
  * audience, a delete or the preferences.
+ * @experimental
  */
 export type WriteAction = WritePayload['action'];
 
@@ -100,6 +101,7 @@ export interface WriteHandle {
  * How every write command rejects. It carries the outcome and its handle, so
  * a caller acts on its own command instead of guessing which entry of
  * `pendingWrites()` belongs to it.
+ * @experimental
  */
 export class ViewWriteError extends Error {
   readonly handle: WriteHandle;
@@ -113,7 +115,10 @@ export class ViewWriteError extends Error {
   }
 }
 
-/** By name, as every guard of the engine's errors (`isViewStoreError`). */
+/**
+ * By name, as every guard of the engine's errors (`isViewStoreError`).
+ * @experimental
+ */
 export function isViewWriteError(error: unknown): error is ViewWriteError {
   return (
     isNamedError(error, 'ViewWriteError') &&
@@ -125,6 +130,7 @@ export function isViewWriteError(error: unknown): error is ViewWriteError {
  * A command the engine refused before dispatching it: a missing definition, an
  * empty title, a permission the user does not hold, a config that still has an
  * error. Nothing was sent, so there is no outcome to retry.
+ * @experimental
  */
 export class ViewCommandError extends Error {
   readonly issue: Issue;
@@ -136,7 +142,10 @@ export class ViewCommandError extends Error {
   }
 }
 
-/** By name, as every guard of the engine's errors (`isViewStoreError`). */
+/**
+ * By name, as every guard of the engine's errors (`isViewStoreError`).
+ * @experimental
+ */
 export function isViewCommandError(error: unknown): error is ViewCommandError {
   return (
     isNamedError(error, 'ViewCommandError') &&

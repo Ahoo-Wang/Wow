@@ -36,6 +36,7 @@ import { SaveAsDialog } from './SaveAsDialog.js';
  * title bar passes the group through, and a component that reports only part
  * of it picks that part out of this type rather than restating it — a prop a
  * component never calls is a promise to the host that nothing keeps.
+ * @experimental
  */
 export interface ViewWriteCallbacks {
   /** Called with the instance a save produced, so a host can open it. */

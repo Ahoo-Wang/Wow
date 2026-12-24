@@ -28,6 +28,7 @@ import { ComparisonOperators, HavingExpressionTypes } from '../model/index.js';
 
 /**
  * The comparisons one row may make: the model's, never listed again.
+ * @experimental
  */
 export type HavingOperator = Extract<
   AnalysisHavingExpression,
@@ -55,6 +56,7 @@ export const HAVING_OPERATORS = Object.keys(
 
 /**
  * One row of the editor: keep the groups whose metric compares so.
+ * @experimental
  */
 export interface HavingRow {
   metric: string;

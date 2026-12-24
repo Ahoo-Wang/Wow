@@ -66,7 +66,10 @@ export const TEMPORAL_TYPES: readonly FieldTemporal['type'][] = [
   'date',
 ];
 
-/** The kinds whose conditions write a time, and so may declare `temporal`. */
+/**
+ * The kinds whose conditions write a time, and so may declare `temporal`.
+ * @experimental
+ */
 export const TEMPORAL_FIELD_KIND_IDS: readonly FieldKindId[] = [
   'date',
   'datetime',

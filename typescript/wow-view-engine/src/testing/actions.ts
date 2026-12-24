@@ -39,6 +39,7 @@ import {
   type RecordActions,
 } from '../runtime/actions.js';
 
+/** @experimental */
 export interface ActionHarnessOptions {
   /**
    * The clock the rules are asked by, read at each question, as
@@ -55,7 +56,10 @@ export interface ActionHarnessOptions {
   runtime?: { readonly definition: DataViewDefinition } | null;
 }
 
-/** One action on one record, as the row, the menu and the detail draw it. */
+/**
+ * One action on one record, as the row, the menu and the detail draw it.
+ * @experimental
+ */
 export interface HarnessState {
   hidden: boolean;
   available: boolean;
@@ -63,7 +67,10 @@ export interface HarnessState {
   reason: string | null;
 }
 
-/** One action over a selection, as the selection's bar and its dialog read it. */
+/**
+ * One action over a selection, as the selection's bar and its dialog read it.
+ * @experimental
+ */
 export interface HarnessBulk {
   able: RecordKey[];
   refused: ActionRefusal[];
@@ -71,7 +78,10 @@ export interface HarnessBulk {
   reasons: { reason: string; count: number; keys: RecordKey[] }[];
 }
 
-/** One field of an action's form, as the dialog draws it. */
+/**
+ * One field of an action's form, as the dialog draws it.
+ * @experimental
+ */
 export interface HarnessField {
   name: string;
   label: string;
@@ -87,6 +97,7 @@ export interface HarnessField {
  * selection splits, what the confirmation and the form ask, when the rules
  * change on their own — so a host's unit test pins its business rules in a
  * line each.
+ * @experimental
  */
 export interface ActionHarness {
   /** Every action's id, in the order declared. */
@@ -149,6 +160,7 @@ export interface ActionHarness {
   ): Promise<unknown>;
 }
 
+/** @experimental */
 export function actionHarness(
   list: RecordActions,
   rows: readonly RecordRow[],

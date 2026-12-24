@@ -32,6 +32,7 @@ import type { DropCause, ReshapeProposal } from './analysisEditing.js';
  * What the last edit took out of the question besides what it was asked
  * to — the dimensions and metrics a step of the chain left behind, the
  * derived metrics that read one removed — and the step it followed.
+ * @experimental
  */
 export interface DropNotice extends Dropped {
   /** The step of the chain it followed; absent after any other edit. */
@@ -47,6 +48,7 @@ export interface DropNotice extends Dropped {
  * Whether a metric's ✕ may take it out: `last` when it is the only one,
  * `cascade` when every other metric reads it and would leave with it — the
  * edit #3777 makes as asked, leaving admission to refuse it.
+ * @experimental
  */
 export type MetricRemoval = 'ok' | 'last' | 'cascade';
 

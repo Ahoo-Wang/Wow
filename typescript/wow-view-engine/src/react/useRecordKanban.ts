@@ -34,6 +34,7 @@ import { useViewRuntime } from './useViewRuntime.js';
  * A kanban as its lanes render it, beside the table controller: the
  * cards, rows, status, detail and row actions are that controller's, and
  * this is only what lanes add.
+ * @experimental
  */
 export interface RecordKanbanController {
   /** The lanes of the result on screen; empty when it is no kanban's. */
@@ -76,6 +77,7 @@ interface Asked {
 /**
  * The kanban's lanes over a record view's result, and a way to ask a lane for
  * more.
+ * @experimental
  */
 export function useRecordKanban(
   runtime: RecordViewRuntime | null,

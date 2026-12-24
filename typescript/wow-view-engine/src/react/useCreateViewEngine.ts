@@ -22,6 +22,7 @@ import { browserRuntimeEnvironment } from './environment.js';
  *
  * Options are read once. Changing them later has no effect, because a
  * definition set and a store are not render-time values.
+ * @experimental
  */
 export function useCreateViewEngine(options: ViewEngineOptions): ViewEngine {
   const [engine] = useState(

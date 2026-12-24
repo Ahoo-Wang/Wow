@@ -56,6 +56,7 @@ import { PagingModes, readsAsNames } from '../../model/index.js';
  *
  * The result is an ordinary definition: nothing past this function knows
  * how it was written, and one written in full by hand is still one.
+ * @experimental
  */
 export function defineView(
   descriptor: QueryModelDescriptor,
@@ -178,6 +179,7 @@ function withSnapshotComparisons(
  * comparisons are written on a field of a host's own kind only when its
  * kind is known here, since it is built before any engine is. Left out,
  * the built-in kinds.
+ * @experimental
  */
 export interface DefineViewOptions {
   kinds?: FieldKindRegistry;

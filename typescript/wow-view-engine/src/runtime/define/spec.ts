@@ -34,7 +34,10 @@ import type {
   TimePrecision,
 } from '../../model/index.js';
 
-/** One data definition's choices over its descriptor. */
+/**
+ * One data definition's choices over its descriptor.
+ * @experimental
+ */
 export interface DefineViewSpec {
   id: string;
   /** The key a host resolves the definition's source by. */

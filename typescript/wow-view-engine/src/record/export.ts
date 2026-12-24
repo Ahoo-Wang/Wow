@@ -14,7 +14,10 @@
 import type { RecordData } from '../model/index.js';
 import { recordValue } from './project.js';
 
-/** The least an export needs of a column: where to read it, what to call it. */
+/**
+ * The least an export needs of a column: where to read it, what to call it.
+ * @experimental
+ */
 export interface ExportColumn {
   /** A Wow query path, read the way a cell reads it. */
   field: string;
@@ -30,6 +33,7 @@ export interface ExportColumn {
  * in its field's format — and this layer has no catalogue, no locale and no
  * renderers. The column rides along with the value, so one formatter serves
  * every column of the table.
+ * @experimental
  */
 export type ExportFormat<C extends ExportColumn = ExportColumn> = (
   value: unknown,
@@ -91,7 +95,10 @@ const CELL_REF_START = /^[+-][A-Za-z]{1,3}\$\d+(?![.,\d])/;
 const FORMATTED_NUMBER =
   /^[+-](?:(?:\p{L}{0,3}\p{Sc}|[%‰])[ \u00A0\u202F]?|\p{L}{1,4}[ \u00A0\u202F])?(?:\p{Nd}+(?:[.,\u00A0\u202F\u2019\u066B\u066C]\p{Nd}+)*|[.,]\p{Nd}+)(?:[eE\u0415][+-]?\p{Nd}+)?(?:[ \u00A0\u202F]?(?:[%‰]|(?:[\p{L}\p{M}°·µ]+(?:\.|\/[\p{L}\p{M}°·µ]+|\p{Sc})?|\p{Sc}[\p{L}\p{M}]*)(?:[ \u00A0\u202F](?:[\p{L}\p{M}°·µ]+(?:\.|\/[\p{L}\p{M}°·µ]+|\p{Sc})?|\p{Sc}[\p{L}\p{M}]*))*))?$/u;
 
-/** How a CSV is written. */
+/**
+ * How a CSV is written.
+ * @experimental
+ */
 export interface CsvOptions {
   /**
    * Whether a cell a spreadsheet could evaluate is written with an
@@ -146,6 +153,7 @@ export interface CsvCell {
  * Nothing here looks at what a value *means*: `format` has already decided
  * that, and what is left is writing it (`writeCsv`) — the escaping, and the
  * formulas neutralized unless `options` says otherwise (`CsvOptions`).
+ * @experimental
  */
 export function serializeCsv<C extends ExportColumn>(
   rows: readonly RecordData[],

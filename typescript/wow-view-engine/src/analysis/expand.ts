@@ -116,7 +116,10 @@ export function withElements(
   };
 }
 
-/** What a step of the chain took out of the question. */
+/**
+ * What a step of the chain took out of the question.
+ * @experimental
+ */
 export interface Dropped {
   groups: AnalysisGroup[];
   metrics: AnalysisMetric[];
