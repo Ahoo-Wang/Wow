@@ -192,8 +192,8 @@ interface EventLog {
      * [RequestLookup.Voided] when the request was voided where that append meets it ([voidRequest]). This is what an
      * append of the request to [ref] would find. A log whose request key is narrower than the aggregate type, such as
      * MongoDB's, unique within a partition, reads only what that append meets; by default the type's lookup. The
-     * kernel's dedup pre-check, its settling of a conflict, and admission for a creation whose generator aims at the
-     * request's partition call it.
+     * kernel's dedup pre-check, its settling of a conflict, and admission, for a creation whose generator aims at the
+     * request's partition and for a command its validators refuse, call it.
      */
     suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         findByRequestId(ref.type, ref.tenantId, requestId)
@@ -201,8 +201,8 @@ interface EventLog {
     /**
      * What holds [requestId]'s key within [tenantId] in aggregate type [type], if anything: the stream committed for it,
      * or [RequestLookup.Voided] ([voidRequest]). It reads that type's storage alone, every partition of it. Admission
-     * calls it for a creation command that names no aggregate when the type's generator cannot aim at a partition; a
-     * caller that knows the aggregate or its aimed partition calls the overload taking its [AggregateRef].
+     * calls it for a creation command that names no aggregate, one its validators refuse too, when the type's generator
+     * cannot aim at a partition; a caller that knows the aggregate or its aimed partition calls the overload taking its [AggregateRef].
      */
     suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup?
 

@@ -29,6 +29,7 @@ import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.intakeGroup
 import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.node.AdmissionPlugins
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -79,6 +80,7 @@ abstract class CommandIntakeFixtures {
         intake: Boolean = true,
         failureClassifiers: List<FailureClassifier> = emptyList(),
         source: PartitionedSource = topics,
+        admission: AdmissionPlugins = AdmissionPlugins(),
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         name,
@@ -90,6 +92,7 @@ abstract class CommandIntakeFixtures {
         options = options,
         observer = observer,
         contracts = ContractDirectory(manifest),
+        admission = admission,
         topics = SourceTopics(source, PREFIX, producer, intake = intake, admin = admin),
         failureClassifiers = failureClassifiers,
     ).also {

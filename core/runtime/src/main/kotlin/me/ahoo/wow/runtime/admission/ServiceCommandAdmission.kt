@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -55,7 +56,8 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  *    transfer id, or an aggregate id no route by its id reaches) is refused as [FrameworkCodes.COMMAND_MALFORMED], as
  *    the gateway refuses a request naming them.
  * 3. The node's [validators] (the gateway's) check its body, sent to its aggregate in that tenant: one they find
- *    violations in is refused as [FrameworkCodes.COMMAND_INVALID], listing them ([invalid]).
+ *    violations in is refused as [FrameworkCodes.COMMAND_INVALID], listing them ([invalid]), unless its request already
+ *    committed: then it goes on, to be answered by that commit, never as refused ([RefusedRetries], #10852).
  * 4. One that names no aggregate whose id is its owner's, and has no owner, or whose owner is an id admission refuses,
  *    is refused as admission refuses its request; so is one that names no aggregate and does not create one, as
  *    [FrameworkCodes.COMMAND_MALFORMED], "`<command type>` needs an aggregate id.", the gateway's words
@@ -63,9 +65,8 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * 5. It is sent in that tenant, and a creation that names no aggregate takes the id its request created, or a new
  *    one, from [creations].
  *
- * A refusal ([refusalOf]) is answered by the caller before any aggregate decides the command, as its path answers
- * one: a saga's rejected command, a timer's rejected command, or the intake's rejection receipt; an admitted command
- * then takes its tenant and its id ([assign]).
+ * All of it is one step ([admit]), whose refusal is answered by the caller before any aggregate decides the command, as
+ * its path answers one: a saga's rejected command, a timer's rejected command, or the intake's rejection receipt.
  */
 internal class ServiceCommandAdmission(
     /** The node's command validators, the gateway's. */
@@ -99,6 +100,8 @@ internal class ServiceCommandAdmission(
      */
     private val callPermits: CommandPermits = CommandPermits.ALLOW_ALL,
 ) {
+    private val refusedRetries = RefusedRetries(creations)
+
     /** Returns a copy for a context's command intake, checking service callers against [callPermits] for [service]. */
     fun withCallPermits(service: String, callPermits: CommandPermits): ServiceCommandAdmission =
         ServiceCommandAdmission(
@@ -113,39 +116,53 @@ internal class ServiceCommandAdmission(
         )
 
     /**
-     * Why [command], of [model], sent for the [acting] tenant (null when none is known), is refused (1 to 4), or null
-     * when it is admitted, to [assign] its tenant and its id next. It does not suspend: a saga's and a timer's caller
-     * answers a refusal before its first suspension, and keeps no more across it than before. The intake has asked
-     * [callerRefusalOf] first, whose authorizer may have suspended.
+     * [command], of [model], sent for the [acting] tenant (null when none is known), admitted (1 to 5): in its tenant and
+     * with its aggregate id, for [coordinator] to run. [onRefused] answers what is refused, by 1 to 4 or because the
+     * request of a creation that names no aggregate was voided ([CreationIds.voided]), as the caller's path answers it.
+     *
+     * One the validators refuse whose request committed is admitted all the same, to be answered by its commit
+     * ([RefusedRetries]). A store that cannot be read, for that or for an id, refuses nothing: its failure is thrown.
+     *
+     * It suspends only for those reads: a command refused by 1, 2 or 4 is answered before its caller's first suspension.
+     * The intake has asked [callerRefusalOf] first, whose authorizer may have suspended.
      */
-    fun refusalOf(model: AggregateModel<*>, command: Command<*>, acting: String?): ErrorInfo? {
+    suspend inline fun <C : Any> admit(
+        model: AggregateModel<*>,
+        command: Command<C>,
+        acting: String?,
+        coordinator: WaitCoordinator,
+        onRefused: (ErrorInfo) -> Nothing,
+    ): Command<C> {
+        malformed(command, acting)?.let(onRefused)
+        val ref = refOf(command, acting)
+        val sent = if (ref === command.ref) command else command.copyWith(ref = ref)
+        invalid(model, sent)?.let { invalid ->
+            return when (val retry = refusedRetries.of(model, sent, coordinator)) {
+                null -> onRefused(invalid)
+                is RefusedRetry.Voided -> onRefused(retry.error)
+                is RefusedRetry.Committed -> retry.command
+            }
+        }
+        // One that names none and cannot be given one (no owner to take it from, or no creation) is the sender's mistake.
+        unaddressed(model, sent)?.let(onRefused)
+        return creations.assign(model, sent) ?: onRefused(CreationIds.voided(sent.requestId))
+    }
+
+    /** Why [command], sent for the [acting] tenant, is malformed (1 and 2); null when it is not. */
+    private fun malformed(command: Command<*>, acting: String?): ErrorInfo? {
         val ref = try {
             refOf(command, acting)
         } catch (conflict: TenantConflictException) {
             return ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, conflict.message!!)
         }
-        AggregateIds.oversized(
+        val oversized = AggregateIds.oversized(
             command.requestId,
             ref.id.takeIf { ref.isAssigned },
             ref.tenantId,
             command.scope,
             command.body,
-        )?.let { return ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, it) }
-        invalid(model, command, ref)?.let { return it }
-        // One that names none and cannot be given one (no owner to take it from, or no creation) is the sender's mistake.
-        unaddressed(model, command)?.let { return it }
-        return null
-    }
-
-    /**
-     * [command], of [model], sent for the [acting] tenant and admitted ([refusalOf]), in its tenant and with its aggregate
-     * id assigned when it names none (5): a creation that names no aggregate takes the id its request created, or a new
-     * one. Null when such a creation's request was voided: its caller refuses it as it refuses what [refusalOf] answers,
-     * with [CreationIds.voided].
-     */
-    suspend fun <C : Any> assign(model: AggregateModel<*>, command: Command<C>, acting: String?): Command<C>? {
-        val ref = refOf(command, acting)
-        return creations.assign(model, if (ref === command.ref) command else command.copyWith(ref = ref))
+        )
+        return oversized?.let { ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, it) }
     }
 
     /**
@@ -177,7 +194,7 @@ internal class ServiceCommandAdmission(
      *    answer decides nothing here.
      *
      * It differs from the port's authorization in three things. The aggregate id's length is checked after the
-     * authorizer here ([refusalOf], 2), before it at the port. A type whose body names its aggregate is authorized
+     * authorizer here ([admit], 2), before it at the port. A type whose body names its aggregate is authorized
      * here on the id the record names, before the body is read, where the port reads the body first for it; the
      * intake never compares the two. The port authorizes a transformation's result again, and the intake runs no
      * transformer.
@@ -312,13 +329,13 @@ internal class ServiceCommandAdmission(
     }
 
     /**
-     * The error of [command] when the node's [validators] find violations in its body, sent to [ref],
+     * The error of [command], in its tenant, when the node's [validators] find violations in its body,
      * [FrameworkCodes.COMMAND_INVALID] listing them, as the gateway refuses an admitted command; null when it is valid.
      */
-    private fun invalid(model: AggregateModel<*>, command: Command<*>, ref: AggregateRef): ErrorInfo? {
+    private fun invalid(model: AggregateModel<*>, command: Command<*>): ErrorInfo? {
         val type = model.commandType(command.body.javaClass)
         val violations = validators.violationsOf {
-            CommandCandidate(type, command.body, ref, command.scope, command.operator, command.caller)
+            CommandCandidate(type, command.body, command.ref, command.scope, command.operator, command.caller)
         }
         return if (violations.isEmpty()) {
             null

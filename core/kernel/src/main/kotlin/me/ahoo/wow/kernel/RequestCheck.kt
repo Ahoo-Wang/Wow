@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AggregateTail
@@ -401,5 +402,39 @@ internal class RequestChecks(
         options.maxReplay,
     )
 }
+
+/**
+ * Whether this kernel would answer [admitted], a command of [model], as the duplicate of [existing], the stream that
+ * committed its request: its commit, or the rejection it committed ([RequestCheck.duplicateOf], what [Kernel.execute]
+ * answers a retry by). False when it would refuse it instead: its caller is out of the scope [existing]'s aggregate had,
+ * or of what its access policy lets that caller read, or the request id is another command's or another aggregate's.
+ *
+ * Admission asks before it lets a command its validators refuse by now go on to be answered (#10852): only a true answer
+ * may tell its sender that the request committed. Nothing is decided, loaded or appended for the command, and it says
+ * nothing of one whose request committed nothing.
+ *
+ * What cannot be told, as a store that fails or a history the log lost a part of, is thrown, never false: the request
+ * did commit, so no refusal may say that it did not.
+ */
+@InternalWowApi
+suspend fun Kernel.retries(model: AggregateModel<*>, admitted: Command<*>, existing: EventStreamRecord): Boolean {
+    val command = admitted.narrowedTo(model)
+    val decider = model.decider(command.body.javaClass) ?: return false
+    val check = checks.of(model, decider, command, model.commandType(command.body.javaClass), lease = null)
+    return when (val answer = check.duplicateOf(existing)) {
+        is CommandOutcome.AlreadyCommitted -> true
+        is CommandOutcome.Rejected -> answer.duplicate
+        is CommandOutcome.Unknown -> throw RetryCheckUnknownException(answer.cause)
+        else -> false
+    }
+}
+
+/**
+ * [Kernel.retries] or admission's request lookup could not determine whether a committed stream answers a refused
+ * command as its duplicate (for example, a non-transient lookup error or lost aggregate history): the request may have
+ * committed, so admission must never answer a refusal. Uses a fixed value-free message (#6796).
+ */
+@InternalWowApi
+class RetryCheckUnknownException(cause: Throwable) : RuntimeException("The retry check could not be decided.", cause)
 
 private val logger = KotlinLogging.logger(Kernel::class.java.name)

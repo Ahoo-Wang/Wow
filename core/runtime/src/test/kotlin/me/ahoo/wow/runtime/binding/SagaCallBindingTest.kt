@@ -62,8 +62,10 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.CommandGateway
+import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
+import me.ahoo.wow.runtime.admission.RefusingLater
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.call.SagaCalls
@@ -296,32 +298,7 @@ class SagaCallBindingTest {
         runBlocking {
             val delivered = CopyOnWriteArrayList<Command<*>>()
             val mail = mailGateway(delivered)
-            val service = Caller(subject = "service:shop-service", service = true)
-            // The mail context's gateway takes the call as its internal port does (HttpCommandCaller, RequestHeaders):
-            // the facts the edge recorded are the calling service's own, its Wow-Call the command's inherited ones.
-            answer = { call ->
-                val command = call.command
-                mail.execute(
-                    ServerCommandRequest(
-                        context = "mail",
-                        aggregate = "box",
-                        command = call.name,
-                        body = CommandBody.of((command.body as Deliver).items.joinToString(",", "{\"items\":[", "]}") { "\"$it\"" }),
-                        caller = service,
-                        aggregateId = command.ref.id,
-                        requestId = command.requestId,
-                        headers = mapOf(RequestFacts.APP_ID to "shop-service-app"),
-                        call = CallContext.of(
-                            command.id,
-                            command.ref.tenantId,
-                            command.scope,
-                            checkNotNull(command.causation),
-                            command.operator,
-                            facts = command.headers,
-                        ),
-                    ),
-                )
-            }
+            answer = { call -> mail.take(call) }
             node.start()
             // The root request's application is its caller's: admission records it, as the edge's request facts do not.
             val root = mapOf(RequestFacts.REMOTE_IP to "203.0.113.9")
@@ -329,6 +306,61 @@ class SagaCallBindingTest {
             handled.status.assert().describedAs(handled.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
             calls.single().command.headers.assert().isEqualTo(mapOf(RequestFacts.APP_ID to "console"))
             delivered.single().headers.assert().isEqualTo(mapOf(RequestFacts.APP_ID to "console"))
+        }
+
+    /**
+     * Has the mail context's gateway take [call] as its internal port does (HttpCommandCaller, RequestHeaders): the
+     * facts the edge recorded are the calling service's own, its Wow-Call the command's inherited ones.
+     */
+    private suspend fun CommandGateway.take(call: OutgoingCall): CommandResult {
+        val command = call.command
+        val items = (command.body as Deliver).items.joinToString(",") { "\"$it\"" }
+        return execute(
+            ServerCommandRequest(
+                context = "mail",
+                aggregate = "box",
+                command = call.name,
+                body = CommandBody.of("""{"items":[$items]}"""),
+                caller = Caller(subject = "service:shop-service", service = true),
+                aggregateId = command.ref.id,
+                requestId = command.requestId,
+                headers = mapOf(RequestFacts.APP_ID to "shop-service-app"),
+                call = CallContext.of(
+                    command.id,
+                    command.ref.tenantId,
+                    command.scope,
+                    checkNotNull(command.causation),
+                    command.operator,
+                    facts = command.headers,
+                ),
+            ),
+        )
+    }
+
+    /**
+     * #10852: the call committed, its answer was lost, and the mail context's validators refuse it as the saga calls
+     * again. It is answered as committed: a rejection would have the saga's `@OnRejected` handler undo a delivery made.
+     */
+    @Test
+    fun `a call that committed, its answer lost, and that is refused by now should run no @OnRejected handler`(): Unit =
+        runBlocking {
+            val delivered = CopyOnWriteArrayList<Command<*>>()
+            val mail = mailGateway(delivered, RefusingLater(Deliver::class.java))
+            answer = { call ->
+                mail.take(call).also { if (calls.size == 1) throw CommandCalls.failure("The answer was lost.") }
+            }
+            val node = nodeOf(compensating).also { other = it }
+            node.start()
+
+            val last = place("o-l", "lena", toSaga, on = node).toList().last()
+
+            last.status.assert().describedAs(last.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            rejections.assert().isEmpty()
+            calls.assert().hasSize(2)
+            delivered.assert().hasSize(1)
+            // The handling went on past the call: the order's items, and no note of a delivery undone.
+            backends.opened.getValue(SHOP).log.read(CART.ref(TENANT, "lena")).toList().flatMap { it.events }
+                .map { it.body }.assert().containsExactly("""{"items":["apple"]}""")
         }
 
     @Test
@@ -545,7 +577,8 @@ class SagaCallBindingTest {
         class Box
 
         /** The mail context's gateway on a node of its own: its box takes [Deliver], recorded in [delivered]. */
-        fun mailGateway(delivered: MutableList<Command<*>>): CommandGateway {
+        fun mailGateway(delivered: MutableList<Command<*>>, vararg validators: CommandValidator): CommandGateway {
+            val log = InMemoryEventLog(partitions = 2)
             val model = aggregate<Box>("mail", "box") {
                 initial { Box() }
                 decide<Deliver>(Creation.ALLOWED) { _, body ->
@@ -556,7 +589,7 @@ class SagaCallBindingTest {
             }
             val registry = WaitRegistry()
             val coordinator = WaitCoordinator(
-                Executor(Kernel(InMemoryEventLog(partitions = 2))),
+                Executor(Kernel(log)),
                 registry,
                 SubscriptionDirectory.NONE,
                 LocalSignalSender("mail-node-1", registry),
@@ -566,7 +599,8 @@ class SagaCallBindingTest {
             return CommandGateway(
                 ModelRegistry(listOf(model)),
                 mapOf("mail" to coordinator),
-                committed = CommittedRequests.NONE,
+                validators = validators.toList(),
+                committed = CommittedRequests.of(log),
                 policies = WritePolicies.NONE,
             )
         }
