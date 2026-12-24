@@ -158,6 +158,9 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
      * off meanwhile leaves the request for its next owner. Only the parking at [failedAt]
      * ([ParkedAggregate.failedAt], as the operator saw it), which a skip must name since it discards what was parked:
      * [Outcome.STALE] when the entry was parked at another time.
+     *
+     * One that throws may have taken all the same, the ledger's answer lost (#10877): what it discarded is not handled
+     * then either, and asked again it answers [Outcome.NOT_PARKED], which is so.
      */
     suspend fun skip(subscription: SubscriptionId, ref: AggregateRef, failedAt: Long): Outcome {
         val (scope, entry) = locate(subscription, ref) ?: return Outcome.NOT_PARKED

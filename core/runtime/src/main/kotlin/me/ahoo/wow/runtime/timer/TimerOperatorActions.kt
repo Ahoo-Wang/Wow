@@ -343,16 +343,21 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * it again for a timer of [target] still PARKED: one parked meanwhile, on any node, that the operator's call never
      * read. A parking writes its timer PARKED and then records its entry again; this resolves the entry and then reads
      * the PARKED timers. Whichever of the two comes last finds the other's write, so a PARKED timer keeps its entry,
-     * with no lock across the nodes.
+     * with no lock across the nodes. A resolve that threw may have been applied, so it reads them as well, and the
+     * caller gone cuts none of it (#10898).
      */
-    private suspend fun resolve(target: AggregateRef, now: Long, parking: Long? = null): ParkedAggregate? {
-        val removed = runner.ledger.resolveAnywhere(runner.parkedSubscription, target, parking)
-        if (removed != null || parking == null) {
+    private suspend fun resolve(
+        target: AggregateRef,
+        now: Long,
+        parking: Long? = null,
+    ): ParkedAggregate? = withContext(NonCancellable) {
+        val removed = runCatching { runner.ledger.resolveAnywhere(runner.parkedSubscription, target, parking) }
+        if (removed.isFailure || removed.getOrNull() != null || parking == null) {
             runner.store.parked(target).firstOrNull()?.let {
                 runner.ledger.park(entryOf(it, it.outcome.orEmpty(), now))
             }
         }
-        return removed
+        removed.getOrThrow()
     }
 
     /**

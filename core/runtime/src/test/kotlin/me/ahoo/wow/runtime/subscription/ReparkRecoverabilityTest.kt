@@ -23,10 +23,13 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -38,7 +41,16 @@ import kotlin.time.Duration.Companion.milliseconds
 class ReparkRecoverabilityTest {
     private val log = InMemoryEventLog(partitions = 1)
     private val appender = Appender(log)
-    private val ledger = InMemoryFailureLedger()
+    private val inner = InMemoryFailureLedger()
+
+    /** Whether the ledger applies the next repark, its answer lost. */
+    private val answerLost = AtomicBoolean(false)
+    private val ledger = object : FailureLedger by inner {
+        override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean =
+            inner.repark(entry, from, parking).also {
+                if (answerLost.getAndSet(false)) error("The connection broke before the answer.")
+            }
+    }
     private val started = CopyOnWriteArrayList<SubscriptionRuntime>()
 
     /** What `x`'s version 2 fails with: a transient failure first, so the aggregate parks retryable. */
@@ -90,6 +102,17 @@ class ReparkRecoverabilityTest {
         }
         val rejected = HandlingRejectedException(ErrorInfo("stock.refused", "No."), "The compensation is refused.")
         reparkedAfter(runtime(subscription), ID, rejected).assert().isEqualTo(Recoverable.UNRECOVERABLE)
+    }
+
+    @Test
+    fun `#10879 a repark whose answer was lost is marked unrecoverable all the same`(): Unit = runBlocking {
+        val subscription = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
+            failingAtTwo(entry.ref, entry.version)
+        }
+        answerLost.set(true)
+        reparkedAfter(runtime(subscription), ID, StorageRefusedException("The store refuses the value."))
+            .assert().isEqualTo(Recoverable.UNRECOVERABLE)
+        answerLost.get().assert().isFalse()
     }
 
     @Test

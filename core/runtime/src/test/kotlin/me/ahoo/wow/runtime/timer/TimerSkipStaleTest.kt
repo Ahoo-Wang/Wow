@@ -29,6 +29,8 @@ import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -167,6 +169,53 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         status("pay").status.assert().isEqualTo(TimerStatus.PARKED)
         parkedAt().assert().isEqualTo(f2)
     }
+
+    /** How the operator is left without the answer of a resolve that the ledger applied. */
+    enum class Lost { BROKEN_CONNECTION, CALLER_GONE }
+
+    @ParameterizedTest
+    @EnumSource(Lost::class)
+    fun `#10898 a timer parked while a skip runs keeps its entry though the answer of its resolve is lost`(lost: Lost) =
+        runTimerTest {
+            val atResolve = CompletableDeferred<Unit>()
+            val broken = CompletableDeferred<Unit>()
+            val losing = object : FailureLedger by ledger {
+                override suspend fun resolveAnywhere(
+                    subscription: SubscriptionId,
+                    ref: AggregateRef,
+                    parking: Long?,
+                ): ParkedAggregate? = ledger.resolveAnywhere(subscription, ref, parking).also {
+                    atResolve.complete(Unit)
+                    broken.await()
+                }
+            }
+            answers["pay"] = IllegalStateException("down")
+            store.put(timer("pay"))
+            val runner = TimerRunner(SHOP, store, losing, firer, loop(maxAttempts = 1)).also { runners += it }
+            runner.startPartition(0)
+            awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+            val f1 = parkedAt()!!
+            val skipping = async { runCatching { runner.skip(order("o-1"), f1) } }
+            withTimeout(10.seconds) { atResolve.await() }
+
+            // Another timer of the target parked before that resolve, whose entry stood for it as well.
+            val other = timer("other")
+            store.put(other)
+            val parked = other.copyWith(status = TimerStatus.PARKED, attempts = 1, outcome = "down")
+            store.settle(listOf(TimerChange(other, parked)))
+            when (lost) {
+                Lost.BROKEN_CONNECTION -> broken.completeExceptionally(IllegalStateException("The connection broke."))
+                Lost.CALLER_GONE -> {
+                    skipping.cancel()
+                    broken.complete(Unit)
+                }
+            }
+            skipping.join()
+
+            status("pay").outcome.assert().isEqualTo(TimerOutcomes.SKIPPED)
+            store.parked(order("o-1")).map { it.key }.assert().containsExactly("other")
+            parkedAt().assert().isNotNull()
+        }
 
     @Test
     fun `a fenced timer retry is stale when replaced before running and not parked when resolved (#8996)`(): Unit =

@@ -213,7 +213,7 @@ internal class ParkedRetryRun(
      * item names a parking ([LaneItem.Retry.failedAt]), a disappeared or replaced entry finishes the item with
      * [RetryOutcome.NOT_PARKED] or [RetryOutcome.STALE] (#8996). An unnamed run picks up any newer parking landed while
      * it waited in the lane (#8834). A disappeared entry this worker held entries back by is put back first, named or
-     * not, as one found gone a read earlier is (#10760).
+     * not, as one found gone a read earlier is (#10760), unless a skip of it that went unanswered took it (#10877).
      */
     private suspend fun currentEntry(pass: Pass): ParkedAggregate? {
         val ref = pass.ref
@@ -221,10 +221,11 @@ internal class ParkedRetryRun(
         var named = item.failedAt
         var current = ledger.parked(subscription.id, ref)
         if (current == null) {
-            if (named != null && !item.held) {
+            val skippedThrough = item.held?.skippedThrough
+            if (skippedThrough != null || named != null && item.held == null) {
                 synchronized(lock) {
                     parking.resolved(ref)
-                    heldEntries.releaseLocked(ref)
+                    heldEntries.releaseLocked(ref, skippedThrough)
                 }
                 item.result.complete(RetryOutcome.NOT_PARKED)
                 return null

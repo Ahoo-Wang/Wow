@@ -30,6 +30,7 @@ import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.notifyQuietly
+import me.ahoo.wow.runtime.subscription.parkOnce
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
@@ -182,7 +183,7 @@ internal class DerivingPark(
      */
     private suspend fun placed(ledger: FailureLedger, entry: ParkedAggregate, copy: Boolean): Boolean {
         while (true) {
-            if (ledger.park(entry)) {
+            if (ledger.parkOnce(entry)) {
                 return true
             }
             val stored = ledger.parked(entry.subscription, entry.ref) ?: continue

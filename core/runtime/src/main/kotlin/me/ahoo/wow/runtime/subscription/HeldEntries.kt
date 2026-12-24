@@ -23,9 +23,10 @@ import me.ahoo.wow.runtime.health.launchWorker
  * reads the entry first, or discards it as an operator asked. The worker's memory alone would not do: a retry of an
  * owner before, late past its lease, resolves the parking behind it, and a stop, a crash or a hand-off forgets what it
  * held (#10760). When the ledger parks the aggregate no more, the worker parks it there again
- * ([WorkerParkCoordinator.putBack]), or, where that parking could only be skipped, handles the entry as it comes
- * ([releaseLocked]). An entry waits here for the ledger alone, never for a retry to handle it, which would stop the
- * partition's other aggregates as long (#9782). A stop leaves what waits incomplete, for the partition's next owner.
+ * ([WorkerParkCoordinator.putBack]), or, where that parking could only be skipped, or a skip that went unanswered took it
+ * (#10877), handles the entry as it comes ([releaseLocked]). An entry waits here for the ledger alone, never for a retry
+ * to handle it, which would stop the partition's other aggregates as long (#9782). A stop leaves what waits incomplete,
+ * for the partition's next owner.
  *
  * It costs the ledger one write per aggregate at a time, the entries held back meanwhile sharing the next, and nothing
  * for an aggregate that is not parked. While the ledger does not answer, the checkpoint waits.
@@ -55,11 +56,14 @@ internal class HeldEntries(private val worker: SubscriptionWorker) {
 
     /**
      * Called under the monitor, as it stops holding [ref] back though nothing handled what waits: it goes to the
-     * aggregate's lane, before what came after it. Returns what [AggregateLanes.dispatch] takes.
+     * aggregate's lane, before what came after it. What a skip discards, taken through the sequence [skipped], completes
+     * instead. Returns what [AggregateLanes.dispatch] takes.
      */
-    fun releaseLocked(ref: AggregateRef): Any? {
-        val entries = waiting.remove(ref)?.filterNot { it.slot.done }.orEmpty()
+    fun releaseLocked(ref: AggregateRef, skipped: Long? = null): Any? {
+        val waited = waiting.remove(ref).orEmpty()
         if (worker.abandoned) return null
+        skipped?.let { through -> waited.forEach { if (it.slot.sequence <= through) completeLocked(it) } }
+        val entries = waited.filterNot { it.slot.done }
         // Only the first opens the lane, if it has none.
         return entries.sortedByDescending { it.slot.sequence }.mapNotNull {
             worker.enqueueLocked(ref, LaneItem.Live(it.entry, it.slot, it.gap), first = true)
@@ -74,9 +78,12 @@ internal class HeldEntries(private val worker: SubscriptionWorker) {
         val (count, tracked, holder) = synchronized(worker) {
             Triple(entries.size, parking.tracks(ref), parking.holderOf(ref))
         }
+        val stands = tracked && worker.writes.holds(ref)
         // Not parked here any more, its own retry handled what waits, or its own skip discarded it.
-        val done = !tracked || worker.writes.holds(ref) || holder?.let { worker.parkCoordinator.putBack(it) } != null
+        val done = !tracked || stands || holder?.let { worker.parkCoordinator.putBack(it) } != null
         val waits = synchronized(worker) {
+            // A skip asked before that went unanswered did not take the parking off: it discards nothing told of here.
+            if (stands) holder?.let(parking::stands)
             val released = waiting[ref] !== entries
             if (done && !released) {
                 entries.subList(0, count).apply { forEach(::completeLocked) }.clear()
