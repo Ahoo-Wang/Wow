@@ -132,4 +132,6 @@ export const clicksMessages = {
     '“{filter}” on the dashboard a press opens cannot take {field}; pressing it opens the follow-up menu.',
   'dashboard.click.board-source-unknown':
     'The click carries this dashboard’s filter “{filter}” to another dashboard, but this dashboard no longer has it; pressing it opens the follow-up menu.',
+  'dashboard.click.board-fixed-not-carried':
+    'This dashboard’s fixed scope does not carry over when opening another dashboard.',
 } satisfies Record<string, string>;

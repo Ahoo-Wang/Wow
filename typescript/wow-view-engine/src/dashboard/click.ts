@@ -41,8 +41,9 @@ import {
   type PanelClick,
   type ViewConfig,
 } from '../model/index.js';
-import { isPlainObject, issue } from '../filter/index.js';
+import { isEmptyFilter, isPlainObject, issue } from '../filter/index.js';
 import { filtersOf } from './filters.js';
+import { boardCondition } from './merge.js';
 import {
   bindingsOf,
   clickOf,
@@ -289,7 +290,7 @@ export function validatePanelClick(
     }
     case 'dashboard': {
       const declared = declaredView(click.instanceId, lookup);
-      return validateBoardClick(click, at, read?.groups ?? null, {
+      const issues = validateBoardClick(click, at, read?.groups ?? null, {
         fields: view?.fields ?? null,
         own: filtersOf(config),
         target:
@@ -298,6 +299,17 @@ export function validatePanelClick(
             : (refs.get(click.instanceId) ?? declared?.reference),
         timeZone,
       });
+      return isEmptyFilter(boardCondition(config))
+        ? issues
+        : [
+            ...issues,
+            issue(
+              'dashboard.click.board-fixed-not-carried',
+              at,
+              undefined,
+              'note',
+            ),
+          ];
     }
   }
 }

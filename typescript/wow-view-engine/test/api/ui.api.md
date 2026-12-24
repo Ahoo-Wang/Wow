@@ -2289,6 +2289,7 @@ const enCatalogue: {
     'dashboard.click.board-filter-unknown': string;
     'dashboard.click.board-filter-mismatch': string;
     'dashboard.click.board-source-unknown': string;
+    'dashboard.click.board-fixed-not-carried': string;
     'label.filters.bar': string;
     'label.filters.required': string;
     'label.filters.clear': string;
