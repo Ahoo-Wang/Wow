@@ -198,7 +198,8 @@ export class PanelChildren {
         !hasError(scopeRefused)
       ) {
         if (!chartSettingRefused) {
-          if (asks || !existing.runtime.getSnapshot().result)
+          const snap = existing.runtime.getSnapshot();
+          if (asks || (changed && snap.query.status === 'idle' && !snap.result))
             existing.runtime.apply();
           else if (existing.missed && !rescoped) existing.runtime.refresh();
         }
