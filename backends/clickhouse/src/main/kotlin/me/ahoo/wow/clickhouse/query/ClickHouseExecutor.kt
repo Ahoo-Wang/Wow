@@ -241,8 +241,8 @@ internal class ClickHouseExecutor(
             // A NaN or an infinity comes as text ([ClickHouseStatement.floats]); unquoted it would be a null.
             "output_format_json_quote_denormals" to "1",
             "date_time_output_format" to "iso",
-            // A Decimal keeps its scale: 0.10, not 0.1.
-            "output_format_decimal_trailing_zeros" to "1",
+            // A Decimal is its value, 2.5, without the zeros that fill its column's scale: an exact one's has 38.
+            "output_format_decimal_trailing_zeros" to "0",
             "cancel_http_readonly_queries_on_client_close" to "1",
             // A failure while rows stream is written as its text, not as a JSON object a row could be taken for.
             "http_write_exception_in_output_format" to "0",

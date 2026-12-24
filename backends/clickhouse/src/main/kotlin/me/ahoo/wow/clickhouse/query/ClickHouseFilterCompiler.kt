@@ -94,10 +94,7 @@ internal class ClickHouseFilterCompiler(
         is OrFilter -> filter.operands.joinToString(" OR ", "(", ")") { compile(it) }
         is NorFilter -> nor(filter.operands.map(::compile))
         is IdFilter -> systemEqual(filter, filter.value)
-        is IdsFilter -> {
-            val column = systemColumn(filter)
-            filter.values.joinToString(", ", "${column.equated(filter.values)} IN (", ")") { bind(column, it) }
-        }
+        is IdsFilter -> oneOf(systemColumn(filter), filter.values)
         is TenantIdFilter -> systemEqual(filter, filter.value)
         is OwnerIdFilter -> systemEqual(filter, filter.value)
         is SpaceIdFilter -> systemEqual(filter, filter.value)
@@ -105,12 +102,12 @@ internal class ClickHouseFilterCompiler(
         is EqualFilter, is NotEqualFilter, is InFilter, is NotInFilter, is ContainsAllFilter, is IsEmptyFilter,
         is IsNullFilter, is IsNotNullFilter, is ExistsFilter, is NotExistsFilter,
         -> if (columnOf(checkNotNull(filter.predicateField())).array) array(filter) else scalar(filter)
-        is GreaterThanFilter -> "${compared(filter.field)} > ${bind(filter.field, filter.value)}"
-        is GreaterThanOrEqualFilter -> "${compared(filter.field)} >= ${bind(filter.field, filter.value)}"
-        is LessThanFilter -> "${compared(filter.field)} < ${bind(filter.field, filter.value)}"
-        is LessThanOrEqualFilter -> "${compared(filter.field)} <= ${bind(filter.field, filter.value)}"
-        is BetweenFilter -> "${compared(filter.field)} BETWEEN ${bind(filter.field, filter.lowerBound)} AND " +
-            bind(filter.field, filter.upperBound)
+        is GreaterThanFilter -> comparison(filter.field, ComparisonOperator.GT, filter.value)
+        is GreaterThanOrEqualFilter -> comparison(filter.field, ComparisonOperator.GTE, filter.value)
+        is LessThanFilter -> comparison(filter.field, ComparisonOperator.LT, filter.value)
+        is LessThanOrEqualFilter -> comparison(filter.field, ComparisonOperator.LTE, filter.value)
+        is BetweenFilter -> "(${comparison(filter.field, ComparisonOperator.GTE, filter.lowerBound)} AND " +
+            "${comparison(filter.field, ComparisonOperator.LTE, filter.upperBound)})"
         is ContainsFilter -> if (filter.stringComparison.ignoreCase) {
             folded(filter.field, filter.value)
         } else {
@@ -139,12 +136,11 @@ internal class ClickHouseFilterCompiler(
 
     /** A predicate on a scalar column. Admission normalizes EQ and NE with a null operand into IS_NULL and IS_NOT_NULL. */
     private fun scalar(filter: FilterExpression): String = when (filter) {
-        is EqualFilter -> "${equated(filter.field, filter.value)} = ${bind(filter.field, filter.value)}"
-        is NotEqualFilter ->
-            orNull(filter.field, "${equated(filter.field, filter.value)} != ${bind(filter.field, filter.value)}")
-        is InFilter -> "${equated(filter.field, filter.values)} IN ${terms(filter.field, filter.values)}"
+        is EqualFilter -> comparison(filter.field, ComparisonOperator.EQ, filter.value)
+        is NotEqualFilter -> orNull(filter.field, comparison(filter.field, ComparisonOperator.NE, filter.value))
+        is InFilter -> oneOf(columnOf(filter.field), filter.values, filter.field)
         is NotInFilter ->
-            orNull(filter.field, "${equated(filter.field, filter.values)} NOT IN ${terms(filter.field, filter.values)}")
+            orNull(filter.field, oneOf(columnOf(filter.field), filter.values, filter.field, negated = true))
         is IsNullFilter, is NotExistsFilter -> "isNull(${column(checkNotNull(filter.predicateField()))})"
         is IsNotNullFilter, is ExistsFilter -> "isNotNull(${column(checkNotNull(filter.predicateField()))})"
         // IS_EMPTY and CONTAINS_ALL need a collection, and the only collections are array columns.
@@ -159,10 +155,11 @@ internal class ClickHouseFilterCompiler(
     private fun array(filter: FilterExpression): String {
         val field = checkNotNull(filter.predicateField())
         val column = column(field)
-        fun elements(values: List<Any?>) = values.joinToString(", ", "[", "]") { bind(field, it) }
+        fun element(value: Any?) = bind(columnOf(field), value, field)
+        fun elements(values: List<Any?>) = values.joinToString(", ", "[", "]", transform = ::element)
         return when (filter) {
-            is EqualFilter -> "has($column, ${bind(field, filter.value)})"
-            is NotEqualFilter -> "NOT has($column, ${bind(field, filter.value)})"
+            is EqualFilter -> "has($column, ${element(filter.value)})"
+            is NotEqualFilter -> "NOT has($column, ${element(filter.value)})"
             is InFilter -> "hasAny($column, ${elements(filter.values)})"
             is NotInFilter -> "NOT hasAny($column, ${elements(filter.values)})"
             is ContainsAllFilter -> "hasAll($column, ${elements(filter.values)})"
@@ -180,16 +177,54 @@ internal class ClickHouseFilterCompiler(
 
     fun columnOf(field: QueryField<*>): TypedColumn = table.column(admitted.physicalPath(field))
 
-    /** [values] bound for [field], as an `IN` list. */
-    private fun terms(field: QueryField<*>, values: List<Any?>): String =
-        values.joinToString(", ", "(", ")") { bind(field, it) }
-
     /** [field]'s column as an order or a literal match compares it ([TypedColumn.compared]). */
     private fun compared(field: QueryField<*>): String = columnOf(field).compared
 
-    /** [field]'s column as an equality with [value], or with each of [value]'s values, compares it ([equated]). */
-    private fun equated(field: QueryField<*>, value: Any?): String =
-        columnOf(field).equated(value as? List<*> ?: listOf(value))
+    private fun comparison(field: QueryField<*>, operator: ComparisonOperator, value: Any?): String =
+        comparison(columnOf(field), operator, value, field)
+
+    /**
+     * [column] [operator] [value], as [value] is, never narrowed to what the column holds: a column of exact numbers
+     * meets its operand as [exact] says, and another its operand bound ([bind]).
+     */
+    fun comparison(
+        column: TypedColumn,
+        operator: ComparisonOperator,
+        value: Any?,
+        field: QueryField<*> = QueryField(column.name),
+    ): String {
+        if (column.exactScale != null) {
+            return exact(column, operator, value, field)?.let { "${column.compared} ${comparison(operator)} $it" }
+                ?: answered(column.compared, operator, above = number(value, field).signum() > 0)
+        }
+        val equality = operator == ComparisonOperator.EQ || operator == ComparisonOperator.NE
+        val compared = if (equality) column.equated(value as? List<*> ?: listOf(value)) else column.compared
+        return "$compared ${comparison(operator)} ${bind(column, value, field)}"
+    }
+
+    /** Whether [column] is one of [values], or, [negated], none of them. */
+    private fun oneOf(
+        column: TypedColumn,
+        values: List<Any?>,
+        field: QueryField<*> = QueryField(column.name),
+        negated: Boolean = false,
+    ): String {
+        val numeric = column.exactScale != null
+        // A number the column does not hold is none of its own.
+        val terms = values.mapNotNull {
+            if (numeric) exact(column, ComparisonOperator.EQ, it, field) else bind(column, it, field)
+        }
+        if (terms.isEmpty()) {
+            val operator = if (negated) ComparisonOperator.NE else ComparisonOperator.EQ
+            return answered(column.compared, operator, above = false)
+        }
+        // ClickHouse turns each term into the column's type and fails on one past its bits, so such a column widens.
+        val widened = column.decimal?.takeIf { (precision, scale) ->
+            values.any { integral(number(it, field)) > precision - scale }
+        }?.let { (_, scale) -> "toDecimal256(${column.compared}, $scale)" }
+        val list = terms.joinToString(", ", "(", ")")
+        return "${widened ?: column.equated(values)} ${if (negated) "NOT IN" else "IN"} $list"
+    }
 
     /**
      * The column as an equality with [values] compares it: natively while each is a value it prints, so a lookup keeps
@@ -222,10 +257,8 @@ internal class ClickHouseFilterCompiler(
 
     private fun systemColumn(filter: FilterExpression): TypedColumn = table.column(admitted.systemPath(filter))
 
-    private fun systemEqual(filter: FilterExpression, value: String): String {
-        val column = systemColumn(filter)
-        return "${column.equated(listOf(value))} = ${bind(column, value)}"
-    }
+    private fun systemEqual(filter: FilterExpression, value: String): String =
+        comparison(systemColumn(filter), ComparisonOperator.EQ, value)
 
     private fun orNull(field: QueryField<*>, predicate: String): String =
         if (columnOf(field).nullable) "($predicate OR isNull(${column(field)}))" else predicate
@@ -259,30 +292,29 @@ internal class ClickHouseFilterCompiler(
         return value
     }
 
-    private fun bind(field: QueryField<*>, value: Any?): String = bind(columnOf(field), value, field)
-
     /**
-     * An operand of [column], bound in a type that holds it exactly, never narrowed to the column's own: the comparison
-     * decides, not the bind. A date-time is a `DateTime64` at every digit it has (#6304), an epoch number its
-     * milliseconds; a whole number of an integer column is an `Int256`, and any other number a `Decimal(76, s)` at its
-     * own scale, whatever the column's width or scale (#6321); a float is its bits ([float]); anything else is bound as
+     * An operand of [column], which holds no exact numbers ([exact] is theirs), bound in a type that holds it exactly,
+     * never narrowed to the column's own: the comparison decides, not the bind. A date-time is a `DateTime64` at every
+     * digit it has (#6304), an epoch number its milliseconds; a float is its bits ([float]); anything else is bound as
      * its column's parameter type.
      */
     fun bind(column: TypedColumn, value: Any?, field: QueryField<*> = QueryField(column.name)): String {
-        val operand = value.operandValue() ?: throw QueryExecutionException("A null operand cannot be bound.")
-        if (operand is List<*>) {
-            throw QueryViolation.StorageUnsupported("an array operand", field).rejection()
-        }
+        val operand = scalar(value, field)
         if (column.temporal) return instant(operand, column, field)
-        if (column.family == ClickHouseTypeFamily.INTEGER || column.family == ClickHouseTypeFamily.DECIMAL) {
-            return number(operand, column, field)
-        }
         if (column.family == ClickHouseTypeFamily.FLOAT) return float(operand, column, field)
         val text = when (operand) {
             is BigDecimal -> operand.toPlainString()
             else -> operand.toString()
         }
         return parameters.bind(bounded(text, field), column.parameterType)
+    }
+
+    private fun scalar(value: Any?, field: QueryField<*>): Any {
+        val operand = value.operandValue() ?: throw QueryExecutionException("A null operand cannot be bound.")
+        if (operand is List<*>) {
+            throw QueryViolation.StorageUnsupported("an array operand", field).rejection()
+        }
+        return operand
     }
 
     /**
@@ -322,7 +354,27 @@ internal class ClickHouseFilterCompiler(
             .rejection()
     }
 
-    private fun number(operand: Any, column: TypedColumn, field: QueryField<*>): String {
+    /**
+     * [value] as [operator] meets a [column] of exact numbers: rounded to the column's digits ([towards]) and bound in
+     * the column's own type, an integer's in an `Int256`, so that a comparison answers as with every digit of it (#6321)
+     * and a key keeps its index; one of more whole digits than a decimal column declares, in the widest decimal of its
+     * scale. Null when none holds it, past every number of the column, or, of EQ and NE, when none equals it
+     * ([answered]).
+     */
+    private fun exact(column: TypedColumn, operator: ComparisonOperator, value: Any?, field: QueryField<*>): String? {
+        val operand = number(value, field).towards(operator, checkNotNull(column.exactScale)) ?: return null
+        val (precision, scale) = column.decimal ?: (MAX_DECIMAL_DIGITS to 0)
+        val type = when {
+            column.decimal == null -> "Int256"
+            integral(operand) <= precision - scale -> column.baseType
+            integral(operand) <= MAX_DECIMAL_DIGITS - scale -> "Decimal($MAX_DECIMAL_DIGITS, $scale)"
+            else -> return null
+        }
+        return parameters.bind(operand.stripTrailingZeros().toPlainString(), type)
+    }
+
+    private fun number(value: Any?, field: QueryField<*>): BigDecimal {
+        val operand = scalar(value, field)
         val exact = (
             toBigDecimalOrNull(operand)
                 // A cursor position's exact text: a decimal, or an integer past a long.
@@ -331,23 +383,13 @@ internal class ClickHouseFilterCompiler(
             "a [${operand.javaClass.simpleName}] operand for a numeric field",
             field,
         ).rejection()
-        val scale = maxOf(exact.scale(), 0)
-        if (integral(exact) + scale > MAX_DECIMAL_DIGITS) {
+        if (integral(exact) + maxOf(exact.scale(), 0) > MAX_DECIMAL_DIGITS) {
             throw QueryViolation.StorageUnsupported(
                 "a number of more than $MAX_DECIMAL_DIGITS digits",
                 field
             ).rejection()
         }
-        // A decimal column compares with a decimal, in its own type while that holds the operand (a Decimal256 against
-        // its key reads every granule); an integer column with an Int256 while the operand is whole, which keeps it.
-        val whole = scale == 0 && column.family == ClickHouseTypeFamily.INTEGER
-        val own = column.decimal?.takeIf { (precision, digits) -> scale <= digits && integral(exact) <= precision - digits }
-        val type = when {
-            whole -> "Int256"
-            own != null -> column.baseType
-            else -> "Decimal($MAX_DECIMAL_DIGITS, $scale)"
-        }
-        return parameters.bind(exact.setScale(scale).toPlainString(), type)
+        return exact
     }
 
     private fun expressionComparison(filter: ExpressionFilter): String {
@@ -361,7 +403,7 @@ internal class ClickHouseFilterCompiler(
      * through a date difference.
      */
     fun expression(expression: AggregationExpression): String = when (expression) {
-        is AggregationExpression.Field -> "toFloat64(${column(expression.field)})"
+        is AggregationExpression.Field -> columnOf(expression.field).double(column(expression.field))
         is AggregationExpression.Constant -> expression.value.sqlLiteral()
         is AggregationExpression.Binary -> {
             val left = expression(expression.left)

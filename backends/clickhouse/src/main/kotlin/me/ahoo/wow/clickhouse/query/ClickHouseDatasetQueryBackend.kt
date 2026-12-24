@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
@@ -355,29 +356,31 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
         private fun after(values: List<Any?>): String = sort.indices.joinToString(" OR ") { index ->
             buildList {
                 repeat(index) { equal ->
-                    add("${sort[equal].first.compared} = ${bound(equal, values[equal])}")
+                    add(position(equal, ComparisonOperator.EQ, values[equal]))
                 }
                 val (column, direction) = sort[index]
-                val operator = if (direction == Sort.Direction.ASC) ">" else "<"
-                val next = "${column.compared} $operator ${bound(index, values[index])}"
+                val operator = if (direction == Sort.Direction.ASC) ComparisonOperator.GT else ComparisonOperator.LT
+                val next = position(index, operator, values[index])
                 // A descending order ends with NaN, for which no comparison holds: the walk comes to it, and fails there.
                 val endsWithNaN = direction == Sort.Direction.DESC && column.family == ClickHouseTypeFamily.FLOAT
                 add(if (endsWithNaN) "($next OR isNaN(${column.compared}))" else next)
             }.joinToString(" AND ", "(", ")")
         }
 
-        private fun bound(index: Int, value: Any?): String {
+        /** The column of [index] in the sort [operator] [value], its part of a cursor's position. */
+        private fun position(index: Int, operator: ComparisonOperator, value: Any?): String {
             if (value == null) throw QueryExecutionException("Cursor position holds a null value.")
             val column = sort[index].first
-            if (!column.temporal) return filters.bind(column, value)
+            if (!column.temporal) return filters.comparison(column, operator, value)
             // An instant is its exact UTC text ([positionExpression]); anything else is no position of this backend.
             if (value !is String) throw QueryViolation.InvalidCursor.rejection()
             val text = parameters.bind(value, "String")
-            return if (column.family == ClickHouseTypeFamily.DATE) {
+            val instant = if (column.family == ClickHouseTypeFamily.DATE) {
                 "toDate32($text)"
             } else {
                 "toDateTime64($text, ${column.scale}, 'UTC')"
             }
+            return "${column.compared} ${ClickHouseFilterCompiler.comparison(operator)} $instant"
         }
 
         /** The included fields, or every declared one when the projection includes none, less the excluded ones. */

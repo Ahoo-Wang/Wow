@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
 
 class FlatColumnsTest {
     @Test
@@ -23,14 +24,9 @@ class FlatColumnsTest {
             FlatColumn("status", "String", "JSONExtractString(state, 'status')"),
             FlatColumn("note", "Nullable(String)", "JSONExtract(state, 'note', 'Nullable(String)')"),
             FlatColumn("quantity", "Int64", "JSONExtract(state, 'quantity', 'Int64')"),
-            FlatColumn("total", "Decimal(38, 2)", "toDecimal128OrZero(state_numbers['total'], 2)"),
-            // A money's scale is its currency's default digits.
-            FlatColumn("price", "Decimal(38, 0)", "toDecimal128OrZero(state_numbers['price'], 0)"),
-            FlatColumn(
-                "discount",
-                "Nullable(Decimal(38, 18))",
-                "toDecimal128OrNull(state_numbers['discount'], 18)",
-            ),
+            FlatColumn("total", "Decimal(76, 38)", "toDecimal256OrZero(state_numbers['total'], 38)"),
+            FlatColumn("price", "Decimal(76, 38)", "toDecimal256OrZero(state_numbers['price'], 38)"),
+            FlatColumn("discount", "Nullable(Decimal(76, 38))", "toDecimal256OrNull(state_numbers['discount'], 38)"),
             FlatColumn("rate", "Float64", "JSONExtract(state, 'rate', 'Float64')"),
             FlatColumn("paid", "Bool", "JSONExtract(state, 'paid', 'Bool')"),
             // A property named as a system column is prefixed.
@@ -39,19 +35,48 @@ class FlatColumnsTest {
     }
 
     @Test
-    fun `a declared scale should win and a decimal without one should default`() {
+    fun `a number's column should follow its format, never the scale it is shown with`() {
+        // The formats `manifest-tools` writes: a Long's, an Int's, a BigInteger's, a BigDecimal's, a Double's and a Float's.
+        val money = mapOf("x-wow-money" to mapOf("currency" to "CNY", "scale" to 4))
+        listOf(
+            mapOf("type" to "integer", "format" to "int64") to "Int64",
+            mapOf("type" to "integer", "format" to "int32") + money to "Int64",
+            mapOf("type" to "integer", "format" to "bigint") to "Int256",
+            mapOf("type" to "integer", "format" to "bigint") + money to "Int256",
+            // Of no format, as a schema the module declares may write it: any integer.
+            mapOf("type" to "integer") to "Int256",
+            mapOf("type" to "number", "format" to "decimal") to "Decimal(76, 38)",
+            mapOf("type" to "number", "format" to "decimal") + money to "Decimal(76, 38)",
+            mapOf("type" to "number", "format" to "decimal", "x-wow-decimal" to mapOf("scale" to 2)) to "Decimal(76, 38)",
+            mapOf("type" to "number") to "Float64",
+            mapOf("type" to "number") + money to "Float64",
+            mapOf("type" to "number", "format" to "float") to "Float64",
+        ).forEach { (property, type) ->
+            val columns = FlatColumns.of(mapOf("properties" to mapOf("n" to property)), DEFS)
+            columns.single().type.assert().describedAs("$property").isEqualTo(type)
+        }
+    }
+
+    @Test
+    fun `the sum of 2^32 of the greatest decimal a column holds should stay within 256 bits`() {
+        // ClickHouse wraps a sum past them around, without an error.
+        val greatest = (1..80).map { BigDecimal("9".repeat(it)) }.last(FlatColumns::holds)
+        val sum = greatest.movePointRight(FlatColumns.DECIMAL_SCALE).toBigInteger().shiftLeft(32)
+        sum.bitLength().assert().isLessThanOrEqualTo(255)
+    }
+
+    @Test
+    fun `a nullable property should be a nullable column, and a name be quoted`() {
         val schema = mapOf(
             "properties" to mapOf(
-                "a" to mapOf("type" to "number", "x-wow-money" to mapOf("currency" to "CNY", "scale" to 4)),
-                "b" to mapOf("type" to "number", "x-wow-decimal" to emptyMap<String, Any>()),
-                "c" to mapOf("type" to listOf("integer", "null")),
+                "a" to mapOf("type" to listOf("integer", "null"), "format" to "bigint"),
+                "c" to mapOf("type" to listOf("integer", "null"), "format" to "int64"),
                 "d" to mapOf("type" to listOf("boolean", "null")),
                 "it's" to mapOf("type" to "string"),
             ),
         )
         FlatColumns.of(schema, DEFS).map { it.name to it.type }.assert().containsExactly(
-            "a" to "Decimal(38, 4)",
-            "b" to "Decimal(38, 18)",
+            "a" to "Nullable(Int256)",
             "c" to "Nullable(Int64)",
             "d" to "Nullable(Bool)",
             "it's" to "String",

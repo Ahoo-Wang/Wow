@@ -64,6 +64,29 @@ class ClickHouseEarlierTablesTest {
             sinks(Ddl.VALIDATE).sinkOf("shop", "order").prepare()
         }
 
+    @Test
+    fun `a flat column of an earlier candidate's type should be refused, until its table and its view are dropped`(): Unit =
+        runTest {
+            val schema = sinks().schemaOf(ORDER)
+            val total = ComputedColumn.of(schema.flatColumns.single { it.name == "total" })
+            // As a candidate made it of a BigDecimal that declares no display scale.
+            val double = ComputedColumn("total", "Float64", "JSONExtract(state, 'total', 'Float64')")
+            (schema.ddl + schema.flatView(FlatLineage.EMPTY.then(schema.flatFingerprint)))
+                .forEach { execute(it.replace(total.definition, double.definition)) }
+            suspend fun refusal() =
+                runCatching { sinks().sinkOf("shop", "order").write(listOf(recordOf())) }.exceptionOrNull()?.message
+            refusal().assert().contains(
+                "shop__order__state has total Float64 (${double.comment}), which this version computes as " +
+                    "Decimal(76, 38) (${total.comment})",
+                "drop them, and raise the Sink's generation",
+            )
+            listOf(schema.stateView, schema.state).forEach { execute("DROP TABLE $database.`$it`") }
+            refusal().assert().contains("shop__order__state_flat has total Float64, not Decimal(76, 38)")
+            execute("DROP TABLE $database.`${schema.stateFlat}`")
+            refusal().assert().isNull()
+            count("shop__order__state_flat").assert().isEqualTo(1)
+        }
+
     /**
      * The tables and views an earlier 10.0 beta's Sink made for the order: this version's statements, with the two
      * columns under the names that beta gave them.

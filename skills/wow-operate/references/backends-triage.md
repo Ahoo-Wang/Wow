@@ -45,7 +45,7 @@
 
 - **Sink semantics:** ClickHouse is a sink subscription derived from the log (commands are not written, only committed events/state). Duplicate deliveries are deduplicated so queries read once.
 - **Schema drift & datasets:** If a sink table was created outside Wow's expected shape or lacks a computed column, sink writes fail naming the table. Dataset queries (`POST /wow/dataset/<context>/<dataset>/query`) answer `409 wow.query.dataset-unavailable` while being revised or unavailable; `wow.query.dataset.max-concurrent` (default 8) bounds concurrent dataset queries (`429 wow.query.busy`).
-- **Rebuild the warehouse:** Required after an incompatible table shape. An **access walk** stamps `_state` itself, so no rebuild follows it. Drop the sink's tables and raise the sink's generation so fresh sink subscriptions refill them from the log.
+- **Rebuild the warehouse:** Required after an incompatible table shape. An **access walk** stamps `_state` itself, so no rebuild follows it. Drop the sink's tables and raise the sink's generation so fresh sink subscriptions refill them from the log. After a rebuild that changes a column's type, create the views of your own over the table again with their decimals converted, then publish the analytics catalog's datasets that read the table or such a view ([Rebuild the warehouse](https://wow.ahoo.me/operate/clickhouse#rebuild-the-warehouse)).
 
 ## Elasticsearch (`wow-elasticsearch`)
 

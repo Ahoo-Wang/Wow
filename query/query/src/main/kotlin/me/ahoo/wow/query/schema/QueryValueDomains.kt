@@ -91,3 +91,17 @@ internal fun RelativeTimeFilter.temporal(temporal: Temporal?, logical: QueryFiel
     requireValid(temporal != null) { QueryViolation.TemporalRepresentationRequired(logical) }
     return checkNotNull(temporal)
 }
+
+/** The value type of a scalar JSON value: a whole number is an integer. */
+internal fun JsonNode.valueType(): QueryValueType = when {
+    isString -> QueryValueType.STRING
+    isBoolean -> QueryValueType.BOOLEAN
+    isIntegralNumber || isNumber && decimalValue().stripTrailingZeros().scale() <= 0 -> QueryValueType.INTEGER
+    else -> QueryValueType.DECIMAL
+}
+
+/** Whether this scalar JSON value is one of [type]: an integer is a decimal too. */
+internal fun JsonNode.fits(type: QueryValueType): Boolean = when (val own = valueType()) {
+    QueryValueType.INTEGER -> type == QueryValueType.INTEGER || type == QueryValueType.DECIMAL
+    else -> own == type
+}
