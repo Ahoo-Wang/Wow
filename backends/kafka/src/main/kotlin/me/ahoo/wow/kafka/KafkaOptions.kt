@@ -46,7 +46,8 @@ import kotlin.time.Duration.Companion.seconds
  *   (`partitioner.ignore.keys=true`) and `transactional.id` are refused because they break the transport's placement
  *   and producer guarantees.
  *
- * [pollTimeout] bounds one poll of a source's read, so a cancelled read stops within it. [metadataMaxAge] is the
+ * [pollTimeout] bounds one poll of a source's read (a cancelled dedicated read also interrupts its blocking calls
+ * immediately). [metadataMaxAge] is the
  * consumers' `metadata.max.age.ms` unless [properties] set it: the longest before a consumer sees partitions added to
  * a topic it reads, 30 seconds instead of Kafka's 5 minutes. Producers default `batch.size` to [DEFAULT_BATCH_SIZE]
  * (64 KiB instead of Kafka's 16 KiB) unless [properties] set it, so batched sink writes pack cleanly into broker
@@ -101,6 +102,7 @@ class KafkaOptions(
         put(CommonClientConfigs.METADATA_MAX_AGE_CONFIG, metadataMaxAge.inWholeMilliseconds)
         putAll(properties)
         remove(ConsumerConfig.GROUP_ID_CONFIG)
+        remove(ConsumerConfig.GROUP_PROTOCOL_CONFIG)
         put(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
         put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false)
         put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none")

@@ -40,13 +40,13 @@ import kotlin.time.toJavaDuration
  *
  * One coroutine owns the consumer, which is not safe for concurrent use: it applies the joins and leaves as a manual
  * `assign()`, seeks each partition that joined, polls, and moves each partition's records into its channel. A join or
- * leave wakes the consumer only while it polls, and the next round applies every change made meanwhile at once:
- * a wakeup that interrupted the offsets read of a placement would leave its reply to arrive for a
- * partition no longer assigned, which the client logs as a warning, and partitions joining or leaving one by one as
- * the leases settle would assign again for each. A partition whose channel is full
- * keeps what did not fit and is paused until it has room, so a slow reader never holds up the others. The coroutine
- * runs while some partition is joined: the last [leave] stops it and closes the consumer. A consumer that fails closes
- * every joined channel with the failure; their readers read again.
+ * non-last leave wakes the consumer only while it polls, and the next round applies every change made meanwhile at
+ * once so active partitions' placements are not disturbed and partitions joining or leaving as leases settle assign
+ * once; the last [leave] wakes the consumer whatever it waits in (just as [close] does), so a hung placement ends
+ * immediately and releases the lease hand-over. A partition whose channel is full keeps what did not fit and is paused
+ * until it has room, so a slow reader never holds up the others. The coroutine runs while some partition is joined:
+ * the last [leave] stops it and closes the consumer. A consumer that fails closes every joined channel with the
+ * failure; their readers read again.
  *
  * A partition that no longer holds the offset its reader is to read from, when it joins or later (the retention
  * deleted what a paused partition had yet to read; the consumers reset no offset on their own), is handled by [gaps]'
@@ -134,8 +134,8 @@ internal class SharedTopicConsumer(
     }
 
     /**
-     * Leaves [reader]'s partition; when no partition is left, ends the session and waits until its consumer is
-     * closed.
+     * Leaves [reader]'s partition; when no partition is left, ends the session, wakes the consumer out of whatever it
+     * waits in (a poll or a placement's offsets), and waits until its consumer is closed.
      */
     suspend fun leave(reader: Reader) {
         val stopping = synchronized(lock) {
@@ -146,11 +146,12 @@ internal class SharedTopicConsumer(
             reader.left = true
             val current = checkNotNull(session) { "A joined partition of $topic has no session." }
             current.changes += reader
-            current.wake()
             if (readers.isNotEmpty()) {
+                current.wake()
                 return
             }
             session = null
+            current.consumer?.wakeup()
             current.job
         }
         withContext(NonCancellable) { stopping.join() }

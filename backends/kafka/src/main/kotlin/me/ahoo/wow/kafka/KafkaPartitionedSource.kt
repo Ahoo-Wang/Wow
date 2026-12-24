@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -37,6 +38,7 @@ import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException
 import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.errors.InterruptException
 import org.apache.kafka.common.errors.WakeupException
 import org.apache.kafka.common.utils.Utils
 import java.util.concurrent.atomic.AtomicLong
@@ -48,17 +50,18 @@ import kotlin.time.toJavaDuration
  * The [PartitionedSource] over Kafka consumers: made by [create] from [KafkaOptions],
  * consumers without a group that commit nothing, since the runtime assigns the partitions and keeps the offsets.
  *
- * - [offsets] of one partition asks one consumer of its own ([consumers] makes it on the first call), one call at a
- *   time, since a Kafka consumer is not safe for concurrent use; without an [admin], so does [partitions].
- * - [incarnation], [partitions] and [offsets] of several partitions ask [admin], whose calls do not wait for each other
- *   and end when they are cancelled: a topic that does not answer holds up no other's.
+ * - [incarnation], [partitions] and [offsets] (of one or several partitions) ask [admin], whose calls do not wait for
+ *   each other and end when they are cancelled: a topic that does not answer holds up no other's. Without an [admin],
+ *   [partitions] and [offsets] fall back to one consumer of their own ([consumers] makes it on the first call), one
+ *   call at a time, interrupted when the caller is cancelled so the lock is freed at once.
  * - [partitionOf] is the producer's default partitioner: murmur2 of the key over the partition count.
  * - [read] of a partition the source does not read yet joins the topic's shared consumer ([SharedTopicConsumer]): the
  *   tails of every partition of a topic this node owns go through one consumer, assigned those partitions by hand.
  *   A second read of a partition already joined, such as a subscription catching up, and a bounded
  *   read run a consumer of their own for as long as their flow is collected: assigned the one partition, it seeks to
- *   `from` and polls, each poll at most [pollTimeout] on a virtual thread, emitting what it got; the consumer closes
- *   when the flow ends or is cancelled, without waiting for a fetch still in flight.
+ *   `from` and polls, each blocking call interruptible on cancellation and each poll at most [pollTimeout] on a virtual
+ *   thread, emitting what it got; the consumer closes when the flow ends or is cancelled, without waiting for a fetch
+ *   still in flight.
  *
  * Either way, an offset before the partition's earliest retained offset is a gap: the read never steps over it
  * silently, but logs an error, counts it in [offsetGaps] and does what [offsetGap] says, by default failing with an
@@ -86,8 +89,8 @@ class KafkaPartitionedSource(
     observer: Observer = Observer.NONE,
     /**
      * Tells a topic's id (KIP-516), its [incarnation], its [partitions] and how far they reach; without it, the source
-     * tells no incarnation, asks for one partition after the other, and may miss partitions added to a topic whose
-     * [offsets] it read.
+     * tells no incarnation, falls back to one metadata consumer for [partitions] and [offsets], and may miss
+     * partitions added to a topic whose [offsets] it read.
      */
     private val admin: KafkaTopicAdmin? = null,
 ) : PartitionedSource, AutoCloseable {
@@ -136,14 +139,18 @@ class KafkaPartitionedSource(
         return Utils.toPositive(Utils.murmur2(key.toByteArray(Charsets.UTF_8))) % count
     }
 
-    override suspend fun offsets(topic: String, partition: Int): PartitionOffsets = metadata { consumer ->
-        val target = listOf(TopicPartition(topic, partition))
-        // Assigned while it asks: the client takes the reply's offsets for an assigned partition, and
-        // logs a warning for each one it does not hold.
-        consumer.assign(target)
-        val start = consumer.beginningOffsets(target).values.single()
-        val end = consumer.endOffsets(target).values.single()
-        PartitionOffsets.of(start, end)
+    override suspend fun offsets(topic: String, partition: Int): PartitionOffsets {
+        check(!closed) { CLOSED }
+        if (admin != null) {
+            return admin.offsets(topic, listOf(partition)).getValue(partition)
+        }
+        return metadata { consumer ->
+            val target = listOf(TopicPartition(topic, partition))
+            consumer.assign(target)
+            val start = consumer.beginningOffsets(target).values.single()
+            val end = consumer.endOffsets(target).values.single()
+            PartitionOffsets.of(start, end)
+        }
     }
 
     override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
@@ -185,7 +192,7 @@ class KafkaPartitionedSource(
         check(!closed) { CLOSED }
         val target = TopicPartition(topic, partition)
         withConsumer(topic, partition) { consumer ->
-            var next = withContext(dispatcher) {
+            var next = dispatcher.interruptibly {
                 consumer.assign(listOf(target))
                 place(consumer, target, from, until)
             }
@@ -193,7 +200,7 @@ class KafkaPartitionedSource(
             val timeout = pollTimeout.toJavaDuration()
             var position = next
             while (until == null || position < until) {
-                val records = withContext(dispatcher) {
+                val records = dispatcher.interruptibly {
                     try {
                         consumer.poll(timeout).also { polled ->
                             position = consumer.position(target)
@@ -281,7 +288,7 @@ class KafkaPartitionedSource(
     private suspend fun <T> metadata(call: (Consumer<String, ByteArray>) -> T): T = lock.withLock {
         check(!closed) { CLOSED }
         try {
-            withContext(dispatcher) {
+            dispatcher.interruptibly {
                 val consumer = metadata ?: consumers(named("metadata")).also { metadata = it }
                 check(!closed) { CLOSED }
                 call(consumer)
@@ -365,5 +372,19 @@ class KafkaPartitionedSource(
             observer,
             admin,
         )
+    }
+}
+
+/**
+ * Runs a blocking Kafka consumer [call] on this dispatcher so coroutine cancellation interrupts the thread and
+ * converts Kafka's [InterruptException] into a cancellation inside [runInterruptible]. Converting inside the block
+ * prevents coroutines' stack-trace recovery from cloning [InterruptException] (whose constructor re-sets the thread
+ * interrupt flag) onto a pooled worker thread.
+ */
+internal suspend fun <T> CoroutineDispatcher.interruptibly(call: () -> T): T = runInterruptible(this) {
+    try {
+        call()
+    } catch (interrupted: InterruptException) {
+        throw InterruptedException(interrupted.message).apply { initCause(interrupted) }
     }
 }

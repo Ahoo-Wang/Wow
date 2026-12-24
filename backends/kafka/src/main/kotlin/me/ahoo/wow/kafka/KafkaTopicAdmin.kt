@@ -23,8 +23,10 @@ import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.TopicAdmin
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.Admin
+import org.apache.kafka.clients.admin.ListOffsetsOptions
 import org.apache.kafka.clients.admin.NewTopic
 import org.apache.kafka.clients.admin.OffsetSpec
+import org.apache.kafka.common.IsolationLevel
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.Uuid
 import org.apache.kafka.common.config.ConfigResource
@@ -173,8 +175,9 @@ class KafkaTopicAdmin(
     }
 
     /**
-     * What each of [partitions] of [topic] holds now, by partition: in two requests to each of their leaders, however
-     * many there are. No call waits for another's, unlike a consumer's.
+     * What each of [partitions] of [topic] holds now, by partition, at [IsolationLevel.READ_COMMITTED] to match the
+     * consumers' isolation: in two requests to each of their leaders, however many there are. No call waits for
+     * another's, unlike a consumer's.
      */
     internal suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
         runInterruptible(dispatcher) {
@@ -185,7 +188,10 @@ class KafkaTopicAdmin(
         }
 
     private fun listed(topic: String, partitions: Collection<Int>, spec: OffsetSpec): Map<Int, Long> = try {
-        admin.listOffsets(partitions.associate { TopicPartition(topic, it) to spec }).all().get()
+        admin.listOffsets(
+            partitions.associate { TopicPartition(topic, it) to spec },
+            ListOffsetsOptions(IsolationLevel.READ_COMMITTED),
+        ).all().get()
             .entries.associate { (partition, listed) -> partition.partition() to listed.offset() }
     } catch (failure: ExecutionException) {
         throw KafkaFailures.translate(failure.cause ?: failure)
