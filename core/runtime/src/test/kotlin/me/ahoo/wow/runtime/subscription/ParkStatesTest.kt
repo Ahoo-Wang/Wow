@@ -273,6 +273,38 @@ class ParkStatesTest {
     }
 
     @Test
+    fun `a skip that went unanswered is remembered until the ledger answers that the parking stands (#10877)`() {
+        val parking = parking(x to 2L)
+        val before = parking.heldOf(x)!!
+        parking.skippedBefore(x).assert().isFalse()
+        parking.skipping(x).assert().isTrue()
+        parking.skipped(x, resolved = false, unanswered = 7L)
+
+        val unanswered = parking.heldOf(x)!!
+        unanswered.skippedThrough.assert().isEqualTo(7L)
+        unanswered.entry.assert().isEqualTo(before.entry)
+        // An answer to a write asked before the skip says nothing of it.
+        parking.stands(before)
+        parking.heldOf(x)!!.skippedThrough.assert().isEqualTo(7L)
+        // The next skip knows of it.
+        parking.skipping(x).assert().isTrue()
+        parking.skippedBefore(x).assert().isTrue()
+        parking.skipped(x, resolved = false, unanswered = 7L)
+        parking.heldOf(x)!!.skippedThrough.assert().isEqualTo(7L)
+        parking.stands(parking.heldOf(x)!!)
+        parking.heldOf(x)!!.skippedThrough.assert().isNull()
+        parking.holds(x, 2).assert().isTrue()
+
+        parking.skipping(x).assert().isTrue()
+        parking.skippedBefore(x).assert().isFalse()
+        parking.skipped(x, resolved = false, unanswered = 9L)
+        // A skip the ledger answered, another parking standing there, ends what the one before left open.
+        parking.skipping(x).assert().isTrue()
+        parking.skipped(x, resolved = false)
+        parking.heldOf(x)!!.skippedThrough.assert().isNull()
+    }
+
+    @Test
     fun `a skip that resolves nothing leaves the aggregate parked by the parking made while it ran`() {
         // Claimed with no parking held, as after a retry resolved it; the entry its lane ran before it then parked.
         val parking = parking()
