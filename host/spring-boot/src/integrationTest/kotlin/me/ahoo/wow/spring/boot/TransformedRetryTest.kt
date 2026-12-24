@@ -99,8 +99,9 @@ abstract class TransformedRetrySpec {
         initial { Account() }
         decide<Open>(Creation.REQUIRED) { _, body -> Decision.events(Opened(body.name)) }
         decideSuspending<Edit> { _, body ->
+            val waiting = hold
             editing.complete(Unit)
-            hold?.await()
+            waiting?.await()
             Decision.events(Edited(body.name))
         }
         mount<Put>()

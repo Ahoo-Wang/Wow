@@ -151,8 +151,9 @@ abstract class TransformedRetryFixtures {
         }
         decideSuspending<Edit> { _, body ->
             decided += "Edit"
+            val waiting = hold
             editing.complete(Unit)
-            hold?.await()
+            waiting?.await()
             Decision.events(Edited(body.name))
         }
         // A rejection its events record: its request committed, and its retry is answered with it.
