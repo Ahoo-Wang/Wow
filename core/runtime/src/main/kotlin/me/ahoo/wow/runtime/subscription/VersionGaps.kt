@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.takeWhile
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.VersionPages
 import java.util.TreeMap
@@ -321,7 +322,8 @@ internal class RetryWalk(
  * operator's retry accepts the gap and goes on from the next version present; a skip drops what was held behind it.
  */
 internal class VersionGapException(val missing: Int) :
-    IllegalStateException("An earlier version of the aggregate was not delivered by the topic: $CODE.") {
+    IllegalStateException("An earlier version of the aggregate was not delivered by the topic: $CODE."),
+    AggregateOwnFailure {
     companion object {
         /** What names the failure in its parked reason. */
         const val CODE: String = "wow.subscription.version-gap"

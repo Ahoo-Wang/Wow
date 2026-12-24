@@ -125,8 +125,8 @@ internal class NodeAssembly(
      */
     val caller: CommandCaller? = null,
     /**
-     * The application's classifiers of its handlers' failures, asked before the backends'
-     * and the runtime's own ([FailureClassification.of]); none by default.
+     * The application's classifiers of its handlers' failures, asked after Wow's own and the handler's `@Retry` lists,
+     * and before the modules' and built-in SPI rules ([FailureClassification.of]); none by default.
      */
     failureClassifiers: List<FailureClassifier> = emptyList(),
     /**

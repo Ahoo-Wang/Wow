@@ -54,8 +54,8 @@ internal fun intakeFailureOf(id: String, ref: AggregateRef, settlement: Settleme
 }
 
 /**
- * The command the intake ran hung: its decision ran past its bound ([problem], `wow.command.decide-timeout`). The
- * aggregate's own failure ([AggregateOwnFailure]), classified as its problem is.
+ * The command the intake ran hung: its decision ran past its bound ([problem], `wow.command.decide-timeout`).
+ * An [AggregateOwnFailure], classified recoverable before any handler list or classifier.
  */
 internal class HungDecisionException(val problem: WowProblemException) :
     RuntimeException(problem.message, problem),

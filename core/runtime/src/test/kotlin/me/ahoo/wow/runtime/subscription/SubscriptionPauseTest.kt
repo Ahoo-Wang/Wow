@@ -22,6 +22,7 @@ import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.contract.PeerRevisionException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
@@ -332,6 +333,33 @@ class SubscriptionPauseTest {
         ledger.claims.get().assert().isPositive()
         handled.versionsOf("p").assert().containsExactly(1)
         handled.versionsOf("x").assert().containsExactly(1)
+    }
+
+    @Test
+    fun `peer revision mismatches across several aggregates park each aggregate without pausing the partition`():
+        Unit = runBlocking {
+        // #10765: PeerRevisionException is an aggregate's own failure (published-streams.md), so several aggregates
+        // hitting it park individually while other aggregates continue without pausing the partition.
+        val handled = Handled()
+        val projection = Subscription(
+            "projection",
+            SubscriptionFilter("shop"),
+            retry = HandlerRetry(systemic = listOf(IllegalStateException::class.java)),
+        ) { entry ->
+            if (entry.ref.id.startsWith("bad-")) {
+                throw PeerRevisionException("shop.order.Placed", 2, 1, String::class.java)
+            }
+            handled.record(entry)
+        }
+        val runtime = runtime(projection)
+        (1..4).forEach { appender.append("bad-$it") }
+        appender.append("good")
+        runtime.start(setOf(0))
+        eventually { (1..4).all { ledger.isParked(SubscriptionId("shop", "projection"), cart("bad-$it")) } }
+        eventually { handled.versionsOf("good") == listOf(1) }
+        runtime.stop()
+
+        pauses.events.assert().isEmpty()
     }
 
     private class CarrierDownException : RuntimeException("The carrier is unreachable.")

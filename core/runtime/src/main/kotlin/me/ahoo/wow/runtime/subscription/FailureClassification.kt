@@ -26,25 +26,26 @@ import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.FailureDescription
 
 /**
- * How the subscriptions of a runtime classify their handlers' failures: the kernel's classification
- * ([FailureClassification], the one the test DSL classifies with too), the application's classifiers first, then the
- * modules' on the classpath ([FailureClassification.MODULES]), then what only the runtime throws ([ExecutorFailures],
- * [ReceiptFailures]), then the built-in rules.
+ * How the subscriptions of a runtime classify their handlers' failures: Wow's own failures first (the kernel's
+ * [me.ahoo.wow.kernel.KernelFailures] and the runtime's [OwnFailures]), then the handler's `@Retry`, then the
+ * application's classifiers, then the modules' on the classpath ([FailureClassification.MODULES]), then the built-in
+ * rules for SPI failures.
  */
 internal object RuntimeFailures {
     /** The runtime's own classification, with no application classifier or describer. */
     val DEFAULT: FailureClassification by lazy { of() }
 
     /**
-     * The [application]'s classifiers, then the modules', then the runtime's own; and the reasons of the
-     * [describers]' descriptions, then the modules', then the runtime's own ([RuntimeDescriptions]).
+     * Wow's own classifiers ([OwnFailures] with the kernel's), then the handler's `@Retry`, then the [application]'s
+     * classifiers, then the modules', then the built-in SPI rules; and the reasons of the [describers]' descriptions,
+     * then the modules', then the runtime's own ([RuntimeDescriptions]).
      */
     fun of(
         application: List<FailureClassifier> = emptyList(),
         describers: List<FailureDescriber> = emptyList(),
     ): FailureClassification = FailureClassification.of(
         application,
-        own = listOf(ExecutorFailures, ReceiptFailures, UndecodableFailures),
+        own = listOf(OwnFailures),
         reasons = FailureReasons.of(describers, own = listOf(RuntimeDescriptions)),
     )
 }
@@ -165,31 +166,21 @@ internal object RuntimeDescriptions : FailureDescriber {
 }
 
 /**
- * What only the runtime throws: a command the node's own executor refused as busy ([CommandBusyException]) is
- * [FailureClass.BACKPRESSURE], a downstream that is up but overloaded, as a store that did not admit a call is.
+ * What only the runtime throws that is not already a [FailureClass.RECOVERABLE] [AggregateOwnFailure]:
+ * - [CommandBusyException]: a command the node's own executor refused as busy is [FailureClass.BACKPRESSURE], a
+ *   downstream that is up but overloaded, as a store that did not admit a call is;
+ * - [UnreadReceiptsException]: a saga's command to another context from a context that reads no receipts is the code's
+ *   mistake, [FailureClass.UNRECOVERABLE].
+ *
+ * Classified before a handler's `@Retry` lists and application classifiers (#10765), as [me.ahoo.wow.kernel.KernelFailures]
+ * is. [UndecodableEntryException], [VersionGapException], [PeerRevisionException], [UndeliverableReceiptException] and
+ * [me.ahoo.wow.runtime.command.HungDecisionException] implement [AggregateOwnFailure] and are classified
+ * [FailureClass.RECOVERABLE] by the kernel first.
  */
-internal object ExecutorFailures : FailureClassifier {
-    override fun classify(failure: Throwable): FailureClass? =
-        FailureClass.BACKPRESSURE.takeIf { failure is CommandBusyException }
-}
-
-/**
- * A receipt the command intake could not write while the broker answers the node ([UndeliverableReceiptException]) is
- * that command's own failure, [FailureClass.RECOVERABLE]: retried within its budget, then parked, and counted toward no
- * pause ([AggregateOwnFailure]). It is classified before its cause, the transport's unavailability, which would pause
- * the partition for an outage only the commands that reply to that topic meet (#7804).
- */
-internal object ReceiptFailures : FailureClassifier {
-    override fun classify(failure: Throwable): FailureClass? =
-        FailureClass.RECOVERABLE.takeIf { failure is UndeliverableReceiptException }
-}
-
-/**
- * A record this version cannot decode ([UndecodableEntryException]) is always [FailureClass.RECOVERABLE] — regardless
- * of what its decode cause is — so it parks with `Recoverable.UNKNOWN` and is retried automatically once the node
- * upgrades, while [AggregateOwnFailure] keeps it from ever pausing the partition.
- */
-internal object UndecodableFailures : FailureClassifier {
-    override fun classify(failure: Throwable): FailureClass? =
-        FailureClass.RECOVERABLE.takeIf { failure is UndecodableEntryException }
+internal object OwnFailures : FailureClassifier {
+    override fun classify(failure: Throwable): FailureClass? = when (failure) {
+        is CommandBusyException -> FailureClass.BACKPRESSURE
+        is UnreadReceiptsException -> FailureClass.UNRECOVERABLE
+        else -> null
+    }
 }

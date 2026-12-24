@@ -353,7 +353,8 @@ internal class NonContiguousHistoryException(
     val ref: AggregateRef,
     val expected: Int,
     val actual: Int,
-) : IllegalStateException("The history of $ref is not contiguous: expected version $expected, got $actual.")
+) : IllegalStateException("The history of $ref is not contiguous: expected version $expected, got $actual."),
+    AggregateOwnFailure
 
 // The kernel's category, which the moved log lines keep.
 private val logger = KotlinLogging.logger(Kernel::class.java.name)
