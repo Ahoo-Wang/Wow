@@ -62,7 +62,7 @@ class UnrowedTypeRefusalsTest {
         UrAtomicInteger::class.java to """{"type":"integer","format":"int32"}""",
         UrAtomicLong::class.java to """{"type":"integer","format":"int64"}""",
         UrAtomicBoolean::class.java to """{"type":"boolean"}""",
-        UrMapEntry::class.java to """{"type":"object","additionalProperties":{"type":"integer"}}""",
+        UrMapEntry::class.java to """{"type":"object","additionalProperties":{"type":"integer","format":"int32"}}""",
         UrByteBuffer::class.java to """{"type":"string","contentEncoding":"base64"}""",
         UrIterator::class.java to """{"type":"array","items":{"type":"string"}}""",
         UrInetAddress::class.java to """{"type":"string"}""",
