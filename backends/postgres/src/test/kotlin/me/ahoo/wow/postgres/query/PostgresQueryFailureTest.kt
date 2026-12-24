@@ -16,6 +16,7 @@ package me.ahoo.wow.postgres.query
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.postgres.PostgresFailures
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryOutOfRangeException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageTimeoutException
@@ -56,5 +57,25 @@ class PostgresQueryFailureTest {
         PostgresQueryBackend.queryFailure(cancelled, Duration.ofSeconds(1))
             .assert().isInstanceOf(StorageTimeoutException::class.java)
         PostgresQueryBackend.queryFailure(cancelled, timeout = null).assert().isSameAs(cancelled)
+    }
+
+    @Test
+    fun `a guarded non-finite refusal should surface as a named QueryExecutionException (#10747)`() {
+        val error = SQLException(
+            "ERROR: invalid input syntax for type integer: " +
+                "\"<<WOW_NON_FINITE:Aggregation metric [value] must be finite.:WOW_NON_FINITE>>3\"",
+            PostgresQueryBackend.INVALID_TEXT_REPRESENTATION,
+        )
+        val translated = PostgresQueryBackend.queryFailure(error, Duration.ofSeconds(1))
+        translated.assert().isInstanceOf(QueryExecutionException::class.java)
+        translated.message.assert().isEqualTo("Aggregation metric [value] must be finite.")
+        translated.cause.assert().isSameAs(error)
+
+        val unrelated = SQLException(
+            "ERROR: invalid input syntax for type integer: \"abc\"",
+            PostgresQueryBackend.INVALID_TEXT_REPRESENTATION,
+        )
+        PostgresQueryBackend.queryFailure(unrelated, timeout = null)
+            .assert().isInstanceOf(StorageRefusedException::class.java)
     }
 }

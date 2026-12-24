@@ -252,7 +252,13 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
             source(table),
             parameters,
             access,
-            query.filter
+            query.filter,
+            postFloatGuards = { _, compiler ->
+                query.sort.map { compiler.columnOf(it.field) }
+                    .filter { it.family == ClickHouseTypeFamily.FLOAT }
+                    .distinctBy(TypedColumn::name)
+                    .map { it to "Query result [${it.name}] must be finite." }
+            },
         )
         private val filters = ClickHouseFilterCompiler(
             admitted,
@@ -360,10 +366,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
                 }
                 val (column, direction) = sort[index]
                 val operator = if (direction == Sort.Direction.ASC) ComparisonOperator.GT else ComparisonOperator.LT
-                val next = position(index, operator, values[index])
-                // A descending order ends with NaN, for which no comparison holds: the walk comes to it, and fails there.
-                val endsWithNaN = direction == Sort.Direction.DESC && column.family == ClickHouseTypeFamily.FLOAT
-                add(if (endsWithNaN) "($next OR isNaN(${column.compared}))" else next)
+                add(position(index, operator, values[index]))
             }.joinToString(" AND ", "(", ")")
         }
 

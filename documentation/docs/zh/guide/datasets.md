@@ -103,12 +103,9 @@ id 列是 `String` 列，聚合必须是本服务的聚合：绑定到本服务�
 
 `wow.query.dataset.max-concurrent`（8）限制一个节点同时运行的数据集查询数量，它们在自己的舱壁下运行，所以分析永远不会占满 Sink 正在写入的数仓；超出的查询会短暂等待，然后返回 `429 wow.query.busy`。已提供但当前无法查询的数据集（例如订阅的目录所发布的保护，本节点无法读取）返回 `409 wow.query.dataset-unavailable`，未知的数据集返回 `404 wow.query.dataset-not-found`。
 
-浮点列可能持有 `NaN` 或无穷大，它们不是答复能携带的数字。返回这种值的查询，无论它在记录、`terms` 分组、指标还是游标的位置里，都以 `500 wow.query.failed` 失败，而不是答成 `null`。只读到而不返回它的查询照常答复，答复里没有任何说明：
+浮点列可能持有 `NaN` 或无穷大，它们不是答复能携带的数字。任何读到这种存储值的查询——无论它在返回的记录、过滤比较、排序、`terms` 或 `histogram` 分组、聚合指标（普通列或表达式，含 `first`/`last` 排序键和指标过滤）还是游标位置里——都会在 `having` 或 `limit` 截断之前，在所有后端上一致以 `500 wow.query.failed` 失败并指明字段、分组或指标名（按带索引的浮点列排序并带 `limit` 时，存储层可能在读完前面的有限行后提前停止，而未访问到后面的非有限行）。被非浮点过滤、租户或访问策略排除的行不会被读取，也不会令查询失败。有限输入经过计算超出双精度范围时，仍遵循[表达式溢出规则](../reference/query-language#search-and-expressions)。
 
-- 在 ClickHouse 上，计算结果是这种值的，就没有值，与[超出双精度范围的值](../reference/query-language#search-and-expressions)一样。这种值无论是存储的还是计算出的，`histogram` 键都是 `null`。对持有这种值的列求 `stddev` 和 `variance`，得到 0。无论在过滤还是 `having` 里，大小比较都不匹配 `NaN`；`min`、`max` 和 `percentile` 可能略过它。
-- 在 PostgreSQL 上，`NaN` 无论是存储的还是计算出的，在过滤、`having`、`min`、`max` 和 `percentile` 里都排在所有数字之上。`NaN` 或无穷大的 `histogram` 键仍是这种值，查询因此失败。
-
-要提供这样的行，就通过一个把该值变成 `NULL` 的视图来读，在 ClickHouse 上是 `ifNotFinite(ratio, NULL) AS ratio`，并把该列声明为 `"nullable": true`。
+要提供这样的行，就通过一个把该值变成 `NULL` 的视图来读——ClickHouse 上是 `ifNotFinite(ratio, NULL) AS ratio`，PostgreSQL 上是 `CASE WHEN ratio IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8) THEN NULL ELSE ratio END AS ratio`——并把该列声明为 `"nullable": true`。
 
 ## 跨服务的数据集 {#datasets-across-services}
 

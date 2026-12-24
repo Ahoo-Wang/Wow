@@ -53,6 +53,8 @@ import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.holdsNul
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.parseInstantOperand
 import me.ahoo.wow.query.backend.toLongExactOrNull
+import me.ahoo.wow.query.dataset.DatasetAccessSql
+import me.ahoo.wow.query.dataset.SqlAccessDialect
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.resolve.operandValue
 import me.ahoo.wow.query.schema.QueryViolation
@@ -106,6 +108,131 @@ internal class PostgresDatasetFilterCompiler(
     fun columnOf(field: QueryField<*>): PostgresDatasetColumn = table.column(admitted.physicalPath(field))
 
     fun raw(column: PostgresDatasetColumn): String = "$prefix${column.quoted}"
+
+    /**
+     * Compiles [filter] alongside optional [compileRowConditions] (access restrictions), [postConditions] (such as
+     * required date-group presence checks evaluated after `WHERE` and before grouping), and [postGuards] (such as
+     * float `ORDER BY` or `GROUP BY` columns), refusing stored non-finite float values on surviving rows in exact
+     * left-to-right SQL parameter order (#10747).
+     */
+    fun compileGuarded(
+        filter: FilterExpression,
+        compileRowConditions: (() -> List<String>)? = null,
+        postConditions: List<String> = emptyList(),
+        postGuards: List<Pair<PostgresDatasetColumn, String>> = emptyList(),
+    ): String {
+        val (nonFloatFilter, floatFilter) = splitFloatConjuncts(filter)
+        val filterFloatCols = floatColumnsIn(floatFilter)
+        if (filterFloatCols.isEmpty() && postGuards.isEmpty()) {
+            val rowConditions = compileRowConditions?.invoke().orEmpty()
+            return DatasetAccessSql.combineAnd(
+                rowConditions + compile(filter) + postConditions,
+                SqlAccessDialect.POSTGRES,
+            )
+        }
+        fun compileGate(): String? {
+            val rows = compileRowConditions?.invoke().orEmpty()
+            val nonFloat = if (nonFloatFilter === MatchAllFilter) null else compile(nonFloatFilter)
+            val all = rows + listOfNotNull(nonFloat)
+            return if (all.isEmpty()) null else DatasetAccessSql.combineAnd(all, SqlAccessDialect.POSTGRES)
+        }
+        val gate1 = compileGate()
+        val branches = ArrayList<String>()
+        if (gate1 != null) {
+            val gate2 = checkNotNull(compileGate())
+            branches += "WHEN ($gate2) IS NOT TRUE THEN FALSE"
+        }
+        filterFloatCols.forEach { col ->
+            val rawCol = raw(col)
+            val message = "Query result [${col.name}] must be finite."
+            branches += "WHEN ${PostgresQueryBackend.nonFiniteFloatSql(rawCol)} " +
+                "THEN ${PostgresQueryBackend.nonFiniteFailSql(message, rawCol)}"
+        }
+        if (floatFilter !== MatchAllFilter) {
+            branches += "WHEN (${compile(floatFilter)}) IS NOT TRUE THEN FALSE"
+        }
+        postConditions.forEach { condition ->
+            branches += "WHEN ($condition) IS NOT TRUE THEN FALSE"
+        }
+        val filterNames = filterFloatCols.mapTo(HashSet(), PostgresDatasetColumn::name)
+        postGuards.filter { (col, _) -> col.name !in filterNames }.forEach { (col, message) ->
+            val rawCol = raw(col)
+            branches += "WHEN ${PostgresQueryBackend.nonFiniteFloatSql(rawCol)} " +
+                "THEN ${PostgresQueryBackend.nonFiniteFailSql(message, rawCol)}"
+        }
+        val caseSql = "(CASE ${branches.joinToString(" ")} ELSE TRUE END)"
+        return if (gate1 == null) caseSql else "(($gate1) AND $caseSql)"
+    }
+
+    /** Splits top-level `AND` conjuncts into non-float-reading conjuncts (the row gate) and float-reading conjuncts. */
+    fun splitFloatConjuncts(filter: FilterExpression): Pair<FilterExpression, FilterExpression> {
+        val conjuncts = ArrayList<FilterExpression>()
+        flattenAnd(filter, conjuncts)
+        val (floatSide, nonFloatSide) = conjuncts.partition { floatColumnsIn(it).isNotEmpty() }
+        return combineAnd(nonFloatSide) to combineAnd(floatSide)
+    }
+
+    /** Distinct `FLOAT` columns whose numeric values are compared or computed by [filter]. */
+    fun floatColumnsIn(filter: FilterExpression): List<PostgresDatasetColumn> {
+        val found = LinkedHashMap<String, PostgresDatasetColumn>()
+        collectFloatColumns(filter, found)
+        return found.values.toList()
+    }
+
+    /** Distinct `FLOAT` columns referenced by [expression]. */
+    fun floatColumnsIn(expression: AggregationExpression): List<PostgresDatasetColumn> {
+        val found = LinkedHashMap<String, PostgresDatasetColumn>()
+        collectFloatColumns(expression, found)
+        return found.values.toList()
+    }
+
+    private fun collectFloatColumns(filter: FilterExpression, target: MutableMap<String, PostgresDatasetColumn>) {
+        when (filter) {
+            is AndFilter -> filter.operands.forEach { collectFloatColumns(it, target) }
+            is OrFilter -> filter.operands.forEach { collectFloatColumns(it, target) }
+            is NorFilter -> filter.operands.forEach { collectFloatColumns(it, target) }
+            is ExpressionFilter -> collectFloatColumns(filter.expression, target)
+            is EqualFilter, is NotEqualFilter, is InFilter, is NotInFilter,
+            is GreaterThanFilter, is GreaterThanOrEqualFilter, is LessThanFilter, is LessThanOrEqualFilter,
+            is BetweenFilter,
+            -> {
+                val col = columnOf(filter.field)
+                if (col.family == PostgresDatasetTypeFamily.FLOAT) target.putIfAbsent(col.name, col)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun collectFloatColumns(
+        expression: AggregationExpression,
+        target: MutableMap<String, PostgresDatasetColumn>,
+    ) {
+        when (expression) {
+            is AggregationExpression.Field -> {
+                val col = columnOf(expression.field)
+                if (col.family == PostgresDatasetTypeFamily.FLOAT) target.putIfAbsent(col.name, col)
+            }
+            is AggregationExpression.Binary -> {
+                collectFloatColumns(expression.left, target)
+                collectFloatColumns(expression.right, target)
+            }
+            is AggregationExpression.Constant, is AggregationExpression.DateDiff -> Unit
+        }
+    }
+
+    private fun flattenAnd(filter: FilterExpression, target: MutableList<FilterExpression>) {
+        when (filter) {
+            MatchAllFilter -> Unit
+            is AndFilter -> filter.operands.forEach { flattenAnd(it, target) }
+            else -> target += filter
+        }
+    }
+
+    private fun combineAnd(operands: List<FilterExpression>): FilterExpression = when (operands.size) {
+        0 -> MatchAllFilter
+        1 -> operands.single()
+        else -> AndFilter(operands)
+    }
 
     fun compared(column: PostgresDatasetColumn): String = when (column.family) {
         PostgresDatasetTypeFamily.STRING -> if (column.typeName == "text" || column.typeName == "varchar") {

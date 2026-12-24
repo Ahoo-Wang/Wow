@@ -34,6 +34,8 @@ import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
+import me.ahoo.wow.clickhouse.sink.ClickHouseSql
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.VirtualThreads
@@ -227,6 +229,33 @@ internal class ClickHouseExecutor(
         /** ClickHouse's error code of a query that ran past `max_execution_time`. */
         const val TIMEOUT_EXCEEDED: Int = 159
 
+        /** ClickHouse's error code of `throwIf` when its condition holds (`FUNCTION_THROW_IF_VALUE_IS_NON_ZERO`). */
+        const val THROW_IF_TRIGGERED: Int = 395
+
+        private const val NON_FINITE_PREFIX = "<<WOW_NON_FINITE:"
+        private const val NON_FINITE_SUFFIX = ":WOW_NON_FINITE>>"
+        private const val MAX_CAUSE_DEPTH = 8
+        private val NON_FINITE_MESSAGE = Regex(
+            "${Regex.escape(NON_FINITE_PREFIX)}(.+?)${Regex.escape(NON_FINITE_SUFFIX)}",
+        )
+
+        /** Whether the float expression [expression] holds `NaN`, `+inf`, or `-inf` (`NULL` reads as finite `0`). */
+        fun nonFiniteCheck(expression: String): String = "NOT isFinite(ifNull($expression, toFloat64(0)))"
+
+        /** A ClickHouse `throwIf` expression that raises [message] when [condition] holds and answers `0` otherwise. */
+        fun nonFiniteThrowIf(condition: String, message: String): String =
+            "throwIf($condition, ${ClickHouseSql.literal("$NON_FINITE_PREFIX$message$NON_FINITE_SUFFIX")})"
+
+        /** Extracts the named non-finite refusal from a `throwIf` failure, or null when [error] is another failure. */
+        fun nonFiniteMessageOf(error: Throwable): String? {
+            if (ClickHouseFailures.codeOf(error) != THROW_IF_TRIGGERED) return null
+            return generateSequence(error) { it.cause.takeIf { cause -> cause !== it } }
+                .take(MAX_CAUSE_DEPTH)
+                .firstNotNullOfOrNull { cause ->
+                    cause.message?.let { NON_FINITE_MESSAGE.find(it)?.groupValues?.get(1) }
+                }
+        }
+
         /**
          * How every statement computes dates, whatever the configured settings: a `toStartOf…` of a `DateTime64` or a
          * `Date32` keeps its type and range (1900 to 2299), instead of a `DateTime` or a `Date` that wraps an instant
@@ -278,15 +307,16 @@ internal class ClickHouseExecutor(
         }
 
         /**
-         * A server's `TIMEOUT_EXCEEDED` under [timeout] as the statement's timeout ([StorageTimeoutException]),
-         * ClickHouse being unavailable as such ([ClickHouseFailures]), anything else as it is.
+         * A server's `TIMEOUT_EXCEEDED` under [timeout] as the statement's timeout ([StorageTimeoutException]), a
+         * guarded non-finite refusal as its named [QueryExecutionException], ClickHouse being unavailable as such
+         * ([ClickHouseFailures]), anything else as it is.
          */
-        fun translate(error: Exception, timeout: Duration?): Exception =
-            if (timeout != null && ClickHouseFailures.codeOf(error) == TIMEOUT_EXCEEDED) {
+        fun translate(error: Exception, timeout: Duration?): Exception = when {
+            timeout != null && ClickHouseFailures.codeOf(error) == TIMEOUT_EXCEEDED ->
                 StorageTimeoutException(timeout, error)
-            } else {
-                ClickHouseFailures.translate(error)
-            }
+            else -> nonFiniteMessageOf(error)?.let { QueryExecutionException(it, error) }
+                ?: ClickHouseFailures.translate(error)
+        }
     }
 }
 

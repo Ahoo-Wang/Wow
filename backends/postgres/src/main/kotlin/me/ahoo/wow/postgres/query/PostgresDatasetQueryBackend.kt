@@ -369,7 +369,19 @@ internal class PostgresDatasetQueryBackend(
     ) {
         private val query = admitted.query
         private val parameters = SqlParameters()
-        private val plan = PostgresDatasetAccessPlan.of(dataset, admitted, table, parameters, query.filter)
+        private val plan = PostgresDatasetAccessPlan.of(
+            dataset,
+            admitted,
+            table,
+            parameters,
+            query.filter,
+            postFloatGuards = { _, compiler ->
+                query.sort.map { compiler.columnOf(it.field) }
+                    .filter { it.family == PostgresDatasetTypeFamily.FLOAT }
+                    .distinctBy(PostgresDatasetColumn::name)
+                    .map { it to "Query result [${it.name}] must be finite." }
+            },
+        )
         private val effectiveTable = plan.effectiveTable
         private val filters = PostgresDatasetFilterCompiler(admitted, effectiveTable, parameters)
         private val columns: List<PostgresDatasetColumn> = selectedColumns(query.projection).map(effectiveTable::column)

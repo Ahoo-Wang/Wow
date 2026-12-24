@@ -54,6 +54,7 @@ import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.RelativeTimeFilter
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SpaceIdFilter
@@ -66,8 +67,10 @@ import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.resolve.ResolvedField
 import me.ahoo.wow.query.resolve.ignoreCase
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.epochMilliOrNull
+import me.ahoo.wow.query.schema.operationValues
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
@@ -100,13 +103,43 @@ internal class RecordScope(
  * matches nothing where it gives none.
  */
 internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val access: RowAccess? = null) {
+    /**
+     * Evaluates [filter] on [scope] using the same non-finite float rule as the SQL backends (#10747): non-float
+     * top-level `AND` conjuncts run first so rows excluded by an identity, tenant, or access filter never fail; on any
+     * surviving row, every float-capable field compared or computed by the remaining filter (including inside `OR`,
+     * `NOR`, and sibling `AND` float predicates) is verified finite before evaluating those predicates.
+     */
+    fun matches(
+        filter: FilterExpression,
+        scope: RecordScope,
+        nonFiniteMessage: (String) -> String = ::fieldNonFiniteMessage,
+    ): Boolean {
+        val conjuncts = ArrayList<FilterExpression>()
+        flattenAnd(filter, conjuncts)
+        val (floatConjuncts, nonFloatConjuncts) = conjuncts.partition { floatFieldsIn(it).isNotEmpty() }
+        if (nonFloatConjuncts.any { !evaluate(it, scope, nonFiniteMessage) }) return false
+        if (floatConjuncts.isEmpty()) return true
+        floatConjuncts.forEach { conjunct ->
+            floatFieldsIn(conjunct).forEach { field ->
+                if (scope.values(field).flattened().any(JsonNode::isNonFiniteNumber)) {
+                    throw QueryExecutionException(nonFiniteMessage(field.logicalField.path))
+                }
+            }
+        }
+        return floatConjuncts.all { evaluate(it, scope, nonFiniteMessage) }
+    }
+
     @Suppress("CyclomaticComplexMethod") // One exhaustive table: a branch per kind of filter.
-    fun matches(filter: FilterExpression, scope: RecordScope): Boolean = when (filter) {
+    private fun evaluate(
+        filter: FilterExpression,
+        scope: RecordScope,
+        nonFiniteMessage: (String) -> String,
+    ): Boolean = when (filter) {
         MatchAllFilter -> true
         MatchNoneFilter -> false
-        is AndFilter -> filter.operands.all { matches(it, scope) }
-        is OrFilter -> filter.operands.any { matches(it, scope) }
-        is NorFilter -> filter.operands.none { matches(it, scope) }
+        is AndFilter -> filter.operands.all { evaluate(it, scope, nonFiniteMessage) }
+        is OrFilter -> filter.operands.any { evaluate(it, scope, nonFiniteMessage) }
+        is NorFilter -> filter.operands.none { evaluate(it, scope, nonFiniteMessage) }
         is IdFilter -> system(filter, scope) == filter.value
         is IdsFilter -> system(filter, scope) in filter.values
         is AggregateIdFilter -> system(filter, scope) == filter.value
@@ -120,15 +153,65 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
         } else {
             val container = query.field(filter.field)
             scope.values(container).flattened().filter { it.isObject }
-                .any { matches(filter.predicate, scope.enter(container.physicalField, it)) }
+                .any { matches(filter.predicate, scope.enter(container.physicalField, it), nonFiniteMessage) }
         }
-        is ExpressionFilter -> expression(filter.expression, scope)?.let {
+        is ExpressionFilter -> evaluateExpression(filter.expression, scope, nonFiniteMessage)?.let {
             compare(it, filter.comparison, filter.value)
         } == true
         is SearchFilter -> throw QueryExecutionException("The in-memory backend grants no full-text search.")
         is RelativeTimeFilter -> throw QueryExecutionException("Relative time reaches a backend as a range.")
-        else -> field(filter, scope)
+        else -> field(filter, scope, nonFiniteMessage)
     }
+
+    private fun flattenAnd(filter: FilterExpression, target: MutableList<FilterExpression>) {
+        when (filter) {
+            MatchAllFilter -> Unit
+            is AndFilter -> filter.operands.forEach { flattenAnd(it, target) }
+            else -> target += filter
+        }
+    }
+
+    private fun floatFieldsIn(filter: FilterExpression): List<ResolvedField> {
+        val found = LinkedHashMap<String, ResolvedField>()
+        collectFloatFields(filter, found)
+        return found.values.toList()
+    }
+
+    private fun collectFloatFields(filter: FilterExpression, target: MutableMap<String, ResolvedField>) {
+        when (filter) {
+            is AndFilter -> filter.operands.forEach { collectFloatFields(it, target) }
+            is OrFilter -> filter.operands.forEach { collectFloatFields(it, target) }
+            is NorFilter -> filter.operands.forEach { collectFloatFields(it, target) }
+            is ExpressionFilter -> collectFloatFields(filter.expression, target)
+            is EqualFilter, is NotEqualFilter, is InFilter, is NotInFilter, is ContainsAllFilter,
+            is GreaterThanFilter, is GreaterThanOrEqualFilter, is LessThanFilter, is LessThanOrEqualFilter,
+            is BetweenFilter,
+            -> {
+                val resolved = query.field(filter.field)
+                if (mayHoldFloat(resolved)) target.putIfAbsent(resolved.logicalField.path, resolved)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun collectFloatFields(expression: AggregationExpression, target: MutableMap<String, ResolvedField>) {
+        when (expression) {
+            is AggregationExpression.Field -> {
+                val resolved = query.field(expression.field)
+                if (mayHoldFloat(resolved)) target.putIfAbsent(resolved.logicalField.path, resolved)
+            }
+            is AggregationExpression.Binary -> {
+                collectFloatFields(expression.left, target)
+                collectFloatFields(expression.right, target)
+            }
+            is AggregationExpression.Constant, is AggregationExpression.DateDiff -> Unit
+        }
+    }
+
+    private fun mayHoldFloat(field: ResolvedField): Boolean =
+        field.definition.value.operationValues().any {
+            it.kind == QueryValueKind.SCALAR && (it.valueTypes.isEmpty() || QueryValueType.DECIMAL in it.valueTypes)
+        }
 
     private fun system(filter: FilterExpression, scope: RecordScope): String? =
         scope.record.valuesAt(
@@ -158,14 +241,29 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
         else -> throw QueryExecutionException("An access restriction compares no [${predicate.operator}].")
     }
 
-    private fun field(filter: FilterExpression, scope: RecordScope): Boolean {
+    private fun field(
+        filter: FilterExpression,
+        scope: RecordScope,
+        nonFiniteMessage: (String) -> String,
+    ): Boolean {
         val predicate = checkNotNull(filter as? FieldPredicate)
         val field = query.field(predicate.field)
         val values = scope.values(field)
         if ((filter is ExistsFilter || filter is NotExistsFilter) && builtInAccess(predicate.field)) {
             return values.any { !it.isNull } == (filter is ExistsFilter)
         }
+        if (readsNumericValue(filter) && values.flattened().any(JsonNode::isNonFiniteNumber)) {
+            throw QueryExecutionException(nonFiniteMessage(field.logicalField.path))
+        }
         return compare(filter, values, field.temporal)
+    }
+
+    private fun readsNumericValue(filter: FilterExpression): Boolean = when (filter) {
+        is EqualFilter, is NotEqualFilter, is InFilter, is NotInFilter, is ContainsAllFilter,
+        is GreaterThanFilter, is GreaterThanOrEqualFilter, is LessThanFilter, is LessThanOrEqualFilter,
+        is BetweenFilter,
+        -> true
+        else -> false
     }
 
     /**
@@ -264,25 +362,33 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
     }
 
     /**
-     * The value of an aggregation [expression] here, or `null` when a field it reads holds no single number or a
-     * division is by zero.
+     * The value of an aggregation [expression] here, or `null` when a field it reads holds no single number, a division
+     * is by zero, or arithmetic over finite inputs overflows the double range. A stored non-finite float value fails
+     * immediately with [nonFiniteMessage] rather than collapsing to `null`.
      */
-    fun expression(expression: AggregationExpression, scope: RecordScope): Double? = when (expression) {
-        is AggregationExpression.Field -> scope.values(query.field(expression.field)).singleOrNull()?.numberOrNull()
+    fun expression(
+        expression: AggregationExpression,
+        scope: RecordScope,
+        nonFiniteMessage: (String) -> String = ::fieldNonFiniteMessage,
+    ): Double? = evaluateExpression(expression, scope, nonFiniteMessage)
+
+    private fun evaluateExpression(
+        expression: AggregationExpression,
+        scope: RecordScope,
+        nonFiniteMessage: (String) -> String,
+    ): Double? = when (expression) {
+        is AggregationExpression.Field -> {
+            val number = scope.values(query.field(expression.field)).singleOrNull()?.numberOrNull()
+            if (number != null && !number.isFinite()) {
+                throw QueryExecutionException(nonFiniteMessage(expression.field.path))
+            }
+            number
+        }
         is AggregationExpression.Constant -> expression.value
         is AggregationExpression.Binary -> {
-            val left = expression(expression.left, scope)
-            val right = expression(expression.right, scope)
-            if (left == null || right == null) {
-                null
-            } else {
-                when (expression.operator) {
-                    AggregationExpressionOperator.ADD -> left + right
-                    AggregationExpressionOperator.SUBTRACT -> left - right
-                    AggregationExpressionOperator.MULTIPLY -> left * right
-                    AggregationExpressionOperator.DIVIDE -> if (right == 0.0) null else left / right
-                }?.takeIf { it.isFinite() }
-            }
+            val left = evaluateExpression(expression.left, scope, nonFiniteMessage)
+            val right = evaluateExpression(expression.right, scope, nonFiniteMessage)
+            if (left == null || right == null) null else binary(expression.operator, left, right)
         }
         is AggregationExpression.DateDiff -> {
             val from = instant(expression.from, scope)
@@ -291,6 +397,13 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
         }
     }
 
+    private fun binary(operator: AggregationExpressionOperator, left: Double, right: Double): Double? = when (operator) {
+        AggregationExpressionOperator.ADD -> left + right
+        AggregationExpressionOperator.SUBTRACT -> left - right
+        AggregationExpressionOperator.MULTIPLY -> left * right
+        AggregationExpressionOperator.DIVIDE -> if (right == 0.0) null else left / right
+    }?.takeIf { it.isFinite() }
+
     /** The instant [field] holds here, in epoch milliseconds. */
     fun instant(field: QueryField<*>, scope: RecordScope): Long? {
         val resolved = query.field(field)
@@ -298,6 +411,8 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
     }
 
     companion object {
+        fun fieldNonFiniteMessage(field: String): String = "Query result [$field] must be finite."
+
         fun compare(left: Double, operator: ComparisonOperator, right: Double): Boolean = when (operator) {
             ComparisonOperator.EQ -> left == right
             ComparisonOperator.NE -> left != right
