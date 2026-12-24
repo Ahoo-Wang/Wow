@@ -21,6 +21,7 @@ import type {
 } from '../../model/index.js';
 import type { ViewEngine, ViewRuntime } from '../../runtime/index.js';
 import { stopsSave } from '../../runtime/dashboard/panels.js';
+import { drawnIssues } from '../../runtime/drawnIssues.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import { useFilterEditor, useViewRuntime } from '../../react/index.js';
 import { settleOpenConditions } from '../../react/openConditions.js';
@@ -28,7 +29,12 @@ import { useHeldAutoRun } from '../../react/workbench/autoRun.js';
 import { analysisReading } from '../analysis/AnalysisToolbar.js';
 import { ignore } from '../analysis/VisualizationPanel.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
-import { ErrorStrip, QueryStrip, WarningStrip } from '../kit/StatusStrip.js';
+import {
+  ErrorStrip,
+  NoteStrip,
+  QueryStrip,
+  WarningStrip,
+} from '../kit/StatusStrip.js';
 import { Button } from '../components/button.js';
 import {
   Dialog,
@@ -333,56 +339,58 @@ function NewAnalysisForm({
               'label.panel.new-analysis.close-visualization',
             )}
           >
-            {parts => (
-              <div className="fve:flex fve:min-w-0 fve:flex-col fve:gap-4">
-                <ErrorStrip
-                  issues={filter.unmarked.map(parts.nameIssue ?? same)}
-                  action={
-                    typeof parts.errorAction === 'function'
-                      ? parts.errorAction(true)
-                      : parts.errorAction
-                  }
-                />
-                <WarningStrip
-                  issues={state.issues
-                    .filter(found => found.severity === 'warning')
-                    .map(parts.nameIssue ?? same)}
-                />
-                <div data-slot="new-analysis-tray">{parts.editor}</div>
-                <div className="fve:flex fve:min-w-0 fve:gap-4">
-                  {parts.panel && (
-                    <aside
-                      data-slot="new-analysis-panel"
-                      className="fve:w-72 fve:flex-none fve:border-r fve:pr-4"
-                    >
-                      {parts.panel}
-                    </aside>
-                  )}
-                  <div className="fve:min-w-0 fve:flex-1">
-                    <ShellResult
-                      framed
-                      slots={parts.resultSlots}
-                      toolbar={parts.toolbar}
-                      strip={
-                        state.query.status === 'error' &&
-                        state.query.error && (
-                          <QueryStrip
-                            error={state.query.error}
-                            stale={state.result !== null}
-                            conditionsChanged={
-                              state.query.conditionsChanged === true
-                            }
-                            onRetry={() => runtime.refresh()}
-                          />
-                        )
-                      }
-                      result={parts.result}
-                      resetKeys={[runtime.id]}
-                    />
+            {parts => {
+              const said = drawnIssues(state)
+                .filter(found => !parts.besideResult?.includes(found.code))
+                .map(parts.nameIssue ?? same);
+              return (
+                <div className="fve:flex fve:min-w-0 fve:flex-col fve:gap-4">
+                  <ErrorStrip
+                    issues={filter.unmarked.map(parts.nameIssue ?? same)}
+                    action={
+                      typeof parts.errorAction === 'function'
+                        ? parts.errorAction(true)
+                        : parts.errorAction
+                    }
+                  />
+                  <WarningStrip issues={said} />
+                  <NoteStrip issues={said} />
+                  <div data-slot="new-analysis-tray">{parts.editor}</div>
+                  <div className="fve:flex fve:min-w-0 fve:gap-4">
+                    {parts.panel && (
+                      <aside
+                        data-slot="new-analysis-panel"
+                        className="fve:w-72 fve:flex-none fve:border-r fve:pr-4"
+                      >
+                        {parts.panel}
+                      </aside>
+                    )}
+                    <div className="fve:min-w-0 fve:flex-1">
+                      <ShellResult
+                        framed
+                        slots={parts.resultSlots}
+                        toolbar={parts.toolbar}
+                        strip={
+                          state.query.status === 'error' &&
+                          state.query.error && (
+                            <QueryStrip
+                              error={state.query.error}
+                              stale={state.result !== null}
+                              conditionsChanged={
+                                state.query.conditionsChanged === true
+                              }
+                              onRetry={() => runtime.refresh()}
+                            />
+                          )
+                        }
+                        result={parts.result}
+                        resetKeys={[runtime.id]}
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
+              );
+            }}
           </AnalysisParts>
         )}
       </div>
