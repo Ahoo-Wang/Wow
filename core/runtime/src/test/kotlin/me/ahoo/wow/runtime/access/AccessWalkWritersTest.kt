@@ -59,18 +59,22 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -462,6 +466,59 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                     history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
                 }
             }
+        }
+
+    @Test
+    fun `a walk claimed again after a run looked at the writers waits until they passed its own heads`(): Unit =
+        runBlocking {
+            val raised = revisedDocumentModel()
+            val ref = raised.type.ref("tenant", "d-1")
+            val schema = AccessSchema.of(raised)
+            val log = InMemoryEventLog(partitions = 1)
+            val checkpoints = InMemoryCheckpointStore()
+            val passed = suspend {
+                checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, checkNotNull(log.head(0)))
+            }
+            val held = InMemoryLeaseStore()
+            // What comes between a run's look at the writers and its first page.
+            var meanwhile: suspend () -> Unit = {}
+            val leases = object : LeaseStore by held {
+                override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
+                    meanwhile.also { meanwhile = {} }()
+                    return held.acquire(group, partition, owner, ttl)
+                }
+            }
+            fun node(id: String) = AccessWalking(
+                "office",
+                OFFICE,
+                id,
+                listOf(raised),
+                Kernel(log),
+                { log },
+                leases,
+                options,
+                progressOf = { LogProgress(OFFICE, log, checkpoints, InMemoryFailureLedger()) },
+                time = walkTime,
+            )
+
+            val walking = node("n-1")
+            val stamping = AccessStamping("office", listOf(raised), Kernel(log), { log }, options, walking).subscription
+            appendStamped(log, ref, 1, "sales")
+            passed()
+            lateinit var read: LogEntry
+            meanwhile = {
+                appendStamped(log, ref, 2, "legal")
+                read = log.readEntries(ref, 2).toList().single()
+                log.claim(raised.type, AccessWalk(schema, mapOf(0 to 2L)), expected = schema).assert().isTrue()
+            }
+            walking.maintain().assert().isFalse()
+            // `wow.access` handles the commit it had read by then; the walk is left for any node.
+            stamping.handle(stamping.decoder.decode(read.stream, read.position, null))
+            passed()
+            node("n-2").maintain().assert().isFalse()
+            checkNotNull(log.walk(raised.type)).completed.assert().isTrue()
+            val expected = AccessValues.ofStream(mapOf("department" to "new-legal"), Scope("alice"))
+            log.read(ref).toList().map { it.access }.assert().containsExactly(expected, expected)
         }
 
     @Test

@@ -585,7 +585,7 @@ While ClickHouse cannot be reached or cannot take writes (a refused or timed-out
 
 The sink is a subscription with checkpoints of its own, so the warehouse is never the only copy of anything: a new generation of the sink fills it again from the log, from the beginning.
 
-1. Wait until `wow.access.walk.pending` reads `1` for none of the aggregate types the sink writes. When that cannot wait, stop every node and start them all in step 4 instead of rolling them, at the earliest a minute after the last node of another access schema stopped ([Access attributes](./replay#access-attributes)).
+1. Wait until `wow.access.walk.pending` reads `1` for none of the aggregate types the sink writes. When that cannot wait, stop every node and start them all in step 4 instead of rolling them; after a node of another access schema stopped, only once a node has logged that the walk is claimed ([Access attributes](./replay#access-attributes)).
 2. Drop the sink's tables and views ([The tables](#the-tables)) of the aggregate types to fill again, or the sink's database.
 3. Raise `wow.clickhouse.sink.generation` above every generation that ran: by one, 2 by default.
 4. Roll the nodes.

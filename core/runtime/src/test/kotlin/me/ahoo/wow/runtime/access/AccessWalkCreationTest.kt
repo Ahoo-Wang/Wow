@@ -146,6 +146,23 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
         }
 
     @Test
+    fun `a type whose first append comes after an older schema's nodes left is not walked`(): Unit = runBlocking {
+        val log = InMemoryEventLog()
+        val leases = InMemoryLeaseStore()
+        val walking = walking(log, leases)
+        walking.serve()
+        leases.olderNode()
+        walking.maintain()
+        leases.leave("service", "n-0", members)
+        walking.maintain()
+        committed(log, listOf("d-1", "d-2"), "sales")
+        repeat(4) { walking.maintain().assert().isFalse() }
+        log.walk(type).assert().isEqualTo(AccessWalk.created(schema))
+        walking.pending(type).assert().isFalse()
+        walked().assert().isEmpty()
+    }
+
+    @Test
     fun `of two nodes of the schema that stays, the second takes the walk the first claimed again, and walks nothing`(): Unit =
         runBlocking {
             val log = InMemoryEventLog()

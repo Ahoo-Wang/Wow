@@ -443,7 +443,10 @@ class AccessWalking(
         return true
     }
 
-    /** Refreshes the recorded walk of [type] under [lease], releasing it when completed, moved to another schema or absent. */
+    /**
+     * The walk of [type] recorded now, to walk under [lease]; null, the lease given back, when it is completed, another
+     * schema's or absent, or claimed again since the run took up [start] and its heads not passed by the writers yet.
+     */
     private suspend fun currentWalk(
         type: AggregateType,
         start: AccessWalk,
@@ -451,10 +454,8 @@ class AccessWalking(
         lease: LeaseGroup,
     ): AccessWalk? {
         val current = walks.walk(type)?.also { claims.recorded(type, it) }
-        if (current == null || current.schema != start.schema || current.completed) {
-            leases.release(lease, 0, node)
-            return null
-        }
+            ?.takeIf { it.schema == start.schema && !it.completed && writers.ready(type, it) }
+        if (current == null) leases.release(lease, 0, node)
         return current
     }
 

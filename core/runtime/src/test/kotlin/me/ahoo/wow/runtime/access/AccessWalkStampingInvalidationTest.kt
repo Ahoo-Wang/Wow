@@ -30,6 +30,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.snapshot.LogProgress
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
@@ -210,8 +211,10 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
         runBlocking {
             val log = InMemoryEventLog()
             val reads = AtomicInteger()
+            var down = false
             val counted = object : EventLog by log, AccessWalks by log {
                 override suspend fun walk(type: AggregateType): AccessWalk? {
+                    if (down) throw StorageUnavailableException("The store is down.")
                     reads.incrementAndGet()
                     return log.walk(type)
                 }
@@ -228,7 +231,12 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             walking.pending(type).assert().isFalse()
             walking.unsettled(type).assert().isTrue()
 
+            // A run that fails to read it leaves it so.
             walkTime += 1.seconds
+            down = true
+            runCatching { walking.maintain() }.isFailure.assert().isTrue()
+            walking.unsettled(type).assert().isTrue()
+            down = false
             repeat(3) { walking.maintain().assert().isFalse() }
             reads.get().assert().isEqualTo(4)
             walking.unsettled(type).assert().isFalse()

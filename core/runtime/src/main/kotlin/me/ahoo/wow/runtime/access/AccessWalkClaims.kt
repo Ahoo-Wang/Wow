@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.access
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -157,21 +158,49 @@ internal class AccessWalkClaims(
      * the first run that sees none left claims the walk again over the log's new heads: a walk still under way stops at
      * its next page, since the new one covers all it had left. It rests on a node of this schema that saw the other and
      * still runs then: every node up all the while saw it ([AccessMembership]), and one that starts later reads that
-     * claim: until it is [settled], it reads a completed walk too.
+     * claim: until it is [settled], it reads a completed walk too. So a walk under way is not left to complete first,
+     * though it starts over each time while nodes of another schema keep coming back, and stays [pending]: until it
+     * completed, the crossing would be known to this node alone.
+     *
+     * A type whose log store fails holds back no other type's claim: the first failure is thrown once all are done.
      */
     suspend fun refresh() {
         val settles = (since ?: time.markNow().also { since = it }).elapsedNow() >= settling
+        val failed = LinkedHashMap<AggregateType, Exception>()
         schemas.forEach { (type, schema) ->
-            if (ownWalk(type)?.completed != true) {
-                claim(type, schema)
-            } else if (unsettled(type)) {
-                walksOf(type)?.walk(type)?.let { recorded(type, it) }
+            attempt(type, failed) {
+                if (ownWalk(type)?.completed != true) {
+                    claim(type, schema)
+                } else if (unsettled(type)) {
+                    walksOf(type)?.walk(type)?.let { recorded(type, it) }
+                }
             }
         }
         val mixed = look()
-        crossed.filterKeys { it !in mixed }.forEach { (type, crossing) -> reclaim(type, crossing) }
+        crossed.filterKeys { it !in mixed && it !in failed }.forEach { (type, crossing) ->
+            attempt(type, failed) { reclaim(type, crossing) }
+        }
+        failed.values.firstOrNull()?.let { throw it }
         if (settles) {
             settled = true
+        }
+    }
+
+    /** Runs [work] on [type], keeping its failure in [failed]. */
+    private suspend fun attempt(
+        type: AggregateType,
+        failed: MutableMap<AggregateType, Exception>,
+        work: suspend () -> Unit,
+    ) {
+        try {
+            work()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Thrown once the other types are done ([refresh]).
+            failure: Exception,
+        ) {
+            failed[type] = failure
         }
     }
 
@@ -202,9 +231,16 @@ internal class AccessWalkClaims(
      * another was claimed since, by another node that saw the crossing, and is taken as it is. The crossing goes once
      * the store took the claim, so a failure leaves the type [pending] and the next run claims. Nodes that find the same
      * heads, no stream being appended since, or that knew no walk, each claim it once, within a run of one another.
+     * A type still without a store was not crossed: no node of another schema is left to append to one.
      */
     private suspend fun reclaim(type: AggregateType, crossing: Crossing) {
-        val walk = ownWalk(type) ?: return
+        val walk = ownWalk(type)
+        if (walk == null) {
+            if (!checkNotNull(walksOf(type)).holds(type)) {
+                crossed.remove(type, crossing)
+            }
+            return
+        }
         if (crossing.heads == null || crossing.heads == walk.heads) {
             record(type, checkNotNull(walksOf(type)), walk.schema, expected = walk.schema)
         }

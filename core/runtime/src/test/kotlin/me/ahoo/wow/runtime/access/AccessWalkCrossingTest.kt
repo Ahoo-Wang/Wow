@@ -16,7 +16,12 @@ package me.ahoo.wow.runtime.access
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -228,6 +233,109 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         }
         history(log, "d-2").assert().containsExactly(access("hr"))
     }
+
+    @Test
+    fun `a log store that is down holds back the claims of its own types alone, whatever their order`(): Unit =
+        runBlocking {
+            val letter = aggregate<Document>("office", "letter") {
+                initial { Document(it.id) }
+                decide<Move>(Creation.ALLOWED) { _, command -> Decision.events(Moved(command.department)) }
+                evolve<Moved> { department = it.department }
+                access(department) { it.department }
+            }
+            for (models in listOf(listOf(model, letter), listOf(letter, model))) {
+                val order = models.joinToString { it.type.name }
+                val leases = InMemoryLeaseStore()
+                val documents = InMemoryEventLog()
+                val letters = InMemoryEventLog()
+                var down = false
+                val lettersStore = object : EventLog by letters, AccessWalks by letters {
+                    override suspend fun walk(type: AggregateType): AccessWalk? {
+                        if (down) throw StorageUnavailableException("The letters' store is down.")
+                        return letters.walk(type)
+                    }
+                }
+                val logOf = { of: AggregateType -> if (of == type) documents else lettersStore }
+                fun node(id: String) = AccessWalking(
+                    "office",
+                    LeaseGroup.of("service", "office"),
+                    id,
+                    models,
+                    Kernel(documents),
+                    logOf,
+                    leases,
+                    options,
+                    time = walkTime,
+                )
+                unstamped(documents, listOf("d-1"), "sales")
+                val ref = letter.type.ref("tenant", "l-1")
+                Kernel(letters).execute(letter, Command("c-1", "r-1", ref, Move("sales"), scope = Scope("alice")))
+                val staying = node("n-1")
+                staying.maintain().assert().isFalse()
+                staying.pending(type).assert().isFalse()
+                val lettersWalk = letters.walk(letter.type)
+
+                // A node of another schema of both types comes and goes while the letters' store is down.
+                down = true
+                val served = models.map { "${it.type.name}@${AccessSchema.hashOf(older)}" }.toSet()
+                leases.heartbeat("service", "n-0", "n-0", 30.seconds, served, members)
+                unstamped(documents, listOf("d-2"), "hr")
+                val run = suspend { runCatching { staying.maintain() }.exceptionOrNull() }
+                run().assert().describedAs(order).isInstanceOf(StorageUnavailableException::class.java)
+                leases.leave("service", "n-0", members)
+                run().assert().describedAs(order).isInstanceOf(StorageUnavailableException::class.java)
+                // A walk that could not be read is not claimed again on what the node knew of it.
+                letters.walk(letter.type).assert().isEqualTo(lettersWalk)
+
+                // The log records the documents' walk that is left: a node that starts then runs it.
+                staying.stop()
+                down = false
+                val successor = node("n-2")
+                repeat(2) { successor.maintain() }
+                successor.pending(type).assert().describedAs(order).isFalse()
+                history(documents, "d-2").assert().describedAs(order).containsExactly(access("hr"))
+            }
+        }
+
+    @Test
+    fun `a node of another schema that comes after another node claimed the walk again has it claimed once more`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            val leases = InMemoryLeaseStore()
+            unstamped(log, listOf("d-1"), "sales")
+            fun node(id: String) = AccessWalking(
+                "office",
+                LeaseGroup.of("service", "office"),
+                id,
+                listOf(model),
+                Kernel(log),
+                { log },
+                leases,
+                options,
+                time = walkTime,
+            )
+            val first = node("n-1")
+            val second = node("n-2")
+            listOf(first, second).forEach { it.maintain() }
+            leases.olderNode()
+            unstamped(log, listOf("d-2"), "hr")
+            listOf(first, second).forEach { it.maintain() }
+            leases.leave("service", "n-0", members)
+            // The second claims the walk again, completes it and stops, before the first's next run.
+            second.maintain().assert().isFalse()
+            second.stop()
+            log.walk(type)!!.walked.assert().isEqualTo(2L)
+
+            // The first sees the next one with that walk recorded.
+            leases.olderNode()
+            first.maintain().assert().isFalse()
+            unstamped(log, listOf("d-3"), "legal")
+            leases.leave("service", "n-0", members)
+            first.maintain().assert().isFalse()
+            first.pending(type).assert().isFalse()
+            log.walk(type)!!.walked.assert().isEqualTo(3L)
+            history(log, "d-3").assert().containsExactly(access("legal"))
+        }
 
     @Test
     fun `a second node adopts an in-flight second walk without starting a third`(): Unit = runBlocking {
