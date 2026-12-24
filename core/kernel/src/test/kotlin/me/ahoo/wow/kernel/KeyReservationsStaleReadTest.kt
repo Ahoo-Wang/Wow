@@ -28,6 +28,8 @@ import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What a deposed MongoDB primary answers a plain read: the row as it was. A write finds out, its text being another; what
@@ -112,6 +114,18 @@ class KeyReservationsStaleReadTest {
         }
         assertThrows<IllegalArgumentException> {
             runBlocking { ReservationRows(rows).import(scope, key.digest, other) }
+        }
+        deposed.writes.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a non-positive time to live is refused before touching the store`(): Unit = runBlocking {
+        for (bad in listOf(Duration.ZERO, (-1).seconds)) {
+            assertThrows<IllegalArgumentException> {
+                runBlocking {
+                    KeyReservations(deposed, InMemoryEventLog(partitions = 1), ttl = bad).reserve(scope, key, hold)
+                }
+            }
         }
         deposed.writes.assert().isEqualTo(0)
     }

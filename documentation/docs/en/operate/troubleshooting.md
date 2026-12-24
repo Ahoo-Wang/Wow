@@ -74,7 +74,7 @@ The host refuses to start rather than run with a setting that would quietly do t
 The built-in `wow.reservation` subscription parks an aggregate at once, marked unrecoverable, when a commit of it reserved a [unique key](../guide/unique-keys) that is no longer its own, though the aggregate never released it. An expired reservation does not cause this; a row of `wow_reservation__…` changed or removed by hand can. The entry's other keys are settled first. The reason names the key's namespace, the aggregate, and the aggregate that holds the key now, or says that no aggregate holds it, but never the key: read the value from the aggregate's state. No retry gets the key back by itself. Decide which aggregate keeps the value:
 
 - **The other one, or neither:** send the parked aggregate a command whose decision releases the key, such as a rename, then retry the entry. The key it has released since is no longer lost.
-- **The parked one:** where another aggregate holds the key, have that one release it first. Then send the parked aggregate a command that reserves the key again, and skip the entry.
+- **The parked one:** where another aggregate holds the key, have that one release it first. Then skip the parked entry and send the parked aggregate a command that reserves the key again so `wow.reservation` confirms the new commit into `conf` (reserving first and skipping after skips the new commit too, leaving the key protected only by its hold).
 
 ## A subscription starts over after a deploy
 

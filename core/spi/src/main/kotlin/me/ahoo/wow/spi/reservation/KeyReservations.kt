@@ -115,7 +115,9 @@ class KeyReservations(
         version: Int,
         hold: String,
     ): Confirmation = rows.retrying(scope) {
-        val row = rows.read(scope, key.digest)?.takeIf { it.has(hold) } ?: rows.read(scope, key.digest, majority = true)
+        val row = rows.read(scope, key.digest)?.takeIf {
+            it.has(hold) && (it.conf == null || it.conf.owner == owner)
+        } ?: rows.read(scope, key.digest, majority = true)
         val holder = row?.conf?.owner
         when {
             holder == owner && !row.has(hold) -> Confirmation.HELD
