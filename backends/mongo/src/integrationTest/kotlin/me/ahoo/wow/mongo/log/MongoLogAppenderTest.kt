@@ -30,6 +30,8 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.CountedMongo
+import me.ahoo.wow.mongo.unwritten
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
@@ -69,53 +71,6 @@ class MongoLogAppenderTest : MongoLogFixtures() {
         }
 
     @Test
-    fun `a stream appended alone after part of its group committed is unknown when the server refuses it`(): Unit =
-        runBlocking {
-            // The driver refuses the oversized document as it reaches it, so the streams around it are appended
-            // again, each alone: the last one's insert is refused once the first one committed.
-            val context = MongoLogFixture.newContext()
-            val refused = wroteNothing()
-            val client = faulty { document: Document, insert: () -> Unit ->
-                if (!document.containsKey(MongoEventLog.GAP) && document.toJson().contains("after")) throw refused
-                insert()
-            }
-            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
-            val type = AggregateType(context, "order")
-            val big = oversized(stream(type.ref("tenant", "big")))
-            val outcomes = log.appendAll(
-                listOf(
-                    Append.of(stream(type.ref("tenant", "before"))),
-                    Append.of(big),
-                    Append.of(stream(type.ref("tenant", "after"))),
-                    Append.of(stream(type.ref("tenant", "last"))),
-                ),
-            )
-            outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            outcomes[1].assert().isInstanceOf(AppendOutcome.Rejected::class.java)
-            // The refused stream and the one after it, which is not tried, are unknown.
-            (outcomes[2] as AppendOutcome.Unknown).cause.assert().isSameAs(refused)
-            (outcomes[3] as AppendOutcome.Unknown).cause.assert().isSameAs(refused)
-            MongoLogFixture.log(1, context).read(type.ref("tenant", "last")).toList().assert().isEmpty()
-        }
-
-    @Test
-    fun `a stream appended alone that the server refuses while nothing of the group committed is thrown`(): Unit =
-        runBlocking {
-            val context = MongoLogFixture.newContext()
-            val refused = wroteNothing()
-            val client = faulty { document: Document, insert: () -> Unit ->
-                if (!document.containsKey(MongoEventLog.GAP) && document.toJson().contains("after")) throw refused
-                insert()
-            }
-            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
-            val type = AggregateType(context, "order")
-            // The oversized stream is refused before anything is written, and the stream after it fails alone.
-            val big = oversized(stream(type.ref("tenant", "big")))
-            val streams = listOf(Append.of(big), Append.of(stream(type.ref("tenant", "after"))))
-            assertThrownBy<MongoException> { runBlocking { log.appendAll(streams) } }.isSameAs(refused)
-        }
-
-    @Test
     fun `a group member appended again alone that meets a closed client is unknown, its committed member committed`(): Unit =
         runBlocking {
             // Another node seals the second member's position before the group's insert reaches it, so it is appended
@@ -151,7 +106,8 @@ class MongoLogAppenderTest : MongoLogFixtures() {
             val outcomes = log.appendAll(group(context, "a", "b"))
 
             outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            (outcomes[1] as AppendOutcome.Unknown).cause.assert().isInstanceOf(IllegalStateException::class.java)
+            // The group's insert was sent with it: no failure after that says that it is not in the log (#10880).
+            (outcomes[1] as AppendOutcome.Unknown).cause.assert().isInstanceOf(StorageUnavailableException::class.java)
         }
 
     @Test
@@ -224,7 +180,7 @@ class MongoLogAppenderTest : MongoLogFixtures() {
             val outcomes = log.appendAll(listOf(Append.of(order), Append.of(item)))
 
             outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            (outcomes[1] as AppendOutcome.Unknown).cause.assert().isInstanceOf(IllegalStateException::class.java)
+            outcomes[1].unwritten<StorageUnavailableException>()
         }
 
     @Test
@@ -436,7 +392,7 @@ class MongoLogAppenderTest : MongoLogFixtures() {
         }
 
     @Test
-    fun `a group the server refuses is thrown, and placeholders take its sequences`(): Unit = runBlocking {
+    fun `a group the server refuses is unwritable, and placeholders take its sequences`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext()
         var refuse = true
         val client = faulty(many = { documents, insert ->
@@ -447,13 +403,13 @@ class MongoLogAppenderTest : MongoLogFixtures() {
             insert(documents)
         })
         val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
-        assertThrownBy<MongoException> { runBlocking { log.appendAll(group(context, "a", "b")) } }
+        log.appendAll(group(context, "a", "b")).assert().hasSize(2).allSatisfy { it.unwritten<MongoException>() }
         log.append(group(context, "c").single().stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
         tailed(log, 1).single().stream.ref.id.assert().isEqualTo("c")
     }
 
     @Test
-    fun `an insert that wrote nothing is thrown, any other failure unknown, each with its sequence filled`(): Unit =
+    fun `an insert that wrote nothing is unwritable, any other failure unknown, each with its sequence filled`(): Unit =
         runBlocking {
             val context = MongoLogFixture.newContext()
             val failures = ArrayDeque<RuntimeException>(
@@ -464,7 +420,7 @@ class MongoLogAppenderTest : MongoLogFixtures() {
                 insert()
             }
             val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
-            assertThrownBy<MongoException> { runBlocking { log.append(group(context, "a").single().stream) } }
+            log.append(group(context, "a").single().stream).unwritten<MongoException>()
             // Not the driver's, and nothing says it came before the send: main threw it (#8079).
             log.append(group(context, "b").single().stream).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
             log.append(group(context, "c").single().stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)

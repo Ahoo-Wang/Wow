@@ -486,18 +486,20 @@ class ElasticsearchEventSink internal constructor(
         return IllegalStateException(ElasticsearchIndices.missingAlias(index))
     }
 
-    /** Makes sure of the events index, once, as the DDL mode says. */
+    /**
+     * Makes sure of the events index, once, as the DDL mode says; under `none` again while it does not exist, as a later
+     * version of Wow may make it in another layout.
+     */
     suspend fun prepare() {
         checkServerVersion()
         if (ensured) return
-        indices.ensure(
+        ensured = indices.ensure(
             index,
             ElasticsearchEventIndex.KIND,
             ElasticsearchEventIndex.FORMAT,
             ElasticsearchEventIndex.DEFINITION,
             ddl,
-        )
-        ensured = true
+        ) == ElasticsearchIndices.Ensured.PRESENT
     }
 
     private fun create(record: StateEventRecord): BulkOperation = BulkOperation.of { operation ->

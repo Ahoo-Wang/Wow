@@ -51,7 +51,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Under `ddl: none` the unique keys are looked for before a write that may insert into a collection (#7545), and only
- * then: a node's start, a read, a cancel and a find check nothing, as on any other mode, so a type that never wrote
+ * then: a node's start, a read, a cancel and a find look for none, as on any other mode, so a type that never wrote
  * needs no collection; a write refused for its keys leaves no record in the registries; and the listing keeps to the
  * bound of the call that makes it.
  */
@@ -118,9 +118,7 @@ class MongoNoneWritesOnlyTest {
             val database = newDatabase()
             val context = MongoLogFixture.newContext("none")
             val log = log(database, context, Ddl.NONE)
-            assertThrownBy<IllegalStateException> {
-                runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
-            }
+            log.append(stream(AggregateType(context, ORDER).ref("t", "a"))).unwritten<IllegalStateException>()
             val timers = timers(database, context, Ddl.NONE)
             assertThrownBy<IllegalStateException> {
                 runBlocking { timers.put(timer(AggregateType(context, ORDER).ref("t", "o-1"))) }

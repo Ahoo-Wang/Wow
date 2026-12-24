@@ -22,7 +22,7 @@ import com.mongodb.client.model.ReturnDocument
 import com.mongodb.client.model.Updates
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.wire.WireNames
-import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.MongoVerifiedFormats
 import me.ahoo.wow.mongo.anyClosing
 import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.FORMAT
@@ -55,13 +55,22 @@ internal class MongoSnapshotTables(
     private val store: String,
 ) {
     /**
+     * The store's collections whose format was found readable, the registry among them: under `ddl: none`, one that does
+     * not exist yet is not.
+     */
+    val formats = MongoVerifiedFormats(database, FORMAT, ddl)
+
+    /**
      * The registry, its format record claimed before this store first reads or writes it: a revision's claim may come
      * before any snapshot collection is made sure of, and its insert would create the registry without its record.
      */
-    private val tables: MongoCollection<Document> by lazy {
-        MongoFormat.claim(database, TABLES, FORMAT, ddl)
+    private val claimed: MongoCollection<Document> by lazy {
+        formats.claim(TABLES)
         database.getCollection(TABLES)
     }
+
+    /** [claimed], its format checked again while it does not exist ([MongoVerifiedFormats]). */
+    private val tables: MongoCollection<Document> get() = claimed.also { formats.check(TABLES) }
 
     /**
      * The record of [structure]'s collection; one whose collection or owner index is missing, while this store manages

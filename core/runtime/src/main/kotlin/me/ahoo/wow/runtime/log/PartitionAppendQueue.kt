@@ -120,12 +120,13 @@ class AppendQueueOptions @InternalWowApi constructor(
  * Each caller gets its own stream's outcome, as [EventLog.appendAll] returns it: a conflict or a duplicate of one
  * stream does not fail the others. The streams of one aggregate that one call hands over (a kernel's batch)
  * queue as one unit and go into one batch together, so the log commits them as a prefix; a unit of an
- * aggregate already in the batch waits for the next one, so appends of one aggregate keep their order. A batch whose [EventLog.appendAll]
- * throws fails each of its callers with that exception, as a failing [EventLog.append] would; the lane goes on with
- * the next batch. A caller cancelled before its log call starts withdraws its unit, and a unit carrying an
- * [AppendDeadline] that passes before its log call starts is answered [AppendOutcome.Unwritable] with
- * [AppendDeadlineExceededException] without calling the log (#8524). Once its log call starts, the append completes
- * whatever the caller does.
+ * aggregate already in the batch waits for the next one, so appends of one aggregate keep their order. A batch whose
+ * [EventLog.appendAll] throws throws that at each of its callers, as a throwing [EventLog.append] would, and tells
+ * them as little: any of its streams may have been written. The lane goes on with the next batch. A unit that surely
+ * never reached the log is answered [AppendOutcome.Unwritable] instead: one carrying an [AppendDeadline] that passes
+ * before its log call starts, with [AppendDeadlineExceededException] (#8524), and one handed to a queue that is closed.
+ * A caller cancelled before its log call starts withdraws its unit; once it starts, the append completes whatever the
+ * caller does.
  *
  * When the log takes several partitions a call ([EventLog.appendsAcrossPartitions]), the lanes hand
  * their batches to [AppendQueueOptions.mergers] committers instead of calling the log themselves: a free committer
@@ -133,8 +134,8 @@ class AppendQueueOptions @InternalWowApi constructor(
  * (those streams over the committers, rounded up), at most [AppendQueueOptions.mergeMax], and commits them with one
  * call. The store's fixed cost of a call is then shared
  * by the partitions, whose batches are small at moderate load (one or two streams). A lane waits for its batch before
- * it takes the next, so each partition has one batch in flight, as without merging; a merged call that throws fails
- * every caller of its batches.
+ * it takes the next, so each partition has one batch in flight, as without merging; a merged call that throws throws
+ * at every caller of its batches.
  *
  * **A share, not all** (measured 2026-11-13, with two committers): each lane has one batch handed or in flight, so a
  * call that took every batch handed held every lane; they then handed their next batches one after another as it
@@ -367,57 +368,43 @@ class PartitionAppendQueue(
     /** The appends queued and not taken into a batch yet (the queue depth gauge). */
     val queued: Int get() = waiting.get()
 
-    /**
-     * [stream] in a batch with what other callers queued. A stream the log cannot take as it now stands, which the
-     * batch answers [AppendOutcome.Unwritable], is thrown with its cause, as an append alone throws it
-     * ([EventLog.append]).
-     */
-    override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-        val outcome = awaitSingle(enqueue(listOf(Append.of(stream, transport)))).single()
-        if (outcome is AppendOutcome.Unwritable) throw outcome.cause
-        return outcome
-    }
+    /** [stream] in a batch with what other callers queued, answered as the batch answers it. */
+    override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
+        awaitSingle(enqueue(listOf(Append.of(stream, transport)))).single()
 
     /**
      * Queues the streams on their partitions' lanes, each aggregate's as one unit, grouped with what other callers
      * queued, and awaits them all. Once any unit may have committed ([AppendOutcome.Committed] or
      * [AppendOutcome.Unknown]), another unit's failure is answered [AppendOutcome.Unknown] for its streams rather than
-     * thrown, upholding [EventLog.appendAll]'s contract (#8109).
+     * thrown, upholding [EventLog.appendAll]'s contract (#8109). When the queue closes between two units, those queued
+     * are committed and those after are [AppendOutcome.Unwritable], each answered for itself.
      */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         val units = streams.indices.groupBy { streams[it].stream.ref }.values.toList()
         val queued = ArrayList<Pending>(units.size)
-        var enqueueFailure: IllegalStateException? = null
         try {
             units.forEach { unit -> queued += enqueue(unit.map { streams[it] }) }
-        } catch (failure: IllegalStateException) {
-            var anyTaken = false
-            queued.forEach { if (!it.withdraw()) anyTaken = true }
-            if (!anyTaken) throw failure
-            enqueueFailure = failure
         } catch (cancelled: CancellationException) {
             queued.forEach { it.withdraw() }
             throw cancelled
         }
-        val unitOutcomes = if (enqueueFailure == null) {
-            await(queued)
-        } else {
-            awaitPartial(units, queued, enqueueFailure)
-        }
         val outcomes = arrayOfNulls<AppendOutcome>(streams.size)
-        units.zip(unitOutcomes).forEach { (unit, results) ->
+        units.zip(await(queued)).forEach { (unit, results) ->
             unit.zip(results).forEach { (index, outcome) -> outcomes[index] = outcome }
         }
         return outcomes.map { checkNotNull(it) }
     }
 
-    /** Queues [streams], one aggregate's, as one unit on its partition's lane, waiting for room when it is full. */
+    /**
+     * Queues [streams], one aggregate's, as one unit on its partition's lane, waiting for room when it is full. A unit
+     * that cannot be queued, past its deadline or after [close], was not sent, and is answered so.
+     */
     private suspend fun enqueue(streams: List<Append>): Pending {
-        check(!closed) { "The append queue is closed." }
+        if (closed) return closedTo(streams)
         val context = currentCoroutineContext()
         val deadline = context[AppendDeadline]
         if (deadline != null && deadline.hasPassed()) {
-            return Pending.expired(streams, waiting)
+            return Pending.unsent(streams, waiting, AppendDeadlineExceededException(streams.first().stream.ref))
         }
         val pending = Pending(streams, waiting, context[ExecutionLease] === ExecutionLease.NOT_HELD, deadline)
         val lane = lanes[Partitioner.partitionOf(pending.ref, log.partitions)]
@@ -426,7 +413,7 @@ class PartitionAppendQueue(
             lane.send(pending)
         } catch (closedLane: ClosedSendChannelException) {
             waiting.decrementAndGet()
-            throw IllegalStateException("The append queue is closed.", closedLane)
+            return closedTo(streams, closedLane)
         } catch (cancelled: CancellationException) {
             // A cancelled send may still have queued it (prompt cancellation): the lane skips it once withdrawn.
             pending.withdraw()
@@ -434,6 +421,9 @@ class PartitionAppendQueue(
         }
         return pending
     }
+
+    private fun closedTo(streams: List<Append>, cause: Throwable? = null): Pending =
+        Pending.unsent(streams, waiting, IllegalStateException("The append queue is closed.", cause))
 
     private suspend fun awaitSingle(pending: Pending): List<AppendOutcome> = try {
         pending.outcome.await()
@@ -454,28 +444,6 @@ class PartitionAppendQueue(
             throw cancelled
         }
         return settleUnits(queued.map { it.streams.size }, settled)
-    }
-
-    /**
-     * When [enqueue] threw [failure] after an earlier unit was already taken by its lane: awaits the taken units and
-     * returns outcomes if any may have committed, otherwise rethrows [failure].
-     */
-    private suspend fun awaitPartial(
-        units: List<List<Int>>,
-        queued: List<Pending>,
-        failure: IllegalStateException,
-    ): List<List<AppendOutcome>> {
-        val settled = ArrayList<Result<List<AppendOutcome>>>(units.size)
-        try {
-            queued.forEach { pending ->
-                settled += if (pending.withdrawn) Result.failure(failure) else awaitUnit(pending)
-            }
-        } catch (cancelled: CancellationException) {
-            queued.forEach { it.withdraw() }
-            throw cancelled
-        }
-        repeat(units.size - queued.size) { settled += Result.failure(failure) }
-        return settleUnits(units.map { it.size }, settled)
     }
 
     private suspend fun awaitUnit(pending: Pending): Result<List<AppendOutcome>> = try {
@@ -659,8 +627,6 @@ class PartitionAppendQueue(
         val outcome = CompletableDeferred<List<AppendOutcome>>()
         private val state = AtomicInteger(initialState)
 
-        val withdrawn: Boolean get() = state.get() == WITHDRAWN
-
         fun expired(): Boolean = deadline != null && deadline.hasPassed()
 
         fun take(): Boolean = state.compareAndSet(QUEUED, TAKEN).also {
@@ -681,7 +647,7 @@ class PartitionAppendQueue(
         /** Marks a [TAKEN] unit expired before handing it to a log call and answers its caller [AppendOutcome.Unwritable]. */
         fun expireTaken(): Boolean = state.compareAndSet(TAKEN, WITHDRAWN).also {
             if (it) {
-                failExpired()
+                answerUnsent(AppendDeadlineExceededException(ref))
             }
         }
 
@@ -694,15 +660,15 @@ class PartitionAppendQueue(
             return state.compareAndSet(TAKEN, COMMITTING)
         }
 
-        private fun failExpired() {
-            val cause = AppendDeadlineExceededException(ref)
+        private fun answerUnsent(cause: Throwable) {
             outcome.complete(List(streams.size) { AppendOutcome.Unwritable.of(cause) })
         }
 
         companion object {
-            fun expired(streams: List<Append>, waiting: AtomicInteger): Pending =
+            /** A unit no lane takes, its streams answered [AppendOutcome.Unwritable] with [cause]: none was sent. */
+            fun unsent(streams: List<Append>, waiting: AtomicInteger, cause: Throwable): Pending =
                 Pending(streams, waiting, degraded = false, deadline = null, initialState = WITHDRAWN).apply {
-                    failExpired()
+                    answerUnsent(cause)
                 }
         }
     }

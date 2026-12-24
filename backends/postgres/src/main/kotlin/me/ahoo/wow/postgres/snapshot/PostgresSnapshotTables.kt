@@ -320,16 +320,34 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     """.trimIndent()
 
     /**
+     * Makes sure of this table before its first use on [connection], as [ddl] says; one missing under its record was
+     * removed ([removedUnder]), of which it tells [removed] and which it does not create again. Answers whether there
+     * is nothing left to make sure of ([schema]).
+     */
+    fun ensure(connection: Connection, ddl: Ddl, store: String, removed: () -> Unit): Boolean {
+        if (ddl.checks) {
+            // The registry first, with its columns: the check after it reads them.
+            registry(connection, ddl)
+            if (removedUnder(connection, store)) {
+                removed()
+                return true
+            }
+        }
+        return schema(connection, ddl)
+    }
+
+    /**
      * Makes sure of the registry on [connection], as [ddl] says: before a first use reads a table's record.
      */
-    fun registry(connection: Connection, ddl: Ddl) =
+    fun registry(connection: Connection, ddl: Ddl): Boolean =
         PostgresFormat.schema(connection, ddl, listOf(TABLES to FORMAT), REGISTRY)
 
     /**
      * Makes sure of this table and of the registry on [connection], as [ddl] says; refuses snapshots recorded in
-     * another format version ([PostgresFormat]).
+     * another format version ([PostgresFormat]). Answers whether their formats are checked for good
+     * ([PostgresFormat.schema]).
      */
-    fun schema(connection: Connection, ddl: Ddl) = PostgresFormat.schema(
+    fun schema(connection: Connection, ddl: Ddl): Boolean = PostgresFormat.schema(
         connection,
         ddl,
         // The registry of the snapshot tables has its format record too, as the log's and the timers' do: a registry

@@ -13,10 +13,13 @@
 
 package me.ahoo.wow.postgres
 
+import org.postgresql.util.PSQLException
+import org.postgresql.util.PSQLState
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.sql.Connection
 import java.sql.PreparedStatement
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.sql.DataSource
 
 /**
@@ -25,7 +28,27 @@ import javax.sql.DataSource
  * sequence within that statement, holding the counter's row until it commits, so a hold there slows its writer and
  * leaves no sequence of it open: what the TCK's `holdingLog` asks for where the write takes the sequence.
  */
-internal fun holdingWrites(target: DataSource, hold: () -> Unit): DataSource =
+internal fun holdingWrites(target: DataSource, hold: () -> Unit): DataSource = interceptingWrites(target) {
+    hold()
+    null
+}
+
+/**
+ * [target], whose first statement that appends streams runs, and commits with it, and then fails as a statement does
+ * whose connection is lost before the server's reply (`08006`), [lost] told: what the TCK's `losingAnswer` asks for.
+ */
+internal fun losingFirstAnswer(target: DataSource, lost: () -> Unit): DataSource {
+    val first = AtomicBoolean(true)
+    return interceptingWrites(target) { statement ->
+        if (!first.compareAndSet(true, false)) return@interceptingWrites null
+        statement.execute()
+        lost()
+        throw PSQLException("An I/O error occurred while sending to the backend.", PSQLState.CONNECTION_FAILURE)
+    }
+}
+
+/** [target], each of whose statements that append streams is handed to [write], which answers for it, or null to run it. */
+private fun interceptingWrites(target: DataSource, write: (PreparedStatement) -> Any?): DataSource =
     proxied(DataSource::class.java, target) { name, _ ->
         if (name != "getConnection") return@proxied null
         val connection = target.connection
@@ -35,8 +58,7 @@ internal fun holdingWrites(target: DataSource, hold: () -> Unit): DataSource =
             val statement = connection.prepareStatement(sql)
             proxied(PreparedStatement::class.java, statement) { call, _ ->
                 // An append's statement runs after its bound's (PostgresAppendDeadline.query): `execute`.
-                if (call == "executeQuery" || call == "execute") hold()
-                null
+                if (call == "executeQuery" || call == "execute") write(statement) else null
             }
         }
     }

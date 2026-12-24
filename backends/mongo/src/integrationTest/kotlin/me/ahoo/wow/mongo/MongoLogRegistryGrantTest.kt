@@ -106,7 +106,7 @@ class MongoLogRegistryGrantTest {
         withAccount(listOf("find")) { database, account ->
             // A restore that lost the record of order's collection.
             registry(database).deleteOne(Filters.eq("_id", collectionOf(ORDER)))
-            assertThrownBy<IllegalStateException> { account.append(ORDER, "o-2") }
+            account.append(ORDER, "o-2").unwritten<IllegalStateException>().assert()
                 .hasMessageContaining("The registry wow_log_aggregate has no record of the log collection")
                 .message().contains(collectionOf(ORDER)).endsWith(
                     "Grant the store's account insert on wow_log_aggregate: the store then writes the record itself.",

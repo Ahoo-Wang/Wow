@@ -14,6 +14,7 @@
 package me.ahoo.wow.tck
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -84,6 +85,8 @@ class StoreTckClosesTest {
             override fun provider(type: String): StoreProvider = counting
 
             override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
+
+            override fun laterFormat(port: StorePort, type: AggregateType): LaterFormat? = null
         }
 
         kit.`the store should read only the options its provider declares, each declared once`()

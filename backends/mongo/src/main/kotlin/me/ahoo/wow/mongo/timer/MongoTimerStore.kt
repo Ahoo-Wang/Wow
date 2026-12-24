@@ -14,12 +14,10 @@
 package me.ahoo.wow.mongo.timer
 
 import com.mongodb.ExplainVerbosity
-import com.mongodb.MongoException
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.BulkWriteOptions
 import com.mongodb.client.model.Filters
-import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
@@ -33,7 +31,6 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.mongo.MongoDatabases
-import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoOperators
@@ -45,7 +42,6 @@ import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.forEachClosing
-import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mapNotNullClosing
 import me.ahoo.wow.mongo.mongo
@@ -63,7 +59,6 @@ import org.bson.conversions.Bson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.exc.InvalidFormatException
 import tools.jackson.databind.exc.InvalidTypeIdException
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 
 /**
@@ -116,7 +111,9 @@ class MongoTimerStore(
     }
 
     private val database = MongoDatabases.of(client, databaseName, operationTimeout)
-    private val registry: MongoCollection<Document> = database.getCollection(REGISTRY)
+
+    /** The registry's record of the context's timer collections, and those this store has in hand of it. */
+    private val registry = MongoTimerRegistry(database, context, ddl)
 
     /**
      * Whether this store shards its collections: asked of the server once, as the store is built when its port opens,
@@ -130,9 +127,6 @@ class MongoTimerStore(
     /** The key a put stands on, looked for under `ddl: none` before a collection's first put. */
     private val keys = MongoUniqueKeys(MongoTimerIndexes.ALL, ddl)
 
-    /** The timer collections of the context, as of the last read of the registry (keeping collections in hand). */
-    private val registered = AtomicReference<List<TimerCollection>?>(null)
-
     /** The name of [aggregate]'s timer collection, `wow_timer__<context>__<aggregate>`. */
     fun collectionName(aggregate: String): String = MongoNames.of(PREFIX, context, aggregate)
 
@@ -144,19 +138,21 @@ class MongoTimerStore(
      * registry does not list yet has its collection made sure of at its first use.
      */
     fun createSchema() {
-        MongoFormat.claim(database, REGISTRY, FORMAT, ddl)
-        registered.set(null)
+        registry.claim()
         if (ddl.checks) {
-            val listed = register()
-            MongoTimerDiscovery.checkUnregistered(database, registry, context)
+            val listed = registry.register()
+            registry.checkUnregistered()
             listed.forEach { collection -> ensured.get(collection.aggregate) { ensure(collection.aggregate) } }
         }
     }
 
+    /** The timer collections of the context, those another node or this one made since the last read included. */
+    private fun currentCollections(): List<TimerCollection> = registry.current(ensured.values)
+
     /** The collection of [type]'s timers, created and registered when this store has not yet made sure it is. */
     private fun collectionOf(type: AggregateType): TimerCollection {
         require(type.context == context) { "$type keeps its timers in its own context, not $context." }
-        return ensured.get(type.name) { ensure(type.name) }
+        return ensured.get(type.name) { ensure(type.name) }.also(registry::check)
     }
 
     /**
@@ -177,92 +173,15 @@ class MongoTimerStore(
     private fun ensure(aggregate: String): TimerCollection {
         val collection = TimerCollection(aggregate, database.getCollection(collectionName(aggregate)))
         val timers = collection.timers
-        MongoFormat.claim(database, collection.name, FORMAT, ddl)
+        registry.claim(collection)
         MongoTimerIndexes.ALL.forEach { MongoFormat.index(timers, it, ddl) }
         if (sharded) {
             MongoShards.shardTimers(client, database, timers, partitions)
         } else if (ddl.checks) {
             MongoShards.checkTimers(timers)
         }
-        record(collection, aggregate)
+        registry.record(collection)
         return collection
-    }
-
-    /**
-     * Records [collection], [aggregate]'s, in the registry, under every `ddl` (#6768): the record is data, not schema,
-     * and the due read reads the collections it lists beside those this store already has in hand, so a collection
-     * that exists without one (a database restored without the registry's documents, collections made by hand) would
-     * otherwise be invisible to another node. Under `ddl: none` a collection that does not exist yet is recorded too,
-     * at a first use that writes nothing (a find, a cancel): MongoDB reads it as empty, and its first put is refused
-     * until it exists with its key ([writableOf]).
-     *
-     * The record is read first and written only when missing, as on PostgreSQL: MongoDB checks an account's privilege
-     * before the key, so an insert of a record already there by an account that may only read the registry is refused
-     * as unauthorized, not answered as a duplicate (#7069). A record this store cannot write is refused, naming the
-     * grant it lacks; a failure of the store's connection is thrown as it is.
-     */
-    private fun record(collection: TimerCollection, aggregate: String) {
-        val holder = holderOf(collection) ?: run {
-            insert(collection, aggregate)
-            // Read on the primary (MongoDatabases), which holds the record the duplicate key met: another node's
-            // insert. The driver's duplicate key says no more than that the record is there now, not that a majority
-            // holds it, which a failover of the primary may still undo.
-            holderOf(collection)!!
-        }
-        check(holder.getString(CONTEXT) == context && holder.getString(AGGREGATE) == aggregate) {
-            "The aggregate $aggregate of $context takes the timer collection ${collection.name}, " +
-                "which the aggregate ${holder.getString(AGGREGATE)} of ${holder.getString(CONTEXT)} has."
-        }
-    }
-
-    private fun holderOf(collection: TimerCollection): Document? =
-        registry.find(Filters.eq(REGISTRY_ID, collection.name)).first()
-
-    /** Inserts the record of [collection], [aggregate]'s; another node's insert of it first is no failure. */
-    private fun insert(collection: TimerCollection, aggregate: String) {
-        try {
-            registry.insertOne(
-                Document(REGISTRY_ID, collection.name).append(CONTEXT, context).append(AGGREGATE, aggregate),
-            )
-        } catch (failure: MongoException) {
-            if (failure.isDuplicateKey()) return
-            if (MongoFailures.isTransient(failure)) throw failure
-            throw IllegalStateException(
-                "The registry $REGISTRY has no record of the timer collection ${collection.name}, and this store " +
-                    "could not write it (${MongoFailures.summaryOf(failure)}): its timers would never be due. Grant " +
-                    "the store's account insert on $REGISTRY: the store then writes the record itself.",
-                failure,
-            )
-        }
-    }
-
-    /** Reads the registry again, keeping any timer collection this store already had in hand (#8748). */
-    private fun register(): List<TimerCollection> {
-        val read = registry.find(Filters.eq(CONTEXT, context)).sort(Sorts.ascending(AGGREGATE))
-            .mapClosing { TimerCollection(it.getString(AGGREGATE), database.getCollection(it.getString(REGISTRY_ID))) }
-        return registered.updateAndGet { previous -> (read + previous.orEmpty()).distinctBy { it.name } }!!
-    }
-
-    /** The collections this store knows, discovering any unseen registry entries for this context in one query. */
-    private fun currentCollections(): List<TimerCollection> {
-        val cached = registered.get() ?: return (register() + ensured.values).distinctBy { it.name }
-        val current = (cached + ensured.values).distinctBy { it.name }
-        val knownNames = current.map { it.name }
-        val filter = if (knownNames.isEmpty()) {
-            Filters.eq(CONTEXT, context)
-        } else {
-            Filters.and(Filters.eq(CONTEXT, context), Filters.nin(REGISTRY_ID, knownNames))
-        }
-        val added = registry.find(filter)
-            .projection(Projections.include(REGISTRY_ID, AGGREGATE))
-            .mapClosing { TimerCollection(it.getString(AGGREGATE), database.getCollection(it.getString(REGISTRY_ID))) }
-        if (added.isEmpty()) {
-            return current
-        }
-        val updated = registered.updateAndGet { previous ->
-            (previous.orEmpty() + added).distinctBy { it.name }.sortedBy { it.aggregate }
-        }!!
-        return (updated + ensured.values).distinctBy { it.name }
     }
 
     override suspend fun put(timer: Timer): Boolean = dispatcher.mongo {

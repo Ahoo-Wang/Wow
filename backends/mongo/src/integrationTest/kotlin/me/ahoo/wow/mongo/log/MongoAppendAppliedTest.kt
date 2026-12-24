@@ -23,9 +23,9 @@ import com.mongodb.client.MongoClient
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoFailures
+import me.ahoo.wow.mongo.unwritten
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -154,7 +154,7 @@ class MongoAppendAppliedTest : MongoLogFixtures() {
         }
 
     @Test
-    fun `a refusal that surely wrote nothing is thrown, and the tail goes on past its sequence`(): Unit = runBlocking {
+    fun `a refusal that surely wrote nothing is unwritable, and the tail goes on past its sequence`(): Unit = runBlocking {
         mapOf<String, () -> RuntimeException>(
             "NoWritesPerformed" to ::wroteNothing,
             "document validation (121)" to ::invalid,
@@ -172,8 +172,8 @@ class MongoAppendAppliedTest : MongoLogFixtures() {
             val refused = stream("refused", 1, aggregate = order)
 
             // A closed client's is the retryable error the store translates it to, its cause the driver's (#6747).
-            val thrown = runCatching { log.append(refused) }.exceptionOrNull()
-            generateSequence(thrown) { it.cause }.map { it::class }.toList()
+            val failed = log.append(refused).unwritten<Exception>()
+            generateSequence<Throwable>(failed) { it.cause }.map { it::class }.toList()
                 .assert().describedAs(row).contains(failure()::class)
 
             MongoLogFixture.log(1, context).read(refused.ref).toList().assert().describedAs(row).isEmpty()
@@ -183,16 +183,15 @@ class MongoAppendAppliedTest : MongoLogFixtures() {
     }
 
     @Test
-    fun `a group's batch refused with no attempt written is thrown`(): Unit = runBlocking {
+    fun `a group's batch refused with no attempt written is unwritable`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext()
         val order = AggregateType(context, "order")
         val armed = Armed()
         val log = logOf(context, armed, applied = false, ::wroteNothing)
         armed.on = true
 
-        assertThrownBy<MongoException> {
-            runBlocking { log.appendAll(listOf("a", "b").map { Append.of(stream(it, 1, aggregate = order)) }) }
-        }
+        log.appendAll(listOf("a", "b").map { Append.of(stream(it, 1, aggregate = order)) })
+            .assert().hasSize(2).allSatisfy { it.unwritten<MongoException>() }
         log.read(order.ref("tenant", "a")).toList().assert().isEmpty()
     }
 
@@ -282,7 +281,7 @@ class MongoAppendAppliedTest : MongoLogFixtures() {
         }
 
     @Test
-    fun `a block's closing that fails sends nothing of the stream, which is thrown, and the tail goes on`(): Unit =
+    fun `a block's closing that fails sends nothing of the stream, unwritable, and the tail goes on`(): Unit =
         runBlocking {
             val context = MongoLogFixture.newContext()
             val order = AggregateType(context, "order")
@@ -301,7 +300,7 @@ class MongoAppendAppliedTest : MongoLogFixtures() {
             // insert follows the old block's closing.
             val unsent = stream("unsent", 1, aggregate = cart)
 
-            assertThrownBy<IllegalStateException> { runBlocking { log.append(unsent) } }
+            log.append(unsent).unwritten<IllegalStateException>()
 
             closing.on.assert().isFalse()
             log.read(unsent.ref).toList().assert().isEmpty()

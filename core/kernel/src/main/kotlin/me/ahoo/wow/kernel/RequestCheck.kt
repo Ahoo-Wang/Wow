@@ -39,8 +39,9 @@ import me.ahoo.wow.spi.log.RequestLookup
  *   only writer (another node commits without it, [StateCache]), so only the log tells that the request is not
  *   committed.
  * - An outcome that appends nothing (an admission refusal, a rejection, an unchanged one, a failure: a load or a
- *   decision that threw, a late slot wait refused, an append that wrote nothing) never meets the request key, so the request id is looked up before it
- *   is answered: a retry is answered as a duplicate, as before ([failed]), and a voided request ([voided]) as voided.
+ *   decision that threw, a late slot wait refused, an append the log said wrote nothing) never meets the request key,
+ *   so the request id is looked up before it is answered: a retry is answered as a duplicate, as before ([failed]),
+ *   and a voided request ([voided]) as voided.
  * - A lookup speaks for the states loaded before it, never for one loaded after it: another node may commit the
  *   request in between, and the state then loaded holds it (#8507). Each load is checked anew ([beforeDeciding]),
  *   whatever was looked up before it: before a scheduled command waited for its slot, by a refusal on a state since
@@ -109,7 +110,7 @@ internal class RequestCheck(
             throw cancelled
         } catch (unavailable: StorageUnavailableException) {
             if (suppress != null) {
-                unavailable.addSuppressed(suppress)
+                unavailable.suppress(suppress)
                 logger.warn(unavailable) { "Looking up the request of $ref's command ${command.id} failed." }
             }
             throw unavailable
@@ -140,7 +141,7 @@ internal class RequestCheck(
         if (isFatal(failure)) {
             throw failure
         }
-        suppress?.let(failure::addSuppressed)
+        suppress?.let(failure::suppress)
         logger.warn(failure) { what }
         return CommandOutcome.Unknown(failure)
     }
@@ -213,7 +214,7 @@ internal class RequestCheck(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (unavailable: StorageUnavailableException) {
-        suppress?.let(unavailable::addSuppressed)
+        suppress?.let(unavailable::suppress)
         throw unavailable
     } catch (
         @Suppress("TooGenericExceptionCaught") // Whatever stops the check, the request did commit.
@@ -319,8 +320,9 @@ internal class RequestCheck(
 
     /**
      * [failure], which this execution's command failed with, its attempt compensated and nothing of it appended (its
-     * decision threw, its late slot wait was refused, or its append wrote nothing): thrown, or the duplicate answer instead when the request is
-     * committed, or the voided answer when it was voided ([failedDuplicate]).
+     * decision threw, its late slot wait was refused, or the log said its append wrote nothing): thrown, or the
+     * duplicate answer instead when the request is committed, or the voided answer when it was voided
+     * ([failedDuplicate]).
      */
     suspend fun failed(failure: Throwable): CommandOutcome = failedDuplicate(failure) ?: throw failure
 

@@ -131,10 +131,10 @@ class SimStore(
  * [sim] that draws its latency and, rarely, a failure of the store.
  *
  * - An append has a seam before it writes and one after (the commit made, its answer on its way back). A failure
- *   before it writes nothing, and is thrown or answered [AppendOutcome.Unknown], as the run draws: a store may do
- *   either. One after it leaves a commit whose caller is told [AppendOutcome.Unknown]. Each commit is recorded
- *   ([Commit]) as soon as the store's append returns, with nothing that suspends in between, so on the scheduler's one
- *   thread its step is the commit's.
+ *   before it writes nothing, and is answered [AppendOutcome.Unknown] or [AppendOutcome.Unwritable], or thrown; one
+ *   after it leaves a commit, and is answered [AppendOutcome.Unknown] or thrown. The run draws which: a store may do
+ *   any of them, so a throw tells its caller nothing. Each commit is recorded ([Commit]) as soon as the store's
+ *   append returns, with nothing that suspends in between, so on the scheduler's one thread its step is the commit's.
  * - A read has a seam before the store serves it, where a failure throws [IOException], and one after, its answer on
  *   its way back: the store is read at the step the read is recorded ([Read]), and the caller goes on later.
  * - A void of a request is a write: a failure at the seam before it throws and writes nothing, one at the seam after
@@ -175,7 +175,7 @@ class SimLog(
         if (!handsOver) hold?.invoke()
         val outcome = conflictFirst(stream) ?: writer.append(stream, transport)
         if (!handsOver && outcome is AppendOutcome.Committed) committed(stream, outcome.position)
-        failedAt("append.after")?.let { return AppendOutcome.Unknown.of(it) }
+        failedAfterWrite("append.after")?.let { return it }
         acknowledged(stream, outcome)
         return outcome
     }
@@ -194,8 +194,7 @@ class SimLog(
                 if (outcome is AppendOutcome.Committed) committed(append.stream, outcome.position)
             }
         }
-        // A call of parts never throws once a part may be written: each part is told it is unknown.
-        failedAt("appendAll.after")?.let { failure -> return streams.map { AppendOutcome.Unknown.of(failure) } }
+        failedAfterWrite("appendAll.after")?.let { failed -> return streams.map { failed } }
         streams.zip(outcomes).forEach { (append, outcome) -> acknowledged(append.stream, outcome) }
         return outcomes
     }
@@ -269,12 +268,25 @@ class SimLog(
         return if (sim.storeFails(node, name)) IOException("$STORE_FAILED $name on node $node.") else null
     }
 
-    /** The seam [name] before a write: its failure thrown or answered unknown, as the run draws; null when it writes. */
+    /**
+     * The seam [name] before a write: its failure answered unknown or unwritable, or thrown, as the run draws; null when
+     * it writes.
+     */
     private suspend fun failedBeforeWrite(name: String): AppendOutcome? {
         val sim = sim ?: return null
         val failure = failedAt(name) ?: return null
-        if (sim.tape.chance(THROWN_PERCENT)) throw failure
-        return AppendOutcome.Unknown.of(failure)
+        return when (sim.tape.draw(ANSWERS_BEFORE)) {
+            UNKNOWN -> AppendOutcome.Unknown.of(failure)
+            UNWRITABLE -> AppendOutcome.Unwritable.of(failure)
+            else -> throw failure
+        }
+    }
+
+    /** The seam [name] after a write: its failure answered unknown or thrown, as the run draws; null when it answers. */
+    private suspend fun failedAfterWrite(name: String): AppendOutcome? {
+        val sim = sim ?: return null
+        val failure = failedAt(name) ?: return null
+        return if (sim.tape.draw(ANSWERS_AFTER) == UNKNOWN) AppendOutcome.Unknown.of(failure) else throw failure
     }
 
     /** [serve], the store's answer to the read [name] of [ref], with its seams before and after. */
@@ -291,8 +303,13 @@ class SimLog(
         /** How every failure the store is made to give begins: a failure that does not was not injected. */
         const val STORE_FAILED: String = "The store failed at"
 
-        /** How often a failure before a write is thrown rather than answered unknown. */
-        private const val THROWN_PERCENT = 50
+        /** The draws of a failed append: answered unknown (the simplest), answered unwritable, or thrown. */
+        private const val ANSWERS_BEFORE = 3
+        private const val UNKNOWN = 0
+        private const val UNWRITABLE = 1
+
+        /** The draws once it wrote: answered unknown (the simplest), or thrown. */
+        private const val ANSWERS_AFTER = 2
 
         /** Whether [failure], or one of its causes, is a failure this log was made to give. */
         fun injected(failure: Throwable): Boolean =

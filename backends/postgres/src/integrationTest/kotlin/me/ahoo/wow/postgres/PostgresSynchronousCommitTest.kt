@@ -31,6 +31,7 @@ import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -213,9 +214,8 @@ class PostgresSynchronousCommitTest {
                 execAdmin("ALTER ROLE $role SET synchronous_commit = off")
                 rolePool.hikariPoolMXBean.softEvictConnections()
 
-                val refused = assertThrows<AsynchronousCommitException> {
-                    runBlocking { log.append(stream(type, "while-off")) }
-                }
+                val refused = runBlocking { log.append(stream(type, "while-off")) }
+                    .unwritten<AsynchronousCommitException>()
                 refused.message.assert().contains("synchronous_commit", "Set by the role;")
 
                 // Reset role back to default and verify appends succeed again with nothing lost or written while off.
@@ -271,9 +271,8 @@ class PostgresSynchronousCommitTest {
                 val config = StoreConfig.of("main", PostgresStoreProvider.TYPE, ddl = Ddl.NONE)
                 val store = PostgresStore(config, singlePool)
                 val log = store.log(context, 2)
-                val refused = assertThrows<AsynchronousCommitException> {
-                    runBlocking { log.append(stream(AggregateType(context, "order"), "a-1")) }
-                }
+                val refused = runBlocking { log.append(stream(AggregateType(context, "order"), "a-1")) }
+                    .unwritten<AsynchronousCommitException>()
                 refused.message.assert().contains("synchronous_commit", "Set by a SET on the connection;")
 
                 // The pool must have discarded the aborted connection and opened a fresh backend.
@@ -405,12 +404,15 @@ class PostgresSynchronousCommitTest {
         startFailure.assert().isInstanceOf(StorageUnavailableException::class.java)
         startFailure.message.assert()
             .contains("synchronous_commit", expectedSource)
-        // Refusal repeats on subsequent writes too, writing nothing.
-        val appendFailure = assertThrows<AsynchronousCommitException> {
-            runBlocking { log.append(stream(AggregateType(context, "order"), "x-1")) }
+        // The refusal repeats on every append, alone and in a group: it sent nothing, so each stream is unwritable.
+        val type = AggregateType(context, "order")
+        val alone = runBlocking { log.append(stream(type, "x-1")) }
+        val group = runBlocking { log.appendAll(listOf("x-2", "x-3").map { Append.of(stream(type, it)) }) }
+        group.assert().hasSize(2)
+        (group + alone).forEach {
+            it.unwritten<AsynchronousCommitException>().message.assert()
+                .contains("synchronous_commit", expectedSource)
         }
-        appendFailure.message.assert()
-            .contains("synchronous_commit", expectedSource)
     }
 
     private fun execAdmin(vararg sqls: String) {

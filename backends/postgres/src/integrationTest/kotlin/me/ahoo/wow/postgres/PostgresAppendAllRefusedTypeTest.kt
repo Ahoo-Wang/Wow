@@ -21,12 +21,11 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * #7622: a group whose one aggregate type's table the store refuses (missing under `ddl: validate`) answers each stream
- * of that type [AppendOutcome.Unwritable], carrying what its append alone throws, and commits the other types', in any
+ * of that type [AppendOutcome.Unwritable], as its append alone is answered, and commits the other types', in any
  * chunk of the call; a group of refused streams alone is answered so too.
  */
 class PostgresAppendAllRefusedTypeTest : PostgresLogFixtures() {
@@ -55,7 +54,7 @@ class PostgresAppendAllRefusedTypeTest : PostgresLogFixtures() {
     }
 
     @Test
-    fun `a group of refused streams alone, or of one, is answered, not thrown`(): Unit = runBlocking {
+    fun `a group of refused streams alone, or of one, is answered as an append alone`(): Unit = runBlocking {
         val context = PostgresFixture.newContext("refused")
         val (log, alone) = refusing(context)
         val forgotten = AggregateType(context, REFUND)
@@ -130,23 +129,19 @@ class PostgresAppendAllRefusedTypeTest : PostgresLogFixtures() {
 
             outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
             log.read(group[0].ref).toList().single().version.assert().isEqualTo(1)
-            val alone = assertThrows<IllegalStateException> {
-                runBlocking { log.append(stream(forgotten.ref("t", "z"), 1), null) }
-            }
+            val alone = log.append(stream(forgotten.ref("t", "z"), 1), null).unwritten<IllegalStateException>()
             outcomes[1].assertRefusedAs(alone)
         }
 
     @Test
-    fun `a table dropped under a group of one is refused, and under an append alone thrown`(): Unit = runBlocking {
+    fun `a table dropped under a group of one is refused, and so under an append alone`(): Unit = runBlocking {
         val context = PostgresFixture.newContext("refused")
         val (log, _, forgotten) = dropping(context)
         val outcome = log.appendAll(listOf(Append.of(stream(forgotten.ref("t", "y"), 1)))).single()
 
-        // Made again and dropped again: an append alone throws what the group of one answered.
+        // Made again and dropped again: an append alone is answered as the group of one.
         val (again) = dropping(context, log)
-        val alone = assertThrows<IllegalStateException> {
-            runBlocking { again.append(stream(forgotten.ref("t", "z"), 1), null) }
-        }
+        val alone = again.append(stream(forgotten.ref("t", "z"), 1), null).unwritten<IllegalStateException>()
         outcome.assertRefusedAs(alone)
     }
 
@@ -174,13 +169,12 @@ class PostgresAppendAllRefusedTypeTest : PostgresLogFixtures() {
         return Triple(validating, served, forgotten)
     }
 
-    /** [context]'s log under `validate`, `order`'s table made and `refund`'s forgotten; what an append of refund throws. */
-    private fun refusing(context: String): Pair<PostgresEventLog, IllegalStateException> {
+    /** [context]'s log under `validate`, `order`'s table made and `refund`'s forgotten; what refuses an append of refund. */
+    private suspend fun refusing(context: String): Pair<PostgresEventLog, IllegalStateException> {
         PostgresFixture.log(PARTITIONS, context, listOf("order"))
         val log = validating(context)
-        val alone = assertThrows<IllegalStateException> {
-            runBlocking { log.append(stream(AggregateType(context, REFUND).ref("t", "z"), 1), null) }
-        }
+        val refund = AggregateType(context, REFUND)
+        val alone = log.append(stream(refund.ref("t", "z"), 1), null).unwritten<IllegalStateException>()
         return log to alone
     }
 

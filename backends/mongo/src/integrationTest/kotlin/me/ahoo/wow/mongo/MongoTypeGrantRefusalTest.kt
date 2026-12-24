@@ -34,7 +34,6 @@ import org.bson.Document
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
-import org.junit.jupiter.api.assertThrows
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
@@ -77,7 +76,7 @@ class MongoTypeGrantRefusalTest {
 
                 outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
                 log.read(group[0].ref).toList().single().version.assert().isEqualTo(1)
-                val alone = assertThrows<IllegalStateException> { runBlocking { log.append(stream(REFUND, "z")) } }
+                val alone = log.append(stream(REFUND, "z")).unwritten<IllegalStateException>()
                 alone.assertUnauthorizedFor(REFUND)
                 outcomes[1].assertRefusedAs(alone)
                 (outcomes[1] as AppendOutcome.Unwritable).cause.unauthorized().assert().isTrue()
@@ -102,7 +101,7 @@ class MongoTypeGrantRefusalTest {
                     outcomes[at].assert().isInstanceOf(AppendOutcome.Committed::class.java)
                     log.read(group[at].ref).toList().single().version.assert().isEqualTo(1)
                 }
-                val alone = assertThrows<IllegalStateException> { runBlocking { log.append(stream(REFUND, "z")) } }
+                val alone = log.append(stream(REFUND, "z")).unwritten<IllegalStateException>()
                 alone.assertUnauthorizedFor(REFUND)
                 alone.message.assert().contains("(MongoDB answered listIndexes with 13, Unauthorized)")
                 outcomes[1].assertRefusedAs(alone)
@@ -169,9 +168,7 @@ class MongoTypeGrantRefusalTest {
         causesOf(this).filterIsInstance<MongoException>().any { it.code == UNAUTHORIZED }
 
     private fun AppendOutcome.assertRefusedAs(alone: IllegalStateException) {
-        val cause = (this as AppendOutcome.Unwritable).cause
-        cause.assert().isInstanceOf(IllegalStateException::class.java)
-        cause.message.assert().isEqualTo(alone.message)
+        unwritten<IllegalStateException>().message.assert().isEqualTo(alone.message)
     }
 
     private fun privilege(database: String, collection: String, actions: List<String>) =

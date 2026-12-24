@@ -14,6 +14,8 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.MongoException
+import com.mongodb.MongoSocketReadException
+import com.mongodb.ServerAddress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -36,6 +38,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.StoreCallMarks
 import me.ahoo.wow.tck.log.EventLogSpec
 import org.junit.jupiter.api.Test
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -92,6 +96,28 @@ class MongoEventLogTest : EventLogSpec() {
                     failed = true
                     throw MongoException(QUOTA_EXCEEDED, "failed once after a write")
                 }
+            },
+        )
+        return MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions).also { it.createSchema() }
+    }
+
+    /** Its first insert of streams, a group's or one alone, is applied, and the reply never read. */
+    override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog {
+        val first = AtomicBoolean(true)
+        fun loseOnce(streams: Boolean) {
+            if (streams && first.compareAndSet(true, false)) {
+                lost()
+                throw MongoSocketReadException("the reply was lost", ServerAddress(), IOException("connection reset"))
+            }
+        }
+        val client = faulty(
+            insert = { document, write ->
+                write()
+                loseOnce(document.containsKey(MongoEventLog.VERSION))
+            },
+            many = { documents, insert ->
+                insert(documents)
+                loseOnce(documents.any { it.containsKey(MongoEventLog.VERSION) })
             },
         )
         return MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions).also { it.createSchema() }

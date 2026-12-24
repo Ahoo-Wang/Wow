@@ -318,11 +318,8 @@ class MongoFrozenShapeGuardTest {
                     .append("claimed_at", Date(1_760_950_800_000L))
             }
         }
-        val aggCol = mockk<AggregateCollection>(relaxed = true) {
-            every { claims } returns claimsCol
-        }
         val collections = mockk<MongoLogCollections>(relaxed = true) {
-            every { of(ORDER_TYPE) } returns aggCol
+            every { claimsOf(ORDER_TYPE) } returns claimsCol
         }
         runBlocking {
             MongoCreationClaims(Dispatchers.Unconfined, collections).claim(

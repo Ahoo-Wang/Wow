@@ -463,8 +463,8 @@ class ElasticsearchSnapshotStore internal constructor(
         }
         // Renewed, by this node or another: served again.
         indexes.served(type.name)
-        // Its index is made sure of once it has a record: one found missing records it removed.
-        val asked = !indexes.ensured(type.name)
+        // Its index is made sure of once it has a record: one found missing records it removed, but not under `none`.
+        val asked = ddl.checks && !indexes.ensured(type.name)
         if (indexes.of(type.name) == null) return table.copyWith(removed = true)
         // The alias asked, a removal mark that lost to a renewal meanwhile leaves the renewed record: read again.
         return if (asked) table(type) else table

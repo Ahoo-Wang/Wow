@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.TraceContext
 import me.ahoo.wow.spi.wait.WaitContext
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
@@ -284,37 +285,31 @@ internal class Batching(
      * observed in its command's execution, from before the batch's append until its outcome is settled, the outcome
      * it is told, as a command alone's is.
      */
-    internal suspend fun commitBatch(members: BatchMembers): List<BatchOutcome> = withContext(NonCancellable) {
+    internal suspend fun commitBatch(members: BatchMembers): List<BatchOutcome> {
+        val caller = currentCoroutineContext()
+        return withContext(NonCancellable) { commitUncancelled(members, caller) }
+    }
+
+    /** [commitBatch], where no cancellation reaches it; [caller] is the context the batch runs in. */
+    private suspend fun commitUncancelled(members: BatchMembers, caller: CoroutineContext): List<BatchOutcome> {
         val batch = members.streams
         val observations = batch.map { member -> member.executing.within { observer.appending(member.stream) } }
         val appended = try {
-            log.appendAll(
-                batch.mapIndexed { at, member ->
-                    val transport = member.attempt.transport(observations[at].trace)
-                    Append.of(member.stream, transport?.let(TransportCodec::encode))
-                }
-            ).onEach {
-                // An error the store answers is not settled per command: it leaves the batch, as when thrown.
-                if (it is AppendOutcome.Unwritable && it.cause !is Exception) throw it.cause
-            }
+            appendedOf(batch, observations, caller)
         } catch (
-            @Suppress("TooGenericExceptionCaught") // Compensates whatever failed; each command fails with it.
-            failure: Exception,
+            @Suppress("TooGenericExceptionCaught") // It leaves the batch, whose observations end with it.
+            aborting: Throwable,
         ) {
-            return@withContext failedAppend(batch, observations, failure)
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // An Error leaves the batch after cleanup and ending observations.
-            error: Throwable,
-        ) {
-            abortedAppend(members, observations, error)
+            aborted(batch, observations, aborting)
+            throw aborting
         }
         // Whether a stream before did not commit, and whether surely not: then none after it was appended either.
         var stopped = false
         var surely = false
         // The lookups of the commands whose stream is unwritable, made when the first one is ([FailedLookups]).
         var lookups: FailedLookups? = null
-        batch.mapIndexed { at, member ->
-            // The failure its append alone throws: it fails its own command, wherever it stands, as a thrown one does.
+        return batch.mapIndexed { at, member ->
+            // Surely not appended: it fails its own command with its cause, wherever it stands.
             (appended[at] as? AppendOutcome.Unwritable)?.let { unwritable ->
                 stopped = true
                 surely = true
@@ -323,8 +318,7 @@ internal class Batching(
                     observations[at],
                     alone = batch.size == 1,
                     // A group answers every stream of the type unwritable: one bound for the batch's lookups.
-                    // Each unwritable member carries its own cause, so none is attached to a shared lookup failure.
-                    lookups ?: FailedLookups(sharedFailure = false).also { lookups = it },
+                    lookups ?: FailedLookups().also { lookups = it },
                 )
             }
             val settled = if (stopped) {
@@ -335,7 +329,7 @@ internal class Batching(
                     return@mapIndexed BatchOutcome.Again
                 }
             } else {
-                appends.settled(member.stream, appended[at])
+                appends.settledUncancelled(member.stream, appended[at])
             }
             // Behind a stream that stayed unknown, an unknown one leaves both as they are.
             if (settled !is AppendOutcome.Committed) {
@@ -384,46 +378,58 @@ internal class Batching(
     }
 
     /**
-     * The outcomes of [batch], whose append threw [failure]: each command, compensated, fails with it unless its
-     * request is committed ([BatchMember.failedWith]), and the observations of its append, [observations], end with it.
+     * What the log answered for the streams of [batch], each append observed by [observations]. A log that throws said
+     * nothing of any of them, so each is unknown ([Appends.unknownOf]); when what they carry for delivery cannot be
+     * encoded, none was sent, so each is [AppendOutcome.Unwritable]. Thrown are a fatal error of the JVM, thrown by the
+     * log or answered, and the cancellation of the [caller].
      */
-    private suspend fun failedAppend(
+    private suspend fun appendedOf(
         batch: List<BatchMember>,
         observations: List<Observation>,
-        failure: Exception,
-    ): List<BatchOutcome> {
-        val lookups = FailedLookups(sharedFailure = true)
-        val outcomes = batch.mapIndexed { at, member ->
-            member.failedWith(failure, observations[at], alone = batch.size == 1, lookups)
+        caller: CoroutineContext,
+    ): List<AppendOutcome> {
+        val streams = try {
+            batch.mapIndexed { at, member ->
+                val transport = member.attempt.transport(observations[at].trace)
+                Append.of(member.stream, transport?.let(TransportCodec::encode))
+            }
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever failed, the append was not made.
+            failure: Throwable,
+        ) {
+            if (isFatal(failure)) throw failure
+            return List(batch.size) { AppendOutcome.Unwritable(failure) }
         }
-        states.take(batch.first().stream.ref)
+        val outcomes = try {
+            log.appendAll(streams)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever it threw, the streams may be in the log.
+            failure: Throwable,
+        ) {
+            val unknown = appends.unknownOf(failure, caller)
+            return List(batch.size) { unknown }
+        }
+        outcomes.forEach { if (it is AppendOutcome.Unwritable && isFatal(it.cause)) throw it.cause }
         return outcomes
     }
 
-    /** Cleans up [members] and ends every started observation when [log.appendAll] fails with an [Error] (#8325). */
-    private suspend fun abortedAppend(
-        members: BatchMembers,
-        observations: List<Observation>,
-        error: Throwable,
-    ): Nothing {
-        val batch = members.streams
-        try {
-            abandon(members, error)
-        } finally {
-            observations.forEach { it.ended(error) }
-            batch.forEach { it.executing.ended(error) }
-            states.take(batch.first().stream.ref)
-        }
-        throw error
+    /**
+     * Ends every started observation of [batch] with [error], which leaves its append: a fatal error of the JVM
+     * (#8325), or the caller's cancellation. Nothing is compensated: the streams may be in the log.
+     */
+    private fun aborted(batch: List<BatchMember>, observations: List<Observation>, error: Throwable) {
+        observations.forEach { it.ended(error) }
+        batch.forEach { it.executing.ended(error) }
+        states.take(batch.first().stream.ref)
     }
 }
 
 /**
- * This member's command failed with [failure], which wrote nothing of its stream: compensated, and answered as
- * [RequestCheck.failed] answers it, a duplicate when its request is committed ([lookups]); the observation of its
- * append, [appending], ended with [failure], and that of its execution with its answer. The commands of a batch that
- * fail with one append's failure share its instance, so what a compensation meets joins it only when the command is
- * [alone] in its batch, and is logged otherwise: no command's answer carries another's.
+ * This member's command failed with [failure], the log having said that it wrote nothing of its stream: compensated,
+ * and answered as [RequestCheck.failed] answers it, a duplicate when its request is committed ([lookups]); the
+ * observation of its append, [appending], ended with [failure], and that of its execution with its answer. The commands
+ * of a batch may fail with one instance (a store that could not be reached), so what a compensation meets joins it only
+ * when the command is [alone] in its batch, and is logged otherwise: no command's answer carries another's.
  */
 private suspend fun BatchMember.failedWith(
     failure: Throwable,
@@ -461,11 +467,10 @@ private suspend fun BatchMember.failedWith(
  * failure, not one per command. A lookup the backend cancels (no caller can cancel it here) is no answer: that command
  * and every later one fail with their own failure, as before, with no more lookups.
  *
- * When [sharedFailure] is false (unwritable members whose causes are their own) and a command is not alone in its
- * batch, its own failure is not attached to the shared lookup failure, so no later member's answer carries another
- * member's cause (#8159).
+ * The failure of a command that is not alone in its batch is not attached to a lookup's, which the later ones share: no
+ * member's answer carries another member's cause (#8159).
  */
-private class FailedLookups(private val sharedFailure: Boolean) {
+private class FailedLookups {
     private var failed: Throwable? = null
     private var cancelled = false
 
@@ -480,7 +485,7 @@ private class FailedLookups(private val sharedFailure: Boolean) {
             return CommandOutcome.Unknown(cached)
         }
         return try {
-            requests.failedDuplicate(failure, suppressFailure = alone || sharedFailure).also { outcome ->
+            requests.failedDuplicate(failure, suppressFailure = alone).also { outcome ->
                 if (outcome is CommandOutcome.Unknown) {
                     failed = outcome.cause
                 }

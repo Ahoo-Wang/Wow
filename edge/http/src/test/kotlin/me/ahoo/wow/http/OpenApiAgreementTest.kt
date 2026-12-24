@@ -485,9 +485,17 @@ class OpenApiAgreementTest {
                 completeExceptionally(IllegalStateException("The append failed."))
             }
             try {
-                operation.send("an append that fails")
+                // A throw from append leaves the commit unknown (503).
+                operation.send("an append that throws")
             } finally {
                 node.appendGate = null
+            }
+            node.unwritable = IllegalStateException("The append was refused.")
+            try {
+                // An append refused before writing fails the command (500).
+                operation.send("an append refused before writing")
+            } finally {
+                node.unwritable = null
             }
             if (operation.path.startsWith("/$CONTEXT/cart/{id}/")) {
                 // The request id another command of the aggregate committed under.

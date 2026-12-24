@@ -54,9 +54,8 @@ class MongoNoneFirstWriteTest {
             val database = newDatabase()
             val context = MongoLogFixture.newContext("none")
             val log = log(database, context, Ddl.NONE)
-            assertThrownBy<IllegalStateException> {
-                runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
-            }.hasMessageContaining("The collection ${logName(context)} does not exist")
+            log.append(stream(AggregateType(context, ORDER).ref("t", "a"))).unwritten<IllegalStateException>().assert()
+                .hasMessageContaining("The collection ${logName(context)} does not exist")
                 .hasMessageContaining("version_key")
                 .hasMessageContaining("request_key")
                 .hasMessageContaining("ddl none")
@@ -70,9 +69,8 @@ class MongoNoneFirstWriteTest {
             val context = MongoLogFixture.newContext("none")
             createByHand(database, logName(context))
             val log = log(database, context, Ddl.NONE)
-            assertThrownBy<IllegalStateException> {
-                runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
-            }.hasMessageContaining("The index version_key of ${logName(context)} is missing")
+            log.append(stream(AggregateType(context, ORDER).ref("t", "a"))).unwritten<IllegalStateException>().assert()
+                .hasMessageContaining("The index version_key of ${logName(context)} is missing")
                 .hasMessageContaining("ddl none")
             client.getDatabase(database).getCollection(logName(context)).countDocuments().assert().isZero()
         }
@@ -86,9 +84,8 @@ class MongoNoneFirstWriteTest {
             log(database, context, Ddl.AUTO, listOf(ORDER))
             client.getDatabase(database).getCollection(logName(context)).dropIndex("request_key")
             val log = log(database, context, Ddl.NONE)
-            assertThrownBy<IllegalStateException> {
-                runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
-            }.hasMessageContaining("The index request_key of ${logName(context)} is missing")
+            log.append(stream(AggregateType(context, ORDER).ref("t", "a"))).unwritten<IllegalStateException>().assert()
+                .hasMessageContaining("The index request_key of ${logName(context)} is missing")
                 .hasMessageContaining("ddl none")
         }
 

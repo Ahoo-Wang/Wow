@@ -72,7 +72,7 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 | --- | --- |
 | `auto`（默认） | 创建缺失的东西，再像 `validate` 一样检查已有的 |
 | `validate` | 什么都不创建；缺少表、表是另一种格式、表缺少 Wow 的 schema 中的某个键或格式内追加的列、缺少索引，或某列、某个 `CHECK` 或某个索引与 Wow 的 schema 不同时拒绝启动，并点名 |
-| `none` | 什么都不创建，只检查 `wow_format` 记录的格式版本，以及快照[被覆盖](#covered-snapshots)时的 `wow_database_life` 表 |
+| `none` | 什么都不创建，只检查 `wow_format` 记录的格式版本（启动时，以及第一次用到某个类型或从登记表发现它时），以及快照[被覆盖](#covered-snapshots)时的 `wow_database_life` 表 |
 
 数据库账户不能建表的部署，先用一个能建表的账户运行一次，或者自己应用 schema，然后以 `validate` 运行。`wow.stores.<name>.ddl` 为单个存储设置它。
 

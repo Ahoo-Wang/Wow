@@ -72,7 +72,7 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 | --- | --- |
 | `auto`, the default | Creates what is missing, then checks what it found as `validate` does |
 | `validate` | Creates nothing, and refuses to start on a missing table, one of another format, one without a key of Wow's schema or a column added within its format, a missing index, or a column, a `CHECK` or an index that differs from Wow's schema, naming it |
-| `none` | Creates nothing, and checks only the format versions `wow_format` records and, where snapshots are [covered](#covered-snapshots), the table `wow_database_life` |
+| `none` | Creates nothing, and checks only the format versions `wow_format` records, at a start and when a type is first used or found in a registry, and, where snapshots are [covered](#covered-snapshots), the table `wow_database_life` |
 
 A deployment whose database account may not create tables runs once with an account that may, or applies the schema itself, and then runs with `validate`. `wow.stores.<name>.ddl` sets it for one store.
 

@@ -307,10 +307,7 @@ class MongoHintedUpsertStoresTest {
             duplicateKey andThen
             UpdateResult.acknowledged(0, 0, null)
 
-        val format = mockCollection(MongoFormat.COLLECTION)
-        val formatFind = mockk<FindIterable<Document>>()
-        every { format.find(any<Bson>()) } returns formatFind
-        every { formatFind.first() } returns null
+        val format = recordedFormats("wow_timer__ctx__order")
         val store = MongoTimerStore(
             mockClient(
                 mapOf(
@@ -344,10 +341,7 @@ class MongoHintedUpsertStoresTest {
         val tablesFind = mockk<FindIterable<Document>>()
         every { tables.find(any<Bson>()) } returns tablesFind
         every { tablesFind.first() } returns null
-        val format = mockCollection(MongoFormat.COLLECTION)
-        val formatFind = mockk<FindIterable<Document>>()
-        every { format.find(any<Bson>()) } returns formatFind
-        every { formatFind.first() } returns null
+        val format = recordedFormats("wow_snapshot__ctx__order", "wow_snapshot_table")
         val upsertTooLarge = MongoException(
             MongoFailures.UPSERT_TOO_LARGE,
             "Document to upsert is larger than 16777216",

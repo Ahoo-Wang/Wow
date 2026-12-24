@@ -14,6 +14,7 @@
 package me.ahoo.wow.tck
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -80,6 +81,9 @@ class StoreTckSelfTest : StoreTck() {
 
     /** It holds no log, so no stream to refuse. */
     override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
+
+    /** It holds nothing, so nothing in a format. */
+    override fun laterFormat(port: StorePort, type: AggregateType): LaterFormat? = null
 
     override fun provider(type: String): StoreProvider = empty
 

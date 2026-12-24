@@ -95,7 +95,7 @@ class ElasticsearchSnapshotRemovedTableTest {
             claimer.claim(type, 1, SnapshotFill.SUBSCRIPTION)
             ElasticsearchSnapshotTables.removedUnder(client, names, context, type.name)
         }
-        served.assert().isTrue()
+        served.assert().isEqualTo(ElasticsearchIndices.Ensured.PRESENT)
         checkNotNull(claimer.table(type)).removed.assert().isFalse()
         store().save(snapshot("a", 1)).assert().isTrue()
     }

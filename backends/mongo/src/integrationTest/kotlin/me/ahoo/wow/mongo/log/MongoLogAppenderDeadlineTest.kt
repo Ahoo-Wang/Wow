@@ -24,6 +24,8 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.CountedMongo
+import me.ahoo.wow.mongo.unwritten
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.bson.Document
 import org.junit.jupiter.api.Test
@@ -46,9 +48,9 @@ class MongoLogAppenderDeadlineTest : MongoLogFixtures() {
             val log = log(context)
             holding(counters(context), Filters.eq("_id", 0)) {
                 val started = TimeSource.Monotonic.markNow()
-                // The reservation fails: nothing of the append was written, so it is thrown.
-                runCatching { log.append(stream("a", 1, aggregate = AggregateType(context, "order"))) }
-                    .exceptionOrNull().assert().isNotNull()
+                // The reservation fails: nothing of the append was written.
+                log.append(stream("a", 1, aggregate = AggregateType(context, "order")))
+                    .unwritten<StorageUnavailableException>()
 
                 // Before, the reservation waited for the operation timeout (6 s here).
                 started.elapsedNow().assert().isLessThan(APPEND_TIMEOUT * 2)
@@ -68,8 +70,8 @@ class MongoLogAppenderDeadlineTest : MongoLogFixtures() {
             val log = log(context, faulty(slowed = { if (slow.get()) Filters.and(it, sleeping) else it }))
             slow.set(true)
             val started = TimeSource.Monotonic.markNow()
-            // The read fails: nothing of the append was written, so it is thrown.
-            runCatching { log.append(stream("a", 2, aggregate = order)) }.exceptionOrNull().assert().isNotNull()
+            // The read fails: nothing of the append was written.
+            log.append(stream("a", 2, aggregate = order)).unwritten<StorageUnavailableException>()
 
             // Before, the read waited for the server (3 s here), within the operation timeout.
             started.elapsedNow().assert().isLessThan(APPEND_TIMEOUT * 1.5)

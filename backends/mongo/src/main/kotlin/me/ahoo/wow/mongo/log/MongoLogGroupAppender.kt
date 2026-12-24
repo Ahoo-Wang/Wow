@@ -29,6 +29,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -60,7 +61,13 @@ internal class MongoLogGroupAppender(
         val collection: AggregateCollection,
         val document: Document,
         val sequence: Long,
-    )
+    ) {
+        /**
+         * Whether an insert that was sent carried it and left it without an outcome: its position was taken, or its
+         * batch failed and it was not read as landed. From then on it is never [AppendOutcome.Unwritable].
+         */
+        var sent = false
+    }
 
     /**
      * [streams] encoded and sequenced, each in its partition, then inserted with one ordered `insertMany` per
@@ -88,34 +95,25 @@ internal class MongoLogGroupAppender(
         marks?.sent()
         insertMembers(members, outcomes, deadline)
         marks?.read()
+        val sent = members.filter { it.sent }.mapTo(HashSet()) { it.index }
         // A member whose position was taken (its block sealed), one after it of its aggregate, or one a too-large
         // document's insert did not reach, has no outcome yet: it is appended again, alone, in order, unless one of
-        // its aggregate's did not commit. Once a stream of the call may have committed, a failure here, whatever its
-        // class, is not thrown: that stream and those not tried after it are unknown ([EventLog.appendAll], #6747).
+        // its aggregate's did not commit. Once one of them finds the store out of reach, those after it are not tried:
+        // each would wait for the store again.
         val failed = HashMap<AggregateRef, AppendOutcome>()
-        var written = outcomes.any { it.mayHaveCommitted() }
-        var stopped: RuntimeException? = null
+        var outage: StorageUnavailableException? = null
         return outcomes.mapIndexed { index, outcome ->
             val stream = streams[index].stream
-            val transport = streams[index].transport
             // Behind a stream that did not commit, one the same write may have carried keeps its own outcome (#8038).
             failed[stream.ref]?.let { if (!outcome.mayHaveCommitted()) return@mapIndexed it }
-            val settled = outcome ?: stopped?.let { AppendOutcome.Unknown(it) } ?: try {
-                single.appendNow(stream, transport, exact, deadline)
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // A closed client's, or the sealed blocks' limit, as the driver's.
-                failure: RuntimeException,
-            ) {
-                if (!written) throw failure
-                stopped = failure
-                AppendOutcome.Unknown(failure)
-            }
-            written = written || settled.mayHaveCommitted()
+            val settled = outcome ?: outage?.let { failedWith(it, index in sent) }
+                ?: single.appendNow(stream, streams[index].transport, exact, deadline, sentBefore = index in sent)
+                    .also { outage = outageOf(it) }
             if (settled is AppendOutcome.Committed) {
                 // Committed behind one of its aggregate left unknown: the next follows it, not the one before.
                 failed.remove(stream.ref)
             } else {
-                failed[stream.ref] = notAppendedAfter(stream, settled)
+                failed[stream.ref] = settled as? AppendOutcome.Unwritable ?: notAppendedAfter(stream, settled)
             }
             settled
         }
@@ -124,7 +122,8 @@ internal class MongoLogGroupAppender(
     /**
      * [streams] encoded and sequenced, each in its partition: the members to insert, the outcomes of those refused
      * before in [outcomes]. No member is tried yet, so when a step fails (a lookup, a reservation), each sequence
-     * allotted is filled before the failure is thrown, and the tail never waits at one.
+     * allotted is filled, so that the tail never waits at one, and every stream without an outcome is
+     * [AppendOutcome.Unwritable] with that failure: there is no member to insert.
      */
     private fun prepare(
         streams: List<Append>,
@@ -175,20 +174,34 @@ internal class MongoLogGroupAppender(
             failure: RuntimeException,
         ) {
             Gaps(deadline).apply { members.forEach { add(it, GAP_FAILED) } }.write()
-            throw failure
+            val unwritable = AppendOutcome.Unwritable(MongoFailures.translate(failure))
+            outcomes.indices.forEach { if (outcomes[it] == null) outcomes[it] = unwritable }
+            return emptyList()
         }
         return members
     }
 
-    /** Whether this outcome's stream may be in the log: a call that has one no longer throws ([EventLog.appendAll]). */
+    /** What a member with no outcome is once [cause] ends the call's tries: unknown when an insert of it was [sent]. */
+    private fun failedWith(cause: Throwable, sent: Boolean): AppendOutcome =
+        if (sent) AppendOutcome.Unknown(cause) else AppendOutcome.Unwritable(cause)
+
+    /** The store out of reach that [outcome] says, if any. */
+    private fun outageOf(outcome: AppendOutcome): StorageUnavailableException? = when (outcome) {
+        is AppendOutcome.Unwritable -> outcome.cause
+        is AppendOutcome.Unknown -> outcome.cause
+        else -> null
+    } as? StorageUnavailableException
+
+    /** Whether this outcome's stream may be in the log. */
     private fun AppendOutcome?.mayHaveCommitted(): Boolean =
         this is AppendOutcome.Committed || this is AppendOutcome.Unknown
 
     /**
      * Inserts [members] into [outcomes], each collection's with [insertAll]. The placeholders are written once the
-     * inserts are done, or before a failure the store answered is thrown, for every member without an outcome then.
-     * It is thrown only while no member may have committed: once one did (an earlier collection's, or an earlier
-     * round's), the members without an outcome are [AppendOutcome.Unknown] instead ([EventLog.appendAll]).
+     * inserts are done. An insert that fails having written nothing ends them: the members not tried by then are
+     * [AppendOutcome.Unwritable] with that failure, and so is every other without an outcome while none may have
+     * committed, or unknown when an insert before it was sent with it ([Member.sent]); what the inserts before it
+     * answered stands.
      */
     private fun insertMembers(members: List<Member>, outcomes: Array<AppendOutcome?>, deadline: AppendDeadline) {
         val gaps = Gaps(deadline)
@@ -197,22 +210,26 @@ internal class MongoLogGroupAppender(
                 insertAll(collection, group, outcomes, gaps, deadline)
             }
         } catch (
-            // Whatever failed, once a member may have committed it is not thrown.
+            // An insert throws only what surely wrote nothing ([failedCall]).
             @Suppress("TooGenericExceptionCaught")
             failure: RuntimeException,
         ) {
-            // The insert that failed wrote nothing: no member without an outcome lands now. Those already in [gaps]
-            // (held behind one of their aggregate that did not commit, or read as not landed) no write carried: they
-            // keep no outcome, answered as such ([appendGroup]). Of the others, not tried or their position taken,
-            // one is unknown only when no member of its aggregate before it lacks an outcome: the later ones keep
-            // none, answered behind the first.
-            val firsts = members.filter { outcomes[it.index] == null }.distinctBy { it.stream.ref }.toSet()
-            val untried = members.filter { outcomes[it.index] == null && it !in gaps }
+            // No member without an outcome lands now.
+            val without = members.filter { outcomes[it.index] == null }
+            val untried = without.filter { it !in gaps }
             untried.forEach { gaps.add(it, GAP_FAILED) }
-            gaps.write()
-            if (outcomes.none { it.mayHaveCommitted() }) throw failure
-            untried.filter { it in firsts }.forEach { outcomes[it.index] = AppendOutcome.Unknown(failure) }
-            return
+            // While nothing of the call may have committed, the failure is each one's, so that a store that takes
+            // nothing is not asked again a stream at a time. Once something may have, those in [gaps] before this (held
+            // behind one of their aggregate that did not commit, or read as not landed) keep no outcome, and are
+            // answered or appended as such ([appendGroup]). Of the others, not tried or their position taken, one has
+            // the failure only when no member of its aggregate before it lacks an outcome: the later ones follow it.
+            val failed = if (outcomes.none { it.mayHaveCommitted() }) {
+                without
+            } else {
+                untried.intersect(without.distinctBy { it.stream.ref }.toSet())
+            }
+            val cause = MongoFailures.translate(failure)
+            failed.forEach { outcomes[it.index] = failedWith(cause, it.sent) }
         }
         gaps.write()
     }
@@ -306,7 +323,14 @@ internal class MongoLogGroupAppender(
         deadline: AppendDeadline,
         failure: RuntimeException,
     ): List<Pair<Member, AppendOutcome?>> {
-        if (maySplit(collection, members)) return landedOf(collection, members, gaps, deadline, thrown = failure)
+        if (maySplit(collection, members)) {
+            val outcomes = landedOf(collection, members, gaps, deadline, thrown = failure)
+            // One that is not there went in the batch that failed, or after it: the read alone tells of it.
+            if (!MongoFailures.wroteNothing(failure)) {
+                outcomes.forEach { (member, outcome) -> if (outcome == null) member.sent = true }
+            }
+            return outcomes
+        }
         if (MongoFailures.wroteNothing(failure)) throw failure
         return members.map { it to unknown(it, failure, gaps) }
     }
@@ -393,8 +417,8 @@ internal class MongoLogGroupAppender(
     /**
      * [member]'s outcome after its insert, which failed with [error] when there is one; its sequence goes to [gaps]
      * when it holds no stream. The lookup of a refused member's request or version that fails leaves its outcome
-     * unknown: the insert may have committed the members before it, whose outcomes a throw would lose
-     * ([EventLog.appendAll]).
+     * unknown: what holds the key may be the request's own stream, and the insert may have committed the members before
+     * it, whose outcomes a throw would lose.
      */
     private fun outcomeOf(
         collection: AggregateCollection,
@@ -411,6 +435,7 @@ internal class MongoLogGroupAppender(
             return AppendOutcome.Committed(LogPosition(partition, member.sequence))
         }
         if (error.category == ErrorCategory.DUPLICATE_KEY && isPositionTaken(error.message)) {
+            member.sent = true
             sequencer.abandon(partition, member.sequence)
             // Settled once a majority holds what took it, a seal's placeholder that may yet be rolled back (#6745).
             placeholders.taken(collection, partition, member.sequence, deadline)

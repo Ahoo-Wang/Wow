@@ -59,17 +59,17 @@ import kotlin.coroutines.CoroutineContext
  *    request id up before deciding.
  * 2. **Load** the committed state, **decide** (the command's function, then its after hooks), **evolve** a
  *    fresh state with the events, **append** once.
- * 3. A version conflict decides again on the newer state, up to [KernelOptions.maxAttempts]; an unknown append outcome is settled
- *    by reading the version slot.
+ * 3. A version conflict decides again on the newer state, up to [KernelOptions.maxAttempts]; an unknown append outcome
+ *    is settled by reading the version slot, and so is one the log threw from: a throw does not say what was written.
  * 4. A rejection or an unchanged outcome decided on a cached state stands only once the log holds nothing after the
  *    state's version: one read of the next version slot, else the state is reloaded and the command decided again
  *    (not counted as an attempt). Another node of the service may have appended, and only an
  *    append meets the version-unique key.
  *
- * An attempt whose events are surely not appended (rejected, conflicting, failing) runs the compensations its
- * decide functions registered ([DecideScope.onAppendFailure]); a committed one runs their after-append actions. Once
- * an append commits, the rest of the attempt does not observe cancellation: a caller giving up must not tear what is
- * already a fact.
+ * An attempt whose events are surely not appended (rejected, conflicting, failing before its append, or one the log
+ * said it did not append) runs the compensations its decide functions registered ([DecideScope.onAppendFailure]); a
+ * committed one runs their after-append actions. Once an append commits, the rest of the attempt does not observe
+ * cancellation: a caller giving up must not tear what is already a fact.
  *
  * [KernelOptions.verifyDecidePurity] fails a command whose decide function or after hook changed the state
  * ([Preparation]).

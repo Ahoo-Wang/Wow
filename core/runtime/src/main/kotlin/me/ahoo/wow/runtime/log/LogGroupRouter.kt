@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.isActive
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendConcurrency
@@ -38,12 +40,13 @@ import me.ahoo.wow.spi.log.notAppendedAfter
  * [tail] and [head] are not served here: each group's log has its own sequences.
  *
  * Every group has the context's partitions; an append of streams of several groups appends each group's streams to
- * its own log, and the outcomes come back in the order of the streams. A group's log that throws once another group's
+ * its own log, and the outcomes come back in the order of the streams. A group's log that could not be reached answers
+ * its own share [AppendOutcome.Unwritable], and the other groups go on. A group's log that throws once another group's
  * share may have committed does not throw the call: every stream of that group, which the log was called with, is
- * [AppendOutcome.Unknown] (#9776); in each later group, never called, each aggregate's first stream is
- * [AppendOutcome.Unknown] and any later stream of the same aggregate the [AppendOutcome.Conflict] behind it
- * ([notAppendedAfter], [EventLog.appendAll]). A [CancellationException] from a group's log is the store's, and so that
- * group's failure, unless nothing was written yet or the caller's own context is cancelled.
+ * [AppendOutcome.Unknown] (#9776); each later group's log is never called, and its streams are answered as
+ * [EventLog.appendAll]'s default answers those it did not try ([untriedOutcomes]). A [CancellationException] from a
+ * group's log is the store's, and so that group's failure, unless nothing was written yet or the caller's own context
+ * is cancelled. An error fatal to the JVM is always thrown.
  */
 internal class LogGroupRouter(
     private val default: EventLog,
@@ -82,7 +85,7 @@ internal class LogGroupRouter(
         }
         val outcomes = arrayOfNulls<AppendOutcome>(streams.size)
         var written = false
-        var stopped: Exception? = null
+        var stopped: Throwable? = null
         byLog.forEach { (log, indices) ->
             val group = indices.map { streams[it] }
             val share = stopped?.let { failure -> untriedOutcomes(group, failure) } ?: try {
@@ -95,9 +98,9 @@ internal class LogGroupRouter(
                 thrownOutcomes(group, cancelled)
             } catch (
                 @Suppress("TooGenericExceptionCaught") // Whatever a group's log threw, what the others committed stands.
-                failure: Exception,
+                failure: Throwable,
             ) {
-                if (!written) throw failure
+                if (!written || Fatals.isFatal(failure)) throw failure
                 stopped = failure
                 thrownOutcomes(group, failure)
             }
@@ -112,15 +115,17 @@ internal class LogGroupRouter(
      * is [AppendOutcome.Unknown] (#9776), never the conflict behind another, which only a stream no write may have
      * carried is ([notAppendedAfter]).
      */
-    private fun thrownOutcomes(share: List<Append>, failure: Exception): List<AppendOutcome> =
+    private fun thrownOutcomes(share: List<Append>, failure: Throwable): List<AppendOutcome> =
         share.map { AppendOutcome.Unknown(failure) }
 
     /**
-     * Untried outcomes for [share], a group's whose log was never called, after [failure]: each aggregate's first
-     * untried stream is [AppendOutcome.Unknown], and any later stream of the same aggregate is the
+     * Untried outcomes for [share], a group's whose log was never called, after [failure]. A store out of reach leaves
+     * each stream [AppendOutcome.Unwritable] with it. After any other failure, no cause to fail them with, each
+     * aggregate's first untried stream is [AppendOutcome.Unknown], and any later stream of the same aggregate is the
      * [AppendOutcome.Conflict] behind it ([notAppendedAfter], #8112).
      */
-    private fun untriedOutcomes(share: List<Append>, failure: Exception): List<AppendOutcome> {
+    private fun untriedOutcomes(share: List<Append>, failure: Throwable): List<AppendOutcome> {
+        if (failure is StorageUnavailableException) return share.map { AppendOutcome.Unwritable(failure) }
         val failed = HashMap<AggregateRef, AppendOutcome.Conflict>()
         return share.map { append ->
             val stream = append.stream

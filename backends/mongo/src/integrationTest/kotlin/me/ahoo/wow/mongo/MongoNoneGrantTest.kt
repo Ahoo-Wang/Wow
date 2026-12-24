@@ -17,7 +17,6 @@ import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoNoneFixtures.stream
 import me.ahoo.wow.mongo.log.MongoEventLog
@@ -79,7 +78,7 @@ class MongoNoneGrantTest {
         val collection = MongoNames.of("wow_log", CONTEXT, ORDER)
         MongoClients.create("mongodb://$ACCOUNT:$PASSWORD@$address/?authSource=$DATABASE").use { client ->
             val log = log(client, Ddl.NONE)
-            assertThrownBy<IllegalStateException> { runBlocking { log.append(stream(order.ref("t", "o-2"))) } }
+            runBlocking { log.append(stream(order.ref("t", "o-2"))) }.unwritten<IllegalStateException>().assert()
                 .hasMessageContaining("This store's account may not list the indexes of the collection $collection")
                 .hasMessageContaining("Grant the store's account listIndexes on $collection.")
 
