@@ -40,6 +40,8 @@ export const fileWords = {
     // value, kept distinct from a missing value (#10560).
     'label.value.blank': '(blank)',
     'label.chart.ongoing': '{period} (in progress)',
+    'label.chart.cut-period': '{period} (part of it)',
+    'label.chart.cut-ongoing': '{period} (part of it, in progress)',
     'label.summary.of': '{fn} of {field}',
     'label.analysis.row-count': 'Record count',
     [`label.summary.fn.${AggregationFunctions.SUM}` as const]: 'Sum',
@@ -121,6 +123,8 @@ export const fileWords = {
     'label.analysis.missing-group': '（空）',
     'label.value.blank': '（空字符串）',
     'label.chart.ongoing': '{period}（进行中）',
+    'label.chart.cut-period': '{period}（只含一段）',
+    'label.chart.cut-ongoing': '{period}（只含一段，进行中）',
     'label.summary.of': '{field}的{fn}',
     'label.analysis.row-count': '记录数',
     [`label.summary.fn.${AggregationFunctions.SUM}` as const]: '总和',

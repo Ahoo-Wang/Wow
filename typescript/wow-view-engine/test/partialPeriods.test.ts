@@ -34,6 +34,8 @@ import { bucketChange } from '../src/analysis/bucketChange.js';
 import { shapeChart } from '../src/analysis/chart.js';
 import { cartesianOption } from '../src/ui/charts/cartesianOption.js';
 import { markWords } from '../src/ui/charts/markWords.js';
+import { chartPeriodNotes } from '../src/ui/charts/periodNotes.js';
+import { themeRiverOption } from '../src/ui/charts/timeOption.js';
 import { CHART_FALLBACK } from '../src/ui/charts/theme.js';
 import { readChart } from '../src/ui/charts/reading.js';
 import { formatMessage } from '../src/ui/kit/messages.js';
@@ -148,6 +150,46 @@ describe('a period that is not whole (#9905)', () => {
       '10月',
       '11月（进行中）',
     ]);
+
+    // A month both under way and cut at its start ("last 7 days" read mid-month)
+    // says both in the tooltip (#10310).
+    const bothOption = cartesianOption(
+      shaped(),
+      {
+        spec: config.chart,
+        label: (alias, value) =>
+          alias === 'month'
+            ? `${new Date(value as number).getUTCMonth() + 1}月`
+            : String(value),
+        column: alias => alias,
+        locale: 'zh-CN',
+        animate: false,
+        pickable: false,
+        columns: [
+          {
+            alias: 'month',
+            label: '月份',
+            role: 'group',
+            unfinished: month(11),
+            cutPeriods: [month(7), month(11)],
+          },
+        ],
+        words: markWords({
+          label,
+          say: value => value,
+          issue: () => '',
+          issues: () => '',
+        }),
+      },
+      { ...CHART_FALLBACK, key: 'test', resolve: color => color },
+    ) as {
+      tooltip: { formatter(at: { dataIndex: number }[]): string };
+    };
+    expect(
+      /\d+月(?:（[^）]*）)?/.exec(
+        bothOption.tooltip.formatter([{ dataIndex: 4 }]),
+      )?.[0],
+    ).toBe('11月（只含一段，进行中）');
   });
 
   it('is averaged into no reference line', () => {
@@ -219,6 +261,163 @@ describe('a period that is not whole (#9905)', () => {
     });
     expect(read?.sentence).toBe(
       '共 3 期，从 8月 到 10月，总体上升；最高 10月 330，最低 8月 300。7月只取了其中一段，未计入。11月还没结束，未计入。',
+    );
+  });
+
+  it('reads dates inside an expanded element’s own condition (#10310)', () => {
+    const elementConfig = analysisConfig({
+      elements: [
+        {
+          path: 'items',
+          filter: {
+            op: 'and',
+            children: [
+              {
+                field: 'items.shippedAt',
+                operator: FilterOperator.BETWEEN,
+                value: { type: 'relative', amount: 90, unit: 'day' },
+              },
+            ],
+          },
+        },
+      ],
+      groups: [
+        {
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          field: 'items.shippedAt',
+          alias: 'month',
+          unit: AggregationDateUnit.MONTH,
+        },
+      ],
+      layout: 'chart',
+      chart: {
+        type: 'line',
+        cartesian: {
+          x: 'month',
+          series: [{ metric: 'orders' }],
+          referenceLines: [
+            { axis: 'left', statistic: 'average', metric: 'orders' },
+          ],
+          derived: [{ kind: 'trend', metric: 'orders' }],
+          extremes: true,
+        },
+      },
+    });
+    const data = shapeChart(
+      elementConfig,
+      [
+        { month: month(8), orders: 40 },
+        { month: month(9), orders: 300 },
+        { month: month(10), orders: 320 },
+        { month: month(11), orders: 90 },
+      ],
+      undefined,
+      { timeZone: 'UTC', now: NOW },
+    ) as CartesianData;
+    expect(data.partial).toEqual([month(8), month(11)]);
+    expect(data.references?.[0]?.value).toBe(310);
+    expect(data.extremes?.orders).toEqual({ high: 2, low: 1 });
+  });
+
+  it('names cut periods on nested treemaps, fallback cartesian notes, and theme river labels (#10310)', () => {
+    const label = (key: string, params?: Record<string, string | number>) =>
+      formatMessage(zhCN, key as never, params);
+    const messages = {
+      label,
+      say: (value: string) => value,
+      issue: () => '',
+      issues: () => '',
+    };
+    const show = (_alias: string | undefined, value: unknown) =>
+      `${new Date(value as number).getUTCMonth() + 1}月`;
+
+    // Fallback when columns are omitted: cartesian falls back to partialPeriods; other families empty.
+    expect(
+      chartPeriodNotes(shaped(), config.chart, undefined, messages, show),
+    ).toEqual(['7月只有一段在所选日期内']);
+    expect(
+      chartPeriodNotes(
+        { type: 'pie', slices: [{ category: month(7), value: 10 }] },
+        { type: 'pie', pie: { category: 'month', value: 'orders' } },
+        undefined,
+        messages,
+        show,
+      ),
+    ).toEqual([]);
+
+    // Nested treemap (parent + category) with cut period on category.
+    expect(
+      chartPeriodNotes(
+        {
+          type: 'treemap',
+          nested: true,
+          omitted: 0,
+          tiles: [
+            {
+              group: 'East',
+              value: 100,
+              tiles: [{ group: month(7), value: 100 }],
+            },
+          ],
+        },
+        {
+          type: 'treemap',
+          treemap: { parent: 'region', category: 'month', value: 'orders' },
+        },
+        [
+          {
+            alias: 'month',
+            label: '月份',
+            role: 'group',
+            cutPeriods: [month(7)],
+          },
+        ],
+        messages,
+        show,
+      ),
+    ).toEqual(['7月只有一段在所选日期内']);
+
+    // Theme river axis label marks cut, ongoing, and cut+ongoing periods.
+    const riverOption = themeRiverOption(
+      {
+        type: 'themeRiver',
+        times: [month(7), month(11)],
+        streams: [{ key: 's1', value: 'paid' }],
+        values: [[10], [20]],
+        uncertain: 0,
+        unfinished: { at: month(11) },
+      },
+      {
+        spec: {
+          type: 'themeRiver',
+          themeRiver: { x: 'month', splitBy: 'status', value: 'orders' },
+        },
+        label: show,
+        column: alias => alias,
+        locale: 'zh-CN',
+        animate: false,
+        pickable: false,
+        other: '其他',
+        ongoing: period => label('label.chart.ongoing', { period }),
+        cut: period => label('label.chart.cut-period', { period }),
+        cutOngoing: period => label('label.chart.cut-ongoing', { period }),
+        columns: [
+          {
+            alias: 'month',
+            label: '月份',
+            role: 'group',
+            unfinished: month(11),
+            cutPeriods: [month(7), month(11)],
+          },
+        ],
+      },
+      { ...CHART_FALLBACK, key: 'test', resolve: color => color },
+    ) as { singleAxis: { axisLabel: { formatter(at: number): string } } };
+    expect(riverOption.singleAxis.axisLabel.formatter(0)).toBe(
+      '7月（只含一段）',
+    );
+    expect(riverOption.singleAxis.axisLabel.formatter(1)).toBe(
+      '11月（只含一段，进行中）',
     );
   });
 });

@@ -41,6 +41,7 @@ export function Treemap({
   onPick,
   cutShort,
   highlight,
+  periodNotes,
 }: FamilyProps<TreemapData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -77,6 +78,7 @@ export function Treemap({
           }),
         ]
       : []),
+    ...(periodNotes ?? []),
   ];
   return (
     <EChart

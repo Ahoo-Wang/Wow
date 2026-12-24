@@ -490,7 +490,7 @@ export async function buildCsvExport(
                   : column.numberFormat,
             }
           : arePeriodsWithheld
-            ? { ...column, unfinished: undefined }
+            ? { ...column, unfinished: undefined, cutPeriods: undefined }
             : column,
       ),
       withholds: column => 'alias' in column && withholdsAlias(column.alias),

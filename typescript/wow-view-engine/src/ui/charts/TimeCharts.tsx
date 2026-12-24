@@ -49,6 +49,8 @@ export function TimeCharts({
   onPick,
   cutShort,
   highlight,
+  columns,
+  periodNotes,
 }: FamilyProps<CalendarData | ThemeRiverData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -72,6 +74,11 @@ export function TimeCharts({
         measured: messages.label('label.chart.treemap.measured'),
         ongoing: (period: string) =>
           messages.label('label.chart.ongoing', { period }),
+        cut: (period: string) =>
+          messages.label('label.chart.cut-period', { period }),
+        cutOngoing: (period: string) =>
+          messages.label('label.chart.cut-ongoing', { period }),
+        columns,
       };
       return data.type === 'calendar'
         ? calendarOption(data, context, theme)
@@ -90,6 +97,7 @@ export function TimeCharts({
       highlight,
       other,
       messages,
+      columns,
     ],
   );
   const streams = useMemo(
@@ -130,6 +138,7 @@ export function TimeCharts({
           }),
         ]
       : []),
+    ...(periodNotes ?? []),
   ];
   const key =
     at === undefined

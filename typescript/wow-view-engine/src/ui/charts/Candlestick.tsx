@@ -37,6 +37,7 @@ export function Candlestick({
   name,
   onPick,
   highlight,
+  periodNotes,
 }: FamilyProps<CandlestickData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -76,6 +77,7 @@ export function Candlestick({
           }),
         ]
       : []),
+    ...(periodNotes ?? []),
   ];
   return (
     <EChart
