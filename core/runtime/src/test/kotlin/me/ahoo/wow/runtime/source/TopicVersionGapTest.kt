@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.ledger.LedgerRequest
+import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.fastOptions
@@ -380,5 +382,70 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
     fun `only a state topic is read for gaps, never the context's own log`() {
         TopicEntries(ORDER_TOPIC, topics, PARTITIONS).contiguous.assert().isTrue()
         LogSource(InMemoryEventLog(1)).contiguous.assert().isFalse()
+    }
+
+    private fun boardUnder(retry: HandlerRetry): Subscription =
+        Subscription(BOARD, SubscriptionFilter(ORDER.context, setOf(ORDER.name)), retry = retry) { handled.record(it) }
+
+    @Test
+    fun `a late record should resolve a gap though the handler's list takes its class for unrecoverable`(): Unit =
+        runBlocking {
+            // #10765: VersionGapException extends IllegalStateException, so an unrecoverable list naming it must not
+            // park the gap as UNRECOVERABLE and stop automatic retries.
+            val listed = HandlerRetry(unrecoverable = listOf(IllegalStateException::class.java))
+            startRetrying(subscription = boardUnder(listed))
+            topics.publish(orderRecord("o-1", 1), orderRecord("o-1", 3))
+            eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
+            ledger.parked(BOARD_ID, order("o-1"))!!.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+            topics.publish(orderRecord("o-1", 2))
+            eventually { handled.versionsOf("o-1") == listOf(1, 2, 3) }
+            eventually { ledger.parked(BOARD_ID, order("o-1")) == null }
+        }
+
+    @Test
+    fun `a gap that reparks should stay automatically retryable under an unrecoverable list naming IllegalStateException`():
+        Unit = runBlocking {
+        val listed = HandlerRetry(unrecoverable = listOf(IllegalStateException::class.java))
+        startRetrying(retries = 1, subscription = boardUnder(listed))
+        topics.publish(orderRecord("o-1", 1), orderRecord("o-1", 3))
+        eventually {
+            ledger.parked(BOARD_ID, order("o-1"))?.let {
+                it.retries == 1 && it.nextAttemptAt == ParkedAggregate.NEVER
+            } == true
+        }
+        val parked = ledger.parked(BOARD_ID, order("o-1"))!!
+        parked.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        parked.fromVersion.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `an undecodable record should park and resolve automatically under unrecoverable IllegalStateException`():
+        Unit = runBlocking {
+        // #10765: under unrecoverable, automatic retries must still run once the record becomes readable.
+        val unrecoverable = HandlerRetry(unrecoverable = listOf(IllegalStateException::class.java))
+        val source1 = UpgradedReader(topics)
+        startRetrying(source = source1, subscription = boardUnder(unrecoverable))
+        val parked1 = readableAfterPark(source1)
+        parked1.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        eventually { ledger.parked(BOARD_ID, order("o-1")) == null }
+        handled.versionsOf("o-1").assert().contains(5, 6)
+    }
+
+    @Test
+    fun `an undecodable record should neither pause the partition nor block other aggregates under systemic IllegalStateException`():
+        Unit = runBlocking {
+        val systemic = HandlerRetry(systemic = listOf(IllegalStateException::class.java))
+        val source = UpgradedReader(topics)
+        startRetrying(source = source, subscription = boardUnder(systemic))
+        topics.publish(*(1..4).map { orderRecord("o-1", it) }.toTypedArray())
+        eventually { handled.versionsOf("o-1") == listOf(1, 2, 3, 4) }
+        source.hidden = partitionOf("o-1") to offsetOf("o-1", 4) + 1
+        val other = (2..200).map { "o-$it" }.first { partitionOf(it) == partitionOf("o-1") }
+        topics.publish(orderRecord("o-1", 5), orderRecord("o-1", 6), orderRecord(other, 1))
+        eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
+        eventually { handled.versionsOf(other) == listOf(1) }
+        source.readable = true
+        eventually { ledger.parked(BOARD_ID, order("o-1")) == null }
+        handled.versionsOf("o-1").assert().contains(5, 6)
     }
 }

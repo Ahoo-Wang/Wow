@@ -14,14 +14,21 @@
 package me.ahoo.wow.runtime.subscription
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.HandlerTimeoutException
+import me.ahoo.wow.kernel.PeerUpgradeException
 import me.ahoo.wow.kernel.UnreadableEventException
+import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.runtime.CommandBusyException
+import me.ahoo.wow.runtime.binding.UnreadReceiptsException
+import me.ahoo.wow.runtime.command.HungDecisionException
+import me.ahoo.wow.runtime.command.UndeliverableReceiptException
+import me.ahoo.wow.runtime.contract.PeerRevisionException
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageTimeoutException
@@ -121,7 +128,7 @@ class FailureClassificationTest {
             HandlerRetry(maxAttempts = 2),
         ).assert().isEqualTo(FailureClass.UNRECOVERABLE)
         FailureClassifier.NONE.classify(unavailable).assert().isNull()
-        ExecutorFailures.classify(IllegalStateException()).assert().isNull()
+        OwnFailures.classify(IllegalStateException()).assert().isNull()
     }
 
     @Test
@@ -194,5 +201,65 @@ class FailureClassificationTest {
             listOf(FailureClassifier { if (it is IllegalArgumentException) FailureClass.UNRECOVERABLE else null }),
         )
         withAppClassifier.classify(argCause, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+    }
+
+    @Test
+    fun `wow's own runtime failures keep their class whatever the handler's lists or application classifiers name`() {
+        // #10765: Wow's own failures come before @Retry lists and application classifiers.
+        val lists = listOf(
+            HandlerRetry(unrecoverable = listOf(RuntimeException::class.java)),
+            HandlerRetry(systemic = listOf(RuntimeException::class.java)),
+            HandlerRetry(recoverable = listOf(RuntimeException::class.java)),
+            HandlerRetry(unrecoverable = listOf(IllegalStateException::class.java)),
+            HandlerRetry(systemic = listOf(IllegalStateException::class.java)),
+        )
+        val appOverrides = FailureClass.entries.map { kind ->
+            RuntimeFailures.of(listOf(FailureClassifier { kind }))
+        }
+        val expected = listOf(
+            UndecodableEntryException(IllegalArgumentException("format 2")) to FailureClass.RECOVERABLE,
+            UndecodableEntryException(me.ahoo.wow.api.decide.Misuse.State("inner")) to FailureClass.RECOVERABLE,
+            VersionGapException(2) to FailureClass.RECOVERABLE,
+            PeerRevisionException("shop.order.Placed", 2, 1, String::class.java) to FailureClass.RECOVERABLE,
+            PeerUpgradeException("shop.order.Placed", String::class.java, 1, IllegalStateException("upgrade")) to
+                FailureClass.RECOVERABLE,
+            CommandBusyException(cart("x"), "c-1", "busy") to FailureClass.BACKPRESSURE,
+            UnreadReceiptsException("Saga.on", "shop", Command("c-1", "r-1", cart("x"), "cmd")) to
+                FailureClass.UNRECOVERABLE,
+            UndeliverableReceiptException(
+                "wow.shop.receipts",
+                "c-1",
+                missing = true,
+                TransportUnavailableException("down"),
+            ) to FailureClass.RECOVERABLE,
+            HungDecisionException(
+                WowProblemException(FrameworkCodes.COMMAND_DECIDE_TIMEOUT, 504, RetryAdvice.SAME_REQUEST, null, "hung"),
+            ) to FailureClass.RECOVERABLE,
+            UnreadableScheduleRuleException(
+                "k-1",
+                UnreadableScheduleRuleException.Part.EXPRESSION,
+                IllegalArgumentException("bad"),
+            ) to FailureClass.RECOVERABLE,
+        )
+        for ((failure, expectedClass) in expected) {
+            for (retry in lists) {
+                classification.classify(failure, retry)
+                    .assert().describedAs("${failure.javaClass.simpleName} under $retry")
+                    .isEqualTo(expectedClass)
+            }
+            for (app in appOverrides) {
+                app.classify(failure, null)
+                    .assert().describedAs("${failure.javaClass.simpleName} under app override")
+                    .isEqualTo(expectedClass)
+            }
+        }
+        // Control: a handler's own IllegalStateException is still classified by its @Retry lists and app classifier.
+        val own = IllegalStateException("handler bug")
+        classification.classify(own, HandlerRetry(unrecoverable = listOf(IllegalStateException::class.java)))
+            .assert().isEqualTo(FailureClass.UNRECOVERABLE)
+        classification.classify(own, HandlerRetry(systemic = listOf(IllegalStateException::class.java)))
+            .assert().isEqualTo(FailureClass.SYSTEMIC)
+        RuntimeFailures.of(listOf(FailureClassifier { FailureClass.UNRECOVERABLE })).classify(own, null)
+            .assert().isEqualTo(FailureClass.UNRECOVERABLE)
     }
 }

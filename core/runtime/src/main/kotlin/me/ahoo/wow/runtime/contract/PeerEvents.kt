@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.contract
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.subscribe.PublishedEvent
+import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.PeerUpgrades
 import me.ahoo.wow.manifest.ContextManifest
@@ -204,7 +205,8 @@ internal class PeerRevisionException(
                 "it, or read the event with a handler of the whole stream, which takes every revision. Nothing " +
                 "publishes the history again at revision $declared."
         },
-) {
+),
+    AggregateOwnFailure {
     /** Whether the record is newer than the contract, which a later contract reads, rather than older. */
     val newer: Boolean get() = found > declared
 
