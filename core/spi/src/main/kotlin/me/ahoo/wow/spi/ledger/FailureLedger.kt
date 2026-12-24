@@ -70,6 +70,8 @@ import kotlin.time.Duration
  *   unrecognized sub-fields of `retry_spec` when `retry_spec` is unchanged; any new field added to `retry_spec` must
  *   also tolerate being overwritten by an older node's explicit retry-spec update until the rollout completes (or wait
  *   for a `wow_format` increment).
+ *
+ * It keeps the rules every port of a [Store][me.ahoo.wow.spi.store.Store] keeps.
  */
 @WowSpi
 interface FailureLedger {

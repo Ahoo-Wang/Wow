@@ -23,7 +23,6 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.notAppendedAfter
 import org.junit.jupiter.api.Test
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -174,7 +173,7 @@ class PostgresLogAppenderGroupLimitTest {
     }
 
     @Test
-    fun `an aggregate's later untried stream in a failing or skipped later chunk is a conflict behind its first (#8112)`() {
+    fun `each stream of a later chunk that was not sent, or not tried behind it, is unwritable with its failure`() {
         val probeStatement: PreparedStatement = mockk(relaxed = true) {
             every { executeQuery() } returns mockk(relaxed = true) { every { next() } returns false }
         }
@@ -230,10 +229,11 @@ class PostgresLogAppenderGroupLimitTest {
         val c2At = c1At + 1
         val d1At = c2At + 1
         val d2At = d1At + 1
-        (outcomes[c1At] as AppendOutcome.Unknown).cause.assert().isSameAs(poolFailed)
-        outcomes[c2At].assert().isEqualTo(notAppendedAfter(c1, outcomes[c1At]))
-        (outcomes[d1At] as AppendOutcome.Unknown).cause.assert().isSameAs(poolFailed)
-        outcomes[d2At].assert().isEqualTo(notAppendedAfter(d1, outcomes[d1At]))
+        // Not a conflict behind an aggregate's first, which would have its caller decide again and wait again.
+        listOf(c1At, c2At, d1At, d2At).forEach { at ->
+            (outcomes[at] as AppendOutcome.Unwritable).cause.assert().isSameAs(poolFailed)
+        }
+        acquisitions.get().assert().describedAs("connections asked for, none for the last chunk").isEqualTo(2)
     }
 
     private companion object {

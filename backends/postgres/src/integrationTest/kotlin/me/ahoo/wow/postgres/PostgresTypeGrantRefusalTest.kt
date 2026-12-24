@@ -21,7 +21,6 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import java.sql.SQLException
 import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
@@ -51,9 +50,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
 
                 outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
                 log.read(group[0].ref).toList().single().version.assert().isEqualTo(1)
-                val alone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
-                }
+                val alone = log.append(stream(refund.ref("t", "z"), 1)).unwritten<IllegalStateException>()
                 alone.message.assert().startsWith(
                     "The store's account may not make sure of the log table ${baseOf(REFUND)} of the aggregate " +
                         "$REFUND in $CONTEXT ("
@@ -78,9 +75,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
 
                 outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
                 log.read(group[0].ref).toList().single().version.assert().isEqualTo(1)
-                val alone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
-                }
+                val alone = log.append(stream(refund.ref("t", "z"), 1)).unwritten<IllegalStateException>()
                 alone.message.assert().isEqualTo(lacking(REFUND))
                 outcomes[1].assertRefusedAs(alone)
                 account.rows(REFUND).assert().isEqualTo(0)
@@ -97,9 +92,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                 val outcomes = log.appendAll(group.map { Append.of(it) })
 
                 outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-                val alone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
-                }
+                val alone = log.append(stream(refund.ref("t", "z"), 1)).unwritten<IllegalStateException>()
                 alone.message.assert().isEqualTo(lacking(REFUND, "SELECT"))
                 outcomes[1].assertRefusedAs(alone)
                 account.rows(REFUND).assert().isEqualTo(0)
@@ -126,7 +119,9 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                 val outcomes = log.appendAll(group.map { Append.of(it) })
 
                 outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Unknown::class.java) }
-                // Alone, one existence read of the table's check comes before the one that would refuse it.
+                // Alone, armed again by its own statement: a failure before that one is sent leaves it unwritable. One
+                // existence read of the table's check comes before the one that would refuse it.
+                armed = false
                 reads = 1
                 log.append(stream(refund.ref("t", "z"), 1)).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
                 log.read(group[0].ref).toList().assert().isEmpty()
@@ -152,12 +147,8 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                     outcomes[at].assert().isInstanceOf(AppendOutcome.Committed::class.java)
                     log.read(group[at].ref).toList().single().version.assert().isEqualTo(1)
                 }
-                val refundAlone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
-                }
-                val cartAlone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(cart.ref("t", "z"), 1)) }
-                }
+                val refundAlone = log.append(stream(refund.ref("t", "z"), 1)).unwritten<IllegalStateException>()
+                val cartAlone = log.append(stream(cart.ref("t", "z"), 1)).unwritten<IllegalStateException>()
                 refundAlone.message.assert().isEqualTo(lacking(REFUND))
                 cartAlone.message.assert().isEqualTo(lacking(CART))
                 listOf(0, 3).forEach { outcomes[it].assertRefusedAs(refundAlone) }
@@ -178,9 +169,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                 outcomes.filterIndexed { at, _ -> at != STATEMENT_STREAMS }
                     .forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
                 log.read(second[1].ref).toList().single().version.assert().isEqualTo(1)
-                val alone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
-                }
+                val alone = log.append(stream(refund.ref("t", "z"), 1)).unwritten<IllegalStateException>()
                 outcomes[STATEMENT_STREAMS].assertRefusedAs(alone)
                 log.head(0).assert().isEqualTo(STATEMENT_STREAMS + 1L)
             }
@@ -260,9 +249,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                 val group = listOf(stream(order.ref("t", "a"), 1), stream(refund.ref("t", "x"), 1))
 
                 val outcomes = log.appendAll(group.map { Append.of(it) })
-                val alone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
-                }
+                val alone = log.append(stream(refund.ref("t", "z"), 1)).unwritten<IllegalStateException>()
 
                 alone.message.assert().isEqualTo(
                     "The store's account lacks UPDATE on the partition counters table ${tables.partitionsBase} of " +
@@ -298,9 +285,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                     log.read(group[at].ref).toList().single().version.assert().isEqualTo(1)
                 }
                 outcomes[1].assert().isInstanceOf(AppendOutcome.Rejected::class.java)
-                val alone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
-                }
+                val alone = log.append(stream(refund.ref("t", "z"), 1)).unwritten<IllegalStateException>()
                 listOf(2, 3).forEach { outcomes[it].assertRefusedAs(alone) }
             }
         }
@@ -397,9 +382,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                 val kinds = mutableListOf<String>()
                 val log = account.open(Ddl.AUTO, remadeRevoked(account, kinds))
 
-                val alone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refund.ref("t", "x"), 1)) }
-                }
+                val alone = log.append(stream(refund.ref("t", "x"), 1)).unwritten<IllegalStateException>()
 
                 alone.message.assert().describedAs("statements $kinds").isEqualTo(lacking(REFUND))
                 kinds.assert().isEqualTo(listOf(ALONE, ALONE, GRANTS))

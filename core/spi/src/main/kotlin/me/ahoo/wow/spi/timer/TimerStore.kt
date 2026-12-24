@@ -51,6 +51,8 @@ import me.ahoo.wow.api.annotation.WowSpi
  *     node is upgraded would leave affected schedules inactive while older nodes own their partitions.
  *   - Within the same `wow_format`, any additive field on a stored timer must be optional/defaulted and tolerate being
  *     omitted or overwritten by an older node's [settle] read-modify-write (or wait for a `wow_format` increment).
+ *
+ * It keeps the rules every port of a [Store][me.ahoo.wow.spi.store.Store] keeps.
  */
 @WowSpi
 interface TimerStore {

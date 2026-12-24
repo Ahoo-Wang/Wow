@@ -44,8 +44,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The fixtures and hooks of the [EventLog] contract ([EventLogSpec], the class a backend's test extends): the backend's
- * hooks ([createLog], [refused], [unwritableType], [failingReadAfterWrite], [opensOneStorePerContext], [holdingLog],
- * [createSnapshots], [snapshotTailsOf]), the streams a test appends ([stream]) and the suite's constants.
+ * hooks ([createLog], [refused], [unwritableType], [failingReadAfterWrite], [losingAnswer], [opensOneStorePerContext],
+ * [holdingLog], [createSnapshots], [snapshotTailsOf]), the streams a test appends ([stream]) and the suite's constants.
  *
  * Every hook that can skip a case is abstract: a backend answers each, `null` or `false` where it has none, so that no
  * case is skipped because a backend did not say (#8430). Each skipped case names the hook in its reason.
@@ -105,6 +105,14 @@ abstract class EventLogFixtures internal constructor() {
      * its own, which skips the case.
      */
     protected abstract fun failingReadAfterWrite(context: String, partitions: Int): EventLog?
+
+    /**
+     * A log of [context] with [partitions] partitions, on the store [createLog] opens, whose next write of streams is
+     * carried out and loses its answer: the statement runs, and the driver then fails as it does on a connection lost
+     * before the reply. Null for a backend that has no answer to lose, being in memory, or that cannot reach its
+     * writes, which skips the case.
+     */
+    protected abstract fun losingAnswer(context: String, partitions: Int): EventLog?
 
     /**
      * Whether [createLog] called again with one context opens the same log, as another node of the service does: each
@@ -241,12 +249,6 @@ abstract class EventLogFixtures internal constructor() {
         RequestLookup.Voided -> throw AssertionError("The request was voided, not committed.")
     }
 
-    /** Asserts this is [expected], comparing payloads as JSON: a backend may store them as JSON and reformat them. */
-    internal fun EventStreamRecord.assertSameAs(expected: EventStreamRecord) {
-        events.map { ExactJson.of(it.body) }.assert().isEqualTo(expected.events.map { ExactJson.of(it.body) })
-        copyWith(events = expected.events).assert().isEqualTo(expected)
-    }
-
     /** Distinct aggregate ids that land in partition 0 of [partitions]. */
     internal fun idsInPartitionZero(count: Int, partitions: Int, aggregate: AggregateType = type): List<String> =
         generateSequence(1) { it + 1 }.map { "g-$it" }
@@ -273,4 +275,10 @@ abstract class EventLogFixtures internal constructor() {
         internal const val HOLD_WINDOW = 300L
         internal const val CONTEXT_SUFFIX = 12
     }
+}
+
+/** Asserts this is [expected], comparing payloads as JSON: a backend may store them as JSON and reformat them. */
+internal fun EventStreamRecord.assertSameAs(expected: EventStreamRecord) {
+    events.map { ExactJson.of(it.body) }.assert().isEqualTo(expected.events.map { ExactJson.of(it.body) })
+    copyWith(events = expected.events).assert().isEqualTo(expected)
 }

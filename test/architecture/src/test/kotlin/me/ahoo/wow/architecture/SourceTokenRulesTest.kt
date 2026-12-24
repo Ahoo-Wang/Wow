@@ -81,7 +81,7 @@ class SourceTokenRulesTest {
                 /** Creates under [Ddl.AUTO]. */
                 class Store(private val ddl: Ddl = Ddl.AUTO) {
                     fun a() = if (ddl == Ddl.VALIDATE) 1 else 2
-                    fun b() = ddl.ensure("t", create = {}) { true }
+                    fun b() = if (ddl.creates) 1 else 2
                     fun c() = when (ddl) { Ddl.NONE -> Unit else -> Unit }
                 }
                 """.trimIndent(),

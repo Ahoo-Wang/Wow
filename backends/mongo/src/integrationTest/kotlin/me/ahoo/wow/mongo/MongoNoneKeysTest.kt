@@ -133,7 +133,7 @@ class MongoNoneKeysTest {
             val auto = log(database, context, Ddl.AUTO)
             val log = log(database, context, Ddl.NONE)
             val ref = AggregateType(context, ORDER).ref("t", "a")
-            assertThrownBy<IllegalStateException> { runBlocking { log.append(stream(ref)) } }
+            log.append(stream(ref)).unwritten<IllegalStateException>()
             auto.createCollection(ORDER)
             log.append(stream(ref)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
         }
@@ -153,11 +153,10 @@ class MongoNoneKeysTest {
             )
         }
         val log = log(database, context, Ddl.NONE)
-        assertThrownBy<IllegalStateException> {
-            runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
-        }.hasMessageContaining(
-            "The index version_key of ${logName(context)} is missing: its keys are the index by_version's"
-        )
+        log.append(stream(AggregateType(context, ORDER).ref("t", "a"))).unwritten<IllegalStateException>().assert()
+            .hasMessageContaining(
+                "The index version_key of ${logName(context)} is missing: its keys are the index by_version's"
+            )
     }
 
     @Test

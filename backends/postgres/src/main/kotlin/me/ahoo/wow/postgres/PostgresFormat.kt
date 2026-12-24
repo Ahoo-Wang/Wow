@@ -75,7 +75,7 @@ object PostgresFormat {
 
     /**
      * Makes sure of [structures] (each a table and its format version), made by [statements], as [ddl] says
-     * ([Ddl.ensure]): under `auto`, reads the catalog first and skips the table's schema lock when every structure is
+     * ([ensure]): under `auto`, reads the catalog first and skips the table's schema lock when every structure is
      * recorded at its version and nothing [statements] make is missing (running only [create], when given, under
      * [CREATION_LOCK]); otherwise creating them claims them, runs [statements] through [PostgresSchema.execute], then
      * [create], in one transaction ([creating]); validating checks that each is recorded at its version and exists
@@ -115,7 +115,8 @@ object PostgresFormat {
             checkRecorded(connection, structures)
             return
         }
-        ddl.ensure(
+        ensure(
+            ddl,
             structures.joinToString { it.first },
             create = {
                 if (isCurrent(connection, structures, statements)) {
@@ -140,6 +141,22 @@ object PostgresFormat {
                 PostgresKeys.check(connection, listOf(FORMAT_TABLE) + statements)
             }
             exists
+        }
+    }
+
+    /**
+     * Makes sure of the structure [missing] names under a [ddl] that checks: [create]s it, which is idempotent, when
+     * the ddl creates, then [validate]s it, which answers whether it exists; one that does not is refused, naming it.
+     */
+    private fun ensure(ddl: Ddl, missing: String, create: () -> Unit, validate: () -> Boolean) {
+        if (ddl.creates) create()
+        check(validate()) {
+            if (ddl.creates) {
+                "$missing does not exist after its creation."
+            } else {
+                "$missing does not exist, and the store only validates its schema (ddl validate): create it first, " +
+                    "with ddl auto once or the migration tool."
+            }
         }
     }
 

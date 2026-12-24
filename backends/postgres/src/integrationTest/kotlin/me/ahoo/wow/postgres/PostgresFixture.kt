@@ -84,13 +84,14 @@ object PostgresFixture {
         }
     }
 
-    /** Moves the recorded format version of [structure] one ahead, as a newer Wow would have written it. */
-    fun bumpFormat(structure: String) {
+    /** Moves the recorded format version of [structure] [by] ahead, as a newer Wow would have written it. */
+    fun bumpFormat(structure: String, by: Int = 1) {
         dataSource.connection.use { connection ->
             connection.prepareStatement(
-                "UPDATE ${PostgresFormat.TABLE} SET version = version + 1 WHERE structure = ?",
+                "UPDATE ${PostgresFormat.TABLE} SET version = version + ? WHERE structure = ?",
             ).use { update ->
-                update.setString(1, structure)
+                update.setInt(1, by)
+                update.setString(2, structure)
                 check(update.executeUpdate() == 1) { "$structure has no recorded format." }
             }
         }

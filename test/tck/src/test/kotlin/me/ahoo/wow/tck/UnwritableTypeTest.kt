@@ -34,11 +34,11 @@ import org.junit.jupiter.api.assertThrows
 
 /**
  * Verifies the [EventLogSpec] `unwritableType` contract case (#8172): a backend that answers [AppendOutcome.Unwritable]
- * for a refused aggregate type in `appendAll` (alone and mixed with writable types) while throwing on single `append`
- * passes, and one that throws on `appendAll` or answers `Unknown` fails.
+ * for a refused aggregate type, in `append` and in `appendAll` (alone and mixed with writable types), passes, and one
+ * that throws on either, or answers `Unknown`, fails.
  */
 class UnwritableTypeTest {
-    private enum class Mode { CONTRACT, THROWS_ALL, UNKNOWN }
+    private enum class Mode { CONTRACT, THROWS_ONE, THROWS_ALL, UNKNOWN }
 
     private class FakeLog(
         override val partitions: Int,
@@ -49,7 +49,10 @@ class UnwritableTypeTest {
         private val failure = IllegalStateException("Table for $unwritable is missing.")
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-            if (stream.ref.type == unwritable) throw failure
+            if (stream.ref.type == unwritable) {
+                if (mode == Mode.THROWS_ONE) throw failure
+                return AppendOutcome.Unwritable(failure)
+            }
             val position = LogPosition(0, entries.size + 1L)
             entries += LogEntry(position, stream, transport)
             return AppendOutcome.Committed(position)
@@ -70,7 +73,7 @@ class UnwritableTypeTest {
                 }
             }
 
-            Mode.CONTRACT -> streams.map { entry ->
+            Mode.CONTRACT, Mode.THROWS_ONE -> streams.map { entry ->
                 if (entry.stream.ref.type == unwritable) {
                     AppendOutcome.Unwritable(failure)
                 } else {
@@ -129,21 +132,23 @@ class UnwritableTypeTest {
     @Test
     fun `the unwritable type case passes a compliant log and rejects throwing or Unknown logs (#8172)`() {
         spec(Mode.CONTRACT)
-            .`a type the store cannot write is unwritable alone in appendAll and throws on append`()
-        assertThrows<IllegalStateException> {
-            spec(Mode.THROWS_ALL)
-                .`a type the store cannot write is unwritable alone in appendAll and throws on append`()
+            .`a type the store cannot write is unwritable, alone and in appendAll, and the other types commit`()
+        listOf(Mode.THROWS_ONE, Mode.THROWS_ALL).forEach { throwing ->
+            assertThrows<IllegalStateException> {
+                spec(throwing)
+                    .`a type the store cannot write is unwritable, alone and in appendAll, and the other types commit`()
+            }
         }
         assertThrows<AssertionError> {
             spec(Mode.UNKNOWN)
-                .`a type the store cannot write is unwritable alone in appendAll and throws on append`()
+                .`a type the store cannot write is unwritable, alone and in appendAll, and the other types commit`()
         }
         // A spec whose unwritableType answers null skips the case, naming the hook.
         val answersNull = object : HooklessLogSpec() {
             override fun createLog(context: String, partitions: Int): EventLog = error("Not used.")
         }
         assertThrows<org.opentest4j.TestAbortedException> {
-            answersNull.`a type the store cannot write is unwritable alone in appendAll and throws on append`()
+            answersNull.`a type the store cannot write is unwritable, alone and in appendAll, and the other types commit`()
         }.message.assert().startsWith("Assumption failed: unwritableType is null")
     }
 }

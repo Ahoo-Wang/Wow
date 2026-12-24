@@ -40,6 +40,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * What a store opens it closes ([close]): each port that holds something of its own (a connection it keeps, say)
  * implements [AutoCloseable], and the store closes it once, in reverse order of opening, then runs [closeStore].
+ *
+ * **What every port promises.** Each port's own contract stands on these four rules. A store that is not [durable] is
+ * exempt from them:
+ * 1. A write is durable when the call returns. The one exception: PostgreSQL's snapshots covered by their checkpoint.
+ * 2. A read sees every write that returned before it. The one exception: the moment MongoDB changes its primary.
+ * 3. The ports of one store are one database with one point of recovery.
+ * 4. A write that threw may have been written.
  */
 @WowSpi
 abstract class Store(val config: StoreConfig) : AutoCloseable {
@@ -70,7 +77,8 @@ abstract class Store(val config: StoreConfig) : AutoCloseable {
 
     /**
      * Whether the store outlives the node and is shared by the nodes of the service: `true` for a durable database,
-     * `false` for a store in memory, so a node with a log on it serves one node alone and routes its commands locally.
+     * which keeps the four rules above, `false` for a store in memory, which is exempt from them, so a node with a log
+     * on it serves one node alone and routes its commands locally.
      */
     abstract val durable: Boolean
 

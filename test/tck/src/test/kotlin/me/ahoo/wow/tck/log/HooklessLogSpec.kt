@@ -29,6 +29,8 @@ internal abstract class HooklessLogSpec : EventLogSpec() {
 
     override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
+    override fun losingAnswer(context: String, partitions: Int): EventLog? = null
+
     override val opensOneStorePerContext: Boolean = false
 
     override val requestKeySpansType: Boolean = true

@@ -21,7 +21,6 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
@@ -43,9 +42,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             val log = PostgresFixture.log(PARTITIONS, context, listOf(TAKEN_BY))
             val served = AggregateType(context, ORDER)
             val clashing = AggregateType(context, CLASHING)
-            val alone = assertThrows<IllegalStateException> {
-                runBlocking { log.append(stream(clashing.ref("t", "z"), 1), null) }
-            }
+            val alone = log.append(stream(clashing.ref("t", "z"), 1), null).unwritten<IllegalStateException>()
             val table = PostgresIdentifiers.of("wow_log", context, CLASHING)
             alone.message.assert().isEqualTo(
                 "The aggregate $CLASHING of $context takes the log table $table, " +
@@ -80,7 +77,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `a failure of a type's check that is not a missing grant still throws the whole call`(): Unit = runBlocking {
+    fun `a failure of a type's check that is not a missing grant answers the whole call, nothing of it sent`(): Unit = runBlocking {
         // A trigger on the registry fails refund's record as its table is made: an error of PostgreSQL's (P0001), not
         // a privilege, in the check, which nothing of the call follows.
         PostgresFixture.isolated("refusal").use { pool ->
@@ -105,9 +102,10 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             val failing = AggregateType(context, REFUND)
             val group = listOf(stream(served.ref("t", "a"), 1), stream(failing.ref("t", "x"), 1))
 
-            val thrown = assertThrows<SQLException> { runBlocking { log.appendAll(group.map { Append.of(it) }) } }
+            val outcomes = log.appendAll(group.map { Append.of(it) })
 
-            thrown.sqlState.assert().isEqualTo("P0001")
+            outcomes.size.assert().isEqualTo(2)
+            outcomes.forEach { it.unwritten<SQLException>().sqlState.assert().isEqualTo("P0001") }
             log.read(group[0].ref).toList().assert().isEmpty()
         }
     }
@@ -160,9 +158,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
                 outcomes[at].assert().isInstanceOf(AppendOutcome.Committed::class.java)
                 log.read(group[at].ref).toList().single().version.assert().isEqualTo(1)
             }
-            val alone = assertThrows<IllegalStateException> {
-                runBlocking { log.append(stream(missing.ref("t", "z"), 1), null) }
-            }
+            val alone = log.append(stream(missing.ref("t", "z"), 1), null).unwritten<IllegalStateException>()
             val table = PostgresIdentifiers.of("wow_log", context, REFUND)
             alone.message.assert().isEqualTo(
                 "The log table $table of the aggregate $REFUND in $context does not exist, and the store did not " +
@@ -200,9 +196,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             sent.assert().isEqualTo(listOf(KIND_GROUP, KIND_GROUP, KIND_GROUP))
             log.read(group[2].ref).toList().single().version.assert().isEqualTo(1)
             listOf(0, 1).forEach { at ->
-                val alone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(types[at].ref("t", "z"), 1), null) }
-                }
+                val alone = log.append(stream(types[at].ref("t", "z"), 1), null).unwritten<IllegalStateException>()
                 alone.message.assert().contains("does not exist, and the store did not create it")
                 outcomes[at].assertRefusedAs(alone)
             }
@@ -239,9 +233,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
                 .isEqualTo(listOf("Unwritable", "Committed", "Committed"))
             sent.assert().isEqualTo(listOf(KIND_GROUP, KIND_GROUP))
             listOf(1, 2).forEach { at -> log.read(group[at].ref).toList().single().version.assert().isEqualTo(1) }
-            val alone = assertThrows<IllegalStateException> {
-                runBlocking { log.append(stream(clashing.ref("t", "z"), 1), null) }
-            }
+            val alone = log.append(stream(clashing.ref("t", "z"), 1), null).unwritten<IllegalStateException>()
             alone.message.assert().contains("which the aggregate $TAKEN_BY of $context has.")
             outcomes[0].assertRefusedAs(alone)
         }

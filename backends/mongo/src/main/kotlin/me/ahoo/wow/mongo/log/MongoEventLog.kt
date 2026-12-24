@@ -292,24 +292,15 @@ class MongoEventLog(
     /**
      * Appends [stream] at a sequence of its partition's block: one of exactly that sequence when its command runs
      * without the partition's lease ([ExecutionLease.NOT_HELD]), so the node leaves no block open in a partition
-     * another node owns ([MongoSequencer.allocate]). A collection the store cannot make sure of is thrown
-     * ([refusalsOf]).
+     * another node owns ([MongoSequencer.allocate]). A collection the store cannot make sure of ([refusalsOf]), and any
+     * other failure that surely wrote nothing ([MongoFailures.wroteNothing]), is [AppendOutcome.Unwritable].
      */
-    override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
-        appendAlone(stream, transport, grouped = false)
-
-    /**
-     * [append] of [stream]; when [grouped], a group's of one stream ([appendAll]), its collection's refusal is its
-     * [AppendOutcome.Unwritable] instead of thrown.
-     */
-    private suspend fun appendAlone(stream: EventStreamRecord, transport: ByteArray?, grouped: Boolean): AppendOutcome {
+    override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
         val exact = withoutLease()
         return dispatcher.mongo {
-            refusalsOf(listOf(stream.ref.type)).values.firstOrNull()?.let { refused ->
-                if (!grouped) throw refused
-                return@mongo AppendOutcome.Unwritable(refused)
-            }
-            appender.appendNow(stream, transport, exact, AppendDeadline(appendMillis))
+            writable(listOf(Append.of(stream, transport))) {
+                listOf(appender.appendNow(stream, transport, exact, AppendDeadline(appendMillis)))
+            }.single()
         }.also { outcome ->
             if (outcome is AppendOutcome.Committed) pacer.committed(outcome.position.partition)
         }
@@ -320,8 +311,8 @@ class MongoEventLog(
      * ([MongoLogCollections.writable]): one missing under `ddl: none` or `validate`, its unique keys or format not as
      * the store makes them, a grant missing to check them. That is the [IllegalStateException] the check throws; any
      * other failure of it, a store out of reach or this node's client closed ([MongoFailures.isClientClosed]), is
-     * thrown for the whole call. The bound of the append (#6744) starts once they are made sure of: that is the
-     * schema's, under its bounds, not the append's.
+     * thrown: it is every stream's of the call ([writable]). The bound of the append (#6744) starts once they are made
+     * sure of: that is the schema's, under its bounds, not the append's.
      */
     private fun refusalsOf(types: Collection<AggregateType>): Map<AggregateType, IllegalStateException> {
         var refusals: MutableMap<AggregateType, IllegalStateException>? = null
@@ -351,8 +342,9 @@ class MongoEventLog(
      * would give it. A stream the store refuses alone fails alone, with its aggregate's later streams; a sequence no
      * stream took gets its placeholder; a stream whose position another node sealed is appended again alone. A group
      * whose write is unknown is unknown for each stream it held. Each stream of an aggregate type whose collection the
-     * store cannot make sure of ([refusalsOf]) is [AppendOutcome.Unwritable], carrying what [append] throws for it, and
-     * the group goes on with the other types; a group of such streams alone is answered so too.
+     * store cannot make sure of ([refusalsOf]) is [AppendOutcome.Unwritable], as [append] answers it, and the group goes
+     * on with the other types. A failure that surely wrote nothing leaves the streams it kept from the store
+     * [AppendOutcome.Unwritable] with it, and the others their outcomes.
      *
      * Per collection, a group the store refuses nothing of is one insert. With a refusal, the streams of the other
      * aggregates that insert did not reach take at most two more (each aggregate's next stream unordered, then its
@@ -365,7 +357,7 @@ class MongoEventLog(
      */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         if (streams.size <= 1) {
-            return streams.map { appendAlone(it.stream, it.transport, grouped = true) }
+            return streams.map { append(it.stream, it.transport) }
         }
         require(streams.all { it.stream.ref.type.context == context }) {
             "A group commit appends streams of $context."
@@ -378,9 +370,7 @@ class MongoEventLog(
             marks?.acquired()
             HeldStoreCallMarks.hold(marks)
             try {
-                val refusals = refusalsOf(streams.mapTo(LinkedHashSet()) { it.stream.ref.type })
-                val deadline = AppendDeadline(appendMillis)
-                unwritableOr(streams, refusals) { taken -> groups.appendGroup(taken, marks, exact, deadline) }
+                writable(streams) { groups.appendGroup(it, marks, exact, AppendDeadline(appendMillis)) }
                     .also { marks?.released() }
             } finally {
                 HeldStoreCallMarks.release(marks)
@@ -392,14 +382,23 @@ class MongoEventLog(
     }
 
     /**
-     * The outcomes of [streams]: [AppendOutcome.Unwritable] for each stream of a type [refusals] holds, with its
-     * refusal, and what [append] answers for the others, in their order, when there are any.
+     * The outcomes of [streams], whose collections are made sure of first ([refusalsOf]): [AppendOutcome.Unwritable]
+     * for each stream of a type it refuses, with the refusal, and what [append] answers for the others, in their order,
+     * when there are any. When making sure of them fails, nothing was sent: every stream is so, with that failure.
      */
-    private inline fun unwritableOr(
+    private inline fun writable(
         streams: List<Append>,
-        refusals: Map<AggregateType, IllegalStateException>,
         append: (List<Append>) -> List<AppendOutcome>,
     ): List<AppendOutcome> {
+        val refusals = try {
+            refusalsOf(streams.mapTo(LinkedHashSet()) { it.stream.ref.type })
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever failed, no stream was sent.
+            failure: RuntimeException,
+        ) {
+            val unwritable = AppendOutcome.Unwritable(MongoFailures.translate(failure))
+            return streams.map { unwritable }
+        }
         if (refusals.isEmpty()) return append(streams)
         val (refused, taken) = streams.indices.partition { streams[it].stream.ref.type in refusals }
         val outcomes = arrayOfNulls<AppendOutcome>(streams.size)

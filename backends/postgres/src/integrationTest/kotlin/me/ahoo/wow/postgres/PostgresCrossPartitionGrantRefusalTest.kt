@@ -25,7 +25,6 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import java.sql.SQLException
 
 /**
@@ -135,9 +134,7 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
                     (outcomes[at] as AppendOutcome.Committed).position.partition.assert().isEqualTo(partition)
                     log.read(group[at].ref).toList().single().version.assert().isEqualTo(1)
                 }
-                val refused = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
-                }
+                val refused = log.append(stream(refund.ref("t", "z"), 1)).unwritten<IllegalStateException>()
                 refused.message.assert().isEqualTo(lacking(REFUND))
                 outcomes[2].assertRefusedAs(refused)
                 outcomes[3].assertRefusedAs(refused)
@@ -202,9 +199,7 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
                     (outcomes[at] as AppendOutcome.Committed).position.partition.assert().isEqualTo(partition)
                     log.read(group[at].ref).toList().single().version.assert().isEqualTo(1)
                 }
-                val alone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
-                }
+                val alone = log.append(stream(refund.ref("t", "z"), 1)).unwritten<IllegalStateException>()
                 alone.message.assert().isEqualTo(lacking(REFUND))
                 outcomes[0].assertRefusedAs(alone)
                 account.rows(REFUND).assert().isEqualTo(0)
@@ -332,7 +327,7 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
     /**
      * Appends a group of order's streams, one in each of two partitions, and refund's, whose table [account] may not
      * insert into, through [log], whose statements [kinds] records: the group is sent as [statement], refused for a
-     * privilege, and sent again without refund, whose stream is refused as an append of it alone throws.
+     * privilege, and sent again without refund, whose stream is refused as an append of it alone is.
      */
     private suspend fun assertAcrossRefused(
         account: Account,
@@ -356,9 +351,7 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
             (outcomes[at] as AppendOutcome.Committed).position.partition.assert().isEqualTo(partition)
             log.read(group[at].ref).toList().single().version.assert().isEqualTo(1)
         }
-        val alone = assertThrows<IllegalStateException> {
-            runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
-        }
+        val alone = log.append(stream(refund.ref("t", "z"), 1)).unwritten<IllegalStateException>()
         alone.message.assert().isEqualTo(lacking(REFUND))
         outcomes[1].assertRefusedAs(alone)
         account.rows(REFUND).assert().isEqualTo(0)

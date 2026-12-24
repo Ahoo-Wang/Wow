@@ -38,7 +38,8 @@ import me.ahoo.wow.spi.log.notAppendedAfter
  * [tail] and [head] are not served here: each group's log has its own sequences.
  *
  * Every group has the context's partitions; an append of streams of several groups appends each group's streams to
- * its own log, and the outcomes come back in the order of the streams. A group's log that throws once another group's
+ * its own log, and the outcomes come back in the order of the streams. A group's log that could not be reached answers
+ * its own share [AppendOutcome.Unwritable], and the other groups go on. A group's log that throws once another group's
  * share may have committed does not throw the call: every stream of that group, which the log was called with, is
  * [AppendOutcome.Unknown] (#9776); in each later group, never called, each aggregate's first stream is
  * [AppendOutcome.Unknown] and any later stream of the same aggregate the [AppendOutcome.Conflict] behind it

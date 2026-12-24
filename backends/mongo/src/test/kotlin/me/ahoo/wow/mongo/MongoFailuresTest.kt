@@ -51,6 +51,7 @@ import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.reservation.ReservationScope
@@ -316,7 +317,7 @@ class MongoFailuresTest {
     }
 
     @Test
-    fun `an append to an unreachable server should throw the retryable error, never append`() {
+    fun `an append to an unreachable server should answer the retryable error, never append`() {
         // Nothing reached the store: the command is answered as unavailable, not unknown (finding A2-6).
         val log = MongoEventLog(
             unreachable.answeringHello(),
@@ -326,11 +327,15 @@ class MongoFailuresTest {
             Dispatchers.IO,
             MongoEventLogOptions(sharding = UNSHARDED),
         )
-        assertThrows<StorageUnavailableException> { runBlocking { log.append(stream()) } }
+        runBlocking { log.append(stream()) }.unavailable()
     }
 
+    /** The failure of an append that surely wrote nothing: the retryable error, answered where a read throws it. */
+    private fun AppendOutcome.unavailable(): StorageUnavailableException =
+        (this as AppendOutcome.Unwritable).cause as StorageUnavailableException
+
     @Test
-    fun `every store on a closed client should throw the retryable error`() {
+    fun `every store on a closed client should fail with the retryable error`() {
         // A node shutting down closes its client while calls still reach its stores (a rolling restart). The driver
         // refuses each before it selects a server, with an IllegalStateException, no MongoException (#6747): the call
         // wrote nothing, and is answered as unavailable, so its caller retries, on another node once this one stopped.
@@ -347,8 +352,10 @@ class MongoFailuresTest {
         val ref = cart.ref("t", "c-1")
         val emails = ReservationScope.of(cart, "t", "email")
         val calls: Map<String, suspend () -> Any?> = mapOf(
-            "an append" to { log.append(stream()) },
-            "a group" to { log.appendAll(listOf(Append.of(stream()), Append.of(stream("c-2")))) },
+            "an append" to { throw log.append(stream()).unavailable() },
+            "a group" to {
+                throw log.appendAll(listOf(Append.of(stream()), Append.of(stream("c-2")))).map { it.unavailable() }.last()
+            },
             "a read of the log" to { log.read(ref).toList() },
             "a head" to { log.head(0) },
             "a snapshot load" to {

@@ -25,13 +25,13 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoFailures
+import me.ahoo.wow.mongo.unwritten
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
-import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -109,14 +109,14 @@ class MongoAppendRetryTest : MongoLogFixtures() {
     }
 
     @Test
-    fun `an attempt the server says wrote nothing is thrown with its label`() {
+    fun `an attempt the server says wrote nothing is unwritable, its failure with its label`() {
         val (log, order) = log()
         failNextInsert(MongoFailures.UNAUTHORIZED, MongoFailures.NO_WRITES_PERFORMED)
         val refused = stream("refused", 1, aggregate = order)
 
-        val thrown = assertThrows<MongoException> { runBlocking { log.append(refused) } }
+        val failure = runBlocking { log.append(refused) }.unwritten<MongoException>()
 
-        thrown.hasErrorLabel(MongoFailures.NO_WRITES_PERFORMED).assert().isTrue()
+        failure.hasErrorLabel(MongoFailures.NO_WRITES_PERFORMED).assert().isTrue()
         failed.size.assert().isEqualTo(1)
         runBlocking { log.read(refused.ref).toList() }.assert().isEmpty()
     }
@@ -161,7 +161,7 @@ class MongoAppendRetryTest : MongoLogFixtures() {
     }
 
     @Test
-    fun `a document its collection's validator refuses is thrown`() {
+    fun `a document its collection's validator refuses is unwritable`() {
         val (log, order) = log()
         admin.getDatabase(DATABASE).runCommand(
             Document("collMod", collection(order.context, order.name))
@@ -170,9 +170,9 @@ class MongoAppendRetryTest : MongoLogFixtures() {
         )
         val refused = stream("refused", 1, aggregate = order)
 
-        val thrown = assertThrows<MongoException> { runBlocking { log.append(refused) } }
+        val failure = runBlocking { log.append(refused) }.unwritten<MongoException>()
 
-        thrown.code.assert().isEqualTo(MongoFailures.DOCUMENT_VALIDATION_FAILURE)
+        failure.code.assert().isEqualTo(MongoFailures.DOCUMENT_VALIDATION_FAILURE)
         runBlocking { log.read(refused.ref).toList() }.assert().isEmpty()
     }
 

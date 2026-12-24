@@ -17,9 +17,11 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.StorageUnavailableException
 
 /**
- * How an append ended. Every expected result is a value; only a defect is an exception.
+ * How an append ended: what is known of the stream is a value. An exception says nothing of it, and is read as
+ * [Unknown] ([EventLog.append]).
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch. The
  * `else` reads a case as [Unknown]: whether the stream committed is not known, and reading it back tells. That is
@@ -43,7 +45,8 @@ sealed interface AppendOutcome {
     }
 
     /**
-     * A stream with the same tenant and request id is already committed: [existing].
+     * A stream with the same tenant and request id is already committed: [existing]. Of the aggregate type, or, on a
+     * backend whose request key is narrower, as MongoDB's, of the partition alone ([EventLog]).
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
@@ -103,14 +106,17 @@ sealed interface AppendOutcome {
     }
 
     /**
-     * The store, as it now stands, cannot take the stream, and the stream was surely not appended: its aggregate's
-     * collection or table is one the store cannot make sure of (one missing where the schema is not made, a grant
-     * missing, keys or a format that do not match). [cause] is what an [EventLog.append] of that stream alone throws.
-     * A group ([EventLog.appendAll]) answers each stream of such an aggregate type with it, and goes on with the
-     * others. Unlike [Rejected], the same append may be taken once an operator changes the store.
+     * The stream was surely not appended, and [cause] says why. Either of two:
+     * - the store was not reached before the stream was sent: no connection, or the time to append it had passed.
+     *   [cause] is then a [StorageUnavailableException], and the same append may be taken once the store is back;
+     * - the store, as it now stands, cannot take the stream: its aggregate's collection or table is one the store
+     *   cannot make sure of (one missing where the schema is not made, a grant missing, keys or a format that do not
+     *   match). A group ([EventLog.appendAll]) answers each stream of such an aggregate type with it, and goes on with
+     *   the others. Unlike [Rejected], the same append may be taken once an operator changes the store.
      *
-     * A caller answers it as it answers [cause] thrown by [EventLog.append]: nothing is read back. A caller that does
-     * not know the case may read it as [Unknown], which is safe ([AppendOutcome]), but never does so when it can tell.
+     * A caller fails with [cause], and nothing is read back. A caller that does not know the case may read it as
+     * [Unknown], which is safe ([AppendOutcome]), but never does so when it can tell. A backend answers it only for
+     * what it knows: a stream that was sent and not answered is [Unknown].
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
@@ -137,7 +143,8 @@ sealed interface AppendOutcome {
  * The outcome of a stream that came after [failed], of the same aggregate, in one [EventLog.appendAll], when [failed]
  * did not commit ([outcome]): not appended, a conflict at the version [outcome] leaves the aggregate at, the
  * conflict's own when [outcome] is one, else the version before [failed]'s. Only for a stream that no write may have
- * carried: one that a write may have carried keeps its own outcome ([EventLog.appendAll]).
+ * carried: one that a write may have carried keeps its own outcome, and one behind an [AppendOutcome.Unwritable] is
+ * unwritable as it is ([EventLog.appendAll]).
  */
 @WowSpi
 fun notAppendedAfter(failed: EventStreamRecord, outcome: AppendOutcome): AppendOutcome.Conflict =

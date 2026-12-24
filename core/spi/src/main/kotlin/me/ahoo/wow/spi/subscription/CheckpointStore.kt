@@ -35,6 +35,8 @@ import me.ahoo.wow.api.annotation.WowSpi
  * A backend keys a checkpoint by its group's parts, each a column of its own (the service, the group's name, the
  * incarnation), with the subscription and the partition: two groups that differ in any part keep their checkpoints
  * apart, whatever their parts hold.
+ *
+ * It keeps the rules every port of a [Store][me.ahoo.wow.spi.store.Store] keeps.
  */
 @WowSpi
 interface CheckpointStore {

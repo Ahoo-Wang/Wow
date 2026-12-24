@@ -32,12 +32,15 @@ import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.readSnapshotTailApart
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -260,6 +263,62 @@ class StoreActivityTest {
 
             activity.failingSince.assert().isEqualTo(StoreActivity.NONE)
             activity.lastSuccess.assert().isNotEqualTo(StoreActivity.NONE)
+        }
+
+    /** A tracked log whose every appendAll, and append with the first of them, answers [outcomes]. */
+    private fun answering(activity: StoreActivity, vararg outcomes: AppendOutcome): EventLog = trackedLog(
+        object : EventLog by InMemoryEventLog(2) {
+            override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome = outcomes[0]
+
+            override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> = outcomes.toList()
+        },
+        activity,
+    )
+
+    private fun streams(count: Int): List<Append> {
+        val events = listOf(EventRecord("Added", 1, "{}"))
+        val ref = me.ahoo.wow.runtime.subscription.cart("c-1")
+        return (1..count).map { Append.of(EventStreamRecord(ref, it, "c-$it", "r-$it", "Act", 0L, events, Scope.NONE)) }
+    }
+
+    @Test
+    fun `an append the store was not reached for, or did not answer, is an outage whose start stays`(): Unit =
+        runBlocking {
+            val down = StorageUnavailableException("down")
+            listOf(AppendOutcome.Unwritable.of(down), AppendOutcome.Unknown.of(down)).forEach { outage ->
+                val ticks = AtomicLong()
+                val activity = StoreActivity(StoreActivity.LOG, "bank") { ticks.addAndGet(10) }
+                val log = answering(activity, outage, outage)
+                log.append(streams(1).single().stream).assert().isSameAs(outage)
+                val since = activity.failingSince
+                since.assert().isNotEqualTo(StoreActivity.NONE)
+                log.appendAll(streams(2)).size.assert().isEqualTo(2)
+                log.append(streams(1).single().stream)
+                activity.failingSince.assert().describedAs("$outage").isEqualTo(since)
+                activity.lastSuccess.assert().isEqualTo(StoreActivity.NONE)
+                activity.lastError.assert().isEqualTo("StorageUnavailableException")
+                activity.failuresWithin(1.minutes).assert().isEqualTo(4)
+            }
+        }
+
+    @Test
+    fun `a stream not tried behind an outage is no answer of the store, and a committed one beside it is`(): Unit =
+        runBlocking {
+            val outage = AppendOutcome.Unwritable.of(StorageUnavailableException("down"))
+            val activity = StoreActivity(StoreActivity.LOG, "bank")
+            answering(activity, outage, AppendOutcome.Conflict(0)).appendAll(streams(2))
+            activity.lastSuccess.assert().isEqualTo(StoreActivity.NONE)
+            activity.failingSince.assert().isNotEqualTo(StoreActivity.NONE)
+
+            val committed = AppendOutcome.Committed.of(LogPosition(0, 1))
+            answering(activity, committed, outage).appendAll(streams(2))
+            activity.lastSuccess.assert().isNotEqualTo(StoreActivity.NONE)
+            activity.failingSince.assert().isGreaterThanOrEqualTo(activity.lastSuccess)
+
+            // A conflict, or a type it cannot take, is an answer.
+            answering(activity, AppendOutcome.Conflict(3), AppendOutcome.Unwritable.of(IllegalStateException("none")))
+                .appendAll(streams(2))
+            activity.failingSince.assert().isEqualTo(StoreActivity.NONE)
         }
 
     @Test

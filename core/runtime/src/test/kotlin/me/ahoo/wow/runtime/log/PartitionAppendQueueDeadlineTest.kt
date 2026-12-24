@@ -77,6 +77,13 @@ class PartitionAppendQueueDeadlineTest {
         scope = Scope.NONE,
     )
 
+    /** Answered as an append that was not sent, for its deadline: the failure it carries. */
+    private fun AppendOutcome.assertExpired(): AppendDeadlineExceededException {
+        val cause = (this as AppendOutcome.Unwritable).cause
+        cause.assert().isInstanceOf(AppendDeadlineExceededException::class.java)
+        return cause as AppendDeadlineExceededException
+    }
+
     private fun clockOf(now: AtomicLong): Clock = object : Clock() {
         override fun getZone(): ZoneId = ZoneOffset.UTC
         override fun withZone(zone: ZoneId): Clock = this
@@ -99,11 +106,9 @@ class PartitionAppendQueueDeadlineTest {
             val counts = queue.counts()
             val (first, second) = refs(2, 0)
 
-            val thrown = assertThrows<AppendDeadlineExceededException> {
-                withContext(deadline) { queue.append(stream(first)) }
-            }
-            thrown.ref.assert().isEqualTo(first)
-            thrown.message.assert().contains(first.toString())
+            val unsent = withContext(deadline) { queue.append(stream(first)) }.assertExpired()
+            unsent.ref.assert().isEqualTo(first)
+            unsent.message.assert().contains(first.toString())
 
             // Default system clock overload: past epoch 0 is expired, far future is not.
             AppendDeadline.at(0L).hasPassed().assert().isTrue()
@@ -113,10 +118,7 @@ class PartitionAppendQueueDeadlineTest {
                 queue.appendAll(listOf(Append.of(stream(first)), Append.of(stream(second))))
             }
             outcomes.size.assert().isEqualTo(2)
-            outcomes.forEach { outcome ->
-                (outcome as AppendOutcome.Unwritable).cause.assert()
-                    .isInstanceOf(AppendDeadlineExceededException::class.java)
-            }
+            outcomes.forEach { it.assertExpired() }
 
             log.calls.assert().isEmpty()
             counts.calls.assert().isZero()
@@ -125,9 +127,8 @@ class PartitionAppendQueueDeadlineTest {
             queue.close()
 
             // A closed queue still reports closed even when the deadline already passed.
-            assertThrows<IllegalStateException> {
-                withContext(deadline) { queue.append(stream(first)) }
-            }.message.assert().contains("closed")
+            val late = withContext(deadline) { queue.append(stream(first)) } as AppendOutcome.Unwritable
+            late.cause.message.assert().contains("closed")
         }
 
     @Test
@@ -149,7 +150,7 @@ class PartitionAppendQueueDeadlineTest {
                 shortDeadline.toString().assert().isEqualTo("AppendDeadline(passed=false)")
 
                 val expired = async(Dispatchers.Default + shortDeadline) {
-                    runCatching { queue.append(stream(expiredRef)) }
+                    queue.append(stream(expiredRef))
                 }
                 val live = async(Dispatchers.Default + longDeadline) { queue.append(stream(liveRef)) }
                 eventually { queue.queued == 2 }
@@ -158,7 +159,7 @@ class PartitionAppendQueueDeadlineTest {
                 log.release.complete(Unit)
 
                 held.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
-                expired.await().exceptionOrNull().assert().isInstanceOf(AppendDeadlineExceededException::class.java)
+                expired.await().assertExpired()
                 live.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
             }
 
@@ -183,16 +184,16 @@ class PartitionAppendQueueDeadlineTest {
             log.entered.await()
 
             val deadline = AppendDeadline.at(1_500L, clock)
-            val a = async(Dispatchers.Default + deadline) { runCatching { queue.append(stream(firstExpired)) } }
-            val b = async(Dispatchers.Default + deadline) { runCatching { queue.append(stream(secondExpired)) } }
+            val a = async(Dispatchers.Default + deadline) { queue.append(stream(firstExpired)) }
+            val b = async(Dispatchers.Default + deadline) { queue.append(stream(secondExpired)) }
             eventually { queue.queued == 2 }
 
             now.set(1_500L)
             log.release.complete(Unit)
 
             held.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            a.await().exceptionOrNull().assert().isInstanceOf(AppendDeadlineExceededException::class.java)
-            b.await().exceptionOrNull().assert().isInstanceOf(AppendDeadlineExceededException::class.java)
+            a.await().assertExpired()
+            b.await().assertExpired()
         }
 
         eventually { counts.clock.calls == 1L }
@@ -220,7 +221,7 @@ class PartitionAppendQueueDeadlineTest {
 
                 val shortDeadline = AppendDeadline.of(time.markNow() + 1.seconds)
                 val expired = async(Dispatchers.Default + shortDeadline) {
-                    runCatching { queue.append(stream(expiredRef)) }
+                    queue.append(stream(expiredRef))
                 }
                 val cancelled = launch(Dispatchers.Default) { queue.append(stream(cancelledRef)) }
                 val live = async(Dispatchers.Default) { queue.append(stream(liveRef)) }
@@ -232,7 +233,7 @@ class PartitionAppendQueueDeadlineTest {
                 log.release.complete(Unit)
 
                 held.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
-                expired.await().exceptionOrNull().assert().isInstanceOf(AppendDeadlineExceededException::class.java)
+                expired.await().assertExpired()
                 live.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
             }
 
@@ -258,7 +259,7 @@ class PartitionAppendQueueDeadlineTest {
             log.entered.await()
 
             val expired = async(Dispatchers.Default + AppendDeadline.of(time.markNow() + 1.seconds)) {
-                runCatching { queue.append(stream(expiredRef)) }
+                queue.append(stream(expiredRef))
             }
             eventually { counts.handedStreams == 1 }
 
@@ -266,7 +267,7 @@ class PartitionAppendQueueDeadlineTest {
             log.release.complete(Unit)
 
             held.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            expired.await().exceptionOrNull().assert().isInstanceOf(AppendDeadlineExceededException::class.java)
+            expired.await().assertExpired()
         }
 
         eventually { counts.clock.calls == 1L }
@@ -314,7 +315,7 @@ class PartitionAppendQueueDeadlineTest {
             val degraded = async(
                 Dispatchers.Default + ExecutionLease.NOT_HELD + AppendDeadline.of(time.markNow() + 1.seconds),
             ) {
-                runCatching { queue.append(stream(degradedRef)) }
+                queue.append(stream(degradedRef))
             }
             eventually { queue.queued == 2 }
 
@@ -326,7 +327,7 @@ class PartitionAppendQueueDeadlineTest {
 
             held.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
             leased.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            degraded.await().exceptionOrNull().assert().isInstanceOf(AppendDeadlineExceededException::class.java)
+            degraded.await().assertExpired()
         }
 
         calls.assert().containsExactly(listOf(blocker), listOf(leasedRef))
@@ -351,7 +352,7 @@ class PartitionAppendQueueDeadlineTest {
             log.entered.await()
 
             val leased = async(Dispatchers.Default + AppendDeadline.of(time.markNow() + 1.seconds)) {
-                runCatching { queue.append(stream(leasedRef)) }
+                queue.append(stream(leasedRef))
             }
             val degraded = async(Dispatchers.Default + ExecutionLease.NOT_HELD) {
                 queue.append(stream(degradedRef))
@@ -361,7 +362,7 @@ class PartitionAppendQueueDeadlineTest {
             log.release.complete(Unit)
 
             held.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            leased.await().exceptionOrNull().assert().isInstanceOf(AppendDeadlineExceededException::class.java)
+            leased.await().assertExpired()
             degraded.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
         }
         log.calls.assert().containsExactly(listOf(blocker), listOf(degradedRef))
@@ -376,14 +377,13 @@ class PartitionAppendQueueDeadlineTest {
             val degradedOnly = async(
                 Dispatchers.Default + ExecutionLease.NOT_HELD + AppendDeadline.of(time.markNow() + 1.seconds),
             ) {
-                runCatching { queue2.append(stream(degradedRef)) }
+                queue2.append(stream(degradedRef))
             }
             eventually { counts2.handedStreams == 1 }
             time += 2.seconds
             log2.release.complete(Unit)
             held.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            degradedOnly.await().exceptionOrNull().assert()
-                .isInstanceOf(AppendDeadlineExceededException::class.java)
+            degradedOnly.await().assertExpired()
         }
         log2.calls.assert().containsExactly(listOf(blocker))
         queue2.close()

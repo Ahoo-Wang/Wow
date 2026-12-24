@@ -99,6 +99,9 @@ class PostgresEventLogTest : EventLogSpec() {
         return PostgresEventLog(dataSource, context, partitions).also { it.createSchema() }
     }
 
+    override fun losingAnswer(context: String, partitions: Int): EventLog =
+        PostgresEventLog(losingFirstAnswer(PostgresFixture.dataSource), context, partitions).also { it.createSchema() }
+
     private fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<out Any?>) -> Any?): T = type.cast(
         Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
             val arguments = args.orEmpty()

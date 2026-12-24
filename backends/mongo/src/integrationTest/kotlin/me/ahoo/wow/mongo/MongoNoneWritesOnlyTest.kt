@@ -118,9 +118,7 @@ class MongoNoneWritesOnlyTest {
             val database = newDatabase()
             val context = MongoLogFixture.newContext("none")
             val log = log(database, context, Ddl.NONE)
-            assertThrownBy<IllegalStateException> {
-                runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
-            }
+            log.append(stream(AggregateType(context, ORDER).ref("t", "a"))).unwritten<IllegalStateException>()
             val timers = timers(database, context, Ddl.NONE)
             assertThrownBy<IllegalStateException> {
                 runBlocking { timers.put(timer(AggregateType(context, ORDER).ref("t", "o-1"))) }

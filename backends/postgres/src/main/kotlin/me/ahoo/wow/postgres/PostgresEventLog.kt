@@ -161,14 +161,13 @@ class PostgresEventLog(
     fun createTable(aggregateName: String) = catalog.createTable(aggregateName)
 
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
-        appendOne(stream, transport, null, grouped = false)
+        appendOne(stream, transport, null)
 
-    /** [stream] alone; when [grouped], a group's of one stream, its table's refusal is its outcome, not thrown. */
+    /** [stream] alone, or a group's of one stream: they are answered alike. */
     private suspend fun appendOne(
         stream: EventStreamRecord,
         transport: ByteArray?,
         marks: StoreCallMarks?,
-        grouped: Boolean,
     ): AppendOutcome {
         // From the call's start: its wait for a thread and a connection counts.
         val deadline = PostgresAppendDeadline(appendMillis)
@@ -176,16 +175,16 @@ class PostgresEventLog(
             marks?.onThread()
             require(stream.ref.type.context == context) { "${stream.ref} is not in context $context." }
             val partition = Partitioner.partitionOf(stream.ref, partitions)
-            appender.append(partition, stream, transport, marks, deadline, grouped)
+            appender.append(partition, stream, transport, marks, deadline)
                 .also { if (it is AppendOutcome.Committed) pacer.committed(partition) }
                 .also { marks?.released() }
         }
     }
 
     /**
-     * Group commit: [PostgresLogGroupAppender.appendAll]. Each stream of an aggregate type whose table the store cannot make
-     * sure of is [AppendOutcome.Unwritable], carrying what [append] throws for it ([EventLog.appendAll]). A call clocked by the append queue ([StoreCallMarks] in its
-     * context) is marked from its entry to its connection given back.
+     * Group commit: [PostgresLogGroupAppender.appendAll]. Each stream of an aggregate type whose table the store cannot
+     * make sure of, or that was not sent, is [AppendOutcome.Unwritable], as [append] answers it. A call clocked by the
+     * append queue ([StoreCallMarks] in its context) is marked from its entry to its connection given back.
      */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         val marks = currentCoroutineContext()[StoreCallMarks]?.apply { entered() }
@@ -194,7 +193,7 @@ class PostgresEventLog(
         }
         if (streams.size == 1) {
             val only = streams[0]
-            return listOf(appendOne(only.stream, only.transport, marks, grouped = true))
+            return listOf(appendOne(only.stream, only.transport, marks))
         }
         val deadline = PostgresAppendDeadline(appendMillis)
         for (i in streams.indices) {

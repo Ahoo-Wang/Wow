@@ -21,17 +21,17 @@ import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.StorageUnavailableException
 
 /**
  * The log of one bounded context: the only place a fact is written.
  *
- * What a backend must implement are the abstract members; [readTail] is an optional optimization whose default is
- * correct, and [appendAll]'s default is correct only for backends whose [append] never throws per-type unwritable
- * failures (a backend supporting per-type [AppendOutcome.Unwritable] overrides [appendAll]).
- * The contract every backend keeps, checked by the TCK:
+ * What a backend must implement are the abstract members; [readTail] and [appendAll] are optional optimizations whose
+ * defaults are correct. It keeps the rules every port of a [Store][me.ahoo.wow.spi.store.Store] keeps, and this
+ * contract, checked by the TCK:
  * - unique keys are (`ref`, `version`) and (`tenantId`, `requestId`) within each aggregate type; `ref` includes the
  *   tenant. Each aggregate type is stored apart, so a request id reused by two aggregate types of
- *   the context commits twice (makes the reuse the caller's error). A backend whose request key is narrower than the
+ *   the context commits twice, which nothing refuses. A backend whose request key is narrower than the
  *   type, such as MongoDB's, unique within a partition, keeps one request to one aggregate of a creation that names
  *   none by its claims instead ([claimCreation]). The kernel answers a request id reused on another aggregate as what
  *   the request key meets (#8545): across the type on a key that spans it, within the partition on MongoDB's, where a
@@ -66,6 +66,12 @@ interface EventLog {
      * Appends [stream] atomically, with [transport] stored beside it as the opaque bytes they are:
      * [tail] and [readEntries] give them back unchanged, [read] and [findByRequestId] never do. A stream whose request
      * was voided ([voidRequest]) is not appended: [AppendOutcome.Voided].
+     *
+     * **What is known of the stream is answered, never thrown.** A backend that knows it wrote nothing, a store it
+     * could not reach before it sent the stream or an aggregate type the store cannot take, answers
+     * [AppendOutcome.Unwritable]; one that cannot tell answers [AppendOutcome.Unknown]. A throw says nothing of the
+     * stream, which may be in the log: the kernel reads it as [AppendOutcome.Unknown] and looks the version up. Only a
+     * stream the caller may not append here, one of another context, is refused with an [IllegalArgumentException].
      */
     suspend fun append(stream: EventStreamRecord, transport: ByteArray? = null): AppendOutcome
 
@@ -82,33 +88,37 @@ interface EventLog {
      * queued (group commit): a backend may commit them together to share the round trips, as long as every
      * outcome is what [append] would have returned:
      * a stream the backend refuses ([AppendOutcome.Rejected]) fails alone, and a group whose commit is unknown is
-     * [AppendOutcome.Unknown] for each stream, never appended again one by one. Where [append] throws because the store,
-     * as it now stands, cannot take a stream's aggregate type (a collection or table it cannot make sure of), the group
-     * answers each stream of that type [AppendOutcome.Unwritable], carrying what [append] throws, and goes on with the
-     * other types; a group of such streams alone is answered so too, never thrown.
+     * [AppendOutcome.Unknown] for each stream, never appended again one by one. An aggregate type the store, as it now
+     * stands, cannot take (a collection or table it cannot make sure of) is [AppendOutcome.Unwritable] for each of its
+     * streams, and the group goes on with the other types. A store that could not be reached is so for each stream that
+     * was not sent, those not tried included.
      *
-     * Several streams of one aggregate come in consecutive versions, in order (a kernel's batch of the commands its
-     * aggregate had queued). They commit as a prefix: once one of them does not commit, the
-     * aggregate's later streams that no write may have carried are not appended, each [AppendOutcome.Conflict] at the
-     * version that stream's outcome leaves the aggregate at ([notAppendedAfter]). A later stream that a write may have
-     * carried (a write whose outcome is unknown) is answered by what is known of it, [AppendOutcome.Committed] or
-     * [AppendOutcome.Unknown], never a conflict. By default the streams are appended one by one, an aggregate's later
-     * streams skipped once one did not commit; the default cannot tell an unwritable aggregate type from a store
-     * failure when [append] throws, so a backend where individual types can become unwritable overrides [appendAll].
+     * The streams are of one bounded context, and several streams of one aggregate come in consecutive versions, in
+     * order (a kernel's batch of the commands its aggregate had queued): a group that is not so is refused before
+     * anything is written, with an [IllegalArgumentException] ([requireChains]). An aggregate's streams commit as a
+     * prefix: once one of them does not commit, its later streams that no write may have carried are not appended, each
+     * [AppendOutcome.Conflict] at the version that stream's outcome leaves the aggregate at ([notAppendedAfter]), or,
+     * behind an [AppendOutcome.Unwritable] one, unwritable as it is: a conflict would have its caller decide again, and
+     * wait on the same store for each. A later stream that a write may have carried (a write whose outcome is unknown)
+     * is answered by what is known of it, [AppendOutcome.Committed] or [AppendOutcome.Unknown], never a conflict.
      *
      * Across partitions, each partition's streams take its sequences in the order they come, and one partition's
      * outcomes do not depend on another's: a stream that does not commit stops only its own aggregate's later streams.
      *
-     * A failure of the store is thrown only while nothing of the call may have been written. Once any stream of the
-     * call may have committed, the call returns an outcome for every stream: a stream whose write failed (including a
-     * cancellation thrown by the store while the caller's coroutine stays active), and the other aggregates' streams
-     * after it that were not tried, are [AppendOutcome.Unknown], so that a caller never answers a committed stream as
-     * one that wrote nothing; the caller's own cancellation is always rethrown.
+     * By default the streams are appended one by one, an aggregate's later streams skipped once one did not commit, and
+     * every later stream once the store could not be reached, so that a group waits for it once. What [append] throws
+     * is thrown on only while no stream before it may have committed; then, as [append]'s, it says nothing of any
+     * stream of the call. Once one may have, an outcome is returned for every stream: the stream whose append threw (a
+     * cancellation the store throws while the caller's coroutine stays active included), and the other aggregates'
+     * streams after it, which were not tried, are [AppendOutcome.Unknown], so that no committed stream's outcome is
+     * lost. The caller's own cancellation is always rethrown.
      */
     suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+        requireGroup(streams)
         val failed = HashMap<AggregateRef, AppendOutcome>()
         var written = false
         var stopped: Exception? = null
+        var unreachable: AppendOutcome.Unwritable? = null
         return streams.map { next ->
             val stream = next.stream
             failed[stream.ref]?.let { return@map it }
@@ -116,6 +126,7 @@ interface EventLog {
                 // Not tried: its aggregate's later streams, which no write carries either, follow it.
                 return@map AppendOutcome.Unknown(cause).also { failed[stream.ref] = notAppendedAfter(stream, it) }
             }
+            unreachable?.let { return@map it }
             val outcome = try {
                 append(stream, next.transport)
             } catch (cancelled: CancellationException) {
@@ -131,10 +142,17 @@ interface EventLog {
                 stopped = failure
                 AppendOutcome.Unknown(failure)
             }
-            written = written || outcome is AppendOutcome.Committed || outcome is AppendOutcome.Unknown
-            outcome.also {
-                if (it !is AppendOutcome.Committed) failed[stream.ref] = notAppendedAfter(stream, it)
+            written = written || outcome.mayHaveCommitted
+            when (outcome) {
+                is AppendOutcome.Committed -> Unit
+                is AppendOutcome.Unwritable -> {
+                    failed[stream.ref] = outcome
+                    if (outcome.cause is StorageUnavailableException) unreachable = outcome
+                }
+
+                else -> failed[stream.ref] = notAppendedAfter(stream, outcome)
             }
+            outcome
         }
     }
 
@@ -304,4 +322,16 @@ interface EventLog {
      * the call: it has no default, so that a wrapper written by hand cannot drop it silently.
      */
     suspend fun handedOff(partition: Int)
+}
+
+/** Whether the stream answered so may stand in the log. */
+private val AppendOutcome.mayHaveCommitted: Boolean
+    get() = this is AppendOutcome.Committed || this is AppendOutcome.Unknown
+
+/** Refuses [streams] of several contexts, or whose streams of one aggregate are no chain: the caller's defect. */
+private fun requireGroup(streams: List<Append>) {
+    if (streams.size < 2) return
+    val context = streams.first().stream.ref.type.context
+    require(streams.all { it.stream.ref.type.context == context }) { "A group commit appends streams of $context." }
+    requireChains(streams)
 }

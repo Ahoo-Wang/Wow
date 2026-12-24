@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.access.AccessWalking
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
 import me.ahoo.wow.spi.access.AccessWalks
@@ -197,14 +198,14 @@ class ImportWalkTest {
     @Test
     fun `an import whose log cannot take the type fails with the refusal, and claims no walk`(): Unit = runBlocking {
         val service = Service()
-        // #7622: the type's store is there but refused as it stands: its group answers each stream Unwritable and an
-        // append alone throws. The import fails before it claims the walk, as when the group threw.
+        // #7622: the type's store is there but refused as it stands: each stream is answered Unwritable. The import
+        // fails before it claims the walk.
         val refusal = IllegalStateException("The collection does not exist.")
         val refusing = object : EventLog by service.log, AccessWalks by service.log {
             override suspend fun holds(type: AggregateType): Boolean = true
 
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
-                throw refusal
+                AppendOutcome.Unwritable.of(refusal)
 
             override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
                 streams.map { AppendOutcome.Unwritable.of(refusal) }
@@ -214,5 +215,30 @@ class ImportWalkTest {
         assertThrows<IllegalStateException> { runBlocking { importer.importAll(order) } }.message
             .assert().isEqualTo(refusal.message)
         service.log.walk(type).assert().isNull()
+    }
+
+    @Test
+    fun `a group cut short by a store that could not be reached goes on, what it committed counted`(): Unit = runBlocking {
+        val expected = Service()
+        val streams = EventStreamImporter(expected.events, NineXExample.plan, { expected.log }, expected.checkpoints)
+            .importAll(order).imported
+        val service = Service()
+        var cut = 0
+        val losing = object : EventLog by service.log, AccessWalks by service.log {
+            override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+                if (cut > 0 || streams.size < 2) return service.log.appendAll(streams)
+                val sent = streams.size / 2
+                cut = streams.size - sent
+                val down = AppendOutcome.Unwritable.of(StorageUnavailableException("The store was not reached."))
+                return service.log.appendAll(streams.take(sent)) + List(cut) { down }
+            }
+        }
+        val progress = EventStreamImporter(service.events, NineXExample.plan, { losing }, service.checkpoints)
+            .importAll(order)
+        cut.assert().describedAs("streams of a group not sent").isPositive()
+        progress.imported.assert().isEqualTo(streams)
+        progress.skipped.assert().isZero()
+        service.stamped().size.assert().isEqualTo(expected.stamped().size)
+        service.log.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, emptyMap()))
     }
 }

@@ -229,9 +229,7 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
                 val tables = PostgresEventLogTables(ctx)
                 execute("DROP TABLE ${tables.partitions}")
 
-                val alone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refIn(order, 0, "z"), 1), null) }
-                }
+                val alone = log.append(stream(refIn(order, 0, "z"), 1), null).unwritten<IllegalStateException>()
                 alone.message.assert()
                     .contains(tables.partitionsBase)
                     .contains(ctx)
@@ -290,10 +288,8 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
         val tables = PostgresEventLogTables(ctx)
         execute("DROP TABLE ${tables.partitions}")
 
-        // Single append throws IllegalStateException naming the counters table.
-        val alone = assertThrows<IllegalStateException> {
-            runBlocking { log.append(stream(order.ref("t", "z"), 1), null) }
-        }
+        // A single append is refused with an IllegalStateException naming the counters table.
+        val alone = log.append(stream(order.ref("t", "z"), 1), null).unwritten<IllegalStateException>()
         alone.message.assert()
             .contains(tables.partitionsBase)
             .contains(ctx)

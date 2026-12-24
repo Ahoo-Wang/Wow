@@ -18,10 +18,10 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.unwritten
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.bson.Document
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 
 /** The counter document of a partition: what it holds, and that a partition without it takes no stream. */
 class MongoPartitionCountersTest : MongoLogFixtures() {
@@ -56,11 +56,12 @@ class MongoPartitionCountersTest : MongoLogFixtures() {
             counters(context).deleteOne(Filters.eq("_id", 0))
 
             listOf(stream("held", 2, aggregate = order), stream("alone", 1, aggregate = order)).forEach { stream ->
-                assertThrows<IllegalStateException> { log.append(stream) }
+                log.append(stream).unwritten<IllegalStateException>()
                     .message.assert().contains("Partition 0 has no counter")
             }
-            assertThrows<IllegalStateException> { log.appendAll(group(context, "a", "b")) }
-                .message.assert().contains("Partition 0 has no counter")
+            log.appendAll(group(context, "a", "b")).assert().hasSize(2).allSatisfy {
+                it.unwritten<IllegalStateException>().message.assert().contains("Partition 0 has no counter")
+            }
 
             log.read(order.ref("tenant", "held")).toList().map { it.version }.assert().containsExactly(1)
             MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection(context, "order"))

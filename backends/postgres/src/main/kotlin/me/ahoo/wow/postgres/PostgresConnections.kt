@@ -81,7 +81,10 @@ object PostgresConnections {
     fun <T> use(source: DataSource, block: (Connection) -> T): T = source.autoCommitted(block = block)
 }
 
-/** A connection refused because its commits do not wait for the disk (`synchronous_commit` is `off`). */
+/**
+ * A connection refused because its commits do not wait for the disk (`synchronous_commit` is `off`). It is refused as
+ * it is borrowed, before any statement of its borrower: an append answers it as `Unwritable`, any other call throws.
+ */
 @InternalWowApi
 class AsynchronousCommitException(message: String) : StorageUnavailableException(message)
 

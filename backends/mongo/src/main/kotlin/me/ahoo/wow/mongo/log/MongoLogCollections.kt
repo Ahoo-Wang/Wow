@@ -53,6 +53,7 @@ import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import org.bson.Document
 import org.bson.conversions.Bson
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -128,6 +129,9 @@ internal class MongoLogCollections(
     /** The aggregate collections of the context, as of the last read of the registry, in registry order. */
     @Volatile
     private var registered: List<AggregateCollection>? = null
+
+    /** The names of the collections whose format this log has checked, each once ([ensure], [register]). */
+    private val formatVerified = ConcurrentHashMap.newKeySet<String>()
 
     fun of(type: AggregateType): AggregateCollection {
         require(type.context == context) { "$type is not in context $context." }
@@ -222,6 +226,7 @@ internal class MongoLogCollections(
             AggregateCollection(aggregate, MongoNames.of(PREFIX, context, aggregate), database, appendMillis, context)
         val created = ddl.creates && !MongoFormat.collectionExists(database, collection.name)
         MongoFormat.claim(database, collection.name, FORMAT, ddl)
+        formatVerified += collection.name
         val log = collection.log
         INDEXES.forEach { MongoFormat.index(log, it, ddl) }
         // The claims: the `_id`'s index alone, created with the collection by the first claim, after its record.
@@ -392,13 +397,21 @@ internal class MongoLogCollections(
         }
     }
 
-    /** Reads the registry again: the aggregate collections of the context, in registry order. */
-    fun register(): List<AggregateCollection> =
-        registry.find(Filters.eq(CONTEXT, context)).sort(Sorts.ascending(AGGREGATE))
+    /**
+     * Reads the registry again: the aggregate collections of the context, in registry order. Each is checked once,
+     * under every `ddl`, before the log reads it, since a tail reads the collections of types this node does not serve
+     * too: one stored in a format this version does not read is refused ([MongoFormat.validateRegistered]).
+     */
+    fun register(): List<AggregateCollection> {
+        val listed = registry.find(Filters.eq(CONTEXT, context)).sort(Sorts.ascending(AGGREGATE))
             .mapClosing {
                 AggregateCollection(it.getString(AGGREGATE), it.getString(ID), database, appendMillis, context)
             }
-            .also { registered = it }
+        val unverified = listed.filter { it.name !in formatVerified }.map { it.name to FORMAT }
+        formatVerified += MongoFormat.validateRegistered(database, ddl, unverified)
+        registered = listed
+        return listed
+    }
 
     private companion object {
         /** The name of the command an `Unauthorized` error message says the account may not execute. */

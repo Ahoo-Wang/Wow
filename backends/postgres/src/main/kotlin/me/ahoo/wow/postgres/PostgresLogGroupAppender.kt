@@ -86,10 +86,10 @@ internal class PostgresLogGroupAppender(
      *
      * A group of more than [MAX_GROUP] streams is committed about [MAX_GROUP] at a time, keeping an aggregate's
      * streams together up to [MAX_STATEMENT_STREAMS] so every statement's parameters stay within the wire protocol's
-     * 65,535 limit (#7916). A chunk that fails, whatever it throws, throws ([PostgresLogAppender.unsentOrOutcome])
-     * only while no chunk of the call was sent: once one was, the call returns, and in that chunk and any later
-     * untried chunk each aggregate's first untried stream is [AppendOutcome.Unknown] and any later stream of the same
-     * aggregate is the [AppendOutcome.Conflict] behind it ([notAppendedAfter], [EventLog.appendAll]).
+     * 65,535 limit (#7916). A chunk whose statement was not sent, whatever failed before it, ends the call: each of its
+     * streams, and of the chunks after it, which are not tried, is [AppendOutcome.Unwritable] with that failure
+     * ([PostgresLogAppender.unsentOrOutcome]), so a group waits for a store it cannot reach once. What the chunks
+     * before it answered stands. Behind a chunk that was sent, the later ones go on, whatever its outcome.
      *
      * **Unwritable**. A stream whose aggregate's table the store, as it now stands, cannot make sure of (the
      * [IllegalStateException] of [PostgresLogCatalog.tableOf]: a table missing under `ddl: validate`, a format or a
@@ -112,7 +112,7 @@ internal class PostgresLogGroupAppender(
         deadline: PostgresAppendDeadline,
     ): List<AppendOutcome> {
         if (streams.size <= MAX_GROUP) {
-            return appendChunk(parts, streams, marks, deadline)
+            return appendChunk(parts, streams, marks, deadline).outcomes
         }
         return appendChunked(parts, streams, marks, deadline)
     }
@@ -125,8 +125,8 @@ internal class PostgresLogGroupAppender(
     ): List<AppendOutcome> {
         val outcomes = arrayOfNulls<AppendOutcome>(streams.size)
         val failed = HashMap<AggregateRef, AppendOutcome>()
-        var sent = false
-        var stopped: Exception? = null
+        // Why a chunk was not sent: the later ones are not tried.
+        var unsent: AppendOutcome.Unwritable? = null
         chunksOf(streams, MAX_GROUP, MAX_STATEMENT_STREAMS).forEach { chunk ->
             val active = ArrayList<IndexedValue<Append>>(chunk.size)
             chunk.forEach { entry ->
@@ -137,17 +137,9 @@ internal class PostgresLogGroupAppender(
             val group = ArrayList<Append>(active.size).apply {
                 for (i in active.indices) add(active[i].value)
             }
-            val chunkOutcomes = stopped?.let { failure -> untriedOutcomes(group, failure) } ?: try {
+            val chunkOutcomes = unsent?.let { untried -> group.map { untried } } ?: run {
                 val chunkParts = IntArray(active.size) { parts[active[it].index] }
-                appendChunk(chunkParts, group, marks, deadline)
-                    .also { chunkResults -> sent = sent || chunkResults.any { it !is AppendOutcome.Unwritable } }
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // Whatever a later chunk threw, what the earlier committed stands.
-                failure: Exception,
-            ) {
-                if (!sent) throw failure
-                stopped = failure
-                untriedOutcomes(group, failure)
+                appendChunk(chunkParts, group, marks, deadline).also { unsent = it.unsent }.outcomes
             }
             recordChunkOutcomes(active, chunkOutcomes, outcomes, failed)
         }
@@ -173,54 +165,44 @@ internal class PostgresLogGroupAppender(
         }
     }
 
-    /**
-     * Untried outcomes for [group] after [failure]: each aggregate's first untried stream is [AppendOutcome.Unknown],
-     * and any later stream of the same aggregate is the [AppendOutcome.Conflict] behind it ([notAppendedAfter], #8112).
-     */
-    private fun untriedOutcomes(group: List<Append>, failure: Exception): List<AppendOutcome> {
-        val seen = HashMap<AggregateRef, AppendOutcome.Conflict>()
-        return group.map { append ->
-            val stream = append.stream
-            seen[stream.ref] ?: AppendOutcome.Unknown(failure).also {
-                seen[stream.ref] = notAppendedAfter(stream, it)
-            }
-        }
-    }
+    /** What [appendChunk] answers: its streams' [outcomes], and why its statement was not sent, when it failed before. */
+    private class Chunk(val outcomes: List<AppendOutcome>, val unsent: AppendOutcome.Unwritable? = null)
 
     /**
      * One statement's [group], each stream of the partition in [parts] beside it: their outcomes, every one the same
      * when the statement's outcome is a failure, but for the streams of a type whose table is refused, each
-     * [AppendOutcome.Unwritable], which the statement does not hold.
+     * [AppendOutcome.Unwritable] with its refusal, which the statement does not hold.
      */
     private fun appendChunk(
         parts: IntArray,
         group: List<Append>,
         marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
-    ): List<AppendOutcome> {
+    ): Chunk {
         var sent = false
         // Outside the connection's block, so that a statement that fails keeps each refused stream's own answer.
         val refusals = HashMap<AggregateType, IllegalStateException>()
-        return try {
-            dataSource.autoCommitted { connection ->
-                marks?.acquired()
-                deadline.within(connection) {
-                    typeRefusals.refuseIn(connection, group, refusals)
-                    appendRefusing(connection, parts, group, refusals, marks, deadline) { sent = true }
-                }
-            }
+        val outcome = try {
+            return Chunk(
+                dataSource.autoCommitted { connection ->
+                    marks?.acquired()
+                    deadline.within(connection) {
+                        typeRefusals.refuseIn(connection, group, refusals)
+                        appendRefusing(connection, parts, group, refusals, marks, deadline) { sent = true }
+                    }
+                },
+            )
         } catch (failure: SQLException) {
-            // Cancelled at the bound, nothing appended: thrown, unless a refused type's answer is to be kept (unknown).
-            if (refusals.isEmpty() && deadline.cancelledFirst(failure)) throw deadline.expired(failure)
-            val outcome = single.unsentOrOutcome(failure, sent)
-            group.map { unwritableOf(it, refusals) ?: outcome }
+            // Cancelled at the bound, it rolled back: as surely not appended as one that was not sent.
+            val cancelled = deadline.cancelledFirst(failure)
+            single.unsentOrOutcome(if (cancelled) deadline.expired(failure) else failure, sent && !cancelled)
         } catch (
             @Suppress("TooGenericExceptionCaught") // Once sent, whatever failed, the statement may have committed.
             failure: Exception,
         ) {
-            val outcome = unknownIfSent(failure, sent)
-            group.map { unwritableOf(it, refusals) ?: outcome }
+            if (sent) AppendOutcome.Unknown(failure) else AppendOutcome.Unwritable(failure)
         }
+        return Chunk(group.map { unwritableOf(it, refusals) ?: outcome }, outcome as? AppendOutcome.Unwritable)
     }
 
     /**
@@ -669,10 +651,6 @@ internal class PostgresLogGroupAppender(
             }.also { if (it !is AppendOutcome.Committed) failed[stream.ref] = notAppendedAfter(stream, it) }
         }
     }
-
-    /** [failure], not PostgreSQL's, thrown while nothing was sent, else unknown: the statement may have committed. */
-    private fun unknownIfSent(failure: Exception, sent: Boolean): AppendOutcome =
-        if (!sent) throw failure else AppendOutcome.Unknown(failure)
 
     internal companion object {
         /**

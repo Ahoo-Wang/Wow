@@ -33,29 +33,16 @@ import me.ahoo.wow.spi.observation.observe
  * How the [Kernel] appends a decided stream and settles what the append answered: the append observed, with what it
  * carries for delivery; an outcome that names this very append taken as committed, an unknown one settled by the
  * version slot it targeted, a conflict checked against the request key ([append]); and the command's outcome on
- * each, compensating an attempt whose events are surely not appended ([settleAppend]).
+ * each, compensating an attempt whose events the log said it did not append ([settleAppend]). A log that throws said
+ * nothing: its append is unknown, and gives nothing up.
  */
 internal class Appends(
     private val log: EventLog,
     private val observer: Observer,
 ) {
     /**
-     * [appendObserved], compensating [attempt] when the append throws: a backend throws only what surely wrote
-     * nothing, such as a store it could not reach before sending the append (the retryable storage error).
-     */
-    internal suspend fun appendCompensating(stream: EventStreamRecord, attempt: AttemptScope): AppendOutcome = try {
-        appendObserved(stream, attempt)
-    } catch (
-        @Suppress("TooGenericExceptionCaught") // Compensates whatever failed, then rethrows it unchanged.
-        failure: Throwable,
-    ) {
-        attempt.compensate(failure)
-        throw failure
-    }
-
-    /**
-     * [appendCompensating], whatever the caller's cancellation, then [settleAppend]: an append that throws, having
-     * written nothing, fails as [RequestCheck.failed] answers its failure, a duplicate when the request is committed.
+     * Appends [stream] of [attempt], whatever the caller's cancellation, then [settleAppend]. A fatal error of the JVM
+     * the append meets is thrown, and compensates nothing: the node is going down.
      */
     internal suspend fun appendSettled(
         stream: EventStreamRecord,
@@ -64,25 +51,30 @@ internal class Appends(
         commandType: CommandType,
         requests: RequestCheck,
     ): CommandOutcome? {
-        val appended = try {
-            withContext(NonCancellable) { appendCompensating(stream, attempt) }
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Compensated already: thrown unless its request is committed.
-            failure: Throwable,
-        ) {
-            return requests.failed(failure)
-        }
+        val appended = withContext(NonCancellable) { appendObserved(stream, attempt) }
         return settleAppend(appended, stream, evolved, attempt, commandType, requests)
     }
 
-    /** Appends [stream] of [attempt], observed: what it carries for delivery holds the append's trace. */
+    /**
+     * Appends [stream] of [attempt], observed: what it carries for delivery holds the append's trace. When that cannot
+     * be encoded, nothing was sent: the stream is [AppendOutcome.Unwritable].
+     */
     private suspend fun appendObserved(stream: EventStreamRecord, attempt: AttemptScope): AppendOutcome {
         val appending = observer.appending(stream)
         return appending.observe {
-            append(
-                stream,
+            val transport = try {
                 attempt.transport(appending.trace)?.let(TransportCodec::encode)
-            ).also { appending.outcome(it.observedName) }
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Whatever failed, the append was not made.
+                failure: Throwable,
+            ) {
+                if (isFatal(failure)) throw failure
+                appending.failed(failure)
+                return@observe AppendOutcome.Unwritable(failure)
+            }
+            append(stream, transport).also {
+                if (it is AppendOutcome.Unwritable) appending.failed(it.cause) else appending.outcome(it.observedName)
+            }
         }
     }
 
@@ -140,7 +132,7 @@ internal class Appends(
             requests.failed(appended.cause)
         }
 
-        // The failure an append of the stream alone throws: settled as [appendSettled] settles that failure.
+        // Surely not appended: the command fails with its cause, a duplicate instead when its request is committed.
         is AppendOutcome.Unwritable -> {
             attempt.compensate(appended.cause)
             requests.failed(appended.cause)
@@ -151,6 +143,18 @@ internal class Appends(
             attempt.compensate()
             requests.voided()
         }
+    }
+
+    /**
+     * [settled], where no caller can cancel it: a read its backend cancels tells nothing, as one that fails, so the
+     * [outcome] stands; one that names a commit of the request, this append itself perhaps, is unknown then.
+     */
+    internal suspend fun settledUncancelled(stream: EventStreamRecord, outcome: AppendOutcome): AppendOutcome = try {
+        settled(stream, outcome)
+    } catch (backend: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        logger.debug(backend) { "Settling the append of ${stream.ref}@${stream.version} was cancelled by its backend." }
+        if (outcome is AppendOutcome.AlreadyCommitted) AppendOutcome.Unknown(backend) else outcome
     }
 
     /** [outcome] of [stream]'s append, settled as [append] settles it. */
@@ -170,9 +174,31 @@ internal class Appends(
      * A conflict is checked against the request key before the command is decided again: a backend that
      * compares the version first reports a retry of the request at the same version as a conflict, and deciding it
      * again would run the decision's I/O twice.
+     *
+     * A log that throws has said nothing of [stream], which may stand in it: an unknown outcome ([unknownOf]).
      */
-    private suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
-        settled(stream, log.append(stream, transport).thrownWhenUnwritable())
+    private suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+        val outcome = try {
+            log.append(stream, transport)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever it threw, the stream may be in the log.
+            failure: Throwable,
+        ) {
+            unknownOf(failure)
+        }
+        return settledUncancelled(stream, outcome)
+    }
+
+    /**
+     * What the log's throw of [failure] says of an append: nothing, so it is unknown, as a write a store threw may have
+     * been written ([me.ahoo.wow.spi.store.Store]). A fatal error of the JVM and the caller's own cancellation are
+     * thrown on; a cancellation the backend throws while the caller is active is such a failure.
+     */
+    internal suspend fun unknownOf(failure: Throwable): AppendOutcome.Unknown {
+        if (isFatal(failure)) throw failure
+        if (failure is CancellationException) currentCoroutineContext().ensureActive()
+        return AppendOutcome.Unknown(failure)
+    }
 
     /** [duplicate] of [stream]: [stream] itself committed when it names this very append. */
     private suspend fun duplicateOf(
@@ -213,10 +239,11 @@ internal class Appends(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
-            @Suppress("TooGenericExceptionCaught") // Whatever stops the read, the outcome stays unknown.
-            failure: Exception,
+            @Suppress("TooGenericExceptionCaught") // Whatever non-fatal failure stops the read, it stays unknown.
+            failure: Throwable,
         ) {
-            unknown.cause.addSuppressed(failure)
+            if (isFatal(failure)) throw failure
+            unknown.cause.suppress(failure)
             return unknown
         }
         return when {
@@ -240,7 +267,8 @@ internal class Appends(
             log.positionOf(stream.ref, stream.version)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
+            if (isFatal(failure)) throw failure
             return AppendOutcome.Unknown(failure)
         }
         val existing = duplicate.existing
@@ -268,16 +296,14 @@ internal val AppendOutcome.observedName: ObservedOutcome
         is AppendOutcome.Conflict -> ObservedOutcome.CONFLICT
         is AppendOutcome.Unknown -> ObservedOutcome.UNKNOWN
         is AppendOutcome.Rejected -> ObservedOutcome.REJECTED
-        // Observed as the failure it is: its append's observation ends with its cause, as a thrown one's does.
+        // Observed as the failure it is: its append's observation is told its cause instead.
         is AppendOutcome.Unwritable -> ObservedOutcome.ERROR
 
         // Not appended, for good, as a refused stream is.
         AppendOutcome.Voided -> ObservedOutcome.REJECTED
     }
 
-/**
- * This outcome, or its cause thrown when it is [AppendOutcome.Unwritable]: what an append of the stream alone throws,
- * so the append is observed and compensated as that failure is ([Appends.appendCompensating]).
- */
-internal fun AppendOutcome.thrownWhenUnwritable(): AppendOutcome =
-    if (this is AppendOutcome.Unwritable) throw cause else this
+/** Adds [failure] to what this one suppresses, but for itself: a driver may throw one instance twice. */
+internal fun Throwable.suppress(failure: Throwable) {
+    if (failure !== this) addSuppressed(failure)
+}

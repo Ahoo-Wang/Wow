@@ -187,7 +187,7 @@ open class PostgresGrantRefusalFixture : PostgresLogFixtures() {
 
     protected fun baseOf(aggregate: String) = PostgresEventLogTables(CONTEXT).aggregate(aggregate).base
 
-    /** What an append of [aggregate], whose table the account may read and not insert into, throws. */
+    /** What an append of [aggregate], whose table the account may read and not insert into, is refused with. */
     protected fun lacking(aggregate: String, privileges: String = "INSERT") =
         "The store's account lacks $privileges on the log table ${baseOf(aggregate)} of the aggregate $aggregate in " +
             "$CONTEXT, which an append of it needs: PostgreSQL refused the append, which wrote nothing. Grant " +

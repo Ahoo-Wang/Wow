@@ -61,8 +61,6 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.api.ledger.LedgerRequest` | class | `wow-api` |
 | `me.ahoo.wow.api.query.CaseFolding` | object | `wow-query-api` |
 | `me.ahoo.wow.spi.Ddl` | class | `wow-spi` |
-| `me.ahoo.wow.spi.Ddl.apply` | fun | `wow-spi` |
-| `me.ahoo.wow.spi.Ddl.ensure` | fun | `wow-spi` |
 | `me.ahoo.wow.spi.StorageBusyException` | class | `wow-spi` |
 | `me.ahoo.wow.spi.StorageRefusedException` | class | `wow-spi` |
 | `me.ahoo.wow.spi.StorageTimeoutException` | class | `wow-spi` |
@@ -282,6 +280,8 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.test.server.publishStateEvent` | fun | `wow-test-spring-boot` |
 | `me.ahoo.wow.tck.ExactJson` | object | `wow-tck` |
 | `me.ahoo.wow.tck.MutableClock` | class | `wow-tck` |
+| `me.ahoo.wow.tck.StorePort` | class | `wow-tck` |
+| `me.ahoo.wow.tck.LaterFormat` | class | `wow-tck` |
 | `me.ahoo.wow.tck.StoreTck` | class | `wow-tck` |
 | `me.ahoo.wow.tck.ledger.FailureLedgerContextsSpec` | class | `wow-tck` |
 | `me.ahoo.wow.tck.ledger.FailureLedgerParkingSpec` | class | `wow-tck` |
