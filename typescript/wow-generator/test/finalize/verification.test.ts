@@ -54,4 +54,10 @@ describe('verifyGeneratedCode', () => {
       ),
     ).not.toThrow();
   });
+
+  it('refuses an enum member with a numeric name (TS2452)', () => {
+    expect(verified("export enum Signed {\n  '-1' = '-1',\n}")).toThrow(
+      /^The generated code does not compile; nothing was written\. This is a wow-generator bug:\n\/out\/contract\.ts:2 TS2452 /,
+    );
+  });
 });

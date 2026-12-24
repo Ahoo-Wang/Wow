@@ -157,13 +157,18 @@ function apiMethod(
     },
   ];
   const returnType = returnTypeOf(method.returns, types);
+  const metadata = methodMetadata(
+    method.returns,
+    returnType,
+    method.body?.contentType,
+  );
   const path = quoteStringLiteral(method.path);
   const declaration: OptionalKind<MethodDeclarationStructure> = {
     name: method.name,
     decorators: [
       {
         name: methodToDecorator(method.httpMethod),
-        arguments: returnType.metadata ? [path, returnType.metadata] : [path],
+        arguments: metadata ? [path, metadata] : [path],
       },
     ],
     parameters,
@@ -174,6 +179,30 @@ function apiMethod(
   };
   addJSDoc(declaration, [...method.docs]);
   return declaration;
+}
+
+/**
+ * Combines response extractor metadata with an explicit body `Content-Type`
+ * header when the body is not `application/json`, a form, a range, or a
+ * multi-type `BodyInit`.
+ */
+function methodMetadata(
+  returns: ReturnModel,
+  returnType: MethodReturnType,
+  contentType: string | undefined,
+): string | undefined {
+  if (!contentType) return returnType.metadata;
+  const quoted = quoteStringLiteral(contentType);
+  if (returns.kind === 'eventStream') {
+    return `{\n  headers: { Accept: ContentTypeValues.TEXT_EVENT_STREAM, 'Content-Type': ${quoted} },\n  resultExtractor: JsonEventStreamResultExtractor,\n}`;
+  }
+  if (returnType.metadata === STRING_RETURN_TYPE.metadata) {
+    return `{\n  headers: { 'Content-Type': ${quoted} },\n  resultExtractor: ResultExtractors.Text,\n}`;
+  }
+  if (returnType.metadata === DEFAULT_RETURN_TYPE.metadata) {
+    return `{\n  headers: { 'Content-Type': ${quoted} },\n  resultExtractor: ResultExtractors.Response,\n}`;
+  }
+  return `{ headers: { 'Content-Type': ${quoted} } }`;
 }
 
 /**

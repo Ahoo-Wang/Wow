@@ -94,6 +94,12 @@ export interface BodyModel {
   readonly name: string;
   readonly required: boolean;
   readonly content: BodyContent;
+  /**
+   * Explicit `Content-Type` header for non-default bodies (`+json`, `text/*`,
+   * single non-wildcard binary); omitted for `application/json`, forms, ranges
+   * (`*`), and multi-type `BodyInit`.
+   */
+  readonly contentType?: string;
 }
 
 /**

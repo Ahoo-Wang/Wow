@@ -20,6 +20,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
@@ -181,5 +182,87 @@ describe('when the list cannot be read', () => {
     await waitFor(() =>
       expect(statusLine()?.textContent).toContain('cannot be opened'),
     );
+  });
+
+  it('says the list failed in the work area when there is no declared view, and reloads from there', async () => {
+    const store = new MemoryViewStore({ instances: [mine] });
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition({ views: [] })], () =>
+        testSource(),
+      ),
+      store,
+    });
+    vi.spyOn(store, 'list').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'offline'),
+    );
+    render(<DataWorkbench engine={engine} definitionId="orders" />);
+
+    const area = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(
+        '[data-slot="view-none"]',
+      );
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+
+    // Not "No view yet": the store failed, so the work area states the failure,
+    // gives the reason, and puts Reload list beside New view.
+    expect(area.textContent).not.toContain('No view yet');
+    expect(area.textContent).toContain('The list could not be loaded.');
+    expect(area.textContent).toContain('server could not be reached');
+    expect(
+      within(area).getByRole('button', { name: 'New view' }),
+    ).toBeDefined();
+
+    fireEvent.click(within(area).getByRole('button', { name: 'Reload list' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { level: 2, name: 'Mine' }),
+      ).toBeDefined(),
+    );
+    expect(document.querySelector('[data-slot="view-none"]')).toBeNull();
+  });
+
+  it('reports the failure and offers Reload list in the folded switcher', async () => {
+    const user = userEvent.setup();
+    const { engine, store } = setup();
+    vi.spyOn(store, 'list').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'offline'),
+    );
+    render(<DataWorkbench engine={engine} definitionId="orders" />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'All orders, Switch view' }),
+      ).toBeDefined(),
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: 'All orders, Switch view' }),
+    );
+    const menu = await screen.findByRole('menu');
+    expect(
+      menu.querySelector('[data-slot="view-list-failed"]')?.textContent,
+    ).toContain('server could not be reached');
+
+    await user.click(
+      within(menu).getByRole('menuitem', { name: 'Reload list' }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'All orders, Switch view' }),
+      ).toBeDefined(),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'All orders, Switch view' }),
+    );
+    const reloaded = await screen.findByRole('menu');
+    await waitFor(() =>
+      expect(
+        within(reloaded).getByRole('menuitemradio', { name: 'Mine' }),
+      ).toBeDefined(),
+    );
+    expect(reloaded.querySelector('[data-slot="view-list-failed"]')).toBeNull();
   });
 });

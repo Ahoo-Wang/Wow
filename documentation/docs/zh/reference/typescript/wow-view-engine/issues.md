@@ -289,7 +289,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.click.url-unsafe` | 点击时去的地址不是 http、https、mailto 或本应用内的地址，点一组会打开追问菜单。 |
 | `dashboard.click.view-not-a-view` | 点击时要去的不是记录视图或分析视图，点一组会打开追问菜单。 |
 | `dashboard.click.view-undeclared` | 「{definition}」里没有点击时要去的视图，点一组会打开追问菜单。 |
-| `dashboard.click.view-unknown` | 点击时要去的视图在这个应用里找不到，点一组会打开追问菜单。 |
+| `dashboard.click.view-unknown` | 点击时要去的视图所用的数据，这里现在没有提供，点一组会打开追问菜单。 |
 | `dashboard.field.duplicate` | 筛选字段 {field} 声明了两次。 |
 | `dashboard.field.name-empty` | 筛选字段需要一个名称。 |
 | `dashboard.field.name-invalid` | {field} 不是可用的字段名。 |
@@ -325,7 +325,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.panel.opens-elsewhere` | 这个面板设定在工作台中打开的「{view}」看的是「{definition}」，不是这个面板的数据，改为打开面板自己的视图。 |
 | `dashboard.panel.opens-invalid` | 这个面板设定在工作台中打开的视图写得不对，改为打开面板自己的视图。 |
 | `dashboard.panel.opens-undeclared` | 「{definition}」里没有这个面板设定在工作台中打开的视图，改为打开面板自己的视图。 |
-| `dashboard.panel.opens-unknown` | 这个面板设定在工作台中打开的视图在这个应用里找不到，改为打开面板自己的视图。 |
+| `dashboard.panel.opens-unknown` | 这个面板设定在工作台中打开的视图所用的数据，这里现在没有提供，改为打开面板自己的视图。 |
 | `dashboard.panel.owned-invalid` | 这个面板里的分析不是预期的结构。 |
 | `dashboard.panel.presentation-dropped` | 这个面板改过的展示已经不适用于它的视图，按视图本来的样子显示。 |
 | `dashboard.panel.scope-too-narrow` | 这个面板显示的视图并不对这个仪表盘的所有读者开放。 |

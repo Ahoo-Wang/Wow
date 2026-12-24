@@ -338,6 +338,141 @@ describe('a line Wow computed', () => {
     ]);
     expect(holed.gaps?.[0]?.gap).toBe('holes');
   });
+
+  it('computes a moving average locally over dense empty sum buckets instead of skipping them (#10803)', () => {
+    const denseSum = (
+      overrides: Partial<AnalysisViewConfig> = {},
+      missing?: 'zero' | 'gap',
+    ): AnalysisViewConfig =>
+      analysisKernelConfig({
+        groups: [
+          {
+            type: AggregationGroupType.DATE_HISTOGRAM,
+            field: 'createdAt',
+            alias: 'month',
+            unit: AggregationDateUnit.MONTH,
+            timeZone: 'UTC',
+            dense: true,
+          },
+        ],
+        metrics: [
+          {
+            type: AggregationMetricType.NUMERIC,
+            alias: 'gmv',
+            function: AggregationFunction.SUM,
+            expression: {
+              type: AggregationExpressionType.FIELD,
+              field: 'amount',
+            },
+          },
+        ],
+        sort: [],
+        chart: {
+          type: 'line',
+          cartesian: {
+            x: 'month',
+            series: [{ metric: 'gmv' }],
+            derived: [{ kind: 'moving-average', metric: 'gmv', window: 3 }],
+            ...(missing ? { missing } : {}),
+          },
+        },
+        ...overrides,
+      });
+
+    const M1 = '2026-06-01T00:00:00.000Z';
+    const M2 = '2026-07-01T00:00:00.000Z';
+    const M3 = '2026-08-01T00:00:00.000Z';
+    const line: DerivedSeries = {
+      kind: 'moving-average',
+      metric: 'gmv',
+      window: 3,
+    };
+    const windows = [WindowFunction.RUNNING];
+
+    // June 30, July & August empty (gmv: null, gmv__records: 0): the server's
+    // SlidingWindow skips null and answers 30, while the engine counts empty
+    // buckets as known 0 and answers 10.
+    const emptyRows: RecordData[] = [
+      { month: M1, gmv: 30, gmv__records: 2, gmv__moving3: 30 },
+      { month: M2, gmv: null, gmv__records: 0, gmv__moving3: 30 },
+      { month: M3, gmv: null, gmv__records: 0, gmv__moving3: 30 },
+    ];
+    const config = denseSum();
+    const withServer = shaped(config, emptyRows);
+    const withoutServer = shaped(
+      config,
+      emptyRows.map(({ month, gmv, gmv__records }) => ({
+        month,
+        gmv,
+        gmv__records,
+      })),
+    );
+    expect(withServer.gaps).toBeUndefined();
+    expect(withServer.derived?.[0]?.values).toEqual([null, null, 10]);
+    expect(withServer.derived?.[0]?.values).toEqual(
+      withoutServer.derived?.[0]?.values,
+    );
+    expect(
+      draftGap(config, withServer, line, false, windows, emptyRows),
+    ).toBeUndefined();
+
+    // When cut short, the engine does not hold the whole series and refuses
+    // rather than drawing the server's wrong 30.
+    const cut = shaped(config, emptyRows, true);
+    expect(cut.gaps?.[0]?.gap).toBe('cut-short');
+    expect(draftGap(config, cut, line, true, windows, emptyRows)).toBe(
+      'cut-short',
+    );
+
+    // When the analyst asked to leave gaps, empty buckets stay null -> holes.
+    const gapped = shaped(denseSum({}, 'gap'), emptyRows);
+    expect(gapped.gaps?.[0]?.gap).toBe('holes');
+
+    // July has records with no amount (gmv__records: 5): not empty, truly
+    // unmeasured -> holes whether the server computed a window or not.
+    const unmeasuredRows: RecordData[] = [
+      { month: M1, gmv: 30, gmv__records: 2, gmv__moving3: 30 },
+      { month: M2, gmv: null, gmv__records: 5, gmv__moving3: 30 },
+      { month: M3, gmv: 60, gmv__records: 3, gmv__moving3: 45 },
+    ];
+    const unmeasured = shaped(config, unmeasuredRows);
+    expect(unmeasured.gaps?.[0]?.gap).toBe('holes');
+    expect(
+      draftGap(config, unmeasured, line, false, windows, unmeasuredRows),
+    ).toBe('holes');
+
+    // Dense COUNT already answers 0 (not null) for empty months, so the
+    // server's moving average already counts them as 0 even when cut short.
+    const denseCount = analysisKernelConfig({
+      groups: [
+        {
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          field: 'createdAt',
+          alias: 'month',
+          unit: AggregationDateUnit.MONTH,
+          timeZone: 'UTC',
+          dense: true,
+        },
+      ],
+      sort: [],
+      chart: {
+        type: 'line',
+        cartesian: {
+          x: 'month',
+          series: [{ metric: 'orders' }],
+          derived: [{ kind: 'moving-average', metric: 'orders', window: 3 }],
+        },
+      },
+    });
+    const countRows: RecordData[] = [
+      { month: M1, orders: 30, orders__moving3: 30 },
+      { month: M2, orders: 0, orders__moving3: 15 },
+      { month: M3, orders: 0, orders__moving3: 10 },
+    ];
+    const countShaped = shaped(denseCount, countRows, true);
+    expect(countShaped.gaps).toBeUndefined();
+    expect(countShaped.derived?.[0]?.values).toEqual([null, null, 10]);
+  });
 });
 
 describe('the windows a source computes', () => {

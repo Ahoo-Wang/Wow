@@ -25,6 +25,7 @@ import { isPercentStacked } from './chartOptions.js';
 import { partGroup, timeGroup } from './timeAxis.js';
 import { isAdditiveMetric } from './additive.js';
 import {
+  hasEmptyBucket,
   isPrevious,
   previousCompanion,
   serverLineAlias,
@@ -173,10 +174,11 @@ export function derivedGap(
   if (!server && narrowsGroups(config)) return 'narrowed';
   if (!server && cutShort) return 'cut-short';
   const values = data.points.map(point => point.values[derived.metric]);
+  const unmeasured = values.some(value => typeof value !== 'number');
   const holes = server
-    ? !running && data.points.some(point => !server.has(point.x))
-    : (time && data.timeline !== true) ||
-      values.some(value => typeof value !== 'number');
+    ? !running &&
+      (data.points.some(point => !server.has(point.x)) || unmeasured)
+    : (time && data.timeline !== true) || unmeasured;
   if (holes) return 'holes';
   if (
     running &&
@@ -309,13 +311,14 @@ export function draftGap(
       money,
       room,
     ).some(metric => metric.alias === alias);
-  const served = asked
-    ? new Map<unknown, number | null>(
-        data.points
-          .filter(point => !point.filled?.includes(derived.metric))
-          .map(point => [point.x, null]),
-      )
-    : undefined;
+  const served =
+    asked && !hasEmptyBucket(config, rows, derived)
+      ? new Map<unknown, number | null>(
+          data.points
+            .filter(point => !point.filled?.includes(derived.metric))
+            .map(point => [point.x, null]),
+        )
+      : undefined;
   return lineGap(config, data, derived, cutShort, served, rows, whole);
 }
 
@@ -496,7 +499,9 @@ export function deriveLines(
     // A line of a metric that is a number reads its exact text (#9149, #9152).
     const of = config.metrics.find(metric => metric.alias === derived.metric);
     const server =
-      derived.kind === 'trend' || x === undefined
+      derived.kind === 'trend' ||
+      x === undefined ||
+      hasEmptyBucket(config, rows, derived)
         ? undefined
         : servedLine(
             rows,
