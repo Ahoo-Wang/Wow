@@ -17,7 +17,6 @@ type  EditorBandProps
 type  EntityBinding
 type  EntityBindingOptions
 type  EntityChipContext
-type  EntityRouteContext
 type  HeadingLevel
 type  HostCellRenderers
 type  HostColorMode
