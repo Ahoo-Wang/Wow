@@ -73,13 +73,20 @@ internal class InheritedWaits(
      * subscription runs on the owner of the partition of the entry it handles, which is not the derived command's
      * partition in general.
      *
+     * One whose answer is [known] is neither routed nor executed: the same is signalled, by that answer.
+     *
      * Returns the [Settlement]: its [Settlement.outcome] is the kernel's when this node executed it.
      */
-    suspend fun forward(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): Settlement {
+    suspend fun forward(
+        model: AggregateModel<*>,
+        command: Command<*>,
+        wait: WaitContext?,
+        known: KnownAnswer? = null,
+    ): Settlement {
         if (wait == null || wait.deadline <= clock.millis() || !arrived(command, wait)) {
-            return router.route(model, command, null) { local.execute(model, command, null) }
+            return settle(model, command, null, known)
         }
-        val function = commandFunction(model, command)
+        val function = known?.function ?: commandFunction(model, command)
         val context = command.ref.type.context
         val leading = wait.remaining.takeWhile { it.stage != Stage.HANDLED }
         leading.firstOrNull { it.stage == Stage.ACCEPTED }?.let { accepted ->
@@ -88,9 +95,9 @@ internal class InheritedWaits(
         // Signalling ACCEPTED suspends: if the wait ended while it was sent, execute without the wait on both held and
         // forwarded partitions, as a command that arrived past its deadline does (#8945).
         if (wait.deadline <= clock.millis()) {
-            return router.route(model, command, null) { local.execute(model, command, null) }
+            return settle(model, command, null, known)
         }
-        val settlement = router.route(model, command, wait) { local.execute(model, command, wait) }
+        val settlement = settle(model, command, wait, known)
         if (settlement.failed) {
             return settlement
         }
@@ -106,9 +113,21 @@ internal class InheritedWaits(
         return settlement
     }
 
+    /** Settles [command] by its [known] answer, else routes and executes it, with [wait]. */
+    private suspend fun settle(
+        model: AggregateModel<*>,
+        command: Command<*>,
+        wait: WaitContext?,
+        known: KnownAnswer?,
+    ): Settlement = if (known != null) {
+        local.settled(command, known.function, wait, known.outcome)
+    } else {
+        router.route(model, command, wait) { local.execute(model, command, wait) }
+    }
+
     /**
-     * Executes [command], a synchronous call another context's saga made, as [forward] does with the
-     * call's [wait] context, and returns its result at COMMITTED, the target's answer to the call:
+     * Executes [command], a synchronous call another context's saga made, unless its answer is [known], as [forward]
+     * does with the call's [wait] context, and returns its result at COMMITTED, the target's answer to the call:
      *
      * - The execution runs in this coordinator's supervised scope and execution context, apart from the caller, as a
      *   waited command's does ([WaitCoordinator.stream]): an HTTP request that is cancelled (its client gave up, its
@@ -119,13 +138,18 @@ internal class InheritedWaits(
      *   then is answered FAILED with [ResultCodes.WAIT_TIMEOUT] at ACCEPTED and goes on executing, its outcome logged:
      *   the calling saga retries with the same request id, which the kernel deduplicates.
      */
-    suspend fun call(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): CommandResult {
+    suspend fun call(
+        model: AggregateModel<*>,
+        command: Command<*>,
+        wait: WaitContext?,
+        known: KnownAnswer? = null,
+    ): CommandResult {
         val timeout = minOf(command.wait.timeout, options.maxTimeout)
         val deadline = CompletableDeferred<Unit>()
         val expiry = deadlines.schedule(timeout.inWholeMilliseconds) { deadline.complete(Unit) }
         val taken = AtomicBoolean()
         val execution: Deferred<Settlement> = executions.async(currentCoroutineContext().traceContext) {
-            forwardReporting(model, command, wait, taken)
+            forwardReporting(model, command, wait, taken, known)
         }
         try {
             val settlement = select {
@@ -134,7 +158,7 @@ internal class InheritedWaits(
             } ?: if (taken.compareAndSet(false, true)) null else execution.await()
             return settlement?.committed ?: reachedResult(
                 command,
-                commandFunction(model, command),
+                known?.function ?: commandFunction(model, command),
                 Hop.accepted(command.ref.type.context),
                 clock.millis(),
             ).failed(
@@ -157,9 +181,10 @@ internal class InheritedWaits(
         command: Command<*>,
         wait: WaitContext?,
         taken: AtomicBoolean,
+        known: KnownAnswer?,
     ): Settlement {
         val settlement = try {
-            forward(model, command, wait)
+            forward(model, command, wait, known)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {

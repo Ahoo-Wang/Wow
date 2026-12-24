@@ -26,6 +26,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.RequestFacts
+import me.ahoo.wow.api.decide.reject
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
@@ -40,6 +41,7 @@ import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.CallRejectedHandlingException
 import me.ahoo.wow.kernel.CommandCalls
+import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.kernel.CommittedBinding
 import me.ahoo.wow.kernel.ExecutionSagaContext
@@ -62,6 +64,9 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.CommandGateway
+import me.ahoo.wow.runtime.admission.CommandInput
+import me.ahoo.wow.runtime.admission.CommandTarget
+import me.ahoo.wow.runtime.admission.CommandTransformer
 import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
@@ -363,6 +368,36 @@ class SagaCallBindingTest {
                 .map { it.body }.assert().containsExactly("""{"items":["apple"]}""")
         }
 
+    /** #10876: as above, with the mail context's transformer refusing the call its first attempt made it reject. */
+    @Test
+    fun `a call that committed and that a transformer rejects by now should run no @OnRejected handler`(): Unit =
+        runBlocking {
+            val delivered = CopyOnWriteArrayList<Command<*>>()
+            val forwarding = object : CommandTransformer {
+                override val input = CommandType("mail.box.Deliver", Deliver::class.java)
+
+                override suspend fun transform(input: CommandInput): CommandTarget {
+                    if (delivered.isNotEmpty()) reject("moved-out", "Nobody lives here any more.")
+                    return CommandTarget(input.type, input.body, "forwarded", input.headers)
+                }
+            }
+            val mail = mailGateway(delivered, transformers = listOf(forwarding))
+            answer = { call ->
+                mail.take(call).also { if (calls.size == 1) throw CommandCalls.failure("The answer was lost.") }
+            }
+            val node = nodeOf(compensating).also { other = it }
+            node.start()
+
+            val last = place("o-t", "tess", toSaga, on = node).toList().last()
+
+            last.status.assert().describedAs(last.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            rejections.assert().isEmpty()
+            calls.assert().hasSize(2)
+            delivered.assert().hasSize(1)
+            backends.opened.getValue(SHOP).log.read(CART.ref(TENANT, "tess")).toList().flatMap { it.events }
+                .map { it.body }.assert().containsExactly("""{"items":["apple"]}""")
+        }
+
     @Test
     fun `a call the target rejects should park the order at once and end the wait at the saga's hop`(): Unit =
         runBlocking {
@@ -577,7 +612,11 @@ class SagaCallBindingTest {
         class Box
 
         /** The mail context's gateway on a node of its own: its box takes [Deliver], recorded in [delivered]. */
-        fun mailGateway(delivered: MutableList<Command<*>>, vararg validators: CommandValidator): CommandGateway {
+        fun mailGateway(
+            delivered: MutableList<Command<*>>,
+            vararg validators: CommandValidator,
+            transformers: List<CommandTransformer> = emptyList(),
+        ): CommandGateway {
             val log = InMemoryEventLog(partitions = 2)
             val model = aggregate<Box>("mail", "box") {
                 initial { Box() }
@@ -599,6 +638,7 @@ class SagaCallBindingTest {
             return CommandGateway(
                 ModelRegistry(listOf(model)),
                 mapOf("mail" to coordinator),
+                transformers = transformers,
                 validators = validators.toList(),
                 committed = CommittedRequests.of(log),
                 policies = WritePolicies.NONE,

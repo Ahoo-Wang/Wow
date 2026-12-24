@@ -253,6 +253,13 @@ internal suspend fun CommandAuthorizer.refusalOf(caller: Caller, action: Command
 internal val ServerCommandRequest.vouched: Boolean get() = call?.isOwn == false
 
 /**
+ * Whether this request is a service's own call (a saga's, or the service as itself): a derived command, trusted in its
+ * root's tenant and scope. A call made for a caller's request is that caller's request, in the target it names (#7509,
+ * #7692).
+ */
+internal val ServerCommandRequest.derived: Boolean get() = call?.isOwn == true
+
+/**
  * Validates a command that is decoded and transformed and not yet decided ([CommandCandidate]): the violations it
  * finds, none when it is valid. Any violation refuses the command with [FrameworkCodes.COMMAND_INVALID], listing them
  * all. The gateway asks it of an admitted command, and so of a command from a peer, a saga's derived command, a

@@ -22,6 +22,7 @@ import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.KeyReservations
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import kotlin.time.Duration
@@ -48,6 +49,15 @@ import kotlin.time.Duration
  * ([me.ahoo.wow.api.result.CommandResult.transformedFrom]) and its event stream's headers ([TRANSFORMED_FROM],
  * [TRANSFORMED_FROM_ID]) record the input.
  *
+ * It runs again for every attempt of a request, and what it reads may have changed since: the first attempt may itself
+ * have changed it. A request that committed is answered by its commit all the same, whatever the transformer makes of it
+ * by now: another aggregate, another command, none or a rejection (#10876, [TransformedRetries]). Two requests of one
+ * input type under one request id that name the same aggregate, or none, are so one request, as two requests to one
+ * aggregate are. It is not seen, and the request may then commit twice:
+ * - on a log whose request key is a partition's, as MongoDB's, while the first attempt has not committed yet and the
+ *   transformer finds the retry an aggregate of another partition; on PostgreSQL the key meets both, and one commits;
+ * - on every log, when the transformer sends the retry to an aggregate of another type than the first attempt.
+ *
  * A transformer refuses its input as a decide function does, by throwing a [me.ahoo.wow.api.decide.RejectedException]
  * (`reject(code, message)` in Kotlin): the command is rejected with that code, a local name qualified with the input's
  * aggregate (`context.aggregate.code`), with its message and extensions, and so answered with the code's status
@@ -63,10 +73,10 @@ interface CommandTransformer {
 
     companion object {
         /** The event stream header that names the full type name of the command a request named. */
-        const val TRANSFORMED_FROM: String = "wow.transformed-from"
+        const val TRANSFORMED_FROM: String = EventStreamRecord.TRANSFORMED_FROM
 
         /** The event stream header that names the aggregate id the request gave, when it gave one. */
-        const val TRANSFORMED_FROM_ID: String = "wow.transformed-from-id"
+        const val TRANSFORMED_FROM_ID: String = EventStreamRecord.TRANSFORMED_FROM_ID
     }
 }
 

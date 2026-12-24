@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.Unaddressed
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.ErrorInfo
@@ -102,6 +103,21 @@ internal object AdmissionIdentity {
     fun <C : Any> toItsOwners(command: Command<C>): Command<C>? =
         (ownId(null, command.scope, command.caller) as? OwnId.Of)
             ?.let { command.copyWith(ref = command.ref.type.ref(command.ref.tenantId, it.id)) }
+
+    /**
+     * The operator the command of [request] records: a derived one, a service's own call, keeps its root's; a request's
+     * is its caller's, as admission recorded it in [origin].
+     */
+    fun operatorOf(request: ServerCommandRequest, origin: CallerAdmission): Operator? =
+        if (request.derived) request.call?.operator else origin.operator
+
+    /**
+     * The caller the command of [request], sent by [sender], records: none for a service's own call, which is derived
+     * and which the access policies trust. A request, the caller's own or one a service makes for a caller, records that
+     * caller, which they decide (#7692), as it acts in the tenant of [ref] and in [scope] ([actingCaller]).
+     */
+    fun callerOf(request: ServerCommandRequest, sender: Caller, ref: AggregateRef, scope: Scope): Caller? =
+        if (request.derived) null else actingCaller(sender, ref, scope)
 
     /**
      * [caller] as its command's caller ([Command.caller]): acting in the tenant of [ref] and in [scope], the target's
