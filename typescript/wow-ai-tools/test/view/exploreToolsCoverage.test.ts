@@ -41,6 +41,7 @@ import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/view/index.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 function callCtx(aborted = false): ToolCallContext {
@@ -501,7 +502,9 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
     expect(noAnaCsv.code).toBe('not_found');
 
     // Run analysis query and export with custom filename
-    await emptyAna.apply();
+    await waitForRuntimeQueryOutcome(emptyAna, () => emptyAna.apply(), {
+      signal: callCtx().signal,
+    });
     const anaCsv = (await explore.execute(
       { action: 'export_csv', export: { filename: 'custom-wh.csv' } },
       callCtx(),
@@ -549,9 +552,15 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
       expect(r?.kind).toBe('record');
     });
     const analysisPanel = dash.panelRuntime(pAnalysisId) as AnalysisViewRuntime;
-    await analysisPanel.apply();
+    await waitForRuntimeQueryOutcome(
+      analysisPanel,
+      () => analysisPanel.apply(),
+      { signal: callCtx().signal },
+    );
     const recordPanel = dash.panelRuntime(pRecordId) as RecordViewRuntime;
-    await recordPanel.apply();
+    await waitForRuntimeQueryOutcome(recordPanel, () => recordPanel.apply(), {
+      signal: callCtx().signal,
+    });
 
     // Dashboard export_csv on analysis panel
     const dashAnaCsv = (await explore.execute(

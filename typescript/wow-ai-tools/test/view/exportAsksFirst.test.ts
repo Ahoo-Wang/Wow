@@ -25,8 +25,16 @@ import type {
   ToolJsonObject,
   WowTool,
 } from '../../src/core/contract.js';
-import { MemoryViewStore, ViewEngine } from '@ahoo-wang/wow-view-engine';
-import type { RecordViewRuntime } from '@ahoo-wang/wow-view-engine';
+import {
+  MemoryViewStore,
+  ViewEngine,
+  emptyDashboardConfig,
+  type AnalysisViewRuntime,
+  type DashboardDefinition,
+  type DashboardRuntime,
+  type RecordViewRuntime,
+  type ViewSource,
+} from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import {
   createViewEngineTools,
@@ -34,7 +42,7 @@ import {
   type ExportCsvHandler,
 } from '../../src/view/index.js';
 import { exportFilename } from '../../src/view/exportFile.js';
-import { ordersDefinition } from '../fixtures.js';
+import { analysisConfig, ordersDefinition } from '../fixtures.js';
 
 function ctx(callId?: string, turnId = 't1'): ToolCallContext {
   return {
@@ -356,5 +364,454 @@ describe('view_export’s other prompts and answers', () => {
     )) as ToolJsonObject;
     expect(out.code).toBe('aborted');
     expect(onExportCsv).not.toHaveBeenCalled();
+  });
+});
+
+describe('exports refuse stale rows when the current question has not settled (#10873)', () => {
+  async function setupAnalysis(options?: {
+    failAggregate?: () => boolean;
+    deferAggregate?: () => Promise<void> | null;
+  }) {
+    const base = memorySource(ROWS);
+    const source: ViewSource = {
+      ...base,
+      aggregate: async (query, opts) => {
+        const defer = options?.deferAggregate?.();
+        if (defer) await defer;
+        if (options?.failAggregate?.()) {
+          throw new Error('backend unavailable for EU');
+        }
+        return base.aggregate(query, opts);
+      },
+    };
+    const def = ordersDefinition({
+      views: [
+        {
+          id: 'by-wh',
+          title: 'By Warehouse',
+          config: analysisConfig({
+            filter: {
+              op: FilterOperator.AND,
+              children: [
+                {
+                  field: 'warehouse',
+                  operator: FilterOperator.EQ,
+                  value: 'CN',
+                },
+              ],
+            },
+          }),
+        },
+      ],
+    });
+    const engine = new ViewEngine({
+      resources: [{ definition: def, source }],
+      store: new MemoryViewStore(),
+    });
+    const runtime = (await engine.open(
+      'system:orders:by-wh',
+    )) as AnalysisViewRuntime;
+    runtime.apply();
+    await vi.waitFor(() => {
+      const snap = runtime.getSnapshot();
+      expect(snap.query.status).toBe('success');
+      expect(snap.result?.data.kind).toBe('analysis');
+    });
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'analysis',
+      targetId: 'ana',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    });
+    const onExportCsv = vi.fn<ExportCsvHandler>(() => true);
+    const tools = createViewEngineTools({
+      registry,
+      profile: 'operator',
+      onExportCsv,
+    });
+    const find = (name: string): WowTool => {
+      const tool = tools.find(t => t.name === name);
+      if (!tool) throw new Error(`missing tool ${name}`);
+      return tool;
+    };
+    return { engine, runtime, registry, onExportCsv, find, def, source };
+  }
+
+  it('refuses view_export and warns on export_csv when a changed analysis filter fails, and exports again once recovered', async () => {
+    let shouldFail = false;
+    const { runtime, onExportCsv, find } = await setupAnalysis({
+      failAggregate: () => shouldFail,
+    });
+
+    // Switch filter from CN to EU and let the query fail
+    shouldFail = true;
+    runtime.edit({
+      filter: {
+        op: FilterOperator.AND,
+        children: [
+          { field: 'warehouse', operator: FilterOperator.EQ, value: 'EU' },
+        ],
+      },
+    });
+    runtime.apply();
+    await vi.waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('error'),
+    );
+
+    const exportTool = find('view_export');
+    const precheck = await exportTool.precheck!({ targetId: 'ana' });
+    expect(precheck).toEqual(
+      expect.objectContaining({
+        allowed: false,
+        reason: expect.stringMatching(/failed/i),
+      }),
+    );
+
+    const prompt = await exportTool.confirmation!(
+      { targetId: 'ana' },
+      ctx('c-fail'),
+    );
+    expect(prompt.tone).toBe('danger');
+    expect(prompt.lines.some(item => item.label === 'Filters')).toBe(false);
+    expect(prompt.lines.some(item => item.value.includes('EU'))).toBe(false);
+
+    const execOut = (await exportTool.execute(
+      { targetId: 'ana' },
+      ctx('c-fail'),
+    )) as ToolJsonObject;
+    expect(execOut.ok).toBe(false);
+    expect(onExportCsv).not.toHaveBeenCalled();
+
+    const preview = (await find('view_explore').execute(
+      { targetId: 'ana', action: 'export_csv' },
+      ctx('c-preview'),
+    )) as ToolJsonObject;
+    expect(preview.ok).toBe(true);
+    expect(preview.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/failed.*earlier question/i),
+      ]),
+    );
+
+    // Once the query recovers, export works again with the current filter
+    shouldFail = false;
+    runtime.refresh();
+    await vi.waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+
+    expect(await exportTool.precheck!({ targetId: 'ana' })).toEqual({
+      allowed: true,
+    });
+    const okPrompt = await exportTool.confirmation!(
+      { targetId: 'ana' },
+      ctx('c-ok'),
+    );
+    expect(okPrompt.tone).toBe('default');
+    expect(line(okPrompt, 'Filters')).toContain('EU');
+    expect(line(okPrompt, 'Rows')).toBe('0');
+    const okOut = (await exportTool.execute(
+      { targetId: 'ana' },
+      ctx('c-ok'),
+    )) as ToolJsonObject;
+    expect(okOut.ok).toBe(true);
+    expect(onExportCsv).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses view_export and warns on export_csv while a changed analysis query is still loading', async () => {
+    let release!: () => void;
+    let pending: Promise<void> | null = null;
+    const { runtime, onExportCsv, find } = await setupAnalysis({
+      deferAggregate: () => pending,
+    });
+
+    pending = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    runtime.edit({
+      filter: {
+        op: FilterOperator.AND,
+        children: [
+          { field: 'warehouse', operator: FilterOperator.EQ, value: 'EU' },
+        ],
+      },
+    });
+    runtime.apply();
+    expect(runtime.getSnapshot().query.status).toBe('loading');
+
+    const exportTool = find('view_export');
+    expect(await exportTool.precheck!({ targetId: 'ana' })).toEqual(
+      expect.objectContaining({
+        allowed: false,
+        reason: expect.stringMatching(/loading/i),
+      }),
+    );
+
+    const prompt = await exportTool.confirmation!(
+      { targetId: 'ana' },
+      ctx('c-load'),
+    );
+    expect(prompt.tone).toBe('danger');
+    expect(prompt.lines.some(item => item.label === 'Filters')).toBe(false);
+
+    const preview = (await find('view_explore').execute(
+      { targetId: 'ana', action: 'export_csv' },
+      ctx('c-load-prev'),
+    )) as ToolJsonObject;
+    expect(preview.ok).toBe(true);
+    expect(preview.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/loading.*earlier question/i),
+      ]),
+    );
+    expect(onExportCsv).not.toHaveBeenCalled();
+
+    release();
+    await vi.waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+  });
+
+  it('refuses dashboard analysis panel export when the panel query failed', async () => {
+    let shouldFail = false;
+    const base = memorySource(ROWS);
+    const source: ViewSource = {
+      ...base,
+      aggregate: async (query, opts) => {
+        if (shouldFail) throw new Error('panel query failed');
+        return base.aggregate(query, opts);
+      },
+    };
+    const dataDef = ordersDefinition({
+      views: [{ id: 'by-wh', title: 'By Warehouse', config: analysisConfig() }],
+    });
+    const dashDef: DashboardDefinition = {
+      kind: 'dashboard',
+      id: 'board',
+      title: 'Board',
+      views: [{ id: 'main', title: 'Main', config: emptyDashboardConfig() }],
+    };
+    const engine = new ViewEngine({
+      resources: [{ definition: dataDef, source }, { definition: dashDef }],
+      store: new MemoryViewStore(),
+    });
+    const dash = (await engine.open('system:board:main')) as DashboardRuntime;
+    dash.setBuilding(true);
+    const panelId = dash.addPanel({
+      kind: 'view',
+      instanceId: 'system:orders:by-wh',
+      title: 'By Warehouse',
+    })!;
+    dash.setBuilding(false);
+    await vi.waitFor(() => {
+      expect(dash.panelRuntime(panelId)?.kind).toBe('analysis');
+    });
+    const child = dash.panelRuntime(panelId) as AnalysisViewRuntime;
+    child.apply();
+    await vi.waitFor(() =>
+      expect(child.getSnapshot().query.status).toBe('success'),
+    );
+    shouldFail = true;
+    child.edit({
+      filter: {
+        op: FilterOperator.AND,
+        children: [
+          { field: 'warehouse', operator: FilterOperator.EQ, value: 'EU' },
+        ],
+      },
+    });
+    child.apply();
+    await vi.waitFor(() =>
+      expect(child.getSnapshot().query.status).toBe('error'),
+    );
+
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'dash',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: dash,
+    });
+    const onExportCsv = vi.fn<ExportCsvHandler>(() => true);
+    const tools = createViewEngineTools({
+      registry,
+      profile: 'operator',
+      onExportCsv,
+    });
+    const exportTool = tools.find(t => t.name === 'view_export')!;
+    const exploreTool = tools.find(t => t.name === 'view_explore')!;
+
+    expect(await exportTool.precheck!({ targetId: 'dash', panelId })).toEqual(
+      expect.objectContaining({ allowed: false }),
+    );
+
+    const prompt = await exportTool.confirmation!(
+      { targetId: 'dash', panelId },
+      ctx('c-panel'),
+    );
+    expect(prompt.tone).toBe('danger');
+
+    const preview = (await exploreTool.execute(
+      { targetId: 'dash', panelId, action: 'export_csv' },
+      ctx('c-panel-prev'),
+    )) as ToolJsonObject;
+    expect(preview.ok).toBe(true);
+    expect(preview.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/failed.*earlier question/i),
+      ]),
+    );
+    expect(onExportCsv).not.toHaveBeenCalled();
+  });
+
+  it('refuses record scope="selected" when the latest query failed, while scope="all" queries the source', async () => {
+    let shouldFailPaged = false;
+    const base = memorySource(ROWS);
+    const source: ViewSource = {
+      ...base,
+      paged: async (query, opts) => {
+        if (shouldFailPaged) throw new Error('paged query failed');
+        return base.paged(query, opts);
+      },
+    };
+    const engine = new ViewEngine({
+      resources: [{ definition: ordersDefinition(), source }],
+      store: new MemoryViewStore(),
+    });
+    const runtime = (await engine.open(
+      'system:orders:all',
+    )) as RecordViewRuntime;
+    runtime.edit({
+      filter: {
+        op: FilterOperator.AND,
+        children: [
+          { field: 'warehouse', operator: FilterOperator.EQ, value: 'CN' },
+        ],
+      },
+    });
+    runtime.apply();
+    await vi.waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+
+    shouldFailPaged = true;
+    runtime.edit({
+      filter: {
+        op: FilterOperator.AND,
+        children: [
+          { field: 'warehouse', operator: FilterOperator.EQ, value: 'EU' },
+        ],
+      },
+    });
+    runtime.apply();
+    await vi.waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('error'),
+    );
+    runtime.select(['o1']);
+
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    });
+    const onExportCsv = vi.fn<ExportCsvHandler>(() => true);
+    const tools = createViewEngineTools({
+      registry,
+      profile: 'operator',
+      onExportCsv,
+    });
+    const exportTool = tools.find(t => t.name === 'view_export')!;
+    const exploreTool = tools.find(t => t.name === 'view_explore')!;
+
+    expect(
+      await exportTool.precheck!({ targetId: 'rec', scope: 'selected' }),
+    ).toEqual(expect.objectContaining({ allowed: false }));
+    const selPrompt = await exportTool.confirmation!(
+      { targetId: 'rec', scope: 'selected' },
+      ctx('c-sel'),
+    );
+    expect(selPrompt.tone).toBe('danger');
+    const selPreview = (await exploreTool.execute(
+      {
+        targetId: 'rec',
+        action: 'export_csv',
+        export: { scope: 'selected' },
+      },
+      ctx('c-sel-prev'),
+    )) as ToolJsonObject;
+    expect(selPreview.ok).toBe(true);
+    expect(selPreview.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/failed.*earlier question/i),
+      ]),
+    );
+
+    // scope: "all" re-queries the source directly for the current applied filter (EU)
+    expect(
+      await exportTool.precheck!({ targetId: 'rec', scope: 'all' }),
+    ).toEqual({ allowed: true });
+    // While the source still fails, exportRows fails without leaking CN rows
+    await expect(
+      exportTool.confirmation!(
+        { targetId: 'rec', scope: 'all' },
+        ctx('c-all-fail'),
+      ),
+    ).rejects.toThrow('paged query failed');
+
+    // Once the source can answer EU (even before the table view refreshes), scope: "all" exports live EU rows
+    shouldFailPaged = false;
+    const allPrompt = await exportTool.confirmation!(
+      { targetId: 'rec', scope: 'all' },
+      ctx('c-all'),
+    );
+    expect(allPrompt.tone).toBe('default');
+    expect(line(allPrompt, 'Filters')).toContain('EU');
+    expect(line(allPrompt, 'Rows')).toBe('0');
+    expect(onExportCsv).not.toHaveBeenCalled();
+  });
+
+  it('refuses analysis export when result.own does not match applied even under status="success"', async () => {
+    const { runtime, registry, find } = await setupAnalysis();
+    const realSnap = runtime.getSnapshot();
+    const mismatchedConfig = {
+      ...realSnap.applied,
+      filter: {
+        op: FilterOperator.AND,
+        children: [
+          { field: 'warehouse', operator: FilterOperator.EQ, value: 'EU' },
+        ],
+      },
+    };
+    const staleSnap = { ...realSnap, applied: mismatchedConfig };
+    const staleRuntime = Object.create(runtime) as AnalysisViewRuntime;
+    staleRuntime.getSnapshot = () => staleSnap;
+    registry.registerSurface({
+      kind: 'analysis',
+      targetId: 'ana-mismatch',
+      surfaceRole: 'workbench',
+      engine: registry.getSnapshot().surfaces[0].binding.engine,
+      runtime: staleRuntime,
+    });
+
+    const exportTool = find('view_export');
+    expect(await exportTool.precheck!({ targetId: 'ana-mismatch' })).toEqual(
+      expect.objectContaining({ allowed: false }),
+    );
+    const preview = (await find('view_explore').execute(
+      { targetId: 'ana-mismatch', action: 'export_csv' },
+      ctx('c-mismatch'),
+    )) as ToolJsonObject;
+    expect(preview.ok).toBe(true);
+    expect(preview.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/does not match the current applied query/i),
+      ]),
+    );
   });
 });

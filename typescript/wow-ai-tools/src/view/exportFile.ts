@@ -187,11 +187,12 @@ export function filterLines(
   runtime: ViewRuntime<DataViewConfig>,
   resolver: TextResolver,
   withheldScope?: ReadonlySet<string>,
+  filterConfig: DataViewConfig = runtime.getSnapshot().applied,
 ): { readonly filters: string[]; readonly scopeFilters: string[] } {
   const withholds = withheldInView(runtime.definition);
   const filters = conditionLines(
     runtime.definition.fields,
-    runtime.getSnapshot().applied.filter,
+    filterConfig.filter,
     runtime.kinds,
     field => withholds(field) || withheldScope?.has(field.name) === true,
   ).map(line => say(line, resolver));
