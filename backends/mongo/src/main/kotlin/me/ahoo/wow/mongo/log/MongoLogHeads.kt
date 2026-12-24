@@ -365,7 +365,7 @@ private val COUNTER_HEAD_PROJECTION: Bson = Projections.include(ID, SEQUENCE)
 /** Registry `_id` alone, used to detect collections registered by another node. */
 private val ID_ONLY: Bson = Projections.include(ID)
 
-/** Single-partition fallback head probe projection: `sequence` alone without `_id` or payload fields. */
+/** Single-partition head probe projection: `sequence` alone without `_id` or payload fields. */
 private val SEQUENCE_ONLY: Bson = Projections.fields(Projections.include(SEQUENCE), Projections.excludeId())
 
 /** Per-collection multi-partition head probe projection: `partition` and `sequence` without `_id`. */

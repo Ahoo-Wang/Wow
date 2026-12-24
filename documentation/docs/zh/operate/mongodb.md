@@ -239,7 +239,7 @@ db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true 
 
 新聚合类型的集合在日志第一次用到它时创建；不需要重启。小数以 `Decimal128` 精确存储；载荷中有 MongoDB 无法精确存储的数字时，追加会被拒绝。
 
-**一个上下文至多约 990 个聚合类型。** 尾读的窗口、窗口之外的查看与对分区前沿（frontier）的读取仍以 `$unionWith` 读取一个上下文的日志集合（已分批控制在 MongoDB 1,000 阶段上限以下；`head` 与 `heads` 已改用有界 `_id` 索引 `find`）。一个上下文包含数百个聚合类型时，每次尾读与前沿读取仍需为每个集合付出一条 `$unionWith` 分支的开销（[#6763](https://github.com/Ahoo-Wang/Wow/issues/6763)）。
+**一个上下文中聚合类型过多时的开销。** 尾读的窗口、窗口之外的查看与对分区前沿（frontier）的读取仍以 `$unionWith` 读取一个上下文的日志集合（已分批控制在 MongoDB 1,000 阶段上限以下；`head` 与 `heads` 已改用有界 `_id` 索引 `find`）。一个上下文包含数百个聚合类型时，每次尾读与前沿读取仍需为每个集合付出一条 `$unionWith` 分支的开销（[#6763](https://github.com/Ahoo-Wang/Wow/issues/6763)）。
 
 快照集合的属主索引 `owner_ix` 也是存储给这个集合的标记：存储在 `wow_snapshot_table` 记录这张表之前，与集合一起建出它，所以一个已记录的集合若没有它，就是被移除了，不论删掉的是整个集合还是只有这个索引。每一轮维护都会查找它，每个快照集合一次；一旦发现缺失，就记为已移除，文档保留但不再提供服务，直到提高它的代数：那会重新建出集合的索引，并从日志填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。不要手动删除 `owner_ix`。`ddl: none` 下没有维护轮次查找它，而是每个快照查询自己查找；已记录的集合缺少它时，查询被拒绝，所以要像 `auto` 那样与集合一起建出 `owner_ix`，被移除的集合则[按这个顺序重新填充](./replay#fill-it-again-under-ddl-none)。
 
