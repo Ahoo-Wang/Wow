@@ -102,7 +102,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     ) = """
         INSERT INTO $snapshot AS stored (tenant_id, aggregate_id, version, schema_fingerprint, state,
             owner_id, space_id, deleted, first_event_time, last_event_time, access, operator, first_operator, schedules,
-            state_revision)
+            state_revision, stale_version)
         $source
         ON CONFLICT (tenant_id, aggregate_id) DO UPDATE SET
             version = excluded.version,
@@ -118,7 +118,8 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             first_operator = excluded.first_operator,
             schedules = excluded.schedules,
             state_revision = excluded.state_revision,
-            stale_version = CASE WHEN stored.stale_version > excluded.version THEN stored.stale_version END
+            stale_version = CASE WHEN stored.stale_version > excluded.version THEN stored.stale_version
+                ELSE excluded.stale_version END
         WHERE $guard
         RETURNING $returning
     """.trimIndent()
@@ -128,6 +129,9 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
      * row only when the new version is higher and its state revision is not lower. PostgreSQL locks
      * the conflicting row and evaluates the guard against its latest committed version, so concurrent saves leave the
      * highest version whatever their order.
+     *
+     * The row's last parameter is the stale mark it is written with, its own version when the snapshot is incomplete
+     * and null otherwise ([me.ahoo.wow.spi.snapshot.SnapshotRecord.incomplete]); a mark above that version stays.
      *
      * Returns the version when the row was inserted or replaced, no row when the guard refused it.
      */
@@ -155,7 +159,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         returning = "tenant_id, aggregate_id",
         source = "SELECT $SAVED FROM unnest(?::text[], ?::text[], ?::integer[], ?::text[], ?::jsonb[], ?::text[], " +
             "?::text[], ?::boolean[], ?::bigint[], ?::bigint[], ?::jsonb[], ?::jsonb[], ?::jsonb[], ?::jsonb[], " +
-            "?::integer[]) WITH ORDINALITY AS t ($SAVED, ord) ORDER BY ord",
+            "?::integer[], ?::integer[]) WITH ORDINALITY AS t ($SAVED, ord) ORDER BY ord",
     )
 
     /** [saveRows] and [markRefusedRows] by row count, built once each: a batch is at most the writer's batch. */
@@ -476,16 +480,17 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         const val PREFIX = "wow_snapshot"
 
         /** The parameters of one snapshot's row. */
-        const val ROW_PARAMETERS = 15
+        const val ROW_PARAMETERS = 16
 
         /** How many snapshots one statement saves at most: under the protocol's 65,535 parameters. */
         const val MAX_ROWS = 1_000
 
-        private const val ROW = "(?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?)"
+        private const val ROW = "(?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?)"
 
         /** The columns a save writes, in the order of its parameters. */
         private const val SAVED = "tenant_id, aggregate_id, version, schema_fingerprint, state, owner_id, space_id, " +
-            "deleted, first_event_time, last_event_time, access, operator, first_operator, schedules, state_revision"
+            "deleted, first_event_time, last_event_time, access, operator, first_operator, schedules, state_revision, " +
+            "stale_version"
 
         /** A save's guard: a higher version, of the same or a higher state revision. */
         private const val SAVE_GUARD =

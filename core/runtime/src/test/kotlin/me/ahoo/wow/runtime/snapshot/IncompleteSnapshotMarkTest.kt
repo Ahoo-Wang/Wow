@@ -1,0 +1,187 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.snapshot
+
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
+import me.ahoo.wow.spi.snapshot.SnapshotStore
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+/**
+ * An incomplete snapshot in the store is told by its table (#10399): the snapshot subscription marks the table
+ * rebuilding before it is done with the entry, so before the checkpoint passes it, whether it wrote the snapshot itself
+ * or met the one of a node that ended before it marked the table. A node that knows the field then rewrites it.
+ */
+class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
+    private val writes = SnapshotWrites(store, maxBatch = 8)
+
+    private fun subscription(model: AggregateModel<Order>) =
+        SnapshotSubscription(TYPE.context, listOf(model), store, Kernel(log, codec), log, codec)
+
+    /** Handles the entry of [ref]'s [version], as the runtime does before its checkpoint passes it. */
+    private suspend fun SnapshotSubscription.handle(ref: AggregateRef, version: Int = 1) {
+        val stream = log.read(ref, version, version).first()
+        subscription.handle(subscription.decoder.decode(stream, LogPosition(0, version.toLong()), null))
+    }
+
+    /** Node N wrote the snapshot of [ref] and ended before it marked the table: nothing tells the table of it. */
+    private suspend fun crashedAfterSave(ref: AggregateRef) {
+        store.save(incompleteOf(ref)).assert().isTrue()
+        rebuilding().assert().isFalse()
+        store.marks.assert().isEmpty()
+    }
+
+    @Test
+    fun `a write of an incomplete snapshot marks its table rebuilding before it returns, one saved alone too`(): Unit =
+        runBlocking {
+            listOf(false, true).forEach { alone ->
+                claimed()
+                val ref = placed("alone-$alone")
+                writes.save(incompleteOf(ref), alone = alone).assert().isTrue()
+                rebuilding().assert().describedAs("rebuilding after a save, alone: $alone").isTrue()
+                store.marks.assert().containsExactly(1)
+                // Rebuilt since: the next one marks it again.
+                store.memory.mark(TYPE, 1, rebuilding = false)
+                store.marks.clear()
+            }
+        }
+
+    @Test
+    fun `a write whose mark failed fails, and its retry, refused by the snapshot it wrote, marks the table`(): Unit =
+        runBlocking {
+            claimed()
+            val written = incompleteOf(placed("a"))
+            store.failing = 1
+
+            assertThrows<StorageUnavailableException> { writes.save(written) }.message.assert()
+                .isEqualTo("The mark failed.")
+            store.load(written.ref).assert().isEqualTo(written)
+            rebuilding().assert().isFalse()
+
+            writes.save(written).assert().isFalse()
+            rebuilding().assert().isTrue()
+        }
+
+    @Test
+    fun `a mark that failed fails the write of the incomplete snapshot alone, not the complete ones written with it`():
+        Unit = runBlocking {
+        claimed()
+        val written = listOf(snapshotBy(newer, placed("complete", 0)), incompleteOf(placed("incomplete")))
+        store.failing = 1
+        val outcomes = SnapshotTableMarks(store).after(
+            written.map { SnapshotWrites.Write(it, partition = 0) },
+            written.map { SnapshotSaveOutcome.Written },
+        )
+        outcomes.first().assert().isSameAs(SnapshotSaveOutcome.Written)
+        (outcomes.last() as SnapshotSaveOutcome.Failed).cause.assert().hasMessage("The mark failed.")
+    }
+
+    @Test
+    fun `a write of a complete snapshot, or of an incomplete one a complete one refuses, marks nothing`(): Unit =
+        runBlocking {
+            claimed()
+            val ref = placed("a")
+            writes.save(snapshotBy(newer, ref)).assert().isTrue()
+            writes.save(incompleteOf(ref)).assert().isFalse()
+            store.marks.assert().isEmpty()
+            rebuilding().assert().isFalse()
+        }
+
+    @Test
+    fun `a table that is rebuilding already or was removed, and a store without rebuilds, get no mark`(): Unit =
+        runBlocking {
+            claimed()
+            store.memory.mark(TYPE, 1, rebuilding = true)
+            writes.save(incompleteOf(placed("a"))).assert().isTrue()
+            store.marks.assert().isEmpty()
+
+            store.memory.mark(TYPE, 1, rebuilding = false)
+            store.removed = true
+            writes.save(incompleteOf(placed("b")))
+            store.marks.assert().isEmpty()
+
+            val plain = object : SnapshotStore by store {
+                override val rebuilds: SnapshotRebuildStore? = null
+            }
+            SnapshotWrites(plain, maxBatch = 8).save(incompleteOf(placed("c"))).assert().isTrue()
+        }
+
+    @Test
+    fun `a node that finds the incomplete snapshot of one that ended before its mark marks the table, either version`():
+        Unit = runBlocking {
+        listOf("N" to older, "N+1" to newer).forEach { (name, model) ->
+            claimed()
+            val ref = placed(name)
+            crashedAfterSave(ref)
+
+            subscription(model).handle(ref)
+
+            rebuilding().assert().describedAs("rebuilding once $name took the entry again").isTrue()
+            // Left to the rebuild, which reads the whole log.
+            store.load(ref).assert().isEqualTo(incompleteOf(ref))
+            store.memory.mark(TYPE, 1, rebuilding = false)
+            store.marks.clear()
+        }
+    }
+
+    /** The view is there because the command ran on this node, the entry because node N ended with its partition. */
+    @Test
+    fun `a node that holds the entry's state marks the table too, its complete snapshot refused by the incomplete one`():
+        Unit = runBlocking {
+        claimed()
+        val taking = subscription(newer)
+        val ref = TYPE.ref("t", "a")
+        taking.views.record(newer, commit(newer, ref, DISCOUNT))
+        crashedAfterSave(ref)
+
+        taking.handle(ref)
+
+        store.load(ref).assert().isEqualTo(incompleteOf(ref))
+        rebuilding().assert().isTrue()
+    }
+
+    @Test
+    fun `an entry whose mark failed fails, and marks the table when it is taken again`(): Unit = runBlocking {
+        claimed()
+        val ref = placed("a")
+        crashedAfterSave(ref)
+        val taking = subscription(newer)
+        store.failing = 1
+
+        assertThrows<StorageUnavailableException> { taking.handle(ref) }.message.assert().isEqualTo("The mark failed.")
+        rebuilding().assert().isFalse()
+
+        taking.handle(ref)
+        rebuilding().assert().isTrue()
+    }
+
+    @Test
+    fun `an entry whose snapshot is stored complete marks nothing`(): Unit = runBlocking {
+        claimed()
+        val ref = placed("a")
+        store.save(snapshotBy(newer, ref)).assert().isTrue()
+        listOf(older, newer).forEach { subscription(it).handle(ref) }
+        store.marks.assert().isEmpty()
+        rebuilding().assert().isFalse()
+    }
+}

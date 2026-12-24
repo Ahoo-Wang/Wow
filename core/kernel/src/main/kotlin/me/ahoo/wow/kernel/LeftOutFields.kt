@@ -15,6 +15,7 @@ package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.naming.Escapes
+import me.ahoo.wow.spi.snapshot.SnapshotRecord.Companion.WITHOUT
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
@@ -120,7 +121,6 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
         /** What a mark's own form uses, and the blanks a reader of it may split at. */
         private const val RESERVED = "%:,* \t\r\n"
 
-        private const val WITHOUT = " without "
         private const val SEPARATOR = ", "
 
         /** What a mark holds in place of its names once there were more than [MAX_NAMES]. */
