@@ -80,7 +80,20 @@ export class Failure {
     readonly problem?: WowProblemError,
     /** The command's rejection, when its result came back rejected without a problem. */
     readonly rejection?: CommandRejectedError,
+    /** Whether an answer before it, to the same attempt of a write, settled the write. */
+    private readonly settled = false,
   ) {}
+
+  /**
+   * This failure of a write that one attempt sent once more, after `before`:
+   * what had settled the write there holds, whatever this one says (#10749).
+   */
+  after(before: Failure | undefined): Failure {
+    const settled =
+      before !== undefined &&
+      (before.settled || settlesCommand(before.rejection ?? before.problem));
+    return new Failure(this.cause, this.problem, this.rejection, settled);
+  }
 
   /** The problem's code, or the rejection's: a framework code (`wow.*`) or the view store's. */
   get problemCode(): string | undefined {
@@ -93,12 +106,12 @@ export class Failure {
    * application alike). Only an answer without a code the store knows — a
    * gateway's own page, a proxy, a code a later server adds — falls back to
    * the status; a problem the service says a retry may get past is
-   * `UNAVAILABLE` whatever its status. A `404` without a code of the
-   * service's is a route the server does not serve, whatever code a gateway
-   * gives it: no view store there (or, on the memory backend, no snapshot
-   * query), so `UNSUPPORTED`. No answer at all is `UNAVAILABLE`: the outcome
-   * is unknown, and a retry under the same request id is safe, since the
-   * server deduplicates it.
+   * `UNAVAILABLE` whatever its status, unless it settles the command. A
+   * `404` without a code of the service's is a route the server does not
+   * serve, whatever code a gateway gives it: no view store there (or, on the
+   * memory backend, no snapshot query), so `UNSUPPORTED`. No answer at all is
+   * `UNAVAILABLE`: the outcome is unknown, and a retry under the same request
+   * id is safe, since the server deduplicates it.
    */
   get code(): ViewStoreErrorCode {
     const code = this.problemCode;
@@ -165,13 +178,15 @@ export class Failure {
    * refusal as wow-client's `settlesCommand` tells, a gateway's, the door's
    * and one at admission; for `UNAVAILABLE` an answer that committed nothing
    * itself (`mayHaveCommitted`), a busy or closing node's, a store's out of
-   * reach.
+   * reach. Where an answer before it, to the same attempt, had settled the
+   * write, a refusal says nothing more of it, and an `UNAVAILABLE` that
+   * committed nothing says so with `false`.
    */
   held(): {
     cause: unknown;
     detail?: { code: string };
     reachable?: true;
-    undecided?: true;
+    undecided?: boolean;
   } {
     const code = this.problemCode;
     const held = {
@@ -186,7 +201,9 @@ export class Failure {
     return {
       ...held,
       ...(unavailable && this.reached ? { reachable: true } : {}),
-      ...(undecided ? { undecided: true } : {}),
+      ...(undecided && (unavailable || !this.settled)
+        ? { undecided: !this.settled }
+        : {}),
     };
   }
 }

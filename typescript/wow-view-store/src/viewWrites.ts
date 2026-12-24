@@ -126,12 +126,16 @@ export class ViewWrites {
         remembered ?? (await beside(this.host.read(id, signal))).place;
       let relocated = remembered === undefined;
       let reversioned = false;
+      let refused: Failure | undefined;
       for (;;) {
         const write = plan(place);
         const options = this.host.commandOptions(write.sentFrom, context, {
           expectedVersion:
             place === 'system'
-              ? await beside(this.host.systemVersion(id, revision, signal))
+              ? await beside(
+                  this.host.systemVersion(id, revision, signal),
+                  refused,
+                )
               : versionOf(revision),
           ...(write.moves ? { wait: AUDIENCE_WAIT } : {}),
         });
@@ -139,8 +143,10 @@ export class ViewWrites {
         let result: CommandResult;
         try {
           result = await request(() => write.send(options));
-        } catch (thrown) {
-          if (!(thrown instanceof Failure)) throw thrown;
+        } catch (failed) {
+          if (!(failed instanceof Failure)) throw failed;
+          const thrown = failed.after(refused);
+          refused = thrown;
           if (
             write.moves &&
             place === write.landsAt &&
@@ -245,7 +251,8 @@ export class ViewWrites {
   /**
    * A move to where the view already is, `refused`: the view as it is, at
    * `revision`. At another one it is somebody's change, unless the refusal
-   * leaves open whether a lost attempt of this move made it (#10749).
+   * leaves open whether a lost attempt of this move made it (#10749): that is
+   * told in the refusal's words.
    */
   private async unchanged(
     id: string,
@@ -255,16 +262,19 @@ export class ViewWrites {
     refused: Failure,
   ): Promise<ViewInstance> {
     const { instance } = await beside(this.host.read(id, signal), refused);
-    if (instance.scope !== place || instance.revision !== revision)
-      throw new ViewStoreError(
-        'CONFLICT',
-        `View ${id} has moved on from revision ${revision}`,
-        {
-          instance,
-          ...(refused.held().undecided ? { undecided: true } : {}),
-        },
-      );
-    return instance;
+    if (instance.scope === place && instance.revision === revision)
+      return instance;
+    const held = refused.held();
+    if (held.undecided)
+      throw new ViewStoreError('CONFLICT', refused.message, {
+        ...held,
+        instance,
+      });
+    throw new ViewStoreError(
+      'CONFLICT',
+      `View ${id} has moved on from revision ${revision}`,
+      { instance },
+    );
   }
 
   /**

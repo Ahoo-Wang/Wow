@@ -920,12 +920,12 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
       () => {
         throw new TypeError('Failed to fetch');
       },
-      {},
+      { cause: expect.any(Error) },
     ],
     [
       'is answered a sign-in page',
       () => new Response('<html>Sign in</html>'),
-      { reachable: true },
+      { reachable: true, cause: expect.any(SyntaxError) },
     ],
     [
       'is refused for now',
@@ -993,6 +993,77 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
     },
   );
 
+  it.each<[string, () => Response, object, boolean | undefined]>([
+    [
+      'refused at admission',
+      () =>
+        Response.json(refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden'), {
+          status: 403,
+        }),
+      { code: 'FORBIDDEN' },
+      undefined,
+    ],
+    [
+      'answered by a closing node',
+      () => problem(503, 'wow.node.closing', 'Closing.'),
+      { code: 'UNAVAILABLE' },
+      false,
+    ],
+    [
+      'lost',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+      { code: 'UNAVAILABLE' },
+      undefined,
+    ],
+  ])(
+    'keeps what settled a write when it is sent on to where the view is now, and %s there (#10749)',
+    async (_what, answer, error, undecided) => {
+      const fake = installFake();
+      const store = storeOf();
+      const made = await personal(store);
+      // Another tab shares it; the write goes to the owner it had, then to where it is.
+      await storeOf().changeAudience!(
+        made.id,
+        'shared',
+        made.revision,
+        write(),
+      );
+      const gone = refusedAt(Stage.COMMITTED, 'wow.aggregate.not-found');
+      fake.failNext(/rename-view$/, () => Response.json(gone, { status: 404 }));
+      fake.failNext(/rename-view$/, answer);
+      const refused = await store
+        .rename(made.id, 'Other', made.revision, write())
+        .catch((thrown: unknown) => thrown);
+      expect(refused).toMatchObject(error);
+      expect((refused as { undecided?: boolean }).undecided).toBe(undecided);
+    },
+  );
+
+  it('says that a share the service had settled met another’s change (#10749)', async () => {
+    const fake = installFake();
+    const store = storeOf();
+    const made = await personal(store);
+    await storeOf().changeAudience!(made.id, 'shared', made.revision, write());
+    const gone = refusedAt(Stage.COMMITTED, 'wow.aggregate.not-found');
+    fake.failNext(/share-view$/, () => Response.json(gone, { status: 404 }));
+    fake.failNext(/share-view$/, () =>
+      problem(401, 'wow.auth.unauthenticated', 'Signed out.'),
+    );
+    const refused = await store.changeAudience!(
+      made.id,
+      'shared',
+      made.revision,
+      write(),
+    ).catch((thrown: unknown) => thrown);
+    expect(refused).toMatchObject({
+      code: 'CONFLICT',
+      message: expect.stringContaining('has moved on from revision'),
+    });
+    expect(refused).not.toHaveProperty('undecided');
+  });
+
   it('takes no share for another’s that a lost attempt may have made, until an answer settles it (#10749)', async () => {
     const fake = installFake();
     const store = storeOf();
@@ -1009,13 +1080,15 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
       throw new TypeError('Failed to fetch');
     });
     await expect(share()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
-    const refusal = refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden');
     for (let sent = 0; sent < 2; sent += 1)
       fake.failNext(/share-view$/, () =>
-        Response.json(refusal, { status: 403 }),
+        problem(401, 'wow.auth.unauthenticated', 'Signed out.'),
       );
+    // In the refusal's own words, which are what the reader can act on.
     await expect(share()).rejects.toMatchObject({
       code: 'CONFLICT',
+      message: expect.stringContaining('Signed out.'),
+      detail: { code: 'wow.auth.unauthenticated' },
       undecided: true,
     });
     await expect(share()).resolves.toMatchObject({ scope: 'shared' });

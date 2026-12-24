@@ -45,7 +45,7 @@ To tell a command whose outcome is decided from one whose outcome is unknown, re
 
 A command sent through a peer's command topic is decided by the peer after `send` answers. A refusal only the peer gives ends it there: `send`, answered `ACCEPTED`, does not see it, and a `wait` for `COMMITTED` does while it lasts. Whether or not anybody waits, the peer counts it in `wow.command.refusals`, by its aggregate and code ([Observability](../operate/observability)), beside a WARN line in its log. An authorizer of the peer that fails gives no answer, so the command is kept: the peer tries it again, and parks it in its failure ledger when the failure lasts ([Commands on a topic](../reference/protocols#commands-on-a-topic)).
 
-`stream` emits every result, whatever its status, but one that says only that its own attempt committed nothing, after an attempt the client itself had sent before it: then it fails with that attempt's problem, still unknown. [Rejections and Error Codes](./rejections#what-the-caller-receives) shows a rejection caught by its code.
+`stream` emits every result, whatever its status, but one that says only that its own attempt committed nothing, after an attempt of the client's own that stayed unknown: then it fails with that attempt's problem. [Rejections and Error Codes](./rejections#what-the-caller-receives) shows a rejection caught by its code.
 
 ### When what failed came after the command
 
