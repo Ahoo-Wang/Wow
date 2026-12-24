@@ -30,22 +30,15 @@ import {
   buildMissingModelError,
   type DatasetListCacheEntry,
   type DescriptorCacheEntry,
-  type FindCommandResult,
   formatClientError,
   LASTING_LOOKUP_REFUSALS,
   type ListedModel,
   normalizeModelName,
-  type ResolvedManifestRoute,
   toolError,
   type UncheckedLookup,
   UnlistedDatasetError,
 } from './registryErrors.js';
-import {
-  descriptorKey,
-  findManifestCommand,
-  findManifestRoute,
-  listedAggregate,
-} from './registryPolicies.js';
+import { descriptorKey, listedAggregate } from './registryPolicies.js';
 import type { WowServiceEndpoint, WowToolErrorOutput } from './types.js';
 
 export {
@@ -566,33 +559,5 @@ export class ServiceRegistry {
     return this.descriptors.get(
       descriptorKey(serviceName, kind, context, normalizedName),
     )?.descriptor;
-  }
-
-  /**
-   * Finds a command in a Manifest by full name, alias, or short name, detecting
-   * multi-aggregate ambiguity unless disambiguated by `targetAggregate`.
-   */
-  findCommand(
-    serviceName: string,
-    manifest: Manifest,
-    commandName: string,
-    targetAggregate?: { readonly context: string; readonly name: string },
-  ): FindCommandResult {
-    return findManifestCommand(
-      serviceName,
-      manifest,
-      commandName,
-      targetAggregate,
-    );
-  }
-
-  /** Finds a custom service route in a Manifest by context and route name. */
-  findRoute(
-    serviceName: string,
-    manifest: Manifest,
-    contextName: string,
-    routeName: string,
-  ): ResolvedManifestRoute | undefined {
-    return findManifestRoute(serviceName, manifest, contextName, routeName);
   }
 }

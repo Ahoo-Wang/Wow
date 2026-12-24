@@ -27,7 +27,7 @@ import {
 } from '../../src/view/index.js';
 import { createFormSubmitTool } from '../../src/view/submitForm.js';
 import { createViewRunActionTool } from '../../src/view/runAction.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import type {
   FormPrefillPatch,
   FormSnapshot,
@@ -500,7 +500,7 @@ describe('prefillForm, submitForm, and runAction coverage', () => {
     });
     const rt = (await engine.open('system:orders:all')) as RecordViewRuntime;
     // The rows an action runs on are the rows loaded on screen.
-    await waitForRuntimeQuery(rt, () => rt.apply(), {
+    await waitForRuntimeQueryOutcome(rt, () => rt.apply(), {
       signal: new AbortController().signal,
     });
 

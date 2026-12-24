@@ -12,7 +12,6 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
-import { maskConditions } from '../core/maskConditions.js';
 import type {
   AnalysisMetric,
   DashboardRuntime,
@@ -260,15 +259,6 @@ function maskTree(tree: unknown, withholds: WithholdsPath): ToolJsonValue {
       };
     }),
   };
-}
-
-/** Projects Wow DSL expressions (e.g. definition metrics) with withheld operands replaced by `withheld: true`. */
-export function maskExpression(
-  said: unknown,
-  withholds: WithholdsPath,
-  listed: (path: string) => boolean,
-): ToolJsonValue {
-  return maskConditions(said, withholds, { listed });
 }
 
 /** Projects analysis metrics with withheld metric filters masked via `WithheldToken`. */

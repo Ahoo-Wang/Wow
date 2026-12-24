@@ -45,7 +45,7 @@ import {
 } from '../../src/view/index.js';
 import { createViewExploreTool } from '../../src/view/exploreView.js';
 import { UNSAVED_WORK_HINT } from '../../src/view/unsavedWork.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 function bindingOf(registry: ViewToolRegistry, targetId: string) {
@@ -198,7 +198,7 @@ async function exploreSetup() {
   });
   const analysis = await engine.open('system:orders:byWh');
   if (analysis.kind !== 'analysis') throw new Error('expected analysis');
-  await waitForRuntimeQuery(analysis, () => analysis.apply(), {
+  await waitForRuntimeQueryOutcome(analysis, () => analysis.apply(), {
     signal: new AbortController().signal,
   });
   const records = (await engine.open('system:orders:all')) as RecordViewRuntime;

@@ -18,13 +18,13 @@ import { anyMetrics, type ConformanceRule } from './register';
 export const serverRules: ConformanceRule[] = [
   {
     wow: 'A $key is lower-kebab like the built-ins: [$value] is not; write [${WireNames.of(value)}].',
-    source: 'wow-api schema/QuerySchemaTypes.kt',
+    source: 'wow-query QuerySchemaTypes.kt',
     serverOnly:
       'Names identifiers inside an aggregate schema, which this package neither holds nor sends.',
   },
   {
     wow: 'Temporal pattern cannot be blank.',
-    source: 'wow-api schema/QueryTemporal.kt',
+    source: 'wow-query QuerySemanticType.kt Temporal.Formatted',
     serverOnly:
       'A schema-declared temporal pattern. A filter carries no pattern of its own: the server writes its bounds in the field’s.',
   },
@@ -69,12 +69,12 @@ export const serverRules: ConformanceRule[] = [
   },
   {
     wow: 'Field [$logical] does not support [$capability].',
-    source: 'wow-query QuerySchemaValidation.kt',
+    source: 'wow-query QueryViolation.kt UnsupportedCapability',
     serverOnly: 'Needs the aggregate schema.',
   },
   {
     wow: 'Field [$field] cannot be projected.',
-    source: 'wow-query QueryFieldProtection.kt',
+    source: 'wow-query QueryViolation.kt NotProjectable',
     serverOnly: 'Needs the schema and the caller’s permissions.',
   },
   {
@@ -85,7 +85,7 @@ export const serverRules: ConformanceRule[] = [
   },
   {
     wow: 'Unknown logical field [$logical].',
-    source: 'wow-query QuerySchemaValidation.kt',
+    source: 'wow-query QueryViolation.kt UnknownField',
     serverOnly: 'Needs the aggregate schema.',
   },
   {

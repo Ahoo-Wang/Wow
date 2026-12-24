@@ -688,7 +688,9 @@ describe('wow_aggregate numeric metric top-level field schema & safe normalizati
     ];
     const originalArgs = {
       target,
+      groupBy: [{ type: 'terms', field: 'state.status', alias: 'status' }],
       metrics: originalMetrics,
+      sort: [{ field: 'total', direction: 'desc' }],
       limit: 1,
     };
 
@@ -916,5 +918,135 @@ describe('wow_aggregate numeric metric top-level field schema & safe normalizati
       'state.amount',
     );
     expect(postCount).toBe(1);
+  });
+});
+
+describe('wow_aggregate truncation and limit warnings (#10796)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function setupAggregate(
+    rows: readonly Record<string, unknown>[],
+    options?: { maxOutputBytes?: number },
+  ) {
+    const descriptor = makeOrderDescriptor();
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query')) {
+        return jsonResponse(descriptor);
+      }
+      if (req.method === 'POST' && req.url.endsWith('/query')) {
+        return jsonResponse({ rows });
+      }
+      return new Response(null, { status: 404 });
+    });
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+      ...(options?.maxOutputBytes !== undefined
+        ? { maxOutputBytes: options.maxOutputBytes }
+        : {}),
+    });
+    return tools.find(t => t.name === 'wow_aggregate')!;
+  }
+
+  const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
+  it('does not mark an unsorted aggregation returning exactly limit rows as truncated (default limit 50 and explicit limit)', async () => {
+    const fiftyRows = Array.from({ length: 50 }, (_, i) => ({
+      status: `S${i}`,
+      cnt: i + 1,
+    }));
+    const aggDefault = setupAggregate(fiftyRows);
+    const defaultRes = (await aggDefault.execute(
+      {
+        target,
+        groupBy: [{ type: 'terms', field: 'state.status', alias: 'status' }],
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      createCallContext(),
+    )) as ToolJsonObject;
+    expect(defaultRes.ok).toBe(true);
+    expect(defaultRes.rowCount).toBe(50);
+    expect(defaultRes.truncated).toBe(false);
+    expect(defaultRes.warnings).toBeUndefined();
+
+    const aggExplicit = setupAggregate([{ status: 'PAID', cnt: 3 }]);
+    const explicitRes = (await aggExplicit.execute(
+      {
+        target,
+        groupBy: [{ type: 'terms', field: 'state.status', alias: 'status' }],
+        metrics: [{ type: 'count', alias: 'cnt' }],
+        limit: 1,
+      },
+      createCallContext(),
+    )) as ToolJsonObject;
+    expect(explicitRes.ok).toBe(true);
+    expect(explicitRes.rowCount).toBe(1);
+    expect(explicitRes.truncated).toBe(false);
+    expect(explicitRes.warnings).toBeUndefined();
+  });
+
+  it('marks a sorted aggregation returning limit rows as truncated and advises raising limit without advising sort', async () => {
+    const agg = setupAggregate([
+      { status: 'PAID', cnt: 10 },
+      { status: 'NEW', cnt: 5 },
+    ]);
+    const res = (await agg.execute(
+      {
+        target,
+        groupBy: [{ type: 'terms', field: 'state.status', alias: 'status' }],
+        metrics: [{ type: 'count', alias: 'cnt' }],
+        sort: [{ field: 'cnt', direction: 'desc' }],
+        limit: 2,
+      },
+      createCallContext(),
+    )) as ToolJsonObject;
+    expect(res.ok).toBe(true);
+    expect(res.truncated).toBe(true);
+    const warnings = res.warnings as string[];
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(
+      'Result reached limit (2); additional groups may exist. Raise limit',
+    );
+    expect(warnings[0]).not.toMatch(/add sort/i);
+  });
+
+  it('does not mark a sorted aggregation with fewer than limit rows as truncated', async () => {
+    const agg = setupAggregate([{ status: 'PAID', cnt: 10 }]);
+    const res = (await agg.execute(
+      {
+        target,
+        groupBy: [{ type: 'terms', field: 'state.status', alias: 'status' }],
+        metrics: [{ type: 'count', alias: 'cnt' }],
+        sort: [{ field: 'cnt', direction: 'desc' }],
+        limit: 5,
+      },
+      createCallContext(),
+    )) as ToolJsonObject;
+    expect(res.ok).toBe(true);
+    expect(res.truncated).toBe(false);
+    expect(res.warnings).toBeUndefined();
+  });
+
+  it('still marks an unsorted aggregation truncated when byte-budget truncation fires', async () => {
+    const wideRows = Array.from({ length: 10 }, (_, i) => ({
+      status: `${'X'.repeat(80)}-${i}`,
+      cnt: i,
+    }));
+    const agg = setupAggregate(wideRows, { maxOutputBytes: 400 });
+    const res = (await agg.execute(
+      {
+        target,
+        groupBy: [{ type: 'terms', field: 'state.status', alias: 'status' }],
+        metrics: [{ type: 'count', alias: 'cnt' }],
+        limit: 50,
+      },
+      createCallContext(),
+    )) as ToolJsonObject;
+    expect(res.ok).toBe(true);
+    expect(res.outputTruncated).toBe(true);
+    expect(res.truncated).toBe(true);
+    expect((res.warnings as string[])[0]).toContain('response byte budget');
   });
 });

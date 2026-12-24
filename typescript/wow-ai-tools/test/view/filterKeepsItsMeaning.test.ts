@@ -29,7 +29,7 @@ import {
 } from '@ahoo-wang/wow-view-engine';
 import { mapFilterAcross } from '@ahoo-wang/wow-view-engine/spi';
 import { createViewExploreTool } from '../../src/view/exploreView.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import type { RecordViewRuntime } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import {
@@ -258,7 +258,7 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
     const analysis = await engine.open('system:orders:byWh');
     if (analysis.kind !== 'analysis') throw new Error('expected analysis');
     expect(analysis.setScopeFilter(scope)).toEqual([]);
-    await waitForRuntimeQuery(analysis, () => analysis.apply(), {
+    await waitForRuntimeQueryOutcome(analysis, () => analysis.apply(), {
       signal: new AbortController().signal,
     });
     const navigate = vi.fn();
@@ -491,7 +491,7 @@ describe('#9914 a drill or an ad-hoc question carries the view’s filter and sc
     });
     const analysis = await engine.open('system:orders:byWhElements');
     if (analysis.kind !== 'analysis') throw new Error('expected analysis');
-    await waitForRuntimeQuery(analysis, () => analysis.apply(), {
+    await waitForRuntimeQueryOutcome(analysis, () => analysis.apply(), {
       signal: new AbortController().signal,
     });
     const navigate = vi.fn();

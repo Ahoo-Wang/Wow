@@ -40,7 +40,6 @@ import {
   maskedOrNull,
   REDACTED_VALUE,
   redactObjectFields,
-  redactRecordCells,
   type RedactMatcher,
 } from './redact.js';
 import {
@@ -118,12 +117,7 @@ export function laneIsSensitive(
   laneField: string | undefined,
   matcher: RedactMatcher,
 ): boolean {
-  if (laneField === undefined) return false;
-  if (typeof matcher === 'function') return matcher(laneField);
-  return (
-    redactRecordCells({ [laneField]: 'x' }, matcher)[laneField] ===
-    REDACTED_VALUE
-  );
+  return laneField !== undefined && matcher(laneField);
 }
 
 /**
@@ -399,7 +393,7 @@ export function buildRecordInspect(options: {
           items: listed.slice(0, rowLimit).map(row => ({
             key: row.key,
             selected: selectionSet.has(row.key),
-            cells: redactRecordCells(row.data, projected.withholdsPath),
+            cells: redactObjectFields(row.data, projected.withholdsPath),
           })),
         }
       : undefined;

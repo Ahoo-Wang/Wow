@@ -38,7 +38,7 @@ import {
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { projectAnalysisView } from './projectedView.js';
 import { questionsOf, type WithholdsPath } from './withheldConditions.js';
-import { REDACTED_VALUE, redactRecordCells } from './redact.js';
+import { REDACTED_VALUE, redactObjectFields } from './redact.js';
 import { resolveAnalysisConfigLabels } from './resolveLabels.js';
 import {
   containsMarkerValue,
@@ -363,10 +363,10 @@ export function buildAnalysisInspect({
           atLimit: resultView.atLimit ?? null,
           narrowed: resultView.narrowed === true,
           totals: resultView.totals
-            ? redactRecordCells(resultView.totals, projected.withholdsAlias)
+            ? redactObjectFields(resultView.totals, projected.withholdsAlias)
             : null,
           overall: resultView.overall
-            ? redactRecordCells(resultView.overall, projected.withholdsAlias)
+            ? redactObjectFields(resultView.overall, projected.withholdsAlias)
             : null,
           resultIssues: drawnIssues.map(found =>
             toToolJsonObject({
@@ -377,7 +377,7 @@ export function buildAnalysisInspect({
           ),
           rows: resultView.rows
             .slice(0, rowLimit)
-            .map(row => redactRecordCells(row, projected.withholdsAlias)),
+            .map(row => redactObjectFields(row, projected.withholdsAlias)),
         }
       : undefined;
 

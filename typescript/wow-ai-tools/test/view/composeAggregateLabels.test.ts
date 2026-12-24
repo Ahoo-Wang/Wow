@@ -816,7 +816,7 @@ describe('composeWowTools wow_aggregate resolveLabels (5a)', () => {
     }).find(t => t.name === 'wow_aggregate')!;
     rowsToReturn = [{ owner: 'AZV', st: 'PAID', cnt: 3 }];
     const noMatchOut = (await noMatchAgg.execute(
-      { ...query, limit: 1 },
+      { ...query, sort: [{ field: 'cnt', direction: 'desc' }], limit: 1 },
       callCtx(),
     )) as ToolJsonObject;
     expect(noMatchOut.ok).toBe(true);

@@ -38,7 +38,7 @@ import {
   chartShowsSensitive,
   WITHHELD,
 } from './insights.js';
-import { REDACTED_VALUE, redactRecordCells } from './redact.js';
+import { REDACTED_VALUE, redactObjectFields } from './redact.js';
 import {
   formatBoundedList,
   resolveJsonText,
@@ -119,10 +119,10 @@ function summarizeLoadedPanel(
     const { config, withholdsAlias } = withheldInAnswer(analysis);
     const chart = view.chart;
     const totals = view.totals
-      ? redactRecordCells(view.totals, withholdsAlias)
+      ? redactObjectFields(view.totals, withholdsAlias)
       : undefined;
     const overall = view.overall
-      ? redactRecordCells(view.overall, withholdsAlias)
+      ? redactObjectFields(view.overall, withholdsAlias)
       : undefined;
     const answer = answerOnPanel(binding, panelId, analysis);
     const marks = analysisMarks(view, withholdsAlias, answer);
@@ -165,7 +165,7 @@ function summarizeLoadedPanel(
       ...(overall ? { overall } : {}),
       topRows: view.rows
         .slice(0, MAX_PANEL_ANALYSIS_ROWS)
-        .map(row => redactRecordCells(row, withholdsAlias)),
+        .map(row => redactObjectFields(row, withholdsAlias)),
     });
   }
 
@@ -217,7 +217,7 @@ function summarizeLoadedPanel(
         : {}),
     sampleRows: (sensitiveLane ? [] : view.rows)
       .slice(0, MAX_PANEL_RECORD_ROWS)
-      .map(row => redactRecordCells(row.data, withholdsPath)),
+      .map(row => redactObjectFields(row.data, withholdsPath)),
   });
 }
 
