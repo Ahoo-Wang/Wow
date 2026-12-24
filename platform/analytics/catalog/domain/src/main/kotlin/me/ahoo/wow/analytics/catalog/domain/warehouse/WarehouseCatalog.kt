@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 
@@ -222,4 +223,6 @@ data class CatalogRow(
     val accessPolicyRule: String = "",
     /** Columns with their ClickHouse types that the Sink expects the table to have (`wow_catalog.columns`). */
     val columns: List<SourceColumn> = emptyList(),
+    /** Declared JSON sub-path type metadata adopted from `wow_catalog.path_types`. */
+    val pathTypes: List<SourcePathType> = emptyList(),
 )

@@ -85,6 +85,34 @@ fun FieldSensitivity.keyOf(): String = if (event.isEmpty()) path else "$path@$ev
 /** A value of a source at [path] that refers to an aggregate: [aggregate] of [context]. */
 data class SourceReference(val path: String, val context: String, val aggregate: String)
 
+/**
+ * Declared type metadata for one JSON sub-path inside a Wow source's `state` column, adopted from
+ * `wow_catalog.path_types`:
+ *
+ * - [path]: canonical path matching `declaredPaths` (`state.items`, `state.items.amount`,
+ *   `state.wallets.{key}.balance`).
+ * - [kind]: structural kind (`scalar`, `array`, `object`, or `unknown` on conflicting unions).
+ * - [valueType]: JSON scalar type (`string`, `integer`, `number`, `boolean`) for [SCALAR] paths, and for [ARRAY]
+ *   paths whose elements resolve to a single scalar; `null` otherwise.
+ * - [format]: JSON Schema `format` (`decimal`, `int32`, `int64`, `date-time`, etc.) when known; `null` otherwise.
+ * - [arrayDepth]: exact count of enclosing array ancestors strictly above [path] (`0` for top-level fields and
+ *   top-level arrays, `1` for fields directly inside one array, `2` inside nested arrays).
+ */
+data class SourcePathType(
+    val path: String,
+    val kind: String,
+    val valueType: String? = null,
+    val format: String? = null,
+    val arrayDepth: Int = 0,
+) {
+    companion object {
+        const val SCALAR: String = "scalar"
+        const val ARRAY: String = "array"
+        const val OBJECT: String = "object"
+        const val UNKNOWN: String = "unknown"
+    }
+}
+
 /** An access attribute whose computed `access_<name>` column exists on a Wow source table. */
 data class SourceAccessAttribute(val name: String, val type: String, val multiple: Boolean = false)
 

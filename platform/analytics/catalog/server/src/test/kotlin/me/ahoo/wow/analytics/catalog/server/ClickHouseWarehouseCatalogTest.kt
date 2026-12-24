@@ -21,9 +21,11 @@ import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayInputStream
 import java.util.concurrent.CompletableFuture
 
@@ -293,6 +295,45 @@ class ClickHouseWarehouseCatalogTest {
             }
         }
         return client
+    }
+
+    @Test
+    fun `catalogRowOf parses path_types JSON array and handles empty or malformed values`() {
+        val mapper = JsonMapper.builder().build()
+        fun rowJson(pathTypes: String, declaredPaths: String = "[]", cols: String = "[]") = mapper.readTree(
+            """{
+                "database":"db","table":"billing__invoice__state","table_uuid":"u1","role":"state",
+                "service":"billing","context":"billing","aggregate":"invoice","ownership":"TENANT",
+                "tenant_column":"tenant_id","owner_column":"","space_column":"","sensitive":[],
+                "references":[],"event_revisions":{},"fingerprint":"fp1","columns_hash":"h1",
+                "columns":$cols,"written_at":"t1","writer":"wow_sink","access":"default",
+                "declared_paths":$declaredPaths,"access_attributes":[],"access_policy_mode":"",
+                "access_policy_digest":"","access_policy_rule":"","path_types":$pathTypes
+            }""",
+        )
+        val parsed = ClickHouseWarehouseCatalog.catalogRowOf(
+            rowJson(
+                pathTypes = "\"[{\\\"path\\\":\\\"state.items\\\",\\\"kind\\\":\\\"array\\\",\\\"arrayDepth\\\":0}," +
+                    "{\\\"path\\\":\\\"state.items.amount\\\",\\\"kind\\\":\\\"scalar\\\"," +
+                    "\\\"valueType\\\":\\\"number\\\",\\\"format\\\":\\\"decimal\\\",\\\"arrayDepth\\\":1}]\"",
+                declaredPaths = "[\"state.items\",\"state.items.amount\"]",
+                cols = "[{\"name\":\"tenant_id\",\"type\":\"String\"},{\"name\":\"state\",\"type\":\"String\"}]",
+            ),
+        )
+        parsed.pathTypes.assert().containsExactly(
+            SourcePathType("state.items", SourcePathType.ARRAY, arrayDepth = 0),
+            SourcePathType("state.items.amount", SourcePathType.SCALAR, "number", "decimal", arrayDepth = 1),
+        )
+        ClickHouseWarehouseCatalog.catalogRowOf(rowJson("\"\"")).pathTypes.assert().isEmpty()
+        ClickHouseWarehouseCatalog.catalogRowOf(rowJson("\"{}\"")).pathTypes.assert().isEmpty()
+        ClickHouseWarehouseCatalog.catalogRowOf(rowJson("\"{not-json\"")).pathTypes.assert().isEmpty()
+        ClickHouseWarehouseCatalog.catalogRowOf(
+            rowJson(
+                "\"[{\\\"path\\\":\\\"\\\",\\\"kind\\\":\\\"scalar\\\"}," +
+                    "{\\\"path\\\":\\\"state.a\\\",\\\"kind\\\":\\\"scalar\\\"," +
+                    "\\\"valueType\\\":null,\\\"format\\\":null}]\"",
+            ),
+        ).pathTypes.assert().containsExactly(SourcePathType("state.a", SourcePathType.SCALAR))
     }
 
     private fun spread(database: String, name: String, definition: String) =

@@ -19,6 +19,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceApproved
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
+import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
 import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceRevised
@@ -120,6 +121,13 @@ class SourceState {
      * `state.wallets.{key}.label`, `body.sku`), adopted from `wow_catalog.declared_paths` (#7829).
      */
     var declaredPaths: List<String> = emptyList()
+        private set
+
+    /**
+     * Declared JSON sub-path type metadata adopted from `wow_catalog.path_types`, driving typed extraction and array
+     * depth checks on Wow `__state` sources.
+     */
+    var pathTypes: List<SourcePathType> = emptyList()
         private set
 
     /**
@@ -266,6 +274,7 @@ class SourceState {
         refusals = emptyList()
         governedBy = emptyList()
         declaredPaths = event.declaredPaths
+        pathTypes = event.pathTypes
         describedColumns = event.describedColumns
         supersededFingerprints = event.supersededFingerprints
     }
@@ -290,6 +299,7 @@ class SourceState {
         claimed = emptyList()
         pending = event.pending
         declaredPaths = emptyList()
+        pathTypes = emptyList()
     }
 
     fun onSourcing(event: SensitivityChangeApproved) {

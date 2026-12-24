@@ -20,10 +20,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
-import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
-import me.ahoo.wow.analytics.catalog.api.source.SourceReference
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.BatchedWarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
@@ -536,63 +533,6 @@ class ClickHouseWarehouseCatalog(
 
         private fun JsonNode.text(name: String): String = get(name)?.asString().orEmpty()
 
-        fun catalogRowOf(row: JsonNode): CatalogRow = CatalogRow(
-            database = row.text("database"),
-            table = row.text("table"),
-            tableUuid = row.text("table_uuid"),
-            role = row.text("role"),
-            service = row.text("service"),
-            context = row.text("context"),
-            aggregate = row.text("aggregate"),
-            ownership = row.text("ownership"),
-            tenantColumn = row.text("tenant_column"),
-            ownerColumn = row.text("owner_column"),
-            spaceColumn = row.text("space_column"),
-            sensitive = row["sensitive"]?.values()?.map(::sensitivityOf).orEmpty(),
-            references = row["references"]?.values()?.map {
-                SourceReference(it.text("path"), it.text("context"), it.text("aggregate"))
-            }.orEmpty(),
-            eventRevisions = row["event_revisions"]?.properties()?.associate { (name, revision) ->
-                name to revision.asString().toInt()
-            }.orEmpty(),
-            fingerprint = row.text("fingerprint"),
-            columnsHash = row.text("columns_hash"),
-            columns = row[ClickHouseCatalog.TABLE_COLUMNS]?.values()?.map {
-                SourceColumn(it.text("name"), it.text("type"))
-            }.orEmpty(),
-            writtenAt = row.text("written_at"),
-            writer = row.text(ClickHouseCatalog.WRITER),
-            access = row.text("access"),
-            declaredPaths = row.required(ClickHouseCatalog.DECLARED_PATHS).values().map { it.asString() },
-            accessAttributes = row[ClickHouseCatalog.ACCESS_ATTRIBUTES]?.values()?.map {
-                SourceAccessAttribute(
-                    name = it.text("name"),
-                    type = it.text("type"),
-                    multiple = it["multiple"]?.booleanValue() == true,
-                )
-            }.orEmpty(),
-            accessPolicyMode = row.text(ClickHouseCatalog.ACCESS_POLICY_MODE),
-            accessPolicyDigest = row.text(ClickHouseCatalog.ACCESS_POLICY_DIGEST),
-            accessPolicyRule = row.text(ClickHouseCatalog.ACCESS_POLICY_RULE),
-        )
-
-        /**
-         * One `sensitive` entry: its level as the Sink wrote it, by its wire name, and its `x-wow-mask`
-         * (`{"keepPrefix", "keepSuffix"}` or `{"strategy"}`) as the mask. A level this version does not know is read
-         * as [SensitivityLevel.CONFIDENTIAL], the strongest it enforces, masked and never compared: a level added
-         * within 10.x protects no more ([SensitivityLevel]). Warned of once per value.
-         */
-        private fun sensitivityOf(entry: JsonNode): FieldSensitivity {
-            val mask = entry.text("mask").takeIf { it.isNotBlank() }?.let(json::readTree)
-            return FieldSensitivity(
-                path = entry.text("path"),
-                level = levelOf(entry.text("path"), entry.text("level")),
-                keepPrefix = mask?.get("keepPrefix")?.asInt() ?: 0,
-                keepSuffix = mask?.get("keepSuffix")?.asInt() ?: 0,
-                strategy = mask?.get("strategy")?.asString(),
-                event = entry.text("event"),
-                revision = entry["revision"]?.asString()?.toIntOrNull() ?: 0,
-            )
-        }
+        fun catalogRowOf(row: JsonNode): CatalogRow = ClickHouseCatalogRowParser.parse(row, json)
     }
 }
