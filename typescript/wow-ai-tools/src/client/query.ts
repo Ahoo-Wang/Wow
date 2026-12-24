@@ -44,6 +44,7 @@ import {
   PAGINATION_HINT,
   STATE_OPTIONS_HINT,
   WOW_QUERY_PARAMETERS,
+  wowQueryParameters,
 } from './querySchema.js';
 import { executeDirectStateMode } from './queryStateModes.js';
 import { unreadQueryArguments } from './readArguments.js';
@@ -161,6 +162,7 @@ export function createWowQueryTool(
   const maxSize = options?.queryLimits?.maxSize ?? DEFAULT_MAX_PAGE_SIZE;
   const maxTraceCommits =
     options?.queryLimits?.maxTraceCommits ?? DEFAULT_MAX_TRACE_COMMITS;
+  const parameters = wowQueryParameters(maxSize, maxTraceCommits);
 
   return {
     name: 'wow_query',
@@ -170,7 +172,7 @@ export function createWowQueryTool(
     domain: 'wow',
     safety: 'read',
     risk: 'safe',
-    parameters: WOW_QUERY_PARAMETERS,
+    parameters,
     async execute(args, ctx): Promise<ToolJsonValue> {
       const forbidden = rejectForbiddenArgs(args);
       if (forbidden) return toToolJsonValue(forbidden);
@@ -190,7 +192,7 @@ export function createWowQueryTool(
         if (unread) return toToolJsonValue(unread);
       }
 
-      const argErr = validateToolArgs(args, WOW_QUERY_PARAMETERS, {
+      const argErr = validateToolArgs(args, parameters, {
         ...queryNullOptions(args.mode),
         ignoreUpperBound: QUERY_CLAMPED,
         rules: QUERY_ARG_RULES,

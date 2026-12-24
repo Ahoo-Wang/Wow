@@ -62,7 +62,6 @@ interface AnalysisToolbarProps {
    * host that owns the level the panel is at.
    */
   visualizeRef?: RefObject<HTMLButtonElement | null>;
-  disabled?: boolean;
   /**
    * The view whose result 「导出」 takes away, and the title its file is
    * named after (D25 Q28). Left out — the host switched exports off
@@ -92,7 +91,6 @@ export function AnalysisToolbar({
   visualizing,
   onVisualize,
   visualizeRef,
-  disabled,
   exporting,
   image,
 }: AnalysisToolbarProps) {
@@ -184,7 +182,6 @@ export function AnalysisToolbar({
               ref={visualizeRef}
               aria-pressed={visualizing === true}
               data-slot="visualize"
-              disabled={disabled}
               onClick={() => onVisualize(visualizing !== true)}
               render={<Button variant="outline" size="sm" />}
             >

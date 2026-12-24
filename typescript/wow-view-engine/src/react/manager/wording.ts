@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type {
   DatasetOverrides,
   DatasetWordingEditor,
@@ -54,24 +54,48 @@ export function useDatasetWording(
     setError(null);
   }
   const [, setSaved] = useState(0);
+  const inFlight = useRef(false);
+  const lastAttempt = useRef<{
+    definitionId: string;
+    revision: string;
+    payload: string;
+    requestId: string;
+  } | null>(null);
   const editor =
     permissions?.editDatasetWording === true
       ? engine.wordingOf(definitionId)
       : undefined;
   const save = useCallback(
     async (wording: DatasetOverrides) => {
+      if (inFlight.current) return false;
       const current = engine.wordingOf(definitionId);
       if (!current) return false;
+      const payload = JSON.stringify(wording);
+      const reuse =
+        lastAttempt.current !== null &&
+        lastAttempt.current.definitionId === definitionId &&
+        lastAttempt.current.revision === current.revision &&
+        lastAttempt.current.payload === payload;
+      const requestId = reuse ? lastAttempt.current!.requestId : newRequestId();
+      lastAttempt.current = {
+        definitionId,
+        revision: current.revision,
+        payload,
+        requestId,
+      };
+      inFlight.current = true;
       setSaving(true);
       setError(null);
       try {
-        await current.save(wording, { requestId: newRequestId() });
+        await current.save(wording, { requestId });
+        lastAttempt.current = null;
         setSaved(count => count + 1);
         return true;
       } catch (thrown) {
         setError({ definitionId, value: thrown });
         return false;
       } finally {
+        inFlight.current = false;
         setSaving(false);
       }
     },

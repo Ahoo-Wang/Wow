@@ -40,6 +40,7 @@ import type { RecordCell } from './RecordTable.js';
 import { summaryText } from './summaryText.js';
 import { summaryFunctionKey } from '../kit/display.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
+import { formatNumber } from '../../runtime/reading/numbers.js';
 import { cn } from 'cn';
 import { TEXT_UI } from '../kit/layout.js';
 import { STALE, staleProps } from '../kit/stale.js';
@@ -267,6 +268,7 @@ function KanbanLane({
   onOpen: RecordKanbanProps['onOpen'];
 }) {
   const messages = useViewMessages();
+  const display = useSurfaceDisplay();
   // A lane is read top to bottom: ↑ and ↓ move along its cards.
   const list = useRef<HTMLDivElement>(null);
   const opening = useOpenRows(list, onOpen, 'row');
@@ -280,10 +282,10 @@ function KanbanLane({
   // cards loaded, with a「+」while there are more.
   const count =
     lane.total !== null
-      ? String(lane.total)
+      ? formatNumber(lane.total, undefined, display.locale)
       : lane.next
         ? messages.label('label.kanban.more', { count: shown })
-        : String(shown);
+        : formatNumber(shown, undefined, display.locale);
   const summaries = lane.summaries;
   const [dropRef, drop] = useLaneDrop(lane, lanes, move);
   // A card is picked up only where some other stage would take it.

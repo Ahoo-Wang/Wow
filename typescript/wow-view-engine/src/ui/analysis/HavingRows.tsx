@@ -176,17 +176,11 @@ type Having = ReturnType<typeof useHaving>;
  * line, beside the sort and 「前 N 组」. The rows' own block adds the next
  * one under its legend instead (`HavingRows`).
  */
-export function AddHaving({
-  having,
-  disabled,
-}: {
-  having: Having;
-  disabled?: boolean;
-}) {
+export function AddHaving({ having }: { having: Having }) {
   const messages = useViewMessages();
   if (!having.allowed || !having.add || having.rows.length > 0) return null;
   return (
-    <AddButton data-slot="add-having" disabled={disabled} onClick={having.add}>
+    <AddButton data-slot="add-having" onClick={having.add}>
       <PlusIcon data-icon="inline-start" />
       {messages.label('label.analysis.having-first')}
     </AddButton>
@@ -194,13 +188,7 @@ export function AddHaving({
 }
 
 /** The rows of 「只保留」, under their legend; nothing while there are none. */
-export function HavingRows({
-  having,
-  disabled,
-}: {
-  having: Having;
-  disabled?: boolean;
-}) {
+export function HavingRows({ having }: { having: Having }) {
   const messages = useViewMessages();
   const { analysis, stored, rows, keepable, focus, write } = having;
   if (!having.allowed) return null;
@@ -240,7 +228,6 @@ export function HavingRows({
           <Button
             variant="outline"
             size="xs"
-            disabled={disabled}
             onClick={() => analysis.setHaving(undefined)}
           >
             {messages.label('label.analysis.clear-having')}
@@ -271,7 +258,6 @@ export function HavingRows({
               label={messages.label('label.analysis.having-metric')}
               items={keepable}
               value={row.metric}
-              disabled={disabled}
               onChange={metric =>
                 write(
                   rows.map((entry, at) =>
@@ -284,7 +270,6 @@ export function HavingRows({
               label={messages.label('label.analysis.having-operator')}
               items={operators}
               value={row.operator}
-              disabled={disabled}
               onChange={operator =>
                 write(
                   rows.map((entry, at) =>
@@ -298,7 +283,6 @@ export function HavingRows({
               label={messages.label('label.analysis.having-value')}
               chrome="box"
               className="fve:w-24"
-              disabled={disabled}
               value={row.value}
               onNumber={value =>
                 write(
@@ -313,7 +297,6 @@ export function HavingRows({
               variant="ghost"
               size="icon-xs"
               className="fve:ml-auto"
-              disabled={disabled}
               onClick={event => {
                 focus.removing(event, index);
                 write(rows.filter((_row, at) => at !== index));
@@ -328,7 +311,6 @@ export function HavingRows({
         <AddButton
           className="fve:self-start"
           data-slot="add-having"
-          disabled={disabled}
           onClick={having.add}
         >
           <PlusIcon data-icon="inline-start" />

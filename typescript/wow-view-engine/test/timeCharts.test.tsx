@@ -366,4 +366,51 @@ describe('a calendar or a river drawn and read', () => {
       '2 streams over 2 periods from 2026-01 to 2026-02',
     );
   });
+
+  it('refuses to draw a theme river when a SUM goes negative, while keeping the reading table truthful', async () => {
+    const spec: ChartSpec = {
+      type: 'themeRiver',
+      themeRiver: { x: 'month', splitBy: 'channel', value: 'gmv' },
+    };
+    const negative = shapeChart(config(spec, [MONTH, CHANNEL], [GMV]), [
+      { month: shanghai('2026-01-01'), channel: 'web', gmv: 10 },
+      { month: shanghai('2026-01-01'), channel: 'app', gmv: 5 },
+      { month: shanghai('2026-02-01'), channel: 'web', gmv: -4 },
+      { month: shanghai('2026-02-01'), channel: 'app', gmv: 12 },
+    ]) as ChartData;
+    const { container } = render(
+      <ViewSurface>
+        <AnalysisChart data={negative} spec={spec} />
+      </ViewSurface>,
+    );
+    expect(
+      container.querySelector('[data-slot="analysis-unmeasured"]')?.textContent,
+    ).toBe('A theme river cannot draw negative values');
+    expect(container.querySelector('[data-slot="chart-plot"] svg')).toBeNull();
+    expect(readingRows(container).flat()).toContain('-4');
+    cleanup();
+
+    // Even when a negative stream folds into "Other" with a larger positive
+    // stream so the folded sum stays positive, the negative stream is not drawn.
+    const foldedNegative = shapeChart(
+      config(spec, [MONTH, CHANNEL], [GMV]),
+      Array.from({ length: 9 }, (_, at) => ({
+        month: shanghai('2026-01-01'),
+        channel: `c${at}`,
+        gmv: at === 8 ? -2 : 20 - at,
+      })),
+    ) as ChartData;
+    const folded = render(
+      <ViewSurface>
+        <AnalysisChart data={foldedNegative} spec={spec} />
+      </ViewSurface>,
+    );
+    expect(
+      folded.container.querySelector('[data-slot="analysis-unmeasured"]')
+        ?.textContent,
+    ).toBe('A theme river cannot draw negative values');
+    expect(
+      folded.container.querySelector('[data-slot="chart-plot"] svg'),
+    ).toBeNull();
+  });
 });

@@ -28,7 +28,6 @@ import { stableFingerprint } from '../core/snapshots.js';
 import {
   type CommandConfirmationSnapshot,
   type CommandResolvedMode,
-  commandSnapshotKey,
   resolveWaitPlan,
   WOW_COMMAND_PARAMETERS,
 } from './commandSchema.js';
@@ -222,15 +221,6 @@ export function createWowCommandTool(
         },
       };
     },
-
-    fallbackKey: (_args, plan, ctx) =>
-      commandSnapshotKey(
-        ctx,
-        plan.checked.service,
-        plan.checked.resolved.fullName,
-        plan.checked.aggregateId,
-        plan.bodyFingerprint,
-      ),
 
     freeze: ({ checked, bodyFingerprint, resolvedMode }) => ({
       service: checked.service,

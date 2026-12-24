@@ -52,10 +52,8 @@ import { TermTip } from './TermTip.js';
  */
 export function DimensionSlot({
   analysis,
-  disabled,
 }: {
   analysis: AnalysisEditorController;
-  disabled?: boolean;
 }) {
   const messages = useViewMessages();
   const groupable = groupableFields(analysis.fields, analysis.groups);
@@ -108,7 +106,6 @@ export function DimensionSlot({
             group={group}
             index={index}
             focus={focus}
-            disabled={disabled}
           />
         ))}
         <DropdownMenu>
@@ -116,7 +113,7 @@ export function DimensionSlot({
             render={
               <AddButton
                 ref={trigger}
-                disabled={disabled || groupable.length === 0}
+                disabled={groupable.length === 0}
                 data-slot="add-group"
                 // The row's term says what is added; the name says it too,
                 // for a reader who arrives at the button alone.
@@ -170,14 +167,12 @@ function DimensionCard({
   group,
   index,
   focus,
-  disabled,
 }: {
   analysis: AnalysisEditorController;
   group: AnalysisGroup;
   index: number;
   /** Where the keyboard goes when this card is the one removed. */
   focus: ListFocus;
-  disabled?: boolean;
 }) {
   const messages = useViewMessages();
   const [renaming, setRenaming] = useState(false);
@@ -230,7 +225,6 @@ function DimensionCard({
           label={messages.label('label.analysis.grouping-of', { name })}
           items={types}
           value={group.type}
-          disabled={disabled}
           onChange={type =>
             analysis.updateGroup(
               index,
@@ -251,7 +245,6 @@ function DimensionCard({
             label: messages.label(`label.date-unit.${unit}`),
           }))}
           value={group.unit}
-          disabled={disabled}
           onChange={unit =>
             analysis.updateGroup(index, {
               unit: unit as AnalysisGroup extends { unit: infer U } ? U : never,
@@ -267,7 +260,6 @@ function DimensionCard({
             label: messages.label(`label.date-part.${part}`),
           }))}
           value={group.part}
-          disabled={disabled}
           onChange={part =>
             analysis.updateGroup(index, {
               part: part,
@@ -279,7 +271,6 @@ function DimensionCard({
         <BoundedNumberInput
           label={messages.label('label.analysis.interval')}
           className="fve:w-20"
-          disabled={disabled}
           value={group.interval}
           valid={next => next !== null && next > 0}
           errorText={messages.label('analysis.group.interval-not-positive')}
@@ -288,12 +279,7 @@ function DimensionCard({
           }}
         />
       )}
-      <CardMenu
-        ref={menu}
-        name={name}
-        disabled={disabled}
-        onRename={() => setRenaming(true)}
-      >
+      <CardMenu ref={menu} name={name} onRename={() => setRenaming(true)}>
         {group.type === AggregationGroupTypes.TERMS && field?.missingKey && (
           <DropdownMenuCheckboxItem
             checked={group.missingKey !== undefined}
@@ -326,7 +312,6 @@ function DimensionCard({
         label={messages.label('label.analysis.remove-group', { name })}
         variant="ghost"
         size="icon-xs"
-        disabled={disabled}
         onClick={event => {
           focus.removing(event, index);
           analysis.removeGroup(index);

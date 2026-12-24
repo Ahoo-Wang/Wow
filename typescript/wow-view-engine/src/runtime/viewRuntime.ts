@@ -48,7 +48,12 @@ import {
   isForbiddenQuery,
 } from './failure/queryFailure.js';
 import { RefreshTimer } from './refreshTimer.js';
-import { IDLE, ScopeHold, shouldRunAfterRenarrow } from './scopeHold.js';
+import {
+  IDLE,
+  ScopeHold,
+  scopeQueryPatch,
+  shouldRunAfterRenarrow,
+} from './scopeHold.js';
 import {
   isRequestSuperseded,
   RequestQueueFullError,
@@ -427,9 +432,13 @@ export class DataViewRuntime<
     this.store.setState({
       issues: this.admit(this.state.draft),
       ...this.startOver(),
-      ...(held ? { query: IDLE } : {}),
+      ...scopeQueryPatch(this.appliedAdmitted, held),
     });
     if (this.appliedAdmitted) this.execute();
+    else {
+      this.runner.cancel(this.id);
+      this.labelReads?.abort();
+    }
     return this.refusedScopeFilter;
   }
 
@@ -687,14 +696,9 @@ export class DataViewRuntime<
   ): void {
     // A superseded request is the normal outcome of typing; it is not an error.
     if (!this.isCurrent(requestId)) return;
-    if (isRequestSuperseded(error)) {
-      this.store.setState({ query: IDLE });
-      return;
-    }
-    if (error instanceof RequestQueueFullError) {
-      this.failed(requestId, own, config, error);
-      return;
-    }
+    if (isRequestSuperseded(error)) return this.store.setState({ query: IDLE });
+    if (error instanceof RequestQueueFullError)
+      return this.failed(requestId, own, config, error);
     // The query stays in flight until the body is read, and a newer
     // request that started meanwhile wins. A kind may take the failure
     // back first (`recovers`): then nobody is told of it.

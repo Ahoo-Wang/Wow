@@ -30,6 +30,7 @@ export const actionsMessages = {
   'label.action.bulk-able': '{action} {able}/{count}',
   // The question a selection asks when the host words none of its own.
   'label.action.confirm': 'Run “{action}” on {count} records?',
+  'label.action.confirm-one': 'Run “{action}” on 1 record?',
   // One record is named, not counted: the reader confirms the one they meant.
   'label.action.confirm-record': 'Run “{action}” on {record}?',
   'label.action.on-record': '{action}: {record}',

@@ -209,7 +209,16 @@ function Tree({
     return isLong(value) ? <LongValue value={value} /> : value;
   if (!isObject(value)) return scalarText(value);
   if (depth > DEPTH)
-    return <LongValue value={JSON.stringify(value, null, 2)} />;
+    return (
+      <LongValue
+        value={JSON.stringify(
+          value,
+          (_key, member: unknown) =>
+            typeof member === 'bigint' ? member.toString() : member,
+          2,
+        )}
+      />
+    );
   if (Array.isArray(value)) {
     if (value.length === 0) return '—';
     if (!value.some(isObject))

@@ -14,16 +14,19 @@
 import {
   AggregationGroupType,
   FilterOperator,
+  WindowFunction,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it, vi } from 'vitest';
+import { splitBy, validateAnalysis } from '../src/analysis/index.js';
 import { builtinFieldKindRegistry } from '../src/filter/index.js';
 import type {
+  AnalysisGroup,
   AnalysisViewConfig,
   FieldDefinition,
   ViewRuntime,
 } from '../src/index.js';
 import { followUpOf, type FollowUpSource } from '../src/react/followUp.js';
-import { analysisConfig } from './fixtures.js';
+import { analysisConfig, ordersDefinition } from './fixtures.js';
 
 const FIELDS: FieldDefinition[] = [
   { name: 'warehouse', label: 'Warehouse', kind: 'string' },
@@ -135,5 +138,118 @@ describe('followUpOf', () => {
         action => action.kind,
       ),
     ).toEqual(['records', 'focus']);
+  });
+
+  it('drops per-group top N cleanly when splitting a group (#10771)', () => {
+    const ranked = analysisConfig({
+      groups: [
+        {
+          alias: 'warehouse',
+          field: 'warehouse',
+          type: AggregationGroupType.TERMS,
+        },
+        {
+          alias: 'customer',
+          field: 'customer',
+          type: AggregationGroupType.TERMS,
+        },
+      ],
+      top: { within: 'warehouse', metric: 'orders', count: 3 },
+    });
+    const fields = [
+      ...FIELDS,
+      { name: 'status', label: 'Status', kind: 'string' as const },
+    ];
+    const from = source({
+      ran: ranked,
+      chart: ranked.chart,
+      runtime: {
+        ...runtime,
+        fields,
+      } as unknown as ViewRuntime<AnalysisViewConfig>,
+      analysis: {
+        layout: 'table',
+        fields: [
+          {
+            field: 'status',
+            label: 'Status',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+            dateUnits: [],
+            dateParts: [],
+            distinctCount: false,
+            percentile: false,
+            any: false,
+            firstLast: false,
+            missingKey: false,
+          },
+        ],
+      },
+    });
+    const followUp = followUpOf(from, { warehouse: 'CN', customer: 'c-1' });
+    const split = followUp?.actions.find(action => action.kind === 'split');
+    if (split?.kind !== 'split') throw new Error('split');
+    split.run('status', 'By status');
+    const followed = vi.mocked(from.workbench.follow).mock
+      .calls[0]?.[0] as AnalysisViewConfig;
+    expect(followed.top).toBeUndefined();
+    expect('top' in followed).toBe(false);
+  });
+
+  it('splitBy drops per-group top N so the split view admits cleanly (#10771)', () => {
+    const base = ordersDefinition();
+    const definition = ordersDefinition({
+      fields: [
+        ...base.fields,
+        { name: 'channel', label: 'Channel', kind: 'string' },
+      ],
+      analysis: {
+        ...base.analysis!,
+        having: true,
+        windows: [WindowFunction.RANK],
+        fields: [
+          ...base.analysis!.fields,
+          {
+            field: 'channel',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+        ],
+      },
+    });
+    const config = analysisConfig({
+      groups: [
+        {
+          type: AggregationGroupType.TERMS,
+          field: 'warehouse',
+          alias: 'warehouse',
+        },
+        {
+          type: AggregationGroupType.TERMS,
+          field: 'status',
+          alias: 'status',
+        },
+      ],
+      top: { within: 'warehouse', metric: 'orders', count: 3 },
+    });
+    const channel: AnalysisGroup = {
+      type: AggregationGroupType.TERMS,
+      field: 'channel',
+      alias: 'channel',
+    };
+
+    const patch = splitBy(
+      config,
+      [{ field: 'warehouse', operator: FilterOperator.EQ, value: 'CN' }],
+      channel,
+    );
+    expect(patch.top).toBeUndefined();
+    expect(
+      validateAnalysis(
+        definition,
+        { ...config, ...patch },
+        builtinFieldKindRegistry,
+      ),
+    ).toEqual([]);
   });
 });

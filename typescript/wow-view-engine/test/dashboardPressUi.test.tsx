@@ -1033,4 +1033,31 @@ describe('a press that opens another board (D23 Q17)', () => {
       dialogWithoutFixed.querySelector('[data-slot="click-board-fixed"]'),
     ).toBeNull();
   });
+
+  it('draws the target view line only when its title is known, never showing a raw view id (#10671)', async () => {
+    const unlisted = setup(
+      board({
+        click: { kind: 'view', instanceId: 'unlisted-view-id' },
+      }),
+      vi.fn(),
+    );
+    const dialog = await clickSettings(unlisted.user);
+    expect(dialog.querySelector('[data-slot="click-view"]')).toBeNull();
+    expect(dialog.textContent).not.toContain('unlisted-view-id');
+    unlisted.unmount();
+
+    const listed = setup(
+      board({
+        click: { kind: 'view', instanceId: 'list' },
+      }),
+      vi.fn(),
+    );
+    const dialogListed = await clickSettings(listed.user);
+    await waitFor(() =>
+      expect(
+        dialogListed.querySelector('[data-slot="click-view"]')?.textContent,
+      ).toBe('Order list'),
+    );
+    listed.unmount();
+  });
 });

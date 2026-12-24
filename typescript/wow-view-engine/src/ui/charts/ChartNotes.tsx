@@ -46,3 +46,31 @@ export function chartNotes(
     ),
   };
 }
+
+/**
+ * What a chart says about what it did not draw, above its legend: one quiet
+ * line a reason (`gapNotes`). Without notes, the legend as it is.
+ */
+export function ChartNotes({
+  notes,
+  children,
+}: {
+  notes: readonly string[];
+  children?: ReactNode;
+}) {
+  if (notes.length === 0) return children ?? null;
+  return (
+    <div className="fve:flex fve:min-w-0 fve:flex-col fve:gap-1">
+      {notes.map(note => (
+        <p
+          key={note}
+          data-slot="chart-gap-note"
+          className="fve:text-muted-foreground"
+        >
+          {note}
+        </p>
+      ))}
+      {children}
+    </div>
+  );
+}

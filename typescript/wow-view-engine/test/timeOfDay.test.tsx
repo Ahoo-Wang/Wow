@@ -18,7 +18,7 @@
  * again — the segments' parsing, stepping, holding in range and clearing.
  */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -28,6 +28,7 @@ import {
   clampSegment,
   hourIsComplete,
   parseTime,
+  segmentOutOfRange,
   writeTime,
 } from '../src/ui/filter/inputs/timeOfDay.js';
 import { pinClock } from './fixtures/clock.js';
@@ -61,8 +62,19 @@ describe('a time of day as two segments', () => {
     expect(writeTime({ hour: null, minute: null })).toBe('');
   });
 
+  it('flags out-of-range segment text without treating empty text as an error', () => {
+    expect(segmentOutOfRange('', 'hour')).toBe(false);
+    expect(segmentOutOfRange('23', 'hour')).toBe(false);
+    expect(segmentOutOfRange('25', 'hour')).toBe(true);
+    expect(segmentOutOfRange('-1', 'hour')).toBe(true);
+    expect(segmentOutOfRange('59', 'minute')).toBe(false);
+    expect(segmentOutOfRange('75', 'minute')).toBe(true);
+  });
+
   it('moves on to the minutes once a whole hour is typed', () => {
     expect(hourIsComplete('09')).toBe(true);
+    expect(hourIsComplete('23')).toBe(true);
+    expect(hourIsComplete('25')).toBe(false);
     expect(hourIsComplete('9')).toBe(true);
     expect(hourIsComplete('1')).toBe(false);
     expect(hourIsComplete('2')).toBe(false);
@@ -310,5 +322,100 @@ describe('the time beside the calendar', () => {
     expect(
       document.querySelector('[data-slot="date-time-status"]')?.textContent,
     ).toBe('已清除起始时刻，改为整天');
+  });
+
+  it('refuses out-of-range hour and minute inputs with a message instead of clamping silently (#9962)', async () => {
+    const user = userEvent.setup();
+    const day = editor({ input: 'date', withTime: true }, {
+      type: 'absolute',
+      from: '2026-09-20',
+    } as never);
+    await user.click(screen.getByRole('button', { name: /^Signed: / }));
+    await user.click(await screen.findByRole('button', { name: 'Set a time' }));
+
+    await user.keyboard('25');
+    expect(day.last()).toEqual({ type: 'absolute', from: '2026-09-20T02:00' });
+    expect(document.activeElement).toBe(box('Time hour'));
+    expect(box('Time hour').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Time hour must be 00–23.',
+    );
+
+    await user.keyboard('{Backspace}3');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(box('Time hour').getAttribute('aria-invalid')).toBeNull();
+    expect(day.last()).toEqual({ type: 'absolute', from: '2026-09-20T23:00' });
+    expect(document.activeElement).toBe(box('Time minute'));
+
+    await user.keyboard('75');
+    expect(day.last()).toEqual({ type: 'absolute', from: '2026-09-20T23:07' });
+    expect(box('Time minute').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Time minute must be 00–59.',
+    );
+
+    await user.tab();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(box('Time minute').value).toBe('07');
+    expect(day.last()).toEqual({ type: 'absolute', from: '2026-09-20T23:07' });
+
+    // Pasting an out-of-range value (both via user.paste and native paste event) is refused too.
+    await user.click(box('Time hour'));
+    await user.keyboard('{Control>}a{/Control}');
+    await user.paste('29');
+    expect(day.last()).toEqual({ type: 'absolute', from: '2026-09-20T23:07' });
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Time hour must be 00–23.',
+    );
+
+    // Clearing a refused segment removes the error alert.
+    await user.clear(box('Time hour'));
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // Direct ClipboardEvent paste splicing out-of-range text is refused without clamping.
+    const hourBox = box('Time hour');
+    hourBox.focus();
+    hourBox.setSelectionRange(0, hourBox.value.length);
+    fireEvent.paste(hourBox, {
+      clipboardData: { getData: () => '28' },
+    });
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Time hour must be 00–23.',
+    );
+    expect(day.last()).not.toEqual({
+      type: 'absolute',
+      from: '2026-09-20T23:07',
+    });
+    expect(day.last()).toEqual({ type: 'absolute', from: '2026-09-20T00:07' });
+  });
+
+  it('says the time range error in Chinese too (#9962)', async () => {
+    const user = userEvent.setup();
+    function Host() {
+      const [current, setCurrent] = useState<FilterValue>({
+        type: 'absolute',
+        from: '2026-09-20',
+      } as never);
+      return (
+        <ViewSurface locale="zh-CN" messages={zhCN}>
+          <FilterValueEditor
+            kind="datetime"
+            editor={{ input: 'date', withTime: true }}
+            value={current}
+            label="签收时间"
+            onChange={setCurrent}
+          />
+        </ViewSurface>
+      );
+    }
+    render(<Host />);
+    await user.click(screen.getByRole('button', { name: /^签收时间：/ }));
+    await user.click(
+      await screen.findByRole('button', { name: zhCN['label.date.time-add'] }),
+    );
+    await user.keyboard('25');
+    expect(screen.getByRole('alert').textContent).toBe(
+      '时刻 小时须在 00–23 之间。',
+    );
   });
 });

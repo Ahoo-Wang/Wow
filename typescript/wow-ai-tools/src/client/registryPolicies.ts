@@ -12,7 +12,9 @@
  */
 
 import {
+  type AggregateManifest,
   type CommandManifest,
+  type ContextManifest,
   LifecycleCommands,
   type Manifest,
   type ServiceRouteManifest,
@@ -139,6 +141,83 @@ export function summarizeDescriptor(
   }) as ToolJsonObject;
 }
 
+/** One command yielded from a manifest, with its owning context and optional aggregate. */
+export interface ManifestCommandEntry {
+  readonly context: ContextManifest;
+  readonly aggregate?: AggregateManifest;
+  readonly command: CommandManifest;
+  readonly fullName: string;
+}
+
+/**
+ * Yields every command declared in `context` — aggregate commands first, then
+ * context-level commands — including internal ones so `findManifestCommand`
+ * can match them while catalog listings filter `internal === true` out.
+ */
+export function* commandsInContext(
+  context: ContextManifest,
+): Generator<ManifestCommandEntry> {
+  for (const aggregate of context.aggregates) {
+    for (const command of aggregate.commands) {
+      yield {
+        context,
+        aggregate,
+        command,
+        fullName: command.system
+          ? command.name
+          : `${context.name}.${aggregate.name}.${command.name}`,
+      };
+    }
+  }
+  for (const command of context.commands ?? []) {
+    yield { context, command, fullName: command.name };
+  }
+}
+
+/** Yields every command declared across all contexts of `manifest`. */
+export function* commandsOf(
+  manifest: Manifest,
+): Generator<ManifestCommandEntry> {
+  for (const context of manifest.contexts) yield* commandsInContext(context);
+}
+
+/** Builds the canonical {@link WowCatalogAccessSubject} for a custom service route. */
+export function routeAccessSubject(
+  service: string,
+  context: string,
+  route: ServiceRouteManifest,
+): WowCatalogAccessSubject {
+  return {
+    kind: 'route',
+    service,
+    context,
+    name: route.name,
+    id: `${context}:${route.name}`,
+    method: route.route.method,
+  };
+}
+
+/** Builds a catalog route listing entry shared by `listCatalog` and `listCatalogRoutes`. */
+export function catalogRouteEntry(
+  service: string,
+  context: string,
+  route: ServiceRouteManifest,
+  routePolicy: WowRoutePolicy | undefined,
+  extra?: Record<string, unknown>,
+): ToolJsonObject {
+  return toToolJsonValue({
+    service,
+    context,
+    name: route.name,
+    method: route.route.method,
+    path: route.route.path,
+    description: route.description,
+    deprecated: route.deprecated === true,
+    ...extra,
+    allowed: isRouteAllowed(context, route, routePolicy),
+  }) as ToolJsonObject;
+}
+
 /**
  * Finds a command in a Manifest by full name, alias, or short name, detecting
  * multi-aggregate ambiguity (for example lifecycle commands shared by several
@@ -151,53 +230,33 @@ export function findManifestCommand(
   targetAggregate?: { readonly context: string; readonly name: string },
 ): FindCommandResult {
   const matches: ResolvedManifestCommand[] = [];
-  for (const context of manifest.contexts) {
-    for (const aggregate of context.aggregates) {
-      if (
-        targetAggregate !== undefined &&
-        (context.name !== targetAggregate.context ||
-          aggregate.name !== targetAggregate.name)
-      ) {
-        continue;
-      }
-      for (const cmd of aggregate.commands) {
-        const fullName = cmd.system
-          ? cmd.name
-          : `${context.name}.${aggregate.name}.${cmd.name}`;
-        if (
-          fullName === commandName ||
-          cmd.aliases.includes(commandName) ||
-          cmd.name === commandName
-        ) {
-          const { safetyClass, destructive } = classifyCommand(fullName, cmd);
-          matches.push({
-            service: serviceName,
-            context,
-            aggregate,
-            command: cmd,
-            fullName,
-            safetyClass,
-            destructive,
-          });
-        }
-      }
+  for (const entry of commandsOf(manifest)) {
+    if (
+      targetAggregate !== undefined &&
+      (entry.aggregate === undefined ||
+        entry.context.name !== targetAggregate.context ||
+        entry.aggregate.name !== targetAggregate.name)
+    ) {
+      continue;
     }
-    if (targetAggregate === undefined) {
-      for (const cmd of context.commands ?? []) {
-        const fullName = cmd.name;
-        if (fullName === commandName || cmd.aliases.includes(commandName)) {
-          const { safetyClass, destructive } = classifyCommand(fullName, cmd);
-          matches.push({
-            service: serviceName,
-            context,
-            command: cmd,
-            fullName,
-            safetyClass,
-            destructive,
-          });
-        }
-      }
-    }
+    const matchesName =
+      entry.fullName === commandName ||
+      entry.command.aliases.includes(commandName) ||
+      (entry.aggregate !== undefined && entry.command.name === commandName);
+    if (!matchesName) continue;
+    const { safetyClass, destructive } = classifyCommand(
+      entry.fullName,
+      entry.command,
+    );
+    matches.push({
+      service: serviceName,
+      context: entry.context,
+      ...(entry.aggregate === undefined ? {} : { aggregate: entry.aggregate }),
+      command: entry.command,
+      fullName: entry.fullName,
+      safetyClass,
+      destructive,
+    });
   }
   if (matches.length === 0) return { status: 'not_found' };
   if (matches.length === 1) return { status: 'found', match: matches[0] };

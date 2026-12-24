@@ -60,7 +60,11 @@ export function valueText(
     return format && isExactNumberText(value)
       ? formatNumber(value, format, locale)
       : value;
-  return JSON.stringify(value) ?? '';
+  return (
+    JSON.stringify(value, (_key, member: unknown) =>
+      typeof member === 'bigint' ? member.toString() : member,
+    ) ?? ''
+  );
 }
 
 /**
@@ -122,12 +126,13 @@ function readCell(
   if (shown !== undefined) return cell(shown);
   if (typeof value === 'number' || typeof value === 'bigint')
     return cell(formatNumber(value, field.numberFormat, context.locale), true);
-  return cell(
-    valueText(value, messages, field.numberFormat, context.locale),
+  if (
     typeof value === 'string' &&
-      field.numberFormat !== undefined &&
-      isExactNumberText(value),
-  );
+    (field.numberFormat !== undefined || field.kind === 'number') &&
+    isExactNumberText(value)
+  )
+    return cell(formatNumber(value, field.numberFormat, context.locale), true);
+  return cell(valueText(value, messages, field.numberFormat, context.locale));
 }
 
 /**

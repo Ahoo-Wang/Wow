@@ -72,6 +72,13 @@ export const statusMessages = {
   'label.write.action.changeAudience': 'Changing who can see it',
   'label.write.action.delete': 'Deleting',
   'label.write.action.preferences': 'Saving your preferences',
+  // Mid-sentence noun forms for pending-write and read-only refusals (#9970).
+  'label.write.noun.save': 'save',
+  'label.write.noun.create': 'create',
+  'label.write.noun.rename': 'rename',
+  'label.write.noun.changeAudience': 'visibility change',
+  'label.write.noun.delete': 'delete',
+  'label.write.noun.preferences': 'preferences save',
   'label.image.failed': 'This image could not be loaded',
   // An image that is a link and has no words of its own still needs a name.
   'label.image.link': 'Open the linked page',

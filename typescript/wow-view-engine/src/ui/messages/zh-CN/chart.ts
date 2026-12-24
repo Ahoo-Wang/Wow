@@ -122,16 +122,22 @@ export const chartZhCN = {
   'label.chart.labels.share': '只标占比',
   'label.chart.labels.value-share': '数值与占比',
   'label.chart.labels.auto.peaks': '共 {count} 根柱，只标最高与最低',
+  'label.chart.labels.auto.peaks-one': '共 1 根柱，只标最高与最低',
   'label.chart.labels.auto.peaks.lines':
     '共 {count} 根柱，只标最高与最低；折线与面积不标',
+  'label.chart.labels.auto.peaks.lines-one':
+    '共 1 根柱，只标最高与最低；折线与面积不标',
   'label.chart.labels.auto.bars':
     '柱不到 {from} 根，每根都标；{from} 根及以上只标最高与最低',
   'label.chart.labels.auto.bars.lines':
     '柱不到 {from} 根，每根都标；{from} 根及以上只标最高与最低；折线与面积不标',
   'label.chart.labels.auto.totals':
     '共 {count} 摞，各段都标，合计只标最高与最低',
+  'label.chart.labels.auto.totals-one': '共 1 摞，各段都标，合计只标最高与最低',
   'label.chart.labels.auto.totals.lines':
     '共 {count} 摞，各段都标，合计只标最高与最低；折线与面积不标',
+  'label.chart.labels.auto.totals.lines-one':
+    '共 1 摞，各段都标，合计只标最高与最低；折线与面积不标',
   'label.chart.labels.auto.stacks':
     '各段都标；不到 {from} 摞时每摞标合计，{from} 摞及以上只标最高与最低',
   'label.chart.labels.auto.stacks.lines':
@@ -282,7 +288,10 @@ export const chartZhCN = {
   'label.chart.pie.not-above-zero-one': '1 组不是正数，没有画出',
   'label.chart.gauge.above': '数值超出刻度终点',
   'label.chart.gauge.below': '数值低于刻度起点',
+  'label.chart.gauge.target-above': '目标超出刻度终点',
+  'label.chart.gauge.target-below': '目标低于刻度起点',
   'label.chart.gauge.reached': '达成目标的 {share}',
+  'label.chart.quarter': 'Q{quarter}',
   'label.chart.legend.more': '还有 {count} 个',
   'label.chart.legend.less': '收起',
   'label.chart.legend.toggle': '显示的系列：按一项隐藏或显示它',
@@ -296,6 +305,7 @@ export const chartZhCN = {
     '{count} 处没有数值，按 0 画；结果可能不完整',
   'label.chart.themeRiver.uncertain-one':
     '1 处没有数值，按 0 画；结果可能不完整',
+  'label.chart.themeRiver.negative': '河流图画不出负数',
   'label.chart.funnel.key':
     '每段的百分比相对第一段，段与段之间是较上一段的流失',
   'label.chart.funnel.overall': '总转化 {share}（{last} / {first}）',

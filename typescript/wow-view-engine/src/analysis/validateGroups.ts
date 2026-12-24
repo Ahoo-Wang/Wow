@@ -184,10 +184,11 @@ function groupIssues(
         issues.push(
           issue('analysis.group.dense-not-alone', [...path, 'dense']),
         );
-      // Only the blank check, which is Wow's own. This zone is passed through
-      // to the server and never resolved here, so the browser's zone table has
-      // no standing over it: a name the backend knows, or a fixed offset, must
-      // not be refused because this client's ICU is trimmed or out of date. A
+      // Only the blank check, which is Wow's own. The server owns this zone,
+      // so the browser's zone table has no standing over it: a name the
+      // backend knows, or a fixed offset such as `UTC+8`, must not be refused
+      // because this client's ICU does not recognize it — anything needing the
+      // zone's clock is left out where the browser cannot read it (#10778). A
       // filter value is the opposite case — it is resolved here against dayjs,
       // so an unknown zone there is an error.
       if (group.timeZone !== undefined) {

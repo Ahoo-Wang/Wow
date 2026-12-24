@@ -48,14 +48,13 @@ import {
 import { enrichClientError, suggestClosestNames } from './errorHints.js';
 import { readOptions } from './readOptions.js';
 import { redactToolValue } from './redact.js';
-import { findManifestRoute } from './registryPolicies.js';
+import { findManifestRoute, routeAccessSubject } from './registryPolicies.js';
 import {
   failRoute,
   normalizeRouteName,
   ownScalarRecord,
   type RouteConfirmationSnapshot,
   ROUTES_DISCOVER_HINT,
-  routeSnapshotKey,
   undeclaredKeys,
   WOW_ROUTE_PARAMETERS,
 } from './routeHelpers.js';
@@ -228,14 +227,14 @@ export function createWowServiceRouteTool(
       );
     }
     if (
-      !isAccessAllowed(options?.canAccess, {
-        kind: 'route',
-        service: serviceResolved.name,
-        context: found.context.name,
-        name: found.route.name,
-        id: found.key,
-        method: found.route.route.method,
-      })
+      !isAccessAllowed(
+        options?.canAccess,
+        routeAccessSubject(
+          serviceResolved.name,
+          found.context.name,
+          found.route,
+        ),
+      )
     ) {
       return failRoute(
         'forbidden',
@@ -447,15 +446,6 @@ export function createWowServiceRouteTool(
       }
       return { ok: true, plan: checked };
     },
-
-    fallbackKey: (_args, checked, ctx) =>
-      routeSnapshotKey(
-        ctx,
-        checked.service,
-        checked.resolved.context.name,
-        checked.resolved.route.name,
-        checked.payloadFingerprint,
-      ),
 
     freeze: checked => ({
       service: checked.service,

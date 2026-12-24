@@ -352,6 +352,7 @@ async function handleSplitByAction(params: {
     ...own,
     ...splitBy(own, conditions, nextGroup, moments),
   };
+  delete patched.top;
   if (!entry.binding.explore?.follow) {
     return toolError(
       'unsupported',

@@ -46,8 +46,7 @@ internal sealed interface LaneItem {
     /**
      * A retry of [parked]; [acceptGaps] for an operator's, which goes on past a version the source did not deliver; a
      * [replay] of a parking whose ledger entry went behind the worker, which put it back, as it is queued or as it runs
-     * ([ParkedRetryRun]); [failedAt] when it names the parking to retry (#8996); [held] when the worker held the
-     * aggregate back by its parking as it was queued.
+     * ([ParkedRetryRun]); [failedAt] when it names the parking to retry (#8996).
      */
     class Retry(
         val parked: ParkedAggregate,
@@ -55,7 +54,6 @@ internal sealed interface LaneItem {
         val acceptGaps: Boolean,
         var replay: Boolean = false,
         val failedAt: Long? = null,
-        val held: Boolean = false,
     ) : Action
 
     /** A skip of the parking at [failedAt] ([ParkedSkipRun]), or of whichever is there when null. */

@@ -259,7 +259,7 @@ internal class SubscriptionWorker(
     )
 
     /** The skips of parked aggregates in their lanes, on the same park state. */
-    private val skipRun = ParkedSkipRun(subscription, ledger, partition, parking, this)
+    private val skipRun = ParkedSkipRun(subscription, ledger, partition, parking, this) { cursor }
 
     /** Where the worker's watermark is stored, and up to where it was. */
     val saves = CheckpointSaves(subscription, partition, checkpoint, leaderEpoch) {

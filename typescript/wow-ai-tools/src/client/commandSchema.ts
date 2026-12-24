@@ -13,7 +13,6 @@
 
 import { WaitPlan } from '@ahoo-wang/wow-client';
 import type { ToolSchemaObject } from '../core/contract.js';
-import { snapshotKeyOf } from '../core/snapshots.js';
 
 export type WaitOptionName = 'default' | 'accepted' | 'committed' | 'snapshot';
 export type CommandResolvedMode = 'open_form' | 'direct_execute';
@@ -100,19 +99,6 @@ export function resolveWaitPlan(
   if (waitName === 'committed') return WaitPlan.COMMITTED;
   if (waitName === 'snapshot') return WaitPlan.SNAPSHOT;
   return defaultWait ?? WaitPlan.DEFAULT;
-}
-
-export function commandSnapshotKey(
-  ctx: { readonly turnId?: string; readonly callId?: string },
-  service: string,
-  command: string,
-  aggregateId: string | undefined,
-  bodyFingerprint: string,
-): string {
-  return snapshotKeyOf(
-    ctx,
-    `${service}:${command}:${aggregateId ?? ''}:${bodyFingerprint}`,
-  );
 }
 
 /**

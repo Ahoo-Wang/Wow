@@ -28,6 +28,8 @@ internal class ParkedSkipRun(
     private val partition: Int,
     private val parking: ParkStates,
     private val lock: Any,
+    /** The sequence of the last entry the worker took, read under [lock]. */
+    private val taken: () -> Long,
 ) {
     /**
      * Resolves [ref]'s ledger entry without handling what was skipped, and settles its state before [item] answers.
@@ -36,22 +38,31 @@ internal class ParkedSkipRun(
      * another time since it was named, by a retry that failed again or by a failure after a retry resolved it, the
      * entry this lane ran before the skip among them, stays parked: the skip answers false, and its caller's ledger
      * write of the request finds the entry stale.
+     *
+     * A resolve that threw may have been applied (#10877), and reading the entry back does not tell: its removal may be
+     * seen only later. The skip fails and the aggregate stays parked, the skip remembered ([ParkStates.skipped]): whoever
+     * finds the entry gone, a second skip here among them, takes it for skipped and replays nothing.
      */
     @Suppress("TooGenericExceptionCaught") // The failure goes to the caller of skip; the aggregate stays parked.
     internal suspend fun runSkip(ref: AggregateRef, item: LaneItem.Skip) {
         var resolved = false
         var removed: ParkedAggregate? = null
+        var unanswered = false
         val outcome = try {
             removed = ledger.resolve(subscription.id, ref, partition, item.failedAt)
             // In this partition and of the named parking (#8949): an entry re-homed or parked anew stays parked. So does
             // one found gone, resolved behind this worker: what it held back is not discarded, but replayed (#10760).
-            resolved = removed != null
-            Result.success(removed != null)
+            // Unless an earlier skip of it went unanswered (#10877): that one took it off.
+            resolved = removed != null ||
+                synchronized(lock) { parking.parkingOf(ref) }?.skippedThrough != null &&
+                !ledger.isParked(subscription.id, ref)
+            Result.success(resolved)
         } catch (failure: Exception) {
+            unanswered = true
             Result.failure(failure)
         } finally {
             // Settled before the skip answers: an entry taken once it has is handled, never held back as a parked one.
-            synchronized(lock) { parking.skipped(ref, resolved, removed) }
+            synchronized(lock) { parking.skipped(ref, resolved, removed, if (unanswered) taken() else null) }
         }
         val cancelled = outcome.exceptionOrNull() as? CancellationException
         when {

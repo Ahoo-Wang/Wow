@@ -153,6 +153,7 @@ export const filterZhCN = {
   'label.date.time-cleared': '已清除{time}，改为整天',
   'label.date.time-hour': '{time} 小时',
   'label.date.time-minute': '{time} 分钟',
+  'label.date.time-range': '{part}须在 00–{max} 之间。',
   'label.date.time-hint':
     '留空表示整天：起点算 00:00:00，终点算 23:59:59.999。',
   'label.date.calendar-previous': '上个月',

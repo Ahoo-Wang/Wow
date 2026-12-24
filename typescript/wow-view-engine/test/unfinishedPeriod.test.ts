@@ -140,19 +140,16 @@ describe('the period under way at the end of a time axis', () => {
       timeZone: 'UTC',
       now: NOW,
     }) as CartesianData;
-    const option = cartesianOption(
-      data,
-      {
-        spec: monthly(BAR).chart,
-        label: (_alias, value) => name(value),
-        column: alias => alias,
-        locale: 'zh-CN',
-        animate: false,
-        pickable: false,
-        words: markWords(catalogue(zhCN)),
-      },
-      THEME,
-    ) as Loose;
+    const ctx = {
+      spec: monthly(BAR).chart,
+      label: (_alias: string | undefined, value: unknown) => name(value),
+      column: (alias: string | undefined) => alias,
+      locale: 'zh-CN',
+      animate: false,
+      pickable: false,
+      words: markWords(catalogue(zhCN)),
+    };
+    const option = cartesianOption(data, ctx, THEME) as Loose;
     const bands = (option.series as Loose[]).filter(
       entry => entry.markArea !== undefined,
     );
@@ -162,9 +159,17 @@ describe('the period under way at the end of a time axis', () => {
     ]);
     expect(bands[0]!.markArea.label.position).toBe('top');
     expect(bands[0]!.markArea.label.align).toBe('right');
-    // Cleared above the bar value labels (distance 5 + label line 13 + 4 gap).
-    expect(bands[0]!.markArea.label.distance).toBe(22);
-    expect(option.grid.top).toBe(41);
+    // `cartesianOption` writes the resting margin; `cartesianFit` clears the
+    // caption above the bar value labels (distance 5 + label line 13 + 4 gap).
+    expect(option.grid.top).toBe(16);
+    const fit = cartesianFit(
+      cartesianPlan(data, ctx),
+      480,
+      260,
+      text => text.length * 10,
+    ) as Loose;
+    expect(fit.series[fit.series.length - 1]!.markArea.label.distance).toBe(22);
+    expect(fit.grid.top).toBe(41);
     const html = option.tooltip.formatter([{ dataIndex: 2 }]) as string;
     expect(html).toContain('9月（进行中）');
     expect(option.tooltip.formatter([{ dataIndex: 1 }])).not.toContain(
@@ -204,7 +209,7 @@ describe('the period under way at the end of a time axis', () => {
     expect(uprightBand.markArea.label.position).toBe('top');
     expect(uprightBand.markArea.label.align).toBe('right');
     expect(uprightBand.markArea.label.distance).toBe(5);
-    expect(uprightOption.grid.top).toBe(24);
+    expect(uprightOption.grid.top).toBe(16);
     const uprightFit = cartesianFit(
       cartesianPlan(data, unlabeledContext),
       480,
@@ -250,7 +255,7 @@ describe('the period under way at the end of a time axis', () => {
     expect(horizontalBand.markArea.label.position).toBe('right');
     expect(horizontalBand.markArea.label.align).toBeUndefined();
     expect(horizontalBand.markArea.label.distance).toBe(5);
-    expect(horizontalOption.grid.right).toBeGreaterThan(16);
+    expect(horizontalOption.grid.right).toBe(16);
     const horizontalFit = cartesianFit(
       cartesianPlan(data, horizontalContext),
       480,
@@ -349,7 +354,17 @@ describe('the period under way at the end of a time axis', () => {
     expect(optionSeries[1]!.type).toBe('line');
     expect(optionSeries[1]!.data).toEqual([null, 310, 205]);
     expect(optionSeries[2]!.markArea.data[0][0].name).toBe('进行中');
-    expect(optionSeries[2]!.markArea.label.distance).toBe(22);
+    expect(optionSeries[2]!.markArea.label.distance).toBe(5);
+
+    const wideFit = cartesianFit(
+      cartesianPlan(data, ctx),
+      480,
+      260,
+      text => text.length * 10,
+    ) as Loose;
+    expect(wideFit.series[2]).toEqual({
+      markArea: { label: { distance: 22 } },
+    });
 
     // Narrow width rotates bar value labels upright, increasing the ongoing
     // caption distance; the derived slot stays empty so the patch lands on
