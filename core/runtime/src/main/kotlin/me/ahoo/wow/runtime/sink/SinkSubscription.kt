@@ -226,6 +226,8 @@ internal class SinkSubscription(
         }
         val view = entry.state()
         val streamAccess = stream.access
+        // A stream without the model's attributes is written with those of the state after it, as of its own version: a
+        // Sink that stamps follows it as any commit, whether the log's stamps reached it before it was read or not.
         val hasCurrentAccess = streamAccess != null && AccessValues.hasDeclaredNames(streamAccess, model.accessNames)
         val access = if (hasCurrentAccess) {
             streamAccess

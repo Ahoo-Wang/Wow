@@ -32,7 +32,6 @@ import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.RetryOutcome
-import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
@@ -70,9 +69,10 @@ import kotlin.time.TimeSource
  *   its walk.
  * - **The walk**: the node that holds the type's walk lease (`<group>#access-walk/<aggregate>`) pages its aggregates
  *   ([AccessWalks.aggregates], at most [AccessStampOptions.walkBatch] a page) and stamps each one's whole history with
- *   its current attributes ([stampCurrent]), one aggregate after another, each in statements of its own. After each
- *   page it records its cursor and count, so another node or a restart resumes it there; past the last page it is
- *   completed.
+ *   its current attributes ([stampCurrent]), one aggregate after another, each in statements of its own. After a
+ *   page's stamps it reads whether a commit came to each of its aggregates meanwhile, one seek each, and stamps those
+ *   once more ([walkPage]). Then it records its cursor and count, so another node or a restart resumes it there; past
+ *   the last page it is completed.
  * - **Its pace**: the walk is background work on the store the commands write to, so it takes a bounded share of it
  *   by construction ([WalkPace]): after each aggregate it waits so that its stamping took at most
  *   [AccessStampOptions.walkShare] of the time, and so that it stamps at most [AccessStampOptions.walkRate] a second.
@@ -370,9 +370,10 @@ class AccessWalking(
         val model = models.getValue(type)
         val pace = paces.computeIfAbsent(type) { WalkPace(options.walkShare, options.walkRate, time) }
         val held = WalkLease(leases, node, lease, options.leaseTtl, time, asked)
+        val run = PacedWalk(type, pace, held, gate, time)
         while (!deadline.hasPassedNow()) {
             val page = walks.aggregates(type, walk.cursor, pace.pageOf(options.walkBatch, options.interval))
-            val stamped = walkPage(type, model, page.refs, pace, held) ?: return leaseLost(type)
+            val stamped = walkPage(type, model, page.refs, run) ?: return leaseLost(type)
             val next = walk.copy(
                 cursor = page.next ?: walk.cursor,
                 walked = walk.walked + stamped,
@@ -420,37 +421,70 @@ class AccessWalking(
         return false
     }
 
-    /** Stamps one page of [refs] and flushes batched target stamps; returns null when [held] lost its lease. */
+    /**
+     * Stamps one page of [refs], then once more, as of its version by then, each aggregate a commit came to meanwhile
+     * ([movedOn]): every copy of an event ends with the attributes of the latest version, also when a commit comes while
+     * they are stamped. Returns how many it stamped, null when the [run] lost its lease.
+     *
+     * The walk stamps over what a copy's own follower (`wow.access`, a stamping Sink) compares a commit with, so the
+     * look comes after the page's last stamp. Once is enough: the walk was claimed after the last commit of another
+     * schema, so whoever compares a commit that comes later finds the current schema's attributes before it.
+     */
     private suspend fun walkPage(
         type: AggregateType,
         model: AggregateModel<*>,
         refs: List<AggregateRef>,
-        pace: WalkPace,
-        held: WalkLease,
+        run: PacedWalk,
+    ): Int? {
+        val stamps = ArrayList<AccessStamp>(refs.size)
+        val stamped = stampPage(type, model, refs, run, stamps) ?: return null
+        val moved = ArrayList<AggregateRef>()
+        for (stamp in stamps) {
+            if (run.other { movedOn(stamp.ref, stamp.asOf) }) {
+                moved += stamp.ref
+            }
+            if (!run.held.keep()) return null
+        }
+        if (moved.isNotEmpty()) {
+            stampPage(type, model, moved, run) ?: return null
+        }
+        return stamped
+    }
+
+    /** Stamps [refs] and flushes their batched target [stamps]; returns null when the [run] lost its lease. */
+    private suspend fun stampPage(
+        type: AggregateType,
+        model: AggregateModel<*>,
+        refs: List<AggregateRef>,
+        run: PacedWalk,
+        stamps: MutableList<AccessStamp> = ArrayList(refs.size),
     ): Int? {
         var stamped = 0
-        val typeTargets = targets[type].orEmpty()
-        val targetStamps = if (typeTargets.isNotEmpty()) ArrayList<AccessStamp>(refs.size) else null
         snapshots.page(type) { rewrites ->
             for (ref in refs) {
-                if (stampPaced(model, ref, pace, rewrites, held, targetStamps)) {
+                if (stampPaced(model, ref, run, rewrites, stamps)) {
                     stamped++
                 }
                 // A slow pace may hold a page longer than a share of the lease: it is renewed within the page.
-                if (!held.keep()) break
+                if (!run.held.keep()) break
             }
         }
-        if (held.lost) {
+        if (run.held.lost) {
             return null
         }
-        if (!targetStamps.isNullOrEmpty()) {
-            flushTargets(typeTargets, targetStamps)
-            if (!held.keep()) {
+        val typeTargets = targets[type].orEmpty()
+        if (typeTargets.isNotEmpty() && stamps.isNotEmpty()) {
+            flushTargets(typeTargets, stamps)
+            if (!run.held.keep()) {
                 return null
             }
         }
         return stamped
     }
+
+    /** Whether a commit came to [ref] after [version]: one seek of a key, no replay the gate would hold. */
+    private suspend fun movedOn(ref: AggregateRef, version: Int): Boolean =
+        logOf(ref.type)?.positionOf(ref, version + 1) != null
 
     private suspend fun flushTargets(typeTargets: List<AccessStamps>, stamps: List<AccessStamp>) {
         typeTargets.forEach { target -> flushTarget(target, stamps) }
@@ -478,42 +512,24 @@ class AccessWalking(
     }
 
     private fun isolatableTargetFailure(failure: Exception): Boolean {
-        if (skips == null || refused(failure)) {
+        if (skips == null || PacedWalk.refused(failure)) {
             return false
         }
         return failure !is StorageUnavailableException && failure !is StorageTimeoutException
     }
 
     /**
-     * Stamps [ref] as the walk does, its history read under the log store's query bulkhead, then waits as [pace] says,
-     * [held] renewed meanwhile; a read the bulkhead refuses presses the pace, and is tried again a period later. True
-     * when it is stamped, false when it is skipped ([skips]) or the lease was lost waiting to try again.
+     * Stamps [ref] as the walk does, its history read under the log store's query bulkhead, then waits as the pace of
+     * [run] says. True when it is stamped, false when it is skipped ([skips]) or the lease was lost waiting to try
+     * again.
      */
-    @Suppress("TooGenericExceptionCaught") // Only a refusal is the walk's to wait out; the rest is rethrown.
     private suspend fun stampPaced(
         model: AggregateModel<*>,
         ref: AggregateRef,
-        pace: WalkPace,
+        run: PacedWalk,
         rewrites: AccessSnapshots,
-        held: WalkLease,
-        targetStamps: MutableList<AccessStamp>? = null,
-    ): Boolean {
-        while (true) {
-            pace.sense { gate.pressed(ref.type) }
-            val began = time.markNow()
-            val stamped = try {
-                attempt(ref) { stampWalked(model, ref, rewrites, targetStamps) }
-            } catch (failure: Exception) {
-                if (!refused(failure)) throw failure
-                logger.debug(failure) { "The log store refused the access walk's read of $ref." }
-                pace.press()
-                if (!held.paused(WalkPace.PERIOD)) return false
-                continue
-            }
-            held.paused(pace.pause(began.elapsedNow()))
-            return stamped
-        }
-    }
+        targetStamps: MutableList<AccessStamp>,
+    ): Boolean = run.stamping { attempt(ref) { stampWalked(model, ref, rewrites, targetStamps) } }
 
     /**
      * Stamps [ref] as the walk does, its history read under the log store's query bulkhead, its snapshot rewritten
@@ -524,9 +540,8 @@ class AccessWalking(
         ref: AggregateRef,
         rewrites: AccessSnapshots = snapshots,
         targetStamps: MutableList<AccessStamp>? = null,
-    ) {
+    ): Stamped? =
         stampCurrent(model, ref, ObservedEvent.AccessStamped.Cause.WALK, walked = true, rewrites, targetStamps)
-    }
 
     /** Runs [work] on [ref], skipped as [skips] says; true when it ran. */
     private suspend fun attempt(ref: AggregateRef, work: suspend () -> Unit): Boolean =
@@ -537,7 +552,8 @@ class AccessWalking(
 
     /**
      * An operator's retry of [ref], which the walk skipped: its history stamped with its current attributes, as the
-     * walk does; true when it is, and its entry resolved. A failure that skips it leaves the entry as it is.
+     * walk does, once more when a commit came meanwhile ([walkPage]); true when it is, and its entry resolved. A failure
+     * that skips it leaves the entry as it is.
      */
     suspend fun retry(ref: AggregateRef): Boolean = retry(ref, failedAt = null) == RetryOutcome.RESOLVED
 
@@ -545,16 +561,13 @@ class AccessWalking(
         val model = models[ref.type] ?: return RetryOutcome.PARKED
         val skips = skips ?: return RetryOutcome.PARKED
         return skips.retry(ref, failedAt) {
-            stampWalked(model, ref)
+            val stamped = stampWalked(model, ref)
+            if (stamped != null && movedOn(ref, stamped.version)) {
+                stampWalked(model, ref)
+            }
             true
         }
     }
-
-    /** Whether the store did not admit the call: a bound throws [StorageBusyException] as the cause of its own error. */
-    private fun refused(failure: Throwable): Boolean =
-        generateSequence(failure) { it.cause.takeIf { cause -> cause !== it } }
-            .take(MAX_CAUSES)
-            .any { it is StorageBusyException }
 
     private fun walksOf(type: AggregateType): AccessWalks? = logOf(type) as? AccessWalks
 
@@ -565,8 +578,6 @@ class AccessWalking(
 
     @InternalWowApi
     companion object {
-        /** How deep a failure's causes are searched for a refusal. */
-        private const val MAX_CAUSES = 8
         private val logger = KotlinLogging.logger {}
     }
 }

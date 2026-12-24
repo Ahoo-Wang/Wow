@@ -67,12 +67,14 @@ internal class WalkPace(
 
     /** The wait after an aggregate whose stamping [took]: at most [share] of the time, at most [rate] a second. */
     fun pause(took: Duration): Duration {
-        val shared = took * ((1 - share) / share)
         val rated = 1.seconds / rate - took
-        val pause = maxOf(shared, rated, Duration.ZERO)
+        val pause = maxOf(rest(took), rated, Duration.ZERO)
         cycle = took + pause
         return pause
     }
+
+    /** The wait after work of the walk's that [took] and stamped no aggregate: at most [share] of the time. */
+    fun rest(took: Duration): Duration = took * ((1 - share) / share)
 
     /**
      * The aggregates of a page: as many as the last pace stamps in [interval], from 1 to [batch]; one before the first

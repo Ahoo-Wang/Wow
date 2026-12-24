@@ -49,7 +49,7 @@ object BackgroundLoopRules {
         ("admission/CommandGateway.kt" to "close") to "a close's drain, under its timeout",
         ("node/DerivingPark.kt" to "placed") to "a compare-and-set retried until the ledger takes the park or keeps it",
         ("schedule/ScheduleJobRuntime.kt" to "send") to "one command sent again until it settles",
-        ("access/AccessWalking.kt" to "stampPaced") to "one stamp tried again while the store's bulkhead refuses it",
+        ("access/PacedWalk.kt" to "paced") to "one stamp or look of a walk tried again while the store refuses it",
         ("timer/TimerRunner.kt" to "dispatch") to "the timers due in one round of the timer loop, until none is",
         ("state/SharedStateReader.kt" to "rebuild") to "one state rebuilt, by this reader or another, until it is",
         ("state/SharedStateStripe.kt" to "committedUpTo") to "a walk down one aggregate's pending versions",
