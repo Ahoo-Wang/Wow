@@ -13,7 +13,7 @@
 
 import type { AnalysisColumn, AnalysisMetric } from '../model/index.js';
 import { AggregationMetricTypes } from '../model/index.js';
-import { derivedRefs } from './dangling.js';
+import { derivedRefs } from './additive.js';
 
 /**
  * Why a metric could not go as far as it was asked: the metric it reads,

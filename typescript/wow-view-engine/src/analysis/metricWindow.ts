@@ -12,7 +12,6 @@
  */
 
 import type {
-  AnalysisDerivedExpression,
   AnalysisMetric,
   AnalysisViewConfig,
   RecordData,
@@ -20,9 +19,9 @@ import type {
 import {
   AggregationGroupTypes,
   AggregationMetricTypes,
-  DerivedExpressionTypes,
 } from '../model/index.js';
 import { filterFields } from '../filter/index.js';
+import { derivedRefs } from './additive.js';
 import { appliedWindow, bucketSpan, type DateGroup } from './timeAxis.js';
 import { withProjectedNulls } from './chartRows.js';
 
@@ -52,7 +51,7 @@ export function metricReach(
   if (!now || !Array.isArray(config.metrics)) return reach;
   for (const metric of config.metrics) {
     if (metric.type === AggregationMetricTypes.DERIVED) {
-      const read = [...operands(metric.expression)].map(alias =>
+      const read = derivedRefs(metric.expression).map(alias =>
         reach.get(alias),
       );
       if (read.includes('out')) reach.set(metric.alias, 'out');
@@ -161,7 +160,7 @@ export function bucketReach(
     for (const metric of derived)
       if (
         metric.type === AggregationMetricTypes.DERIVED &&
-        [...operands(metric.expression)].some(alias => out.has(alias))
+        derivedRefs(metric.expression).some(alias => out.has(alias))
       )
         out.add(metric.alias);
     return [...out];
@@ -172,20 +171,6 @@ function metricFilter(
   metric: AnalysisMetric,
 ): AnalysisViewConfig['filter'] | undefined {
   return 'filter' in metric ? metric.filter : undefined;
-}
-
-function* operands(expression: AnalysisDerivedExpression): Generator<string> {
-  switch (expression.type) {
-    case DerivedExpressionTypes.METRIC_REF:
-      yield expression.metric;
-      return;
-    case DerivedExpressionTypes.BINARY:
-      yield* operands(expression.left);
-      yield* operands(expression.right);
-      return;
-    default:
-      return;
-  }
 }
 
 function maxOf(one: number | null, other: number | null): number | null {

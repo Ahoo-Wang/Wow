@@ -57,7 +57,7 @@ function wallFormatter(timeZone: string): Intl.DateTimeFormat {
  * The wall-clock time of epoch `ms` in `timeZone`, encoded as epoch ms of the
  * same calendar fields in UTC. Never reads the host process's zone.
  */
-function wallMs(ms: number, timeZone: string): number {
+export function wallMs(ms: number, timeZone: string): number {
   const frac = ((ms % 1000) + 1000) % 1000;
   const parts = wallFormatter(timeZone).formatToParts(new Date(ms - frac));
   let year = 0;
@@ -67,30 +67,14 @@ function wallMs(ms: number, timeZone: string): number {
   let minute = 0;
   let second = 0;
   let era = 'AD';
-  for (const part of parts) {
-    switch (part.type) {
-      case 'era':
-        era = part.value;
-        break;
-      case 'year':
-        year = Number(part.value);
-        break;
-      case 'month':
-        month = Number(part.value);
-        break;
-      case 'day':
-        day = Number(part.value);
-        break;
-      case 'hour':
-        hour = Number(part.value) % 24;
-        break;
-      case 'minute':
-        minute = Number(part.value);
-        break;
-      case 'second':
-        second = Number(part.value);
-        break;
-    }
+  for (const { type, value } of parts) {
+    if (type === 'era') era = value;
+    else if (type === 'year') year = Number(value);
+    else if (type === 'month') month = Number(value);
+    else if (type === 'day') day = Number(value);
+    else if (type === 'hour') hour = Number(value) % 24;
+    else if (type === 'minute') minute = Number(value);
+    else if (type === 'second') second = Number(value);
   }
   const astroYear = era === 'BC' ? 1 - year : year;
   const date = new Date(0);
@@ -104,25 +88,27 @@ export function wallIn(ms: number, timeZone: string): Dayjs {
   return dayjs.utc(wallMs(ms, timeZone));
 }
 
-/**
- * Anchors a UTC-mode wall clock `wall` in `timeZone`, returning its earliest
- * real instant (or an invalid Dayjs if `wall` is invalid or overflows `Date`).
- */
-export function anchorWall(wall: Dayjs, timeZone: string): Dayjs {
-  if (!wall.isValid()) return dayjs.utc(NaN);
-  const asUtc = wall.valueOf();
+/** Anchors a wall-clock UTC epoch `asUtc` in `timeZone` (earliest reading). */
+export function anchorWallMs(asUtc: number, timeZone: string): number {
   const offsetAt = (ms: number) => wallMs(ms, timeZone) - ms;
   const before = offsetAt(Math.max(-MAX_INSTANT_MS, asUtc - DAY_MS));
   const after = offsetAt(Math.min(MAX_INSTANT_MS, asUtc + DAY_MS));
   const earlier = asUtc - before;
-  if (before === after) return dayjs.utc(earlier);
+  if (before === after) return earlier;
   if (Math.abs(earlier) <= MAX_INSTANT_MS && offsetAt(earlier) === before)
-    return dayjs.utc(earlier);
+    return earlier;
   const later = asUtc - after;
   if (Math.abs(later) <= MAX_INSTANT_MS && offsetAt(later) === after)
-    return dayjs.utc(later);
+    return later;
   // Skipped wall clock (spring-forward): shift forward by the gap, matching DateBuckets.
-  return dayjs.utc(earlier);
+  return earlier;
+}
+
+/** Anchors a UTC-mode wall clock `wall` in `timeZone`. */
+export function anchorWall(wall: Dayjs, timeZone: string): Dayjs {
+  return wall.isValid()
+    ? dayjs.utc(anchorWallMs(wall.valueOf(), timeZone))
+    : dayjs.utc(NaN);
 }
 
 /**
