@@ -68,13 +68,17 @@ export interface BulkRun {
 /**
  * One record the command did not take, and the reason why: the source's
  * words, or the action's own refusal as written (a key stays a key).
+ * @experimental
  */
 export interface BulkFailure {
   key: RecordKey;
   reason: string;
 }
 
-/** How far a command has come over the records it was handed. */
+/**
+ * How far a command has come over the records it was handed.
+ * @experimental
+ */
 export interface BulkProgress {
   total: number;
   /** Settled either way. */
@@ -82,7 +86,10 @@ export interface BulkProgress {
   failed: number;
 }
 
-/** What one command came to, once every record it started has settled. */
+/**
+ * What one command came to, once every record it started has settled.
+ * @experimental
+ */
 export interface BulkOutcome {
   title: string;
   values?: Readonly<Record<string, string>>;
@@ -120,6 +127,7 @@ export interface BulkOutcome {
  * The records a command runs over, and what a command does to them
  * afterwards: the ones still to be dealt with stay selected (`select`), the
  * rest are let go, and the view is read again.
+ * @experimental
  */
 export interface BulkSelection {
   keys: readonly RecordKey[];
@@ -128,7 +136,10 @@ export interface BulkSelection {
   refresh(): void;
 }
 
-/** The command in flight on a surface. */
+/**
+ * The command in flight on a surface.
+ * @experimental
+ */
 export interface BulkRunning {
   title: string;
   values?: Readonly<Record<string, string>>;
@@ -140,7 +151,10 @@ export interface BulkRunning {
   stopping: boolean;
 }
 
-/** A surface's one runner: its command in flight, and what the last came to. */
+/**
+ * A surface's one runner: its command in flight, and what the last came to.
+ * @experimental
+ */
 export interface ActionRunner {
   run(selection: BulkSelection, command: BulkRun): void;
   /**
@@ -172,7 +186,10 @@ export interface KeyedActionRunner extends ActionRunner {
   isFor(key: RecordKey): boolean;
 }
 
-/** Where a failure the runner reports happened. */
+/**
+ * Where a failure the runner reports happened.
+ * @experimental
+ */
 export interface ActionFailureContext {
   /** The record the command failed, or went unanswered, for. */
   key: RecordKey;

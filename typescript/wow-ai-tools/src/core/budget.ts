@@ -14,12 +14,18 @@
 import type { ToolJsonObject, ToolJsonValue } from './contract.js';
 import { setOwnKey } from './ownKeys.js';
 
-/** Default soft UTF-8 byte budget for read tool outputs (24 KiB). */
+/**
+ * Default soft UTF-8 byte budget for read tool outputs (24 KiB).
+ * @experimental
+ */
 export const DEFAULT_MAX_OUTPUT_BYTES = 24_576;
 
 const MIN_OUTPUT_BYTES = 512;
 
-/** Computes the exact UTF-8 byte length of `text` without DOM or Buffer dependencies. */
+/**
+ * Computes the exact UTF-8 byte length of `text` without DOM or Buffer dependencies.
+ * @experimental
+ */
 export function utf8ByteLength(text: string): number {
   let bytes = 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -43,7 +49,10 @@ export function utf8ByteLength(text: string): number {
   return bytes;
 }
 
-/** Computes the UTF-8 byte length of `value` serialized as JSON. */
+/**
+ * Computes the UTF-8 byte length of `value` serialized as JSON.
+ * @experimental
+ */
 export function jsonByteLength(value: ToolJsonValue): number {
   return utf8ByteLength(JSON.stringify(value));
 }
@@ -91,6 +100,7 @@ function toToolJsonValueInternal(
  * valid `Date` values as ISO strings, stringifying `bigint`, mapping
  * non-finite numbers and invalid dates to `null`, and guarding circular
  * references with `'[Circular]'`.
+ * @experimental
  */
 export function toToolJsonValue(value: unknown): ToolJsonValue {
   return toToolJsonValueInternal(value, new Set<object>());

@@ -80,7 +80,10 @@ export const INSTANCE_ACTIONS = Object.keys(
   INSTANCE_ACTION_SET,
 ) as readonly (keyof InstancePermissions)[];
 
-/** What may be done to one instance, and — when nothing may — why not. */
+/**
+ * What may be done to one instance, and — when nothing may — why not.
+ * @experimental
+ */
 export interface InstanceAbilities extends Required<InstancePermissions> {
   /**
    * True when the refusal is the view's own nature rather than the store's
@@ -120,6 +123,7 @@ export interface InstanceAbilities extends Required<InstancePermissions> {
  * everywhere) **and** the create permission of the audience the view goes
  * to: sharing puts a view in front of everyone, which is what
  * `createShared` guards, however the view came to exist.
+ * @experimental
  */
 export function instanceAbilities(
   summary: { id: string; scope?: ViewScope; stored?: boolean },

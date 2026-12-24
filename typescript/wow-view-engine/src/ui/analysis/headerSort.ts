@@ -20,7 +20,10 @@ import {
 import type { AnalysisEditorController } from '../../react/index.js';
 import { cycledSort } from '../../react/recordEdits.js';
 
-/** What the analysis table's headers read and write the sort through. */
+/**
+ * What the analysis table's headers read and write the sort through.
+ * @experimental
+ */
 export interface HeaderSorting {
   /** The order the rows on screen are in: the sort of the config that ran. */
   sort: readonly AnalysisSort[];

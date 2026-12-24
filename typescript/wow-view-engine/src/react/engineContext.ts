@@ -28,6 +28,7 @@ export const EngineContext = createContext<ViewEngine | undefined>(undefined);
  * A host's own component under a `ViewHost` reads the one engine here too —
  * a record's reading that asks a registered definition of its own
  * (`engine.definitions`), say — rather than having it threaded down.
+ * @experimental
  */
 export function useEngine(own?: ViewEngine): ViewEngine {
   const engine = useContext(EngineContext);

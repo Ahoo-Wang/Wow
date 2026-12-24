@@ -95,6 +95,7 @@ export type ViewDestination = ViewRoute | ViewNavigation;
  * `target` is the way off it was asked for; it is absent where the engine
  * asks for a link rather than a way off — a resource's or a system view's
  * place in the host's navigation (`useViewNavigation`).
+ * @experimental
  */
 export type ViewRouteOf = (
   instanceId: string | null,
@@ -147,6 +148,7 @@ export interface ViewRouter {
  * (`bind`'s `route`, looked up by `bindingOf`): what the host's `navigate`
  * is handed. Pure, and in `/testing` too, so a host's tests of its
  * bindings run the engine's own resolution.
+ * @experimental
  */
 export function resolveNavigation(
   to: ViewNavigation,

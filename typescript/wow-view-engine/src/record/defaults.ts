@@ -27,6 +27,7 @@ import { defaultKanbanSpec } from './kanban.js';
  * inventing one: a definition that `validateDefinition` accepted always has a
  * layout and a row key to build from. `limits` are the ones a host sets
  * (`ViewEngineOptions.limits`), each the default where it is absent.
+ * @experimental
  */
 export function defaultRecordConfig(
   definition: DataViewDefinition,

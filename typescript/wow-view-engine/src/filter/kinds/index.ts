@@ -37,7 +37,10 @@ export * from './reference.js';
 export * from './search.js';
 export * from './string.js';
 
-/** The kinds this package ships, in the order `FieldKindId` lists them. */
+/**
+ * The kinds this package ships, in the order `FieldKindId` lists them.
+ * @experimental
+ */
 export const BUILTIN_FIELD_KINDS: readonly FieldKind[] = [
   stringFieldKind,
   numberFieldKind,
@@ -53,6 +56,9 @@ export const BUILTIN_FIELD_KINDS: readonly FieldKind[] = [
   deletionFieldKind,
 ];
 
-/** Ready-to-use registry; extend it with `withFieldKinds`. */
+/**
+ * Ready-to-use registry; extend it with `withFieldKinds`.
+ * @experimental
+ */
 export const builtinFieldKindRegistry =
   createFieldKindRegistry(BUILTIN_FIELD_KINDS);

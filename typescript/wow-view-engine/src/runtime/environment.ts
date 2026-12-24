@@ -186,6 +186,7 @@ export const ALWAYS_VISIBLE: VisibilitySource = {
  * The default host: the ambient clock and timers, the ambient zone, and a page
  * that is always visible. `/react` replaces `visibility` with one backed by
  * `document.visibilityState`.
+ * @experimental
  */
 export function defaultRuntimeEnvironment(
   overrides: Partial<RuntimeEnvironment> = {},

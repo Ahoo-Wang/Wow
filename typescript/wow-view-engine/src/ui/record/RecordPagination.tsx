@@ -35,7 +35,10 @@ import { resultCount } from './resultCount.js';
 import { cn } from 'cn';
 import { isComposingKey } from '../kit/composing.js';
 
-/** What of a record table the pager reads and steps through. */
+/**
+ * What of a record table the pager reads and steps through.
+ * @experimental
+ */
 export type RecordPaginationTable = Pick<
   RecordTableController,
   | 'paging'
@@ -51,7 +54,10 @@ export type RecordPaginationTable = Pick<
   | 'goTo'
 >;
 
-/** Props of `RecordPagination`. */
+/**
+ * Props of `RecordPagination`.
+ * @experimental
+ */
 export interface RecordPaginationProps {
   table: RecordPaginationTable;
   /**
@@ -81,6 +87,7 @@ export interface RecordPaginationProps {
  * and the two steps out of it. The count leads because it is the answer to
  * the question the conditions above were asked; the controls follow it
  * because they are only how to see the rest of it.
+ * @experimental
  */
 export function RecordPagination({
   table,

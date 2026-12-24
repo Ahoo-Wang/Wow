@@ -26,7 +26,10 @@ import { AlertDialogContent } from '../kit/popups.js';
 import { DestructiveAction } from '../kit/variants.js';
 import { useKindWord } from '../kit/kinds.js';
 
-/** Props of `LeaveDialog`. */
+/**
+ * Props of `LeaveDialog`.
+ * @experimental
+ */
 export interface LeaveDialogProps {
   /** The headless guard from `useWorkbench`; this only draws its question. */
   leave: LeaveGuard;
@@ -43,6 +46,7 @@ export interface LeaveDialogProps {
  * An `AlertDialog`, not a `Dialog`: the edits this asks about are lost for
  * good, so Base UI keeps it open under an outside click and holds focus on
  * the two answers — staying is a decision, not the absence of one.
+ * @experimental
  */
 export function LeaveDialog({ leave }: LeaveDialogProps) {
   const messages = useViewMessages();

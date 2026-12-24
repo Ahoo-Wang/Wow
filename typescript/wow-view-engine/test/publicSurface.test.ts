@@ -131,7 +131,9 @@ describe('the public surface of each entry', () => {
     // a Wow service.
     // 68 (#10471): `permissionsForRolePreset` left: `ViewHost.rolePreset`
     // applies the bound internally and hosts do not need the helper.
-    expect(values).toHaveLength(68);
+    // 67 (#10564): `ephemeralViewStore` left: `new MemoryViewStore(...)` is
+    // the same in-memory store.
+    expect(values).toHaveLength(67);
   });
 
   /**

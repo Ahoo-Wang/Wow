@@ -118,7 +118,8 @@ class AlternativeTombstonesTest {
 
     @Test
     fun `a field back at its former type in its alternative clears the alternative's key`(@TempDir directory: File) {
-        val build = Member.EVENT.releases(
+        // A command's: an event's class gives the field up, and never reads it again at that revision (#10338).
+        val build = Member.COMMAND.releases(
             directory,
             listOf(
                 Release("10.1.0", anyOf(card("number" to STRING), BANK)),
@@ -126,9 +127,9 @@ class AlternativeTombstonesTest {
                 Release("11.1.0", anyOf(card("number" to STRING), BANK)),
             ),
         )
-        build.fields(Member.EVENT).assert().containsExactly(CARD_NUMBER)
+        build.fields(Member.COMMAND).assert().containsExactly(CARD_NUMBER)
         build.record()
-        build.fields(Member.EVENT).assert().isEmpty()
+        build.fields(Member.COMMAND).assert().isEmpty()
         build.check().assert().isZero()
     }
 
@@ -152,7 +153,7 @@ class AlternativeTombstonesTest {
 
     @Test
     fun `a wrapped alternative removed whole keeps the fields of the value it wraps`(@TempDir directory: File) {
-        val build = Member.EVENT.releases(
+        val build = Member.COMMAND.releases(
             directory,
             listOf(
                 Release(
@@ -176,7 +177,7 @@ class AlternativeTombstonesTest {
             ),
         )
         build.record()
-        build.fields(Member.EVENT).assert().containsExactlyInAnyOrder(
+        build.fields(Member.COMMAND).assert().containsExactlyInAnyOrder(
             "payment.array.anyOf[[0]=\"card\"][1].number",
             "payment.object.anyOf[\"card\"].card.number",
         )
@@ -192,11 +193,19 @@ class AlternativeTombstonesTest {
 
     @Test
     fun `generator type-id allOf part handles defaultImpl without required, cyclic refs, and ignores non-discriminator parts (#8981)`() {
+        // A property of one value, its type beside the `const` or in an `allOf` with it, is no type id's part.
+        listOf<(String) -> Map<String, Any?>>(
+            { mapOf("type" to "string", "const" to it) },
+            { mapOf("allOf" to listOf(mapOf("const" to it), STRING)) },
+        ).forEach(::onlyKindNamesASubtype)
+    }
+
+    private fun onlyKindNamesASubtype(scheme: (String) -> Map<String, Any?>) {
         val defaultCard = mapOf(
             "allOf" to listOf(
                 mapOf(
                     "type" to "object",
-                    "properties" to mapOf("scheme" to mapOf("type" to "string", "const" to "VISA")),
+                    "properties" to mapOf("scheme" to scheme("VISA")),
                 ),
                 // defaultImpl discriminator has no `required`
                 mapOf("type" to "object", "properties" to mapOf("kind" to mapOf("const" to "card"))),
@@ -217,7 +226,7 @@ class AlternativeTombstonesTest {
                     cyclicBank,
                     mapOf(
                         "type" to "object",
-                        "properties" to mapOf("scheme" to mapOf("type" to "string", "const" to "SWIFT")),
+                        "properties" to mapOf("scheme" to scheme("SWIFT")),
                     ),
                     mapOf(
                         "type" to "object",
@@ -243,11 +252,18 @@ class AlternativeTombstonesTest {
 
         private val NULLABLE_OBJECT = mapOf("type" to listOf("object", "null"), "properties" to mapOf("text" to STRING))
 
+        /** A class of [properties], one of no schema a field it lost and gives up, as an event's class has to (#10338). */
+        private fun body(vararg properties: Pair<String, Any?>): Map<String, Any?> {
+            val (lost, held) = properties.partition { it.second == null }
+            val body = mapOf("type" to "object", "properties" to held.toMap())
+            return if (lost.isEmpty()) body else body + ("x-wow-given-up" to lost.map { it.first })
+        }
+
         /** A subtype as the generator writes `include = PROPERTY`: its class's schema and its type id beside it. */
         private fun alternative(id: String, vararg properties: Pair<String, Any?>, discriminator: String = "kind") =
             mapOf(
                 "allOf" to listOf(
-                    mapOf("type" to "object", "properties" to mapOf(*properties)),
+                    body(*properties),
                     mapOf(
                         "type" to "object",
                         "properties" to mapOf(discriminator to mapOf("const" to id)),
@@ -281,7 +297,7 @@ class AlternativeTombstonesTest {
             union: (Map<String, Any?>) -> Any? = { anyOf(it, BANK) },
         ) = listOf(
             Release("10.1.0", union(card("number" to STRING))),
-            Release("11.0.0", union(card())),
+            Release("11.0.0", union(card("number" to null))),
             Release(last, union(card("number" to NULLABLE_OBJECT))),
         )
 
@@ -321,8 +337,7 @@ class AlternativeTombstonesTest {
                 "an EXISTING_PROPERTY type id, which the class holds",
                 Member.EVENT,
                 listOf(STRING, null, NULLABLE_OBJECT).zip(listOf("10.1.0", "11.0.0", "11.1.0")) { number, version ->
-                    val properties = listOfNotNull(number?.let { "number" to it }).toTypedArray()
-                    Release(version, anyOf(existing("card", *properties), existing("bank")))
+                    Release(version, anyOf(existing("card", "number" to number), existing("bank")))
                 },
                 Refusal("payment.anyOf[0].number", CARD_NUMBER),
             ),
@@ -333,7 +348,7 @@ class AlternativeTombstonesTest {
                     Release(
                         version,
                         anyOf(mapOf("type" to "null"), mapOf("\$ref" to "#/\$defs/shop.Payment")),
-                        mapOf("shop.Payment" to anyOf(number?.let { card("number" to it) } ?: card(), BANK)),
+                        mapOf("shop.Payment" to anyOf(card("number" to number), BANK)),
                     )
                 },
                 Refusal("payment.anyOf[1].number", CARD_NUMBER),
@@ -350,13 +365,13 @@ class AlternativeTombstonesTest {
             "type" to "array",
             "prefixItems" to listOf(
                 mapOf("type" to "string", "const" to id),
-                mapOf("type" to "object", "properties" to mapOf(*properties)),
+                body(*properties),
             ),
         )
 
         private fun wrapperObject(id: String, vararg properties: Pair<String, Any?>) = mapOf(
             "type" to "object",
-            "properties" to mapOf(id to mapOf("type" to "object", "properties" to mapOf(*properties))),
+            "properties" to mapOf(id to body(*properties)),
             "required" to listOf(id),
         )
 
@@ -366,7 +381,7 @@ class AlternativeTombstonesTest {
                 Member.EVENT,
                 listOf(
                     Release("10.1.0", anyOf(wrapperArray("card", "number" to STRING), wrapperArray("bank"))),
-                    Release("11.0.0", anyOf(wrapperArray("card"), wrapperArray("bank"))),
+                    Release("11.0.0", anyOf(wrapperArray("card", "number" to null), wrapperArray("bank"))),
                     Release("11.1.0", anyOf(wrapperArray("card", "number" to NULLABLE_OBJECT), wrapperArray("bank"))),
                 ),
                 Refusal("payment.anyOf[0][1].number", "payment.anyOf[[0]=\"card\"][1].number"),
@@ -384,7 +399,7 @@ class AlternativeTombstonesTest {
         )
 
         private fun issuer(bic: Any?) = anyOf(
-            alternative("visa", *listOfNotNull(bic?.let { "bic" to it }).toTypedArray()),
+            alternative("visa", "bic" to bic),
             alternative("amex"),
         )
 
@@ -410,7 +425,7 @@ class AlternativeTombstonesTest {
                         version,
                         anyOf(mapOf("\$ref" to "#/\$defs/shop.Card"), mapOf("\$ref" to "#/\$defs/shop.Bank")),
                         mapOf(
-                            "shop.Card" to (number?.let { card("number" to it) } ?: card()),
+                            "shop.Card" to card("number" to number),
                             "shop.Bank" to BANK,
                         ),
                     )
@@ -422,7 +437,7 @@ class AlternativeTombstonesTest {
                 Member.EVENT,
                 listOf(STRING, null, NULLABLE_OBJECT).zip(listOf("10.1.0", "11.0.0", "11.1.0")) { value, version ->
                     val tree = mapOf("\$ref" to "#/\$defs/shop.Tree")
-                    val leaf = alternative("leaf", *listOfNotNull(value?.let { "value" to it }).toTypedArray())
+                    val leaf = alternative("leaf", "value" to value)
                     val node = alternative("node", "children" to mapOf("type" to "array", "items" to tree))
                     Release(version, tree, mapOf("shop.Tree" to anyOf(leaf, node)))
                 },
@@ -430,7 +445,7 @@ class AlternativeTombstonesTest {
             ),
             row(
                 "an alternative removed whole, which another reads, then back",
-                Member.EVENT,
+                Member.COMMAND,
                 listOf(
                     Release("10.1.0", anyOf(card("number" to STRING), BANK, OPEN)),
                     Release("11.0.0", anyOf(BANK, OPEN)),
@@ -443,8 +458,7 @@ class AlternativeTombstonesTest {
         /** A field [removed] from the alternative whose type id is [id] beside `card`, then back as an object. */
         private fun lostAndBackBeside(id: String) = listOf(STRING, null, NULLABLE_OBJECT)
             .zip(listOf("10.1.0", "11.0.0", "11.1.0")) { number, version ->
-                val properties = listOfNotNull(number?.let { "number" to it }).toTypedArray()
-                Release(version, anyOf(card("number" to STRING), alternative(id, *properties)))
+                Release(version, anyOf(card("number" to STRING), alternative(id, "number" to number)))
             }
 
         /** [alternative] beside a `const` every subtype holds with the same value: a one-value enum, not a type id. */
@@ -494,7 +508,7 @@ class AlternativeTombstonesTest {
             ),
             row(
                 "control: hand-written union with two distinct consts and no allOf type-id part is not entered (#8981)",
-                Member.EVENT,
+                Member.COMMAND,
                 handWrittenConstUnion(withSecondConst = true),
                 null,
             ),
@@ -502,10 +516,10 @@ class AlternativeTombstonesTest {
 
         private fun enumBesideTypeId(existing: Boolean): List<Release> =
             listOf(STRING, null, NULLABLE_OBJECT).zip(listOf("10.1.0", "11.0.0", "11.1.0")) { number, version ->
-                val cardProps = listOfNotNull(
+                val cardProps = arrayOf(
                     "scheme" to mapOf("type" to "string", "const" to "VISA"),
-                    number?.let { "number" to it },
-                ).toTypedArray()
+                    "number" to number,
+                )
                 val bankProps = arrayOf(
                     "iban" to STRING,
                     "scheme" to mapOf("type" to "string", "const" to "SWIFT"),
@@ -520,7 +534,7 @@ class AlternativeTombstonesTest {
                 val cardProps = buildMap<String, Any?> {
                     put("kind", mapOf("const" to "card"))
                     if (withSecondConst) put("scheme", mapOf("const" to "VISA"))
-                    if (number != null) put("number", number)
+                    put("number", number)
                 }
                 val bankProps = buildMap<String, Any?> {
                     put("kind", mapOf("const" to "bank"))
@@ -529,8 +543,8 @@ class AlternativeTombstonesTest {
                 Release(
                     version,
                     anyOf(
-                        mapOf("type" to "object", "properties" to cardProps),
-                        mapOf("type" to "object", "properties" to bankProps),
+                        body(*cardProps.toList().toTypedArray()),
+                        body(*bankProps.toList().toTypedArray()),
                     ),
                 )
             }
@@ -541,7 +555,7 @@ class AlternativeTombstonesTest {
                 Member.EVENT,
                 lostAndBack().dropLast(1) + Release(
                     "11.1.0",
-                    anyOf(card(), alternative("bank", "iban" to STRING, "number" to NULLABLE_OBJECT)),
+                    anyOf(card("number" to null), alternative("bank", "iban" to STRING, "number" to NULLABLE_OBJECT)),
                 ),
                 null,
             ),
@@ -553,7 +567,7 @@ class AlternativeTombstonesTest {
             ),
             row(
                 "control: alternatives with no type id are not entered",
-                Member.EVENT,
+                Member.COMMAND,
                 lostAndBack { anyOf((it["allOf"] as List<*>).first(), mapOf("type" to "string")) },
                 null,
             ),

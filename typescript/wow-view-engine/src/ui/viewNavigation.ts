@@ -31,7 +31,10 @@ import { useSay } from './kit/MessagesProvider.js';
 import { useEngine } from '../react/engineContext.js';
 import { useBindings, useViewRouter } from './workbench/ViewEngineProvider.js';
 
-/** One system view (or system board) of a resource, as a link. */
+/**
+ * One system view (or system board) of a resource, as a link.
+ * @experimental
+ */
 export interface ViewNavigationView {
   /** Its instance id (`system:<definition>:<view>`). */
   id: string;
@@ -43,7 +46,10 @@ export interface ViewNavigationView {
   current: boolean;
 }
 
-/** One resource the host routes to, as a place of its navigation. */
+/**
+ * One resource the host routes to, as a place of its navigation.
+ * @experimental
+ */
 export interface ViewNavigationItem {
   /** The definition's id. */
   id: string;
@@ -94,6 +100,7 @@ function onPath(location: ViewLocation | undefined, path: string): boolean {
  * in the words in force, so a change of language redraws it, and a
  * resource registered or bound differently changes it. `current` reads
  * the router's address; with no router, nothing is current.
+ * @experimental
  */
 export function useViewNavigation(): readonly ViewNavigationItem[] {
   const engine = useEngine();

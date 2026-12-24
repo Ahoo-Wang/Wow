@@ -40,6 +40,7 @@ interface Holding {
 /**
  * The scope a view is held by, or the one in force: what is opened from it runs
  * under, so that nothing opened from a held view is wider than its page.
+ * @experimental
  */
 export function scopeHandedOn(runtime: {
   readonly scopeFilter: FilterTree | null;

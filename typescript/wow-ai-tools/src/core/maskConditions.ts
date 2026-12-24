@@ -21,7 +21,10 @@
 
 import type { ToolJsonValue } from './contract.js';
 
-/** Whether a reader is withheld the values of the field at `path`. */
+/**
+ * Whether a reader is withheld the values of the field at `path`.
+ * @experimental
+ */
 export type WithholdsPath = (path: string) => boolean;
 
 /** The members of a condition that carry a value of its field. */

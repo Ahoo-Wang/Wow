@@ -68,7 +68,7 @@ import {
   type SelectionAnchor,
 } from './recordSelection.js';
 
-/** How {@link RecordTableController.toggle} treats the rows around one. */
+/** How {@link RecordTableController.toggle} treats the rows around one. @experimental */
 export interface ToggleSelectionOptions {
   /**
    * Extend from the anchor — the row the last plain toggle landed on — to
@@ -79,7 +79,7 @@ export interface ToggleSelectionOptions {
   range?: boolean;
 }
 
-/** How {@link RecordTableController.toggleSort} treats the other columns. */
+/** How {@link RecordTableController.toggleSort} treats the other columns. @experimental */
 export interface ToggleSortOptions {
   /** Make the cycled field the whole sort rather than joining it. */
   exclusive?: boolean;
@@ -87,7 +87,7 @@ export interface ToggleSortOptions {
 
 /**
  * What `useRecordTable` answers: the columns, rows, paging, selection and sort
- * of the record view on screen.
+ * of the record view on screen. @experimental
  */
 export interface RecordTableController {
   /** Columns of the result on screen, which follow the executed config. */
@@ -396,7 +396,7 @@ const NO_CARD_SPEC: RecordCardSpec = { title: '', fields: [] };
  * Rows and columns come from the last successful result rather than the draft,
  * because the kernel projected them from the config that ran. Changing columns
  * therefore applies immediately, and so does a sort while nothing else waits
- * (`toggleSort`); changing a filter waits for submit.
+ * (`toggleSort`); changing a filter waits for submit. @experimental
  */
 export function useRecordTable(
   runtime: RecordViewRuntime | null,

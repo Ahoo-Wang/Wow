@@ -13,6 +13,7 @@
 
 import type { ViewInstance, ViewPreferences } from './instance.js';
 
+/** @experimental */
 export type ViewStoreErrorCode =
   /** The expected revision no longer matches. */
   | 'CONFLICT'
@@ -31,6 +32,7 @@ export type ViewStoreErrorCode =
    */
   | 'UNSUPPORTED';
 
+/** @experimental */
 export const VIEW_STORE_ERROR_CODES: readonly ViewStoreErrorCode[] = [
   'CONFLICT',
   'NOT_FOUND',
@@ -49,6 +51,7 @@ export const VIEW_STORE_ERROR_CODES: readonly ViewStoreErrorCode[] = [
  * It lives in `model` rather than next to the port because both sides of the
  * port speak it: a store raises it, and the runtime classifies a write outcome
  * by it without depending on any store implementation.
+ * @experimental
  */
 export class ViewStoreError extends Error {
   readonly code: ViewStoreErrorCode;
@@ -137,6 +140,7 @@ export class ViewStoreError extends Error {
  * that arrived carrying an instance was read as preferences all the way to
  * the screen. A store fills in the one its own write was about, and nothing
  * downstream has to guess.
+ * @experimental
  */
 export interface ConflictingState {
   instance?: ViewInstance;
@@ -150,6 +154,7 @@ export interface ConflictingState {
  * stray `{ code: 'NOT_FOUND' }` from an HTTP library out. Every guard of
  * the engine's errors reads them so (`isViewWriteError`,
  * `isViewCommandError`, `isExportCancelledError`, `isActionInputError`).
+ * @experimental
  */
 export function isViewStoreError(error: unknown): error is ViewStoreError {
   if (!isNamedError(error, 'ViewStoreError')) return false;
@@ -164,6 +169,7 @@ export function isViewStoreError(error: unknown): error is ViewStoreError {
  * Whether `error` is an error of this `name` — the rule every guard of the
  * engine's errors keeps, rather than `instanceof`, which a second install of
  * the package (or a bundle that inlined one) fails.
+ * @experimental
  */
 export function isNamedError(error: unknown, name: string): boolean {
   return (

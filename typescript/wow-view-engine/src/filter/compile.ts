@@ -78,6 +78,7 @@ export function askedConfig<C extends { filter: FilterTree }>(
 /**
  * When a filter is evaluated, and in which zone. Relative conditions are
  * resolved here rather than by the backend, so a compilation is reproducible.
+ * @experimental
  */
 export interface FilterCompileContext {
   now: Date;
@@ -93,6 +94,7 @@ export interface FilterCompileContext {
  * node at all is skipped rather than thrown on, the way a blank leaf is: the
  * validator has already refused the tree, and a compiler that threw on the
  * same input would only turn one report into a crash.
+ * @experimental
  */
 export function compileFilter(
   fields: readonly FieldDefinition[],

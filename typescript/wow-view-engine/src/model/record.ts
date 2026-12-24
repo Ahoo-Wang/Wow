@@ -57,6 +57,7 @@ export interface RecordSort {
  * store, so `pinned` may be `'left'`, `'top'` or a number — read through
  * here every one of them reads as "not pinned", and `validateRecord`
  * reports the value separately so it is fixable rather than silent.
+ * @experimental
  */
 export function columnPinned(value: unknown): boolean {
   return value === true;
@@ -70,6 +71,7 @@ export function columnPinned(value: unknown): boolean {
  * a config from a store may carry anything under that name. Read through
  * here, a config written before the member existed reads as all visible,
  * which is what it always was.
+ * @experimental
  */
 export function columnHidden(value: unknown): boolean {
   return value === true;

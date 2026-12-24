@@ -25,9 +25,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
 
 /**
- * Verifies [pinReadCommitted] probes `getTransactionIsolation()` at most once per underlying physical connection when
- * it borrows at `READ COMMITTED` or `TRANSACTION_NONE`, and always pins and restores connections that borrow at a
- * stricter isolation level.
+ * Verifies [pinReadCommitted] of a borrow that asks nothing about the commits ([PostgresCommitCheckTest] has those that
+ * do) probes `getTransactionIsolation()` at most once per underlying physical connection when it borrows at
+ * `READ COMMITTED` or `TRANSACTION_NONE`, and always pins and restores connections that borrow at a stricter isolation
+ * level.
  */
 class PostgresConnectionsTest {
     @Test
@@ -50,7 +51,7 @@ class PostgresConnectionsTest {
         }
 
         repeat(5) {
-            dataSource.autoCommitted { "ok" }.assert().isEqualTo("ok")
+            dataSource.autoCommitted(durable = false) { "ok" }.assert().isEqualTo("ok")
         }
         isolationChecks.get().assert().isEqualTo(1)
 
@@ -65,8 +66,8 @@ class PostgresConnectionsTest {
                 Connection.TRANSACTION_READ_COMMITTED
             }
         }
-        pinReadCommitted(otherProxy).assert().isNull()
-        pinReadCommitted(otherProxy).assert().isNull()
+        pinReadCommitted(otherProxy, commits = null).assert().isNull()
+        pinReadCommitted(otherProxy, commits = null).assert().isNull()
         otherChecks.get().assert().isEqualTo(1)
     }
 
@@ -79,8 +80,8 @@ class PostgresConnectionsTest {
                 Connection.TRANSACTION_READ_COMMITTED
             }
         }
-        pinReadCommitted(direct).assert().isNull()
-        pinReadCommitted(direct).assert().isNull()
+        pinReadCommitted(direct, commits = null).assert().isNull()
+        pinReadCommitted(direct, commits = null).assert().isNull()
         directChecks.get().assert().isEqualTo(1)
         verify(exactly = 0) { direct.isWrapperFor(any()) }
 
@@ -93,8 +94,8 @@ class PostgresConnectionsTest {
                 Connection.TRANSACTION_NONE
             }
         }
-        pinReadCommitted(noneConn).assert().isNull()
-        pinReadCommitted(noneConn).assert().isNull()
+        pinReadCommitted(noneConn, commits = null).assert().isNull()
+        pinReadCommitted(noneConn, commits = null).assert().isNull()
         noneChecks.get().assert().isEqualTo(1)
 
         // SQLException from isWrapperFor falls back to the wrapper connection's identity.
@@ -106,8 +107,8 @@ class PostgresConnectionsTest {
                 Connection.TRANSACTION_READ_COMMITTED
             }
         }
-        pinReadCommitted(throwingWrapper).assert().isNull()
-        pinReadCommitted(throwingWrapper).assert().isNull()
+        pinReadCommitted(throwingWrapper, commits = null).assert().isNull()
+        pinReadCommitted(throwingWrapper, commits = null).assert().isNull()
         throwingWrapperChecks.get().assert().isEqualTo(1)
 
         // A wrapper whose unwrap returns null also falls back cleanly to the wrapper's identity.
@@ -120,8 +121,8 @@ class PostgresConnectionsTest {
                 Connection.TRANSACTION_READ_COMMITTED
             }
         }
-        pinReadCommitted(nullUnwrap).assert().isNull()
-        pinReadCommitted(nullUnwrap).assert().isNull()
+        pinReadCommitted(nullUnwrap, commits = null).assert().isNull()
+        pinReadCommitted(nullUnwrap, commits = null).assert().isNull()
         nullUnwrapChecks.get().assert().isEqualTo(1)
     }
 
@@ -146,7 +147,7 @@ class PostgresConnectionsTest {
             every { connection } answers { borrowProxy(Connection.TRANSACTION_REPEATABLE_READ) }
         }
         repeat(3) {
-            repeatableSource.autoCommitted { "ok" }.assert().isEqualTo("ok")
+            repeatableSource.autoCommitted(durable = false) { "ok" }.assert().isEqualTo("ok")
         }
         checks.get().assert().isEqualTo(3)
         setCalls.assert().containsExactly(

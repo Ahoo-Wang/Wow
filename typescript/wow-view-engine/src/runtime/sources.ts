@@ -22,6 +22,7 @@ import type { ViewSource } from './source.js';
  * A mandatory filter injected into every query of a {@link scopedSource},
  * either static or evaluated per call. Returning `undefined` leaves the
  * caller's filter unchanged; throwing rejects the query before it runs.
+ * @experimental
  */
 export type SourceScope =
   FilterExpression | (() => FilterExpression | undefined);
@@ -61,6 +62,7 @@ function forwarded(
  * Wraps a {@link ViewSource} so every `paged`, `cursor`, and `aggregate` call
  * is constrained by an immutable mandatory filter that never enters the view's
  * editable filter bar or saved config.
+ * @experimental
  */
 export function scopedSource(base: ViewSource, scope: SourceScope): ViewSource {
   return {
@@ -89,7 +91,10 @@ export function scopedSource(base: ViewSource, scope: SourceScope): ViewSource {
   };
 }
 
-/** Options for {@link snapshotSource}. */
+/**
+ * Options for {@link snapshotSource}.
+ * @experimental
+ */
 export interface SnapshotSourceOptions<T extends object = object> {
   /**
    * When `true`, omits `projection` on `paged` and `cursor` queries so full
@@ -126,6 +131,7 @@ function adjustProjection(
 /**
  * Wraps a snapshot {@link ViewSource} with optional projection control
  * (`fullRecords`, `extraFields`) and a per-record `normalizeRecord` hook.
+ * @experimental
  */
 export function snapshotSource<T extends object = object>(
   base: ViewSource,

@@ -62,6 +62,7 @@ const TEXT_CELL = 'fve:max-w-[var(--fve-record-text-max-w,24rem)]';
  *
  * Nothing else differs, which is the point of there being one function: a
  * card's status is the same badge as the column it was folded out of.
+ * @experimental
  */
 export type CellSurface = 'table' | 'card' | 'detail';
 
@@ -78,6 +79,7 @@ export type CellSurface = 'table' | 'card' | 'detail';
  * rendering — a date in the
  * surface's zone, a number in its format, a boolean in the catalogue's
  * words.
+ * @experimental
  */
 export function cellValue(
   value: unknown,

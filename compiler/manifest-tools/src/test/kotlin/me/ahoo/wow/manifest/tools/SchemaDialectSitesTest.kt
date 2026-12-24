@@ -57,6 +57,7 @@ class SchemaDialectSitesTest {
         SchemaCompatibility.IGNORED.assert().containsExactlyInAnyOrderElementsOf(
             SchemaShapes.ANNOTATIONS + setOf(
                 "\$schema", "\$id", "\$defs", "x-wow-index", "x-wow-text", "x-wow-class", "uniqueItems",
+                "x-wow-given-up", "x-wow-json-alias", "x-wow-json-reader",
             ),
         )
         SchemaCompatibility.QUERY_SEMANTICS.assert().containsExactlyInAnyOrder(

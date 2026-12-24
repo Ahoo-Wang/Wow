@@ -53,12 +53,14 @@ import { buildTextResolver, isRecordObject, toToolJsonObject } from './text.js';
 /**
  * Structured telemetry event emitted per tool invocation (re-exported from
  * `@ahoo-wang/wow-ai-tools/client`).
+ * @experimental
  */
 export type WowToolObservation = ClientWowToolObservation;
 
 /**
  * Telemetry callback invoked safely per tool invocation (re-exported from
  * `@ahoo-wang/wow-ai-tools/client`).
+ * @experimental
  */
 export type WowToolObserver = ClientWowToolObserver;
 

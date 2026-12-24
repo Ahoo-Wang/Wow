@@ -18,7 +18,10 @@ import { IconButton } from './IconButton.js';
 import { useViewMessages } from './MessagesProvider.js';
 import { isComposingKey } from './composing.js';
 
-/** Whether a surface fills the screen, and the one way to change it. */
+/**
+ * Whether a surface fills the screen, and the one way to change it.
+ * @experimental
+ */
 export interface ViewExpansion {
   expanded: boolean;
   toggle(): void;
@@ -266,6 +269,7 @@ function fitToViewport(element: HTMLElement, view: Window): void {
  * @param toggleRef the control that opened it, which focus goes back to
  * @param enabled false while there is nothing to expand, which also ends an
  *   expansion already in force rather than holding it for later
+ * @experimental
  */
 export function useViewExpansion(
   target: RefObject<HTMLElement | null>,

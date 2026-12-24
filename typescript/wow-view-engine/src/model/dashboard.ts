@@ -96,7 +96,10 @@ export const DASHBOARD_FILTER_KINDS = {
   search: ['search'],
 } as const satisfies Record<DashboardFilterType, readonly FieldKindId[]>;
 
-/** The six types, in the order a choice among them is offered. */
+/**
+ * The six types, in the order a choice among them is offered.
+ * @experimental
+ */
 export const DASHBOARD_FILTER_TYPES: readonly DashboardFilterType[] = [
   'date',
   'text',
@@ -111,6 +114,7 @@ export const DASHBOARD_FILTER_TYPES: readonly DashboardFilterType[] = [
  * six — an array, a metadata handle, one a host added. A filter
  * of such a kind still works, as a family of one: it wires to fields of
  * that very kind and is asked the way the kind asks (`sameFilterType`).
+ * @experimental
  */
 export function filterTypeOf(kind: unknown): DashboardFilterType | null {
   for (const type of DASHBOARD_FILTER_TYPES)
@@ -184,16 +188,26 @@ export interface DashboardPanelBase {
  * A config says which grid its numbers are in (`DashboardViewConfig.columns`)
  * rather than leaving a reader to guess from the widest panel: a board whose
  * panels all sit in the left half reads the same either way.
+ * @experimental
  */
 export const DASHBOARD_GRID_COLUMNS: DashboardViewConfig['columns'] = 24;
 
-/** Characters one markdown panel may hold; a config arrives from a store. */
+/**
+ * Characters one markdown panel may hold; a config arrives from a store.
+ * @experimental
+ */
 export const MAX_MARKDOWN_LENGTH = 20_000;
 
-/** Characters one heading panel may hold: a section title, one line. */
+/**
+ * Characters one heading panel may hold: a section title, one line.
+ * @experimental
+ */
 export const MAX_HEADING_LENGTH = 200;
 
-/** Links one links panel may hold. */
+/**
+ * Links one links panel may hold.
+ * @experimental
+ */
 export const MAX_PANEL_LINKS = 50;
 
 /** Tabs one dashboard may hold. */
@@ -215,6 +229,7 @@ export const DASHBOARD_WIDTHS: readonly DashboardWidth[] = ['fixed', 'full'];
  * The width a config lays its board out at. It is `fixed` where the config
  * says so and `full` otherwise — with no `width`, or a value this release
  * does not know, which admission reports (`dashboard.width.unknown`).
+ * @experimental
  */
 export function boardWidth(config: { width?: unknown }): DashboardWidth {
   return config.width === 'fixed' ? 'fixed' : 'full';
@@ -377,6 +392,7 @@ export type PanelClick =
  * - `filter` — this board's filter of that name, as the reader has it at
  *   the press (「这块板的〈筛选〉」, approved 2026-09-23): its value, which is
  *   its default until a reader sets another; one left blank sends nothing.
+ * @experimental
  */
 export type DashboardValueSource = { dimension: string } | { filter: string };
 

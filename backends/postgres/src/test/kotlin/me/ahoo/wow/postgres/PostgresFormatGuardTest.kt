@@ -58,6 +58,7 @@ class PostgresFormatGuardTest {
         registeredAggregates: List<String> = emptyList(),
         formatQueries: AtomicInteger = AtomicInteger(),
     ): Connection = mockk(relaxed = true) {
+        answersSession()
         every { autoCommit } returns true
         every { prepareStatement(any<String>()) } answers {
             val sql = firstArg<String>()

@@ -20,7 +20,10 @@ import { newRequestId } from '../../runtime/requestId.js';
 import type { ViewEngine } from '../../runtime/viewEngine.js';
 import type { ViewPermissions } from '../../store/ViewStore.js';
 
-/** The manager's hold on a dataset's wording; see `ViewManagerController.wording`. */
+/**
+ * The manager's hold on a dataset's wording; see `ViewManagerController.wording`.
+ * @experimental
+ */
 export interface ManagedWording {
   /** The editor in force: what the fields are, what they are called now. */
   editor: DatasetWordingEditor;

@@ -15,8 +15,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   defaultRecordConfig,
   emptyPreferences,
-  ephemeralViewStore,
   localViewStore,
+  MemoryViewStore,
   probeRemoteViewStoreCapabilities,
   systemInstanceId,
   viewPermissionsFromCapabilities,
@@ -51,10 +51,10 @@ function sampleInstance(id: string, title: string): ViewInstance {
   };
 }
 
-describe('ephemeralViewStore (Tier 0)', () => {
-  it('stores views purely in memory with optional seed data', async () => {
-    const seed = [sampleInstance('v-seed', 'Seed View')];
-    const store = ephemeralViewStore({ seed });
+describe('MemoryViewStore (Tier 0)', () => {
+  it('stores views purely in memory with optional initial instances', async () => {
+    const instances = [sampleInstance('v-seed', 'Seed View')];
+    const store = new MemoryViewStore({ instances });
     const listed = await store.list(ordersDefinition().id);
     expect(listed.items.map(item => item.id)).toEqual(['v-seed']);
 
@@ -73,12 +73,11 @@ describe('ephemeralViewStore (Tier 0)', () => {
 });
 
 describe('localViewStore (Tier 1)', () => {
-  it('persists views under namespace, seeds only when empty, and supports portable exportBundle/importBundle', async () => {
+  it('persists views under namespace, seeds only when empty, and supports exportBundle/importBundle', async () => {
     const backing = fakeStorage();
-    const seed = [sampleInstance('v-1', 'Default Orders')];
+    const instances = [sampleInstance('v-1', 'Default Orders')];
     const storeA = localViewStore('retail-app', {
-      portable: true,
-      seed,
+      instances,
       storage: backing.storage,
       events: null,
     });
@@ -99,8 +98,7 @@ describe('localViewStore (Tier 1)', () => {
 
     // A second store on the same namespace reads persisted state instead of re-seeding
     const storeB = localViewStore('retail-app', {
-      portable: true,
-      seed: [sampleInstance('v-other', 'Should Not Overwrite')],
+      instances: [sampleInstance('v-other', 'Should Not Overwrite')],
       storage: backing.storage,
       events: null,
     });
@@ -121,7 +119,6 @@ describe('localViewStore (Tier 1)', () => {
 
     const backing2 = fakeStorage();
     const storeC = localViewStore('retail-app-copy', {
-      portable: true,
       storage: backing2.storage,
       events: null,
     });
@@ -207,18 +204,9 @@ describe('localViewStore (Tier 1)', () => {
     ]);
   });
 
-  it('refuses exportBundle/importBundle when portable is false and rejects malformed bundles', () => {
+  it('rejects malformed bundles', () => {
     const backing = fakeStorage();
-    const locked = localViewStore('locked-ns', {
-      portable: false,
-      storage: backing.storage,
-      events: null,
-    });
-    expect(() => locked.exportBundle()).toThrow(/portable/i);
-    expect(() => locked.importBundle('{}')).toThrow(/portable/i);
-
     const portable = localViewStore('portable-ns', {
-      portable: true,
       storage: backing.storage,
       events: null,
     });

@@ -15,7 +15,8 @@
  * `@ahoo-wang/wow-view-engine/spi`: experimental headless extension primitives
  * for companion packages such as `@ahoo-wang/wow-ai-tools`.
  *
- * Loads zero React and zero UI code. Every export is marked `@experimental` and
+ * Loads zero React and zero UI code. Every export (except `MetricFunction` and
+ * `NewFilter`, which the root entry also exports) is marked `@experimental` and
  * may narrow or change in minor releases as higher-level runtime facades settle.
  */
 export { valueCandidateField } from './analysis/candidates.js';

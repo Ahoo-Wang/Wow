@@ -219,7 +219,10 @@ export interface InstancePermissions {
   changeAudience?: boolean;
 }
 
-/** An empty preference record, which is what an untouched definition has. */
+/**
+ * An empty preference record, which is what an untouched definition has.
+ * @experimental
+ */
 export function emptyPreferences(): ViewPreferences {
   return { order: [], defaultInstanceId: null, revision: '0' };
 }

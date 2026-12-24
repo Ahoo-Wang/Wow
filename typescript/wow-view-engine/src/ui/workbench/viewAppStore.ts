@@ -36,7 +36,7 @@ import {
   type CapabilityAwareViewStore,
   type ViewStoreCapabilitiesSnapshot,
 } from '../../runtime/viewStoreCapabilities.js';
-import { ephemeralViewStore } from '../../store/ephemeralViewStore.js';
+import { MemoryViewStore } from '../../store/MemoryViewStore.js';
 import {
   localViewStore,
   type LocalViewStoreOptions,
@@ -311,7 +311,7 @@ export function appStoreOf(options: WowViewAppOptions): AppStore {
     name = namespace,
     more: LocalViewStoreOptions = {},
   ): DecidedStore => {
-    const store = localViewStore(name, { portable: true, ...more });
+    const store = localViewStore(name, more);
     // One made after the app was disposed is let go at once.
     if (disposing.signal.aborted) store.dispose();
     else
@@ -320,10 +320,8 @@ export function appStoreOf(options: WowViewAppOptions): AppStore {
       });
     return { store, tier: 'local', capabilities: null };
   };
-  const ephemeral = (
-    seed?: Parameters<typeof ephemeralViewStore>[0],
-  ): DecidedStore => ({
-    store: ephemeralViewStore(seed),
+  const ephemeral = (seed?: readonly ViewInstance[]): DecidedStore => ({
+    store: new MemoryViewStore(seed ? { instances: [...seed] } : {}),
     tier: 'ephemeral',
     capabilities: null,
   });
@@ -336,17 +334,14 @@ export function appStoreOf(options: WowViewAppOptions): AppStore {
 
   if (spec === 'ephemeral') return known(ephemeral());
   if (spec === 'local') return known(local());
-  // With no remote store there is nothing a probe could choose.
-  if (spec === 'auto') return known(local());
   if (isViewStore(spec)) return givenStore(spec, disposing.signal, dispose);
-  if (spec.kind === 'ephemeral') return known(ephemeral({ seed: spec.seed }));
+  if (spec.kind === 'ephemeral') return known(ephemeral(spec.seed));
 
   const browser = () => {
-    const { storage, events, portable } = spec;
+    const { storage, events } = spec;
     const seed = spec.kind === 'local' ? spec.seed : undefined;
     return local(spec.namespace ?? namespace, {
-      ...(portable === undefined ? {} : { portable }),
-      ...(seed ? { seed } : {}),
+      ...(seed ? { instances: [...seed] } : {}),
       ...(storage ? { storage } : {}),
       ...(events === undefined ? {} : { events }),
     });
@@ -356,7 +351,6 @@ export function appStoreOf(options: WowViewAppOptions): AppStore {
   const fallback = () =>
     spec.fallback === 'ephemeral' ? ephemeral() : browser();
   const { remote } = spec;
-  if (!remote) return known(fallback());
   return chosenStore(async () => {
     const capabilities = await capabilitiesOf(
       probing =>

@@ -25,6 +25,7 @@ const NONE_MISSING: readonly string[] = [];
 
 /**
  * Options for {@link useDatasets}.
+ * @experimental
  */
 export interface UseDatasetsOptions {
   /** Optional discovery tag filter (`GET /wow/dataset?tag=<tag>`). */
@@ -37,6 +38,7 @@ export interface UseDatasetsOptions {
 
 /**
  * Return value of {@link useDatasets}.
+ * @experimental
  */
 export interface UseDatasetsReturn {
   /** The datasets visible to the caller; empty until loaded. */
@@ -66,6 +68,7 @@ export interface UseDatasetsReturn {
  *
  * @param client - The {@link DatasetClient} to fetch through, or `null`/`undefined` to stay idle
  * @param options - Optional tag filter, enable flag, and request options
+ * @experimental
  */
 export function useDatasets(
   client: DatasetClient | null | undefined,

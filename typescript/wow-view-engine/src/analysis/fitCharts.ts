@@ -32,6 +32,7 @@ import { isAdditiveMetric, readsOffSums } from './additive.js';
 /**
  * Whether a chart type can draw the analysis as it stands, and why not when it
  * cannot.
+ * @experimental
  */
 export interface ChartFit {
   available: boolean;
@@ -47,7 +48,10 @@ export interface ChartFit {
   recommended?: true;
 }
 
-/** The shape a chart is fitted to: what there is to draw. */
+/**
+ * The shape a chart is fitted to: what there is to draw.
+ * @experimental
+ */
 export interface ChartShape {
   groups: readonly AnalysisGroup[];
   metrics: readonly AnalysisMetric[];
@@ -87,6 +91,7 @@ export interface ChartShape {
  * Each type answers with its family's fit (`CHART_FAMILIES` in
  * `chartFamilies.ts`), which is `validateChart`'s rules read forward; a
  * table draws anything and is not among them.
+ * @experimental
  */
 export function fitCharts(shape: ChartShape): Record<ChartType, ChartFit> {
   const facts = shapeFacts(shape);

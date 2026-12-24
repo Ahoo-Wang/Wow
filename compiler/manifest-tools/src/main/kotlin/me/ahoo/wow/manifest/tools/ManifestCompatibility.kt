@@ -60,9 +60,14 @@ enum class ChangeKind {
 /**
  * One difference between a baseline Manifest and the current one: where it is ([path], keyed by names, as
  * `contexts[shop].aggregates[cart].commands[AddItem].schema.items[].quantity`), whether it keeps the contract
- * ([kind]), and what changed.
+ * ([kind]), and what changed. No flag records a [pinned] one, of what a stored event reads at its revision (#10338).
  */
-data class ManifestChange(val kind: ChangeKind, val path: String, val description: String) {
+data class ManifestChange(
+    val kind: ChangeKind,
+    val path: String,
+    val description: String,
+    val pinned: Boolean = false,
+) {
     override fun toString(): String = "$kind $path: $description"
 }
 
@@ -137,9 +142,10 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   current revision: raising the revision (with an `@Upgrade` from each earlier one) only reads the service's own old
  *   records. So no revision turns a breaking change additive. A lowered revision leaves the records stored at the
  *   higher one unreadable, and so does an event's shape at the same revision that its class refuses a stored record
- *   of (a type or a range narrowed, an enum value removed, a field made required): no version reads them again. A
- *   field removed or an object closed is not one, since Wow's JSON ignores a name the class does not have: it breaks
- *   the event's readers alone. A state's shape never leaves anything unreadable: a snapshot that no longer reads is
+ *   of (a type or a range narrowed, an enum value removed, a field made required): no version reads them again. Wow's
+ *   JSON leaves out a name a class does not have, without a word, so what an event reads is fixed at its revision too
+ *   (`EventRead`, #10338): a field removed or an object closed is unreadable, but for one its class gives up or renames
+ *   whole, and so is a field added that a node of the release before would leave out unknown. A state's shape never leaves anything unreadable: a snapshot that no longer reads is
  *   dropped and the state replayed from the log.
  * - A service route ([ServiceRouteManifest]) is matched by its name: removing it, or changing its method or path,
  *   breaks. The paths are compared with their variables unnamed, and a path variable is matched by its position in the
@@ -214,6 +220,7 @@ object ManifestCompatibility {
         storedCommands: Map<String, StoredCommand> = emptyMap(),
         schemas: Boolean = true,
         floors: EventFloors? = null,
+        untold: Boolean = false,
     ): CompatibilityReport {
         // Without [schemas], each side's `$defs` schemas compare as the empty schema; references are named as ever.
         fun compared(defs: Map<String, Any?>) = if (schemas) defs else defs.mapValues { emptyMap<String, Any?>() }
@@ -224,6 +231,7 @@ object ManifestCompatibility {
             eventTombstones,
             storedCommands,
             floors,
+            untold,
         )
         changes.compareManifest(baseline, current)
         return CompatibilityReport(changes.list)
@@ -238,6 +246,8 @@ internal class Changes(
     val storedCommands: Map<String, StoredCommand> = emptyMap(),
     /** The earliest revisions typed consumers read of the events, as the gate reads them; null judges none (#7644). */
     val floors: EventFloors? = null,
+    /** Whether the baseline does not say how a class is read (`EventRead.untold`). */
+    val untold: Boolean = false,
 ) {
     val list = mutableListOf<ManifestChange>()
 

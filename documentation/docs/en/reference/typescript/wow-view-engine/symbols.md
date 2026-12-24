@@ -165,7 +165,6 @@ Every name `@ahoo-wang/wow-view-engine` exports, with its kind and the first sen
 | `ElementTitleView` | interface | The element field an array of objects is read by, one element at a time (`FieldDefinition.elementTitle`), resolved to what reading it takes: where it sits within an element, and how it reads. | — |
 | `EnumLabelExtractor` | type | Extracts a concise display label for one descriptor enum entry. | — |
 | `EnumOptionsFromDescriptorOptions` | interface | Options for `enumOptionsFromDescriptor`. | — |
-| `EphemeralViewStoreOptions` | interface | Options for `ephemeralViewStore` (Tier 0 in-memory store). | — |
 | `EpochTemporal` | interface | A field that holds a time as a number since the epoch, in its unit. | — |
 | `EpochTimeUnit` | type | The units of `TimeUnit` an epoch time is kept in, as Wow spells them. | — |
 | `ExportCancelledError` | class | What a cancelled export rejects with. | — |
@@ -234,7 +233,7 @@ Every name `@ahoo-wang/wow-view-engine` exports, with its kind and the first sen
 | `JsonValue` | type | Any value a saved configuration may hold: configs are plain JSON. | — |
 | `LiteralEnums` | type | Replaces enum members with their string values and leaves everything else untouched, so a Wow protocol type can be reused in a configuration without dragging its enums into stored data. | — |
 | `LocalStorageSnapshotOptions` | interface | Where a `localStorageSnapshot` reads and writes. | — |
-| `LocalViewStore` | interface | Tier 1 browser-persisted `ViewStore` with optional JSON bundle import/export (`exportBundle` / `importBundle`) for zero-backend sharing. | — |
+| `LocalViewStore` | interface | Tier 1 browser-persisted `ViewStore` with JSON bundle import/export (`exportBundle` / `importBundle`) for zero-backend sharing. | — |
 | `LocalViewStoreOptions` | interface | Options for `localViewStore` (Tier 1 `localStorage` view store). | — |
 | `MAX_VIEW_CONFIG_BYTES` | const | The largest config a saved view may store, in UTF-8 bytes of its JSON: the server's `ViewConfigs.MAX_CONFIG_BYTES`, mirrored as the title's limit is — below the 256 KB request body a WebFlux server buffers by default, so the server's refusal is the one a larger config meets. | — |
 | `MAX_VIEW_TITLE_LENGTH` | const | The longest title a saved view may have, counted in UTF-16 code units after trimming. | — |
@@ -455,7 +454,6 @@ Every name `@ahoo-wang/wow-view-engine` exports, with its kind and the first sen
 | `emptyDashboardConfig` | function | A complete starting config, the dashboard counterpart of the two `default*Config` functions. | — |
 | `emptyPreferences` | function | An empty preference record, which is what an untouched definition has. | — |
 | `enumOptionsFromDescriptor` | function | Derives `FieldOption[]` from a descriptor field's `enum` values with optional semantic `FieldTone` overlays and a configurable `labelExtractor`. | — |
-| `ephemeralViewStore` | function | Tier 0 client `ViewStore`: purely in-memory with zero browser storage or backend requirement, ideal for embedded L1 widgets (`<QuickAnalysis />`, `<QuickTable />`), SSR, and tests. | — |
 | `hasAsked` | function | Whether this view has put a question to its source: a result came back, one is on its way, or the last one failed. | — |
 | `hasResult` | function | Whether this view ever got a result, even one that is now out of date. | — |
 | `inRows` | function | Panels laid out row by row, so a board written in code says only how big each panel is: each row starts under the tallest panel of the row above, and its panels go left to right from the first column, each `w` wide. | — |
@@ -471,7 +469,7 @@ Every name `@ahoo-wang/wow-view-engine` exports, with its kind and the first sen
 | `issue` | function | Makes an `Issue` with this code, path and params. | — |
 | `listDatasetsCached` | function | Lists dataset directory entries through a fetcher-scoped cache so sibling `<QuickAnalysis />` / `<QuickTable />` instances share one `/wow/dataset` lookup. | — |
 | `localStorageSnapshot` | function | A `MemoryViewStore` snapshot kept in `localStorage` under `key`: the whole store as one JSON document, `{ instances, preferences }`. | [Persistence Port](./store#api-localStorageSnapshot) |
-| `localViewStore` | function | Creates a Tier 1 `localStorage`-backed `LocalViewStore` scoped to `namespace`, seeding initial views only when storage is empty and offering portable JSON `exportBundle()` / `importBundle()`. | — |
+| `localViewStore` | function | Creates a Tier 1 `localStorage`-backed `LocalViewStore` scoped to `namespace`, seeding initial `instances` only when storage is empty and offering JSON `exportBundle()` / `importBundle()`. | — |
 | `probeRemoteViewStoreCapabilities` | function | Probes `GET ${basePath ?? ''}/view-store/capabilities` with `fetcher`, returning `{ available: false, ... }` cleanly on `404` or `501` so hosts can fall back to local or ephemeral storage. | — |
 | `projectAnalysis` | function | Turns aggregation rows into table columns plus whatever the chart family needs. | — |
 | `projectRecord` | function | Turns a page of rows into what a table or a card list renders. | — |

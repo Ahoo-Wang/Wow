@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
 
@@ -36,6 +37,7 @@ data class GrowPairOneHolder(val payment: GrowPairOne)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowPairLess {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowPairLess
 
     @JsonTypeName("bank")
@@ -62,6 +64,8 @@ data class GrowPlainFieldCard(val holder: String, val number: String)
 
 data class GrowPlainFieldHolder(val payment: GrowPlainFieldCard)
 
+data class GrowNullablePlainFieldHolder(val payment: GrowPlainFieldCard?)
+
 data class GrowNullableFieldBackHolder(val payment: GrowFieldBack?)
 
 data class GrowNullableFieldBankTwoHolder(val payment: GrowFieldBankTwo?)
@@ -86,6 +90,7 @@ sealed interface GrowInnerPairOne {
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowInnerPairLess {
     @JsonTypeName("i")
+    @JsonIgnoreProperties("x")
     data class I(val y: String) : GrowInnerPairLess
 
     @JsonTypeName("j")
@@ -105,6 +110,7 @@ sealed interface GrowInnerPairBack {
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowInnerPairJBack {
     @JsonTypeName("i")
+    @JsonIgnoreProperties("x")
     data class I(val y: String) : GrowInnerPairJBack
 
     @JsonTypeName("j")

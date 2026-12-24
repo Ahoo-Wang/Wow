@@ -31,6 +31,7 @@ import { isPlainObject } from '../filter/index.js';
  * Admission reports a `panels` that is not an array; until it is fixed there
  * is nothing to load, run or place, and nothing to throw about. An entry is
  * still untrusted: each reader asks `isPlainObject` or `isViewPanel` of it.
+ * @experimental
  */
 export function panelsOf(
   config: Pick<DashboardViewConfig, 'panels'>,
@@ -84,6 +85,7 @@ export function presentationMembersOf(
  * A panel backed by a referenced instance, and so by a child runtime.
  * Total over `unknown`: a stored config may hold a panel that is no object,
  * and the runtime asks this before admission has had its say.
+ * @experimental
  */
 export function isViewPanel(panel: unknown): panel is DashboardViewPanel {
   return isPlainObject(panel) && panel.kind === 'view';
@@ -105,7 +107,10 @@ export function isOwnedPanel(
   return isViewPanel(panel) && panel.owned !== undefined;
 }
 
-/** A panel's bindings, read as the untrusted thing a stored config is. */
+/**
+ * A panel's bindings, read as the untrusted thing a stored config is.
+ * @experimental
+ */
 export function bindingsOf(panel: DashboardViewPanel): PanelBinding[] {
   const bindings: unknown = panel.bindings;
   return Array.isArray(bindings)
@@ -213,6 +218,7 @@ export function freshId(taken: Iterable<unknown>, prefix: string): string {
  * tab, the first otherwise, and `null` on a board without tabs. Admission
  * reports a panel that names no tab of the board (`dashboard.panel.tab-unknown`);
  * until it is fixed the panel is shown on the first rather than nowhere.
+ * @experimental
  */
 export function panelTab(
   config: Pick<DashboardViewConfig, 'tabs'>,
@@ -251,6 +257,7 @@ const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
  * neither a checked absolute URL nor a path inside the application. A URL
  * being well-formed says nothing about the resource behind it, which is why
  * the UI layer still renders images and links defensively.
+ * @experimental
  */
 export function isSafeContentUrl(raw: string): boolean {
   const value = raw.trim();

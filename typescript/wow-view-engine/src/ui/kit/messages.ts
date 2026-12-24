@@ -107,6 +107,7 @@ function worded(
  * reads 「534,897」, not 「共 624082 条记录」. A caller whose number is a name
  * rather than an amount — an id, a year, a row key — hands it over as a
  * string, and a string is left exactly as it came.
+ * @experimental
  */
 export function formatMessage(
   messages: ViewMessages,
@@ -229,7 +230,10 @@ function lookup(messages: ViewMessages, key: string): string | undefined {
   }
 }
 
-/** One issue as a sentence. */
+/**
+ * One issue as a sentence.
+ * @experimental
+ */
 export function formatIssue(
   messages: ViewMessages,
   issue: Issue,

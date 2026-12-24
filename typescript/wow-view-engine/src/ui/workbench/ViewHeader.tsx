@@ -56,6 +56,7 @@ import { TEXT_UI } from '../kit/layout.js';
  * What a title bar reads off the open view. It names the four facts rather
  * than the whole snapshot, so one header serves every kind of view: nothing
  * here is record-shaped, analysis-shaped or dashboard-shaped.
+ * @experimental
  */
 export type ViewHeaderState = Pick<
   ViewRuntimeState<ViewConfig>,
@@ -66,6 +67,7 @@ export type ViewHeaderState = Pick<
  * The bar passes the write callbacks through rather than declaring its own:
  * they are {@link ViewWriteCallbacks}, and the components underneath here —
  * the button group and the outcome line — are what call them.
+ * @experimental
  */
 export interface ViewHeaderProps extends ViewWriteCallbacks {
   /** Null while no view is open; the bar then renders nothing. */
@@ -132,7 +134,10 @@ export interface ViewHeaderProps extends ViewWriteCallbacks {
   titleRef?: RefObject<HTMLHeadingElement | null>;
 }
 
-/** The level of a heading, from `h1` to `h6`. */
+/**
+ * The level of a heading, from `h1` to `h6`.
+ * @experimental
+ */
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
 /**
@@ -145,6 +150,7 @@ export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
  * save button has to be read to discover. What became of the last write goes
  * underneath, where it can be a line of text instead of a banner over the
  * result.
+ * @experimental
  */
 export function ViewHeader({
   state,

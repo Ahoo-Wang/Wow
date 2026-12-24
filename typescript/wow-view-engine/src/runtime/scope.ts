@@ -43,6 +43,7 @@ export const NO_REFUSAL: Issue[] = [];
  *
  * A root that is not a group is admission's to report as it stands; merging
  * would turn it into a condition, or lose it.
+ * @experimental
  */
 export function withScopeFilter<C extends DataViewConfig>(
   config: C,
@@ -63,7 +64,10 @@ export function withScopeFilter<C extends DataViewConfig>(
  * `[…]` of the draft, and is addressed so — every reader of `issues` reads
  * a path against the draft.
  */
-/** Strips scope-mode warnings from a validation issue list. */
+/**
+ * Strips scope-mode warnings from a validation issue list.
+ * @experimental
+ */
 export function withoutScopeModeWarning(
   issues: Issue[],
   config: DataViewConfig,
@@ -96,7 +100,10 @@ export function withoutScopeModeWarning(
  * finding is matched by code and path, and one for one: a config carrying an
  * error twice is not answered by a merged tree raising it three times.
  */
-/** Returns the refusal reason when a requested scope filter is disallowed. */
+/**
+ * Returns the refusal reason when a requested scope filter is disallowed.
+ * @experimental
+ */
 export function scopeRefusal(own: Issue[], merged: Issue[]): Issue[] {
   const carried = own.filter(isError).map(identity);
   const added = merged.filter(isError).filter(found => {

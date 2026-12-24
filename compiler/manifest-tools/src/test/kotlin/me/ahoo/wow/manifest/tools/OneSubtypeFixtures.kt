@@ -87,6 +87,9 @@ object OneSubtypeFixtures {
 
         fun check() = ManifestTools.checkCompatibility(baseline, current, report, OWNER)
 
+        /** Has the baseline say of no class what it gives up, as one a Wow before #10338 recorded. */
+        fun unsaid() = baseline.writeText(baseline.readText().replace(Regex("\"x-wow-given-up\" : \\[[^]]*],\\s*"), ""))
+
         /** The fields the baseline keeps as removed from [member]'s stored body. */
         fun fields(member: Member): Set<String> = Baseline.read(baseline).let { baseline ->
             when (member) {

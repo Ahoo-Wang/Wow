@@ -95,7 +95,10 @@ import { MixedCheckbox } from '../kit/MixedCheckbox.js';
 const SELECT_BOX = 'fve:flex fve:w-7 fve:items-center';
 const SELECT_CELL = 'fve:[&:has([role=checkbox])]:pr-2';
 
-/** Props of `RecordTable`. */
+/**
+ * Props of `RecordTable`.
+ * @experimental
+ */
 export interface RecordTableProps {
   table: RecordTableController;
   /**
@@ -213,6 +216,7 @@ export interface RecordCell {
  * Columns and rows come from the last successful result rather than the
  * draft, because the kernel projected them from the config that ran: what is
  * on screen always answers a question that was actually asked.
+ * @experimental
  */
 export function RecordTable({
   table,

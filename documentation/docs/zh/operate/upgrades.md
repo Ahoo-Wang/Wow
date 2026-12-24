@@ -37,7 +37,7 @@ outline: deep
 
 事件的类在你服务的两个版本之间可能改变，而发布期间两个版本都会读取日志：
 
-- 新增一个带默认值的可选字段，什么都不需要。发布完成之前，旧节点计算状态时会略过它，新节点不从旧节点这样写的快照开始（[旧节点怎样对待新字段](../guide/event-evolution#what-an-older-node-does-with-a-new-field)）。
+- 新增一个带默认值的可选字段，什么都不需要；给 Jackson 不是照常读取的类新增的除外。发布完成之前，旧节点计算状态时会略过它，新节点不从旧节点这样写的快照开始（[旧节点怎样对待新字段](../guide/event-evolution#what-an-older-node-does-with-a-new-field)）。
 - 其他任何改变都要提高事件的修订号，并提供一个从旧修订号开始的升级函数（[演进事件](../guide/event-evolution)）。先部署读取的一方：每个节点都能读修订号 `n + 1` 之后，再部署写入它的代码。否则旧节点可能读到一条它没有升级函数的记录。
 - 新的事件类型也这样部署，先部署读取的一方。节点要读取它不认识的事件时会失败：这个聚合在该节点上的命令会失败，该节点的订阅会停放这个聚合。所以先部署一个聚合已有这个事件的类和演化函数的版本，再部署提交它的版本。
 - 让事件退役需要分两个发布：先部署一个停止产生该事件的版本（保留其类和演化函数），等这次滚动升级完成后，再在之后的发布中把它列入 `@AggregateRoot(retiredEvents = [...])`（[让事件退役](../guide/event-evolution#retire-an-event)）。如果在一个发布里退役了上一个版本仍在产生的事件，滚动期间旧节点提交的该事件会被新节点从发布的事件流中略去，也会在新节点加载聚合状态时被跳过，既不报错也不记日志。
@@ -188,7 +188,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 基于 10.0.0 重新构建所有模块并刷新全部生成的契约产物：
 
-- **重新记录 `manifest/baseline.json`。** 升级到 10.0.0 后运行 `updateWowManifestBaseline`，使基线匹配正式版的生成器修订号、schema 形状与 `idProperty` 规则，并复核变更差异。映射的 schema 现在写明键是什么（`propertyNames`），所以每个持有映射的服务，以 `String` 为键的也在内，都会在 `checkWowManifest` 处停下一次，列为增量改变，记录基线后即通过；不需要任何标志，此后若改变键而使存储的键不再能读，就会被拒绝（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。
+- **重新记录 `manifest/baseline.json`。** 升级到 10.0.0 后运行 `updateWowManifestBaseline`，使基线匹配正式版的生成器修订号、schema 形状与 `idProperty` 规则，并复核变更差异。生成器修订号现在是 2，因为 schema 写明了 Jackson 怎样读取每个类，以及映射的键是什么（`propertyNames`），所以每个服务都会在 `checkWowManifest` 处停下一次，记录基线后即通过；不需要任何标志，此后若改变键而使存储的键不再能读，就会被拒绝。较早的发布在同一修订号下删除或重命名的事件字段，即基线列在 `eventTombstones` 下的，同样被拒绝，直到它的类放弃它，或唯一一个同类型的新属性接管它（`@JsonAlias`），或事件有了新的修订号（[演进事件](../guide/event-evolution#a-field-given-up-or-renamed)）；没有标志能记录它（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。
 - **重新生成客户端与 OpenAPI。** 使用匹配版本的 `@ahoo-wang/wow-generator` 重新生成所有 TypeScript 客户端，并重新构建对端 api 模块，在编译期捕获契约变化（例如保留的聚合名或结果包装形状）。
 - **按编译与测试提示调整。** 对照 10.0.0 参考文档修复 Kotlin 或测试 DSL（`wow-test`）中的编译错误（[注解](../reference/annotations)、[API 级别](../reference/api-levels)、[TypeScript 参考](../reference/typescript/)）。
 

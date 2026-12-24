@@ -23,6 +23,7 @@ const NO_OP = () => {};
  * The parameter is the store shape rather than `ViewRuntime<C>`, so the
  * discriminated union `open` returns is accepted as it is and the snapshot
  * type follows from the runtime that was passed.
+ * @experimental
  */
 export function useViewRuntime<R extends ViewRuntimeStore<unknown>>(
   runtime: R | null,
@@ -43,7 +44,10 @@ export function useViewRuntime<R extends ViewRuntimeStore<unknown>>(
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
-/** What `useViewRuntime` needs: any runtime satisfies it. */
+/**
+ * What `useViewRuntime` needs: any runtime satisfies it.
+ * @experimental
+ */
 export interface ViewRuntimeStore<S> {
   subscribe(listener: () => void): () => void;
   getSnapshot(): S;
@@ -52,5 +56,6 @@ export interface ViewRuntimeStore<S> {
 /**
  * The snapshot a runtime hands out. It distributes, so passing the union
  * `open` returns gives back the union of their states rather than one member.
+ * @experimental
  */
 export type SnapshotOf<R> = R extends { getSnapshot(): infer S } ? S : never;

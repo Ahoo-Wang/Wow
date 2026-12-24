@@ -50,6 +50,7 @@ import {
 /**
  * What a surface hands over to offer an export of its result — the run
  * itself, plus the two things only the surface can say about the file.
+ * @experimental
  */
 export interface ExportOffer {
   /** The two extents, the one run and what it produced; see `useRecordExport`. */
@@ -81,6 +82,7 @@ export interface ExportOffer {
 
 /**
  * Props of the export window: the offer, and the columns the file will hold.
+ * @experimental
  */
 export interface ExportWindowOptions extends ExportOffer {
   /**

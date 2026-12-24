@@ -72,6 +72,7 @@ const RETURNS_DATA: ReadonlySet<string> = new Set([
  *   their respective policies explicitly set `enabled: true`).
  * - `'full'`: all tools with draft dashboard editing enabled; mutation tools
  *   still require their corresponding policy `enabled: true` (fail-closed).
+ * @experimental
  */
 export function createViewEngineTools(
   options: CreateViewEngineToolsOptions,

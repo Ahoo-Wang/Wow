@@ -74,7 +74,10 @@ import { headlines, slot, type SlotShape } from './familySlots.js';
  * right axis when its metric is a quantity of another kind than the first
  * series' (`comboAxis`). Left out, every metric reads as one measure.
  */
-/** Assigns analysis columns to chart slots for a given chart family. */
+/**
+ * Assigns analysis columns to chart slots for a given chart family.
+ * @experimental
+ */
 export function fitChartSlots(
   chart: ChartSpec,
   groups: readonly AnalysisGroup[],

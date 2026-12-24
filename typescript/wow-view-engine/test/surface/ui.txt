@@ -160,7 +160,6 @@ value en
 value formatIssue
 value formatMessage
 value registerChartMap
-value scopeEquals
 value useColorMode
 value useDashboardExtensions
 value useSay

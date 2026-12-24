@@ -262,7 +262,7 @@ class PostgresReservationStore(
     }
 
     private suspend fun <T> jdbc(block: (Connection) -> T): T =
-        dispatcher.jdbc { dataSource.autoCommitted(block) }
+        dispatcher.jdbc { dataSource.autoCommitted(block = block) }
 
     private companion object {
         const val RESERVE_ATTEMPTS = 8

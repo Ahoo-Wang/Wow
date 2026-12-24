@@ -28,6 +28,7 @@ import { FilterOperators } from '../model/index.js';
  * `unknown`, and the walk skips what fails this one, so a corrupt entry is
  * reported by `validateFilter` at its path rather than thrown as a
  * `TypeError` from whichever pass reached it first.
+ * @experimental
  */
 export function isFilterNode(value: unknown): value is FilterNode {
   return isFilterGroup(value) || isWellFormedLeaf(value);
@@ -37,11 +38,13 @@ export function isFilterNode(value: unknown): value is FilterNode {
  * Asks what the node actually is rather than whether a property happens to
  * be present: a leaf carrying a stray `children` of the wrong shape would
  * otherwise be walked as a group.
+ * @experimental
  */
 export function isFilterGroup(node: unknown): node is FilterGroup {
   return isObject(node) && Array.isArray(node.children);
 }
 
+/** @experimental */
 export function isFilterLeaf(node: unknown): node is FilterLeaf {
   return !isFilterGroup(node) && isWellFormedLeaf(node);
 }
@@ -139,6 +142,7 @@ export function mergeFilters(
 /**
  * Where a node sits: child indexes from the root outwards, so `[1, 0]` is the
  * first child of the second child. The root group itself is `[]`.
+ * @experimental
  */
 export type FilterPath = number[];
 
@@ -220,6 +224,7 @@ function updateChildren(
  * to report — so `mergeFilters` must not drop it as if it said nothing, or a
  * stored filter that lost its shape would vanish behind an injected scope
  * and the query would run wider than the view was saved to be.
+ * @experimental
  */
 export function isEmptyFilter(tree: FilterTree): boolean {
   for (const visit of walkFilterShape(tree)) {
@@ -314,6 +319,7 @@ export function conditions(
  * `simple` mode shows one AND group of conditions, each on its own or
  * negated. Anything else needs the advanced editor, which is why the mode
  * travels with the saved config.
+ * @experimental
  */
 export function isSimpleTree(tree: FilterTree): boolean {
   return (
@@ -526,7 +532,10 @@ function sameValue(left: unknown, right: unknown, budget: number): boolean {
   return true;
 }
 
-/** Counts the leaf conditions in a filter tree. */
+/**
+ * Counts the leaf conditions in a filter tree.
+ * @experimental
+ */
 export function countLeaves(tree: FilterTree): number {
   let leaves = 0;
   for (const { node } of walkFilter(tree)) if (isFilterLeaf(node)) leaves += 1;

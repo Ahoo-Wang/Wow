@@ -82,6 +82,7 @@ export function valueText(
  *
  * An option's label is said through `context.say`: give it (`useSay()`)
  * for a definition written in keys, or the text carries the keys (D2).
+ * @experimental
  */
 export function cellText(
   value: unknown,

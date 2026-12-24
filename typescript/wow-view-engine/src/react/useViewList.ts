@@ -24,7 +24,10 @@ import type { ViewPermissions } from '../store/ViewStore.js';
 import { toIssue } from '../runtime/failure/issues.js';
 import { useBoundedPermissions } from './rolePresetContext.js';
 
-/** What `useViewList` reads of the list beside the definition. */
+/**
+ * What `useViewList` reads of the list beside the definition.
+ * @experimental
+ */
 export interface UseViewListOptions {
   /**
    * Narrows the list to these kinds, before it is ordered and before a
@@ -40,7 +43,10 @@ export interface UseViewListOptions {
   viewKinds?: readonly ViewKind[];
 }
 
-/** What a caller already knows about the list it is asking to be read again. */
+/**
+ * What a caller already knows about the list it is asking to be read again.
+ * @experimental
+ */
 export interface ViewListRefreshOptions {
   /**
    * An instance that is gone: it is dropped from the summaries kept on screen
@@ -63,6 +69,7 @@ export interface ViewListRefreshOptions {
  * The reader's preferences for the definition, read beside the list. A
  * reload refreshes them in place: `status` is `loading` only until the
  * first answer for this definition, so what was read stays in force.
+ * @experimental
  */
 export interface ViewListPreferences {
   /**
@@ -75,6 +82,7 @@ export interface ViewListPreferences {
   error: Issue | null;
 }
 
+/** @experimental */
 export interface ViewListState {
   /** Summaries in the order the workbench shows them. */
   items: ViewInstanceSummary[];
@@ -152,6 +160,7 @@ const FIRST_LOAD: ReloadRequest = { token: 0, without: null };
  * open view alone, and failed preferences only drop back to server order.
  * Loading is derived from whether the answer on hand belongs to the current
  * request, so the effect writes state only when a response arrives.
+ * @experimental
  */
 export function useViewList(
   engine: ViewEngine,

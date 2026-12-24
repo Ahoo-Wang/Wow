@@ -23,6 +23,7 @@ import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.autoCommitted
+import me.ahoo.wow.postgres.commits
 import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.postgres.pinReadCommitted
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStatements.ACQUIRE
@@ -469,8 +470,8 @@ class PostgresLeaseStore(
     }
 
     /**
-     * A connection of the pool in autocommit at `READ COMMITTED`, with what to restore when it goes back
-     * ([PinnedLeaseConnection.release]); one that fails on the way goes back as it was.
+     * A connection of the pool in autocommit at `READ COMMITTED` whose commits wait for the disk, with what to restore
+     * when it goes back ([PinnedLeaseConnection.release]); one that fails on the way goes back as it was.
      */
     private fun lent(): PinnedLeaseConnection {
         val connection = dataSource.connection
@@ -481,7 +482,7 @@ class PostgresLeaseStore(
                 connection.autoCommit = true
                 restoreAutoCommit = true
             }
-            originalIsolation = pinReadCommitted(connection)
+            originalIsolation = pinReadCommitted(connection, dataSource.commits)
             return PinnedLeaseConnection(connection, restoreAutoCommit, originalIsolation)
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
             if (!connection.isClosed) {

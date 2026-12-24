@@ -29,6 +29,7 @@ import { pointerDrag } from '../kit/dragPlugins.js';
  * it — its rule asked for a lane, its run through the surface's runner, which
  * asks first where it says so, runs, says how it went and reads the view
  * again. Without it the cards stay where they are.
+ * @experimental
  */
 export interface KanbanMove {
   /** Whether this card may go to the lane of `value`: `true`, or why not. */

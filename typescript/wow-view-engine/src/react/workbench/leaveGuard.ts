@@ -20,6 +20,7 @@ import { blocksNewIntent } from '../writes.js';
  * different ones: edits that were never sent, and a write whose result never
  * came back — leaving takes the first away and takes away the chance to
  * settle the second.
+ * @experimental
  */
 export interface LeaveGuardState {
   dirty: boolean;
@@ -32,6 +33,7 @@ export interface LeaveGuardState {
  * A host renders whatever it likes from `asking` — `/ui` renders
  * `LeaveDialog` — so the rule about *when* work would be lost lives in one
  * place and is not retold by every surface that has to obey it.
+ * @experimental
  */
 export interface LeaveGuard {
   /** True while a switch is waiting for an answer. */
@@ -56,7 +58,10 @@ export interface LeaveGuard {
   blocking?: boolean;
 }
 
-/** Options of `useLeaveGuard`. */
+/**
+ * Options of `useLeaveGuard`.
+ * @experimental
+ */
 export interface LeaveGuardOptions {
   /**
    * Called on confirm, before the switch. Leaving disposes the runtime, and
@@ -147,6 +152,7 @@ function useUnloadGuard(blocking: boolean): void {
  * has no editor, no draft and no save, and `EmbeddedView` never calls this
  * hook — so a business page that shows one is never argued with on the way
  * out.
+ * @experimental
  */
 export function useLeaveGuard(
   state: LeaveGuardState | null,

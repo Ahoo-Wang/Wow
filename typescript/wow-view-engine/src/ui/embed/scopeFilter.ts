@@ -35,17 +35,6 @@ import {
 export type QuickScopeFilter =
   FilterTree | FilterLeaf | Readonly<Record<string, FilterValue | undefined>>;
 
-/**
- * Builds a single-leaf equality {@link FilterTree} for `scopeFilter`,
- * equivalent to `{ op: 'and', children: [{ field, operator: 'eq', value }] }`.
- */
-export function scopeEquals(field: string, value: FilterValue): FilterTree {
-  return {
-    op: 'and',
-    children: [{ field, operator: FilterOperator.EQ, value }],
-  };
-}
-
 function isFilterTree(input: QuickScopeFilter): input is FilterTree {
   const candidate = input as Record<string, unknown>;
   return (

@@ -21,6 +21,7 @@ import type { QueryHookOptions, QueryHookReturn } from '../types.js';
  *
  * @template FIELDS - The field names the filter may use
  * @template Q - The filter type: `FilterExpression` by default
+ * @experimental
  */
 export interface UseCountQueryOptions<
   FIELDS extends string = string,
@@ -32,6 +33,7 @@ export interface UseCountQueryOptions<
  *
  * @template FIELDS - The field names the filter may use
  * @template Q - The filter type: `FilterExpression` by default
+ * @experimental
  */
 export interface UseCountQueryReturn<
   FIELDS extends string = string,
@@ -73,6 +75,7 @@ export interface UseCountQueryReturn<
  *   return <p>{result?.count ?? '…'} paid orders</p>;
  * }
  * ```
+ * @experimental
  */
 export function useCountQuery<FIELDS extends string = string>(
   options: UseCountQueryOptions<FIELDS, CountQuery<FIELDS>>,

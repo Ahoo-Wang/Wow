@@ -217,6 +217,18 @@ internal object TombstoneAlternatives {
          */
         fun agrees(other: Placed): Boolean = stored == other.stored &&
             alternatives.all { (at, id) -> other.alternatives[at]?.let { it == id } ?: true }
+
+        /**
+         * What is left of this path below the object at [other]; null when the object is not on it, or another subtype's.
+         * Where [other] names no alternative, it is the one subtype [lone] names, or a class with no type id, which reads
+         * the values of any.
+         */
+        fun within(other: Placed, lone: Map<Int, List<String>>): String? {
+            val prefix = if (other.stored.isEmpty()) "" else "${other.stored}."
+            val named = alternatives.filterKeys { it <= other.stored.length }
+                .all { (at, id) -> (other.alternatives[at]?.let(::listOf) ?: lone[at])?.contains(id) ?: true }
+            return stored.removePrefix(prefix).takeIf { named && stored.startsWith(prefix) }
+        }
     }
 
     /** [key] read as its [Placed] path; as it is, naming no alternative, when it holds a segment this grammar never writes. */
@@ -275,6 +287,18 @@ internal object TombstoneAlternatives {
             typeIdPartTag(part)?.let(::listOf) ?: typeIdPartTags(part, defs, nextSeen)
         }
     }
+
+    /**
+     * Whether [schema] is a type id's: a `const` alone, or the `allOf` of one and the property of the class that holds it
+     * too (`EXISTING_PROPERTY`), whatever it held: another id the type reads (a `defaultImpl`'s, a second name of its one
+     * subtype) counts as this one, whose removal is told as breaking its readers alone. A property of one value (an
+     * enum's) says its type beside the `const`.
+     */
+    fun isTypeId(schema: Any?): Boolean = (schema as? Map<*, *>)
+        ?.let { it.keys == setOf(CONST) || (it[ALL_OF] as? List<*>).orEmpty().any(::isTypeId) } == true
+
+    /** What may name [alternative] in a key, its type id as [Tag.key] writes it among them. */
+    fun idsOf(alternative: Any?, defs: Map<String, Any?>): List<String> = tagsOf(alternative, defs).map { it.key }
 
     /** Recognizes the inline `allOf` member the generator writes for a `PROPERTY` / `EXISTING_PROPERTY` type id alone. */
     @Suppress("UNCHECKED_CAST")

@@ -107,6 +107,7 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
 	public final fun a claimed request should stay on its entry, which a due read passes over until the claim lapses ()V
 	public final fun a hold racing a retry's resolve should find the parking gone, or void the resolve (#10760) ()V
 	public final fun a hold should change the revision alone, and void a resolve at the one read before it (#10760) ()V
+	public final fun a request of a later version should be adopted with its claim, and settled by a request or a take (#10969) ()V
 	public final fun a request should be cleared by a park or repark of another failure time, and kept by a re-home ()V
 	public final fun a retry's resolve or repark naming its parking should act only while the entry is that parking ()V
 	public final fun a retry's resolve racing a park anew of its parking should never remove the new one ()V
@@ -131,6 +132,7 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerSpec {
 	protected static final field Companion Lme/ahoo/wow/tck/ledger/FailureLedgerSpec$Companion;
 	public fun <init> ()V
 	public final fun a claim, schedule or take read before another write never applies after it, the entry due again ()V
+	public final fun a later version's request stays until it is settled, replaced or parked anew (#10969) ()V
 	public final fun a new entry's retry state reads back with it, in its page and when resolved ()V
 	public final fun a parked aggregate reads back for its subscription only ()V
 	public final fun a repark or a worker's resolve from the partition an entry left writes nothing ()V
@@ -440,20 +442,28 @@ public abstract class me/ahoo/wow/tck/subscription/CheckpointStoreSpec {
 	public final fun a checkpoint only moves forward ()V
 	public final fun a checkpoint persists leader epoch, advances monotonically, and fences lower epochs ()V
 	public final fun a checkpoint saved at 0 is kept, and saved again changes nothing ()V
+	public final fun a checkpoint that stands is left as it is by a first one, behind or ahead, and is the one answered ()V
+	public final fun a first checkpoint beside saves of the same key never takes them back ()V
 	public final fun a subscription without a checkpoint loads null ()V
 	public final fun an incarnation is recorded once, the first time standing, and listed in recording order with its group's only ()V
 	public final fun an incarnation recorded concurrently is recorded once, at one of the times recorded, with no failure ()V
 	public final fun an incarnation's checkpoints are kept apart from the base's and from the topic's other incarnations ()V
 	public final fun checkpoints are kept per group, subscription and partition ()V
 	public final fun concurrent batches leave the highest positions ()V
+	public final fun concurrent first checkpoints of the same keys are all answered the same, those of one of them ()V
 	public final fun concurrent saves leave the highest position ()V
 	protected abstract fun createStore ()Lme/ahoo/wow/spi/subscription/CheckpointStore;
+	public final fun first checkpoints are stored with their epochs, and each one asked is answered ()V
 	public final fun groups that differ only in service, name or incarnation keep their checkpoints apart ()V
+	public final fun listing a group beside a first-checkpoint begin never observes a partial set ()V
+	public final fun no first checkpoint is answered with none, and one named twice is refused with nothing stored ()V
+	public final fun only the checkpoints asked are answered, though others share their subscriptions and partitions ()V
 	public final fun saveAll persists leader epochs, fences regressions, and coalesces duplicate keys ()V
 	public final fun saving several checkpoints at once saves each as a save would ()V
 	public final fun the checkpoints of a group are checkpoints only, an incarnation recorded adding none ()V
 	public final fun the checkpoints of a group list each of its subscriptions and partitions, and no other group's ()V
 	public final fun the checkpoints of a subscription list each of its partitions, and no other subscription's nor group's ()V
+	public final fun the first checkpoints of many subscriptions over many partitions are stored at once ()V
 	public final fun the incarnations of groups whose service and name would join into one string are each the group's own ()V
 }
 

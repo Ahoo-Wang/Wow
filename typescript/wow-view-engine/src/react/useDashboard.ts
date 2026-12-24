@@ -52,7 +52,10 @@ import { boardFindings } from '../runtime/dashboard/panels.js';
 import type { FieldKindRegistry } from '../filter/index.js';
 import { useViewRuntime } from './useViewRuntime.js';
 
-/** One panel, ready to place: geometry, what runs inside, what is wrong. */
+/**
+ * One panel, ready to place: geometry, what runs inside, what is wrong.
+ * @experimental
+ */
 export interface DashboardPanelView {
   id: string;
   title: string | undefined;
@@ -81,7 +84,10 @@ export interface DashboardPanelView {
   click: PanelClick | null;
 }
 
-/** What `useDashboard` answers: a board's panels, layout, filters and edits. */
+/**
+ * What `useDashboard` answers: a board's panels, layout, filters and edits.
+ * @experimental
+ */
 export interface DashboardController {
   panels: DashboardPanelView[];
   /** Columns a layout is placed in; the kernel admits against the same number. */
@@ -283,6 +289,7 @@ const NO_HISTORY: EditHistoryState = { undo: null, redo: null };
  * a running query and not a form field: what the grid shows is what is
  * executing. Geometry is the exception the design allows — moving a panel
  * applies that move alone in one gesture, so a drag lands immediately.
+ * @experimental
  */
 export function useDashboard(
   runtime: DashboardRuntime | null,

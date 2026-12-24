@@ -334,6 +334,11 @@ class CheckpointPastTheLogTest {
             saved += checkpoints.map { "${it.subscription}/${it.partition}=${it.position}" }
             store.saveAll(group, checkpoints)
         }
+
+        override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
+            saved += checkpoints.map { "${it.subscription}/${it.partition}=${it.position}" }
+            return store.begin(group, checkpoints)
+        }
     }
 
     private class CountingLeases(private val delegate: LeaseStore) : LeaseStore by delegate {

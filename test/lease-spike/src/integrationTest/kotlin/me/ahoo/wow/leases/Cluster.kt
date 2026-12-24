@@ -50,6 +50,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.Lease
@@ -251,6 +252,15 @@ class DeadDropsCheckpoints(private val delegate: CheckpointStore, private val de
             delegate.save(group, subscription, partition, position)
         }
     }
+
+    override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+        if (!dead()) {
+            delegate.saveAll(group, checkpoints)
+        }
+    }
+
+    override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> =
+        if (dead()) checkpoints else delegate.begin(group, checkpoints)
 }
 
 /** A [ClusterChannel] over a [LoopbackClusterChannel] that counts forwards and their failures. */
