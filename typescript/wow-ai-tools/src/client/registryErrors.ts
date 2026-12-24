@@ -14,10 +14,9 @@
 import {
   type AggregateManifest,
   type CommandManifest,
-  CommandResultStatus,
   type ContextManifest,
   type DatasetEntry,
-  FrameworkErrorCodes,
+  failedAfterCommand,
   httpStatusOf,
   isCommandFailedError,
   isCommandRejectedError,
@@ -27,7 +26,6 @@ import {
   type RefusedResult,
   requestIdOf,
   type ServiceRouteManifest,
-  Stage,
   violationsMessage,
 } from '@ahoo-wang/wow-client';
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
@@ -396,37 +394,12 @@ function answeredBy(error: unknown): {
 }
 
 /**
- * Whether the command may have been carried out for all `error` says: a
- * subscription parked, which held the command back or failed after it
- * committed, or what failed or was rejected lies past the command's own
- * commit, a handler's hop or a command that a saga derived from it, whose
- * `commandId` is not the `correlationId`. A wait that ran out there, or an
- * unknown outcome, is told as such.
- */
-export function mayBeCarriedOut(error: unknown): boolean {
-  const { result, code } = answeredBy(error);
-  if (
-    code === FrameworkErrorCodes.WAIT_TIMEOUT ||
-    code === FrameworkErrorCodes.COMMAND_UNKNOWN
-  )
-    return false;
-  return (
-    code === FrameworkErrorCodes.SUBSCRIPTION_PARKED ||
-    (result !== undefined &&
-      (result.status === CommandResultStatus.FAILED ||
-        result.status === CommandResultStatus.REJECTED) &&
-      (result.hop?.stage === Stage.HANDLED ||
-        // One of no correlation id says nothing of a saga.
-        (result.correlationId ?? result.commandId) !== result.commandId))
-  );
-}
-
-/**
- * What a command that {@link mayBeCarriedOut} tells: that it failed, never
- * that it was rejected, where, and one hint, which holds over any other the
- * code has (`enrichClientError`). The state is asked for at the version the
- * result names: a parked snapshot answers an older one. Its request id is
- * left to who sent it, a derived command's result naming its own.
+ * What a command tells that something after it failed, or held it back
+ * ({@link failedAfterCommand}), so that it may have been carried out: that it
+ * failed, never that it was rejected, where, and one hint, which holds over
+ * any other the code has (`enrichClientError`). The state is asked for at the
+ * version the result names: a parked snapshot answers an older one. Its
+ * request id is left to who sent it, a derived command's result naming its own.
  */
 function perhapsCarriedOut(error: unknown): WowToolErrorOutput {
   const { result, code } = answeredBy(error);
@@ -484,7 +457,7 @@ export function formatClientError(
       hints: [UNLISTED_DATASET_HINT],
     });
   }
-  if (mayBeCarriedOut(error)) return perhapsCarriedOut(error);
+  if (failedAfterCommand(error)) return perhapsCarriedOut(error);
   if (isCommandRejectedError(error)) {
     const violationText = violationsMessage(error);
     return toolError(

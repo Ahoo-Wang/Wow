@@ -434,7 +434,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 }
 ```
 
-一个节点可以把发往同一节点的几个信号放在一个 JSON 数组里发送。接收节点按等待 ID、跳、命令，以及产生结果的函数（它的上下文和订阅）来对信号去重。请求体不是信号、或含有它不读的格式的信号时，它回 400；大于其内部端口所接受的（`spring.http.codecs.max-in-memory-size`）时回 413：发送方把以畸形被拒的一批逐条重发，把过大被拒的一批对半拆开重发，于是节点收不了的信号只让它自己落空。
+一个节点可以把发往同一节点的几个信号放在一个 JSON 数组里发送。接收节点按等待 ID、跳、命令，以及产生结果的函数（它的上下文和订阅）来对信号去重。`ACCEPTED` 上的拒绝，是命令主题的读取方在查请求 ID 之前就拒绝了命令，它不算等待已到的 `ACCEPTED` 的重复，会结束等待。请求体不是信号、或含有它不读的格式的信号时，它回 400；大于其内部端口所接受的（`spring.http.codecs.max-in-memory-size`）时回 413：发送方把以畸形被拒的一批逐条重发，把过大被拒的一批对半拆开重发，于是节点收不了的信号只让它自己落空。
 
 ## 集群通道 {#cluster-channel}
 
@@ -443,7 +443,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | 消息 | 字段 |
 | --- | --- |
 | 转发 | `{format, command, transport, deadline}`：线上形式的[命令](#commands-on-a-topic)、传输段（未结束的等待的等待上下文与追踪传播字段，两者都没有时为 null）和绝对截止时间。 |
-| 回复 | `{format, result, reached, refused}`：要么是属主在 `COMMITTED` 上的 `result`，以及它当即 `reached` 的后续各跳；要么是 `refused`，取值为 `not-owner`、`expired`、`unknown-type`、`too-large`、`unknown-format`（转发或它所带的格式是节点不读的）与 `malformed`（节点无法把请求体读作转发）之一。 |
+| 回复 | `{format, result, reached, refused}`：要么是属主在 `COMMITTED` 上的 `result`，以及它当即 `reached` 的后续各跳；要么是属主无法把命令体读作这个命令类型时，在 `ACCEPTED` 上的 `result`（`wow.command.malformed`）；要么是 `refused`，取值为 `not-owner`、`expired`、`unknown-type`、`too-large`、`unknown-format`（转发或它所带的格式是节点不读的）与 `malformed`（节点无法把请求体读作转发）之一。 |
 | 停放通知 | `{format, subscription, ref, partition}`：停放了聚合的节点告诉分区的属主，属主随即扣住这个聚合之后的条目。通知丢失时，属主在下一次扫描失败台账时发现这个停放条目。 |
 
 节点对它不执行的每个转发都以拒绝应答，从不回 400，于是发送方确知它没有执行。在期限之前被拒绝的转发由发送节点自己执行；在期限之后被拒绝的，不再执行。发送方读不懂格式的回复，与没有回复一样，结果对它是未知的。已经发出、在期限及其后 2 秒内没有得到回复的转发，发送方也不执行：发送方回答结果未知，调用方用同一个请求 ID 重试。

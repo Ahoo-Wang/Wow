@@ -133,12 +133,32 @@ internal class HttpCommandClient(
             return@flow
         }
         when (val answer = transport.streamOrWhole(peer.http, Exchange.COMMAND)) {
-            is Answer.Ok -> when (val body = answer.value) {
-                is StreamBody.Whole -> emit(decode(peer.what, body.body))
-                is StreamBody.Lines -> emitAll(streamResults(peer, body.lines))
+            is Answer.Ok -> {
+                val results = when (val body = answer.value) {
+                    is StreamBody.Whole -> flow { emit(decode(peer.what, body.body)) }
+                    is StreamBody.Lines -> streamResults(peer, body.lines)
+                }
+                emitAll(answer.open?.let { results.unlessOpen(it, peer.what) } ?: results)
             }
             is Answer.Problem -> emit(answer.problem.result ?: throw answer.problem.exception(peer.what))
         }
+    }
+
+    /**
+     * The results of a command the client sent again itself, after an attempt that [open] left unknown, which its caller
+     * cannot know (#10749): once one tells what came of it, all of them; else the first that says that its own attempt
+     * committed nothing, or a stream without any, fails as that attempt, still unknown, as [wait] does.
+     */
+    private fun Flow<CommandResult>.unlessOpen(open: PeerProblem, what: String): Flow<CommandResult> = flow {
+        var told = false
+        var empty = true
+        collect { result ->
+            empty = false
+            told = told || PeerProblem.tellsOutcome(result)
+            if (!told && !PeerProblem.mayHaveCommitted(result)) throw open.exception(what)
+            emit(result)
+        }
+        if (empty) throw open.exception(what)
     }
 
     /** The answer to [peer], or its refusal ([Sent.refused]), as its target would answer it, with nothing sent. */

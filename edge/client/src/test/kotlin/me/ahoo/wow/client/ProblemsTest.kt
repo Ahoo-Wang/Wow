@@ -19,6 +19,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 import java.net.http.HttpHeaders
 import java.time.Instant
 import kotlin.time.Duration.Companion.seconds
@@ -179,6 +180,46 @@ class ProblemsTest {
             false,
         ),
         GatewayRow("an advice alone", 502, """{"retry":"none"}""", null, RetryAdvice.NONE, false),
+        GatewayRow(
+            "a domain's 503 only its type tells as Wow's",
+            503,
+            """{"type":"urn:wow:error:shop.cart.busy","status":503,"code":"shop.cart.busy"}""",
+            "shop.cart.busy",
+            RetryAdvice.NONE,
+            false,
+        ),
+        GatewayRow(
+            "a gateway's 502 whose result is null",
+            502,
+            """{"code":"SYSTEM_ERROR","message":"x","result":null}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            false,
+        ),
+        GatewayRow(
+            "the same with a status",
+            502,
+            """{"status":502,"code":"SYSTEM_ERROR","message":"x","result":null}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            false,
+        ),
+        GatewayRow(
+            "CoSec's own 503",
+            503,
+            """{"type":"https://cosec.ahoo.me/problems/unavailable","status":503,"code":"UNAVAILABLE"}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            true,
+        ),
+        GatewayRow(
+            "CoSec's own 429",
+            429,
+            """{"type":"https://cosec.ahoo.me/problems/too-many-requests","status":429,"code":"TOO_MANY_REQUESTS"}""",
+            null,
+            RetryAdvice.SAME_REQUEST,
+            true,
+        ),
     )
 
     @Test
@@ -188,9 +229,81 @@ class ProblemsTest {
         gatewayRows.forEach { row ->
             read(row.status, row.body).apply {
                 code.assert().describedAs(row.name).isEqualTo(row.code)
+                result.assert().describedAs(row.name).isNull()
                 retry.assert().describedAs(row.name).isEqualTo(row.retry)
                 retriesCommand.assert().describedAs(row.name).isEqualTo(row.again)
             }
+        }
+    }
+
+    @Test
+    fun `a problem should tell at any status whether a Wow service wrote its code (#10541)`() {
+        // Shared rows with TypeScript `problem.test.ts` (`serviceCode`): the answer's body, and the service's code.
+        val rows = mapOf(
+            """{"code":"NOT_FOUND","message":"no route"}""" to null,
+            """{"retry":"none"}""" to null,
+            """{"code":"wow.query.x"}""" to "wow.query.x",
+            """{"code":"a.b","retry":"none"}""" to "a.b",
+            """{"type":"urn:wow:error:a.b"}""" to "a.b",
+            // A peer's status a service passed on, and a code of a context named http.
+            """{"code":"http.404","retry":"none"}""" to null,
+            """{"code":"http.down","retry":"none"}""" to "http.down",
+        )
+        listOf(404, 405, 502).forEach { status ->
+            rows.forEach { (body, serviceCode) ->
+                read(status, body).serviceCode.assert().describedAs("%s %s", status, body).isEqualTo(serviceCode)
+            }
+        }
+    }
+
+    @Test
+    fun `an answer should tell what came of an earlier attempt as the one table of both clients says (#10749)`() {
+        val table = ClientJson.mapper.readTree(javaClass.getResource("/settled-commands.json")!!.readText())
+        val rows = table["answers"].values()
+        rows.map { it["earlier"].asString() }.toSet().assert().containsExactly("settled", "failed-after", "unknown")
+        rows.forEach { row ->
+            val body = row["body"].deepCopy() as ObjectNode
+            body["result"]?.let { differs ->
+                body.set("result", (table["result"].deepCopy() as ObjectNode).setAll(differs as ObjectNode))
+            }
+            // What failed after the command tells that it was carried out, or still may be: the request ends with it.
+            val problem = read(row["status"].asInt(), body.toString())
+            problem.tellsOutcome.assert().describedAs(row["what"].asString())
+                .isEqualTo(row["earlier"].asString() != "unknown")
+            problem.mayHaveCommitted.assert().describedAs(row["what"].asString())
+                .isEqualTo(row["mayHaveCommitted"].asBoolean())
+        }
+    }
+
+    @Test
+    fun `an exception should name the status, not a gateway's own code, which stays in its words (#10541)`() {
+        // The code is what a service that passes the exception on answers as its own.
+        val said = mapOf(
+            """{"code":"Request.Invalid","detail":"No route."}""" to "http.400",
+            """{"code":"http.400","retry":"none"}""" to "http.400",
+            """{"code":"shop.full","retry":"none"}""" to "shop.full",
+        )
+        said.forEach { (body, code) ->
+            (read(400, body).exception("The command") as WowProblemException).code.assert()
+                .describedAs(body).isEqualTo(code)
+        }
+        read(400, said.keys.first()).exception("The command").message.assert()
+            .isEqualTo("The command was answered HTTP 400 Request.Invalid: No route.")
+    }
+
+    @Test
+    fun `a gateway's own code should be the detail of a body without one (#10541)`() {
+        // Shared with TypeScript `problem.test.ts`: it decides nothing, and names the cause.
+        read(503, """{"status":503,"code":"NO_UPSTREAM"}""").apply {
+            code.assert().isNull()
+            detail.assert().isEqualTo("NO_UPSTREAM")
+            exception("The command").message.assert().isEqualTo("The command was answered HTTP 503: NO_UPSTREAM")
+        }
+        read(502, """{"code":"BAD_GATEWAY","detail":"reset"}""").detail.assert().isEqualTo("reset")
+        // One that is read as the code is not said twice.
+        read(403, """{"code":"BLOCKED"}""").apply {
+            code.assert().isEqualTo("BLOCKED")
+            detail.assert().isNull()
         }
     }
 

@@ -17,6 +17,7 @@ import {
   sourceReason,
 } from '../src/runtime/failure/sourceReason.js';
 import { QueryErrorCodes } from '@ahoo-wang/wow-client/dsl';
+import { readProblem, WowProblemError } from '@ahoo-wang/wow-client/errors';
 
 /**
  * A rejection shaped like fetcher's `ExchangeError`: the engine reads an
@@ -117,6 +118,21 @@ describe('sourceReason', () => {
     ],
     ['a framework one', 503, { code: 'wow.node.closing' }, 'wow.node.closing'],
     ['a refusal’s', 422, { code: 'shop.sold-out' }, 'shop.sold-out'],
+    [
+      'one only the type names',
+      503,
+      { type: 'urn:wow:error:shop.cart.busy' },
+      'shop.cart.busy',
+    ],
+    [
+      'CoSec’s own, which carries no retry',
+      503,
+      {
+        type: 'https://cosec.ahoo.me/problems/unavailable',
+        code: 'UNAVAILABLE',
+      },
+      undefined,
+    ],
   ])(
     'takes a 5xx’s or a 429’s code for the service’s only beside what every Wow problem carries: %s',
     async (_whose, status, body, code) => {
@@ -125,6 +141,40 @@ describe('sourceReason', () => {
       expect(failure.status).toBe(status);
     },
   );
+
+  it('reads every code as wow-client reads it, whose rule it writes again', async () => {
+    const codes = [undefined, 7, 'BAD_GATEWAY', 'shop.sold-out', 'wow.x'];
+    const types = [
+      undefined,
+      'about:blank',
+      'urn:wow:error:shop.sold-out',
+      'https://cosec.ahoo.me/problems/unavailable',
+    ];
+    const retries = [undefined, null, 'none', 'elsewhere'];
+    for (const status of [400, 404, 409, 429, 499, 500, 502, 503, 504])
+      for (const code of codes)
+        for (const type of types)
+          for (const retry of retries) {
+            // Of words, so that a body without a code is read as well.
+            const body = { detail: 'x', code, type, retry };
+            const response = new Response(JSON.stringify(body), { status });
+            const read = await sourceFailure(exchangeError(body, status));
+            expect(read.code, `${status} ${JSON.stringify(body)}`).toBe(
+              new WowProblemError(await readProblem(response)).code,
+            );
+          }
+  });
+
+  it('says a gateway’s own code as the reason, though it decides nothing', async () => {
+    const response = new Response('{"status":503,"code":"NO_UPSTREAM"}', {
+      status: 503,
+    });
+    const error = new WowProblemError(await readProblem(response));
+    await expect(sourceFailure(error)).resolves.toEqual({
+      reason: 'NO_UPSTREAM',
+      status: 503,
+    });
+  });
 
   it('keeps the status of a problem without words, a gateway’s over HTTP/2', async () => {
     const problem = { type: 'about:blank', title: '', status: 502 };

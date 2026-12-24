@@ -13,7 +13,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { requestIdOf } from "@ahoo-wang/wow-client";
+import {
+  mayHaveCommitted,
+  requestIdOf,
+  settlesCommand,
+} from "@ahoo-wang/wow-client";
 import { MinusIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import type { BasketItem } from "@/generated/basket/eshop-basket";
 import { Button } from "@/components/ui/button";
@@ -65,8 +69,8 @@ export function BasketPage() {
   );
   const [problem, setProblem] = useState<unknown>();
   const [progress, setProgress] = useState<CheckoutProgress>();
-  // The request id of a checkout whose outcome is unknown: its stream was
-  // lost after hops were reached, so the checkout may have committed.
+  // The request id of a checkout whose outcome is unknown: its answer or its
+  // stream was lost, so the checkout may have committed.
   const [unknownCheckout, setUnknownCheckout] = useState<string>();
   const [sending, setSending] = useState(false);
   // A change is held from its press until the basket read after it shows it:
@@ -136,7 +140,7 @@ export function BasketPage() {
     let reached: CheckoutProgress | undefined;
     return act(async () => {
       try {
-        await checkout(
+        const { failure, results } = await checkout(
           clients,
           (next) => {
             reached = next;
@@ -145,18 +149,29 @@ export function BasketPage() {
           signal,
           requestId,
         );
+        // A stream's last result may leave the outcome unknown too: its own,
+        // or, sent again, that of the checkout before, unless one of the
+        // results settled it, the checkout's commit among them.
+        if (
+          failure &&
+          (requestId !== undefined || mayHaveCommitted(failure)) &&
+          !results.some(settlesCommand)
+        )
+          setUnknownCheckout(requestId ?? failure.requestId);
       } catch (error) {
         if (signal.aborted) return;
         const sent = requestIdOf(error);
-        if (reached === undefined || sent === undefined) {
-          // Refused at admission: no hop was reached.
-          setProgress(undefined);
-        } else {
-          // Hops were reached and then the stream was lost: what was
-          // reached stays, and the same request can be sent again.
-          setProgress({ ...reached, done: true });
-          setUnknownCheckout(sent);
-        }
+        // Hops were reached and then the stream was lost: what was reached
+        // stays, and the same request can be sent again. So can one lost
+        // before its first hop, and one sent again until an answer settles
+        // it: a gateway's, or a refusal at admission, says nothing of the
+        // checkout before.
+        const unknown =
+          reached !== undefined ||
+          mayHaveCommitted(error) ||
+          (requestId !== undefined && !settlesCommand(error));
+        setProgress(reached && { ...reached, done: true });
+        if (unknown) setUnknownCheckout(requestId ?? sent);
         throw error;
       } finally {
         if (checkoutController.current === controller) {

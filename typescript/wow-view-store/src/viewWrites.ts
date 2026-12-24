@@ -28,6 +28,7 @@ import {
   WaitPlan,
 } from '@ahoo-wang/wow-client';
 import {
+  isViewStoreError,
   ViewStoreError,
   type ViewInstance,
   type WriteOptions,
@@ -35,7 +36,7 @@ import {
 import { SHARED_OWNER_ID, SYSTEM_OWNER_ID, type Place } from './paths.js';
 import { ViewStoreContract } from './generated/view-store/contract.js';
 import type { ViewStateClient } from './generated/view-store/view/queryClient.js';
-import { boardTitles, Failure, guard, request } from './errors.js';
+import { beside, boardTitles, Failure, guard, request } from './errors.js';
 import { Remembered } from './remembered.js';
 import { scopeAt, toInstance } from './wire.js';
 
@@ -121,15 +122,20 @@ export class ViewWrites {
       const { requestId, signal } = context;
       const remembered =
         this.sentFrom.get(requestId) ?? this.host.places.get(id);
-      let place = remembered ?? (await this.host.read(id, signal)).place;
+      let place =
+        remembered ?? (await beside(this.host.read(id, signal))).place;
       let relocated = remembered === undefined;
       let reversioned = false;
+      let refused: Failure | undefined;
       for (;;) {
         const write = plan(place);
         const options = this.host.commandOptions(write.sentFrom, context, {
           expectedVersion:
             place === 'system'
-              ? await this.host.systemVersion(id, revision, signal)
+              ? await beside(
+                  this.host.systemVersion(id, revision, signal),
+                  refused,
+                )
               : versionOf(revision),
           ...(write.moves ? { wait: AUDIENCE_WAIT } : {}),
         });
@@ -137,21 +143,23 @@ export class ViewWrites {
         let result: CommandResult;
         try {
           result = await request(() => write.send(options));
-        } catch (thrown) {
-          if (!(thrown instanceof Failure)) throw thrown;
+        } catch (failed) {
+          if (!(failed instanceof Failure)) throw failed;
+          const thrown = failed.after(refused);
+          refused = thrown;
           if (
             write.moves &&
             place === write.landsAt &&
             (thrown.code === 'NOT_FOUND' || thrown.code === 'FORBIDDEN')
           )
-            return this.unchanged(id, revision, place, signal);
+            return this.unchanged(id, revision, place, signal, thrown);
           if (
             !relocated &&
             (thrown.code === 'NOT_FOUND' || thrown.code === 'FORBIDDEN')
           ) {
             relocated = true;
-            const found = (await this.host.read(id, signal)).place;
-            if (found !== place) {
+            const found = await this.found(id, signal, thrown);
+            if (found !== undefined && found !== place) {
               place = found;
               continue;
             }
@@ -193,6 +201,10 @@ export class ViewWrites {
    * duplicate answers the first, so the move is read one version later,
    * where the owner it names must be the one it moved to. Anything else
    * (another writer between the two) answers the view as it is now.
+   *
+   * Where that cannot be read either, whatever the read was refused with is
+   * no refusal of the write, which landed: it is `UNAVAILABLE`, so the write
+   * stays unknown and its retry goes out under its request id (#10541).
    */
   async landed(
     id: string,
@@ -223,24 +235,65 @@ export class ViewWrites {
       } catch {
         // Moved on since (another tab moved it): answered as it is.
       }
-    return (await this.host.read(id, signal)).instance;
+    try {
+      return (await this.host.read(id, signal)).instance;
+    } catch (thrown) {
+      if (!(thrown instanceof Failure)) throw thrown;
+      const { cause, detail } = thrown.held();
+      throw new ViewStoreError('UNAVAILABLE', thrown.message, {
+        cause,
+        detail,
+        ...(thrown.reached ? { reachable: true } : {}),
+      });
+    }
   }
 
-  /** A move to where the view already is: the view as it is, at `revision`. */
+  /**
+   * A move to where the view already is, `refused`: the view as it is, at
+   * `revision`. At another one it is somebody's change, unless the refusal
+   * leaves open whether a lost attempt of this move made it (#10749): that is
+   * told in the refusal's words.
+   */
   private async unchanged(
     id: string,
     revision: string,
     place: Place,
     signal: AbortSignal | undefined,
+    refused: Failure,
   ): Promise<ViewInstance> {
-    const { instance } = await this.host.read(id, signal);
-    if (instance.scope !== place || instance.revision !== revision)
-      throw new ViewStoreError(
-        'CONFLICT',
-        `View ${id} has moved on from revision ${revision}`,
-        { instance },
-      );
-    return instance;
+    const { instance } = await beside(this.host.read(id, signal), refused);
+    if (instance.scope === place && instance.revision === revision)
+      return instance;
+    const held = refused.held();
+    if (held.undecided)
+      throw new ViewStoreError('CONFLICT', refused.message, {
+        ...held,
+        instance,
+      });
+    throw new ViewStoreError(
+      'CONFLICT',
+      `View ${id} has moved on from revision ${revision}`,
+      { instance },
+    );
+  }
+
+  /**
+   * Where the view is now, or `undefined` when the caller finds it nowhere:
+   * the refusal of the write then stands, as that of the read says nothing
+   * of the write (#10749).
+   */
+  private async found(
+    id: string,
+    signal: AbortSignal | undefined,
+    refused: Failure,
+  ): Promise<Place | undefined> {
+    try {
+      return (await beside(this.host.read(id, signal), refused)).place;
+    } catch (thrown) {
+      if (!isViewStoreError(thrown) || thrown.code === 'UNAVAILABLE')
+        throw thrown;
+      return undefined;
+    }
   }
 
   /** The view as it is now, or `undefined` when it cannot be read. */

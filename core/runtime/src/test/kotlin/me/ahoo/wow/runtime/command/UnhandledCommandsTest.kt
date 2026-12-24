@@ -88,11 +88,11 @@ class UnhandledCommandsTest {
     private fun receipts() = topics.messages(sourceTopics.receiptsOf("sales"))
 
     @Test
-    fun `a wait with no COMMITTED hop before its next HANDLED one should be signalled at the context's COMMITTED`(): Unit =
+    fun `a wait should be signalled at the context's ACCEPTED, whatever hop it waits for`(): Unit =
         runBlocking {
             intake.execute(wire(), wait(Hop.handled("OrderSaga.onRejected", "sales")))
             val result = signalled.single().result
-            result.hop.assert().isEqualTo(Hop.committed(SHOP))
+            result.hop.assert().isEqualTo(Hop.accepted(SHOP))
             result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
             // A command no saga derived is its own chain's root.
@@ -102,12 +102,12 @@ class UnhandledCommandsTest {
         }
 
     @Test
-    fun `a wait should be signalled at the COMMITTED hop its plan names, in the chain of the command's root`(): Unit =
+    fun `a wait should be signalled in the chain of the command's root`(): Unit =
         runBlocking {
             val causation = Causation("root-1", "sales.order/t/order-1@1")
             intake.execute(wire(causation), wait(Hop.accepted(SHOP), Hop.committed(), Hop.handled("Projector.on")))
             val result = signalled.single().result
-            result.hop.assert().isEqualTo(Hop.committed())
+            result.hop.assert().isEqualTo(Hop.accepted(SHOP))
             result.correlationId.assert().isEqualTo("root-1")
         }
 

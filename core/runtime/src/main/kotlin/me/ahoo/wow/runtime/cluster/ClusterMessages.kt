@@ -209,15 +209,16 @@ class CommandWire private constructor(
     )
 
     /**
-     * The REJECTED result of this command, refused at [hop] with [error] before any decide function ran: the command
-     * intake's and a forward's owner's answer to a command they do not run, named by its command's function.
+     * The REJECTED result of this command, refused with [error] before the kernel looked its request id up, so at its
+     * context's ACCEPTED, as admission refuses (#10749): the command intake's and a forward's owner's answer to a
+     * command they do not run, named by its command's function.
      */
-    internal fun refused(hop: Hop, error: ErrorInfo, now: Long): CommandResult = CommandResult(
+    internal fun refused(error: ErrorInfo, now: Long): CommandResult = CommandResult(
         commandId = id,
         requestId = requestId,
         correlationId = causation?.correlationId ?: id,
         ref = ref,
-        hop = hop,
+        hop = Hop.accepted(ref.type.context),
         function = FunctionInfo(
             FunctionKind.COMMAND,
             ref.type.context,
@@ -443,8 +444,9 @@ data class ForwardCommand(
 
 /**
  * The owner's reply to a [ForwardCommand]: the [result] its execution reached at COMMITTED (a commit, a duplicate,
- * no change, a rejection or a failure), followed by the later hops it [reached] at once (the next
- * HANDLED hop of a command that changed nothing, or of a duplicate whose subscription is past it).
+ * no change, a rejection or a failure), or at ACCEPTED when the owner could not read the body, followed by the later
+ * hops it [reached] at once (the next HANDLED hop of a command that changed nothing, or of a duplicate whose
+ * subscription is past it).
  * Hops reached later are signalled to the wait's origin.
  *
  * A node that does not take the command answers [refused] instead, with one of the [Refusal] codes; the sender then

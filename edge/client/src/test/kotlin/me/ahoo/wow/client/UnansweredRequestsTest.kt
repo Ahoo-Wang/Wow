@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
@@ -25,7 +26,10 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.spi.call.OutgoingCall
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -50,6 +54,31 @@ class UnansweredRequestsTest {
 
     /** An answer cut in its body: its status and headers sent, one byte of the body, then the connection closed. */
     private val cut = Reply(200, mapOf("Content-Type" to "application/json"), chunks = listOf("{"), abort = true)
+
+    /**
+     * Answers that say nothing of an earlier attempt: a gateway's, its own code or a page, a peer's status passed on, and
+     * a route's that threw; and a service's before it looks for the request id, without a result or with one at
+     * `ACCEPTED`, whatever its status (#10749). `settled-commands.json` is the whole table.
+     */
+    private val saysNothing = listOf(
+        Reply.problem(400, mapOf("code" to "Request.Invalid")),
+        Reply.problem(409, mapOf("status" to 409, "code" to "CONFLICT", "message" to "x")),
+        Reply(404, mapOf("Content-Type" to "text/html"), "<html>Not Found</html>".toByteArray()),
+        Reply.problem(500, mapOf("type" to "about:blank", "status" to 500, "retry" to "none")),
+        Reply.problem(404, mapOf("code" to "http.404", "retry" to "none")),
+        Reply.problem(401, mapOf("code" to FrameworkCodes.AUTH_UNAUTHENTICATED)),
+        Reply.problem(403, mapOf("code" to "gate.closed", "retry" to "none")),
+        Reply.problem(400, mapOf("code" to FrameworkCodes.COMMAND_MALFORMED)),
+        refused(403, FrameworkCodes.AUTH_FORBIDDEN, Hop.accepted("mail")),
+        refused(400, FrameworkCodes.COMMAND_INVALID, Hop.accepted("mail")),
+        refused(422, "gate.closed", Hop.accepted("mail")),
+    )
+
+    /** The command's rejection at [hop] with [code], answered as [status]. */
+    private fun refused(status: Int, code: String, hop: Hop = Hop.committed("mail")): Reply {
+        val result = resultOf(BOX.ref("t1", "box-1"), CommandResult.Status.REJECTED, ErrorInfo(code, "No."), hop)
+        return Reply.problem(status, mapOf("code" to code, "result" to result))
+    }
 
     private fun client(
         attempts: Int,
@@ -112,31 +141,129 @@ class UnansweredRequestsTest {
             Reply.problem(503, mapOf("code" to FrameworkCodes.NODE_CLOSING), retryAfter = "0"),
             Reply.problem(503, mapOf("code" to FrameworkCodes.AUTH_UNAVAILABLE), retryAfter = "0"),
             Reply.problem(404, mapOf("code" to FrameworkCodes.ROUTE_NOT_FOUND), retryAfter = "0"),
-        )
+        ) + saysNothing
         notTaken.forEach { reply ->
             peer.taken.clear()
             peer.reply(cut, reply)
             val failure = caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
             peer.taken.assert().hasSize(2)
             // Not "nothing was done, send a new request": the first attempt was taken and may have committed (#6806).
-            failure.code.assert().describedAs("after a cut, %s", reply).isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            failure.code.assert().describedAs("after a cut, %s", reply.body.decodeToString())
+                .isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
             failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
         }
     }
 
     @Test
-    fun `an unknown outcome should end as the retry's answer when that answer is about the command`() {
-        // The command's own refusal, and a problem a retry with the same request id may get past, the attempts spent.
-        val about = mapOf(
-            FrameworkCodes.COMMAND_REFUSED to Reply.problem(409, mapOf("code" to FrameworkCodes.COMMAND_REFUSED)),
-            FrameworkCodes.COMMAND_BUSY to Reply.problem(429, mapOf("code" to FrameworkCodes.COMMAND_BUSY), "0"),
+    fun `an outcome a peer left unknown should stay so when the retry is not answered by the service (#10541)`() {
+        // Answered, not cut: the first attempt may have committed all the same.
+        val unknown = Reply.problem(503, mapOf("code" to FrameworkCodes.COMMAND_UNKNOWN), retryAfter = "0")
+        saysNothing.forEach { reply ->
+            peer.taken.clear()
+            peer.reply(unknown, reply)
+            val failure = caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
+            peer.taken.assert().hasSize(2)
+            failure.code.assert().describedAs("after a 503, %s", reply.body.decodeToString())
+                .isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        }
+    }
+
+    @Test
+    fun `an unknown outcome should stay unknown when the retry is answered that it committed nothing itself`() {
+        // Each asks for the same request id again, and speaks of its own attempt alone.
+        val nothingCommitted = listOf(
+            Reply.problem(429, mapOf("code" to FrameworkCodes.COMMAND_BUSY), "0"),
+            Reply.problem(429, mapOf("code" to "RATE_LIMITED"), "0"),
+            Reply.problem(503, mapOf("code" to FrameworkCodes.STORAGE_UNAVAILABLE), "0"),
+            Reply.problem(409, mapOf("code" to FrameworkCodes.COMMAND_CONTENDED), "0"),
         )
-        about.forEach { (code, reply) ->
+        val unknown = Reply.problem(503, mapOf("code" to FrameworkCodes.COMMAND_UNKNOWN), "0")
+        listOf(cut, unknown).flatMap { first -> nothingCommitted.map { first to it } }.forEach { (first, reply) ->
+            peer.taken.clear()
+            peer.reply(first, reply)
+            val failure = caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
+            peer.taken.assert().hasSize(2)
+            failure.code.assert().describedAs("then %s", reply.body.decodeToString())
+                .isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        }
+    }
+
+    @Test
+    fun `an outcome should be unknown once an attempt may have committed, whichever it was (#10749)`() {
+        val unreachable = Reply.problem(503, mapOf("code" to FrameworkCodes.STORAGE_UNAVAILABLE), "0")
+        val contended = Reply.problem(409, mapOf("code" to FrameworkCodes.COMMAND_CONTENDED), "0")
+        val busy = Reply.problem(429, mapOf("code" to FrameworkCodes.COMMAND_BUSY), "0")
+        val unknown = Reply.problem(503, mapOf("code" to FrameworkCodes.COMMAND_UNKNOWN), "0")
+        val bare = Reply(503, mapOf("Content-Type" to "text/html", "Retry-After" to "0"), "<html/>".toByteArray())
+        listOf(
+            // The first committed nothing: what the gateway answered the last is the end, as it leaves that one open.
+            listOf(unreachable, Reply.problem(502, mapOf("code" to "BAD_GATEWAY"))) to "http.502",
+            listOf(contended, Reply.problem(504, emptyMap())) to "http.504",
+            // The second may have committed, and the last says nothing of it.
+            listOf(unreachable, unknown, unreachable) to FrameworkCodes.COMMAND_UNKNOWN,
+            listOf(contended, unknown, busy) to FrameworkCodes.COMMAND_UNKNOWN,
+            listOf(unreachable, bare, busy) to "http.503",
+        ).forEach { (replies, code) ->
+            peer.taken.clear()
+            peer.reply(*replies.toTypedArray())
+            val failure = caught<WowProblemException> {
+                runBlocking { client(attempts = replies.size).commands.wait(deliver()) }
+            }
+            peer.taken.assert().hasSize(replies.size)
+            failure.code.assert().describedAs(replies.joinToString { it.body.decodeToString() }).isEqualTo(code)
+            failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        }
+    }
+
+    @Test
+    fun `an unknown outcome should end as the retry's answer when that leaves it unknown itself`() {
+        peer.reply(cut, Reply.problem(504, mapOf("code" to FrameworkCodes.WAIT_TIMEOUT)))
+        caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
+            .code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
+        peer.taken.assert().hasSize(2)
+    }
+
+    @Test
+    fun `a refusal at admission after an attempt that committed nothing should end the request with its violations`() {
+        // The node's own 429, and one without a Wow code: a gateway's or CoSec's, which never reached the service.
+        val nothingCommitted = listOf(
+            Reply.problem(429, mapOf("code" to FrameworkCodes.COMMAND_BUSY), "0"),
+            Reply.problem(429, mapOf("code" to "RATE_LIMITED"), "0"),
+            Reply.problem(503, mapOf("code" to FrameworkCodes.STORAGE_UNAVAILABLE), "0"),
+            Reply.problem(409, mapOf("code" to FrameworkCodes.COMMAND_CONTENDED), "0"),
+        )
+        val violation = Violation("items", "size", "is too long")
+        val error = ErrorInfo(FrameworkCodes.COMMAND_INVALID, "Not valid.", listOf(violation))
+        val result = resultOf(ref, CommandResult.Status.REJECTED, error, Hop.accepted("mail"))
+        val invalid = Reply.problem(400, mapOf("code" to FrameworkCodes.COMMAND_INVALID, "result" to result))
+        nothingCommitted.forEach { reply ->
+            peer.taken.clear()
+            peer.reply(reply, invalid)
+            caught<CommandRejectedException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
+                .violations.assert().describedAs(reply.body.decodeToString()).containsExactly(violation)
+            peer.taken.assert().hasSize(2)
+            // An attempt that may have committed before it leaves the outcome unknown all the same.
+            peer.reply(cut, reply, invalid)
+            caught<WowProblemException> { runBlocking { client(attempts = 3).commands.wait(deliver()) } }
+                .code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        }
+    }
+
+    @Test
+    fun `an unknown outcome should end as the retry's rejection where the command was handled, a 403 too (#10749)`() {
+        // Told past the lookup of the request id, or of the request id itself: the first attempt did not commit.
+        listOf(
+            refused(409, FrameworkCodes.COMMAND_REFUSED),
+            refused(422, "mail.box.full"),
+            refused(403, FrameworkCodes.AGGREGATE_FORBIDDEN),
+            refused(409, FrameworkCodes.COMMAND_REQUEST_VOIDED, Hop.accepted("mail")),
+        ).forEach { reply ->
             peer.taken.clear()
             peer.reply(cut, reply)
-            caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
-                .code.assert().isEqualTo(code)
-            peer.taken.assert().hasSize(2)
+            caught<CommandRejectedException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
+            peer.taken.assert().describedAs(reply.body.decodeToString()).hasSize(2)
         }
     }
 
@@ -155,6 +282,17 @@ class UnansweredRequestsTest {
         client(attempts = 2).queries.of(Caller.of(tenantId = "t1")).snapshots(BOX).list(ListQuery(MatchAllFilter))
             .toList().map { it.ref.id }.assert().containsExactly("box-1")
         peer.taken.assert().hasSize(2)
+    }
+
+    @Test
+    fun `a query should end as its last answer, whatever the attempt before it was answered`() {
+        val bare = Reply(503, mapOf("Content-Type" to "text/html", "Retry-After" to "0"), "<html/>".toByteArray())
+        listOf(cut, bare).forEach { first ->
+            peer.reply(first, Reply.problem(400, mapOf("code" to FrameworkCodes.QUERY_INVALID)))
+            val boxes = client(attempts = 2).queries.of(Caller.of(tenantId = "t1")).snapshots(BOX)
+            caught<WowProblemException> { runBlocking { boxes.list(ListQuery(MatchAllFilter)).toList() } }
+                .code.assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+        }
     }
 
     @Test

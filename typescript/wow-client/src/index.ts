@@ -74,6 +74,11 @@ export {
 export type * from './manifestTypes.js';
 export * from './wire.js';
 export {
+  failedAfterCommand,
+  mayHaveCommitted,
+  settlesCommand,
+} from './commandOutcome.js';
+export {
   type ExtractedWowError,
   extractWowError,
   httpStatusOf,

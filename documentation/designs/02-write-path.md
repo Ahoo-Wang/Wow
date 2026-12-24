@@ -38,6 +38,14 @@
 - 守住：`KernelRecentRequestsTest` `KernelRequestLookupTest`
 - 来历：D46、D261、#8427、#8507
 
+### 重试的答复，来自处理命令之处的才了结前一次
+
+准入不查请求 ID：前一次提交了、答复却丢了，再发时可能在准入被拒。当成结局，换个 ID 再发，一件事就做两遍。所以两种客户端与界面看结果的阶段：到了 `COMMITTED` 才了结，403 也算；停在 `ACCEPTED` 的、没有结果的，前一次仍是“结果不明”。例外：`wow.command.request-voided` 总是了结；要求同一请求再发的、失败在命令之后的，都不了结。查请求 ID 之前的拒绝因此都答在 `ACCEPTED`。代价：更常告诉人“结果不明”；前一次提交了、人却已够不到聚合的，答 `COMMITTED` 的 `wow.aggregate.not-found`，会错当结局：多说就泄露了它存在。
+
+- 没取：按状态认，401、403 算门口：校验、授权与转换也答 400、422
+- 守住：`ProblemsTest` `settledCommands.test.ts` 读同一张表；`TopicRouterTest` `NewerSenderForwardTest`
+- 来历：#10749
+
 ### 热点聚合成批决定、一次追加
 
 逐条执行时，一个聚合一次追加只提交一条，别处再闲也快不了。所以排在队首后面的命令一起取走（`wow.executor.max-batch`，默认 32），依次决定，一次追加。日志按前缀提交；没提交的放回队首，在新状态上重来。热点的峰值因此提高到 1.5～3.7 倍，不排队时每条的代价不变。

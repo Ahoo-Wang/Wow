@@ -31,6 +31,8 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
@@ -40,6 +42,7 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorBusyException
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -145,6 +148,26 @@ class InheritedWaitsTest {
             Hop.handled("wow.snapshot", "shop")
         )
     }
+
+    @Test
+    fun `a derived command its owner refused, unread, is signalled at the ACCEPTED the owner answered (#10749)`(): Unit =
+        runBlocking {
+            val refused = ClusterCodec.wire(model, command)
+                .refused(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, "The body is not a shop.order.Place."), 0L)
+            val waits = InheritedWaits(
+                { _, _, _, _ -> Settlement(refused) },
+                local,
+                signals,
+                directory,
+                deadlines,
+                WaitOptions(),
+                clock,
+                Observer.NONE,
+                executions,
+            )
+            waits.forward(model, command, waitFor(Hop.committed("shop")))
+            signalled.single().hop.assert().isEqualTo(Hop.accepted("shop"))
+        }
 
     @Test
     fun `a derived command's own hop that its node has only as a sourced subscription is logged as never reached`():

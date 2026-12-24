@@ -20,6 +20,7 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
@@ -102,6 +103,44 @@ class HttpCommandStreamEventsTest {
             failure.code.assert().describedAs(end).isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
             failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
             failure.message.assert().contains("ended for a reason this client does not know ($reason)")
+        }
+    }
+
+    @Test
+    fun `a stream of a command the client sent again should stay unknown where a result says only of itself`() {
+        // The client sent it again before the stream's head, which its caller cannot know (#10749).
+        val unknown = Reply.problem(503, mapOf("code" to FrameworkCodes.COMMAND_UNKNOWN), "0")
+        val refused = CommandResult.Status.REJECTED
+        val failed = CommandResult.Status.FAILED
+        val taken = resultOf(ref, hop = Hop.accepted("mail"))
+        val late = ErrorInfo(FrameworkCodes.WAIT_TIMEOUT, "No.")
+        // Each with how many of its results are emitted: the one that says only of itself is not, the flow fails there.
+        listOf(
+            listOf(resultOf(ref, refused, ErrorInfo(FrameworkCodes.COMMAND_INVALID, "No."), Hop.accepted("mail"))) to 0,
+            listOf(taken, resultOf(ref, failed, ErrorInfo(FrameworkCodes.COMMAND_BUSY, "No."))) to 1,
+            emptyList<CommandResult>() to 0,
+            // It tells what came of the command, or that this attempt may have committed too: the end, as of `wait`.
+            listOf(taken, resultOf(ref, refused, ErrorInfo("mail.box.full", "No."))) to null,
+            listOf(taken, resultOf(ref, failed, late, Hop.accepted("mail"))) to null,
+            listOf(resultOf(ref, failed, late)) to null,
+            listOf(taken, resultOf(ref), resultOf(ref, failed, late)) to null,
+            // Told as the duplicate it is, before a store went out of reach.
+            listOf(resultOf(ref), resultOf(ref, failed, ErrorInfo(FrameworkCodes.STORAGE_UNAVAILABLE, "No."))) to null,
+            // A plan that waits for no more than acceptance.
+            listOf(taken) to null,
+        ).forEach { (results, failsAfter) ->
+            val events = results.map { result ->
+                "event: ${result.hop.stage.name.lowercase()}\ndata: ${WowJson.mapper.writeValueAsString(result)}\n\n"
+            } + END
+            // Sent once, its last result is the end.
+            peer.reply(Reply.events(*events.toTypedArray()))
+            runBlocking { stream().toList() }.assert().hasSize(results.size)
+            peer.reply(unknown, Reply.events(*events.toTypedArray()))
+            val emitted = mutableListOf<CommandResult>()
+            val failure = runCatching { runBlocking { stream().toList(emitted) } }.exceptionOrNull()
+            emitted.assert().describedAs(events.joinToString("")).hasSize(failsAfter ?: results.size)
+            (failure as WowProblemException?)?.code.assert().describedAs(events.joinToString(""))
+                .isEqualTo(FrameworkCodes.COMMAND_UNKNOWN.takeIf { failsAfter != null })
         }
     }
 

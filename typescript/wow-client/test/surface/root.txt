@@ -137,6 +137,7 @@ value createAggregateEventLogQuery
 value developmentCaller
 value developmentCallerHeaders
 value extractWowError
+value failedAfterCommand
 value fetchManifest
 value flattenEventStreams
 value formatHop
@@ -151,6 +152,7 @@ value isNotFoundProblem
 value isProblem
 value isWowProblemError
 value iterateAll
+value mayHaveCommitted
 value newRequestId
 value parseHop
 value parseJson
@@ -164,6 +166,7 @@ value requestIdOf
 value retryOf
 value setDefaultWowClientOptions
 value setWowClientOptions
+value settlesCommand
 value stringifyJson
 value textNumbersBy
 value textNumbersFromDescriptor

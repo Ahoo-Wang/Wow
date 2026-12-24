@@ -14,7 +14,10 @@
 import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
   CommandRejectedError,
+  FrameworkErrorCodes,
+  mayHaveCommitted,
   requestIdOf,
+  settlesCommand,
   type CommandOptions,
   type Violation,
   WaitPlan,
@@ -72,13 +75,35 @@ function actionOf(
 }
 
 /**
- * Whether `error` may be retried only as the same request: its outcome is
- * unknown (`wow.command.unknown`, a wait that timed out, a contended
- * commit), so the command may have committed and a new request id could
- * commit it twice. The client's advice (`retry: 'same-request'`) says so.
+ * Whether `error` may be retried only as the same request: the command may
+ * have been carried out, or still will be (`mayHaveCommitted`), and a new
+ * request id could carry it out twice; or the client's advice says so
+ * (`retry: 'same-request'`), as of a busy node or a contended commit.
  */
 export function isUnknownOutcome(error: unknown): boolean {
-  return error instanceof WowProblemError && error.retry === "same-request";
+  return (
+    mayHaveCommitted(error) ||
+    (error instanceof WowProblemError && error.retry === "same-request")
+  );
+}
+
+/**
+ * What a press ends as whose `answer` says nothing of the attempt before it,
+ * which may have been carried out (`settlesCommand`): an unknown outcome
+ * still, not a failure, in words that keep the answer's own (#10749).
+ */
+function stillUnknown(answer: unknown): WowProblemError {
+  const code = FrameworkErrorCodes.COMMAND_UNKNOWN;
+  return new WowProblemError(
+    {
+      type: `urn:wow:error:${code}`,
+      title: "Command outcome unknown",
+      status: 503,
+      code,
+      detail: `Whether an earlier attempt was carried out is unknown. This one was answered: ${problemText(answer)}`,
+    },
+    { cause: answer },
+  );
 }
 
 /**
@@ -86,31 +111,45 @@ export function isUnknownOutcome(error: unknown): boolean {
  * outcome is unknown (its answer was lost) keeps its request id: the next
  * press of the same command (the same action, entry and body, the parking
  * among it) sends it again under that id, which the service answers as the
- * first if that one committed, rather than as a second request. Another
- * body is another request: the service matches a request id by command
- * type, not by body, so it would be answered as the first's duplicate.
+ * first if that one committed, rather than as a second request. The id is
+ * let go once an answer settles the command (`settlesCommand`); until then
+ * each press after one that may have been carried out (`mayHaveCommitted`)
+ * ends as unknown, whatever this one was answered. An answer that says that
+ * its press carried nothing out, as of a busy or closing node, keeps the id
+ * alone. A failure by a framework code of a newer service keeps it too, and is
+ * told as it came: the engine, which knows no codes, says that it failed.
+ * Another body is another request: the service matches a request id by
+ * command type, not by body, so it would be answered as the first's duplicate.
  */
 export function parkedCommands(fetcher: Fetcher): ParkedCommands {
   const client = new OpsClient({ fetcher }).parked.commands;
-  const unknown = new Map<string, string>();
+  /** `open`: a press under the id may have been carried out. */
+  const kept = new Map<string, { requestId: string; open: boolean }>();
   const send = async <T>(
     key: readonly [action: string, id: string, body: unknown],
     command: (options: CommandOptions) => Promise<T>,
   ): Promise<T> => {
     const sameAs = JSON.stringify(key);
-    const requestId = unknown.get(sameAs);
+    const before = kept.get(sameAs);
     try {
       const result = await command(
-        requestId === undefined ? OPTIONS : { ...OPTIONS, requestId },
+        before === undefined
+          ? OPTIONS
+          : { ...OPTIONS, requestId: before.requestId },
       );
-      unknown.delete(sameAs);
+      kept.delete(sameAs);
       return result;
     } catch (error) {
-      const sent = requestIdOf(error);
-      if (isUnknownOutcome(error) && sent !== undefined)
-        unknown.set(sameAs, sent);
-      else unknown.delete(sameAs);
-      throw error;
+      const requestId = requestIdOf(error);
+      if (settlesCommand(error)) {
+        kept.delete(sameAs);
+        throw error;
+      }
+      const itself = mayHaveCommitted(error);
+      const open = before?.open === true || itself;
+      if (isUnknownOutcome(error) && requestId !== undefined)
+        kept.set(sameAs, { requestId, open });
+      throw open && !itself ? stillUnknown(error) : error;
     }
   };
   return {
@@ -156,7 +195,8 @@ export function problemText(error: unknown): string {
   }
   if (error instanceof WowProblemError) {
     const { problem } = error;
-    const words = problem.detail ?? problem.title ?? `HTTP ${problem.status}`;
+    // A gateway's over HTTP/2 has no reason phrase, and so an empty title.
+    const words = problem.detail || problem.title || `HTTP ${problem.status}`;
     const violations = error.violations
       .map((violation) => violation.message)
       .filter(Boolean);
