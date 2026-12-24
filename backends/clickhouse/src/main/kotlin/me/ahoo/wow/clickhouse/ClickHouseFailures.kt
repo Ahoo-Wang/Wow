@@ -62,6 +62,9 @@ internal object ClickHouseFailures {
     /** The server code for a table that does not exist (`UNKNOWN_TABLE`). */
     const val UNKNOWN_TABLE_CODE: Int = 60
 
+    /** The server code for a missing privilege (`ACCESS_DENIED`). */
+    const val ACCESS_DENIED_CODE: Int = 497
+
     private const val MAX_CAUSES = 8
 
     /** The server's error code of [failure] or the first of its causes that carries one; null when none does. */

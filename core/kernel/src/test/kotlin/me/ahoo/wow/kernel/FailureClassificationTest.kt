@@ -31,6 +31,7 @@ import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
+import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.test.rejectedResult
@@ -52,6 +53,8 @@ class FailureClassificationTest {
     @Test
     fun `the built-in rules know a downstream that is down, one that pushes back and a value refused for good`() {
         classification.classify(StorageUnavailableException("down"), null).assert().isEqualTo(FailureClass.SYSTEMIC)
+        classification.classify(SinkDestinationRemovedException("removed"), null).assert()
+            .isEqualTo(FailureClass.SYSTEMIC)
         classification.classify(IllegalStateException("wrapped", StorageUnavailableException("down")), null).assert()
             .isEqualTo(FailureClass.SYSTEMIC)
         classification.classify(StorageBusyException("busy"), null).assert().isEqualTo(FailureClass.BACKPRESSURE)

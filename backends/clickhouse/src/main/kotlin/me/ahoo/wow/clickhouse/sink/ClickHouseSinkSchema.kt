@@ -475,6 +475,12 @@ class ClickHouseSinkSchema(
         /** The name of [type]'s `_state_flat` view, reading `_state FINAL` with access and flat columns. */
         fun stateFlatOf(type: AggregateType): String = nameOf(type, STATE_FLAT)
 
+        /** The name of [type]'s `_state_events` history table. */
+        internal fun stateEventsOf(type: AggregateType): String = nameOf(type, STATE_EVENTS)
+
+        /** The name of [type]'s `_state_mv` materialized view. */
+        internal fun stateViewOf(type: AggregateType): String = nameOf(type, STATE_MV)
+
         /** The names of every table and view of [type], whether it keeps its history or not. */
         fun namesOf(type: AggregateType): List<String> = SUFFIXES.map { nameOf(type, it) }
 

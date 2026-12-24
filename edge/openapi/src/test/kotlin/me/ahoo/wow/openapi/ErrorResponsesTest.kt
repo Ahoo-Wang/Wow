@@ -65,8 +65,8 @@ class ErrorResponsesTest {
             FrameworkCodes.AUTH_UNAVAILABLE,
         )
         ErrorResponses.JOB_COMMAND.assert().isEqualTo(ErrorResponses.COMMAND + FrameworkCodes.SCHEDULE_JOB_INVALID)
-        // A streamed list while the node stops; a model's table the store cannot answer from now: a snapshot model's
-        // removed, and either model's that the store's query-data-source does not see (#10345).
+        // A streamed list while the node stops; a model's table the store cannot answer from now: a snapshot table or
+        // events index removed (#10433), and either model's that the store's query-data-source does not see (#10345).
         codes(component("wow.query.503")).assert().contains(FrameworkCodes.NODE_CLOSING)
         listOf("/shop/cart/snapshot/query", "/shop/order/events/query").forEach { path ->
             responses(operation("post", path))["409"].assert().describedAs(path)

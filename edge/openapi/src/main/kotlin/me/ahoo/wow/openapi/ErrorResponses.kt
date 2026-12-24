@@ -294,8 +294,8 @@ internal class ErrorResponses(
         /**
          * The codes a query answers: the query codes but a dataset's own and a state read's,
          * `wow.query.not-found` a `single` one that matches nothing among them, and `wow.query.dataset-unavailable`
-         * a model's too: its snapshot table removed (the snapshot gateway's `unavailable`, #7317), or its snapshot or
-         * log table one the store's `query-data-source` does not see (#10345).
+         * a model's too: its snapshot table or events index removed (the snapshot gateway's `unavailable`, #7317;
+         * #10433), or its snapshot or log table one the store's `query-data-source` does not see (#10345).
          */
         val QUERY: List<String> = listOf(FrameworkCodes.AUTH_UNAUTHENTICATED, FrameworkCodes.AUTH_FORBIDDEN) +
             FrameworkErrors.ALL.map { it.code }.filter {

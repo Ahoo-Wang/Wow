@@ -63,7 +63,14 @@ internal class ElasticsearchQueries(private val store: ElasticsearchStore) : Sto
      * logs are elsewhere.
      */
     override fun events(options: StoreQueryOptions): EventStoreQueries =
-        ElasticsearchEventQueries(store.queryClient, store.names, options.indexDdl, store.rewriteRate)
+        ElasticsearchEventQueries(
+            store.queryClient,
+            store.names,
+            options.indexDdl,
+            store.rewriteRate,
+            store.name,
+            store.sinkCheckpoints,
+        )
 }
 
 /**

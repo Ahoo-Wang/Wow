@@ -45,6 +45,8 @@ class ElasticsearchEventSinks internal constructor(private val store: Elasticsea
                 store.config.ddl,
                 sinkRefresh(store.refresh),
                 checkServerVersion = store::checkServerVersionOnce,
+                processor = store.sinkProcessor,
+                sinkCheckpoints = store.sinkCheckpoints,
             )
         }
 

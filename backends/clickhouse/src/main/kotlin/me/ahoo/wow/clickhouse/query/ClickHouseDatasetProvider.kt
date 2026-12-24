@@ -26,6 +26,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.toJavaDuration
 
@@ -73,11 +74,14 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
         val client = clientOf()
         return Closing.onFailure(listOf(client)) {
             val options = optionsOf(config)
+            val sinkCheckpoints = SinkCheckpoints::class.java.takeIf(config.resources::has)
+                ?.let { config.resources.resource(it, null, config.key) }
             val bindings = ClickHouseDatasetBindings(
                 client.client,
                 options,
                 sourcesOf(config, options),
                 logsOf(config),
+                sinkCheckpoints,
             )
             if (client.owned) OwnedClientBindings(bindings, client) else bindings
         }

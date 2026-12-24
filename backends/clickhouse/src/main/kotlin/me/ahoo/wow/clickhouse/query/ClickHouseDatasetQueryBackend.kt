@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.query
 
 import com.clickhouse.client.api.Client
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -30,6 +31,7 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.admission.AdmittedQuery
@@ -47,8 +49,10 @@ import me.ahoo.wow.query.dataset.AggregateLogPresence
 import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.atomic.AtomicBoolean
@@ -92,20 +96,23 @@ class ClickHouseDatasetBindings @InternalWowApi constructor(
     /** What the tables of its datasets hold: the Sink's tables of the node's Manifest; none known by default. */
     private val sources: QueryDatasetSources,
     /** Tells whether an aggregate's log already holds commits when a cold-start Sink table is missing. */
-    private val logs: AggregateLogPresence,
+    private val logs: AggregateLogPresence = AggregateLogPresence.NONE,
+    /** Host checkpoint lookup, used to refuse queries when a Sink table or backing object was removed. */
+    private val sinkCheckpoints: SinkCheckpoints? = null,
 ) : CachedQueryBindings<QueryDataset>(QueryDataset::name), QueryDatasetSources by sources {
     @JvmOverloads
     constructor(
         client: Client,
         options: ClickHouseDatasetOptions = ClickHouseDatasetOptions(),
         sources: QueryDatasetSources = QueryDatasetSources.NONE,
-    ) : this(client, options, sources, AggregateLogPresence.NONE)
+    ) : this(client, options, sources, AggregateLogPresence.NONE, sinkCheckpoints = null)
 
     private val executor = ClickHouseExecutor(
         client,
         options.settings,
         killTimeoutMillis = ClickHouseExecutor.killTimeoutMillis(client),
     )
+    private val guard = ClickHouseSinkTableGuard(executor, sinkCheckpoints)
     private val versionChecked = AtomicBoolean(false)
 
     private suspend fun checkServerVersionOnce() {
@@ -114,15 +121,47 @@ class ClickHouseDatasetBindings @InternalWowApi constructor(
 
     override fun createBinding(key: QueryDataset): QueryBackendBinding<QueryBackend> {
         val storage = ClickHouseDatasetStorage.of(key, options.database)
-        val coldStart = (sources as? ClickHouseDatasetSources)?.provisionalTable(storage)
+        val chSources = sources as? ClickHouseDatasetSources
+        val coldStart = chSources?.provisionalTable(storage)
             ?.let { ColdStartStatus(it.table, it.aggregate, logs) }
+        val lineage = chSources?.lineage(storage)
         val metadata = ClickHouseTableMetadata(options.metadataTtl) {
             checkServerVersionOnce()
-            executor.table(storage.database, storage.table)
+            val table = try {
+                executor.table(storage.database, storage.table)
+            } catch (missing: ClickHouseTableMissingException) {
+                if (lineage != null) {
+                    guard.checkMissingSinkTable(key.name, storage.database, storage.table, lineage.type)
+                }
+                throw missing
+            }
+            if (lineage != null) {
+                guard.checkBackingTables(
+                    key.name,
+                    storage.database,
+                    lineage.type,
+                    lineage.alwaysBacking,
+                    lineage.historyBacking,
+                )
+            }
+            table
         }
         val access = key.scope.access?.let { bound ->
             val state = ClickHouseSinkSchema.stateOf(bound.aggregate)
-            val columns = ClickHouseTableMetadata(options.metadataTtl) { executor.table(options.database, state) }
+            val columns = ClickHouseTableMetadata(options.metadataTtl) {
+                val table = try {
+                    executor.table(options.database, state)
+                } catch (missing: ClickHouseTableMissingException) {
+                    guard.checkMissingSinkTable(key.name, options.database, state, bound.aggregate)
+                    throw missing
+                }
+                val historyBacking = listOf(
+                    ClickHouseSinkSchema.stateEventsOf(bound.aggregate),
+                    ClickHouseSinkSchema.stateViewOf(bound.aggregate),
+                )
+                guard.checkBackingTables(key.name, options.database, bound.aggregate, emptyList(), historyBacking)
+                table
+            }
             ClickHouseDatasetAccess(key, options.database, columns, storage)
         }
         return QueryBackendBinding(
@@ -204,22 +243,59 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
         is PageWindow.Keyset -> BackendPage(emptyList(), positions = emptyList())
     }
 
+    /**
+     * When a query fails with ClickHouse `UNKNOWN_TABLE` (60) while cached metadata was still fresh, invalidates the
+     * cache and re-runs [table] so a removed Sink table or backing object answers 409 immediately.
+     */
+    private suspend fun recheckAfterUnknownTable(error: Exception): Nothing {
+        val failure: Throwable = if (ClickHouseFailures.codeOf(error) == ClickHouseFailures.UNKNOWN_TABLE_CODE) {
+            metadata.invalidate()
+            access?.invalidate()
+            try {
+                table()
+                error
+            } catch (unavailable: QueryDatasetUnavailableException) {
+                unavailable
+            } catch (missing: ClickHouseTableMissingException) {
+                missing.unavailable()
+            }
+        } else {
+            error
+        }
+        throw failure
+    }
+
+    private suspend inline fun <T> guarded(block: () -> T): T = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // UNKNOWN_TABLE (60) triggers immediate metadata invalidation & recheck.
+        error: Exception,
+    ) {
+        recheckAfterUnknownTable(error)
+    }
+
     override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = flow {
         val table = tableOrMissing(query) ?: return@flow
         val select = Select(query, table)
-        emitAll(executor.rows(select.records(query.query.limit, 0), query.timeout).map(select::record))
+        guarded {
+            emitAll(executor.rows(select.records(query.query.limit, 0), query.timeout).map(select::record))
+        }
     }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
         if (window is PageWindow.Offset) requireOffsetWindow(window)
         val table = tableOrMissing(query) ?: return emptyPage(window)
         val select = Select(query, table)
-        return when (window) {
-            is PageWindow.Offset -> offsetPage(query, window, table, select)
-            is PageWindow.Keyset -> {
-                val rows = executor.all(select.keyset(window), query.timeout)
-                val positions = rows.map(select::position)
-                BackendPage(rows.map(select::record), positions = positions)
+        return guarded {
+            when (window) {
+                is PageWindow.Offset -> offsetPage(query, window, table, select)
+                is PageWindow.Keyset -> {
+                    val rows = executor.all(select.keyset(window), query.timeout)
+                    val positions = rows.map(select::position)
+                    BackendPage(rows.map(select::record), positions = positions)
+                }
             }
         }
     }
@@ -264,17 +340,19 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
 
     override suspend fun count(query: AdmittedQuery<CountQuery>): Long {
         val table = tableOrMissing(query) ?: return 0L
-        return count(query, query.query.filter, query.query.limit, table)
+        return guarded { count(query, query.query.filter, query.query.limit, table) }
     }
 
     override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
         val table = tableOrMissing(query) ?: return@flow
-        emitAll(
-            executor.rows(
-                ClickHouseAggregationCompiler(query, table, source(table), access, dataset).compile(window),
-                query.timeout
+        guarded {
+            emitAll(
+                executor.rows(
+                    ClickHouseAggregationCompiler(query, table, source(table), access, dataset).compile(window),
+                    query.timeout
+                )
             )
-        )
+        }
     }
 
     /** The matches of [filter], counting no more than `limit + 1` of them when [limit] is set. */

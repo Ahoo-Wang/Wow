@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.clickhouse.sink
 
-import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,6 +26,7 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.StateSink
 import me.ahoo.wow.spi.state.StateEventRecord
 import java.io.OutputStream
@@ -96,6 +96,10 @@ class ClickHouseSink internal constructor(
     private val includeClientFacts: Boolean = false,
     /** How long a running Sink waits before refreshing its unchanged `wow_catalog` rows so `written_at` stays current. */
     private val catalogRefreshEvery: Duration = DEFAULT_CATALOG_REFRESH,
+    /** The subscription processor name of this sink's generation, used to check saved checkpoints. */
+    private val processor: String = ClickHouseSinks.processorOf(ClickHouseSinkProvider.DEFAULT_GENERATION),
+    /** Host checkpoint lookup, used to refuse recreating tables or views removed under an advanced checkpoint. */
+    private val sinkCheckpoints: SinkCheckpoints? = null,
 ) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
     private val stampSeq = AtomicLong(0L)
@@ -210,6 +214,9 @@ class ClickHouseSink internal constructor(
         ) {
             if (ddl.checks && !ClickHouseFailures.isUnavailable(other)) {
                 checkedAt = null
+                if (ClickHouseFailures.codeOf(other) == ClickHouseFailures.UNKNOWN_TABLE_CODE) {
+                    validator.checkNotRemoved(processor, sinkCheckpoints, cause = other)
+                }
             }
             other
         }
@@ -229,6 +236,7 @@ class ClickHouseSink internal constructor(
         if (due()) {
             preparation.withLock {
                 if (due()) {
+                    validator.checkNotRemoved(processor, sinkCheckpoints)
                     val lineage = if (ddl.creates) create() else lineage()
                     validator.validate(lineage)
                     catalogWriter.describe()
@@ -397,8 +405,6 @@ class ClickHouseSink internal constructor(
         internal const val FLAT_VIEW_ISSUE: String = "flatView"
 
         private const val INSTANCE_ID_LENGTH = 8
-
-        private val logger = KotlinLogging.logger {}
 
         /** The deduplication token of [batch]: its record's `ref@version`, or a digest of its records' ids. */
         fun tokenOf(batch: List<StateEventRecord>): String {

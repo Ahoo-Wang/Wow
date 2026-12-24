@@ -36,13 +36,17 @@ import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkConfig
 import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.sink.StreamSinks
 import me.ahoo.wow.spi.store.StoreResources
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
 import me.ahoo.wow.spring.boot.node.AggregateProperties
+import me.ahoo.wow.spring.boot.node.NodeIdentity
 import me.ahoo.wow.spring.boot.node.WowLifecycles
 import me.ahoo.wow.spring.boot.observability.NodeReadinessPart
 import me.ahoo.wow.spring.boot.query.HostEventStores
@@ -97,6 +101,7 @@ class SinkAutoConfiguration {
         val opened = ArrayList<StreamSinks>()
         return Closing.onFailure(opened) {
             val targets = ArrayList<SinkPreparationTarget>()
+            val processors = HashMap<Pair<AggregateType, String>, String>()
             ProvidedSinks(
                 configs.map { (provider, config) ->
                     val streams = config.streams?.let(::streamsOf) ?: published
@@ -107,6 +112,7 @@ class SinkAutoConfiguration {
                     val sinks = PortProviders.configured(config.key) { provider.open(config) }.also(opened::add)
                     streams.forEach { (context, contextStreams) ->
                         contextStreams.forEach { stream ->
+                            processors[AggregateType(context, stream.aggregate) to provider.type] = sinks.processor
                             targets += SinkPreparationTarget("${sinks.processor}.$context.${stream.aggregate}") {
                                 sinks.sinkOf(context, stream.aggregate)
                             }
@@ -118,9 +124,18 @@ class SinkAutoConfiguration {
                     }
                 },
                 targets,
+                processors,
             )
         }
     }
+
+    @Bean
+    internal fun wowSinkCheckpoints(
+        backends: ObjectProvider<HostBackends>,
+        identity: ObjectProvider<NodeIdentity>,
+        providedSinks: ObjectProvider<ProvidedSinks>,
+        properties: ObjectProvider<WowProperties>,
+    ): SinkCheckpoints = HostSinkCheckpoints(backends, identity, providedSinks, properties)
 
     @Bean
     internal fun wowSinkPreparationLifecycle(providedSinks: ProvidedSinks): SinkPreparationLifecycle =
@@ -247,13 +262,59 @@ class SinkAutoConfiguration {
 class ProvidedSinks internal constructor(
     private val opened: List<Pair<StreamSinks, PublishedSinks>>,
     internal val targets: List<SinkPreparationTarget> = emptyList(),
+    private val processors: Map<Pair<AggregateType, String>, String> = emptyMap(),
 ) : AutoCloseable {
     /** Each Sink's published streams, as the node takes them. */
     val sinks: List<PublishedSinks> get() = opened.map { it.second }
 
+    /** The processor name of the sink of [sinkType] writing [type] on this node, or `null` when none runs. */
+    internal fun processorOf(type: AggregateType, sinkType: String): String? = processors[type to sinkType]
+
     /** Closes the opened Sinks, each once, in reverse order of opening ([Closing.inReverse]). */
     override fun close() {
         Closing.inReverse(opened.map { it.first })
+    }
+}
+
+/**
+ * Host [SinkCheckpoints] implementation resolved lazily via [ObjectProvider] so stores, sinks and dataset bindings can
+ * look up checkpoints and sink configuration without circular bean dependencies.
+ */
+internal class HostSinkCheckpoints(
+    private val backends: ObjectProvider<HostBackends>,
+    private val identity: ObjectProvider<NodeIdentity>,
+    private val providedSinks: ObjectProvider<ProvidedSinks>,
+    private val properties: ObjectProvider<WowProperties>,
+) : SinkCheckpoints {
+    override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean {
+        val hostBackends = checkNotNull(backends.ifAvailable) {
+            "HostBackends is required to inspect sink checkpoints for $type ($processor)."
+        }
+        val service = checkNotNull(identity.ifAvailable?.service) {
+            "NodeIdentity is required to inspect sink checkpoints for $type ($processor)."
+        }
+        val contextBackends = checkNotNull(hostBackends.contexts[type.context]) {
+            "No opened backends for context [${type.context}] to inspect sink checkpoints for $type ($processor)."
+        }
+        val logGroup = contextBackends.groups.firstOrNull { type in it.types }
+        val checkpoints = logGroup?.checkpoints ?: contextBackends.checkpoints
+        val leaseGroup = if (logGroup == null) {
+            LeaseGroup.of(service, type.context)
+        } else {
+            LeaseGroup.of(service, "${type.context}#${logGroup.store}")
+        }
+        val subscription = "$processor.${type.name}"
+        return checkpoints.list(CheckpointGroup.of(leaseGroup), subscription).any { it.position > 0L }
+    }
+
+    override fun processorOf(type: AggregateType, sinkType: String): String? =
+        providedSinks.ifAvailable?.processorOf(type, sinkType)
+
+    override fun clickHouseHistory(type: AggregateType): Boolean? {
+        val key = "${type.context}.${type.name}"
+        val raw = properties.ifAvailable?.aggregates?.get(key)?.sinks?.get("clickhouse")?.get("history.enabled")
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return !raw.equals("false", ignoreCase = true)
     }
 }
 

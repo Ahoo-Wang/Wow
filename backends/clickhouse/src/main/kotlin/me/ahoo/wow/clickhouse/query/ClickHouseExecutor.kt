@@ -139,6 +139,27 @@ internal class ClickHouseExecutor(
     suspend fun serverVersion(): String? =
         all(ClickHouseStatement(ClickHouseServerVersion.VERSION_QUERY)).firstOrNull()?.get("version")?.stringValue()
 
+    /**
+     * Whether [database].[name] exists according to `EXISTS TABLE`. Unlike `system.tables` (which silently omits
+     * objects the account lacks grants on), ClickHouse refuses `EXISTS TABLE` with `ACCESS_DENIED` (497) when the
+     * account has no privilege on that object; such an account treats the object as present so restricted readers (for
+     * example, granted only `_state_flat`) still receive answers.
+     */
+    suspend fun tableExists(database: String, name: String): Boolean {
+        val sql = "EXISTS TABLE ${quoteIdentifier(database)}.${quoteIdentifier(name)}"
+        return try {
+            val row = all(ClickHouseStatement(sql)).firstOrNull()
+            row?.get("result")?.longValue()?.let { it != 0L } ?: false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // ACCESS_DENIED (497) means the account lacks visibility.
+            error: Exception,
+        ) {
+            if (ClickHouseFailures.codeOf(error) == ClickHouseFailures.ACCESS_DENIED_CODE) true else throw error
+        }
+    }
+
     /** Reads the engine, full engine definition, and columns of a table or view; one that does not exist is unavailable. */
     suspend fun table(database: String, name: String): ClickHouseTable {
         val parameters = mapOf<String, Any>("database" to database, "table" to name)

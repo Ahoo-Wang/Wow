@@ -117,9 +117,11 @@ class QueryOutOfRangeException(cause: Throwable? = null) : QueryExecutionExcepti
 /**
  * A query of a dataset that is served but cannot be queried now ([me.ahoo.wow.query.dataset.QueryDataset.unavailable],
  * 7.2b-2): [QueryErrors.DATASET_UNAVAILABLE] (HTTP 409). The message names the dataset and the
- * [reason], fixed words such as `needs revision`; what made it so stays with whoever marked it. A type's snapshots
- * are refused so too while their table is removed under its record ([snapshotsRemoved]); the store is logged, not told.
- * So is a type's snapshot or `events` query whose table the store holds and its `query-data-source` does not see.
+ * [reason], fixed words such as `needs revision`; what made it so stays with whoever marked it. A type's snapshots or
+ * events, or a dataset fed by a sink, are refused so too while their table, view or index is removed under its record
+ * or sink checkpoint ([snapshotsRemoved], [eventsRemoved], [sinkTableRemoved]) or unreadable by the account
+ * ([sinkTableUnreadable]); the store or database is logged, not told. So is a type's snapshot or `events` query whose
+ * table the store holds and its `query-data-source` does not see.
  */
 @InternalWowApi
 class QueryDatasetUnavailableException(
@@ -143,7 +145,7 @@ class QueryDatasetUnavailableException(
             store: String,
             unmade: String? = null,
         ): QueryDatasetUnavailableException {
-            if (removedLogged.add(type to store)) {
+            if (removedLogged.add(type to "snapshots:$store")) {
                 log.warn {
                     "Snapshots of [$type] were removed from the store [$store] and are not served until they are " +
                         "filled again from the log: ${refill(unmade)}"
@@ -168,6 +170,74 @@ class QueryDatasetUnavailableException(
         /** What an operator raises to have a removed table filled again. */
         private const val GENERATION = "the generation of its snapshot table there (snapshot.generation, or " +
             "query.snapshot.generation for a query copy)"
+
+        /**
+         * The refusal of an `events` query of [type] while its events index in the store named [store] is missing under
+         * an advanced sink checkpoint (or on a node that runs no sink): nothing is answered from it until a raised sink
+         * generation fills it again from the log. The store and remedy are logged once per type and store at WARN.
+         */
+        fun eventsRemoved(type: AggregateType, store: String): QueryDatasetUnavailableException {
+            if (removedLogged.add(type to "events:$store")) {
+                log.warn {
+                    "Events index of [$type] is missing from the store [$store] and is not served until it is filled " +
+                        "again from the log: raise the store's sink generation (wow.stores.$store.sink.generation) " +
+                        "and restart the nodes."
+                }
+            }
+            return QueryDatasetUnavailableException(
+                type,
+                "its events index was removed from its store, and is not served until it is filled again from the log",
+            )
+        }
+
+        /**
+         * The refusal of a query of [dataset] while a sink table or materialized view it reads or depends on ([tables]
+         * in [database]) is missing under an advanced sink checkpoint (or on a node that runs no sink): nothing is
+         * answered from it until a raised sink generation fills it again from the log. Internal database and table
+         * names are logged once at WARN and omitted from the public message.
+         */
+        fun sinkTableRemoved(
+            dataset: AggregateType,
+            database: String,
+            tables: Collection<String>,
+        ): QueryDatasetUnavailableException {
+            val missing = tables.distinct().sorted().joinToString(", ")
+            if (removedLogged.add(dataset to "sink:$database:$missing")) {
+                log.warn {
+                    "Dataset [$dataset] cannot be queried because ClickHouse sink table(s) [$missing] in database " +
+                        "[$database] are missing: raise the sink generation (wow.clickhouse.sink.generation) and " +
+                        "restart the nodes so the warehouse is filled again from the log."
+                }
+            }
+            return QueryDatasetUnavailableException(
+                dataset,
+                "its warehouse tables or views were removed, and are not served until they are filled again from the " +
+                    "log",
+            )
+        }
+
+        /**
+         * The refusal of a query of [dataset] while a sink table it reads or depends on ([table] in [database]) is
+         * hidden from `system.tables` because this service's ClickHouse account lacks grants on it (`EXISTS TABLE`
+         * returned `ACCESS_DENIED`): never treated as cold-start empty and never misreported as removed. Internal
+         * database and table names are logged once at WARN and omitted from the public message.
+         */
+        fun sinkTableUnreadable(
+            dataset: AggregateType,
+            database: String,
+            table: String,
+        ): QueryDatasetUnavailableException {
+            if (removedLogged.add(dataset to "sink-grant:$database:$table")) {
+                log.warn {
+                    "Dataset [$dataset] cannot be queried because this service's ClickHouse account lacks grants to " +
+                        "inspect [$database.$table] (grant SELECT on the table or view to the query account)."
+                }
+            }
+            return QueryDatasetUnavailableException(
+                dataset,
+                "its warehouse table is not readable by this service's account",
+            )
+        }
 
         private val log = KotlinLogging.logger { }
 
