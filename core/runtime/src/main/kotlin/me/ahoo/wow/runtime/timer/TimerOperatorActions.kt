@@ -346,19 +346,16 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * with no lock across the nodes. A resolve that threw may have been applied, so it reads them as well, and the
      * caller gone cuts none of it (#10898).
      */
-    private suspend fun resolve(
-        target: AggregateRef,
-        now: Long,
-        parking: Long? = null,
-    ): ParkedAggregate? = withContext(NonCancellable) {
-        val removed = runCatching { runner.ledger.resolveAnywhere(runner.parkedSubscription, target, parking) }
-        if (removed.isFailure || removed.getOrNull() != null || parking == null) {
-            runner.store.parked(target).firstOrNull()?.let {
-                runner.ledger.park(entryOf(it, it.outcome.orEmpty(), now))
+    private suspend fun resolve(target: AggregateRef, now: Long, parking: Long?): ParkedAggregate? =
+        withContext(NonCancellable) {
+            val removed = runCatching { runner.ledger.resolveAnywhere(runner.parkedSubscription, target, parking) }
+            if (removed.isFailure || removed.getOrNull() != null || parking == null) {
+                runner.store.parked(target).firstOrNull()?.let {
+                    runner.ledger.park(entryOf(it, it.outcome.orEmpty(), now))
+                }
             }
+            removed.getOrThrow()
         }
-        removed.getOrThrow()
-    }
 
     /**
      * Parks [timer], claimed, its [attempts] spent: its target is recorded in the failure ledger, then the timer is

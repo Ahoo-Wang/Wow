@@ -57,9 +57,9 @@ internal class HeldEntries(private val worker: SubscriptionWorker) {
     /**
      * Called under the monitor, as it stops holding [ref] back though nothing handled what waits: it goes to the
      * aggregate's lane, before what came after it. What a skip discards, taken through the sequence [skipped], completes
-     * instead. Returns what [AggregateLanes.dispatch] takes.
+     * instead (null for none). Returns what [AggregateLanes.dispatch] takes.
      */
-    fun releaseLocked(ref: AggregateRef, skipped: Long? = null): Any? {
+    fun releaseLocked(ref: AggregateRef, skipped: Long?): Any? {
         val waited = waiting.remove(ref).orEmpty()
         if (worker.abandoned) return null
         skipped?.let { through -> waited.forEach { if (it.slot.sequence <= through) completeLocked(it) } }
