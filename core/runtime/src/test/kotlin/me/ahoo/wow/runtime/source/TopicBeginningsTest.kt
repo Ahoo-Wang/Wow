@@ -172,6 +172,25 @@ class TopicBeginningsTest {
         observed.assert().containsExactly(TrimmedStart(OTHER, 1, 2), TrimmedStart(OTHER, 2, 4))
     }
 
+    @Test
+    fun `a first read whose offset moved on before it was saved is told again, and counted once`(): Unit = runBlocking {
+        send(Read.STREAM, 5)
+        val entries = entriesOf(Read.STREAM)
+
+        LoggedEvents.of<TopicBeginnings>().use { logged ->
+            for (first in listOf(2, 4, 4)) {
+                topics.retain(TOPIC, 0, first.toLong())
+                entries.checkpointOf(SubscriptionStart.Beginning, 0).assert().isEqualTo(first.toLong())
+            }
+
+            logged.messages.map { it.substringBefore(", ") }.assert().containsExactly(
+                "Partition 0 of $TOPIC is read from offset 2",
+                "Partition 0 of $TOPIC is read from offset 4",
+            )
+        }
+        observed.assert().containsExactly(TrimmedStart(TOPIC, 0, 2))
+    }
+
     /** A partition without a leader, a broker that refuses, a client that was closed: none tells where it begins. */
     private val untold = listOf<suspend () -> Nothing>(
         { throw TransportUnavailableException("The broker refuses.") },
@@ -187,7 +206,13 @@ class TopicBeginningsTest {
         send(read, 5)
         topics.retain(TOPIC, 0, 3)
         source.undescribed = untold.first()
-        val runtime = start(read)
+        val runtime = LoggedEvents.of<SubscriptionRuntime>().use { logged ->
+            start(read).also {
+                // At the first attempt already, and with what the broker said.
+                logged.messages.single { it.startsWith("Nothing of partition 0 of group ") }
+                    .assert().endsWith("The broker refuses.")
+            }
+        }
         for (way in untold) {
             source.undescribed = way
             val asked = source.asked.get()

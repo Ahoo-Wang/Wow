@@ -30,7 +30,7 @@ import kotlin.time.Duration.Companion.seconds
  * Where a subscription without a checkpoint starts when it reads [topic], of messages of [kind], from its beginning: at
  * the first offset the partition still retains (#10336). What was deleted before that was never the subscription's to
  * read, so it is no offset gap, and the transport's policy for one is not asked. It is told, once a partition: a
- * warning, and a [TrimmedStart] to [observer].
+ * warning, and a [TrimmedStart] to [observer]. The warning is given again when the offset moved on before it was saved.
  *
  * The caller saves that offset as the subscription's checkpoint before it reads. From then on a deleted record is one
  * the subscription lost, a gap for the transport to stop at, whether it had handled any or not: only a partition
@@ -47,18 +47,24 @@ internal class TopicBeginnings(
     private val observer: Observer,
     private val kind: EnvelopeKind,
 ) {
-    /** The partitions told of. */
-    private val told = ConcurrentHashMap.newKeySet<Int>()
+    /** The offset told of each partition. */
+    private val told = ConcurrentHashMap<Int, Long>()
 
     /** The checkpoint a subscription starts from at the beginning of [partition]. */
     suspend fun checkpointIn(partition: Int): Long {
         val start = firstRetainedIn(partition)
-        if (start > 0L && told.add(partition)) {
+        if (start == 0L) {
+            return start
+        }
+        val before = told.put(partition, start)
+        if (before != start) {
             logger.warn {
                 "Partition $partition of $topic is read from offset $start, the first it still retains, by the " +
                     "subscriptions that start from its beginning: the records before it were deleted before they " +
                     "first read it, which is no offset gap. ${lost()}"
             }
+        }
+        if (before == null) {
             observer.observed(TrimmedStart(topic, partition, start))
         }
         return start
@@ -86,7 +92,8 @@ internal class TopicBeginnings(
         throw TransportUnavailableException(
             "The broker did not tell the first offset partition $partition of $topic retains" +
                 (if (failure == null) " within $READ_WITHIN" else "") +
-                ", where a subscription without a checkpoint starts to read it.",
+                ", where a subscription without a checkpoint starts to read it" +
+                (failure?.message?.let { ": $it" } ?: "."),
             failure,
         )
     }
