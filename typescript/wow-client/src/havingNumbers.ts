@@ -13,8 +13,11 @@
 
 import type { HavingExpressionType } from './dsl/aggregation/index.js';
 import type { TextNumbers } from './exactJson.js';
-import { isJsonNumber } from './jsonNumber.js';
-import { recordNumbers } from './recordNumbers.js';
+import {
+  exactOperand,
+  indexedNumbers,
+  recordNumbers,
+} from './recordNumbers.js';
 
 const CONDITION: HavingExpressionType = 'condition';
 const BETWEEN: HavingExpressionType = 'between';
@@ -23,27 +26,6 @@ const LOGICAL: ReadonlySet<unknown> = new Set<HavingExpressionType>([
   'and',
   'or',
 ]);
-
-/** The mark of an operand that goes on the wire as the number it spells. */
-function exact(operand: unknown): true | undefined {
-  return typeof operand === 'string' && isJsonNumber(operand)
-    ? true
-    : undefined;
-}
-
-/** The marks of each item of `items` by its index, those that mark something. */
-function indexed(
-  items: unknown,
-  marks: (item: unknown) => TextNumbers | undefined,
-): TextNumbers | undefined {
-  return Array.isArray(items)
-    ? recordNumbers(
-        Object.fromEntries(
-          items.map((item, index) => [String(index), marks(item)]),
-        ),
-      )
-    : undefined;
-}
 
 /**
  * The marks of a query's `having` that write each operand given as a
@@ -63,17 +45,19 @@ export function havingNumbers(having: unknown): TextNumbers | undefined {
   const expression = having as Record<string, unknown>;
   const { type } = expression;
   if (type === CONDITION)
-    return recordNumbers({ value: exact(expression.value) });
+    return recordNumbers({ value: exactOperand(expression.value) });
   if (type === BETWEEN)
     return recordNumbers({
-      lower: exact(expression.lower),
-      upper: exact(expression.upper),
+      lower: exactOperand(expression.lower),
+      upper: exactOperand(expression.upper),
     });
   if (type === IN)
-    return recordNumbers({ values: indexed(expression.values, exact) });
+    return recordNumbers({
+      values: indexedNumbers(expression.values, exactOperand),
+    });
   if (LOGICAL.has(type))
     return recordNumbers({
-      operands: indexed(expression.operands, havingNumbers),
+      operands: indexedNumbers(expression.operands, havingNumbers),
     });
   return undefined;
 }

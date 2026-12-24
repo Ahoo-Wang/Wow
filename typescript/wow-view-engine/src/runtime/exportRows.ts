@@ -19,6 +19,7 @@ import {
   pageWindow,
   projectRecord,
 } from '../record/index.js';
+import { readPath } from '../record/path.js';
 import type { FilterCompileContext } from '../filter/index.js';
 import {
   DEFAULT_RUNTIME_LIMITS,
@@ -68,6 +69,12 @@ export interface ExportedRows {
    * reported capped.
    */
   capped: boolean;
+  /**
+   * True when the rows shifted while pages were read — a row appeared on a
+   * later page after already being kept, or a later page reported a different
+   * exact total than the first page. Absent when no change was observed.
+   */
+  changed?: boolean;
 }
 
 /**
@@ -161,18 +168,31 @@ export async function fetchExportRows(
   const paged: RecordViewConfig = { ...config, pageSize: size };
   const cursored = definition.record?.paging === 'cursor';
 
+  const rowKey = definition.record?.rowKey;
+  const seen = new Set<unknown>();
   const rows: RecordData[] = [];
+  let read = 0;
   let total: number | undefined;
+  /** The first exact total reported by the source, when it counts exactly. */
+  let firstCount: number | undefined;
   /** The total, when the source counted it exactly. */
   let counted: number | undefined;
+  let changed = false;
   let target: RecordPageTarget = cursored
     ? FIRST_PAGE.cursor
     : FIRST_PAGE.paged;
 
   for (;;) {
-    // At the ceiling: capped, unless an exact count says every row is in.
-    if (rows.length >= max)
-      return done(rows, max, total, counted === undefined || counted > max);
+    // At the ceiling: count rows read rather than kept so a repeated row inside
+    // a full paging window never pushes the next request past `maxWindow`.
+    if (read >= max)
+      return done(
+        rows,
+        max,
+        total,
+        counted === undefined || counted > Math.min(rows.length, max),
+        changed,
+      );
     stopIfCancelled(options.signal);
     const query = compileRecord(definition, paged, {
       kinds,
@@ -182,15 +202,31 @@ export async function fetchExportRows(
     const page = await fetchPage(context, query, target, size, options.signal);
     stopIfCancelled(options.signal);
 
-    rows.push(...page.list);
+    read += page.list.length;
+    for (const row of page.list) {
+      const key = rowKey === undefined ? undefined : readPath(row, rowKey);
+      if (key !== undefined && key !== null) {
+        if (seen.has(key)) {
+          changed = true;
+          continue;
+        }
+        seen.add(key);
+      }
+      rows.push(row);
+    }
     if (page.total !== undefined) total = page.total;
+    if (page.exact === true && page.total !== undefined) {
+      if (firstCount === undefined) firstCount = page.total;
+      else if (page.total !== firstCount) changed = true;
+    }
     counted = page.exact === true ? page.total : undefined;
     options.onProgress?.(Math.min(rows.length, max), total);
     // A page with nothing in it is the end of the result whatever the source
     // said about a next one — and it is what keeps a source that answers
-    // every request with an empty page from being asked forever.
+    // every request with an empty page from being asked forever. A page whose
+    // rows were all repeats still has `page.list.length > 0` and continues.
     if (page.next === null || page.list.length === 0)
-      return done(rows, max, total, false);
+      return done(rows, max, total, false, changed);
     target = page.next;
   }
 }
@@ -277,11 +313,13 @@ function done(
   max: number,
   total: number | undefined,
   capped: boolean,
+  changed: boolean,
 ): ExportedRows {
   return {
     rows: rows.length > max ? rows.slice(0, max) : rows,
     ...(total === undefined ? {} : { total }),
     capped: capped || rows.length > max,
+    ...(changed ? { changed: true } : {}),
   };
 }
 

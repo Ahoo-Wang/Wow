@@ -32,7 +32,10 @@ import {
   suggestClosestNames,
 } from './errorHints.js';
 import { resolveManifestSchema } from './manifestSchema.js';
-import type { ListedModel, ResolvedManifestCommand } from './registryErrors.js';
+import type {
+  ModelLookupWarnings,
+  ResolvedManifestCommand,
+} from './registryErrors.js';
 import {
   catalogRouteEntry,
   commandsOf,
@@ -89,7 +92,7 @@ export async function describeCatalogModel(
       ),
     ) as ToolJsonObject;
   }
-  let listed: Pick<ListedModel, 'unchecked'> = {};
+  let listed: ModelLookupWarnings = {};
   try {
     const model = await registry.findModel(
       resolved.name,

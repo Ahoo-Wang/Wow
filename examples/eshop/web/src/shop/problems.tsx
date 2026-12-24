@@ -16,6 +16,7 @@ import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
 import {
   CommandRejectedError,
   CommandResultStatus,
+  requestIdOf,
   WowProblemError,
   type CommandResult,
   type Violation,
@@ -55,10 +56,13 @@ export function problemOf(error: unknown, service?: string): ShownProblem {
     !error.code &&
     UNAVAILABLE.includes(error.status)
   ) {
+    const target = service ?? "shop's";
     return {
       title: "Service unavailable",
       status: error.status,
-      detail: `The ${service ?? "shop's"} service did not answer (${error.status} ${error.problem.title}). Try again in a moment.`,
+      detail: requestIdOf(error)
+        ? `The ${target} service did not answer (${error.status} ${error.problem.title}). Whether it was carried out is unknown — check before sending it again.`
+        : `The ${target} service did not answer (${error.status} ${error.problem.title}). Try again in a moment.`,
       violations: [],
     };
   }

@@ -141,16 +141,19 @@ export async function executeModelQueryMode(params: {
       descriptor.record.paging.length > 0 &&
       !descriptor.record.paging.includes('paged')
     ) {
-      return toToolJsonValue(
-        toolError(
-          'unsupported',
-          `Model "${target.context}.${target.name}" does not support paged queries. Supported paging modes: ${descriptor.record.paging.join(', ')}.`,
-          {
-            hints: [
-              `Switch mode to one of: ${descriptor.record.paging.join(', ')} (or use mode: "list" / "single" / "count").`,
-            ],
-          },
-        ),
+      return withUncheckedWarning(
+        toToolJsonValue(
+          toolError(
+            'unsupported',
+            `Model "${target.context}.${target.name}" does not support paged queries. Supported paging modes: ${descriptor.record.paging.join(', ')}.`,
+            {
+              hints: [
+                `Switch mode to one of: ${descriptor.record.paging.join(', ')} (or use mode: "list" / "single" / "count").`,
+              ],
+            },
+          ),
+        ) as ToolJsonObject,
+        model,
       );
     }
     const size = clampSize(
@@ -216,16 +219,19 @@ export async function executeModelQueryMode(params: {
       descriptor.record.paging.length > 0 &&
       !descriptor.record.paging.includes('cursor')
     ) {
-      return toToolJsonValue(
-        toolError(
-          'unsupported',
-          `Model "${target.context}.${target.name}" does not support cursor queries. Supported paging modes: ${descriptor.record.paging.join(', ')}.`,
-          {
-            hints: [
-              `Switch mode to one of: ${descriptor.record.paging.join(', ')} (or use mode: "list" / "single" / "count").`,
-            ],
-          },
-        ),
+      return withUncheckedWarning(
+        toToolJsonValue(
+          toolError(
+            'unsupported',
+            `Model "${target.context}.${target.name}" does not support cursor queries. Supported paging modes: ${descriptor.record.paging.join(', ')}.`,
+            {
+              hints: [
+                `Switch mode to one of: ${descriptor.record.paging.join(', ')} (or use mode: "list" / "single" / "count").`,
+              ],
+            },
+          ),
+        ) as ToolJsonObject,
+        model,
       );
     }
     const size = clampSize(

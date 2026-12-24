@@ -149,10 +149,19 @@ function unfinishedOf(
   return withholdsAlias(column.alias) ? undefined : column.unfinished;
 }
 
+function cutPeriodsOf(
+  column: AnalysisColumnView,
+  withholdsAlias: WithholdsPath,
+): readonly unknown[] | undefined {
+  return withholdsAlias(column.alias) || !column.cutPeriods?.length
+    ? undefined
+    : column.cutPeriods;
+}
+
 /**
  * In what an analysis's answer is not whole or not exact, for a summary that
  * lists no columns: the estimated metrics by alias, and each date's period
- * still under way, or that the periods are withheld.
+ * still under way or cut short, or that the periods are withheld.
  */
 export function analysisMarks(
   view: AnalysisProjection,
@@ -166,6 +175,10 @@ export function analysisMarks(
     const key = unfinishedOf(column, withholdsAlias);
     return key === undefined ? [] : [[column.alias, key] as const];
   });
+  const cutPeriods = view.columns.flatMap(column => {
+    const keys = cutPeriodsOf(column, withholdsAlias);
+    return keys === undefined ? [] : [[column.alias, [...keys]] as const];
+  });
   return toToolJsonObject({
     truncated: view.truncated,
     atLimit: view.atLimit ?? null,
@@ -173,9 +186,14 @@ export function analysisMarks(
     ...(approximate.length > 0 ? { approximate } : {}),
     ...(withholdsPeriods(answer)
       ? { periodsWithheld: PERIODS_WITHHELD }
-      : unfinished.length > 0
-        ? { unfinished: Object.fromEntries(unfinished) }
-        : {}),
+      : {
+          ...(unfinished.length > 0
+            ? { unfinished: Object.fromEntries(unfinished) }
+            : {}),
+          ...(cutPeriods.length > 0
+            ? { cutPeriods: Object.fromEntries(cutPeriods) }
+            : {}),
+        }),
   });
 }
 
@@ -405,6 +423,9 @@ export function buildAnalysisInspect({
               unfinished: arePeriodsWithheld
                 ? undefined
                 : unfinishedOf(col, projected.withholdsAlias),
+              cutPeriods: arePeriodsWithheld
+                ? undefined
+                : cutPeriodsOf(col, projected.withholdsAlias),
             }),
           ),
           rowCount: resultView.rows.length,

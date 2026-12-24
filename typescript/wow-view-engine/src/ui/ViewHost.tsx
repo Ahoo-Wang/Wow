@@ -102,9 +102,19 @@ export interface ViewHostProps {
    */
   cellRenderers?: HostCellRenderers;
   /**
-   * Role-based capability preset (`'viewer' | 'analyst' | 'admin'`), distinct
-   * from theme `preset`: `'viewer'` hides write/manage
-   * affordances while keeping full interactive reading, filtering and export.
+   * Role-based upper bound on `ViewPermissions` for controls rendered under
+   * this host (`'viewer' | 'analyst' | 'admin'`), distinct from theme `preset`:
+   * - `'viewer'`: hides all write and view-management controls (Save, Save as,
+   *   New view/dashboard, Rename, Delete, Change audience, Reorder, Set default,
+   *   Edit dashboard, panel copy/promote, system view edits, and dataset wording,
+   *   even when `features.manage` is `true`) while keeping reading, filtering,
+   *   and export.
+   * - `'analyst'`: withholds editing stored system views and dataset wording,
+   *   leaving everything else as the view store allows.
+   * - `'admin'`: narrows nothing (never grants permissions the store withholds).
+   *
+   * This binds only the controls drawn under this host, not what host code or
+   * an AI tool writes through the engine directly.
    */
   rolePreset?: ViewRolePreset;
   /**

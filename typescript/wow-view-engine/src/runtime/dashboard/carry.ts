@@ -109,7 +109,12 @@ export function filterValueOf(
   timeZone: string,
 ): FilterValue | null {
   const [condition] = drilled.conditions;
-  if (!condition || condition.operator === FilterOperators.IS_NULL) return null;
+  if (
+    !condition ||
+    condition.operator === FilterOperators.IS_NULL ||
+    condition.operator === FilterOperators.IS_EMPTY
+  )
+    return null;
   const value = drilled.value;
   switch (filterTypeOf(filter.kind)) {
     case 'date': {
@@ -194,7 +199,15 @@ export function groupTexts(
 ): Record<string, string> {
   const texts: Record<string, string> = {};
   for (const { group, value, conditions } of groups) {
-    if (group.field === undefined || conditions[0]?.value === null) continue;
+    const [condition] = conditions;
+    if (
+      group.field === undefined ||
+      !condition ||
+      condition.operator === FilterOperators.IS_NULL ||
+      condition.operator === FilterOperators.IS_EMPTY ||
+      condition.value === null
+    )
+      continue;
     const instant =
       group.type === AggregationGroupTypes.DATE_HISTOGRAM
         ? bucketOf(group, value, { timeZone })?.from

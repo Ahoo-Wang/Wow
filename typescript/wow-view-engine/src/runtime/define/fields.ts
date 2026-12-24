@@ -21,6 +21,7 @@
  */
 
 import {
+  QueryValueKind,
   TimeUnit,
   type FieldDescriptor,
   type QueryModelDescriptor,
@@ -131,6 +132,7 @@ function buildField(
     label: labelOf(spec, raw, path, findings),
     kind,
   };
+  if (described.kind === QueryValueKind.ARRAY) field.list = true;
   const comparable = described.comparable !== false;
 
   // An entry's field (`scope !== undefined`) lives inside its record, not what

@@ -115,8 +115,18 @@ const STATUS_WORDS: Record<string, string> = {
  * the stream is over.
  */
 function Outcome({ progress }: { progress: CheckoutProgress }) {
-  const { orderId, ended, order: state } = progress;
-  if (!orderId) return null;
+  const { orderId, ended, order: state, results, failure } = progress;
+  if (!orderId) {
+    if (!failure && results.at(-1)?.duplicate === true) {
+      return (
+        <p className="text-sm" role="status">
+          This basket was already checked out. View your{" "}
+          <Link to="/orders">orders</Link>.
+        </p>
+      );
+    }
+    return null;
+  }
   const order = (
     <Link to={`/orders/${encodeURIComponent(orderId)}`}>{orderId}</Link>
   );

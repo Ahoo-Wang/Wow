@@ -25,6 +25,12 @@ export interface CachedDatasetEntry {
   readonly version?: string | null;
   readonly tags?: readonly string[];
   readonly path: string;
+  /**
+   * The upstreams of a dataset BFF that gave no listing when this entry was
+   * resolved by name: one of them may serve a dataset of the same name (#10822).
+   * Omitted when the listing was whole or when the caller passed an explicit path.
+   */
+  readonly missing?: readonly string[];
 }
 
 /** The dataset directory as the widgets of a page share it (`listDatasetsCached`). */
@@ -166,7 +172,8 @@ export async function resolveDatasetEntry(
   );
   if (!found && missing.length > 0)
     throw new DatasetUnlistedError(targetName, missing);
-  return found ?? null;
+  if (!found) return null;
+  return missing.length > 0 ? { ...found, missing } : found;
 }
 
 /** Evicts cached `/wow/dataset` entries for `fetcher` (all or one `basePath`/`tag`). */

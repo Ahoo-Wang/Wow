@@ -28,6 +28,7 @@ import type {
 import { mayCreate } from '../../runtime/permissions.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import type { DashboardController } from '../../react/index.js';
+import { useBoundedPermissions } from '../../react/rolePresetContext.js';
 import {
   isViewCommandError,
   isViewWriteError,
@@ -160,6 +161,7 @@ export function useDashboardExtensions({
   extensions: DashboardEditExtensions;
   dialogs: ReactNode;
 } {
+  const permissionsOf = useBoundedPermissions(engine);
   const { active, switched, ask, clear, finalFocus, staleFor } =
     useBoardDialog(board);
   const { saving, setSaving, holding, sent, blocked, heldLine } = useHeldCreate(
@@ -193,8 +195,8 @@ export function useDashboardExtensions({
               system: board.getSnapshot().scope === 'system',
               offered: definitionId =>
                 board.getSnapshot().scope === 'system'
-                  ? mayCreate(engine.permissions(definitionId), 'system')
-                  : engine.permissions(definitionId).createShared,
+                  ? mayCreate(permissionsOf(definitionId), 'system')
+                  : permissionsOf(definitionId).createShared,
               open: panelId => {
                 // The view as it was when asked: the copy lands before the
                 // dialog closes, and the panel then shows the copy.
@@ -206,7 +208,7 @@ export function useDashboardExtensions({
             },
           }
         : {},
-    [board, ask, engine, setSaving],
+    [board, ask, permissionsOf, setSaving],
   );
   const extensions = useMemo<DashboardEditExtensions>(
     () => (tabBar === undefined ? commands : { ...commands, tabBar }),
@@ -246,7 +248,7 @@ export function useDashboardExtensions({
   const ownedDefinition = owned
     ? engine.definitions.get(owned.definitionId)
     : undefined;
-  const permissions = owned ? engine.permissions(owned.definitionId) : null;
+  const permissions = owned ? permissionsOf(owned.definitionId) : null;
   // The system audience too, where it is granted (D81): a system board's
   // panels may show system views alone.
   const can = permissions ? withSystem(permissions) : NO_AUDIENCE;
@@ -339,7 +341,7 @@ export function useDashboardExtensions({
         )}
         commands={{
           can: source
-            ? withSystem(engine.permissions(source.definitionId))
+            ? withSystem(permissionsOf(source.definitionId))
             : NO_AUDIENCE,
           state: saving,
           saveAs: async ({ title, scope }) => {

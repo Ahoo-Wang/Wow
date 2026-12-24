@@ -80,6 +80,7 @@ export const definitionMessages = {
   'definition.field.kind-unregistered':
     '{field} uses the unregistered type {kind}.',
   'definition.field.name-invalid': '{field} is not a usable field name.',
+  'definition.id-duplicate': 'Two definitions share the id {id}.',
   'definition.id.separator': 'A definition id cannot contain {separator}.',
   'definition.record.layouts-empty': 'The record capability offers no layout.',
   'definition.record.kanban-lane-withheld':

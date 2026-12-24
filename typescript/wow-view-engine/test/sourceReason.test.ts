@@ -206,6 +206,28 @@ describe('sourceReason', () => {
     await expect(sourceFailure(new Error('gateway down'))).resolves.toEqual({
       reason: 'gateway down',
     });
+    // A pre-send client refusal extends TypeError with name WowRequestError:
+    // nothing was sent, so it is never unreachable (#10573).
+    const requestError = Object.assign(
+      new TypeError('The path /orders/{id} needs id.'),
+      { name: 'WowRequestError' },
+    );
+    await expect(sourceFailure(requestError)).resolves.toEqual({
+      reason: 'The path /orders/{id} needs id.',
+    });
+    await expect(
+      sourceFailure(
+        Object.assign(new Error('ship failed'), { cause: requestError }),
+      ),
+    ).resolves.toEqual({ reason: 'ship failed' });
+    await expect(
+      sourceFailure(
+        Object.assign(new Error('ship failed'), {
+          cause: requestError,
+          exchange: { response: undefined },
+        }),
+      ),
+    ).resolves.toEqual({ reason: 'The path /orders/{id} needs id.' });
   });
 
   it('reads anything else by its own message', async () => {

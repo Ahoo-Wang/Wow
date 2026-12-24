@@ -28,7 +28,8 @@ export const bulkMessages = {
   'label.bulk.one-done': '{record} done',
   'label.bulk.one-failed': '{record} failed: {reason}',
   'label.bulk.one-refused': '{record} not run: {reason}',
-  'label.bulk.one-unknown': '{record}: outcome unknown, refresh to check first',
+  'label.bulk.one-unknown':
+    '{record}: outcome unknown, refresh to check first: {reason}',
   'label.bulk.one-skipped': '{record} not run',
   // One of the source's reasons, and how many records gave it.
   'label.bulk.reason': '{reason} ({count})',

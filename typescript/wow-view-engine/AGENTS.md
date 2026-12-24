@@ -21,7 +21,7 @@ A folder imports only what is named before it, and the kernels not each other. F
 - **A stored config is data nobody checked.** Whatever is wrong with it becomes an `Issue` at its path, never a `TypeError`. A condition without a value yet is no error: somebody is still typing.
 - **The kernels read no clock and ask no network.** The moment comes in as `ctx.now`; with a clock of its own, a kernel would answer the same question twice in two ways.
 - **A render subscribes to what changes by itself.** The bundle is built with the React Compiler, which caches what a render reads: the clock, the write ledger and the reference labels are never read while rendering, but through `useReadingDay`, `useCalendarYear`, `usePendingWrites` and `useReferenceLabels`.
-- `src/testing` answers queries as the server does. When `FilterSemantics` or the aggregation cases of the query TCK change in Kotlin, copy the change into `test/testingFilterSemantics.test.ts` and `test/testingAggregationTck.test.ts`: only a case of `FilterSemantics` that comes or goes turns a test red.
+- `src/testing` answers queries as the server does. When `FilterSemantics` or `SnapshotAggregationCases` of the query TCK change in Kotlin, copy the change into `test/testingFilterSemantics.test.ts` and `test/testingAggregationTck.test.ts`: a case that comes or goes in either turns a test red.
 - A change of the `ViewStore` port also changes `test/conformance/viewStoreConformance.ts`, `MemoryViewStore`, `wow-view-store` and `typescript/integration-test`.
 
 ## User interface

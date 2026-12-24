@@ -401,6 +401,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `definition.fieldGroup.field-duplicate` | The group {group} lists {field}, which is already listed under another group. |
 | `definition.fieldGroup.field-unknown` | The group {group} lists {field}, which the definition does not declare. |
 | `definition.fieldGroup.invalid` | A field group needs an id and a label. |
+| `definition.id-duplicate` | Two definitions share the id {id}. |
 | `definition.id.separator` | A definition id cannot contain {separator}. |
 | `definition.option.undescribed` | {value} is not one of the values the source lists for {field}. |
 | `definition.record.kanban-lane-withheld` | Every field the kanban could be laid out by is sensitive ({fields}); a board would show each record's masked value, so no board can be laid out. |
@@ -540,8 +541,8 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `runtime.query.failed.empty-body` | The service received an empty query: {reason} |
 | `runtime.query.failed.expensive-operator-disabled` | The service does not allow this costly query here: {reason} |
 | `runtime.query.failed.filter-too-large` | The conditions are more than the service accepts in one query: {reason} |
-| `runtime.query.failed.first-last-requires-order-by` | “First value” and “Last value” of {field} need a field to order by here: this data has no event time in that place. |
-| `runtime.query.failed.first-last-requires-single-value` | “First value” and “Last value” need a field that holds a single value; {field} may hold several. |
+| `runtime.query.failed.first-last-requires-order-by` | “Opening value” and “Closing value” of {field} need a field to order by here: this data has no event time in that place. |
+| `runtime.query.failed.first-last-requires-single-value` | “Opening value” and “Closing value” need a field that holds a single value; {field} may hold several. |
 | `runtime.query.failed.identity-undefined` | This data defines no record identity, so it cannot be paged through or picked by id. |
 | `runtime.query.failed.incomplete-projection` | The service cannot return whole records here; choose the columns to show. |
 | `runtime.query.failed.invalid-cursor` | This page can no longer be continued; start again from the first page. |

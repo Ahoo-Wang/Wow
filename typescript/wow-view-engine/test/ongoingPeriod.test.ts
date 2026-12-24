@@ -20,13 +20,21 @@
 
 import { describe, expect, it } from 'vitest';
 import type { AnalysisColumnView } from '../src/index.js';
-import { analysisCellText } from '../src/ui/analysis/tableColumns.js';
+import { plainFile } from '../src/spi.js';
+import {
+  analysisCellText,
+  analysisCsvCell,
+} from '../src/ui/analysis/tableColumns.js';
 import { zhCN } from '../src/ui/index.js';
+import { defaultMessages } from '../src/ui/kit/messages.js';
 import { formattersFor } from './fixtures/columns.js';
 import { AggregationDateUnit } from '@ahoo-wang/wow-client/dsl';
 
+const en = formattersFor(defaultMessages);
 const zh = formattersFor(zhCN);
+const EN = { locale: 'en', timeZone: 'UTC' };
 const ZH = { locale: 'zh-CN', timeZone: 'UTC' };
+const july = Date.UTC(2026, 6, 1);
 const august = Date.UTC(2026, 7, 1);
 const september = Date.UTC(2026, 8, 1);
 const month: AnalysisColumnView = {
@@ -39,7 +47,7 @@ const month: AnalysisColumnView = {
   unfinished: september,
 };
 
-describe('a month still running, in a table cell', () => {
+describe('a month still running or cut short, in a table cell and file', () => {
   it('writes the running month as under way, and the others as they are', () => {
     expect(analysisCellText(september, month, zh, ZH)).toBe(
       '2026年9月（进行中）',
@@ -50,5 +58,36 @@ describe('a month still running, in a table cell', () => {
   it('writes every month as it is where none is running', () => {
     const ended: AnalysisColumnView = { ...month, unfinished: undefined };
     expect(analysisCellText(september, ended, zh, ZH)).toBe('2026年9月');
+  });
+
+  it('writes a cut month and a month both cut and running, in a cell and in the file (#10310)', () => {
+    const cutAndRunning: AnalysisColumnView = {
+      ...month,
+      cutPeriods: [july, september],
+    };
+    expect(analysisCellText(july, cutAndRunning, zh, ZH)).toBe(
+      '2026年7月（只含一段）',
+    );
+    expect(analysisCellText(september, cutAndRunning, zh, ZH)).toBe(
+      '2026年9月（只含一段，进行中）',
+    );
+    expect(analysisCsvCell(july, cutAndRunning, en, EN).text).toBe(
+      'July 2026 (part of it)',
+    );
+    expect(analysisCsvCell(september, cutAndRunning, en, EN).text).toBe(
+      'September 2026 (part of it, in progress)',
+    );
+
+    const rows = [{ month: july }, { month: august }, { month: september }];
+    const file = plainFile(rows, [cutAndRunning], {
+      context: { locale: 'en', timeZone: 'UTC' },
+      other: String,
+      shown: rows,
+      withholds: () => false,
+      unsaid: () => false,
+    });
+    expect(file.text).toContain('July 2026 (part of it)');
+    expect(file.text).toContain('September 2026 (part of it, in progress)');
+    expect(file.text).not.toContain('August 2026 (');
   });
 });

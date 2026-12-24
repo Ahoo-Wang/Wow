@@ -19,6 +19,7 @@ import {
   CommandResultStatus,
   isCommandFailedError,
   isWowProblemError,
+  isWowRequestError,
   type RoutingManifest,
 } from '../src/index.js';
 import { commandResultOf } from '../src/testing.js';
@@ -166,8 +167,42 @@ describe('#9883 a header a request cannot carry is refused before anything is se
     const error = await commands
       .wait({ command: 'shop.order.CreateOrder', body: {}, ...extra })
       .catch((e: unknown) => e);
+    expect(isWowRequestError(error)).toBe(true);
     expect(error).toBeInstanceOf(TypeError);
     expect(String((error as Error).message)).toContain('nothing was sent');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('refuses an exact-number body with a bigint or cycle as WowRequestError while keeping invalid-number errors (#10573)', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 500 }));
+    stubFetch(fetch);
+    const commands = new CommandClient(
+      { fetcher: testFetcher() },
+      {
+        manifest: MANIFEST,
+        textNumbers: { 'shop.order.CreateOrder': { amount: true } },
+      },
+    );
+
+    const cyclic: Record<string, unknown> = { amount: '12.50' };
+    cyclic.self = cyclic;
+
+    for (const body of [{ amount: '12.50', n: 10n }, cyclic]) {
+      const error = await commands
+        .wait({ command: 'shop.order.CreateOrder', body })
+        .catch((e: unknown) => e);
+      expect(isWowRequestError(error)).toBe(true);
+      expect(String((error as Error).message)).toContain('nothing was sent');
+    }
+
+    const badNumber = await commands
+      .wait({
+        command: 'shop.order.CreateOrder',
+        body: { amount: 'not-a-number' },
+      })
+      .catch((e: unknown) => e);
+    expect(isWowRequestError(badNumber)).toBe(true);
+    expect(String((badNumber as Error).message)).toContain('Not a JSON number');
     expect(fetch).not.toHaveBeenCalled();
   });
 });

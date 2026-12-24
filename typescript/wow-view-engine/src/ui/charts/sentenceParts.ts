@@ -118,15 +118,37 @@ export function ongoing(
   return data.unfinished !== undefined && data.unfinished.at === at;
 }
 
-/** 「2026年9月还没结束，未计入。」, where the chart left a period out. */
-export function unfinishedClause(
+/**
+ * The periods left out of a time-axis sentence (#10310): cut periods from
+ * `AnalysisColumnView.cutPeriods` drawn on the axis, and the ongoing period.
+ */
+export function axisPartial(
   ctx: ReadingContext,
-  data: { unfinished?: { at: unknown } },
+  alias: string | undefined,
+  drawn: readonly unknown[],
+  unfinished: { at: unknown } | undefined,
+): { cut: unknown[]; open: unknown[]; excluded: ReadonlySet<unknown> } {
+  const column = ctx.columns?.find(entry => entry.alias === alias);
+  const drawnSet = new Set(drawn);
+  const cut = (column?.cutPeriods ?? []).filter(at => drawnSet.has(at));
+  const open = unfinished !== undefined ? [unfinished.at] : [];
+  return { cut, open, excluded: new Set([...cut, ...open]) };
+}
+
+/**
+ * 「2026年7月只取了其中一段，未计入。2026年9月还没结束，未计入。」: what a
+ * time-axis sentence appends for the periods it left out.
+ */
+export function axisClauses(
+  ctx: ReadingContext,
+  cut: readonly unknown[],
+  open: readonly unknown[],
   alias: string | undefined,
 ): string {
-  return data.unfinished
-    ? notCounted(ctx, 'unfinished', [data.unfinished.at], alias)
-    : '';
+  return (
+    notCounted(ctx, 'partial', cut, alias) +
+    notCounted(ctx, 'unfinished', open, alias)
+  );
 }
 
 /**
@@ -139,10 +161,12 @@ export function partialClauses(
   alias: string | undefined,
 ): string {
   const { cut, open } = partialPeriods(data);
-  return (
-    notCounted(ctx, 'partial', cut, alias) +
-    notCounted(ctx, 'unfinished', open, alias)
-  );
+  const column = ctx.columns?.find(entry => entry.alias === alias);
+  const drawn = new Set(data.points.map(point => point.x));
+  const cutList = column?.cutPeriods
+    ? column.cutPeriods.filter(at => drawn.has(at))
+    : cut;
+  return axisClauses(ctx, cutList, open, alias);
 }
 
 /** The periods left out for one reason, in a sentence; nothing for none. */

@@ -161,3 +161,23 @@ function promotePanel(
         panel.instanceId === shows;
   if (stillShows) board.referToSaved(id, instance);
 }
+
+/**
+ * What a write contends for. A runtime is its own target — the design allows
+ * one in-flight write per open view, whatever the command — and a write with
+ * no runtime behind it contends for the instance or the preferences it names.
+ */
+export function writeKey(
+  payload: WritePayload,
+  runtime: ManagedViewRuntime | undefined,
+): string {
+  if (runtime) return `runtime:${runtime.id}`;
+  switch (payload.action) {
+    case 'preferences':
+      return `preferences:${payload.definitionId}`;
+    case 'create':
+      return `create:${payload.input.definitionId}:${payload.input.title}`;
+    default:
+      return `instance:${payload.id}`;
+  }
+}

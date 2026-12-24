@@ -16,25 +16,20 @@ Every name `@ahoo-wang/wow-view-store` exports, with its kind and the first sent
 | Symbol | Kind | Summary | Covered in |
 |---|---|---|---|
 | `AudienceCapabilities` | interface | CRUD write capabilities for one view audience (`personal` or `shared`). | — |
-| `SnapshotViewSourceOptions` | type | Options for `snapshotViewSource`. | — |
 | `SystemAudienceCapabilities` | interface | Edit capability for stored system views. | — |
 | `UNAVAILABLE_VIEW_STORE_CAPABILITIES` | const | Fallback returned by `WowViewStore.capabilities` when the server responds `404` or `501` (view-store not deployed or capabilities endpoint absent), signalling hosts to fall back cleanly to local storage. | — |
-| `VIEW_STORE_ROLES` | const | The view store service's writer roles, mirroring Kotlin's `ViewStoreRoles` (`platform/view-store/view-store-server/.../ViewStoreRoles.kt`): | — |
 | `ViewStoreAudienceCapabilities` | interface | Per-audience write capabilities returned by `GET /view-store/capabilities`. | — |
 | `ViewStoreCapabilities` | interface | Authoritative capability snapshot returned by `GET /view-store/capabilities`, mapping 1:1 to `ViewPermissions` alongside configured service limits. | — |
 | `ViewStoreCapabilityLimits` | interface | Service limits returned by `GET /view-store/capabilities`. | — |
 | `ViewStoreDatasetWordingCapabilities` | interface | Dataset wording write capabilities returned by `GET /view-store/capabilities`. | — |
 | `ViewStorePreferenceCapabilities` | interface | Preference write capabilities returned by `GET /view-store/capabilities`. | — |
-| `ViewStoreRole` | type | A `VIEW_STORE_ROLES` value. | — |
 | `WowDatasetWordings` | class | The wording a tenant's administrators keep over its datasets in the V10 view store: one per dataset of the caller's tenant and application, the id derived by the service from the two. | — |
 | `WowDatasetWordingsOptions` | interface | How a V10 `WowDatasetWordings` reaches the view store service: as a V10 `WowViewStore` does, by wow-client's options, the fetcher required. | — |
 | `WowViewStore` | class | The view engine's `ViewStore` over the **V10** view store service (`platform/view-store` in the Wow repository): saved views and preferences as two Wow V10 aggregates, reached through the clients generated from the service's Manifest (`@ahoo-wang/wow-client`), and the system views and the read by id through the service's own routes. | [wow-view-store reference](./#api-WowViewStore) |
 | `WowViewStoreErrorCode` | type | One of `WowViewStoreErrorCodes`: a problem code the server answers. | [wow-view-store reference](./#api-WowViewStoreErrorCodes) |
 | `WowViewStoreErrorCodes` | const | The V10 view store's own problem codes (`ViewStoreRejections` of `platform/view-store`), beside the framework's (`FrameworkErrorCodes` of `@ahoo-wang/wow-client`): generated from the service's Manifest. | [wow-view-store reference](./#api-WowViewStoreErrorCodes) |
 | `WowViewStoreOptions` | interface | How a V10 `WowViewStore` reaches the view store service: wow-client's options, as every Wow client takes them (`basePath`, a gateway's prefix before every route; `defaultWaitMs`, the service's default wait, which bounds a write that states none), the fetcher required. | — |
-| `createRoleViewPermissions` | function | Builds a `WowViewStoreOptions.permissions` resolver from the caller's current roles, aligned with the view store service's `VIEW_STORE_ROLES`: | — |
 | `datasetCatalogOf` | function | What a `DatasetCatalog` reads of a Wow **V10** service's datasets: the directory (`GET /wow/dataset`) and each dataset's query client, which is a `ViewSource` as it is. | — |
-| `snapshotViewSource` | function | Adapts a snapshot `QueryModelClient` (or any `ViewSource`) for the view engine beside `datasetCatalogOf`, with optional `fullRecords` projection removal, `extraFields`, and per-record normalization while preserving `describe` and `readsNumberExactly`. | — |
 | `toViewPermissions` | function | Maps a `ViewStoreCapabilities` snapshot 1:1 to the view engine's `ViewPermissions`. | — |
 
 :::

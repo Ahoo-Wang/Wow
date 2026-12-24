@@ -68,6 +68,12 @@ export interface PortalMessages {
   };
   /** Whose datasets a page may miss, `{services}`. */
   readonly missingDatasets: string;
+  /** Datasets whose details could not be read, `{datasets}`. */
+  readonly missingDatasetDetails: string;
+  /** Catalogs that could not be listed, `{count}`. */
+  readonly missingDatasetCatalogs: string;
+  /** Stored dataset wordings could not be read. */
+  readonly missingDatasetWordings: string;
   readonly explore: {
     readonly heading: string;
     readonly subtitle: string;

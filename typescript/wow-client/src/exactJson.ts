@@ -13,6 +13,7 @@
 
 import { doubleHolds, plainNumber } from './decimalText.js';
 import { isJsonNumber } from './jsonNumber.js';
+import { WowRequestError } from './requestError.js';
 import {
   chosenBy,
   kind,
@@ -445,7 +446,7 @@ function replace(
   if (mine === true) {
     if (typeof value !== 'string') return value;
     if (!isJsonNumber(value)) {
-      throw new TypeError(`Not a JSON number: [${value}].`);
+      throw new WowRequestError(`Not a JSON number: [${value}].`);
     }
     numbers.push(value);
     return `${prefix}${numbers.length - 1}`;

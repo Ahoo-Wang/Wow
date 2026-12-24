@@ -23,11 +23,20 @@ import type { ViewResource } from './viewEngineOptions.js';
 import {
   type DatasetDirectoryEntry,
   type DatasetDirectoryList,
+  type DatasetDuplicate,
+  type DatasetMissing,
+  type DatasetResource,
   datasetIdOf,
   standingEntries,
   type StandingEntry,
 } from './datasetListing.js';
 import { Generations, type Ticket } from './generations.js';
+
+export type {
+  DatasetDuplicate,
+  DatasetMissing,
+  DatasetResource,
+} from './datasetListing.js';
 
 /** What `DatasetResources` reads: the dataset directory, and each dataset's source. */
 export interface DatasetCatalog {
@@ -105,43 +114,6 @@ export interface DatasetRegistrar {
   unregister(definitionId: string): boolean;
 }
 
-/** A dataset served, as registered: its directory entry and its definition id. */
-export interface DatasetResource {
-  id: string;
-  entry: DatasetDirectoryEntry;
-  /**
-   * Which of the catalogs serves it, by its place in the list
-   * `DatasetResources` was given (0 for one catalog).
-   */
-  catalog: number;
-}
-
-/**
- * A dataset a catalog listed under an id an earlier catalog serves:
- * left out, the earlier one's kept.
- */
-export interface DatasetDuplicate {
-  /** The definition id both name, `{context}.{dataset}`. */
-  id: string;
-  /** The entry left out, of the catalog at `dropped`. */
-  entry: DatasetDirectoryEntry;
-  dropped: number;
-  /** The catalog whose dataset of that id is served. */
-  kept: number;
-}
-
-/**
- * An upstream of a dataset BFF that gave it no listing. Its datasets may
- * exist; those held of it are still served.
- */
-export interface DatasetMissing {
-  kind: 'upstream';
-  /** The catalog whose listing misses it, by its place in the list. */
-  catalog: number;
-  /** The upstream's name, as the BFF gives it. */
-  upstream: string;
-}
-
 /** What one `DatasetResources.refresh` found. */
 export interface DatasetRefresh {
   /** The datasets served, in the directories' order. */
@@ -149,8 +121,10 @@ export interface DatasetRefresh {
   /** The datasets it left out because an earlier catalog serves their id. */
   duplicates: readonly DatasetDuplicate[];
   /**
-   * The upstreams its catalogs' listings miss, for the reader to be told. Not
-   * a catalog that could not be listed at all: `onCatalogError` hears of that.
+   * What the refresh could not read: upstreams missed by a catalog's listing,
+   * catalogs that could not be listed, stored wordings that could not be read,
+   * and datasets that could not be described or registered (also when still
+   * served as read before).
    */
   missing: readonly DatasetMissing[];
 }
@@ -232,7 +206,10 @@ export class DatasetResources {
    * The refresh in force, which an overtaken one answers with; every
    * refresh sets it as it starts. Before the first, nothing is served.
    */
-  private inForceRun = Promise.resolve(NOTHING_READ);
+  private latestRun: {
+    run: Promise<DatasetRefresh>;
+    signal?: AbortSignal;
+  } = { run: Promise.resolve(NOTHING_READ) };
   /** The wording each catalog's store held when it was last read (`DatasetCatalog.wordings`). */
   private stored: ReadonlyMap<
     number,
@@ -278,7 +255,7 @@ export class DatasetResources {
   forgetCaller(): void {
     this.calls = {};
     this.generations.supersede(REFRESH);
-    this.inForceRun = Promise.resolve(NOTHING_READ);
+    this.latestRun = { run: Promise.resolve(NOTHING_READ) };
     for (const id of this.held.keys()) this.engine.unregister(id);
     this.held.clear();
     this.worded.clear();
@@ -304,14 +281,27 @@ export class DatasetResources {
     try {
       return await this.generations.run(REFRESH, ticket => {
         const running = this.refreshAs(options, ticket);
-        this.inForceRun = running;
+        this.latestRun = { run: running, signal: options.signal };
         return running;
       });
     } catch (error) {
       if (!(error instanceof Overtaken)) throw error;
       if (this.calls !== calls)
         throw new DOMException('The caller changed.', 'AbortError');
-      return this.inForceRun;
+      options.signal?.throwIfAborted();
+      for (;;) {
+        const later = this.latestRun;
+        try {
+          return await later.run;
+        } catch (laterError) {
+          if (this.calls !== calls)
+            throw new DOMException('The caller changed.', 'AbortError');
+          options.signal?.throwIfAborted();
+          if (!later.signal?.aborted) throw laterError;
+          if (this.latestRun !== later) continue;
+          return this.refresh(options);
+        }
+      }
     }
   }
 
@@ -320,7 +310,7 @@ export class DatasetResources {
     options: ReadOptions,
     ticket: Ticket<string>,
   ): Promise<DatasetRefresh> {
-    await this.readWordings(options, ticket);
+    const wordingMissing = await this.readWordings(options, ticket);
     const lists = await Promise.allSettled(
       this.catalogs.map(catalog => catalog.list(options)),
     );
@@ -331,8 +321,10 @@ export class DatasetResources {
     const missing: DatasetMissing[] = [];
     lists.forEach((list, catalog) => {
       const listed = list.status === 'fulfilled' ? list.value : null;
-      if (list.status === 'rejected')
+      if (list.status === 'rejected') {
         this.options.onCatalogError?.(catalog, list.reason);
+        missing.push({ kind: 'catalog', catalog, reason: list.reason });
+      }
       for (const upstream of listed?.missing ?? [])
         missing.push({ kind: 'upstream', catalog, upstream });
       const standing = standingEntries(listed, this.heldOf(catalog));
@@ -346,6 +338,7 @@ export class DatasetResources {
         servable.set(id, { entry, unheard, catalog });
       }
     });
+    missing.push(...wordingMissing);
     for (const duplicate of duplicates) this.options.onDuplicate?.(duplicate);
     for (const id of [...this.held.keys()])
       if (!servable.has(id)) {
@@ -354,12 +347,13 @@ export class DatasetResources {
         this.worded.delete(id);
         this.derived.delete(id);
       }
-    await Promise.all(
+    const servedMissing = await Promise.all(
       [...servable].map(([id, listed]) =>
         this.serve(id, listed, options, ticket),
       ),
     );
     this.requireInForce(options, ticket);
+    for (const missed of servedMissing) if (missed) missing.push(missed);
     const order = [...servable.keys()];
     const datasets = [...this.held.values()].sort(
       (a, b) => order.indexOf(a.id) - order.indexOf(b.id),
@@ -399,36 +393,53 @@ export class DatasetResources {
   private async readWordings(
     options: ReadOptions,
     ticket: Ticket<string>,
-  ): Promise<void> {
-    const read = new Map(this.stored);
-    await Promise.all(
+  ): Promise<DatasetMissing[]> {
+    const outcomes = await Promise.all(
       this.catalogs.map(async (catalog, index) => {
         const store = catalog.wordings;
-        if (!store) return;
+        if (!store) return null;
         try {
-          const listed = await store.list(options);
-          const before =
-            this.stored.get(index) ?? new Map<string, StoredDatasetWording>();
-          // What was listed stands, absence included: a wording no longer
-          // listed is gone. Only a save of this engine confirmed after the
-          // read was issued is newer than the listing, and keeps its value.
-          const kept = new Map<string, StoredDatasetWording>();
-          for (const id of new Set([...listed.keys(), ...before.keys()])) {
-            const wording = this.generations.admit(
-              ticket,
-              wordingKey(index, id),
-            )
-              ? listed.get(id)
-              : before.get(id);
-            if (wording) kept.set(id, wording);
-          }
-          read.set(index, kept);
+          return {
+            ok: true as const,
+            index,
+            listed: await store.list(options),
+          };
         } catch (error) {
-          this.options.onWordingError?.(error);
+          return { ok: false as const, index, error };
         }
       }),
     );
-    if (this.inForce(options, ticket)) this.stored = read;
+    if (!this.inForce(options, ticket)) return [];
+    const read = new Map(this.stored);
+    const missing: DatasetMissing[] = [];
+    for (const outcome of outcomes) {
+      if (!outcome) continue;
+      if (!outcome.ok) {
+        this.options.onWordingError?.(outcome.error);
+        missing.push({
+          kind: 'wordings',
+          catalog: outcome.index,
+          reason: outcome.error,
+        });
+        continue;
+      }
+      const { index, listed } = outcome;
+      const before =
+        this.stored.get(index) ?? new Map<string, StoredDatasetWording>();
+      // What was listed stands, absence included: a wording no longer
+      // listed is gone. Only a save of this engine confirmed after the
+      // read was issued is newer than the listing, and keeps its value.
+      const kept = new Map<string, StoredDatasetWording>();
+      for (const id of new Set([...listed.keys(), ...before.keys()])) {
+        const wording = this.generations.admit(ticket, wordingKey(index, id))
+          ? listed.get(id)
+          : before.get(id);
+        if (wording) kept.set(id, wording);
+      }
+      read.set(index, kept);
+    }
+    this.stored = read;
+    return missing;
   }
 
   /** A dataset's wording as its editor gets it: its catalog's stored one, else the host's. */
@@ -461,7 +472,7 @@ export class DatasetResources {
     listed: Listed,
     options: ReadOptions,
     ticket: Ticket<string>,
-  ): Promise<void> {
+  ): Promise<DatasetMissing | null> {
     const { entry, catalog } = listed;
     const held = this.held.get(id);
     const derived = this.derived.get(id);
@@ -472,20 +483,23 @@ export class DatasetResources {
       this.worded.get(id) === wordedAs(this.registeredIn(id, listed))
     ) {
       this.derived.set(id, { ...derived, ...listed });
-      return;
+      return null;
     }
-    if (!held && this.engine.definitions.has(id)) return;
+    if (!held && this.engine.definitions.has(id)) return null;
     try {
       const source = this.catalogs[catalog].source(entry);
       const described = await source.describe?.(undefined, options);
-      if (!this.inForce(options, ticket)) return;
+      if (!this.inForce(options, ticket)) return null;
       if (!described || described.notModified)
         throw new Error(`Dataset [${id}] does not describe itself.`);
       const { descriptor } = described;
       this.derived.set(id, { ...listed, source, descriptor });
       this.registerWorded(id);
+      return null;
     } catch (error) {
+      if (!this.inForce(options, ticket)) return null;
       this.options.onError?.(entry, error);
+      return { kind: 'dataset', catalog, id, entry, reason: error };
     }
   }
 

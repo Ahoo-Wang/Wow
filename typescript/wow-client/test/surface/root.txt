@@ -132,6 +132,7 @@ type  WowClientDefaults
 type  WowClientOptions
 value WowHeaders
 value WowProblemError
+value WowRequestError
 value buildAggregateEventLogQuery
 value createAggregateEventLogQuery
 value developmentCaller
@@ -151,6 +152,7 @@ value isCommandRejectedError
 value isNotFoundProblem
 value isProblem
 value isWowProblemError
+value isWowRequestError
 value iterateAll
 value mayHaveCommitted
 value newRequestId

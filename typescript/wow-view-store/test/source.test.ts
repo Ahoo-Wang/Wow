@@ -22,6 +22,7 @@ import {
   type DataViewDefinition,
   DatasetResources,
   MemoryViewStore,
+  snapshotSource,
   ViewEngine,
   type ViewSource,
 } from '@ahoo-wang/wow-view-engine';
@@ -35,7 +36,7 @@ import {
   AggregationGroupType,
   AggregationMetricType,
 } from '@ahoo-wang/wow-client/dsl';
-import { datasetCatalogOf, snapshotViewSource } from '../src/index.js';
+import { datasetCatalogOf } from '../src/index.js';
 import type { FakeDataset } from './support/fakeViewStore.js';
 import { actingAs, installFake } from './support.js';
 
@@ -433,7 +434,7 @@ describe('the V10 data sources', () => {
   });
 });
 
-describe('snapshotViewSource', () => {
+describe('snapshotSource', () => {
   it('omits projection when fullRecords is true and preserves readsNumberExactly and describe', async () => {
     const paged = vi.fn(async () => ({ total: 1, exact: true, list: ROWS }));
     const cursor = vi.fn(async () => ({ list: ROWS, nextCursor: null }));
@@ -451,7 +452,7 @@ describe('snapshotViewSource', () => {
       readsNumberExactly,
     };
 
-    const full = snapshotViewSource(base, { fullRecords: true });
+    const full = snapshotSource(base, { fullRecords: true });
     await full.paged({
       filter: { op: FilterOperator.MATCH_ALL },
       projection: { include: ['aggregateId'] },
@@ -496,7 +497,7 @@ describe('snapshotViewSource', () => {
       aggregate: vi.fn(async () => ({ rows: [] })),
     };
 
-    const adapted = snapshotViewSource<{ id: string; amount: number }>(base, {
+    const adapted = snapshotSource<{ id: string; amount: number }>(base, {
       extraFields: ['state.status'],
       normalizeRecord: row => ({ ...row, amount: row.amount * 10 }),
     });
@@ -524,7 +525,7 @@ describe('snapshotViewSource', () => {
       },
       { fetcher: actingAs({}) },
     );
-    const wrapped = snapshotViewSource(snapshotClient, { fullRecords: true });
+    const wrapped = snapshotSource(snapshotClient, { fullRecords: true });
     expect(wrapped.readsNumberExactly?.('state.amount')).toBe(true);
     expect(wrapped.readsNumberExactly?.('state.title')).toBe(false);
   });

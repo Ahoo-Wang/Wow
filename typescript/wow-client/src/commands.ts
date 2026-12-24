@@ -12,6 +12,7 @@
  */
 
 import type { TextNumbers } from './exactJson.js';
+import { WowRequestError } from './requestError.js';
 import {
   ANSWER_GRACE_MS,
   AnswerBound,
@@ -248,20 +249,20 @@ export function routeOf(
     item => item.path.includes(ID) === (id !== undefined),
   );
   if (route === undefined) {
-    throw new TypeError(
+    throw new WowRequestError(
       id === undefined
         ? `${request.command} has no route without an aggregate id: set the request's aggregateId.`
         : `${request.command} has no route to an aggregate by its id: send it without an aggregateId.`,
     );
   }
   if (id === '') {
-    throw new TypeError(
+    throw new WowRequestError(
       `The path ${route.path} of ${request.command} needs id.`,
     );
   }
   const method = route.method;
   if (method !== 'POST' && method !== 'DELETE') {
-    throw new TypeError(
+    throw new WowRequestError(
       `${request.command} is routed by ${method}: a command is sent by POST or DELETE.`,
     );
   }
@@ -294,7 +295,7 @@ export function bodyOf(
     return { ...body, [idProperty]: id };
   }
   if (named !== id) {
-    throw new TypeError(
+    throw new WowRequestError(
       `The request names the aggregate ${id}, but the body of ${request.command} names ${String(named)}: send it without an aggregateId.`,
     );
   }
@@ -341,7 +342,7 @@ export function previewCommandRequest(
 function typeNamed(command: string): AggregateType {
   const parts = command.split('.');
   if (parts.length < 3 || parts.some(part => part === '')) {
-    throw new TypeError(
+    throw new WowRequestError(
       `${command} is not a full type name, context.aggregate.Command: name it so, or set the request's type.`,
     );
   }
@@ -450,7 +451,7 @@ export class CommandClient {
   ): Promise<CommandResult<R>> {
     const plan = planOf(request);
     if (plan !== undefined && !plan.isDefault && !acceptedOnly(plan)) {
-      throw new TypeError(
+      throw new WowRequestError(
         `send answers on acceptance: use wait() for the plan ${formatWaitPlan(plan)}.`,
       );
     }
@@ -658,7 +659,7 @@ export class CommandClient {
     const system = command.startsWith(SYSTEM_PREFIX);
     const type = request.type ?? (system ? undefined : typeNamed(command));
     if (type === undefined) {
-      throw new TypeError(
+      throw new WowRequestError(
         `${command} is a system command every aggregate takes: set the request's type.`,
       );
     }
@@ -684,7 +685,7 @@ export class CommandClient {
         ? context?.commands?.find(item => item.name === name)
         : undefined);
     if (declared?.routes === undefined) {
-      throw new TypeError(
+      throw new WowRequestError(
         `The Manifest lists no command ${name} of ${type.context}.${type.name}.`,
       );
     }

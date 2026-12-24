@@ -282,4 +282,83 @@ describe('admit', () => {
       ]);
     });
   });
+
+  describe('duplicate definition ids (#10671)', () => {
+    it('reports definition.id-duplicate in admit and engine startup, and refuses to open the duplicated definition', async () => {
+      const first = ordersDefinition({ title: 'First orders' });
+      const second = ordersDefinition({ title: 'Second orders' });
+      const duplicate = {
+        code: 'definition.id-duplicate',
+        path: ['id'],
+        params: { id: 'orders' },
+        severity: 'error',
+      };
+
+      expect(admit([first, second], descriptors)).toEqual([
+        { ...duplicate, definitionId: 'orders' },
+      ]);
+
+      const told: Issue[] = [];
+      const engine = new ViewEngine({
+        resources: [
+          { definition: first, source: testSource() },
+          { definition: second, source: testSource() },
+        ],
+        store: new MemoryViewStore(),
+        environment: testEnvironment().environment,
+        onIssue: found => told.push(found),
+      });
+
+      expect(told).toEqual([duplicate]);
+      expect(engine.definitionIssues('orders')).toEqual([duplicate]);
+      await expect(engine.open('system:orders:all')).rejects.toMatchObject({
+        issue: { code: 'view.definition.invalid' },
+      });
+    });
+
+    it('keeps definition.id-duplicate on the last of three duplicates, while register() still replaces cleanly', async () => {
+      const first = ordersDefinition({ title: 'First' });
+      const second = ordersDefinition({ title: 'Second' });
+      const third = ordersDefinition({ title: 'Third' });
+      const duplicate = {
+        code: 'definition.id-duplicate',
+        path: ['id'],
+        params: { id: 'orders' },
+        severity: 'error',
+      };
+
+      expect(admit([first, second, third], descriptors)).toEqual([
+        { ...duplicate, definitionId: 'orders' },
+        { ...duplicate, definitionId: 'orders' },
+      ]);
+
+      const told: Issue[] = [];
+      const engine = new ViewEngine({
+        resources: [
+          { definition: first, source: testSource() },
+          { definition: second, source: testSource() },
+          { definition: third, source: testSource() },
+        ],
+        store: new MemoryViewStore(),
+        environment: testEnvironment().environment,
+        onIssue: found => told.push(found),
+      });
+
+      expect(told).toEqual([duplicate, duplicate]);
+      expect(engine.definitionIssues('orders')).toEqual([duplicate]);
+      await expect(engine.open('system:orders:all')).rejects.toMatchObject({
+        issue: { code: 'view.definition.invalid' },
+      });
+
+      // register() still replaces cleanly without reporting a duplicate error.
+      const replaced = ordersDefinition({ title: 'Replaced' });
+      const countBefore = told.length;
+      engine.register({ definition: replaced, source: testSource() });
+      expect(told.slice(countBefore)).toEqual([]);
+      expect(engine.definitionIssues('orders')).toEqual([]);
+      const opened = await engine.open('system:orders:all');
+      expect(opened.definition.title).toBe('Replaced');
+      opened.dispose();
+    });
+  });
 });

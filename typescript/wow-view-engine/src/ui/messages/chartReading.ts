@@ -130,9 +130,9 @@ export const chartReadingMessages = {
   // want of a number or a row (#7900): no trend is read off those zeros.
   'label.chart.sentence.uncertain': 'with some points that have no number',
   'label.chart.ongoing.band': 'In progress',
-  // A period the question's dates cut short (#10247), in the tooltip and
-  // over the plot.
-  'label.chart.cut-period': '{period} (part of it)',
+  'label.chart.ongoing.note': '{periods} are not over yet',
+  'label.chart.ongoing.note-one': '{periods} is not over yet',
+  // A period the question's dates cut short (#10247, #10310), over the plot.
   'label.chart.cut-period.note':
     'Only parts of {periods} are in the question’s dates',
   'label.chart.cut-period.note-one':

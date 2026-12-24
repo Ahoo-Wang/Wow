@@ -54,7 +54,7 @@ import { type ToolArgRule, validateToolArgs } from './schemaIssues.js';
 import {
   formatClientError,
   isAccessAllowed,
-  type ListedModel,
+  type ModelLookupWarnings,
   modelAccessSubject,
   rejectForbiddenArgs,
   type ServiceRegistry,
@@ -238,7 +238,7 @@ export function createWowQueryTool(
       }
       const clientOpts = registry.clientOptionsOf(serviceResolved.endpoint);
       let activeDescriptor: QueryModelDescriptor | undefined;
-      let listed: Pick<ListedModel, 'unchecked'> = {};
+      let listed: ModelLookupWarnings = {};
 
       try {
         // State and trace modes talk directly to StateClient / OwnStateClient.
@@ -333,20 +333,23 @@ export function createWowQueryTool(
           );
           if (filterIssues.length > 0) {
             const feedback = buildFilterValidationFeedback(descriptor);
-            return toToolJsonValue(
-              toolError('validation_failed', filterIssues.join(' '), {
-                details: {
-                  issues: filterIssues,
-                  ...(feedback.sampleFilterableFields
-                    ? {
-                        sampleFilterableFields: [
-                          ...feedback.sampleFilterableFields,
-                        ],
-                      }
-                    : {}),
-                },
-                hints: feedback.hints,
-              }),
+            return withUncheckedWarning(
+              toToolJsonValue(
+                toolError('validation_failed', filterIssues.join(' '), {
+                  details: {
+                    issues: filterIssues,
+                    ...(feedback.sampleFilterableFields
+                      ? {
+                          sampleFilterableFields: [
+                            ...feedback.sampleFilterableFields,
+                          ],
+                        }
+                      : {}),
+                  },
+                  hints: feedback.hints,
+                }),
+              ) as ToolJsonObject,
+              model,
             );
           }
         }
@@ -360,20 +363,23 @@ export function createWowQueryTool(
         const sortParsed = validateSortList(args.sort, descriptor, lookup);
         if (!sortParsed.ok) {
           const sortable = sampleSortableFields(descriptor, isCursor);
-          return toToolJsonValue(
-            toolError('validation_failed', sortParsed.issues.join(' '), {
-              details: {
-                issues: [...sortParsed.issues],
-                ...(sortable.length > 0
-                  ? { sampleSortableFields: [...sortable] }
-                  : {}),
-              },
-              hints: [
-                sortable.length > 0
-                  ? `Pass sort as [{ field, direction: "asc" | "desc" }] using ${isCursor ? 'cursor' : 'paged'}-sortable fields: ${sortable.join(', ')}.`
-                  : 'Call catalog_discover(action: "model_descriptor") to inspect sortable fields and maxSortFields.',
-              ],
-            }),
+          return withUncheckedWarning(
+            toToolJsonValue(
+              toolError('validation_failed', sortParsed.issues.join(' '), {
+                details: {
+                  issues: [...sortParsed.issues],
+                  ...(sortable.length > 0
+                    ? { sampleSortableFields: [...sortable] }
+                    : {}),
+                },
+                hints: [
+                  sortable.length > 0
+                    ? `Pass sort as [{ field, direction: "asc" | "desc" }] using ${isCursor ? 'cursor' : 'paged'}-sortable fields: ${sortable.join(', ')}.`
+                    : 'Call catalog_discover(action: "model_descriptor") to inspect sortable fields and maxSortFields.',
+                ],
+              }),
+            ) as ToolJsonObject,
+            model,
           );
         }
 
@@ -384,16 +390,19 @@ export function createWowQueryTool(
             projectable.length > 0
               ? `Pass projection as { include?: string[], exclude?: string[] } with non-confidential projectable fields: ${projectable.join(', ')}.`
               : 'Omit projection or inspect projectable fields via catalog_discover(action: "model_descriptor").';
-          return toToolJsonValue(
-            toolError('validation_failed', projParsed.issues.join(' '), {
-              details: {
-                issues: [...projParsed.issues],
-                ...(projectable.length > 0
-                  ? { sampleProjectableFields: [...projectable] }
-                  : {}),
-              },
-              hints: [hint],
-            }),
+          return withUncheckedWarning(
+            toToolJsonValue(
+              toolError('validation_failed', projParsed.issues.join(' '), {
+                details: {
+                  issues: [...projParsed.issues],
+                  ...(projectable.length > 0
+                    ? { sampleProjectableFields: [...projectable] }
+                    : {}),
+                },
+                hints: [hint],
+              }),
+            ) as ToolJsonObject,
+            model,
           );
         }
 

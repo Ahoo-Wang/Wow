@@ -339,6 +339,7 @@ definition.fieldGroup.duplicate
 definition.fieldGroup.field-duplicate
 definition.fieldGroup.field-unknown
 definition.fieldGroup.invalid
+definition.id-duplicate
 definition.id.separator
 definition.option.undescribed
 definition.record.kanban-lane-withheld
@@ -743,6 +744,7 @@ label.chart.compare.percent
 label.chart.compare.unmatched
 label.chart.crowded
 label.chart.cumulative
+label.chart.cut-ongoing
 label.chart.cut-period
 label.chart.cut-period.note
 label.chart.cut-period.note-one
@@ -881,6 +883,8 @@ label.chart.mixed-currencies
 label.chart.moved
 label.chart.ongoing
 label.chart.ongoing.band
+label.chart.ongoing.note
+label.chart.ongoing.note-one
 label.chart.options
 label.chart.options-back
 label.chart.other
@@ -1303,6 +1307,10 @@ label.dataset.access.scoped-and-masked
 label.dataset.access.scoped-and-masked-one
 label.dataset.loading
 label.dataset.missing
+label.dataset.missing-catalogs
+label.dataset.missing-catalogs-one
+label.dataset.missing-datasets
+label.dataset.missing-wordings
 label.dataset.no-match
 label.dataset.no-match-hint
 label.dataset.none
@@ -1332,6 +1340,7 @@ label.dataset.plaza.total
 label.dataset.plaza.total-one
 label.dataset.refresh
 label.dataset.reset-filters
+label.dataset.resolved-with-missing
 label.dataset.search
 label.dataset.switcher
 label.dataset.view.detail
@@ -1431,6 +1440,7 @@ label.export.done
 label.export.done-analysis
 label.export.done-capped
 label.export.done-capped-unknown
+label.export.done-changed
 label.export.done-one
 label.export.file
 label.export.groups

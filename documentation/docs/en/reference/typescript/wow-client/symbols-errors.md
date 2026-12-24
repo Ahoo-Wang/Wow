@@ -28,6 +28,7 @@ Every name `@ahoo-wang/wow-client/errors` exports, with its kind and the first s
 | `RetryAdvice` | type | What a retry of a request answered with an error may do, as the error catalog declares it for the error's code and every problem carries it (`retry`): `none`, a retry fails alike; `same-request`, send it again with the same request id (`Wow-Request-Id`), so a command that did commit is answered as its duplicate; `new-request`, send it again as it is. | — |
 | `Violation` | interface | Why a request broke a rule, one field or part at a time: a command's body that failed its validation, or a query the server refused (`QueryViolation` narrows its `code`). | — |
 | `WowProblemError` | class | A request a Wow service answered with a problem: a non-2xx response, a command result that did not succeed, or the `error` event that ends a streamed query. | — |
+| `WowRequestError` | class | A request refused by the client before anything was sent — a missing aggregate id or path variable, an illegal scope id or header, or a body JSON cannot write. | — |
 | `extractWowError` | function | Extracts a normalized `ExtractedWowError` uniformly across `CommandRejectedError`, `CommandFailedError`, `WowProblemError`, plain `Problem` payloads, standard `Error` instances, and nested `cause` / Fetcher `exchange.error` chains. | — |
 | `failedAfterCommand` | function | Whether what `error` says was rejected or failed is not the command itself, but came after it or held it back. | — |
 | `httpStatusOf` | function | Finds the HTTP status code associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |
@@ -36,6 +37,7 @@ Every name `@ahoo-wang/wow-client/errors` exports, with its kind and the first s
 | `isNotFoundProblem` | function | Whether `error` (or any entry in its cycle-safe `cause` chain) represents a not-found failure: HTTP `404`, `FrameworkErrorCodes.QUERY_NOT_FOUND`, or `FrameworkErrorCodes.AGGREGATE_NOT_FOUND`. | — |
 | `isProblem` | function | Whether `value` reads as a problem: an object with a numeric `status`. | — |
 | `isWowProblemError` | function | Whether `error` is a `WowProblemError`. | — |
+| `isWowRequestError` | function | Whether `error` is a `WowRequestError`. | — |
 | `mayHaveCommitted` | function | Whether the attempt of a command that `error` answers may have been carried out: its outcome is unknown (`wow.command.unknown`, a wait that ran out, a 5xx without a code of the service's, such as a gateway's 502, or a failure by a code, a status or a stage of a newer service's), or something after the command failed or holds it back (`failedAfterCommand`). | — |
 | `partitionViolations` | function | Partitions RFC 9457 `Violation` entries (including indexed array paths such as `items[0].quantity` or `items.0.quantity`) into direct field errors, indexed array-item errors, and unmatched form-level errors. | — |
 | `problemOf` | function | Finds the RFC 9457 `Problem` associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |

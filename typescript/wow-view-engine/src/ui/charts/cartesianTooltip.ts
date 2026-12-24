@@ -41,6 +41,7 @@ export function cartesianTooltip(
   const hasBars = series.some(entry => entry.kind === 'bar');
   const missing = missingParts(plan.stacks, data.points);
   const cutPeriods = new Set(partialPeriods(data).cut);
+  const xColumn = context.columns?.find(col => col.alias === cartesian?.x);
 
   const rowAt = (entry: DrawnSeries, index: number): TooltipRow => {
     const point = data.points[index];
@@ -149,12 +150,19 @@ export function cartesianTooltip(
       const name = names[index] ?? '';
       const ongoing =
         data.unfinished !== undefined && data.unfinished.at === point.x;
+      const cut =
+        xColumn?.cutPeriods?.includes(point.x) === true ||
+        cutPeriods.has(point.x);
       return tooltipHtml(
-        ongoing
-          ? (context.words?.ongoingPeriod(name) ?? name)
-          : cutPeriods.has(point.x)
-            ? (context.words?.cutPeriod(name) ?? name)
-            : name,
+        ongoing && cut
+          ? (context.words?.cutOngoingPeriod?.(name) ??
+              context.words?.ongoingPeriod(name) ??
+              name)
+          : ongoing
+            ? (context.words?.ongoingPeriod(name) ?? name)
+            : cut
+              ? (context.words?.cutPeriod(name) ?? name)
+              : name,
         rows,
         // The footnote names what a series' change is against; an earlier
         // period's line names its own (D88).

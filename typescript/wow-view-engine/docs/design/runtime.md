@@ -251,6 +251,7 @@ export class ViewWriteError extends Error {
 - **`ctx.now` 只读一次**：二十页之间"今天"不能翻篇，否则同一个文件的首尾答的是两个问题；
 - **停在 `options.max ?? limits.maxExportRows`，分页源再停在窗口里的最后一整页**（`pageWindow`：运行时的 `maxPageWindow`，定义声明了更小的 `RecordCapability.maxWindow` 时取它；游标源没有窗口。`exportPlan`：每页条数不超过窗口，上限取 ⌊窗口 / 每页⌋ × 每页），并在结果里以 `capped` 说明文件是截断的（源精确计数、且总数不过上限时不算截断：恰好读完全部匹配的行、条数正好等于上限的导出不说「只含前 N 条」；不计数或只给下界的源停在上限时照旧算截断，因为不再问一次就排除不了上限之外还有行，#6912，test/exportRows.test.ts）——越过窗口的那一页源直接拒绝，接着要下去就是拉完前面所有行之后整次失败；导出窗口事先说的上限也是这个数；空页当作结果的结束，哪怕源还报着下一页——这也是"源一直回空页"时唯一的出口；
 - **取消用 `AbortSignal`**，每一页各自建一个 `AbortController` 跟着它，把它的 signal 交给那一页的读法（`{ signal }`），取消时 Promise 以 `ExportCancelledError` 拒绝，由 `isExportCancelledError` 认出来——它是用户的答复，不是要报出来的失败；
+- **分页期间数据变动时按主键去重并标出 `changed`**（#10699）：按 `definition.record.rowKey` 只保留首次读到的行，上限按**已读行数**计数（免得一次重复把下一次请求推过 `maxWindow`）；有重复或后续页的精确总数与首页不同时置 `changed: true`，由导出完成页与 AI 工具告知读者文件可能缺少部分记录、需要完整结果请重新导出；
 - **进度是 `(fetched, total?)`**：分页源有总数就报，游标源没有总数，那就不报一个没人算得出的数。（见 test/exportRows.test.ts）
 
 ## Dashboard

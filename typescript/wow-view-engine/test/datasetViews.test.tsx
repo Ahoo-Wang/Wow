@@ -399,6 +399,55 @@ describe('DatasetWorkbench (D93)', () => {
     ]);
   });
 
+  it('names missing datasets, catalogs, and wordings in the alert beside served datasets and with none left (#10476)', () => {
+    const missing: DatasetsState['missing'] = [
+      {
+        kind: 'dataset',
+        catalog: 0,
+        id: 'shop.broken',
+        entry: {
+          context: 'shop',
+          dataset: 'broken',
+          title: 'Broken Orders',
+        },
+        reason: new Error('500'),
+      },
+      {
+        kind: 'dataset',
+        catalog: 0,
+        id: 'shop.untitled',
+        entry: { context: 'shop', dataset: 'untitled' },
+        reason: new Error('500'),
+      },
+      { kind: 'catalog', catalog: 1, reason: new Error('down') },
+      { kind: 'wordings', catalog: 0, reason: new Error('down') },
+    ];
+
+    const { rerender } = render(
+      <DatasetWorkbench
+        engine={engineOf()}
+        datasets={datasetsState([ORDERS], { missing })}
+      />,
+    );
+    const beside = screen.getByRole('alert').textContent ?? '';
+    expect(beside).toContain('Broken Orders');
+    expect(beside).toContain('shop.untitled');
+    expect(beside).toContain('1 dataset catalog could not be listed');
+    expect(beside).toContain('wordings could not be read');
+
+    rerender(
+      <DatasetWorkbench
+        engine={engineOf()}
+        datasets={datasetsState([], { missing })}
+      />,
+    );
+    expect(screen.getByText('No dataset yet')).toBeTruthy();
+    const empty = screen.getByRole('alert').textContent ?? '';
+    expect(empty).toContain('Broken Orders');
+    expect(empty).toContain('1 dataset catalog could not be listed');
+    expect(empty).toContain('wordings could not be read');
+  });
+
   it('says why the datasets could not be read, over what was read before', async () => {
     const error = issue('dataset.read.failed', [], { reason: 'no catalog' });
     const { rerender } = render(

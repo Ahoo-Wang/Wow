@@ -19,6 +19,7 @@ import {
   responseToWowProblemError,
   toWowProblemError,
 } from './problem.js';
+import { WowRequestError } from './requestError.js';
 import { sanitizeCause } from './sanitizeError.js';
 
 export type { Answer } from './answer.js';
@@ -263,7 +264,7 @@ export interface TargetScope {
 function idOf(value: string): string {
   // eslint-disable-next-line no-control-regex -- the characters it refuses
   if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) {
-    throw new TypeError(
+    throw new WowRequestError(
       'A Wow-Scope id holds no control character (C0, DEL or C1) and no line or paragraph separator (U+2028, U+2029).',
     );
   }
@@ -284,7 +285,7 @@ function displayString(value: string): string {
       value,
     )
   ) {
-    throw new TypeError(
+    throw new WowRequestError(
       'A Wow-Scope id is well-formed UTF-16, which UTF-8 encodes.',
     );
   }
@@ -326,7 +327,7 @@ export function formatScope(scope: TargetScope): string {
     scopeMember('space', scope.spaceId),
   ].filter(member => member !== undefined);
   if (members.length === 0) {
-    throw new TypeError('Wow-Scope names a tenant, an owner or a space.');
+    throw new WowRequestError('Wow-Scope names a tenant, an owner or a space.');
   }
   return members.join(', ');
 }
@@ -445,13 +446,13 @@ const OWN_HEADERS: ReadonlyMap<string, string> = new Map([
  */
 function validateSpaceHeader(header: string): string {
   if (header.trim() === '' || /\s/.test(header)) {
-    throw new TypeError(
+    throw new WowRequestError(
       `WowClientOptions.spaceHeader [${header}] must be a non-empty header name without whitespace.`,
     );
   }
   const lower = header.toLowerCase();
   if (lower !== WowHeaders.SPACE.toLowerCase() && OWN_HEADERS.has(lower)) {
-    throw new TypeError(
+    throw new WowRequestError(
       `WowClientOptions.spaceHeader [${header}] cannot name another header the client writes itself.`,
     );
   }
@@ -485,7 +486,7 @@ function checkHeaders(
     const lower = name.toLowerCase();
     const field = lower === spaceLower ? 'space' : OWN_HEADERS.get(lower);
     if (field !== undefined) {
-      throw new TypeError(
+      throw new WowRequestError(
         `The header ${name} is the client's own: set the request's ${field} instead of passing it in headers.`,
       );
     }
@@ -508,13 +509,13 @@ const FIELD_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 function checkHeaderValues(headers: Readonly<Record<string, string>>): void {
   for (const [name, value] of Object.entries(headers)) {
     if (!FIELD_NAME.test(name)) {
-      throw new TypeError(
+      throw new WowRequestError(
         `The header name ${JSON.stringify(name)} is not a token a request can carry: nothing was sent.`,
       );
     }
     // RFC 9110's field-value: HTAB, visible ASCII, SP and obs-text.
     if (/[^\t\x20-\x7e\x80-\xff]/u.test(value)) {
-      throw new TypeError(
+      throw new WowRequestError(
         `The header ${name} holds a control character or a character beyond Latin-1, which a request cannot carry: nothing was sent.`,
       );
     }
@@ -522,15 +523,23 @@ function checkHeaderValues(headers: Readonly<Record<string, string>>): void {
 }
 
 /**
- * Refuses, before anything is sent, a body JSON cannot write (a `bigint`
- * no text number marks, a cycle): the fetcher would throw on it after the
- * call left the client's hands, which reads as an unknown outcome.
+ * Validates and prepares `body` before anything is sent: exact-number bodies
+ * go as JSON text via {@link stringifyJson}, plain bodies are checked with
+ * `JSON.stringify`, and any non-`WowRequestError` failure is wrapped as
+ * {@link WowRequestError} so the caller knows nothing was sent (#10573).
  */
-function checkBodyWrites(body: unknown): void {
+function prepareBody(
+  body: unknown,
+  marks: TextNumbers | undefined,
+): string | object | undefined {
+  if (body === undefined) return undefined;
   try {
+    if (!marksNothing(marks)) return stringifyJson(body, marks);
     JSON.stringify(body);
-  } catch {
-    throw new TypeError(
+    return body as object;
+  } catch (error) {
+    if (error instanceof WowRequestError) throw error;
+    throw new WowRequestError(
       'The request body cannot be written as JSON (a bigint, or an object that holds itself): nothing was sent.',
     );
   }
@@ -615,8 +624,6 @@ export function prepareCall(
     if (value !== undefined) headers[name] = value;
   }
   checkHeaderValues(headers);
-  // A body with exact numbers goes as its own JSON text, those numbers unquoted.
-  const exact = call.body !== undefined && !marksNothing(call.numbers.body);
   // Every body says it is JSON, whatever the fetcher adds: a service answers
   // one with no Content-Type 415, as it answers one of another type. So does
   // every POST without a body: a service answers a body-less POST of a command
@@ -625,14 +632,8 @@ export function prepareCall(
   if (call.body !== undefined || call.method === 'POST') {
     headers['Content-Type'] = 'application/json';
   }
-  if (call.body !== undefined && !exact) checkBodyWrites(call.body);
   const url = targetOf(resolved.basePath, call.path, call.query);
-  const body =
-    call.body === undefined
-      ? undefined
-      : exact
-        ? stringifyJson(call.body, call.numbers.body)
-        : (call.body as object);
+  const body = prepareBody(call.body, call.numbers.body);
   const fetchOptions =
     options.attributes === undefined
       ? undefined
@@ -727,14 +728,14 @@ export async function send(
  */
 export function pathSegment(value: string, what: string): string {
   if (value === '' || value === '.' || value === '..') {
-    throw new TypeError(
+    throw new WowRequestError(
       `${what} [${value}] cannot be sent in a path: it is empty or a relative segment, which the URL resolves away.`,
     );
   }
   try {
     return encodeURIComponent(value);
   } catch {
-    throw new TypeError(
+    throw new WowRequestError(
       `${what} cannot be sent in a path: it is not well-formed text (it holds a lone surrogate).`,
     );
   }

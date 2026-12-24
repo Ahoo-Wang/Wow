@@ -166,6 +166,7 @@ export function exportPreviewResult(
       ? { maxExportRows: built.maxExportRows }
       : {}),
     truncated: built.truncated,
+    ...(built.changed ? { changed: true } : {}),
     filename: built.filename,
     preview: extractCsvPreview(built.csv, previewLines),
     note,
@@ -319,6 +320,7 @@ export async function buildCsvExport(
     }
     let rows: readonly RecordData[];
     let truncated = false;
+    let changed = false;
     let staleWarning: string | null = null;
     if (scope === 'selected') {
       const stale = staleResultError(snap, 'record');
@@ -348,6 +350,7 @@ export async function buildCsvExport(
       const exported = read.value;
       rows = exported.rows;
       truncated = exported.capped;
+      changed = exported.changed === true;
     }
     const withholdsPath = withheldPaths(recordRuntime.definition);
     const redactedRows = rows.map(
@@ -388,6 +391,11 @@ export async function buildCsvExport(
             `CSV export was capped at ${recordRuntime.limits.maxExportRows} rows; narrow filters to export all matching records.`,
           ]
         : []),
+      ...(changed
+        ? [
+            'The records changed while the file was written, so some may be missing; export again for a whole one.',
+          ]
+        : []),
       ...(scope === 'selected' && rows.length === 0
         ? [
             'No rows are currently selected; pass export: { scope: "all" } or select rows via view_query first.',
@@ -423,6 +431,7 @@ export async function buildCsvExport(
       rows: redactedRows,
       csv,
       truncated,
+      ...(changed ? { changed: true } : {}),
       warnings: baseWarnings,
     };
   }
@@ -481,7 +490,7 @@ export async function buildCsvExport(
                   : column.numberFormat,
             }
           : arePeriodsWithheld
-            ? { ...column, unfinished: undefined }
+            ? { ...column, unfinished: undefined, cutPeriods: undefined }
             : column,
       ),
       withholds: column => 'alias' in column && withholdsAlias(column.alias),

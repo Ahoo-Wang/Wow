@@ -226,21 +226,6 @@ function codeAt(current: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
-/** Formats a candidate array of violations into a deduplicated message string, or undefined when empty. */
-function formatViolations(
-  list: unknown,
-  separator: string,
-): string | undefined {
-  if (!Array.isArray(list) || list.length === 0) return undefined;
-  const messages = new Set<string>();
-  for (const item of list) {
-    if (!isRecord(item) || typeof item.message !== 'string') continue;
-    const trimmed = item.message.trim();
-    if (trimmed) messages.add(trimmed);
-  }
-  return messages.size > 0 ? [...messages].join(separator) : undefined;
-}
-
 /**
  * Finds the HTTP status code associated with `error` by walking its `cause`
  * (and Fetcher `exchange.error`) chain with cycle protection. Reads
@@ -289,32 +274,11 @@ export function violationsMessage(
   source: unknown,
   separator = '; ',
 ): string | undefined {
-  if (Array.isArray(source)) {
-    return formatViolations(source, separator);
-  }
-  return alongCauses(source, current => {
-    if (isWowProblemError(current)) {
-      return formatViolations(current.violations, separator);
-    }
-    if (isCommandRejectedError(current)) {
-      return (
-        formatViolations(current.problem?.violations, separator) ??
-        formatViolations(current.violations, separator)
-      );
-    }
-    if (isCommandFailedError(current)) {
-      return formatViolations(current.violations, separator);
-    }
-    return (
-      formatViolations(current.violations, separator) ??
-      (isRecord(current.problem)
-        ? formatViolations(current.problem.violations, separator)
-        : undefined) ??
-      (isRecord(current.error)
-        ? formatViolations(current.error.violations, separator)
-        : undefined)
-    );
-  });
+  const list = Array.isArray(source)
+    ? violationsFromArray(source)
+    : alongCauses(source, violationsAt);
+  if (list === undefined) return undefined;
+  return [...new Set(list.map(item => item.message))].join(separator);
 }
 
 /**

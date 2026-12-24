@@ -771,7 +771,11 @@ describe('analysis view editors keep unknown members', () => {
 describe('dashboard UI editors keep unshown and unknown members', () => {
   it('keeps existing labels, tone, group, disabled and unknown members when adding a value to a board filter list', async () => {
     const user = userEvent.setup();
-    const storedOption: FieldOption & { customTag: string } = {
+    const storedOption: FieldOption & {
+      group: string;
+      disabled: boolean;
+      customTag: string;
+    } = {
       value: 'SKU-1',
       label: 'Bath towel',
       tone: 'success',

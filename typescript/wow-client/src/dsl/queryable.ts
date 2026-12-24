@@ -12,7 +12,12 @@
  */
 
 import { type FilterCapable } from './filter/index.js';
-import { queryFilter } from './queryFilter.js';
+import {
+  queryFilter,
+  type NarrowedQuery,
+  type ProjectionInput,
+  type QueryFields,
+} from './queryFilter.js';
 import { type SortCapable } from './sort.js';
 import { DEFAULT_PAGINATION, type Pagination } from './pagination.js';
 import { type ProjectionCapable } from './projection.js';
@@ -100,12 +105,6 @@ export interface CountResult {
   readonly exact: boolean;
 }
 
-/** A projection input accepted by query factories, keeping literal `include` arrays readonly. */
-type ProjectionInput = {
-  readonly include?: readonly string[];
-  readonly exclude?: readonly string[];
-};
-
 /** What `singleQuery`, `listQuery` and `pagedQuery` take in common. */
 type QueryOptions<
   FIELDS extends string = string,
@@ -113,32 +112,6 @@ type QueryOptions<
 > = Omit<Partial<Queryable<FIELDS>>, 'projection'> & {
   projection?: P;
 };
-
-/** The field paths named by a projection input `P`. */
-type ProjectionFields<P extends ProjectionInput> =
-  | (P extends { readonly include: readonly (infer I extends string)[] }
-      ? I
-      : never)
-  | (P extends { readonly exclude: readonly (infer E extends string)[] }
-      ? E
-      : never);
-
-/** The field union of a query built from `FIELDS` and projection input `P`. */
-type QueryFields<
-  FIELDS extends string,
-  P extends ProjectionInput,
-> = string extends FIELDS
-  ? [ProjectionFields<P>] extends [never]
-    ? string
-    : ProjectionFields<P>
-  : FIELDS | ProjectionFields<P>;
-
-/** A query `Q` whose `projection.include` stays narrow when `P` gives literal `include` paths. */
-type NarrowedQuery<Q, P extends ProjectionInput> = P extends {
-  readonly include: readonly (infer INCLUDE extends string)[];
-}
-  ? Q & { readonly projection: { readonly include: readonly INCLUDE[] } }
-  : Q;
 
 /**
  * Builds the body of a `single` query. When `projection.include` names literal
