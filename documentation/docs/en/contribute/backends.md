@@ -253,15 +253,9 @@ A backend's correctness is the contract, not its own tests. The TCK holds at lea
 
 | Spec | Artifact | Implement | Optional |
 | --- | --- | --- | --- |
-<<<<<<< HEAD
-| `StoreTck` | `wow-tck` | `config()`: a store of the backend's type; `refused(stream)` | `provider(type)`, `facets`, `requestKeySpansType` |
-| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`, `opensOneStorePerContext`, `requestKeySpansType`, `holdingLog(context, partitions, hold)`, `refused(stream)`, `unwritableType(context, partitions, unwritable)`, `failingReadAfterWrite(context, partitions)`, `createSnapshots(context)` (`null` or `false` where a hook does not apply) | `snapshotTailsOf(log, snapshots)`, `tailTimeout` |
-| `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`, `createGatedStore(context, beforeRecordWrite)`, `refusedTypeStore(context, made)`, `writeRecordField(aggregate, field, value)` with `recordField(aggregate, field)` |
-=======
 | `StoreTck` | `wow-tck` | `config()`: a store of the backend's type; `refused(stream)` and `laterFormat(port, type)`: `null` where the backend has none | `provider(type)`, `facets`, `requestKeySpansType` |
 | `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`, `opensOneStorePerContext`, `holdingLog(context, partitions, hold)`, `refused(stream)`, `unwritableType(context, partitions, unwritable)`, `failingReadAfterWrite(context, partitions)`, `losingAnswer(context, partitions, lost)`, `requestKeySpansType`, `createSnapshots(context)`: `null` or `false` where the backend has none | `snapshotTailsOf(log, snapshots)`, `tailTimeout` |
-| `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`, `createGatedStore(context, beforeRecordWrite)`, `writeRecordField(aggregate, field, value)` with `recordField(aggregate, field)` |
->>>>>>> c5aff54c7e (fix(spi,kernel,runtime,postgres,mongo,tck)!: treat thrown appends as unknown, answer Unwritable when unsent, and enforce store rules)
+| `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`, `createGatedStore(context, beforeRecordWrite)`, `refusedTypeStore(context, made)`, `writeRecordField(aggregate, field, value)` with `recordField(aggregate, field)` |
 | `CheckpointStoreSpec` | `wow-tck` | `createStore()` | |
 | `LeaseStoreSpec` | `wow-tck` | `createStore(clock)`: the spec moves the clock | |
 | `FailureLedgerSpec` | `wow-tck` | `createLedger()` | |
