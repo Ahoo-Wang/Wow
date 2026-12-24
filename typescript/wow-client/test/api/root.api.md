@@ -1399,6 +1399,9 @@ export function isProblem(value: unknown): value is Problem;
 export function isWowProblemError(error: unknown): error is WowProblemError;
 
 // @public
+export function isWowRequestError(error: unknown): error is WowRequestError;
+
+// @public
 export function iterateAll<R, FIELDS extends string = string, const INCLUDE extends FIELDS = FIELDS>(source: PagedSource<R, FIELDS>, query: Including<AllPagesQuery<FIELDS>, INCLUDE>, options?: ReadAllPagesOptions): AsyncGenerator<Projected<R, INCLUDE>, void, undefined>;
 
 // @public
@@ -2610,6 +2613,12 @@ export class WowProblemError extends Error {
     readonly status: number;
     // (undocumented)
     readonly violations: readonly Violation[];
+}
+
+// @public
+export class WowRequestError extends TypeError {
+    // (undocumented)
+    readonly name = "WowRequestError";
 }
 
 // (No @packageDocumentation comment for this package)

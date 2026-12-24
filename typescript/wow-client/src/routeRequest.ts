@@ -12,6 +12,7 @@
  */
 
 import { pathSegment } from './http.js';
+import { WowRequestError } from './requestError.js';
 import type { RouteManifest } from './manifestTypes.js';
 import type { ServiceRouteCall } from './routes.js';
 
@@ -41,7 +42,7 @@ export function routeRequest(
         ? call.path[variable]
         : undefined;
     if (value === undefined) {
-      throw new TypeError(
+      throw new WowRequestError(
         `The service route ${context}.${name} needs its path variable ${variable}.`,
       );
     }

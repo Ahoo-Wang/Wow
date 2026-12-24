@@ -114,6 +114,9 @@ async function readFailure(error: unknown): Promise<SourceFailure> {
     // own `TypeError` beneath it names none, and stays the reason.
     if (exchange.response === null || exchange.response === undefined) {
       const cause = (error as { cause?: unknown }).cause;
+      if (isRequestRefusal(cause)) {
+        return { reason: cause instanceof Error ? cause.message : NO_RESPONSE };
+      }
       return {
         reason: cause instanceof TypeError ? cause.message : NO_RESPONSE,
         unreachable: true,
@@ -128,15 +131,29 @@ async function readFailure(error: unknown): Promise<SourceFailure> {
 }
 
 /**
+ * Whether `error` is `wow-client`'s pre-send {@link WowRequestError}, which
+ * extends `TypeError` under its own `name` so nothing that was refused before
+ * sending is read as fetch's network failure (#10573).
+ */
+function isRequestRefusal(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'WowRequestError'
+  );
+}
+
+/**
  * Whether a failure with no status and no body is fetch's own: the fetch
  * standard rejects a request that got no response with a `TypeError`, and
- * fetcher's `ExchangeError` carries it as its `cause`.
+ * fetcher's `ExchangeError` carries it as its `cause`. A `WowRequestError`
+ * refused by `wow-client` before sending is never one (#10573).
  */
 function isNetworkFailure(error: unknown): boolean {
-  return (
-    error instanceof TypeError ||
-    (error as { cause?: unknown } | null)?.cause instanceof TypeError
-  );
+  if (isRequestRefusal(error)) return false;
+  if (error instanceof TypeError) return true;
+  const cause = (error as { cause?: unknown } | null)?.cause;
+  return cause instanceof TypeError && !isRequestRefusal(cause);
 }
 
 function statusOf(holder: unknown): number | undefined {

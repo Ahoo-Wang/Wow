@@ -146,6 +146,7 @@ Every name `@ahoo-wang/wow-client` exports, with its kind and the first sentence
 | `WowClientOptions` | interface | How a client reaches its service. | — |
 | `WowHeaders` | const | The request and response headers of a Wow service's public port. | — |
 | `WowProblemError` | class | A request a Wow service answered with a problem: a non-2xx response, a command result that did not succeed, or the `error` event that ends a streamed query. | — |
+| `WowRequestError` | class | A request refused by the client before anything was sent — a missing aggregate id or path variable, an illegal scope id or header, or a body JSON cannot write. | — |
 | `buildAggregateEventLogQuery` | function | Builds a paged `EventStream` query for aggregate audit and operation log views (`POST /{context}/{aggregate}/events/query`), applying optional aggregate, event-name (`element-match`), operator, and `commitTime` filters and sorting by `commitTime` then `version`. | — |
 | `createAggregateEventLogQuery` | function | Creates a reusable aggregate event-log query handle over an `EventQueryClient` (or any `EventLogQuerySource`), applying default parameters and flattening returned `EventStream` commits. | — |
 | `developmentCaller` | function | A request interceptor that sends every request as `caller`, by the headers a development run reads (`developmentCallerHeaders`): a fetcher that uses it asks as that caller, as a host's CoSec interceptors send its token. | — |
@@ -165,6 +166,7 @@ Every name `@ahoo-wang/wow-client` exports, with its kind and the first sentence
 | `isNotFoundProblem` | function | Whether `error` (or any entry in its cycle-safe `cause` chain) represents a not-found failure: HTTP `404`, `FrameworkErrorCodes.QUERY_NOT_FOUND`, or `FrameworkErrorCodes.AGGREGATE_NOT_FOUND`. | — |
 | `isProblem` | function | Whether `value` reads as a problem: an object with a numeric `status`. | — |
 | `isWowProblemError` | function | Whether `error` is a `WowProblemError`. | — |
+| `isWowRequestError` | function | Whether `error` is a `WowRequestError`. | — |
 | `iterateAll` | function | Iterates all records matching `query` page by page, narrowing each yielded record to `query.projection.include` (`Projected`). | — |
 | `mayHaveCommitted` | function | Whether the attempt of a command that `error` answers may have been carried out: its outcome is unknown (`wow.command.unknown`, a wait that ran out, a 5xx without a code of the service's, such as a gateway's 502, or a failure by a code, a status or a stage of a newer service's), or something after the command failed or holds it back (`failedAfterCommand`). | — |
 | `newRequestId` | function | A new request id (`Wow-Request-Id`): a UUIDv7 (RFC 9562), the Unix milliseconds it was made in, then random bits. | — |
