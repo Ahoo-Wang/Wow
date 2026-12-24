@@ -23,6 +23,7 @@ import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   AggregationExpressionOperator,
+  AggregationExpressionType,
   AggregationFunction,
   AggregationMetricType,
   DerivedExpressionType,
@@ -322,6 +323,31 @@ describe('a stored metric with a malformed expression (#10543)', () => {
         type: AggregationMetricType.NUMERIC,
         alias: 'broken',
         function: AggregationFunction.SUM,
+      },
+    ],
+    [
+      'DERIVED CONSTANT with unstringifiable value',
+      AggregationMetricType.DERIVED,
+      {
+        type: AggregationMetricType.DERIVED,
+        alias: 'broken',
+        expression: {
+          type: DerivedExpressionType.CONSTANT,
+          value: Object.create(null),
+        },
+      },
+    ],
+    [
+      'NUMERIC CONSTANT with unstringifiable value',
+      AggregationMetricType.NUMERIC,
+      {
+        type: AggregationMetricType.NUMERIC,
+        alias: 'broken',
+        function: AggregationFunction.SUM,
+        expression: {
+          type: AggregationExpressionType.CONSTANT,
+          value: Object.create(null),
+        },
       },
     ],
   ];

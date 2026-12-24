@@ -305,8 +305,11 @@ function reading(
         return sameFormat(left.format, right.format) ? left : NO_FORMAT;
       return NO_FORMAT;
     }
-    default:
+    default: {
+      const exhaustive: never = expression;
+      void exhaustive;
       return NO_FORMAT;
+    }
   }
 }
 

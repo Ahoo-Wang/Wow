@@ -30,6 +30,7 @@ import {
   AggregationMetricTypes,
   DerivedExpressionTypes,
 } from '../model/index.js';
+import { safeText } from '../filter/values.js';
 import { freeAlias } from './freeAlias.js';
 import type { MetricCondition } from './metricCondition.js';
 import type { MetricFunction } from './metricFormat.js';
@@ -182,7 +183,7 @@ export function expressionText(
     case AggregationExpressionTypes.FIELD:
       return nameOf(expression.field);
     case AggregationExpressionTypes.CONSTANT:
-      return String(expression.value);
+      return safeText(expression.value);
     case AggregationExpressionTypes.BINARY: {
       const text = `${expressionText(expression.left, nameOf, true)} ${
         OPERATOR_SIGN[expression.operator]
@@ -195,8 +196,11 @@ export function expressionText(
       const text = `${nameOf(expression.from)} → ${nameOf(expression.to)}`;
       return nested ? `(${text})` : text;
     }
-    default:
+    default: {
+      const exhaustive: never = expression;
+      void exhaustive;
       return '';
+    }
   }
 }
 
@@ -211,15 +215,18 @@ export function derivedText(
     case DerivedExpressionTypes.METRIC_REF:
       return nameOf(expression.metric);
     case DerivedExpressionTypes.CONSTANT:
-      return String(expression.value);
+      return safeText(expression.value);
     case DerivedExpressionTypes.BINARY: {
       const text = `${derivedText(expression.left, nameOf, true)} ${
         OPERATOR_SIGN[expression.operator]
       } ${derivedText(expression.right, nameOf, true)}`;
       return nested ? `(${text})` : text;
     }
-    default:
+    default: {
+      const exhaustive: never = expression;
+      void exhaustive;
       return '';
+    }
   }
 }
 
