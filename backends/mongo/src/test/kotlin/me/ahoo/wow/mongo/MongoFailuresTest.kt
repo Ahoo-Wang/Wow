@@ -236,7 +236,7 @@ class MongoFailuresTest {
         // Review A.5: they ran on withContext, so a server that could not be selected stayed the driver's exception.
         val calls: List<suspend () -> Any?> = listOf(
             { MongoLeaseStore(unreachable, "wow", dispatcher = Dispatchers.IO).owners(LeaseGroup.of("", "shop")) },
-            { MongoCheckpointStore(unreachable, "wow", Dispatchers.IO).load(SHOP, "projection", 0) },
+            { MongoCheckpointStore(unreachable, "wow", Dispatchers.IO).loadCheckpoint(SHOP, "projection", 0) },
             {
                 MongoFailureLedger(unreachable, "wow", dispatcher = Dispatchers.IO)
                     .parked(SubscriptionId("shop", "projection"), cart.ref("t", "c"))
@@ -362,7 +362,7 @@ class MongoFailuresTest {
                 MongoSnapshotStore(closed, "wow", "shop", dispatcher = Dispatchers.IO, sharding = UNSHARDED).load(ref)
             },
             "the leases" to { MongoLeaseStore(closed, "wow", dispatcher = Dispatchers.IO).owners(LeaseGroup.of("", "shop")) },
-            "the checkpoints" to { MongoCheckpointStore(closed, "wow", Dispatchers.IO).load(SHOP, "projection", 0) },
+            "the checkpoints" to { MongoCheckpointStore(closed, "wow", Dispatchers.IO).loadCheckpoint(SHOP, "projection", 0) },
             "the ledger" to {
                 MongoFailureLedger(closed, "wow", dispatcher = Dispatchers.IO)
                     .parked(SubscriptionId("shop", "projection"), ref)

@@ -28,16 +28,15 @@ import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
-import java.time.Clock
 
 /**
  * The incarnations of one topic its subscriptions read ([PartitionedSource.incarnation]): a topic deleted and created
  * again under its name is another incarnation, whose offsets name other messages, so its subscriptions keep their
  * checkpoints per incarnation, in the group [groupOf] names, and never apply an offset of one to another.
  *
- * Each incarnation a node joins is recorded for the topic's lease group, [base] ([CheckpointStore.recordIncarnation]),
- * so a node that starts after the topic was created again finds the incarnations before it ([earlier]) and reports
- * their checkpoints, which are kept and no longer read.
+ * The incarnations read before are those the checkpoints of the topic's lease group, [base], are kept under
+ * ([CheckpointStore.listByIncarnation]), so a node that starts after the topic was created again finds them
+ * ([earlier]) and reports their checkpoints, which are kept and no longer read.
  *
  * The checkpoints it reports are only those of the topic's [readers]: every subscription's of [base] by default, a
  * group nothing but the topic's readers write under, a topic subscription's (`topic:<topic>`) as the intake's of a
@@ -54,20 +53,9 @@ internal class TopicIncarnations(
     private val readers: Set<String>? = null,
     /** Whether the topic is a context's command topic, read by its intake: what a refusal's wording names. */
     private val intake: Boolean = false,
-    /** When an incarnation is recorded ([record]). */
-    private val clock: Clock = Clock.systemUTC(),
 ) {
-    /** The checkpoints of [base] under no incarnation: those of a source that tells none, or told none then. */
-    private val unnamed: CheckpointGroup = CheckpointGroup.of(base)
-
     /** The checkpoint group of [incarnation]: [base]'s under no incarnation for a source that cannot tell them. */
     fun groupOf(incarnation: String?): CheckpointGroup = CheckpointGroup.of(base, named(incarnation).orEmpty())
-
-    /** Records [incarnation] as one the topic's subscriptions have read; nothing for a source that tells none. */
-    suspend fun record(incarnation: String?) {
-        val named = named(incarnation) ?: return
-        checkpoints.recordIncarnation(base, named, clock.millis())
-    }
 
     /**
      * Stores, for each of the [subscriptions], a first checkpoint at 0 under [incarnation] in each of the [added]
@@ -81,77 +69,59 @@ internal class TopicIncarnations(
         checkpoints.begin(groupOf(incarnation), first)
     }
 
-    /** The incarnations recorded ([record]) other than [current], by name. */
-    private suspend fun recordedOtherThan(current: String): List<String> =
-        checkpoints.incarnations(base).map { it.incarnation }.filter { it != current }.distinct().sorted()
+    /**
+     * The checkpoints of [readers] (all of [base]'s when null) by the incarnation they are kept under, the empty name
+     * for those of a source that told none, first; an incarnation none of [readers] has a checkpoint in is left out.
+     */
+    private suspend fun kept(readers: Set<String>?): Map<String, List<Checkpoint>> =
+        checkpoints.listByIncarnation(base)
+            .mapValues { (_, saved) -> saved.filter { readers?.contains(it.subscription) ?: true } }
+            .filterValues { it.isNotEmpty() }
+            .toSortedMap()
 
     /**
-     * The checkpoints of the topic's [readers] left under incarnations other than [current], by incarnation: each one
-     * recorded ([record]) and the checkpoints of a source that told none (under [base], the empty name). Empty for a
-     * source that tells no incarnation, whose checkpoints are [base]'s own.
+     * The checkpoints of the topic's [readers] left under incarnations other than [current], by incarnation: those of
+     * a source that told none, under the empty name, first. Empty for a source that tells no incarnation, whose
+     * checkpoints are [base]'s own.
      */
     suspend fun earlier(current: String?): Map<String, List<Checkpoint>> {
         val now = named(current) ?: return emptyMap()
-        val kept = checkpoints.list(unnamed).filter(::ofReader)
-        val others = recordedOtherThan(now)
-        return buildMap {
-            if (kept.isNotEmpty()) {
-                put("", kept)
-            }
-            others.forEach { incarnation ->
-                checkpoints.list(groupOf(incarnation)).filter(::ofReader).takeIf { it.isNotEmpty() }?.let {
-                    put(incarnation, it)
-                }
-            }
-        }
+        return kept(readers) - now
     }
 
     /**
      * The checkpoints of [readers] (the topic's [readers] by default) kept under no incarnation, while the topic names
-     * [current] and that `(subscription, partition)` has no checkpoint under [current] nor under any incarnation
-     * recorded ([record]): those of a source that told no incarnation then. Nothing tells whether
-     * the topic was created again since they were saved, so they are neither read nor passed over ([requireAdopted]),
-     * including in a mixed state where other readers or partitions already have named checkpoints (#8086). Empty
-     * otherwise, and for a source that tells no incarnation. A checkpoint of a subscription that no longer reads the
-     * topic counts on neither side.
+     * [current] and that `(subscription, partition)` has no checkpoint under any incarnation named: those of a source
+     * that told no incarnation then. Nothing tells whether the topic was created again since they were saved, so they
+     * are neither read nor passed over ([requireAdopted]), including in a mixed state where other readers or
+     * partitions already have named checkpoints (#8086). Empty otherwise, and for a source that tells no incarnation.
+     * A checkpoint of a subscription that no longer reads the topic counts on neither side.
      */
     suspend fun unadopted(current: String?, readers: Set<String>? = this.readers): List<Checkpoint> =
         unadoptedState(current, readers).unadopted
 
     /**
      * The subscriptions of this topic that keep checkpoints under any earlier named incarnation (other than [current]);
-     * empty when [current] is null or no earlier incarnation is recorded. Used by `StartFrom.JOIN` so a subscription
-     * that already read the topic before it was created again starts the new incarnation from its beginning across every
-     * partition, rather than skipping to the end where another subscription saved a checkpoint first (#8086).
+     * empty when [current] is null. One with checkpoints under no incarnation alone is none: nothing tells which topic
+     * they are of. Used by `StartFrom.JOIN` so a subscription that already read the topic before it was created again
+     * starts the new incarnation from its beginning across every partition, rather than skipping to the end where
+     * another subscription saved a checkpoint first (#8086).
      */
     suspend fun earlierReaders(current: String?): Set<String> {
         val now = named(current) ?: return emptySet()
-        val others = recordedOtherThan(now)
-        if (others.isEmpty()) {
-            return emptySet()
-        }
-        return buildSet {
-            others.forEach { incarnation ->
-                checkpoints.list(groupOf(incarnation)).asSequence().filter(::ofReader).mapTo(this) { it.subscription }
-            }
-        }
+        return (kept(readers) - UNNAMED - now).values.flatten().mapTo(mutableSetOf()) { it.subscription }
     }
 
     private class UnadoptedState(val unadopted: List<Checkpoint>, val mixed: Boolean)
 
     private suspend fun unadoptedState(current: String?, readers: Set<String>?): UnadoptedState {
-        val now = named(current) ?: return UnadoptedState(emptyList(), false)
-        val of = { checkpoint: Checkpoint -> readers?.contains(checkpoint.subscription) ?: true }
-        val kept = checkpoints.list(unnamed).filter(of)
-        if (kept.isEmpty()) {
+        if (named(current) == null) {
             return UnadoptedState(emptyList(), false)
         }
-        val named = (checkpoints.incarnations(base).map { it.incarnation } + now).distinct()
-        val adopted = named
-            .flatMap { checkpoints.list(groupOf(it)) }
-            .filter(of)
-            .mapTo(mutableSetOf()) { it.subscription to it.partition }
-        val missing = kept.filter { (it.subscription to it.partition) !in adopted }
+        val kept = kept(readers)
+        // Checkpoints under no incarnation adopt none, their own least of all (#8064).
+        val adopted = (kept - UNNAMED).values.flatten().mapTo(mutableSetOf()) { it.subscription to it.partition }
+        val missing = kept[UNNAMED].orEmpty().filter { (it.subscription to it.partition) !in adopted }
         return UnadoptedState(missing, mixed = adopted.isNotEmpty())
     }
 
@@ -191,9 +161,6 @@ internal class TopicIncarnations(
             UnadoptedCheckpointsException(topic, base, now, it, mixed = state.mixed, intake = intake)
         }
     }
-
-    /** Whether [checkpoint] is of a subscription of the topic ([readers]). */
-    private fun ofReader(checkpoint: Checkpoint): Boolean = readers?.contains(checkpoint.subscription) ?: true
 
     /**
      * [source] as the subscriptions of [incarnation] read it: each read it places, each read of a partition's offsets
@@ -287,6 +254,9 @@ internal class TopicIncarnations(
 
     companion object {
         private val logger = KotlinLogging.logger {}
+
+        /** The incarnation of the checkpoints of a source that tells none, or told none then. */
+        private const val UNNAMED = ""
 
         /**
          * [incarnation] as a name, null for none: a source never answers a blank one

@@ -102,7 +102,7 @@ class InferredPauseBoundTest {
                 runtime.paused().single().reason.assert().startsWith("3 aggregates failed within 10s")
                 clock.advance(PAST_THE_BOUND)
                 eventually { POISONED.all { ledger.parked(id, cart(it)) != null } }
-                eventually { checkpoints.load(testGroup("group"), "projection", 0) == appender.ends[0] }
+                eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
             } finally {
                 runtime.stop()
             }
@@ -124,7 +124,7 @@ class InferredPauseBoundTest {
             withTimeout(10.seconds) { observer.paused.await() }
             clock.advance(PAST_THE_BOUND)
             eventually { POISONED.all { ledger.parked(id, cart(it)) != null } }
-            eventually { checkpoints.load(testGroup("group"), "projection", 0) == appender.ends[0] }
+            eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
             // The partition runs: the next entry is handled at once.
             appender.append("h")
             eventually { handled.size == 1 }
@@ -156,7 +156,7 @@ class InferredPauseBoundTest {
             stillPausedPastTheBound(runtime, attempts)
             down.set(false)
             eventually { handled.size == POISONED.size }
-            eventually { checkpoints.load(testGroup("group"), "projection", 0) == appender.ends[0] }
+            eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
         } finally {
             runtime.stop()
         }
@@ -220,7 +220,7 @@ class InferredPauseBoundTest {
                 clock.advance(PAST_THE_BOUND)
                 POISONED.all { ledger.parked(id, cart(it)) != null }
             }
-            eventually { checkpoints.load(testGroup("group"), "projection", 0) == appender.ends[0] }
+            eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
         } finally {
             runtime.stop()
         }
@@ -251,7 +251,7 @@ class InferredPauseBoundTest {
             // Each hangs in its own lane: its timeouts are its own, and count toward no pause.
             withTimeout(10.seconds) { together.await() }
             eventually { POISONED.all { ledger.parked(id, cart(it)) != null } }
-            eventually { checkpoints.load(testGroup("group"), "projection", 0) == appender.ends[0] }
+            eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
         } finally {
             runtime.stop()
         }
@@ -283,7 +283,7 @@ class InferredPauseBoundTest {
                 runtime.paused().single().reason.assert().startsWith("3 aggregates failed within 10s")
                 clock.advance(PAST_THE_BOUND)
                 eventually { POISONED.all { ledger.parked(id, cart(it)) != null } }
-                eventually { checkpoints.load(testGroup("group"), "projection", 0) == appender.ends[0] }
+                eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
             } finally {
                 runtime.stop()
             }
@@ -333,7 +333,7 @@ class InferredPauseBoundTest {
                 down.set(false)
                 eventually { ledger.parked(id, cart("h")) != null }
                 eventually { handled.size == 1 }
-                eventually { checkpoints.load(testGroup("group"), "projection", 0) == appender.ends[0] }
+                eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
             } finally {
                 runtime.stop()
             }

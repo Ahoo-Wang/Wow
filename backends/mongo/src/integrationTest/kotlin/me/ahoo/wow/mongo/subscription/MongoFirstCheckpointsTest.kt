@@ -81,8 +81,7 @@ class MongoFirstCheckpointsTest {
     @Test
     fun `a first checkpoint is the document a save writes, one with an epoch and one without`(): Unit = runBlocking {
         store.begin(group, listOf(Checkpoint.of("first", 0, 3), Checkpoint.of("first", 1, 4, leaderEpoch = 2)))
-        store.save(group, "saved", 0, 3)
-        store.save(group, "saved", 1, 4, leaderEpoch = 2)
+        store.saveAll(group, listOf(Checkpoint.of("saved", 0, 3), Checkpoint.of("saved", 1, 4, leaderEpoch = 2)))
         fun documents(subscription: String) = collection.find(Filters.eq("subscription", subscription)).toList()
             .map { stored -> (stored.toMap() - "_id" - "subscription").toSortedMap() }
             .sortedBy { it["partition"] as Int }

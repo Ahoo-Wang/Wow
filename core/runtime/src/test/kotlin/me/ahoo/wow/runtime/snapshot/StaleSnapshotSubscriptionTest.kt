@@ -25,6 +25,7 @@ import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.subscription.Checkpoint
 import org.junit.jupiter.api.Test
 
 /**
@@ -152,7 +153,12 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         // Fresh subscription starting from checkpoint 2 (no held Written, no in-memory views).
         val restarted = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
         val resumed = runtime(
-            InMemoryCheckpointStore().also { it.save(testGroup("shop"), SystemSubscriptions.SNAPSHOT, 0, 2) },
+            InMemoryCheckpointStore().also {
+                it.saveAll(
+                    testGroup("shop"),
+                    listOf(Checkpoint.of(SystemSubscriptions.SNAPSHOT, 0, 2)),
+                )
+            },
             restarted,
         )
         resumed.start(setOf(0))
@@ -177,7 +183,12 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
             // Fresh subscription starting at checkpoint 1 encounters v2 matching the stored v2 snapshot.
             val restarted = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
             val resumed = runtime(
-                InMemoryCheckpointStore().also { it.save(testGroup("shop"), SystemSubscriptions.SNAPSHOT, 0, 1) },
+                InMemoryCheckpointStore().also {
+                    it.saveAll(
+                        testGroup("shop"),
+                        listOf(Checkpoint.of(SystemSubscriptions.SNAPSHOT, 0, 1)),
+                    )
+                },
                 restarted,
             )
             resumed.start(setOf(0))
@@ -211,7 +222,12 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
 
             val restarted = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
             val resumed = runtime(
-                InMemoryCheckpointStore().also { it.save(testGroup("shop"), SystemSubscriptions.SNAPSHOT, 0, 1) },
+                InMemoryCheckpointStore().also {
+                    it.saveAll(
+                        testGroup("shop"),
+                        listOf(Checkpoint.of(SystemSubscriptions.SNAPSHOT, 0, 1)),
+                    )
+                },
                 restarted,
             )
             resumed.start(setOf(0))

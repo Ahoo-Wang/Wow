@@ -103,12 +103,8 @@ class MongoHintedUpsertStoresTest {
     }
 
     @Test
-    fun `checkpoint store hints save, saveAll and recordIncarnation including duplicate-key retry`(): Unit = runBlocking {
+    fun `checkpoint store hints saveAll including duplicate-key retry`(): Unit = runBlocking {
         val checkpoints = mockCollection("wow_checkpoint")
-        val incarnations = mockCollection("wow_topic_incarnation")
-        val saveOptions = mutableListOf<UpdateOptions>()
-        every { checkpoints.updateOne(any<Bson>(), any<Bson>(), capture(saveOptions)) } throws
-            duplicateKey andThen UpdateResult.acknowledged(1, 1, null)
         val bulkModels = mutableListOf<List<WriteModel<Document>>>()
         val dupBulk = MongoBulkWriteException(
             BulkWriteResult.unacknowledged(),
@@ -119,49 +115,24 @@ class MongoHintedUpsertStoresTest {
         )
         every { checkpoints.bulkWrite(capture(bulkModels), any<BulkWriteOptions>()) } throws
             dupBulk andThen BulkWriteResult.unacknowledged()
-        val incarnationOptions = slot<UpdateOptions>()
-        every { incarnations.updateOne(any<Bson>(), any<Bson>(), capture(incarnationOptions)) } returns
-            UpdateResult.acknowledged(0, 0, BsonObjectId())
-
         val store = MongoCheckpointStore(
-            mockClient(
-                mapOf(
-                    "wow_checkpoint" to checkpoints,
-                    "wow_topic_incarnation" to incarnations,
-                ),
-            ),
+            mockClient(mapOf("wow_checkpoint" to checkpoints)),
             "wow",
             ddl = Ddl.VALIDATE,
             dispatcher = Dispatchers.Unconfined,
         )
-        val group = LeaseGroup.of("svc", "group")
-        val cpGroup = CheckpointGroup.of(group)
-
-        // save retries without upsert on duplicate key, keeping the checkpoint_key hint on both attempts.
-        store.save(cpGroup, "sub", 0, 5L)
-        saveOptions.map { it.isUpsert to it.hintString }
-            .assert().containsExactly(true to "checkpoint_key", false to "checkpoint_key")
 
         // saveAll retries duplicate-key entries without upsert, keeping the checkpoint_key hint on both batches.
-        store.saveAll(cpGroup, listOf(Checkpoint.of("sub", 0, 6L)))
+        store.saveAll(CheckpointGroup.of(LeaseGroup.of("svc", "group")), listOf(Checkpoint.of("sub", 0, 6L)))
         bulkModels.map { (it.single() as UpdateOneModel<Document>).options.let { o -> o.isUpsert to o.hintString } }
             .assert().containsExactly(true to "checkpoint_key", false to "checkpoint_key")
-
-        store.recordIncarnation(group, "inc-1", 10L)
-        incarnationOptions.captured.hintString.assert().isEqualTo("topic_incarnation_key")
     }
 
     @Test
     fun `checkpoint store saveAll rethrows writeConcernError and translates refused hint`(): Unit = runBlocking {
         val checkpoints = mockCollection("wow_checkpoint")
-        val incarnations = mockCollection("wow_topic_incarnation")
         val store = MongoCheckpointStore(
-            mockClient(
-                mapOf(
-                    "wow_checkpoint" to checkpoints,
-                    "wow_topic_incarnation" to incarnations,
-                ),
-            ),
+            mockClient(mapOf("wow_checkpoint" to checkpoints)),
             "wow",
             ddl = Ddl.VALIDATE,
             dispatcher = Dispatchers.Unconfined,

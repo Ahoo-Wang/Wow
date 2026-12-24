@@ -184,7 +184,7 @@ class KafkaSourcedSubscriptionTest {
         val group = CheckpointGroup.of(topicGroup(SERVICE, topic))
         eventually {
             (0 until PARTITIONS).all { partition ->
-                checkpoints.load(group, BOARD, partition) == endOf(topic, partition)
+                checkpoints.loadCheckpoint(group, BOARD, partition)?.position == endOf(topic, partition)
             }
         }
         // node-2 leaves: node-1 takes its partitions from their checkpoints.
@@ -276,7 +276,7 @@ class KafkaSourcedSubscriptionTest {
 
         val first = start("node-1", topic, admin = topicAdmin)
         val group = CheckpointGroup.of(topicGroup(SERVICE, topic), checkNotNull(topicAdmin.topicId(topic)))
-        eventually { checkpoints.load(group, BOARD, 0) == 5L }
+        eventually { checkpoints.loadCheckpoint(group, BOARD, 0)?.position == 5L }
         handled.map { it.second }.assert().containsExactlyInAnyOrder(refs[3], refs[4])
         started.last().second.offsetGaps.assert().isZero()
         first.stop()
@@ -287,7 +287,7 @@ class KafkaSourcedSubscriptionTest {
         val again = started.last().second
         eventually { again.offsetGaps >= 2 }
         handled.size.assert().isEqualTo(2)
-        checkpoints.load(group, BOARD, 0).assert().isEqualTo(5L)
+        checkpoints.loadCheckpoint(group, BOARD, 0)?.position.assert().isEqualTo(5L)
     }
 
     /** Deletes the records of partition 0 of [topic] before [offset], as its retention does. */

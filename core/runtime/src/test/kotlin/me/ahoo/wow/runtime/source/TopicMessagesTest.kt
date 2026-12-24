@@ -64,7 +64,9 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
         topics.send(ORDER_TOPIC, TopicMessage.of("not a ref", BAD.toByteArray(), partition = partition))
         topics.publish(orderRecord("o-1", 1))
         eventually { handled.size == 1 }
-        eventually { checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partition) == 2L }
+        eventually {
+            checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partition)?.position == 2L
+        }
         ledger.parked(BOARD_ID, order("o-1")).assert().isNull()
         undecodable.assert().containsExactly(0L to false)
     }
@@ -114,7 +116,7 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             val opened = reads.get()
             eventually { reads.get() >= opened + 2 }
             handled.size.assert().isZero()
-            (checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partition) ?: 0L).assert().isZero()
+            (checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partition)?.position ?: 0L).assert().isZero()
             ledger.list(BOARD_ID).assert().isEmpty()
             undecodable.assert().isEmpty()
             // Another partition reads on.
@@ -164,7 +166,9 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
                 topics.messages(ORDER_TOPIC).single { String(it.value) == BAD }.offset
             )
             // The aggregate's later record waits behind it; the checkpoint moves past both.
-            eventually { checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1")) == 3L }
+            eventually {
+                checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1"))?.position == 3L
+            }
             handled.versionsOf("o-1").assert().containsExactly(1)
             // A retry meets it again; a skip resolves it.
             subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
@@ -208,7 +212,9 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             val bad = TopicMessage.of(order("o-1").toString(), BAD.toByteArray(), partition = partitionOf("o-1"))
             topics.send(ORDER_TOPIC, bad)
             topics.publish(orderRecord("o-1", 4))
-            eventually { checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1")) == 4L }
+            eventually {
+                checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1"))?.position == 4L
+            }
             failing = null
             subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
             handled.versionsOf("o-1").assert().containsExactly(1, 2)
@@ -222,7 +228,9 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             // Still parked there: neither a retry nor the tail goes past it, until it is skipped.
             subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
             topics.publish(orderRecord("o-1", 5))
-            eventually { checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1")) == 5L }
+            eventually {
+                checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1"))?.position == 5L
+            }
             subscriptions.skip(BOARD, order("o-1")).assert().isTrue()
             topics.publish(orderRecord("o-1", 6))
             eventually { handled.versionsOf("o-1") == listOf(1, 2, 6) }
@@ -277,7 +285,9 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             topics.publish(*(1..3).map { orderRecord("o-1", it) }.toTypedArray())
             eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
             // 3 waits behind the parking only once read past it: the checkpoint moving past 3 says it was (#8503).
-            eventually { checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1")) == 3L }
+            eventually {
+                checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1"))?.position == 3L
+            }
             val position = ledger.parked(BOARD_ID, order("o-1"))!!.fromPosition!!
             topics.retain(ORDER_TOPIC, partitionOf("o-1"), position + 1)
             failing = null

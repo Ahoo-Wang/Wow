@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
@@ -173,7 +174,7 @@ class SnapshotGenerationTest {
     /** [subscription]'s checkpoint in every partition at the log's head now. */
     private suspend fun atHeads(subscription: String) {
         (0 until PARTITIONS).forEach {
-            checkpoints.save(CheckpointGroup.of(GROUP), subscription, it, log.head(it) ?: 0L)
+            checkpoints.saveAll(CheckpointGroup.of(GROUP), listOf(Checkpoint.of(subscription, it, log.head(it) ?: 0L)))
         }
     }
 

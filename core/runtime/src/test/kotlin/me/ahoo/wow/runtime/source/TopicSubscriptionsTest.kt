@@ -88,13 +88,13 @@ class TopicSubscriptionsTest : TopicSubscriptionsFixtures() {
             val group = CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC))
             topics.publish(*(1..3).map { orderRecord("o-1", it) }.toTypedArray())
             val first = start("node-1")
-            eventually { checkpoints.load(group, BOARD, partition) == 3L }
+            eventually { checkpoints.loadCheckpoint(group, BOARD, partition)?.position == 3L }
             first.stop()
             topics.publish(orderRecord("o-1", 4))
             start("node-1")
             eventually { handled.versionsOf("o-1").size == 4 }
             handled.versionsOf("o-1").assert().containsExactly(1, 2, 3, 4)
-            eventually { checkpoints.load(group, BOARD, partition) == 4L }
+            eventually { checkpoints.loadCheckpoint(group, BOARD, partition)?.position == 4L }
             // The sequences handed over are the offsets plus one.
             handled.sequences().assert().containsExactly(1L, 2L, 3L, 4L)
         }
@@ -103,7 +103,9 @@ class TopicSubscriptionsTest : TopicSubscriptionsFixtures() {
     fun `a record published twice should be handled once`(): Unit = runBlocking {
         start("node-1")
         topics.publish(orderRecord("o-1", 1), orderRecord("o-1", 1), orderRecord("o-1", 2), orderRecord("o-1", 1))
-        eventually { checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1")) == 4L }
+        eventually {
+            checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1"))?.position == 4L
+        }
         handled.versionsOf("o-1").assert().containsExactly(1, 2)
     }
 

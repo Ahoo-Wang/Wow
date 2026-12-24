@@ -53,7 +53,7 @@ class MongoTimeoutsTest {
         store.createSchema()
         // A read has a millisecond, which no round trip fits in.
         val group = CheckpointGroup.of(LeaseGroup.of("svc", "timeouts"))
-        assertThrownBy<StorageUnavailableException> { runBlocking { store.load(group, "probe", 0) } }
+        assertThrownBy<StorageUnavailableException> { runBlocking { store.loadCheckpoint(group, "probe", 0) } }
         // Nor does the question whether the server has transactions, the first of a first checkpoint.
         assertThrownBy<StorageUnavailableException> {
             runBlocking { store.begin(group, listOf(Checkpoint.of("probe", 0, 0))) }

@@ -139,7 +139,7 @@ internal class WorkerStarts(
                         formerMembers.adopt(subscription, partitions) { run.workers[subscription.name to it] }
                     }
                     subscription to partitions.associateWith { partition ->
-                        val saved = loadCheckpoint(subscription.name, partition)
+                        val saved = checkpoints.loadCheckpoint(group, subscription.name, partition)
                         val takeover = takeOverCheckpointIfNeeded(subscription, saved, partition)
                         saved to takeover
                     }
@@ -269,7 +269,7 @@ internal class WorkerStarts(
             formerMembers.adopt(subscription, partitions) { run.workers[subscription.name to it] }
         }
         val loaded = partitions.associateWith { partition ->
-            val saved = loadCheckpoint(subscription.name, partition)
+            val saved = checkpoints.loadCheckpoint(group, subscription.name, partition)
             val takenOver = takeOverCheckpointIfNeeded(subscription, saved, partition)
             saved to takenOver
         }
@@ -320,7 +320,7 @@ internal class WorkerStarts(
             return null
         }
         val former = subscription.memberNames.mapNotNull { member ->
-            loadCheckpoint(member, partition)?.let { member to it }
+            checkpoints.loadCheckpoint(group, member, partition)?.let { member to it }
         }
         val lowest = former.minWithOrNull(
             compareBy<Pair<String, Checkpoint>>({ it.second.position }, { it.second.leaderEpoch ?: Int.MAX_VALUE }),
@@ -332,14 +332,6 @@ internal class WorkerStarts(
         }
         return Checkpoint.of(subscription.name, partition, lowest.position, lowest.leaderEpoch)
     }
-
-    /** Loads the checkpoint of [subscription] in [partition], reading leader epochs when [source] is a topic. */
-    private suspend fun loadCheckpoint(subscription: String, partition: Int): Checkpoint? =
-        if (source.topic != null) {
-            checkpoints.loadCheckpoint(group, subscription, partition)
-        } else {
-            checkpoints.load(group, subscription, partition)?.let { Checkpoint.of(subscription, partition, it) }
-        }
 
     private suspend fun checkLoadedIn(partition: Int, loaded: List<Loaded>, knownHead: Long?) {
         val positive = loaded.mapNotNull { entry ->
@@ -401,7 +393,8 @@ internal class WorkerStarts(
      */
     private suspend fun importedThrough(partition: Int): Long {
         importedThrough[partition]?.let { return it }
-        val through = cutover?.let { checkpoints.load(it, ImportCutover.SUBSCRIPTION, partition) } ?: 0L
+        val row = cutover?.let { checkpoints.loadCheckpoint(it, ImportCutover.SUBSCRIPTION, partition) }
+        val through = row?.position ?: 0L
         return importedThrough.putIfAbsent(partition, through) ?: through
     }
 }

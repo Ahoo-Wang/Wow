@@ -15,11 +15,17 @@ package me.ahoo.wow.mongo.subscription
 
 import com.mongodb.ExplainVerbosity
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.IndexOptions
+import com.mongodb.client.model.Indexes
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.mongo.CountedMongo
 import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.MongoStore
+import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
@@ -28,6 +34,8 @@ import me.ahoo.wow.tck.subscription.CheckpointStoreSpec
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 
 class MongoCheckpointStoreTest : CheckpointStoreSpec() {
     override fun createStore(): CheckpointStore = store
@@ -35,20 +43,18 @@ class MongoCheckpointStoreTest : CheckpointStoreSpec() {
     @Test
     fun `creating the schema twice keeps the checkpoints`(): Unit = runBlocking {
         val group = CheckpointGroup.of(LeaseGroup.of("svc", "schema-twice"))
-        store.save(group, "projection", 0, 7)
-        store.recordIncarnation(group.group, "i-1", 1)
+        store.saveAll(group, listOf(Checkpoint.of("projection", 0, 7)))
         MongoCheckpointStore(MongoLogFixture.client, MongoLogFixture.DATABASE).createSchema()
-        store.load(group, "projection", 0).assert().isEqualTo(7L)
-        store.incarnations(group.group).map { it.incarnation }.assert().containsExactly("i-1")
+        store.loadCheckpoint(group, "projection", 0)?.position.assert().isEqualTo(7L)
     }
 
     @Test
-    fun `the checkpoint, incarnation and lease collections record their format`() {
+    fun `the checkpoint and lease collections record their format`() {
         // Finding A2-13: a layout change went unnoticed until a read failed.
         store.assert().isNotNull()
         MongoLeaseStore(MongoLogFixture.client, MongoLogFixture.DATABASE).createSchema()
         val formats = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(MongoFormat.COLLECTION)
-        listOf("wow_checkpoint", "wow_topic_incarnation", "wow_lease", "wow_lease_member").forEach { structure ->
+        listOf("wow_checkpoint", "wow_lease", "wow_lease_member").forEach { structure ->
             formats.find(Filters.eq("_id", structure)).first()?.getInteger("version").assert().isEqualTo(1)
         }
     }
@@ -58,7 +64,7 @@ class MongoCheckpointStoreTest : CheckpointStoreSpec() {
         // B.D diagnostics: a runtime's periodic save, one update command for all its subscriptions and partitions.
         val counted = MongoCheckpointStore(CountedMongo.client, MongoLogFixture.DATABASE)
         val group = CheckpointGroup.of(LeaseGroup.of("svc", "one-round-trip"))
-        counted.save(group, "saga", 0, 9)
+        counted.saveAll(group, listOf(Checkpoint.of("saga", 0, 9)))
         val tick = (0 until 8).map { Checkpoint.of(if (it % 2 == 0) "saga" else "projection", it / 2, it + 1L) }
         val sent = CountedMongo.commandsOf { runBlocking { counted.saveAll(group, tick) } }.second
         // Saga 0 is stored at 9, ahead of the 1 saved now: its upsert is refused and written again without upsert.
@@ -66,7 +72,7 @@ class MongoCheckpointStoreTest : CheckpointStoreSpec() {
             CountedMongo.Sent("update", "wow_checkpoint"),
             CountedMongo.Sent("update", "wow_checkpoint"),
         )
-        counted.load(group, "saga", 0).assert().isEqualTo(9L)
+        counted.loadCheckpoint(group, "saga", 0)?.position.assert().isEqualTo(9L)
         CountedMongo.commandsOf {
             runBlocking {
                 counted.saveAll(
@@ -76,7 +82,9 @@ class MongoCheckpointStoreTest : CheckpointStoreSpec() {
             }
         }
             .second.assert().containsExactly(CountedMongo.Sent("update", "wow_checkpoint"))
-        tick.forEach { counted.load(group, it.subscription, it.partition).assert().isEqualTo(it.position + 10) }
+        tick.forEach {
+            counted.loadCheckpoint(group, it.subscription, it.partition)?.position.assert().isEqualTo(it.position + 10)
+        }
     }
 
     @Test
@@ -100,6 +108,69 @@ class MongoCheckpointStoreTest : CheckpointStoreSpec() {
         explained(store.groupFilter(group)).get("executionStats", Document::class.java)
             .getInteger("totalDocsExamined").assert().isEqualTo(1_280)
     }
+
+    @Test
+    fun `the checkpoints of a lease group by incarnation are one read of the key's prefix, not of other groups'`():
+        Unit = runBlocking {
+        val base = LeaseGroup.of("svc", "incarnations-${System.nanoTime()}")
+        fun some(of: LeaseGroup, incarnation: String) = CheckpointGroup.of(of, incarnation)
+        listOf("", "i-1", "i-2").forEach { incarnation ->
+            store.saveAll(some(base, incarnation), (0 until 8).map { Checkpoint.of("s", it, 1) })
+        }
+        store.saveAll(some(LeaseGroup.of("svc", base.name + "-other"), "i-1"), listOf(Checkpoint.of("s", 0, 1)))
+
+        val (listed, sent) = CountedMongo.commandsOf {
+            runBlocking {
+                MongoCheckpointStore(CountedMongo.client, MongoLogFixture.DATABASE).listByIncarnation(base)
+            }
+        }
+        listed.mapValues { (_, kept) -> kept.size }.assert().isEqualTo(mapOf("" to 8, "i-1" to 8, "i-2" to 8))
+        sent.assert().containsExactly(CountedMongo.Sent("find", "wow_checkpoint"))
+        val plan = explained(store.leaseFilter(base))
+        plan.toJson().let {
+            it.assert().contains("\"indexName\": \"checkpoint_key\"")
+            it.assert().doesNotContain("COLLSCAN")
+        }
+        plan.get("executionStats", Document::class.java).getInteger("totalKeysExamined").assert().isEqualTo(24)
+    }
+
+    @ParameterizedTest
+    @EnumSource(Ddl::class)
+    fun `a database that still has the collection of topic incarnations and its format record starts and runs as one without`(
+        ddl: Ddl
+    ): Unit =
+        runBlocking {
+            // #10978: earlier versions created wow_topic_incarnation; it stays where it is, and nothing reads it.
+            val name = MongoLogFixture.newContext("dropped-incarnations")
+            val database = MongoLogFixture.client.getDatabase(name)
+            MongoCheckpointStore(MongoLogFixture.client, name).createSchema()
+            val left = Document("service", "svc").append("lease_group", "topic:t").append("incarnation", "i-0")
+                .append("recorded_at", 1L)
+            val incarnations = database.getCollection("wow_topic_incarnation")
+            incarnations.createIndex(
+                Indexes.ascending("service", "lease_group", "incarnation"),
+                IndexOptions().unique(true).name("topic_incarnation_key"),
+            )
+            incarnations.insertOne(left)
+            val record = Document("_id", "wow_topic_incarnation").append("version", 1)
+            database.getCollection(MongoFormat.COLLECTION).insertOne(record)
+
+            repeat(2) { start ->
+                val config = StoreConfig.of("main", MongoStoreProvider.TYPE, ddl = ddl)
+                val opened = MongoStore(config, MongoLogFixture.client, name)
+                val checkpoints = opened.checkpoints
+                opened.createSchemas()
+                val group = CheckpointGroup.of(LeaseGroup.of("svc", "topic:t"), "i-1")
+                checkpoints.begin(group, listOf(Checkpoint.of("saga", start, 0)))
+                checkpoints.saveAll(group, listOf(Checkpoint.of("saga", start, 7)))
+                checkpoints.loadCheckpoint(group, "saga", start).assert().isEqualTo(Checkpoint.of("saga", start, 7))
+                // The incarnation recorded there alone is none the group has read: only checkpoints tell.
+                checkpoints.listByIncarnation(group.group).keys.assert().containsExactly("i-1")
+            }
+            incarnations.find().toList().assert().containsExactly(left)
+            database.getCollection(MongoFormat.COLLECTION).find(Filters.eq("_id", "wow_topic_incarnation")).toList()
+                .assert().containsExactly(record)
+        }
 
     /** The executed plan of a find of the checkpoints by [filter]. */
     private fun explained(filter: Bson): Document =

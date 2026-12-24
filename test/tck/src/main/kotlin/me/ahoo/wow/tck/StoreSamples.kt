@@ -38,7 +38,6 @@ import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
-import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -275,33 +274,41 @@ private class TimerSample(type: AggregateType) : StoreSample(StorePort.TIMERS, t
 private class CheckpointSample(type: AggregateType) : StoreSample(StorePort.CHECKPOINTS, type) {
     private val base = LeaseGroup.of(type.context, type.name)
     private val group = CheckpointGroup.of(base)
+    private val named = CheckpointGroup.of(base, "first")
     private val saved = Checkpoint.of("projection", 0, 42)
     private val begun = Checkpoint.of("joined", 0, 7)
+    private val incarnated = Checkpoint.of("projection", 0, 9)
 
     override fun open(store: Store): Any = store.checkpoints
 
     override suspend fun write(store: Store) {
-        save(store)
+        saveAll(store)
         store.checkpoints.begin(group, listOf(begun)).assert().containsExactly(begun)
-        store.checkpoints.recordIncarnation(base, "first", 1)
+        store.checkpoints.saveAll(named, listOf(incarnated))
     }
 
     override suspend fun assertKept(store: Store) {
         load(store)
         list(store)
+        listByIncarnation(store)
         begin(store)
-        store.checkpoints.incarnations(base).assert().containsExactly(RecordedIncarnation.of("first", 1))
     }
 
-    private suspend fun save(store: Store) =
-        store.checkpoints.save(group, saved.subscription, saved.partition, saved.position)
+    private suspend fun saveAll(store: Store) = store.checkpoints.saveAll(group, listOf(saved))
 
     private suspend fun load(store: Store) {
-        store.checkpoints.load(group, saved.subscription, saved.partition).assert().isEqualTo(saved.position)
+        store.checkpoints.loadCheckpoint(group, saved.subscription, saved.partition).assert().isEqualTo(saved)
     }
 
     private suspend fun list(store: Store) {
         store.checkpoints.list(group).assert().containsExactlyInAnyOrder(saved, begun)
+    }
+
+    private suspend fun listByIncarnation(store: Store) {
+        val byIncarnation = store.checkpoints.listByIncarnation(base)
+        byIncarnation.keys.assert().containsExactlyInAnyOrder("", "first")
+        byIncarnation[""].orEmpty().assert().containsExactlyInAnyOrder(saved, begun)
+        byIncarnation["first"].orEmpty().assert().containsExactly(incarnated)
     }
 
     /** Both checkpoints stand, so beginning them elsewhere moves neither and answers where they are. */
@@ -311,9 +318,10 @@ private class CheckpointSample(type: AggregateType) : StoreSample(StorePort.CHEC
     }
 
     override val uses = listOf(
-        StoreUse("save", call = ::save),
-        StoreUse("load", call = ::load),
+        StoreUse("saveAll", call = ::saveAll),
+        StoreUse("loadCheckpoint", call = ::load),
         StoreUse("list", call = ::list),
+        StoreUse("listByIncarnation", call = ::listByIncarnation),
         StoreUse("begin", call = ::begin),
     )
 }

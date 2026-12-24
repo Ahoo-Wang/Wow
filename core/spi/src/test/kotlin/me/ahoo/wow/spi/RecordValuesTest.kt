@@ -58,7 +58,6 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.Member
-import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -317,8 +316,6 @@ class RecordValuesTest {
         val topic = LeaseGroup.of("svc", "t")
         valueSemantics({ CheckpointGroup.of(topic) }, CheckpointGroup.of(topic, "i"))
         valueSemantics({ CheckpointGroup.of(topic) }, CheckpointGroup.of(LeaseGroup.of("svc", "u")))
-        valueSemantics({ RecordedIncarnation.of("i", 1L) }, RecordedIncarnation.of("i", 2L))
-        valueSemantics({ RecordedIncarnation.of("i", 1L) }, RecordedIncarnation.of("j", 1L))
     }
 
     @Test

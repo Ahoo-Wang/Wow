@@ -91,7 +91,12 @@ class MongoNoneKeysTest {
         val database = newDatabase()
         MongoCheckpointStore(client, database).createSchema()
         val checkpoints = MongoCheckpointStore(counted, database, ddl = Ddl.NONE).also { it.createSchema() }
-        checkedOnce("wow_checkpoint") { checkpoints.save(CheckpointGroup.of(LeaseGroup.of("svc", "g")), "s", it, 5) }
+        checkedOnce("wow_checkpoint") {
+            checkpoints.saveAll(
+                CheckpointGroup.of(LeaseGroup.of("svc", "g")),
+                listOf(Checkpoint.of("s", it, 5)),
+            )
+        }
         // Listed before the transaction of a first checkpoint, which may not list them, and once too.
         val beginning = MongoCheckpointStore(counted, database, ddl = Ddl.NONE).also { it.createSchema() }
         val group = CheckpointGroup.of(LeaseGroup.of("svc", "g"))

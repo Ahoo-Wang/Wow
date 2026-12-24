@@ -57,7 +57,7 @@ internal class SubscriptionProgress(
             ?: return StreamHandling.UNKNOWN
         val position = source.positionOf(ref, version) ?: return StreamHandling.UNKNOWN
         val progress = workers()?.get(target to position.partition)?.watermark
-            ?: checkpoints.load(group, target, position.partition)
+            ?: checkpoints.loadCheckpoint(group, target, position.partition)?.position
             ?: 0L
         return when {
             progress < position.sequence -> StreamHandling.PENDING

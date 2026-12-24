@@ -425,9 +425,13 @@ class PartitionRestartsTest {
                 return stored.list(group)
             }
 
-            override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? {
+            override suspend fun loadCheckpoint(
+                group: CheckpointGroup,
+                subscription: String,
+                partition: Int,
+            ): Checkpoint? {
                 beforeCheckpoints?.invoke()
-                return stored.load(group, subscription, partition)
+                return stored.loadCheckpoint(group, subscription, partition)
             }
         }
         val asked = CopyOnWriteArrayList<Asked>()
@@ -460,7 +464,7 @@ class PartitionRestartsTest {
         }
 
         suspend fun savedOf(subscription: String, partition: Int): Long? =
-            stored.load(testGroup("group"), subscription, partition)
+            stored.loadCheckpoint(testGroup("group"), subscription, partition)?.position
 
         override suspend fun life(): String {
             lives.incrementAndGet()
