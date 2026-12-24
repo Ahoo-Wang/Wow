@@ -219,6 +219,18 @@ class ParkedRetryTest {
         assertThrownBy<IllegalArgumentException> {
             entry.copyWith(request = LedgerRequest.RETRY, unknownRequest = "later-request")
         }
+        fun of(request: LedgerRequest?) = ParkedAggregate.of(
+            entry.subscription,
+            entry.ref,
+            entry.partition,
+            entry.fromVersion,
+            entry.reason,
+            entry.failedAt,
+            request = request,
+            unknownRequest = "later-request",
+        )
+        of(request = null).assert().isEqualTo(withUnknown)
+        assertThrownBy<IllegalArgumentException> { of(LedgerRequest.RETRY) }
 
         withUnknown.amended(ParkedAmendment.ApplyRetrySpec(spec))!!.unknownRequest.assert().isEqualTo("later-request")
         withUnknown.amended(ParkedAmendment.MarkRecoverable(Recoverable.UNRECOVERABLE))!!

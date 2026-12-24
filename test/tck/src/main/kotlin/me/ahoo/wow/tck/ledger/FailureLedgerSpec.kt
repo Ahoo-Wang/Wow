@@ -632,6 +632,28 @@ abstract class FailureLedgerSpec {
     }
 
     @Test
+    fun `a later version's request stays until it is settled, replaced or parked anew (#10969)`(): Unit = runBlocking {
+        fun keeping(revision: Long) = (operatorAmendments() + conditionalAmendments(revision))
+            .filterNot { it is ParkedAmendment.Request || it is ParkedAmendment.TakeRequest }
+        var expected = entry(ref("a"), 1).copyWith(unknownRequest = "later-request")
+        ledger.park(expected).assert().isTrue()
+        ledger.parked(subscription, ref("a")).assert().isEqualTo(expected)
+        ledger.list(subscription).assert().containsExactly(expected)
+        ledger.due(subscription, listOf(0), FAILED_AT).assert().containsExactly(expected)
+        keeping(0).indices.forEach { index ->
+            val amendment = keeping(expected.revision)[index]
+            expected = checkNotNull(expected.amended(amendment))
+            ledger.amend(subscription, ref("a"), amendment).assert().isEqualTo(expected)
+        }
+        // Re-homed by an entry that names no request: the same parking keeps the stored one, another one clears it.
+        val rehomed = entry(ref("a"), 1, partition = 2).copyWith(failedAt = expected.failedAt)
+        ledger.repark(rehomed, from = 0).assert().isTrue()
+        ledger.parked(subscription, ref("a"))!!.unknownRequest.assert().isEqualTo("later-request")
+        ledger.repark(rehomed.copyWith(failedAt = rehomed.failedAt + 1)).assert().isTrue()
+        ledger.parked(subscription, ref("a"))!!.unknownRequest.assert().isNull()
+    }
+
+    @Test
     fun `amending an aggregate that is not parked writes nothing`(): Unit = runBlocking {
         ledger.park(entry(ref("a"), 1, subscription = another))
         (operatorAmendments() + conditionalAmendments(0)).forEach { amendment ->

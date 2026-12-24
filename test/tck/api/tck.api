@@ -107,6 +107,7 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
 	public final fun a claimed request should stay on its entry, which a due read passes over until the claim lapses ()V
 	public final fun a hold racing a retry's resolve should find the parking gone, or void the resolve (#10760) ()V
 	public final fun a hold should change the revision alone, and void a resolve at the one read before it (#10760) ()V
+	public final fun a request of a later version should be adopted with its claim, and settled by a request or a take (#10969) ()V
 	public final fun a request should be cleared by a park or repark of another failure time, and kept by a re-home ()V
 	public final fun a retry's resolve or repark naming its parking should act only while the entry is that parking ()V
 	public final fun a retry's resolve racing a park anew of its parking should never remove the new one ()V
@@ -131,6 +132,7 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerSpec {
 	protected static final field Companion Lme/ahoo/wow/tck/ledger/FailureLedgerSpec$Companion;
 	public fun <init> ()V
 	public final fun a claim, schedule or take read before another write never applies after it, the entry due again ()V
+	public final fun a later version's request stays until it is settled, replaced or parked anew (#10969) ()V
 	public final fun a new entry's retry state reads back with it, in its page and when resolved ()V
 	public final fun a parked aggregate reads back for its subscription only ()V
 	public final fun a repark or a worker's resolve from the partition an entry left writes nothing ()V
