@@ -214,7 +214,7 @@
 
 ## 离开保护
 
-切到另一个视图会释放 runtime，而未保存的草稿只活在 runtime 里：`useLeaveGuard`（`/react`，见 [react.md#useworkbench](../react.md#useworkbench)）在 `dirty` 或写入结局为 `unknown` 时先问一句，没东西可失去时一句不问——每次都拦的守卫，人会学会不读就点掉。**读者不能原地保存的视图（系统视图、没有保存权限）上只搜索、排序、改每页条数，不算要失去的东西**（R2-39，`runtime/navigation.ts` 的 `lookedOnly`）：客服「搜索 → 换视图」的循环从前几乎每次多一个对话框，而这些改动本来也存不下来；在上面搭的条件照旧要问，「另存为」就是为它准备的；能原地保存的视图照旧什么都问。（见 test/leaveLookUps.test.tsx）`/ui` 只有 `LeaveDialog({ leave, messages? })` 照 `leave.asking` 画，两个按钮接 `confirm` 与 `cancel`；它是 `AlertDialog`（「留下」要按出来），渲染在 `ViewSurface` 之外，所以单独递 `messages`。
+切到另一个视图会释放 runtime，而未保存的草稿只活在 runtime 里：`useLeaveGuard`（`/react`，见 [react.md#useworkbench](../react.md#useworkbench)）在 `dirty` 或写入结局为 `unknown` 时先问一句，没东西可失去时一句不问——每次都拦的守卫，人会学会不读就点掉。**读者不能原地保存的视图（系统视图、没有保存权限）上只搜索、排序、改每页条数，不算要失去的东西**（R2-39，`runtime/navigation.ts` 的 `lookedOnly`）：客服「搜索 → 换视图」的循环从前几乎每次多一个对话框，而这些改动本来也存不下来；在上面搭的条件照旧要问，「另存为」就是为它准备的；能原地保存的视图照旧什么都问。（见 test/leaveLookUps.test.tsx）`/ui` 只有 `LeaveDialog({ leave })` 照 `leave.asking` 画，两个按钮接 `confirm` 与 `cancel`；它是 `AlertDialog`（「留下」要按出来），在 `ViewSurface` 里读同一份措辞。
 
 关标签、后退、点走外链不经过 `request`，所以同一判据还挂一道 `beforeunload`（D18 Ⅸ，`react/workbench/leaveGuard.ts`）：脏或未知时挂上，干净时与卸载时摘下。处理器只做 `preventDefault()` 与 `returnValue`，不带措辞（浏览器不显示）。`EmbeddedView` 没有草稿，不挂；宿主可传 `guardUnload: false`（`useWorkbench` 的选项）——那句提示属于整份文档，由宿主拍板。（见 test/workbench.test.tsx「useLeaveGuard」「beforeunload」）
 

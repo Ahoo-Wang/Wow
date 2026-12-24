@@ -669,7 +669,6 @@ label.chart.against.previous.hint
 label.chart.axis-max
 label.chart.axis-min
 label.chart.axis-of
-label.chart.axis-on
 label.chart.axis-scale
 label.chart.axis-scale.linear
 label.chart.axis-scale.log
