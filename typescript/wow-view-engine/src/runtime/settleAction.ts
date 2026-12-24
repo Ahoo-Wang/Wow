@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { isNamedError } from '../model/index.js';
+import { isNamedError, text } from '../model/index.js';
 import { ABANDONED, FAILED, TIMED_OUT, UNAVAILABLE } from './actions.js';
 import { isCalledOff } from './failure/failures.js';
 import { sourceFailure, type SourceFailure } from './failure/sourceReason.js';
@@ -111,7 +111,12 @@ async function judged(
     }
   return {
     kind: unanswered(error, failure) ? 'unknown' : 'failed',
-    reason: failure.reason.trim() === '' ? FAILED : failure.reason,
+    reason:
+      failure.unreachable === true
+        ? text('view.write.unavailable')
+        : failure.reason.trim() === ''
+          ? FAILED
+          : failure.reason,
   };
 }
 

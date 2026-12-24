@@ -29,7 +29,7 @@ export const bulkZhCN = {
   'label.bulk.one-done': '{record} 已完成',
   'label.bulk.one-failed': '{record} 失败：{reason}',
   'label.bulk.one-refused': '{record} 未执行：{reason}',
-  'label.bulk.one-unknown': '{record} 结果未知，先刷新核对',
+  'label.bulk.one-unknown': '{record} 结果未知，先刷新核对：{reason}',
   'label.bulk.one-skipped': '{record} 未执行',
   'label.bulk.reason': '{reason}（{count} 条）',
   'label.bulk.more-reasons': '另有 {count} 种原因',
