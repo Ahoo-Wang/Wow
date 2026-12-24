@@ -809,6 +809,8 @@ label.chart.gauge.below
 label.chart.gauge.max
 label.chart.gauge.min
 label.chart.gauge.reached
+label.chart.gauge.target-above
+label.chart.gauge.target-below
 label.chart.group.others
 label.chart.group.suits
 label.chart.headline
@@ -894,6 +896,7 @@ label.chart.pie.not-above-zero
 label.chart.pie.not-above-zero-one
 label.chart.pie.omitted
 label.chart.pie.omitted-one
+label.chart.quarter
 label.chart.radar.omitted
 label.chart.radar.omitted-one
 label.chart.reading
@@ -1004,6 +1007,7 @@ label.chart.target
 label.chart.target-value
 label.chart.target.of
 label.chart.target.reached
+label.chart.themeRiver.negative
 label.chart.themeRiver.uncertain
 label.chart.themeRiver.uncertain-one
 label.chart.total

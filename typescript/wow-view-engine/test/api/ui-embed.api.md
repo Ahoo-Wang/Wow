@@ -2662,7 +2662,10 @@ const enCatalogue: {
     'label.chart.pie.not-above-zero-one': string;
     'label.chart.gauge.above': string;
     'label.chart.gauge.below': string;
+    'label.chart.gauge.target-above': string;
+    'label.chart.gauge.target-below': string;
     'label.chart.gauge.reached': string;
+    'label.chart.quarter': string;
     'label.chart.legend.more': string;
     'label.chart.legend.less': string;
     'label.chart.legend.toggle': string;
@@ -2674,6 +2677,7 @@ const enCatalogue: {
     'label.chart.map.omitted-one': string;
     'label.chart.themeRiver.uncertain': string;
     'label.chart.themeRiver.uncertain-one': string;
+    'label.chart.themeRiver.negative': string;
     'label.chart.funnel.key': string;
     'label.chart.funnel.overall': string;
     'label.chart.funnel.largest-drop': string;

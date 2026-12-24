@@ -17,6 +17,8 @@ import { readInstant } from '../../filter/index.js';
 import type { AggregationDateUnitName } from '../../model/index.js';
 import { AggregationDateUnits } from '../../model/index.js';
 import type { DisplayContext } from '../../runtime/reading/display.js';
+import { defaultMessages, formatMessage } from '../kit/messages.js';
+import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { columnLookup } from './family.js';
 
@@ -53,19 +55,30 @@ export function useDateTicks(
   columns: readonly AnalysisColumnView[] | undefined,
 ): DateTicks {
   const display = useSurfaceDisplay();
+  const messages = useViewMessages();
   return useMemo(() => {
     const columnOf = columnLookup(columns);
+    const quarter = (number: number) =>
+      messages.label('label.chart.quarter', { quarter: number });
     return (alias, values) => {
       const column = columnOf(alias);
       return column?.dateUnit === undefined
         ? undefined
-        : shortDateTicks(values, column.dateUnit, {
-            locale: display.locale,
-            timeZone: column.timeZone ?? display.timeZone,
-          });
+        : shortDateTicks(
+            values,
+            column.dateUnit,
+            {
+              locale: display.locale,
+              timeZone: column.timeZone ?? display.timeZone,
+            },
+            quarter,
+          );
     };
-  }, [columns, display]);
+  }, [columns, display, messages]);
 }
+
+const defaultQuarter = (quarter: number) =>
+  formatMessage(defaultMessages, 'label.chart.quarter', { quarter });
 
 /**
  * Each bucket key as its tick, the larger part written only where it
@@ -76,6 +89,7 @@ export function shortDateTicks(
   values: readonly unknown[],
   unit: AggregationDateUnitName,
   { locale, timeZone }: DisplayContext,
+  quarterLabel: (quarter: number) => string = defaultQuarter,
 ): (string | undefined)[] | undefined {
   if (unit === AggregationDateUnits.YEAR) return undefined;
   let before: { year: string; day: string } | undefined;
@@ -90,7 +104,7 @@ export function shortDateTicks(
     const newYear = before?.year !== year;
     const newDay = before?.day !== day;
     before = { year, day };
-    return tick(date, unit, zone, locale, newYear, newDay);
+    return tick(date, unit, zone, locale, newYear, newDay, quarterLabel);
   });
 }
 
@@ -101,6 +115,7 @@ function tick(
   locale: string | undefined,
   newYear: boolean,
   newDay: boolean,
+  quarterLabel: (quarter: number) => string,
 ): string {
   // Years, quarters and months are cut on the Gregorian calendar, so they
   // are named in it whatever calendar the language would pick.
@@ -112,7 +127,7 @@ function tick(
       const month = Number(
         format(date, 'en-US', { month: 'numeric', timeZone }),
       );
-      const quarter = `Q${Math.floor((month - 1) / 3) + 1}`;
+      const quarter = quarterLabel(Math.floor((month - 1) / 3) + 1);
       return newYear ? `${format(date, locale, inYear)} ${quarter}` : quarter;
     }
     case AggregationDateUnits.MONTH:

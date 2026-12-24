@@ -19,7 +19,7 @@ import type { FunnelData } from './funnel.js';
 import type { MapData } from './map.js';
 import type { MetricCardData } from './metricCard.js';
 import type { ParallelData, RadarData } from './profiles.js';
-import type { CalendarData } from './timeCharts.js';
+import type { CalendarData, ThemeRiverData } from './timeCharts.js';
 
 /** Per-point currency codes for a scatter chart's three numeric slots. */
 export interface ScatterPointCurrency {
@@ -96,6 +96,54 @@ export type ChartCurrencyMap =
 
 const CURRENCIES = new WeakMap<ChartData, ChartCurrencyMap>();
 
+/** Internal theme-river flags kept beside shaped `ThemeRiverData`. */
+export interface ThemeRiverMeta {
+  /** Whether the folded 「其他」 at each time index mixes measured and guessed streams. */
+  partial?: readonly boolean[];
+  /** Whether any measured cell in the river was below zero. */
+  negative?: true;
+}
+
+const RIVER_META = new WeakMap<ThemeRiverData, ThemeRiverMeta>();
+
+/** Registers internal theme-river metadata beside a shaped `ThemeRiverData`. */
+export function registerThemeRiverMeta(
+  data: ThemeRiverData,
+  meta: ThemeRiverMeta,
+): void {
+  RIVER_META.set(data, meta);
+}
+
+/**
+ * Whether a folded 「其他」 point marked `guessed` still carries a measured
+ * sum from at least one folded stream (so it reads its measured sum marked
+ * partial rather than 「—」).
+ */
+export function isThemeRiverPartial(
+  data: ThemeRiverData,
+  timeIndex: number,
+  streamIndex: number,
+): boolean {
+  if (
+    data.streams[streamIndex]?.other !== true ||
+    data.guessed?.[timeIndex]?.[streamIndex] !== true
+  )
+    return false;
+  const meta = RIVER_META.get(data);
+  if (meta) return meta.partial?.[timeIndex] === true;
+  return (data.values[timeIndex]?.[streamIndex] ?? 0) !== 0;
+}
+
+/**
+ * Whether a theme river holds any negative value, either in its drawn
+ * `values` or in a folded stream before folding — bands cannot have negative
+ * width.
+ */
+export function hasNegativeThemeRiver(data: ThemeRiverData): boolean {
+  if (RIVER_META.get(data)?.negative === true) return true;
+  return data.values.some(row => row.some(value => value < 0));
+}
+
 /** Whether `codes` holds at least one known currency code. */
 export function hasAnyCurrency(codes: Iterable<string | undefined>): boolean {
   for (const code of codes) {
@@ -133,6 +181,10 @@ export function carryChartCurrencies<T extends ChartData>(
   if (from !== to) {
     const map = CURRENCIES.get(from);
     if (map) CURRENCIES.set(to, map);
+    if (from.type === 'themeRiver' && to.type === 'themeRiver') {
+      const meta = RIVER_META.get(from);
+      if (meta) RIVER_META.set(to, meta);
+    }
   }
   return to;
 }

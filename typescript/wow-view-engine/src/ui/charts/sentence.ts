@@ -15,6 +15,7 @@ import {
   boxplotCurrencyAt,
   calendarCurrencyAt,
   cartesianCurrencyAt,
+  hasNegativeThemeRiver,
   heatmapCurrencyAt,
   mapCurrencyAt,
   metricTrendCurrencyAt,
@@ -259,6 +260,7 @@ export function riverSentence(
   spec: ChartSpec | undefined,
   ctx: ReadingContext,
 ): string | undefined {
+  if (hasNegativeThemeRiver(data)) return undefined;
   const river = spec?.themeRiver;
   const times = data.times.flatMap((at, index) =>
     ongoing(data, at) ? [] : [{ at, index }],
