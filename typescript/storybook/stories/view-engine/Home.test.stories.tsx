@@ -647,8 +647,11 @@ export const PicksASpecificDay: Story = {
     }
     await userEvent.click(within(popup).getByRole('button', { name: day }));
     // One day is the whole answer: the calendar goes, the keyboard is back
-    // on its button rather than in a grid the board's next render took.
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // on its button rather than in a grid the board's next render took. On a
+    // slow machine the panels redraw first and hold its exit back (#10839).
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), {
+      timeout: 10_000,
+    });
     await waitFor(() => expect(calendar).toHaveFocus());
 
     await waitFor(
