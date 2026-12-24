@@ -45,6 +45,7 @@ internal class ClickHouseCatalogProtocolTest {
             .contains(ClickHouseCatalog.ACCESS_POLICY_MODE)
             .contains(ClickHouseCatalog.ACCESS_POLICY_DIGEST)
             .contains(ClickHouseCatalog.ACCESS_POLICY_RULE)
+            .contains(ClickHouseCatalog.PATH_TYPES)
             .doesNotContain(" FINAL ")
 
         val rowsByUuidSql = ClickHouseCatalogProtocol.catalogRowsByUuidSql("analytics")
