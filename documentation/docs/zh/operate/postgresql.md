@@ -60,7 +60,7 @@ spring:
 SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 ```
 
-**在 `wow_snapshot_table` 的记录之下被删除的快照表**不会被重新建出：第一条错过它的语句或下一次启动会把它记为已删除，此后它不再对外服务，直到提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`），那会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。`ddl: none` 下，它不在时查询被拒绝，但不向记录写入任何内容。
+**在 `wow_snapshot_table` 的记录之下被删除的快照表**不会被重新建出：第一条错过它的语句或下一次启动会把它记为已删除，此后它不再对外服务，直到提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`），那会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。`ddl: none` 下，它不在时查询被拒绝，但不向记录写入任何内容，所以放回去的空表会按原样用来回答：[按这个顺序重新填充](./replay#fill-it-again-under-ddl-none)。
 
 **格式。** 每个结构在创建之前先在 `wow_format` 中声明它的格式版本。以另一个版本记录的结构，或者存在却没有记录的结构，都会被拒绝：一个 Wow 构建从不读写它不认识的布局。
 

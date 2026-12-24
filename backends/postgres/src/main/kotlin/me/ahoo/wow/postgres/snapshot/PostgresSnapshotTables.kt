@@ -283,10 +283,11 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     /**
      * Whether this table was removed under its record on [connection], read only, as a store that does not manage its
      * structures (`ddl: none`) asks: its record says so, or it has a record and is missing. The record is read first,
-     * then the table: a first claim makes the table before it writes the record.
+     * then the table: a first claim makes the table before it writes the record. Both are looked for as the queries
+     * look, in every schema of the search path: under `none` someone else made them, in whichever schema.
      */
     fun missingUnder(connection: Connection): Boolean {
-        if (!PostgresFormat.tableExists(connection, TABLES)) return false
+        if (!PostgresFormat.finds(connection, TABLES)) return false
         val recorded = recorded(connection) ?: return false
         return recorded.removed || !PostgresFormat.finds(connection, snapshot)
     }
@@ -388,10 +389,16 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     }
 
     /**
-     * Makes sure of the registry on [connection], as [ddl] says: before a first use reads a table's record.
+     * Makes sure of the registry on [connection], as [ddl] says: before a first use reads a table's record. Under
+     * `ddl: none` it makes nothing, and refuses a registry recorded in another format, wherever the search path has it.
      */
-    fun registry(connection: Connection, ddl: Ddl): Boolean =
-        PostgresFormat.schema(connection, ddl, listOf(TABLES to FORMAT), REGISTRY)
+    fun registry(connection: Connection, ddl: Ddl) {
+        if (ddl.checks) {
+            PostgresFormat.schema(connection, ddl, listOf(TABLES to FORMAT), REGISTRY)
+        } else {
+            PostgresFormat.checkFound(connection, TABLES, FORMAT)
+        }
+    }
 
     /**
      * Makes sure of this table and of the registry on [connection], as [ddl] says; refuses snapshots recorded in

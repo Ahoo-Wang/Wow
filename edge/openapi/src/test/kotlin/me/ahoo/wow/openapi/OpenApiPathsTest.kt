@@ -453,11 +453,11 @@ class OpenApiPathsTest {
         @Suppress("UNCHECKED_CAST")
         ((schema(responses(events)["200"]) as Map<String, Any?>)["anyOf"] as List<Any?>).assert().hasSize(6)
         paths().containsKey("/shop/cart/custom/query").assert().isFalse()
-        // 429 is the store's query bulkhead (review R3.4-2), `wow.query.busy`.
-        responses(events).keys.assert()
-            .containsExactly(
-                "200", "400", "401", "403", "404", "406", "408", "413", "414", "415", "429", "431", "500", "503", "504",
-            )
+        // 429 is the store's query bulkhead (review R3.4-2); 409 a table its query DataSource does not see (#10345).
+        responses(events).keys.assert().containsExactly(
+            "200", "400", "401", "403", "404", "406", "408", "409", "413", "414", "415", "429", "431", "500", "503",
+            "504",
+        )
     }
 
     @Test

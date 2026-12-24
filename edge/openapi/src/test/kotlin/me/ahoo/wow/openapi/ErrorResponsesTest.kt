@@ -65,12 +65,18 @@ class ErrorResponsesTest {
             FrameworkCodes.AUTH_UNAVAILABLE,
         )
         ErrorResponses.JOB_COMMAND.assert().isEqualTo(ErrorResponses.COMMAND + FrameworkCodes.SCHEDULE_JOB_INVALID)
-        // A streamed list while the node stops; a snapshot model's table removed, which an events model has none of.
+        // A streamed list while the node stops; a model's table the store cannot answer from now: a snapshot model's
+        // removed, and either model's that the store's query-data-source does not see (#10345).
         codes(component("wow.query.503")).assert().contains(FrameworkCodes.NODE_CLOSING)
-        responses(operation("post", "/shop/cart/snapshot/query"))["409"].assert()
-            .isEqualTo(ref("responses", "wow.query.409"))
+        listOf("/shop/cart/snapshot/query", "/shop/order/events/query").forEach { path ->
+            responses(operation("post", path))["409"].assert().describedAs(path)
+                .isEqualTo(ref("responses", "wow.query.409"))
+        }
         codes(component("wow.query.409")).assert().containsExactly(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
-        responses(operation("post", "/shop/order/events/query")).assert().doesNotContainKey("409")
+        // A dataset not served is a dataset's alone.
+        ErrorResponses.QUERY.assert().doesNotContain(FrameworkCodes.QUERY_DATASET_NOT_FOUND)
+        ErrorResponses.DATASET_QUERY.assert()
+            .isEqualTo(ErrorResponses.QUERY + FrameworkCodes.QUERY_DATASET_NOT_FOUND)
         // An unexpected failure, a 500 whose answer names no code: a state read and a trace list it too.
         listOf("/shop/cart/{id}/state", "/shop/cart/{id}/state/trace").forEach { path ->
             responses(operation("get", path))["500"].assert().isEqualTo(ref("responses", "wow.state.500"))
@@ -143,9 +149,9 @@ class ErrorResponsesTest {
 
     @Test
     fun `a code moved to any status by a host's override is listed by each operation that lists it, there (#9829)`() {
-        // Routes of one kind differ at some statuses alone: the state read and the trace, the snapshot and the events
-        // query, the job command and the command, the lifecycle commands (If-Match) and the snapshot rebuild, and the
-        // service routes with and without a body (413, 415). A host may move any code to any status.
+        // Routes of one kind differ at some statuses alone: the state read and the trace, the job command and the
+        // command, the lifecycle commands (If-Match) and the snapshot rebuild, and the service routes with and without
+        // a body (413, 415). A host may move any code to any status.
         val filters = listOf(FrameworkCodes.REQUEST_RATE_LIMITED)
         val options = OpenApiOptions(filterCodes = filters)
         val defaults = ManifestOpenApi.write(routed, options)
@@ -157,7 +163,7 @@ class ErrorResponsesTest {
         listed.keys.assert().contains("GET /shop/marks", "POST /shop/marks", "PUT /shop/marks")
         listed.keys.filter { "/schedule/" in it }.assert().isNotEmpty()
         val codes = (
-            ErrorResponses.ROUTE + ErrorResponses.PUBLIC + ErrorResponses.STATE_READ + ErrorResponses.SNAPSHOT_QUERY +
+            ErrorResponses.ROUTE + ErrorResponses.PUBLIC + ErrorResponses.STATE_READ + ErrorResponses.QUERY +
                 FrameworkCodes.SCHEDULE_JOB_INVALID + FrameworkCodes.AGGREGATE_VERSION_MISMATCH + filters
             ).distinct()
         val statuses = (FrameworkErrors.ALL.map { it.status } + listOf(412, 413, 415)).distinct().sorted()

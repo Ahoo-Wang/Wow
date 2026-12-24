@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres.snapshot
 
+import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.spi.Ddl
@@ -55,12 +56,17 @@ internal class PostgresRemovedTables(
      * Whether [aggregateName]'s table, which a query missed, was removed under its record: its record says so from now
      * on, unless the store is under `ddl: none`, which reads the record alike and writes nothing to it. One with no
      * record is not: it does not exist yet. The query may come before this node's first use of the table, so the
-     * registry the check reads is made sure of first.
+     * registry the check reads is made sure of first. A database that cannot be asked fails the query, as unavailable
+     * when it is transient ([PostgresFailures.translate]): what was not read is no answer.
      */
-    fun missed(aggregateName: String): Boolean = dataSource.autoCommitted { connection ->
-        val tables = PostgresSnapshotTables(context, aggregateName)
-        tables.registry(connection, ddl)
-        if (ddl.checks) missed(connection, aggregateName) else tables.missingUnder(connection)
+    fun missed(aggregateName: String): Boolean = try {
+        dataSource.autoCommitted { connection ->
+            val tables = PostgresSnapshotTables(context, aggregateName)
+            tables.registry(connection, ddl)
+            if (ddl.checks) missed(connection, aggregateName) else tables.missingUnder(connection)
+        }
+    } catch (failure: SQLException) {
+        throw PostgresFailures.translate(failure)
     }
 
     /**

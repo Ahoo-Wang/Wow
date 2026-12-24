@@ -22,6 +22,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.MongoTimeouts
+import me.ahoo.wow.mongo.MongoVerifiedFormats
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotTables
 import me.ahoo.wow.query.backend.CachedQueryBindings
@@ -105,13 +106,24 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
      * MongoDB fails no query of a missing collection, and a write makes it again without its owner index, so the query
      * would answer nothing, or what was written since. It reads the record and the index before each query there, on
      * the primary ([stores]), and writes nothing to the record. Where the store manages them, its maintenance rounds
-     * look instead, and a query costs no more.
+     * look instead, and a query costs no more. A registry another version of Wow recorded in its own format is refused
+     * before a record is read from it ([formats]): one read, until it was found readable.
      */
     private fun refuseRemoved(type: AggregateType) {
-        if (!storeDdl.checks && MongoSnapshotTables.removedUnder(stores, collection(type.name))) {
-            throw QueryDatasetUnavailableException.snapshotsRemoved(type, store)
+        if (storeDdl.checks) return
+        formats.check(MongoSnapshotStore.TABLES)
+        val collection = collection(type.name)
+        if (MongoSnapshotTables.removedUnder(stores, collection)) {
+            throw QueryDatasetUnavailableException.snapshotsRemoved(
+                type,
+                store,
+                unmade = "the collection $collection with its index ${MongoSnapshotStore.OWNER_INDEX}",
+            )
         }
     }
+
+    /** The registry of the snapshot tables, its format checked before a query reads it under `ddl: none`. */
+    private val formats = MongoVerifiedFormats(stores, MongoSnapshotStore.FORMAT, storeDdl)
 
     /** The `admin` database, whose `$currentOp` shows a build's progress and whose `killOp` ends a waiting one. */
     private val admin = client.getDatabase(ADMIN)

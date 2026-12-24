@@ -50,16 +50,18 @@ Requires a `CommandAuthorizer` allowing the operational system command `wow.snap
 If a snapshot table/collection/index was dropped while `wow_snapshot_table` still records it:
 - Queries fail closed with `409 wow.query.dataset-unavailable` (never serving empty data), under every `ddl`. When the message names `query-data-source` instead, no table was removed: the PostgreSQL `DataSource` the queries read through does not see it, so correct that and raise nothing.
 - Command loads fall back to log replay; snapshot writes skip the type without parking (not under `ddl: none`, where only the queries look).
-- Restoring the table manually does **not** unmark `removed`.
+- Restoring the table manually does **not** unmark `removed`. Under `ddl: none` nothing marks it: an empty table put back is served at once, as if there were no snapshots, so follow the `none` order below.
 
 **Recovery procedure (also applies to an emptied table via `TRUNCATE` / `deleteMany`):**
 
 1. **Wait for any active `stateRevision` rebuild to finish** (do not renew a generation while an in-place revision rebuild is running long maintenance rounds).
-2. **Delete the broken/stale table** (on Elasticsearch, delete the concrete index `<name>--1`, not just the alias). Under `ddl: validate` or `none`, create the empty table/index first.
+2. **Delete the broken/stale table** (on Elasticsearch, delete the concrete index `<name>--1`, not just the alias). Under `ddl: validate`, create the empty table/index first.
 3. **Raise the generation key** above the value in the error log (default is `1`, so first renewal is `2`; never lower it):
    - Primary snapshot table: `wow.aggregates.[<context>.<aggregate>].snapshot.generation`
    - Separate query copy: `wow.aggregates.[<context>.<aggregate>].query.snapshot.generation`
 4. **Rolling-restart every node.** The first node at the raised generation recreates/resets the table record and starts a backfill subscription (`wow.snapshot[:<store>]#<aggregate>@<n>`). Queries carry `Wow-Rebuilding: true` until caught up; procedure finishes once every node runs the raised generation.
+
+**Under `ddl: none`** the store creates nothing and never records `removed`, so neither roll nor create the table while a node serves its queries (an empty one would be answered from at once). In this order: stop every node that serves the type's queries; create the table (PostgreSQL), the index `<name>--1` behind its alias (Elasticsearch) or the collection **with `owner_ix`** (MongoDB); raise the generation; start the nodes.
 
 ## Access attribute walks
 

@@ -119,6 +119,7 @@ class QueryOutOfRangeException(cause: Throwable? = null) : QueryExecutionExcepti
  * 7.2b-2): [QueryErrors.DATASET_UNAVAILABLE] (HTTP 409). The message names the dataset and the
  * [reason], fixed words such as `needs revision`; what made it so stays with whoever marked it. A type's snapshots
  * are refused so too while their table is removed under its record ([snapshotsRemoved]); the store is logged, not told.
+ * So is a type's snapshot or `events` query whose table the store holds and its `query-data-source` does not see.
  */
 @InternalWowApi
 class QueryDatasetUnavailableException(
@@ -134,14 +135,18 @@ class QueryDatasetUnavailableException(
          * The refusal of a query of [type]'s snapshots while their table in the store named [store] is removed under
          * its record: it holds nothing the log committed before, so nothing is answered from it. The message names no
          * store, as [QueryBusyException]'s does not: the store and what restores it are logged, once per type and
-         * store, at WARN.
+         * store, at WARN. [unmade] names the table where the store creates none (`ddl: none`): a raised generation
+         * alone leaves it missing there, and one put back before the raise is not told from one that stands.
          */
-        fun snapshotsRemoved(type: AggregateType, store: String): QueryDatasetUnavailableException {
+        fun snapshotsRemoved(
+            type: AggregateType,
+            store: String,
+            unmade: String? = null,
+        ): QueryDatasetUnavailableException {
             if (removedLogged.add(type to store)) {
                 log.warn {
                     "Snapshots of [$type] were removed from the store [$store] and are not served until they are " +
-                        "filled again from the log: raise the generation of its snapshot table there " +
-                        "(snapshot.generation, or query.snapshot.generation for a query copy) and restart the nodes."
+                        "filled again from the log: ${refill(unmade)}"
                 }
             }
             return QueryDatasetUnavailableException(
@@ -150,6 +155,19 @@ class QueryDatasetUnavailableException(
                     "the log",
             )
         }
+
+        /** What fills a removed table again, with [unmade] made first where the store creates none. */
+        private fun refill(unmade: String?): String = if (unmade == null) {
+            "raise $GENERATION and restart the nodes."
+        } else {
+            "its ddl is none, so it creates nothing, and raising the generation alone does not bring them back. Stop " +
+                "every node that serves its queries, create $unmade, raise $GENERATION, then start the nodes: " +
+                "created while they serve, it would be answered from as it is, empty."
+        }
+
+        /** What an operator raises to have a removed table filled again. */
+        private const val GENERATION = "the generation of its snapshot table there (snapshot.generation, or " +
+            "query.snapshot.generation for a query copy)"
 
         private val log = KotlinLogging.logger { }
 

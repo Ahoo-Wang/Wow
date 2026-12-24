@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres.query
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.CommitCheck
 import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresStore
@@ -34,15 +35,18 @@ import javax.sql.DataSource
  */
 internal class PostgresUnseenTables(private val store: PostgresStore) {
     private val logged = ConcurrentHashMap.newKeySet<String>()
+    private val own = timed(store.dataSource)
+    private val queries = timed(store.queryDataSource)
 
     /**
      * Refuses a query of [type] that found its [table] (quoted) missing, naming `query-data-source`, when the store's
-     * own DataSource finds it. The query DataSource is asked again after it: a table made since the query ran is seen
-     * by both, and the query, which ran before it held anything, stays empty.
+     * own DataSource finds it. The query DataSource is asked again after it: one that sees the table by now did not
+     * when the query ran, and the query stays empty. Either the table was made since, or a replica applied its creation
+     * since; that answer is as old as the replica was, as every answer of a replica behind is.
      */
     fun refuse(type: AggregateType, table: String) {
         if (store.queryDataSource === store.dataSource) return
-        if (!store.dataSource.finds(table) || store.queryDataSource.finds(table)) return
+        if (!own.finds(table) || queries.finds(table)) return
         val option = PostgresStoreProvider.QUERY_DATA_SOURCE.key
         if (logged.add(table)) {
             logger.warn(
@@ -61,11 +65,16 @@ internal class PostgresUnseenTables(private val store: PostgresStore) {
         )
     }
 
-    /** Whether a statement of this DataSource finds [table], within the store's operation timeout. */
+    /**
+     * [dataSource] bounded by the store's operation timeout, held here as long as its store is: the shared
+     * [PostgresTimeouts.timed] keeps each DataSource it is given for good. It only reads, so no commit is judged.
+     */
+    private fun timed(dataSource: DataSource): DataSource =
+        PostgresTimeouts.timed(dataSource, store.operationTimeout, CommitCheck.REFUSING)
+
+    /** Whether a statement of this DataSource finds [table]. */
     private fun DataSource.finds(table: String): Boolean = try {
-        PostgresTimeouts.timed(this, store.operationTimeout).autoCommitted(readCommitted = false) {
-            PostgresFormat.finds(it, table)
-        }
+        autoCommitted(readCommitted = false) { PostgresFormat.finds(it, table) }
     } catch (failure: SQLException) {
         throw PostgresFailures.translate(failure)
     }

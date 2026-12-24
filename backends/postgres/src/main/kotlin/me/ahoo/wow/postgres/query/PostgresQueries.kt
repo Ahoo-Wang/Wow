@@ -145,10 +145,12 @@ private class PostgresSnapshotQueries(private val store: PostgresStore, options:
      * answered from either. One that does not exist yet is answered as empty.
      */
     private fun refuseMissed(type: AggregateType) {
+        val table = storage(type.context).table(type.name)
         if ((store.snapshots(type.context) as? PostgresSnapshotStore)?.missed(type.name) == true) {
-            throw QueryDatasetUnavailableException.snapshotsRemoved(type, store.name)
+            val unmade = "the table $table".takeUnless { store.config.ddl.checks }
+            throw QueryDatasetUnavailableException.snapshotsRemoved(type, store.name, unmade)
         }
-        unseen.refuse(type, storage(type.context).table(type.name))
+        unseen.refuse(type, table)
     }
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = storage(key.context).binding(key)

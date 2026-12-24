@@ -547,8 +547,8 @@ class OpenApiAgreementTest {
 
     /**
      * What a query or a descriptor of [operation] may fail with in its backend: a failure (500), a storage that is
-     * down (503); a query also its timeout (504) and its store's bulkhead (429); a dataset's, and a snapshot model's
-     * query, also not queryable now (409). What a state read's replay may: its bulkhead full (429), a failure (500).
+     * down (503); a query also its timeout (504) and its store's bulkhead (429); a query, and a dataset's descriptor,
+     * also not queryable now (409). What a state read's replay may: its bulkhead full (429), a failure (500).
      */
     private fun failuresOf(operation: Operation): List<Pair<String, () -> Throwable>> {
         if ("/${WowPaths.STATE}" in operation.path) {
@@ -564,12 +564,12 @@ class OpenApiAgreementTest {
             "a query past its timeout" to { QueryTimeoutException(java.time.Duration.ofSeconds(1)) },
             "a store's bulkhead that is full" to { QueryBusyException("store", 1) },
         )
-        // A snapshot model's query is refused so too while its table is removed (#7317).
-        val removable = operation.path.startsWith(WowPaths.DATASETS) ||
-            operation.streamedQuery && "/snapshot/" in operation.path
+        // A model's query is refused so too: a snapshot table removed (#7317), or a snapshot or log table the store's
+        // query-data-source does not see (#10345).
+        val refusable = operation.path.startsWith(WowPaths.DATASETS) || operation.streamedQuery
         val dataset = listOf<Pair<String, () -> Throwable>>(
             "a dataset not queryable now" to { QueryDatasetUnavailableException(SALES, "needs revision") },
-        ).takeIf { removable }.orEmpty()
+        ).takeIf { refusable }.orEmpty()
         return (if (operation.streamedQuery) queried else described) + dataset
     }
 

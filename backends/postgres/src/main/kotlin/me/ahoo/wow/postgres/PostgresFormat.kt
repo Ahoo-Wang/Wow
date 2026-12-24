@@ -66,10 +66,7 @@ object PostgresFormat {
             }
             checkNotNull(recorded(connection, structure))
         }
-        check(stored == version) {
-            "$structure is stored in format $stored; this version of Wow reads format $version. " +
-                "Open it with the version of Wow that wrote it, or start from an empty store."
-        }
+        checkVersion(structure, stored, version)
         return !exists
     }
 
@@ -211,13 +208,26 @@ object PostgresFormat {
             } else {
                 continue
             }
-            check(actual == version) {
-                "$structure is stored in format $actual; this version of Wow reads format $version. " +
-                    "Open it with the version of Wow that wrote it, or start from an empty store."
-            }
+            checkVersion(structure, actual, version)
             verified.add(structure)
         }
         return verified
+    }
+
+    /**
+     * Refuses [structure] when it is recorded at another [version] than the caller reads, as a statement on [connection]
+     * finds [TABLE]: in any schema of its search path, where [validateRegistered] looks in the current one alone. For
+     * a read under [Ddl.NONE], whose tables someone else made and may keep in another schema of the path. One without
+     * a record is taken as it is.
+     */
+    internal fun checkFound(connection: Connection, structure: String, version: Int) {
+        val stored = if (finds(connection, TABLE)) recorded(connection, structure) else null
+        if (stored != null) checkVersion(structure, stored, version)
+    }
+
+    private fun checkVersion(structure: String, stored: Int, version: Int) = check(stored == version) {
+        "$structure is stored in format $stored; this version of Wow reads format $version. " +
+            "Open it with the version of Wow that wrote it, or start from an empty store."
     }
 
     /**
@@ -237,10 +247,7 @@ object PostgresFormat {
             }
             return false
         }
-        check(stored == version) {
-            "$structure is stored in format $stored; this version of Wow reads format $version. " +
-                "Open it with the version of Wow that wrote it, or start from an empty store."
-        }
+        checkVersion(structure, stored, version)
         return exists
     }
 

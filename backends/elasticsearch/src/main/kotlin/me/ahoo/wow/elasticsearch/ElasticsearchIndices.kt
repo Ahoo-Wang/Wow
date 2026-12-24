@@ -116,11 +116,12 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
     }
 
     /**
-     * Checks `_meta` (`wow_index` and `wow_format`) of [index] when it already exists under [Ddl.NONE]; a missing
-     * index is passed over so `ddl: none` leaves creation and missing-alias handling to the caller's operation.
-     * Answers whether it exists.
+     * Checks `_meta` (`wow_index` and `wow_format`) of [index] when it already exists, making nothing: under
+     * [Ddl.NONE] ([ensure]), and before a query reads the registry of the snapshot tables, whatever the store's ddl. A
+     * missing index is passed over, so its creation and a missing alias are left to the caller's operation. Answers
+     * whether it exists.
      */
-    private suspend fun checkExistingLayout(index: String, kind: String, format: Int): Boolean {
+    suspend fun checkExistingLayout(index: String, kind: String, format: Int): Boolean {
         val response = try {
             client.indices().getMapping(GetMappingRequest.of { it.index(index) }).awaitElasticsearch()
         } catch (failure: ElasticsearchException) {

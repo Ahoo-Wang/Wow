@@ -63,7 +63,8 @@ internal object ElasticsearchSnapshotTables {
      * record and its index is missing. The record is read first, then the index: a first claim makes the index before
      * it writes the record, so an index still missing once its record was read was removed, not yet to be made by a
      * claim running meanwhile. The queries ask it of every store; the store's own writes and loads ask it, and record
-     * what it finds, only where the store manages its structures ([ElasticsearchSnapshotStore.removedUnder]).
+     * what it finds, only where the store manages its structures ([ElasticsearchSnapshotStore.removedUnder]). A
+     * registry of another layout is refused before a record is read from it: what it says is not known here.
      */
     suspend fun removedUnder(
         client: ElasticsearchAsyncClient,
@@ -72,6 +73,8 @@ internal object ElasticsearchSnapshotTables {
         aggregate: String,
     ): Boolean {
         val alias = names.snapshots(context, aggregate)
+        val indices = ElasticsearchIndices(client)
+        if (!indices.checkExistingLayout(names.snapshotTables, TABLE_KIND, TABLE_FORMAT)) return false
         val request = GetRequest.of { it.index(names.snapshotTables).id(alias).realtime(true) }
         val record = try {
             client.get(request, ObjectNode::class.java).awaitElasticsearch()
@@ -80,7 +83,7 @@ internal object ElasticsearchSnapshotTables {
             throw failure
         }
         val source = record.source()?.takeIf { record.found() } ?: return false
-        return tableOf(source, alias, names.snapshotTables).removed || !ElasticsearchIndices(client).exists(alias)
+        return tableOf(source, alias, names.snapshotTables).removed || !indices.exists(alias)
     }
 
     /**

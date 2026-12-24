@@ -175,6 +175,14 @@ class MongoSnapshotTablesTest {
     }
 
     @Test
+    fun `a record that says removed should be read so whatever stands of its collection`() {
+        fun standing(record: Document) = database(listOf(record), listOf(listOf(OWNER_INDEX)))
+        MongoSnapshotTables.removedUnder(standing(record(removed = true)), STRUCTURE).assert().isTrue()
+        MongoSnapshotTables.removedUnder(standing(record()), STRUCTURE).assert().isFalse()
+        updates.assert().isZero()
+    }
+
+    @Test
     fun `a mark that cannot land on a record still at its generation should fail naming the record`() {
         val failure = assertThrows<IllegalStateException> {
             snapshotTables(record(generation = 1), record(generation = 1)).checked(STRUCTURE)

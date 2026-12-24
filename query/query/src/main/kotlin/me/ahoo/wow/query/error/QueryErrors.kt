@@ -33,8 +33,9 @@ import me.ahoo.wow.manifest.FrameworkErrors
  *   within its wait ([me.ahoo.wow.api.read.MinVersionNotReachedException]);
  * - [BUSY] (429, with `Retry-After`): the query's store already runs as many queries as its bulkhead allows
  *   ([QueryBulkhead]); the query was not run, and the same query may pass later.
- * - [DATASET_UNAVAILABLE] (409): the dataset is served but cannot be queried now, such as one whose definition needs
- *   revision (7.2b-2); the problem names the reason, in fixed words.
+ * - [DATASET_UNAVAILABLE] (409): the dataset or the model is served but cannot be queried now, such as a dataset whose
+ *   definition needs revision (7.2b-2), or a snapshot or `events` model whose table was removed or is not seen
+ *   ([QueryDatasetUnavailableException]); the problem names the reason, in fixed words.
  * - [OUT_OF_RANGE] (400): a computed value went beyond a double's range, an underflow to zero included, on a backend
  *   that refuses the query for it (PostgreSQL); the other backends answer it as no value, an underflow as 0.
  *

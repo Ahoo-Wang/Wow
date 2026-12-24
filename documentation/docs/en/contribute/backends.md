@@ -271,7 +271,7 @@ A backend's correctness is the contract, not its own tests. The TCK holds at lea
 | `DatasetQueryBackendSpec` | `wow-query-tck` | `createDatasetBindings()`, `createTable(table)` | `semanticDivergences`, `matrixColumn` |
 | `AccessFilterSpec` | `wow-query-tck` | `store(type, records)`, `binding(type)` | `keepsUnstamped` |
 | `DatasetAccessSpec` | `wow-query-tck` | `createDatasetBindings()`, `createTable(table)`, `storeAccess(…)` | |
-| `RemovedSnapshotTableSpec` | `wow-query-tck` | `open(ddl)`, `openUnused()`, `remove(type)`, `record(type)`: the table's record as stored | `refusing` |
+| `RemovedSnapshotTableSpec` | `wow-query-tck` | `open(ddl)`, `openUnused()`, `structures(unused)`, `recordLater(unused)`, `remove(type)`, `record(type)`: the table's record as stored | `refusing` |
 
 The three query specs end with the rows of the backend matrix: each a query every backend answers alike. A cell gives the row's expected answer, the same for every backend, or read from the backend's own binding where the answer depends on what the store says: a sort no index leads is refused where the field's `SORT` binding says `indexed == false`. Wow lists the cells its own backends answer otherwise, each under its issue and its backend's column (`matrixColumn`); a backend of yours keeps its class name as its column and lists none, so each of its cells must pass. A store that cannot plan a search under OR answers that row otherwise until #7592 gives such a store a fact to refuse it by at admission; the row then reads that fact.
 

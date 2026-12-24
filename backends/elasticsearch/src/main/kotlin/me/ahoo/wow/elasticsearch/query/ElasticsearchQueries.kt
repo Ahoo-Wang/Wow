@@ -54,6 +54,7 @@ internal class ElasticsearchQueries(private val store: ElasticsearchStore) : Sto
             options.indexDdl,
             store.rewriteRate,
             store.name,
+            store.config.ddl,
         )
 
     /**
@@ -96,6 +97,8 @@ internal class ElasticsearchSnapshotQueries(
     rewriteRate: Int = ElasticsearchStateMappings.DEFAULT_REWRITE_RATE,
     /** The store's name, which the refusal of a removed index names; its type's when none is given. */
     private val store: String = ElasticsearchStoreProvider.TYPE,
+    /** How the store manages its snapshot indices: where it makes none (`none`), the refusal's log says what to make. */
+    private val storeDdl: Ddl = Ddl.AUTO,
 ) : SnapshotStoreQueries {
     private val mappingResolver = ElasticsearchIndexMappingResolver(
         client,
@@ -127,7 +130,12 @@ internal class ElasticsearchSnapshotQueries(
                 // An index missing under its table's record was removed: refused under every ddl, never answered as
                 // empty, the record only read. One with no record does not exist yet.
                 if (ElasticsearchSnapshotTables.removedUnder(client, names, type.context, type.name)) {
-                    throw QueryDatasetUnavailableException.snapshotsRemoved(type, store)
+                    val unmade = "the index ${ElasticsearchIndices.concreteOf(index)} behind its alias $index"
+                    throw QueryDatasetUnavailableException.snapshotsRemoved(
+                        type,
+                        store,
+                        unmade.takeUnless { storeDdl.checks },
+                    )
                 }
             },
             ElasticsearchQuerySchemaAdapter(index, mappingResolver, QueryModel.SNAPSHOT) { logical ->

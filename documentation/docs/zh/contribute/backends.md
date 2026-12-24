@@ -271,7 +271,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 | `DatasetQueryBackendSpec` | `wow-query-tck` | `createDatasetBindings()`、`createTable(table)` | `semanticDivergences`、`matrixColumn` |
 | `AccessFilterSpec` | `wow-query-tck` | `store(type, records)`、`binding(type)` | `keepsUnstamped` |
 | `DatasetAccessSpec` | `wow-query-tck` | `createDatasetBindings()`、`createTable(table)`、`storeAccess(…)` | |
-| `RemovedSnapshotTableSpec` | `wow-query-tck` | `open(ddl)`、`openUnused()`、`remove(type)`、`record(type)`：表的记录，按其存储的样子 | `refusing` |
+| `RemovedSnapshotTableSpec` | `wow-query-tck` | `open(ddl)`、`openUnused()`、`structures(unused)`、`recordLater(unused)`、`remove(type)`、`record(type)`：表的记录，按其存储的样子 | `refusing` |
 
 三个查询 spec 的最后是后端矩阵的各行：每行是一个每个后端都应同样回答的查询。每个单元格给出该行期望的回答：对每个后端都相同，或者在回答取决于存储所说的事实时，从后端自己的 binding 读出：字段的 `SORT` binding 说 `indexed == false` 时，没有索引领头的排序会被拒绝。Wow 列出它自己的后端回答不同的单元格，每个记在它的 issue 和该后端的列（`matrixColumn`）下；你的后端以它的类名作为列，不列出任何差异，所以它的每个单元格都必须通过。不能规划 OR 之下的搜索的存储，在 #7592 给这样的存储一个在准入时据以拒绝的事实之前，会对那一行给出不同的回答；之后该行读取那个事实。
 
