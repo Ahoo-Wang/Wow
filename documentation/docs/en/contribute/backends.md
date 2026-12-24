@@ -124,7 +124,7 @@ A peer discovery (`PeerDiscovery`, `me.ahoo.wow.spi.peer`), which finds the inte
 
 ## The contract tests
 
-A backend's correctness is the contract, not its own tests. The TCK holds one abstract spec per port, and a backend proves itself by running the specs of the ports it implements against a fresh, empty store of its own. Wow's backends are held to this before they merge, and a backend outside the repository is held to the same specs.
+A backend's correctness is the contract, not its own tests. The TCK holds at least one abstract spec per port, and a backend proves itself by running the specs of the ports it implements against a fresh, empty store of its own. Wow's backends are held to this before they merge, and a backend outside the repository is held to the same specs.
 
 ### Run the TCK on your backend {#run-the-tck}
 
@@ -180,10 +180,13 @@ A backend's correctness is the contract, not its own tests. The TCK holds one ab
        override fun config(): StoreConfig = StoreConfig.of(name = "tck", type = AcmeSnapshotsProvider.TYPE)
 
        override val facets: List<Class<*>> = listOf(StoreQueries::class.java)
+
+       /** It holds no log, so no stream to refuse. */
+       override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
    }
    ```
 
-3. **Extend one spec per port.** Each spec is an abstract JUnit 5 class: implement its abstract members, which hand the spec a fresh store, and nothing else. Its tests are final, so a backend cannot change or switch off one of them. The specs are `@WowSpi` like the ports: a minor release may add a hook to one. The ports are `@WowSpi`, an opt-in the compiler warns about, so the test class opts in with `@OptIn(WowSpi::class)` (or the test source set does) to keep the build free of warnings. The PostgreSQL log's test is the whole of what a log needs. Every hook of `EventLogSpec` that can skip a case is abstract, so a backend answers each, `null` or `false` where it has none, and a skipped case names the hook in its reason: whether a second `createLog` of one context opens the same store as another node does (`false` skips the cases that need two nodes and runs those that spread their writers over the nodes with one), another node's log whose writes call a hook it holds them at (`holdingLog`, for the case of a writer held in flight while others commit), a stream it refuses, a type it cannot write, a log whose read after a write fails once, and the snapshot store its tails are read with. Its one-round-trip read of the snapshot and the tail stays optional:
+3. **Extend the per-port specs.** Each spec is an abstract JUnit 5 class: implement its abstract members, which hand the spec a fresh store, and nothing else. Its tests are final, so a backend cannot change or switch off one of them. The specs are `@WowSpi` like the ports: a minor release may add a hook to one. The ports are `@WowSpi`, an opt-in the compiler warns about, so the test class opts in with `@OptIn(WowSpi::class)` (or the test source set does) to keep the build free of warnings. The PostgreSQL log's test is the whole of what a log needs. Every hook of `EventLogSpec` that can skip a case is abstract, so a backend answers each, `null` or `false` where it has none, and a skipped case names the hook in its reason: whether a second `createLog` of one context opens the same store as another node does (`false` skips the cases that need two nodes and runs those that spread their writers over the nodes with one), another node's log whose writes call a hook it holds them at (`holdingLog`, for the case of a writer held in flight while others commit), a stream it refuses, a type it cannot write, a log whose read after a write fails once, and the snapshot store its tails are read with. Its one-round-trip read of the snapshot and the tail stays optional:
 
    <!-- sample: fragment -->
 
@@ -192,6 +195,9 @@ A backend's correctness is the contract, not its own tests. The TCK holds one ab
        override fun createLog(context: String, partitions: Int): EventLog = PostgresFixture.log(partitions, context)
 
        override val opensOneStorePerContext: Boolean = true
+
+       /** The request key is `(tenant_id, request_id)` of each type table, across its partitions. */
+       override val requestKeySpansType: Boolean = true
 
        /** Another node's log, its append statements held before they run: PostgreSQL takes the sequence in them. */
        override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog =
@@ -222,8 +228,8 @@ A backend's correctness is the contract, not its own tests. The TCK holds one ab
 | Spec | Artifact | Implement | Optional |
 | --- | --- | --- | --- |
 | `StoreTck` | `wow-tck` | `config()`: a store of the backend's type; `refused(stream)` | `provider(type)`, `facets`, `requestKeySpansType` |
-| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`, `opensOneStorePerContext`, `requestKeySpansType`, `holdingLog(context, partitions, hold)`, `refused(stream)`, `unwritableType(context, partitions, unwritable)`, `failingReadAfterWrite(context, partitions)`, `createSnapshots(context)`: `null` or `false` where the backend has none | `snapshotTailsOf(log, snapshots)`, `tailTimeout` |
-| `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`, `createGatedStore(context, beforeRecordWrite)`, `writeRecordField(aggregate, field, value)` with `recordField(aggregate, field)` |
+| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`, `opensOneStorePerContext`, `requestKeySpansType`, `holdingLog(context, partitions, hold)`, `refused(stream)`, `unwritableType(context, partitions, unwritable)`, `failingReadAfterWrite(context, partitions)`, `createSnapshots(context)` (`null` or `false` where a hook does not apply) | `snapshotTailsOf(log, snapshots)`, `tailTimeout` |
+| `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`, `createGatedStore(context, beforeRecordWrite)`, `refusedTypeStore(context, made)`, `writeRecordField(aggregate, field, value)` with `recordField(aggregate, field)` |
 | `CheckpointStoreSpec` | `wow-tck` | `createStore()` | |
 | `LeaseStoreSpec` | `wow-tck` | `createStore(clock)`: the spec moves the clock | |
 | `FailureLedgerSpec` | `wow-tck` | `createLedger()` | |
@@ -242,7 +248,7 @@ A backend's correctness is the contract, not its own tests. The TCK holds one ab
 
 The three query specs end with the rows of the backend matrix: each a query every backend answers alike. A cell gives the row's expected answer, the same for every backend, or read from the backend's own binding where the answer depends on what the store says: a sort no index leads is refused where the field's `SORT` binding says `indexed == false`. Wow lists the cells its own backends answer otherwise, each under its issue and its backend's column (`matrixColumn`); a backend of yours keeps its class name as its column and lists none, so each of its cells must pass. A store that cannot plan a search under OR answers that row otherwise until #7592 gives such a store a fact to refuse it by at admission; the row then reads that fact.
 
-Run `StoreTck` for every store type the backend provides, and the per-port specs for what only they reach: a hook of the backend's own. Of the other specs, run those of the ports the backend implements, not all of them. Among Wow's own, the in-memory backend runs `StoreTck`, the seven store specs with `FailureLedgerContextsSpec`, `FailureLedgerParkingSpec` and `ReservationHoldsSpec`, `TopicTransportSpec` and the five query specs; PostgreSQL and MongoDB run the seven store specs with `FailureLedgerContextsSpec`, `FailureLedgerParkingSpec` and `ReservationHoldsSpec`, `QueryBackendSpec`, `EventQueryBackendSpec` and `AccessFilterSpec` (PostgreSQL also runs `DatasetQueryBackendSpec` and `DatasetAccessSpec`); Elasticsearch runs `SnapshotStoreSpec`, `SinkSpec`, the two query specs and `AccessFilterSpec`; Kafka runs `TopicTransportSpec`; ClickHouse runs `SinkSpec`, `DatasetQueryBackendSpec` and `DatasetAccessSpec`.
+Run `StoreTck` for every store type the backend provides, and the per-port specs for what only they reach: a hook of the backend's own. Of the other specs, run those of the ports the backend implements, not all of them. Among Wow's own, the in-memory backend runs `StoreTck`, the seven store specs with `FailureLedgerContextsSpec`, `FailureLedgerParkingSpec` and `ReservationHoldsSpec`, `TopicTransportSpec` and the five query specs; PostgreSQL and MongoDB run `StoreTck`, the seven store specs with `FailureLedgerContextsSpec`, `FailureLedgerParkingSpec` and `ReservationHoldsSpec`, `QueryBackendSpec`, `EventQueryBackendSpec`, `AccessFilterSpec` and `QueryIndexManagementSpec` (PostgreSQL also runs `DatasetQueryBackendSpec` and `DatasetAccessSourcesSpec`); Elasticsearch runs `StoreTck`, `SnapshotStoreSpec`, `SinkSpec`, the two query specs and `AccessFilterSpec`; Kafka runs `TopicTransportSpec`; ClickHouse runs `SinkSpec`, `DatasetQueryBackendSpec`, `DatasetAccessSpec` and `DatasetAccessSourcesSpec`.
 
 ### Capabilities and skipped tests {#capabilities}
 
