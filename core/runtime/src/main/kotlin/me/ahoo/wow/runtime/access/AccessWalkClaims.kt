@@ -224,7 +224,8 @@ internal class AccessWalkClaims(
      * Claims the walk of [type] again over the log's heads when the one this run read is still the one [crossing] is of;
      * another was claimed since, by another node that saw the crossing, and is taken as it is. The crossing goes once
      * the store took the claim, so a failure leaves the type [pending] and the next run claims. Nodes that find the same
-     * heads, no stream being appended since, or that knew no walk, each claim it once, within a run of one another.
+     * heads, no stream being appended since, or that knew no walk, each claim it once: within a run of one another, or
+     * one walk after another where each waits for the walk under way to end.
      *
      * A node starts a walk that is under way over once. Crossed again, that walk ends first and is claimed again then:
      * however often nodes of another schema come and go, a walk ends, and every aggregate is reached.
