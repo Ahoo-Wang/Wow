@@ -21,7 +21,9 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.HandlerTimeoutException
+import me.ahoo.wow.runtime.admission.RefusingLater
 import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.node.AdmissionPlugins
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
@@ -184,6 +186,33 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         receiptsRead(topics, RECEIPTS, salesBackends.backends(SALES).checkpoints, SALES_SERVICE, SALES)
         commits.size.assert().isEqualTo(1)
         // The retry met the commit the log holds: answered as a duplicate, not decided again.
+        commits.single().result.duplicate.assert().isTrue()
+        stock.decided.filterNot { it.endsWith("-neighbour") }.assert().isEqualTo(reservations)
+    }
+
+    /** #10852: the retry's body no longer passes the node's validators, and the reservation is in the log all the same. */
+    @Test
+    fun `a commit parked for its receipt, which the validators refuse by now, should be retried as committed, not rejected`():
+        Unit = runBlocking {
+        broker.missing += RECEIPTS
+        val commits = CopyOnWriteArrayList<CommandReceipt.Committed<*>>()
+        val validators = listOf(RefusingLater(Reserve::class.java))
+        val node = stockNode(producer = broker, admin = broker, admission = AdmissionPlugins(validators = validators))
+            .also { it.start() }
+        val sales = salesNode(saga = committingOrderSaga(commits, rejections)).also { it.start() }
+        val item = ITEM.ref(TENANT, "o-6")
+        sales.place("o-6", 2).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        parkedAlone(node, item).assert().contains("receipts topic '$RECEIPTS' is missing while the broker answers")
+        val reservations = stock.decided.filterNot { it.endsWith("-neighbour") }
+        reservations.size.assert().isEqualTo(1)
+        broker.missing.clear()
+
+        node.context(STOCK).intake!!.retry(CommandIntake.NAME, item).assert().isEqualTo(RetryOutcome.RESOLVED)
+
+        receiptsRead(topics, RECEIPTS, salesBackends.backends(SALES).checkpoints, SALES_SERVICE, SALES)
+        // The sender's saga hears of the commit: it compensates nothing, and the order is not cancelled.
+        rejections.assert().isEmpty()
+        cancelled.assert().isEmpty()
         commits.single().result.duplicate.assert().isTrue()
         stock.decided.filterNot { it.endsWith("-neighbour") }.assert().isEqualTo(reservations)
     }

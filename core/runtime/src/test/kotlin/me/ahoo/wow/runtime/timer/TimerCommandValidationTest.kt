@@ -21,8 +21,13 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.admission.AdmissionReads
 import me.ahoo.wow.runtime.admission.CommandValidator
+import me.ahoo.wow.runtime.admission.CommittedRequests
+import me.ahoo.wow.runtime.admission.CreationIds
+import me.ahoo.wow.runtime.admission.RefusingLater
 import me.ahoo.wow.runtime.admission.admissionOf
+import me.ahoo.wow.runtime.binding.AddItems
 import me.ahoo.wow.runtime.binding.CART
 import me.ahoo.wow.runtime.binding.RemoveItems
 import me.ahoo.wow.runtime.binding.SHOP_SERVICE
@@ -33,6 +38,8 @@ import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.wait.Origin
@@ -68,6 +75,18 @@ class TimerCommandValidationTest {
         admissionOf(validators = listOf(noPoison)),
     )
 
+    private val reads = AdmissionReads(log)
+
+    /** Fires at the same carts, whose validators take the first addition to each and refuse the later ones. */
+    private val later = ContextTimerFirer(
+        listOf(cart),
+        coordinator,
+        admissionOf(
+            CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(reads)),
+            listOf(RefusingLater(AddItems::class.java)),
+        ),
+    )
+
     private fun timer(id: String, items: String) = Timer(
         id = id,
         owner = CART.ref(TENANT, "owner"),
@@ -94,6 +113,41 @@ class TimerCommandValidationTest {
 
             firer.fire(removing("t-remove", """["apple"]""")).assert().isEqualTo(TimerOutcomes.COMMITTED)
         }
+
+    /**
+     * #10852: a slot whose command committed is sent again when its firing was not settled, by the node or the operator
+     * that takes it over. Refused by the validators by then, it is the commit it made, never a rejected command.
+     */
+    @Test
+    fun `a timer's command that committed and is refused by now should be a duplicate, not rejected`(): Unit =
+        runBlocking {
+            val slot = timer("t-add", """["apple"]""")
+            val creating = timer("t-new", """["apple"]""").copyWith(target = CART.unassigned(TENANT))
+            listOf(slot, creating).forEach { due ->
+                later.fire(due).assert().isEqualTo(TimerOutcomes.COMMITTED)
+
+                later.fire(due).assert().isEqualTo(TimerOutcomes.DUPLICATE)
+            }
+            log.head().assert().isEqualTo(2L)
+        }
+
+    @Test
+    fun `a timer's refused command whose request cannot be looked up should fail its firing, not reject it`(): Unit =
+        runBlocking {
+            val slot = timer("t-add", """["apple"]""")
+            later.fire(slot).assert().isEqualTo(TimerOutcomes.COMMITTED)
+            reads.unavailable = true
+
+            // Thrown: its runner sends it again, then parks it.
+            runCatching { later.fire(slot) }.exceptionOrNull()
+                .assert().isInstanceOf(StorageUnavailableException::class.java)
+
+            reads.unavailable = false
+            later.fire(slot).assert().isEqualTo(TimerOutcomes.DUPLICATE)
+        }
+
+    /** The streams the log holds. */
+    private suspend fun InMemoryEventLog.head(): Long = (0 until partitions).sumOf { head(it) ?: 0L }
 
     @Test
     fun `a timer's stored body with a property its command no longer has runs without it`(): Unit = runBlocking {

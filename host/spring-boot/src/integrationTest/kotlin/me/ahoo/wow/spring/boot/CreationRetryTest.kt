@@ -33,6 +33,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
@@ -41,6 +42,7 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.CommandGateway
+import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
@@ -184,7 +186,12 @@ abstract class CreationRetrySpec {
 
     private fun partitionOf(id: String) = Partitioner.partitionOf(model.type.ref(TENANT, id), PARTITIONS)
 
-    private val gateway by lazy {
+    private val gateway by lazy { gatewayWith() }
+
+    /** The context's gateway once its rules changed: it refuses every command, those that committed among them. */
+    private val refusing by lazy { gatewayWith(CommandValidator { listOf(VIOLATION) }) }
+
+    private fun gatewayWith(vararg validators: CommandValidator): CommandGateway {
         val origin = Origin(context, "node-1")
         val registry = WaitRegistry()
         val coordinator = WaitCoordinator(
@@ -195,9 +202,10 @@ abstract class CreationRetrySpec {
             origin,
             WaitOptions(maxTimeout = 30.seconds, defaultTimeout = WAIT),
         )
-        CommandGateway(
+        return CommandGateway(
             ModelRegistry(listOf(model)),
             mapOf(context to coordinator),
+            validators = validators.toList(),
             ids = IdGenerators(aggregates = generator),
             committed = CommittedRequests.of(recorded),
             policies = WritePolicies.NONE,
@@ -208,14 +216,18 @@ abstract class CreationRetrySpec {
     private val bob = Caller(TENANT, Scope("bob"), subject = "bob")
     private val service = Caller(subject = "service:checkout", service = true)
 
-    private fun place(call: CallContext? = null, caller: Caller = alice) = ServerCommandRequest(
+    private fun place(
+        call: CallContext? = null,
+        caller: Caller = alice,
+        requestId: String = REQUEST,
+    ) = ServerCommandRequest(
         context = context,
         aggregate = "order",
         command = "Place",
         body = CommandBody.of("""{"sku":"mug"}"""),
         caller = if (call == null) caller else service,
         aggregateId = null,
-        requestId = REQUEST,
+        requestId = requestId,
         call = call,
     )
 
@@ -288,7 +300,31 @@ abstract class CreationRetrySpec {
             commits().map { it.ref.id }.assert().containsExactly(taken[0])
         }
 
+    /** #10852: the one lookup finds the commit under this backend's request key, whether or not the generator aims. */
+    @Test
+    fun `a committed creation the validators refuse by now is answered by its commit`(): Unit = runBlocking {
+        release.complete(Unit)
+        val opened = gateway.execute(place())
+        opened.status.assert().describedAs(opened.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+
+        val retried = refusing.execute(place())
+
+        retried.status.assert().describedAs(retried.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+        retried.duplicate.assert().isTrue()
+        retried.ref.assert().isEqualTo(opened.ref)
+        retried.version.assert().isEqualTo(opened.version)
+        commits().map { it.ref.id }.assert().containsExactly(opened.ref.id)
+        // A caller of another scope is told what it is told under a request nobody used.
+        val stranger = refusing.execute(place(caller = bob))
+        val unused = refusing.execute(place(caller = bob, requestId = "checkout-2"))
+        stranger.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        stranger.error.assert().isEqualTo(unused.error)
+        stranger.ref.assert().isEqualTo(unused.ref)
+        stranger.status.assert().isEqualTo(unused.status)
+    }
+
     protected companion object {
+        val VIOLATION: Violation = Violation.of("sku", "Future", "It must be a time to come.")
         const val TENANT = "acme"
         const val REQUEST = "checkout-1"
         const val PARTITIONS = 4

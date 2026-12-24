@@ -1,0 +1,81 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.admission
+
+import me.ahoo.wow.api.aggregate.AggregateIdSource
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
+
+/**
+ * What admission finds of a command its validators refuse, before it answers the refusal (#10852): a request that
+ * committed is sent again, once a validator refuses its body: a rule of the time (`@Future`), or one a release
+ * tightened. "Refused" is then false, and its sender acts on it: a saga's `@OnRejected` handler undoes what stands, a
+ * client that takes a new request id commits twice. So [CommandGateway] (a request's command and a `context.call`'s) and
+ * [ServiceCommandAdmission] (a command from the command topic, a saga's and a timer's) ask here, each once.
+ *
+ * 1. The request is looked up where an append of the command would meet its key: in the partition of the aggregate it
+ *    names; for one that names none, where admission looks before it gives a creation its id ([CreationIds.find]).
+ *    Nothing is claimed for it, and one that can be given no id ([AdmissionIdentity.unaddressed]) has nothing to look up.
+ * 2. The kernel says whether it would answer the command as that commit's duplicate
+ *    ([me.ahoo.wow.kernel.retries]): the same command, on the same aggregate or one admission chose, from a caller within
+ *    the aggregate's scope and access policy. Only then may its sender learn that the request committed: the command
+ *    goes on, to the aggregate its request created when it names none, and the kernel answers it. Any other keeps the
+ *    validators' refusal, word for word what an unused request id gets: it tells no caller of another's commit.
+ * 3. A request that was voided is refused for good, as every attempt of it is ([CreationIds.voided]).
+ *
+ * A lookup that fails is thrown, never answered as the refusal: whether the request committed is not known.
+ *
+ * Admission asks here for its validators' refusals alone. What it refuses a caller for (its authorizer, before or after a
+ * transformation, a call permit, a platform role, a tenant) comes before any store is read, and says nothing of what a
+ * caller who may no longer reach the aggregate once committed. What it refuses as malformed, too long or unaddressed is
+ * looked up neither: it is no request that could have committed as it is.
+ */
+internal class RefusedRetries(private val creations: CreationIds) {
+    /**
+     * What [command], of [model], which the validators refuse, is a retry of, [coordinator]'s kernel the one that would
+     * answer it; null when the refusal stands.
+     */
+    suspend fun <C : Any> of(
+        model: AggregateModel<*>,
+        command: Command<C>,
+        coordinator: WaitCoordinator,
+    ): RefusedRetry<C>? {
+        if (AdmissionIdentity.unaddressed(model, command) != null) {
+            return null
+        }
+        val owned = !command.ref.isAssigned && model.idSource == AggregateIdSource.OWNER
+        val sent = (if (owned) AdmissionIdentity.toItsOwners(command) else command) ?: return null
+        return when (val held = creations.find(sent.ref, sent.requestId)) {
+            null -> null
+            RequestLookup.Voided -> RefusedRetry.Voided(CreationIds.voided(sent.requestId))
+            is EventStreamRecord -> {
+                val retry = if (sent.ref.isAssigned) sent else sent.copyWith(ref = held.ref, assigned = true)
+                if (coordinator.executor.retries(model, retry, held)) RefusedRetry.Committed(retry) else null
+            }
+        }
+    }
+}
+
+/** What a command its validators refuse is, when its request was used before ([RefusedRetries.of]). */
+internal sealed interface RefusedRetry<out C : Any> {
+    /** The retry of a request that committed: [command], to the aggregate it committed on, which the kernel answers. */
+    class Committed<C : Any>(val command: Command<C>) : RefusedRetry<C>
+
+    /** An attempt of a request that was voided, refused with [error]. */
+    class Voided(val error: ErrorInfo) : RefusedRetry<Nothing>
+}

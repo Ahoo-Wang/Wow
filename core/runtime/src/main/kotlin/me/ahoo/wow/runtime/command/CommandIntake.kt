@@ -39,7 +39,6 @@ import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.admission.AuthorizerFailedException
-import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -97,8 +96,8 @@ import kotlin.time.Duration.Companion.seconds
  *   is not authorized here;
  * - its body, read as its command type, and its fields, as the command and its caller take them
  *   ([FrameworkCodes.COMMAND_MALFORMED], #8089);
- * - its tenant, its aggregate id and the node's validators ([ServiceCommandAdmission.refusalOf]);
- * - a creation that names no aggregate given its id, the one store read of these steps ([ServiceCommandAdmission.assign]).
+ * - its tenant, its aggregate id and the node's validators, and a creation that names no aggregate given its id
+ *   ([ServiceCommandAdmission.admit]): that id, and the request of a command the validators refuse, are the store reads here.
  *
  * For each command, in its aggregate's lane (one aggregate's commands in order, different aggregates in parallel):
  *
@@ -141,7 +140,7 @@ import kotlin.time.Duration.Companion.seconds
  *    takes the receipt, handles the command again: a rejection is decided again, on the state its aggregate's later
  *    commands of the topic were held from unless a commit reached it another way (then it may commit, and sends a
  *    receipt only when the record asked for a commit's), and a commit, which the log holds, is answered as a
- *    duplicate, sending its receipt, unless admission, which runs before the log is asked, refuses it by now (#10852).
+ *    duplicate, sending its receipt, also when the node's validators refuse the command by now (#10852).
  *    A skip drops the receipt: the sender's saga never hears of the command.
  *
  * An aggregate type or command type the context does not know is the sender's mistake, or a contract the sender has
@@ -162,7 +161,7 @@ import kotlin.time.Duration.Companion.seconds
  * which no result or receipt can name, is settled with one WARN line and nothing answered. A command whose body the
  * node's validators (the gateway's) find violations in is rejected as
  * [FrameworkCodes.COMMAND_INVALID], listing them, the same way and before any aggregate decides it ([ServiceCommandAdmission]), as the
- * gateway refuses an admitted one. So is a command that names no aggregate and cannot be given one, as
+ * gateway refuses an admitted one, unless its request committed: that commit answers it, a duplicate (#10852). So is a command that names no aggregate and cannot be given one, as
  * [FrameworkCodes.COMMAND_MALFORMED]: one that does not create its aggregate ("`<command type>` needs an aggregate
  * id.", as the gateway refuses its request), or one to an aggregate whose id is its owner's that has no owner.
  *
@@ -252,10 +251,9 @@ class CommandIntake internal constructor(
         }
         val relayed = admission.asItsCallers(model, received, wire.target, wire.actingTenant)
         // For the tenant its sender sent it for: without one, the tenant its ref names counts.
-        admission.refusalOf(model, relayed, wire.actingTenant)?.let { return refuse(wire, wait, at, it) }
-        // In its tenant; a creation that names no aggregate takes the id its request created, or a new one.
-        val command = admission.assign(model, relayed, wire.actingTenant)
-            ?: return refuse(wire, wait, at, CreationIds.voided(relayed.requestId))
+        val command = admission.admit(model, relayed, wire.actingTenant, coordinator) {
+            return refuse(wire, wait, at, it)
+        }
         awaitDue(command)
         val settlement = limit.intakes.withPermit { coordinator.forward(model, command, wait) }
         // A receipt carries the rest of the command's chain on, past its commit.

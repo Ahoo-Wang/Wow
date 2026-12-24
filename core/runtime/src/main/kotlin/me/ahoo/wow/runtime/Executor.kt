@@ -33,6 +33,7 @@ import me.ahoo.wow.kernel.DecideBound
 import me.ahoo.wow.kernel.DecideSlot
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.QueuedCommand
+import me.ahoo.wow.kernel.retries
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -142,6 +143,10 @@ class Executor(
     fun sweep(now: Long = decideNanos.asLong) {
         lanes.values.forEach { it.made?.sweep(now) }
     }
+
+    /** Whether [command] would be answered as the duplicate of [existing] ([Kernel.retries]): asked in no lane. */
+    internal suspend fun retries(model: AggregateModel<*>, command: Command<*>, existing: EventStreamRecord): Boolean =
+        kernel.retries(model, command, existing)
 
     /** Runs [command] through the kernel in its aggregate's lane; [wait] is passed on to [Kernel.execute]. */
     suspend fun execute(model: AggregateModel<*>, command: Command<*>, wait: WaitContext? = null): CommandOutcome {
