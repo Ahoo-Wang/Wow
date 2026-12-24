@@ -129,6 +129,15 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         records.mapNotNull { decodeUnlessRetired(model, it) }
 
     /**
+     * The 0-based stored positions in [records] of the non-retired events [decodeEvents] returns, in order; null when
+     * none of [records] was retired (every kept event sits at its decoded index).
+     */
+    fun positionsOf(model: AggregateModel<*>, records: List<EventRecord>): List<Int>? {
+        if (records.none { model.isRetired(it.name) }) return null
+        return records.indices.filterNot { model.isRetired(records[it].name) }
+    }
+
+    /**
      * [command], of the command type [type] a schedule sends to an aggregate of [target], as the JSON object the
      * schedule stores and its timer sends when it is due, read back by its type then: what the command's class reads,
      * each value as this codec (Wow's JSON) writes it, read as a tree so its numbers are exactly as written, and never a

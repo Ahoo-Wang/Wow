@@ -593,9 +593,8 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
         }
 
         /**
-         * The [StateEvent] of [entry]: the stream's identity, command, commit time, scope
-         * (the aggregate's after the commit), causation, headers and operator, its decoded events, and, from its
-         * view, its state decoded afresh, so no handler sees another's changes nor the live instance.
+         * The [StateEvent] of [entry]: stream metadata, decoded events with stored positions, and a fresh deferred
+         * state decoded from its view so no handler sees another's mutations or the live instance.
          */
         private suspend fun stateEventOf(
             entry: SubscribedEntry,
@@ -610,20 +609,21 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             } else {
                 stream.headers
             }
-            // The view is read here, a suspending read when it is not held; its state is decoded on the handler's
-            // first read of it.
+            val positions = entry.events.takeIf { it.size != stream.events.size }
+                ?.let { context.codec.positionsOf(model, stream.events) }
             return StateEvent.deferred(
-                ref = stream.ref,
-                version = stream.version,
-                commandId = stream.commandId,
-                requestId = stream.requestId,
-                commandType = stream.commandType,
-                commitTime = stream.commitTime,
-                events = entry.events,
-                scope = stream.scope,
-                causation = stream.causation,
-                headers = headers,
-                operator = stream.operator,
+                stream.ref,
+                stream.version,
+                stream.commandId,
+                stream.requestId,
+                stream.commandType,
+                stream.commitTime,
+                entry.events,
+                stream.scope,
+                stream.causation,
+                headers,
+                stream.operator,
+                positions,
             ) { context.codec.decodeState(model, view.state) }
         }
     }

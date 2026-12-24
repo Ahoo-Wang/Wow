@@ -165,6 +165,46 @@ class ClassPathCommandTypesTest {
         ).assert().containsExactly(Triple("sample.Z", "shop.order", "shop.order.Z"))
     }
 
+    @Test
+    fun `derivedTypesOf should pick first alias qualified or dotted and fall back to wire name`() {
+        ClassPathCommandTypes.derivedTypesOf(
+            mapOf(
+                "contexts" to listOf(
+                    mapOf(
+                        "name" to "shop",
+                        "aggregates" to listOf(
+                            mapOf(
+                                "name" to "order",
+                                "commands" to listOf(
+                                    mapOf("name" to "Plain", "schema" to "#/\$defs/Plain"),
+                                    mapOf(
+                                        "name" to "Renamed",
+                                        "aliases" to listOf("Old", "Mid"),
+                                        "schema" to "#/\$defs/Renamed",
+                                    ),
+                                    mapOf(
+                                        "name" to "Moved",
+                                        "aliases" to listOf("legacy.cart.OldMove"),
+                                        "schema" to "#/\$defs/Moved",
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                "\$defs" to mapOf(
+                    "Plain" to mapOf("type" to "object", "x-wow-class" to "sample.Plain"),
+                    "Renamed" to mapOf("type" to "object", "x-wow-class" to "sample.Renamed"),
+                    "Moved" to mapOf("type" to "object", "x-wow-class" to "sample.Moved"),
+                ),
+            ),
+        ).assert().containsExactly(
+            Triple("sample.Plain", "shop.order", "shop.order.Plain"),
+            Triple("sample.Renamed", "shop.order", "shop.order.Old"),
+            Triple("sample.Moved", "shop.order", "legacy.cart.OldMove"),
+        )
+    }
+
     class Stock(val id: String)
     data class Count(val sku: String)
     data class Counted(val sku: String)
@@ -172,6 +212,7 @@ class ClassPathCommandTypesTest {
     private val countingStock: AggregateModel<Stock> = aggregate("inventory", "stock") {
         initial { Stock(it.id) }
         decide<Count> { _, body -> Decision.events(Counted(body.sku)) }
+        alias<Count>("inventory.stock.OldCount")
         evolve<Counted> { }
     }
 
@@ -182,8 +223,12 @@ class ClassPathCommandTypesTest {
         // As a node's context: its own aggregate's commands by its model alone, so Reserve, which the peer contract
         // lists for the stock, is not this stock's; another aggregate's by its contract.
         types.nameOf(stock, Count::class.java).assert().isEqualTo("inventory.stock.Count")
+        types.derivedNameOf(stock, Count::class.java).assert().isEqualTo("inventory.stock.OldCount")
         types.nameOf(stock, Reserve::class.java).assert().isNull()
+        types.derivedNameOf(stock, Reserve::class.java).assert().isNull()
         types.nameOf(AggregateType("inventory", "warehouse"), Note::class.java)
+            .assert().isEqualTo("inventory.warehouse.Note")
+        types.derivedNameOf(AggregateType("inventory", "warehouse"), Note::class.java)
             .assert().isEqualTo("inventory.warehouse.Note")
         types.aggregatesOf(Count::class.java).assert().containsExactly(stock)
         types.aggregatesOf(Note::class.java).assert().containsExactly(stock, AggregateType("inventory", "warehouse"))
@@ -273,7 +318,17 @@ class ClassPathCommandTypesTest {
                     CommandRequest.of(Restock("mug")),
                 )
             }
-            val placed = StateEvent(order.ref("acme", "o-1"), 1, "c-1", "r-1", "shop.order.Place", 1L, listOf("p"), "s")
+            val placed = StateEvent(
+                order.ref("acme", "o-1"),
+                1,
+                "c-1",
+                "r-1",
+                "shop.order.Place",
+                1L,
+                listOf("p"),
+                "s",
+                positions = listOf(1),
+            )
             sagaSpec(listOf(saga)) {
                 whenEvent(placed) {
                     commands.map { it.ref }.assert()

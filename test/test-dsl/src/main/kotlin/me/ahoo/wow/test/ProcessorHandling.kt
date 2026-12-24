@@ -255,6 +255,7 @@ internal class ProcessorHandling(
                 { codec.decodeTree(codec.mapper.readTree(text), state.javaClass) }
             }
         }
+        val positions = events.indices.map(commit::positionOf).takeIf { list -> list.indices.any { list[it] != it } }
         return StateEvent.deferred(
             commit.ref,
             commit.version,
@@ -267,6 +268,7 @@ internal class ProcessorHandling(
             commit.causation,
             commit.headers,
             commit.operator,
+            positions,
             decode,
         )
     }

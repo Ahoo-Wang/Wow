@@ -22,7 +22,7 @@
 
 - 〔至少一次〕订阅该收的条目，没处理完、没停放、broker 也没确认的，检查点不越过它；没订的、用户明说略过的、重复导入的，以及目标表已标为被删的内置订阅，不算该收。读日志不越过还可能提交的位置。守 `SubscriptionCheckpointTest` `HeldEntriesTest` `PublishedSinksTest` `EventLogSpec`。缺▲ 台账写不进去时，检查点停在失败的那条之前。
 - 〔按先后〕前一版没处理完，不处理同一聚合的后一版；前一版停放了，后面的都扣住，直到它处理好，或由人明说略过。换节点、加分区、重试时也一样。守 `SubscriptionOrderingTest` `SubscriptionParkingTest` `RetryStartTest` `TopicGrowthOrderTest`。缺 真实存储上杀节点时的先后。
-- 〔请求 ID 不变〕同一订阅重投同一条提交，每条引出的命令都得到原来的请求 ID，不同的命令不会撞；处理函数里的先后、类改名、别的事件退役、Wow 升级都不改变它。守 `DerivedIdentityTest` `SagaReceiptsTest`。缺▲ 写成定值的 ID，类改名、事件退役后再算。
+- 〔请求 ID 不变〕同一订阅重投同一条提交，每条引出的命令都得到原来的请求 ID，不同的命令不会撞；处理函数里的先后、类改名、别的事件退役、Wow 升级都不改变它。守 `DerivedIdentityTest` `DerivedRequestIdsGoldenTest` `RedeliveredAfterEvolutionTest` `DerivedRequestCompatibilityTest` `SagaReceiptsTest`。缺▲ 已发布流里先前事件退役后的位置（需线格式支持）。
   解：订阅换了名字从头读，是新订阅，不是重投。
 
 **用**

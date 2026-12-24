@@ -69,7 +69,9 @@ internal fun Changes.compareAggregate(
         { entry, old, new -> compareCommand(entry, old, new, owned, scope, same) },
         { it.aliases },
         same,
-        removed = { entry, old -> removedCommand(entry, scope, old) },
+        removed = { entry, old ->
+            removedCommand(entry, scope, old, removedCommandHint(old, baseline.commands, current.commands, same))
+        },
     )
     compareNamed(
         "$path.events",
@@ -240,6 +242,7 @@ private fun Changes.compareCommand(
         compareScheduledCommandSchema("$path.schema", scope, baseline, current)
     }
     if (scope != null) {
+        compareDerivedCommandName("$path.aliases", scope, baseline, current)
         compareStoredCommandFields("$path.schema", scope, baseline, current)
     }
     compareInternal("$path.internal", baseline.internal, current.internal)

@@ -19,8 +19,11 @@ package me.ahoo.wow.api.annotation
  * Types are known by name, not by class: `context.aggregate.Name`, the class's simple name unless [Name] gives
  * another. Renaming a type changes that name, and the log keeps the old one in history. Listing the old name here
  * keeps that history readable: a stored event under a former name is read as this type, and a subscription that
- * filters on either name matches both. For a command, the log records the name with each commit, and a request
- * retried after the rename is still recognized as the same command.
+ * filters on either name matches both. For a command, the log records the name with each commit, a request retried
+ * after the rename is still recognized as the same command, and sagas derive request ids from the **first** alias
+ * listed here (or the current name when there are no aliases). Across chained renames, always append newer former
+ * names at the end — never reorder, prepend, or remove the first alias — so redelivered commits keep deriving the
+ * same request ids.
  *
  * A value without a dot is a former name within the same aggregate (`context.aggregate.value`); a value with dots is
  * a full type name, for a type that moved from another aggregate or context. The model processor rejects a blank

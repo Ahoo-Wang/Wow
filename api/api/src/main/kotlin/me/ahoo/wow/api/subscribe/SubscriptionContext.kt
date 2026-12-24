@@ -98,9 +98,10 @@ interface SubscriptionContext {
 
     /**
      * The idempotency key of this call of the handler, the one key an outside call takes: [executionId] for a handler
-     * of the whole stream, `executionId:eventIndex` for a handler of one event of the stream
-     * ([StateTypedEvent.eventIndex]). Stable across every time the same commit is handled again, so a payment gateway,
-     * say, takes the same call once.
+     * of the whole stream, `executionId:position` for a handler of one event of the stream, where `position` is the
+     * event's 0-based position in the stored commit (counting retired events skipped when decoding, equal to
+     * [StateTypedEvent.eventIndex] when none were retired). Stable across every time the same commit is handled again,
+     * so a payment gateway, say, takes the same call once.
      */
     val invocationKey: String
         get() = executionId.toString()
@@ -129,12 +130,14 @@ interface SubscriptionContext {
  *   [CommandRequest.aggregateId], else none: a creation whose id the target's admission gives, the id of the aggregate the
  *   request already created when it is handled again, so the target keeps the first one;
  * - its id and request id are name-based on [executionId] (and, for a receipt, the receipt's command), the target, the
- *   command's class and, when the request gives a [CommandRequest.requestId], that business key: the order the handler
- *   builds them in does not matter. A request without one is the only one of its class to its target in this
- *   execution: a handler that sends several commands of one class to one target gives each a business key (the item
- *   it reserves), or the handler fails unrecoverable. A key tells apart the commands of one call of a handler of each
- *   event, of one handling otherwise: each call's commands also carry the index of its event in the stream. A business
- *   key handled again with another body is the same request: its target answers it with the first one's commit;
+ *   command's stable wire name (its first `@Alias` when declared, else its current name, or its system name) and, when
+ *   the request gives a [CommandRequest.requestId], that business key: the order the handler builds them in, and
+ *   renaming or moving the command class with `@Alias` or `@Name`, do not change it. A request without one is the only
+ *   one of its command type to its target in this execution: a handler that sends several commands of one type to one
+ *   target gives each a business key (the item it reserves), or the handler fails unrecoverable. A key tells apart the
+ *   commands of one call of a handler of each event, of one handling otherwise: each call's commands also carry the
+ *   event's 0-based position in the stored commit (counting any earlier retired events). A business key handled again
+ *   with another body is the same request: its target answers it with the first one's commit;
  * - its scope is the scope of [CommandRequest.targetScope], else the commit's (the receipt's command's): a target that
  *   names only a tenant, as `to(ref)` does, keeps the commit's, so an aggregate it creates
  *   belongs to the owner the chain acts for; its operator is the commit's, and its causation links it to the commit
