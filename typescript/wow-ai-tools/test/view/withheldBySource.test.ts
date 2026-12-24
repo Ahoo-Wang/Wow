@@ -138,7 +138,7 @@ function closed({
 }: {
   readonly definition?: DataViewDefinition;
   readonly board?: Partial<DashboardViewConfig>;
-  readonly describe?: () => Promise<ReturnType<typeof read>>;
+  readonly describe?: (() => Promise<ReturnType<typeof read>>) | null;
   readonly answer?: Promise<void>;
   readonly environment?: RuntimeEnvironment;
 } = {}) {
@@ -148,7 +148,7 @@ function closed({
       {
         definition,
         source: testSource({
-          describe,
+          ...(describe ? { describe } : {}),
           aggregate: () =>
             answer.then(() => ({ rows: [{ g: 'A', orders: 2 }] })) as never,
           paged: () =>
@@ -345,9 +345,52 @@ describe('a field only the source marks, in a view nobody has opened', () => {
       { op: 'eq', field: 'customer', withheld: true },
       { op: 'eq', field: 'place.phone', withheld: true },
       { op: 'eq', field: 'place.tel', withheld: true },
-      { op: 'eq', field: 'place.hall', value: 'Ada' },
+      { op: 'eq', field: 'place.hall', withheld: true },
     ]);
   });
+
+  it.each<[string, (() => Promise<ReturnType<typeof read>>) | null, object]>([
+    ['fails', () => Promise.reject(new Error('down')), { value: 'Ada' }],
+    ['never answers', () => new Promise(() => {}), { value: 'Ada' }],
+    ['does not describe itself', null, { value: 'Ada' }],
+    [
+      'marks nothing',
+      () => Promise.resolve(read(ordersDescriptor())),
+      { value: 'Ada' },
+    ],
+    ['marks it', () => Promise.resolve(described()), { withheld: true }],
+  ])(
+    'has a condition shown in the schema by the paths its definition lists alone, where the source %s',
+    async (_does, describe, listed) => {
+      const { environment, advance } = testEnvironment();
+      const { call } = closed({ describe, environment });
+      const asked = call('catalog_discover', {
+        action: 'view_schema',
+        definitionId: 'orders',
+      });
+      const answered = vi.fn();
+      void asked.then(answered);
+      await vi.waitFor(() => {
+        advance(10_000);
+        expect(answered).toHaveBeenCalled();
+      });
+      const { metrics } = await asked;
+      expect(metrics).toMatchObject(
+        [
+          ['buyer', listed],
+          ['customer', { withheld: true }],
+          ['place.phone', { withheld: true }],
+          ['place.tel', { withheld: true }],
+          ['place.hall', { withheld: true }],
+        ].map(([field, says]) => ({
+          metric: { filter: { field, ...(says as object) } },
+        })),
+      );
+      expect(JSON.stringify(metrics).match(/Ada/g) ?? []).toHaveLength(
+        'value' in listed ? 1 : 0,
+      );
+    },
+  );
 
   it('has no values looked up by its definition', async () => {
     const { call, describe } = closed();

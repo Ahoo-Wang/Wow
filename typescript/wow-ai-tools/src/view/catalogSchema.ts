@@ -26,6 +26,7 @@ import {
 } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
+import { collectDefinitionFields, currentPath } from './definitionFields.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { unknownDefinition } from './unknownDefinition.js';
 import { withheldOrUnnamed } from './withheldConditions.js';
@@ -142,6 +143,7 @@ export function describeDataDefinition(
   hostWords?: TextWords,
 ): ToolJsonObject {
   const permissions = engine.permissions(def.id);
+  const listedPaths = collectDefinitionFields(def.fields);
   return toToolJsonObject({
     ok: true,
     id: def.id,
@@ -177,7 +179,12 @@ export function describeDataDefinition(
           elements: def.analysis.elements ?? [],
         }
       : null,
-    metrics: maskConditions(def.metrics ?? [], withheldOrUnnamed(def)),
+    // A definition lists only some of its dataset's fields (not those the
+    // host hides): a condition on another one cannot be judged here, so it
+    // is masked. An element's fields are listed by their path.
+    metrics: maskConditions(def.metrics ?? [], withheldOrUnnamed(def), {
+      listed: path => listedPaths.has(currentPath(def, path)),
+    }),
     access: def.access ?? null,
     fields: def.fields.map(field =>
       describeField(field, def, engine, words, hostWords),
