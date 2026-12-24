@@ -32,6 +32,7 @@ import type {
   ViewRuntimeState,
 } from '../runtime/index.js';
 import { listenerSet } from '../runtime/listeners.js';
+import { pendingBesides } from '../runtime/pending.js';
 import { refreshIntervalOf } from '../runtime/refreshTimer.js';
 import { useViewRuntime } from './useViewRuntime.js';
 import { settleOpenConditions } from './openConditions.js';
@@ -221,16 +222,19 @@ export function useAutoRefresh(
           (runtime as unknown as DashboardRuntime).setRefreshInterval(next);
           return;
         }
-        // Choosing runs the draft, so an open, empty condition says so.
-        settleOpenConditions(runtime);
-        const current = runtime.getSnapshot().draft.refresh;
-        runtime.edit({
+        const snapshot = runtime.getSnapshot();
+        const current = snapshot.draft.refresh;
+        const patch = {
           refresh: {
             ...(isPlainObject(current) ? current : {}),
             interval: next,
           },
-        });
-        runtime.apply();
+        };
+        const others = pendingBesides(snapshot, patch);
+        // Choosing runs the draft when nothing else waits, so an open, empty condition says so.
+        if (!others) settleOpenConditions(runtime);
+        runtime.edit(patch);
+        if (!others) runtime.apply();
       },
       [runtime],
     ),
