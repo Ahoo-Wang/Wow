@@ -168,22 +168,30 @@ export interface FamilyProps<D> {
   zoomFor?: unknown;
 }
 
+/** Looks up a column by its alias, returning `undefined` for an unset alias. */
+export function columnLookup(
+  columns: readonly AnalysisColumnView[] | undefined,
+): (alias: string | undefined) => AnalysisColumnView | undefined {
+  const byAlias = new Map(
+    (columns ?? []).map(column => [column.alias, column]),
+  );
+  return alias => (alias === undefined ? undefined : byAlias.get(alias));
+}
+
 export function useValueLabel(
   columns: readonly AnalysisColumnView[] | undefined,
 ): ValueLabel {
   const display = useSurfaceDisplay();
   const messages = useViewMessages();
   return useMemo(() => {
-    const byAlias = new Map(
-      (columns ?? []).map(column => [column.alias, column]),
-    );
+    const columnOf = columnLookup(columns);
     // As the analysis table shows the same value: the bucket of records with
     // no value in the surface's words, a number band as the band,
     // what the field's kind names next, then a number in its format and a
     // boolean in words, all in the surface's language. A band is short
     // already, so the axis and the tooltip read it alike.
     return (alias, value, compact, currency) => {
-      const column = alias === undefined ? undefined : byAlias.get(alias);
+      const column = columnOf(alias);
       const format =
         currency !== undefined
           ? inCurrency(column?.numberFormat, currency)
@@ -223,12 +231,10 @@ export function useSeriesName(
 ): SeriesName {
   const messages = useViewMessages();
   return useMemo(() => {
-    const byAlias = new Map(
-      (columns ?? []).map(column => [column.alias, column]),
-    );
+    const columnOf = columnLookup(columns);
     return (alias, value) => {
       const shown = label(alias, value);
-      const column = alias === undefined ? undefined : byAlias.get(alias);
+      const column = columnOf(alias);
       // An answer the field names itself (「新客」「老客」) needs no field.
       const named = column?.options?.some(
         option => option.value === String(value),
@@ -265,13 +271,10 @@ export function useFilledNote(
 ): FilledNote {
   const messages = useViewMessages();
   return useMemo(() => {
-    const byAlias = new Map(
-      (columns ?? []).map(column => [column.alias, column]),
-    );
+    const columnOf = columnLookup(columns);
     return (alias, value, metric) => {
-      const axis = alias === undefined ? undefined : byAlias.get(alias);
-      const conditioned =
-        metric !== undefined && byAlias.get(metric)?.condition !== undefined;
+      const axis = columnOf(alias);
+      const conditioned = columnOf(metric)?.condition !== undefined;
       if (axis?.dense && conditioned) return value;
       const unit = axis?.dateUnit;
       return messages.label(
@@ -304,12 +307,9 @@ export function useChangeAmount(
   const messages = useViewMessages();
   const { locale } = useSurfaceDisplay();
   return useMemo(() => {
-    const byAlias = new Map(
-      (columns ?? []).map(column => [column.alias, column]),
-    );
+    const columnOf = columnLookup(columns);
     return (alias, delta, currency) => {
-      const format =
-        alias === undefined ? undefined : byAlias.get(alias)?.numberFormat;
+      const format = columnOf(alias)?.numberFormat;
       return format?.style === 'percent'
         ? pointsText(delta, format, locale, messages)
         : `${delta > 0 ? '+' : ''}${label(alias, delta, undefined, currency)}`;
@@ -334,11 +334,9 @@ export function useAdds(
   columns: readonly AnalysisColumnView[] | undefined,
 ): (alias: string | undefined) => boolean {
   return useMemo(() => {
-    const byAlias = new Map(
-      (columns ?? []).map(column => [column.alias, column]),
-    );
+    const columnOf = columnLookup(columns);
     return alias => {
-      const fn = alias === undefined ? undefined : byAlias.get(alias)?.function;
+      const fn = columnOf(alias)?.function;
       return (
         fn === AggregationMetricTypes.COUNT || fn === AggregationFunctions.SUM
       );
@@ -360,11 +358,9 @@ export function useColumnTitle(
 ): ColumnTitle {
   const messages = useViewMessages();
   return useMemo(() => {
-    const byAlias = new Map(
-      (columns ?? []).map(column => [column.alias, column]),
-    );
+    const columnOf = columnLookup(columns);
     return alias => {
-      const column = alias === undefined ? undefined : byAlias.get(alias);
+      const column = columnOf(alias);
       return column && columnTitle(column, messages);
     };
   }, [columns, messages]);
@@ -408,13 +404,8 @@ export function useToneOf(
   columns: readonly AnalysisColumnView[] | undefined,
 ): ToneOf {
   return useMemo(() => {
-    const byAlias = new Map(
-      (columns ?? []).map(column => [column.alias, column]),
-    );
+    const columnOf = columnLookup(columns);
     return (alias, value) =>
-      alias === undefined
-        ? undefined
-        : byAlias.get(alias)?.options?.find(option => option.value === value)
-            ?.tone;
+      columnOf(alias)?.options?.find(option => option.value === value)?.tone;
   }, [columns]);
 }

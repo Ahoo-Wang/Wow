@@ -18,7 +18,13 @@ import {
   cartesianOption,
   type CartesianContext,
 } from '../src/ui/charts/cartesianOption.js';
-import { TITLE_GAP_UNDER, categoryFit } from '../src/ui/charts/cartesianFit.js';
+import {
+  TITLE_GAP_UNDER,
+  cartesianFit,
+  categoryFit,
+} from '../src/ui/charts/cartesianFit.js';
+import { cartesianPlan } from '../src/ui/charts/cartesianPlan.js';
+import { merged } from '../src/ui/charts/optionMerge.js';
 import { measureText } from '../src/ui/charts/measure.js';
 import { CHART_FALLBACK, type ChartTheme } from '../src/ui/charts/theme.js';
 import { escapeHtml, tooltipHtml } from '../src/ui/charts/tooltip.js';
@@ -363,17 +369,32 @@ describe('cartesianOption: a bar chart', () => {
   });
 
   it('keeps room on the value side for the widest label (audit P0-5)', () => {
+    const drawn = (spec: ChartSpec) => {
+      const ctx = context(spec);
+      return merged(
+        cartesianOption(data, ctx, theme),
+        cartesianFit(cartesianPlan(data, ctx), 600, 320, text =>
+          measureText(text, 'Geist'),
+        ),
+      ) as Loose;
+    };
+    // `optionOf` itself writes the plain resting margin; `cartesianFit`
+    // supplies the label room before the first paint.
+    expect(optionOf(bar({ orientation: 'horizontal' })).grid).toMatchObject({
+      right: 16,
+      top: 16,
+    });
     // On its side the labels run past the bars' ends to the right: the
     // longest bar's label used to cross the frame, 「59.6万」 read 「59.6」.
-    const sideways = optionOf(bar({ orientation: 'horizontal' }));
+    const sideways = drawn(bar({ orientation: 'horizontal' }));
     const widest = measureText('short total=30', 'Geist');
     expect(sideways.grid.right).toBeGreaterThanOrEqual(widest + 5);
     // Upright, a line of text over the tallest bar.
-    const upright = optionOf(bar());
+    const upright = drawn(bar());
     expect(upright.grid.right).toBe(16);
     expect(upright.grid.top).toBeGreaterThanOrEqual(24);
     // Nothing written, nothing to keep room for.
-    const quiet = optionOf({
+    const quiet = drawn({
       ...bar({ orientation: 'horizontal' }),
       labels: false,
     });
@@ -381,7 +402,7 @@ describe('cartesianOption: a bar chart', () => {
     expect(quiet.grid.top).toBe(16);
     // A stack writes its parts inside and its total past the end: the room
     // is the total's.
-    const stacked = optionOf(
+    const stacked = drawn(
       bar({
         orientation: 'horizontal',
         series: [
