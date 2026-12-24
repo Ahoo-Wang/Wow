@@ -62,13 +62,19 @@ internal class DerivedRequests(private val handler: String) {
      * [commandType] (in that call) and it, or one before it, gives no business key: their ids would hang on the order
      * the handler builds them in.
      */
-    fun next(ref: AggregateRef, commandType: Class<*>, requestId: String? = null, event: Int? = null): String {
+    fun next(
+        ref: AggregateRef,
+        commandType: String,
+        requestId: String? = null,
+        event: Int? = null,
+        commandLabel: String = commandType,
+    ): String {
         val key = keyOf(ref, commandType).let { key -> event?.let { inEvent(it, key) } ?: key }
         val after = sent.compute(key) { _, before -> (before ?: Sent.NONE).and(keyed = requestId != null) }!!
         if (after.count > 1 && after.unkeyed) {
             val where = event?.let { " in its call for event $it" }.orEmpty()
             throw Misuse.Argument(
-                "$handler derives more than one ${commandType.name} to $ref$where, not each with a request id of its own: " +
+                "$handler derives more than one $commandLabel to $ref$where, not each with a request id of its own: " +
                     "their ids would hang on the order it builds them in, and handling the commit again could answer " +
                     "one with another's commit. Give each a CommandRequest.requestId, a business key such as the item " +
                     "it is about.",
@@ -92,7 +98,7 @@ internal class DerivedRequests(private val handler: String) {
      * occurrence among the requests of that key, type and target. Requests of two keys never take each other's id,
      * whatever order the handler makes them in.
      */
-    fun nextScheduled(ref: AggregateRef, commandType: Class<*>, key: String, requestId: String? = null): String =
+    fun nextScheduled(ref: AggregateRef, commandType: String, key: String, requestId: String? = null): String =
         scheduled(
             key,
             requestId?.let(::keyed) ?: occurrence(
@@ -108,9 +114,9 @@ internal class DerivedRequests(private val handler: String) {
         private const val EVENT = "event"
         private const val SCHEDULE = "schedule"
 
-        /** What a request asks: its target and its command type. */
-        fun keyOf(ref: AggregateRef, commandType: Class<*>): String =
-            DerivedIds.encoded(ref.type.context, ref.type.name, ref.tenantId, ref.id, commandType.name)
+        /** What a request asks: its target and its stable command type name. */
+        fun keyOf(ref: AggregateRef, commandType: String): String =
+            DerivedIds.encoded(ref.type.context, ref.type.name, ref.tenantId, ref.id, commandType)
 
         /**
          * What tells a request from the others of its target and type: its business key [requestId] ([keyed]), else

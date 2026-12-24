@@ -66,7 +66,9 @@ class DerivedIdentityTest {
     fun `distinct targets and command types are distinct keys, the separators in their names included`() {
         val names = strings(2).filter { it.isNotBlank() }
         val targets = names.flatMap { tenant -> names.map { id -> type.ref(tenant, id) } } + type.unassigned("t")
-        val keys = targets.flatMap { ref -> listOf(Charge::class.java, Refund::class.java).map { ref to it } }
+        val keys = targets.flatMap { ref ->
+            listOf("billing.invoice.Charge", "billing.invoice.Refund").map { ref to it }
+        }
         keys.map { (ref, command) -> DerivedRequests.keyOf(ref, command) }.toSet().size.assert().isEqualTo(keys.size)
     }
 
@@ -77,14 +79,14 @@ class DerivedIdentityTest {
         named.isAssigned.assert().isTrue()
         val first = DerivedRequests("handler").let {
             listOf(
-                it.next(unassigned, Charge::class.java),
-                it.next(named, Charge::class.java)
+                it.next(unassigned, "billing.invoice.Charge"),
+                it.next(named, "billing.invoice.Charge")
             )
         }
         val again = DerivedRequests("handler").let {
             listOf(
-                it.next(named, Charge::class.java),
-                it.next(unassigned, Charge::class.java)
+                it.next(named, "billing.invoice.Charge"),
+                it.next(unassigned, "billing.invoice.Charge")
             )
         }
         // Each target's first request, whichever the handler built first.

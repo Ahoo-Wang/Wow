@@ -174,9 +174,10 @@ class ExecutionSagaContext @InternalWowApi constructor(
          * of the same commit by the same subscription, whatever else the handler derives:
          * - [requestId], the business key the request gives ([CommandRequest.requestId]), or `null` for the only
          *   command of its type to its target;
-         * - [eventIndex], for a command of a handler of each event, the index in the stream of the event its call was
-         *   for, as its [me.ahoo.wow.api.subscribe.StateTypedEvent.eventIndex] gives it; `null` for a handler of the
-         *   whole stream, a receipt's or a job's. Never negative.
+         * - [eventIndex], for a command of a handler of each event, the 0-based stored position in the commit of the
+         *   event its call was for (counting earlier retired events on own-context logs; equal to
+         *   [me.ahoo.wow.api.subscribe.StateTypedEvent.eventIndex] when none were retired); `null` for a handler of
+         *   the whole stream, a receipt's or a job's. Never negative.
          */
         @JvmStatic
         @JvmOverloads
@@ -188,7 +189,8 @@ class ExecutionSagaContext @InternalWowApi constructor(
             eventIndex: Int? = null,
         ): String {
             require(eventIndex == null || eventIndex >= 0) { "An event's index is never negative." }
-            return derivedIdOf(execution, target, commandType, DerivedRequests.discriminatorOf(requestId, eventIndex))
+            val name = resolveDerivedName(target.type, commandType, CommandTypes.NONE)
+            return derivedIdOf(execution, target, name, DerivedRequests.discriminatorOf(requestId, eventIndex))
         }
 
         /**
@@ -207,15 +209,16 @@ class ExecutionSagaContext @InternalWowApi constructor(
             occurrence: Int = 0,
         ): String {
             require(occurrence >= 0) { "An occurrence is never negative." }
+            val name = resolveDerivedName(ref.type, commandType, CommandTypes.NONE)
             return derivedIdOf(
                 execution,
                 ref,
-                commandType,
+                name,
                 DerivedRequests.scheduled(key, DerivedRequests.occurrence(occurrence)),
             )
         }
 
-        private fun derivedIdOf(execution: ExecutionId, ref: AggregateRef, commandType: Class<*>, key: String): String =
+        private fun derivedIdOf(execution: ExecutionId, ref: AggregateRef, commandType: String, key: String): String =
             DerivedIds.idOf(
                 DerivedIds.encoded(
                     DERIVED,
@@ -262,7 +265,7 @@ internal class SagaDerivation(
     private val operator: Operator?,
     private val sends: SagaSends?,
     private val drawn: DrawnIds,
-    private val idOf: (AggregateRef, Class<*>, String) -> String,
+    private val idOf: (AggregateRef, String, String) -> String,
 ) {
     private val derived = DerivedRequests(executionId.subscription)
 
@@ -306,25 +309,28 @@ internal class SagaDerivation(
         event: Int? = synchronized(events) { events[request]?.removeFirstOrNull() },
     ): Command<*> {
         val target = request.derivedTarget(executionId.subscription, tenantId, commandTypes)
+        val type = resolveDerivedName(target.type, request.command.javaClass, commandTypes)
         return derive(
             target,
             request.command,
-            derived.next(target, request.command.javaClass, request.requestId, event),
+            type,
+            derived.next(target, type, request.requestId, event, request.command.javaClass.name),
             request.expectedVersion,
             request.targetScope?.scope,
         )
     }
 
-    /** The command of [body] to [ref], its id [idOf] the target, the body's type and its [discriminator]. */
+    /** The command of [body] to [ref], its id [idOf] the target, its stable [commandType] and its [discriminator]. */
     private fun derive(
         ref: AggregateRef,
         body: Any,
+        commandType: String,
         discriminator: String,
         expectedVersion: Int? = null,
         targetScope: Scope? = null,
     ): Command<*> {
         requireUse(!ref.isAssigned || !drawn.drew(ref.id)) { drawnTarget(ref, body) }
-        val id = idOf(ref, body.javaClass, discriminator)
+        val id = idOf(ref, commandType, discriminator)
         return Command(
             id = id,
             requestId = id,
@@ -354,10 +360,12 @@ internal class SagaDerivation(
         )
         // A CommandRequest holds no SetSchedule, so a processor never schedules a schedule.
         val body = SetSchedule(key, rule, type, codec.commandBody(target.type, type, command, commandTypes::classOf))
+        val derivedType = resolveDerivedName(target.type, body.javaClass, commandTypes)
         recorded += derive(
             target,
             body,
-            derived.nextScheduled(target, body.javaClass, key, request.requestId),
+            derivedType,
+            derived.nextScheduled(target, derivedType, key, request.requestId),
             targetScope = request.targetScope?.scope,
         )
     }
@@ -372,7 +380,8 @@ internal class SagaDerivation(
 
     fun cancel(key: String, target: AggregateRef) {
         val body = CancelSchedule(key)
-        recorded += derive(target, body, derived.nextScheduled(target, body.javaClass, key))
+        val derivedType = resolveDerivedName(target.type, body.javaClass, commandTypes)
+        recorded += derive(target, body, derivedType, derived.nextScheduled(target, derivedType, key))
     }
 
     /**

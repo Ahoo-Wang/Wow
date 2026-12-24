@@ -135,4 +135,46 @@ class CommandIndexTest {
             .assert().isEqualTo("acme.billing")
         dotted.contextOf("unknown.agg.Cmd").assert().isNull()
     }
+
+    class Renamed
+    class Moved
+
+    @Test
+    fun `derivedNameOf picks the first alias qualified by target, or the full alias when dotted, or the wire name`() {
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "peer",
+                    aggregates = listOf(
+                        aggregate(
+                            "alpha",
+                            listOf(
+                                CommandManifest("Refresh", schema = schema),
+                                CommandManifest(
+                                    "Renamed",
+                                    aliases = listOf("FirstOld", "SecondOld"),
+                                    schema = Manifest.schemaRef("peer.alpha.Renamed"),
+                                ),
+                                CommandManifest(
+                                    "Moved",
+                                    aliases = listOf("legacy.old.Move", "EarlierMove"),
+                                    schema = Manifest.schemaRef("peer.alpha.Moved"),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            defs = defs + mapOf(
+                "peer.alpha.Renamed" to mapOf("type" to "object", CLASS_KEYWORD to Renamed::class.java.name),
+                "peer.alpha.Moved" to mapOf("type" to "object", CLASS_KEYWORD to Moved::class.java.name),
+            ),
+        )
+        val aliased = CommandIndex(listOf(manifest))
+        aliased.derivedNameOf("peer.alpha", Refresh::class.java).assert().isEqualTo("peer.alpha.Refresh")
+        aliased.derivedNameOf("peer.alpha", Renamed::class.java).assert().isEqualTo("peer.alpha.FirstOld")
+        aliased.derivedNameOf("peer.alpha", Moved::class.java).assert().isEqualTo("legacy.old.Move")
+        aliased.derivedNameOf("peer.beta", Renamed::class.java).assert().isNull()
+        aliased.derivedNameOf("peer.alpha", String::class.java).assert().isNull()
+    }
 }

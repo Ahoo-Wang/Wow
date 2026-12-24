@@ -41,8 +41,8 @@ The only ordering guarantee is per aggregate, within one subscription. A project
 
 A subscription delivers each entry at least once. During a hand-over, the old and the new owner of a partition may briefly handle the same entries. Wow does not fence them off; it makes repeating safe instead:
 
-- Each handler call has a deterministic **execution id**: the subscription (its context and name, since a name is unique within its context alone), aggregate and version. An external call takes the context's `invocationKey` as its idempotency key: the execution id, and the event's index for a handler of each event. Its text escapes the separators a name holds (a `/` in a tenant or an id, a `:` in a subscription's name, and `%`), so two executions never share a key.
-- A command a saga sends has a request id derived from that execution id, its target and its command type, so sending it twice commits it once, whatever order the saga derives its commands in.
+- Each handler call has a deterministic **execution id**: the subscription (its context and name, since a name is unique within its context alone), aggregate and version. An external call takes the context's `invocationKey` as its idempotency key: the execution id, and the event's stored position in the commit (counting earlier retired events on own-context logs) for a handler of each event. Its text escapes the separators a name holds (a `/` in a tenant or an id, a `:` in a subscription's name, and `%`), so two executions never share a key.
+- A command a saga sends has a request id derived from that execution id, its target and its command's stable wire name (its first `@Alias`, else its current name, or its system name), so sending it twice commits it once, whatever order the saga derives its commands in and even after the command class is renamed with `@Alias` or moved.
 - A projection writes guarded by the version it has applied.
 - A checkpoint only moves forward, and recording a failure is idempotent.
 

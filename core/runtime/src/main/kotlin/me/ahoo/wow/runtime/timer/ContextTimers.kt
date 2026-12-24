@@ -56,6 +56,13 @@ internal class ContextCommandTypes(models: Collection<AggregateModel<*>>, privat
         return contracts.commands.commandTypeOf(target.toString(), command)
     }
 
+    override fun derivedNameOf(target: AggregateType, command: Class<*>): String? {
+        models[target]?.let { model ->
+            return model.commandTypes.firstOrNull { it.type == command }?.let { it.aliases.firstOrNull() ?: it.name }
+        }
+        return contracts.commands.derivedNameOf(target.toString(), command)
+    }
+
     /**
      * The aggregate types that decide [command]: the context's models that decide it, and every
      * aggregate of the service's Manifest and the peer contracts that lists its schema.
