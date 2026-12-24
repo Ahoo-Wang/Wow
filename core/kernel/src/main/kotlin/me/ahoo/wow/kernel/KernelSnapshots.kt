@@ -46,7 +46,7 @@ private val logger = KotlinLogging.logger {}
  * gives no answer within [timeout], it is cancelled and null is returned so the log is streamed alone: the reader's
  * store is the log's, so reading the snapshot apart would wait on the same store again. Each is counted with
  * [ObservedEvent.StoreFellBack], `failed` or `timed-out`, and the first of each outage is logged as a warning
- * ([OutageWarnings]).
+ * ([OutageWarnings]). A snapshot the caller `discards` is returned all the same, its load observed as discarded.
  */
 internal class SnapshotTailReads(
     private val log: EventLog,
@@ -56,19 +56,20 @@ internal class SnapshotTailReads(
 ) {
     private val warnings = OutageWarnings("a read answers")
 
-    suspend fun read(ref: AggregateRef, snapshots: SnapshotStore, earlier: Int): SnapshotTail? {
-        val reader = readers(ref.type) ?: return readApart(ref, snapshots, earlier)
+    suspend fun read(
+        ref: AggregateRef,
+        snapshots: TolerantSnapshots,
+        earlier: Int,
+        discards: (SnapshotRecord) -> Boolean,
+    ): SnapshotTail? {
+        val reader = readers(ref.type) ?: return readApart(ref, snapshots, earlier, discards)
         val started = System.nanoTime()
         try {
             // Null only when this read's own deadline passed: a caller's cancellation is thrown on.
             withTimeoutOrNull(timeout) { reader.readWithSnapshot(ref, earlier) }?.let {
+                val elapsed = System.nanoTime() - started
                 warnings.answered()
-                val outcome = if (it.snapshot != null) {
-                    ObservedEvent.SnapshotLoaded.Outcome.HIT
-                } else {
-                    ObservedEvent.SnapshotLoaded.Outcome.MISS
-                }
-                observer.observed(ObservedEvent.SnapshotLoaded(ref.type, outcome, System.nanoTime() - started))
+                observer.observed(ObservedEvent.SnapshotLoaded(ref.type, outcomeOf(it.snapshot, discards), elapsed))
                 return it
             }
             observer.observed(
@@ -102,12 +103,17 @@ internal class SnapshotTailReads(
                 "Reading the snapshot of $ref with its tail in one round trip failed: reading them apart."
             }
         }
-        return readApart(ref, snapshots, earlier)
+        return readApart(ref, snapshots, earlier, discards)
     }
 
-    private suspend fun readApart(ref: AggregateRef, snapshots: SnapshotStore, earlier: Int): SnapshotTail? {
+    private suspend fun readApart(
+        ref: AggregateRef,
+        snapshots: TolerantSnapshots,
+        earlier: Int,
+        discards: (SnapshotRecord) -> Boolean,
+    ): SnapshotTail? {
         require(earlier >= 0) { "At most a non-negative number of earlier requests." }
-        val snapshot = snapshots.load(ref) ?: return null
+        val snapshot = snapshots.load(ref, discards) ?: return null
         return SnapshotTail(snapshot, log.readTail(ref, snapshot.version, earlier))
     }
 
@@ -129,21 +135,30 @@ internal class SnapshotTailReads(
  * answer lately) is none at once, counted as skipped. Each failure is counted with [ObservedEvent.StoreFellBack], and
  * the first of each outage is logged as a warning ([OutageWarnings]): a store that is down fails every load. A
  * [loadAll] is one call under one [timeout], and a call that fails, times out or is skipped is none for each of its
- * refs, each counted as its own load would be.
+ * refs, each counted as its own load would be. A snapshot that [discards] tells, or the caller's own of [load], is
+ * returned all the same, and its load observed as discarded: who asked for it replays the log.
  */
 internal class TolerantSnapshots(
     private val store: SnapshotStore,
     private val observer: Observer,
     private val timeout: Duration = KernelOptions.DEFAULT_SNAPSHOT_LOAD_TIMEOUT,
+    private val discards: (SnapshotRecord) -> Boolean = { false },
 ) : SnapshotStore by store {
     private val warnings = OutageWarnings("a load succeeds")
 
-    override suspend fun load(ref: AggregateRef): SnapshotRecord? = loadTolerant(ref) { store.load(ref) }
+    override suspend fun load(ref: AggregateRef): SnapshotRecord? = load(ref, discards)
 
     override suspend fun load(ref: AggregateRef, consistency: ReadConsistency): SnapshotRecord? =
-        loadTolerant(ref) { store.load(ref, consistency) }
+        loadTolerant(ref, discards) { store.load(ref, consistency) }
 
-    private suspend fun loadTolerant(ref: AggregateRef, read: suspend () -> SnapshotRecord?): SnapshotRecord? {
+    suspend fun load(ref: AggregateRef, discards: (SnapshotRecord) -> Boolean): SnapshotRecord? =
+        loadTolerant(ref, discards) { store.load(ref) }
+
+    private suspend fun loadTolerant(
+        ref: AggregateRef,
+        discards: (SnapshotRecord) -> Boolean,
+        read: suspend () -> SnapshotRecord?,
+    ): SnapshotRecord? {
         val started = System.nanoTime()
         return try {
             // Null only when this load's own deadline passed: a caller's cancellation is thrown on.
@@ -158,12 +173,9 @@ internal class TolerantSnapshots(
                 }
             } else {
                 warnings.answered()
-                val outcome = if (loaded.snapshot != null) {
-                    ObservedEvent.SnapshotLoaded.Outcome.HIT
-                } else {
-                    ObservedEvent.SnapshotLoaded.Outcome.MISS
-                }
-                observer.observed(ObservedEvent.SnapshotLoaded(ref.type, outcome, elapsed))
+                observer.observed(
+                    ObservedEvent.SnapshotLoaded(ref.type, outcomeOf(loaded.snapshot, discards), elapsed),
+                )
                 loaded.snapshot
             }
         } catch (cancelled: CancellationException) {
@@ -222,11 +234,7 @@ internal class TolerantSnapshots(
             } else {
                 warnings.answered()
                 refs.distinct().forEach { ref ->
-                    val outcome = if (ref in loaded.snapshots) {
-                        ObservedEvent.SnapshotLoaded.Outcome.HIT
-                    } else {
-                        ObservedEvent.SnapshotLoaded.Outcome.MISS
-                    }
+                    val outcome = outcomeOf(loaded.snapshots[ref], discards)
                     observer.observed(ObservedEvent.SnapshotLoaded(ref.type, outcome, elapsed))
                 }
                 loaded.snapshots
@@ -301,6 +309,16 @@ internal class TolerantSnapshots(
     private class LoadedAll(val snapshots: Map<AggregateRef, SnapshotRecord>)
 }
 
+/** How a load that answered [snapshot] ended: one that [discards] tells is not gone on from. */
+private fun outcomeOf(
+    snapshot: SnapshotRecord?,
+    discards: (SnapshotRecord) -> Boolean,
+): ObservedEvent.SnapshotLoaded.Outcome = when {
+    snapshot == null -> ObservedEvent.SnapshotLoaded.Outcome.MISS
+    discards(snapshot) -> ObservedEvent.SnapshotLoaded.Outcome.DISCARDED
+    else -> ObservedEvent.SnapshotLoaded.Outcome.HIT
+}
+
 /**
  * A snapshot load its store's gate did not make, the store not answering lately: the cache-miss load
  * ([TolerantSnapshots]) replays the log at once, counted as skipped. [reason] says why, never a host. It carries no stack
@@ -339,21 +357,49 @@ internal class OutageWarnings(private val until: String) {
 }
 
 /**
- * The state [snapshot] holds, decoded, or null when it does not fit: written at another state revision
- * or for another state schema, computed without a field of its events this node reads ([EventCodec.lacksFields]), or not
- * decodable.
+ * Why this node does not go on from a snapshot, as the snapshot's header alone says, its state not decoded
+ * ([misfitOf]). [rewritten] says whether rewriting that one snapshot from the log helps: the next load on this node then
+ * goes on from it.
  */
+@InternalWowApi
+enum class SnapshotMisfit(val rewritten: Boolean) {
+    /** Written at another state revision: the rebuild of that revision's table writes it, not a load. */
+    REVISION(false),
+
+    /** Written for another state schema at the same revision. */
+    SCHEMA(true),
+
+    /**
+     * Computed without a field of its events that this node does not leave out itself ([EventCodec.lacksFields]), as far
+     * as it knows: one it reads, or one of a class or an event that has moved since, which no node leaves out by that
+     * name any more. This node's own state tells the fields by the names they have here.
+     */
+    LEFT_OUT(true),
+
+    /** Computed without more fields than a mark names, which no node accepts, the one that wrote it included. */
+    MANY_LEFT_OUT(false),
+}
+
+/** Why this node does not go on from [snapshot], one of [model]; null when it does, if the state decodes. */
+@InternalWowApi
+fun EventCodec.misfitOf(model: AggregateModel<*>, snapshot: SnapshotRecord): SnapshotMisfit? {
+    val fingerprint = snapshot.schemaFingerprint
+    return when {
+        snapshot.stateRevision != model.stateRevision -> SnapshotMisfit.REVISION
+        LeftOutFields.fingerprintOf(fingerprint) != stateSchemaFingerprint(model) -> SnapshotMisfit.SCHEMA
+        !lacksFields(model, snapshot) -> null
+        LeftOutFields.namesOf(fingerprint) == LeftOutFields.MANY -> SnapshotMisfit.MANY_LEFT_OUT
+        else -> SnapshotMisfit.LEFT_OUT
+    }
+}
+
+/** The state [snapshot] holds, decoded, or null when it does not fit ([misfitOf]) or does not decode. */
 internal fun <S : Any> EventCodec.fitting(model: AggregateModel<S>, snapshot: SnapshotRecord): S? {
-    if (snapshot.stateRevision != model.stateRevision) {
-        logger.debug { "The snapshot of ${snapshot.ref} is of state revision ${snapshot.stateRevision}; replaying its log." }
-        return null
-    }
-    if (LeftOutFields.fingerprintOf(snapshot.schemaFingerprint) != stateSchemaFingerprint(model)) {
-        logger.debug { "The snapshot of ${snapshot.ref} has another state schema; replaying its log." }
-        return null
-    }
-    if (lacksFields(model, snapshot)) {
-        logger.debug { "The snapshot of ${snapshot.ref} is ${snapshot.schemaFingerprint}; replaying its log." }
+    misfitOf(model, snapshot)?.let { misfit ->
+        logger.debug {
+            "The snapshot of ${snapshot.ref} does not fit ($misfit): state revision ${snapshot.stateRevision}, " +
+                "schema ${snapshot.schemaFingerprint}; replaying its log."
+        }
         return null
     }
     return try {

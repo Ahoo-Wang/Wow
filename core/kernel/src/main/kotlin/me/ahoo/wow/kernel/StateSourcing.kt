@@ -27,13 +27,14 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
-import kotlin.time.Duration
 
 /**
  * Where the [Kernel] gets an aggregate's committed state, and how the log's streams fold into it. On a cache miss, the
  * state comes from the aggregate's snapshot in [snapshots] and the log's tail after it when the snapshot fits the
  * model's state schema (03-log-and-snapshot.md §3), else from replaying the whole log. A snapshot is only a cache: one
- * that does not fit, or a store that fails, is logged and costs a full replay, never the command. The fold is the one
+ * that does not fit, or a store that fails, is logged and costs a full replay, never the command. One that does not fit
+ * for its fingerprint, and that the log is replayed in place of, is told to [discarded] before that replay, so also when
+ * the replay is refused as too long: rewritten, it fits ([SnapshotMisfit.rewritten]). The fold is the one
  * [StateHistory]'s reads use too.
  */
 internal class StateSourcing(
@@ -42,13 +43,18 @@ internal class StateSourcing(
     private val observer: Observer,
     snapshots: SnapshotStore?,
     snapshotTailReaders: (AggregateType) -> SnapshotTailReader?,
-    loadTimeout: Duration = KernelOptions.DEFAULT_SNAPSHOT_LOAD_TIMEOUT,
+    options: KernelOptions,
+    private val discarded: (AggregateRef) -> Unit,
 ) {
-    /** The snapshots a cache miss reads with the log's tail, a failing load, or one late past [loadTimeout], as none. */
-    private val loading: SnapshotStore? = snapshots?.let { TolerantSnapshots(it, observer, loadTimeout) }
+    /**
+     * The snapshots a cache miss reads with the log's tail, a failing load, or one late past
+     * [KernelOptions.snapshotLoadTimeout], as none.
+     */
+    private val loading: TolerantSnapshots? =
+        snapshots?.let { TolerantSnapshots(it, observer, options.snapshotLoadTimeout) }
 
-    /** How a cache miss reads the snapshot with the tail: in one round trip where the log can, within [loadTimeout]. */
-    private val snapshotTails = SnapshotTailReads(log, snapshotTailReaders, observer, loadTimeout)
+    /** How a cache miss reads the snapshot with the tail: in one round trip where the log can, within that timeout. */
+    private val snapshotTails = SnapshotTailReads(log, snapshotTailReaders, observer, options.snapshotLoadTimeout)
 
     /**
      * The aggregate's committed state, version and scope: cached, else from its snapshot and tail, else replayed;
@@ -65,9 +71,11 @@ internal class StateSourcing(
         }
         requests.loadedFromCache = false
         observer.observed(ObservedEvent.StateCache(ref.type.context, ObservedEvent.StateCache.Outcome.MISS))
-        val read = loading?.let { snapshotTails.read(ref, it, requests.earlier) }
+        val read = loading?.let { store ->
+            snapshotTails.read(ref, store, requests.earlier) { codec.misfitOf(model, it) != null }
+        }
         read?.snapshot?.let { snapshot ->
-            stateOf(model, snapshot)?.let { restored ->
+            startOf(model, snapshot)?.let { restored ->
                 fromSnapshot(model, snapshot, restored, read.tail.streams.asFlow())?.let { loaded ->
                     return requests.derived(loaded, read.tail)
                 }
@@ -109,7 +117,7 @@ internal class StateSourcing(
         committedBy: Long = Long.MAX_VALUE,
         maxReplay: Int = Int.MAX_VALUE,
     ): CachedState? {
-        val restored = stateOf(model, snapshot) ?: return null
+        val restored = startOf(model, snapshot) ?: return null
         return fromSnapshot(
             model,
             snapshot,
@@ -118,6 +126,15 @@ internal class StateSourcing(
             committedBy,
             maxReplay
         )
+    }
+
+    /** [stateOf], where the log is replayed when it is null: the snapshot is told to [discarded] if that helps. */
+    private fun <S : Any> startOf(model: AggregateModel<S>, snapshot: SnapshotRecord): CachedState? {
+        stateOf(model, snapshot)?.let { return it }
+        if (snapshot.ref.type == model.type && codec.misfitOf(model, snapshot)?.rewritten == true) {
+            discarded(snapshot.ref)
+        }
+        return null
     }
 
     /**

@@ -92,6 +92,7 @@ import kotlin.time.TimeSource
  *   a node of the claimed revision, else marked stale (or written at its own revision when missing) for the rebuild.
  *   The claim is read from the store before the rewrite and again after it, once for a request's ids and once for a
  *   page of the access walk ([RebuildPage]): a table claimed at another revision in between is marked rebuilding at it.
+ * - **Refreshes**: a snapshot a load replayed the log past is written again, one at a time ([SnapshotRefreshes]).
  *
  * It answers [rebuilding] for a type while the table of the store its queries read (its copy when it has one, else
  * its own store) is rebuilding or not backfilled, and [removedFrom] once that table's record says it was removed.
@@ -132,6 +133,8 @@ class SnapshotMaintenance(
     /** Where the rebuilds park the snapshots they cannot rewrite; none: a failure of one stops the run. */
     val skips: MaintenanceSkips? = null,
     private val time: TimeSource = TimeSource.Monotonic,
+    /** The aggregates the context's kernel offers, their snapshots written again from [start] until [stop]. */
+    private val refreshes: SnapshotRefreshes = SnapshotRefreshes(context),
 ) : SnapshotStatus {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
 
@@ -249,6 +252,7 @@ class SnapshotMaintenance(
 
     /** Runs [maintain] every interval in [scope], the first one an interval after [prepare], until [stop]. */
     fun start(scope: CoroutineScope) {
+        refreshes.start(scope) { ref -> models[ref.type]?.let { refresh(it, ref, codec, gate) } }
         loop = scope.launchLoop("snapshot maintenance of $context") {
             delay(options.maintenanceInterval)
             try {
@@ -271,6 +275,7 @@ class SnapshotMaintenance(
      * left as its record says. A stop cut short before it leaves heartbeats no more, so the memberships expire.
      */
     suspend fun stop() {
+        refreshes.stop()
         loop?.cancelAndJoin()
         loop = null
         membership.endHeartbeats()
