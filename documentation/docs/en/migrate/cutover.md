@@ -161,6 +161,8 @@ Rolling back after V10 has written needs every stream V10 wrote to have a 9.x fo
 
 - **An event past its map's `toRevision`.** A V10 class upgraded beyond the shape 9.x stored, often at the migration itself: a 9.x `OrderCreated` imported as revision 1 that V10 writes as revision 2. Every new order V10 creates blocks the rollback.
 - **An event or an aggregate V10 added**, which no 9.x name maps to.
+- **`wow.schedule.ScheduleSet` and `wow.schedule.ScheduleCancelled` in an aggregate's stream.** No Manifest lists Wow's own events; check each aggregate's Manifest entry for `schedules` (streams of `<context>.schedule` for `@OnSchedule` jobs stay in V10 and do not block `export`).
+- **A deletion or restore the map has no entry for**, when 9.x stored none so `draft-map` had nothing to map. Map `default_aggregate_deleted` and `default_aggregate_recovered` before the import anyway; `check` only warns.
 
 The first such write in production ends the rollback window. Either accept that the cut-over is one-way from that write, or keep those shapes and types out of the first V10 release until the window has closed. The rehearsal's own refusal shows it: once V10 created orders and views at revision 2, `export --dry-run` refused both types.
 
@@ -254,6 +256,8 @@ Only event streams go back: the keys V10 reserved, the entries it parked and its
 2. Look each digest up by `key_digest` in the type's `wow_reservation__…`. A row without an expiry names the aggregate that holds the key now. When there is none, nobody holds it.
 3. Find each key's text. For a key that is held, read it from the exported events or the aggregate's state, and normalize it as the service's decision does: a brand named "Contoso" may be reserved as "contoso". For one nobody holds, look among the keys 9.x still has. Compute the digest of the text ([What is stored of a key](../guide/unique-keys#what-is-stored-of-a-key)): only the digest you look for proves the text. A held key whose text stands nowhere is lost to the rollback ([The point of no easy return](#the-point-of-no-easy-return)).
 4. In 9.x's `prepare_<name>` collection, prepare each key that is held for the aggregate V10 names, in place of any other owner there, and remove each key nobody holds.
+
+Before the 9.x compensation service starts, settle in 9.x every imported execution of a saga or an event processor that is no longer parked in V10, and leave those of the projections: 9.x has to run them (`export` prints no list of them).
 
 The external command producers go back with the traffic, to the 9.x topics and the 9.x record: keep each one's 9.x build or configuration until the cut-over is final. 9.x's snapshots show the state before the exported streams until 9.x writes the instance again or regenerates them. Redeploying 9.x is not a rollback once V10 has written.
 

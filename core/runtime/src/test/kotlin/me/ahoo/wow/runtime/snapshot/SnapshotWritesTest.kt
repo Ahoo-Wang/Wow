@@ -264,6 +264,24 @@ class SnapshotWritesTest {
     }
 
     @Test
+    fun `a save that asks to be alone keeps it when a batch merges it with another of its aggregate`(): Unit =
+        runBlocking {
+            // Whichever comes first, and whichever of the two is the higher version.
+            for ((alone, other) in listOf(1 to 2, 2 to 1, 1 to 1)) {
+                for (first in listOf(true, false)) {
+                    val store = Store()
+                    val writes = SnapshotWrites(store, 8)
+                    val pair = listOf(snapshot("a", alone) to true, snapshot("a", other) to false)
+                    val asked = (if (first) pair else pair.reversed()) + (snapshot("b") to false)
+                    asked.map { (snapshot, single) -> async { writes.save(snapshot, alone = single) } }.awaitAll()
+                    store.saves.assert().describedAs("$alone alone, $other, first $first").containsExactly("a")
+                    store.batches.assert().containsExactly(listOf("b@1"))
+                    store.load(type.ref("t", "a"))!!.version.assert().isEqualTo(maxOf(alone, other))
+                }
+            }
+        }
+
+    @Test
     fun `a snapshot the store fails alone fails its own save, and its lower versions with it`(): Unit = runBlocking {
         val writes = SnapshotWrites(store, 8)
         store.failing = setOf("bad")

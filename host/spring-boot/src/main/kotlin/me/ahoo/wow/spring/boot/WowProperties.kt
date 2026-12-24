@@ -108,7 +108,8 @@ class WowProperties {
     /**
      * How the stores manage the framework's tables, collections and indexes: `auto` creates what is
      * missing (the default), `validate` creates nothing and refuses a store whose schema is missing or in another
-     * format, `none` creates and checks nothing; `wow.stores.<name>.ddl` overrides it for one store.
+     * format, `none` creates nothing and checks nothing but the format of what is recorded and, on PostgreSQL, the
+     * table `wow_database_life` that covered snapshots need; `wow.stores.<name>.ddl` overrides it for one store.
      */
     var ddl: Ddl = Ddl.AUTO
 

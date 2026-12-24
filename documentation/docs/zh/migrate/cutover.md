@@ -161,6 +161,8 @@ The service's contracts do not hold together:
 
 - **超出映射 `toRevision` 的事件。** V10 的类升级到了 9.x 所存储形状之外，这往往就发生在迁移本身：以修订号 1 导入的 9.x `OrderCreated`，V10 以修订号 2 写入。V10 创建的每个新订单都会阻断回退。
 - **V10 新增的事件或聚合**，没有任何 9.x 名字映射到它。
+- **聚合流中的 `wow.schedule.ScheduleSet` 与 `wow.schedule.ScheduleCancelled`。** Manifest 不列出 Wow 自己的系统事件；请看每个聚合的 Manifest 条目是否含有 `schedules`（`@OnSchedule` 任务的 `<context>.schedule` 流留在 V10，不阻断 `export`）。
+- **映射中没有条目的删除或恢复**，因为 9.x 未曾存过这类事件，`draft-map` 无从映射。无论如何都在导入前映射 `default_aggregate_deleted` 与 `default_aggregate_recovered`；`check` 只发出警告。
 
 生产中第一次这样的写入就结束了回退窗口。要么接受从那次写入起切换是单向的，要么在窗口关闭之前，不让这些形状和类型进入 V10 的第一个版本。演练自己的拒绝说明了这一点：V10 以修订号 2 创建了订单和视图之后，`export --dry-run` 拒绝了这两种类型。
 
@@ -254,6 +256,8 @@ The service's contracts do not hold together:
 2. 到该类型的 `wow_reservation__…` 里按 `key_digest` 查每个摘要。没有过期时间的那一行，写着现在持有这个键的聚合；没有这样的行，就是没有人持有。
 3. 找出每个键的原文。有人持有的，从导出的事件或聚合的状态里读，并像服务的决定那样规范化：名为 "Contoso" 的品牌，预留的可能是 "contoso"。没有人持有的，在 9.x 仍有的键里找。然后算出原文的摘要（[键保存成什么](../guide/unique-keys#what-is-stored-of-a-key)）：与要找的摘要相同，才说明原文找对了。有人持有、却到处找不到原文的键，回退时就丢失了（[不再轻易回头的那一刻](#the-point-of-no-easy-return)）。
 4. 在 9.x 的 `prepare_<name>` 集合里，把有人持有的键写给 V10 所写的那个聚合，取代那里的其他所有者；没有人持有的键则删除。
+
+在 9.x 补偿服务启动之前，在 9.x 中结清 V10 里已不再停放的每条导入的 Saga 或事件处理器执行，而保留投影的执行：9.x 必须重跑它们（`export` 不会打印它们的清单）。
 
 外部命令生产者随流量一起回退，回到 9.x 的主题和 9.x 的记录：把每个生产者的 9.x 构建或配置保留到切换最终确认为止。9.x 的快照显示的是导出的流之前的状态，直到 9.x 再次写入该实例或重新生成快照。一旦 V10 写入过，重新部署 9.x 就不是回退。
 

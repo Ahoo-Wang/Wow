@@ -115,7 +115,7 @@ dependencies {
 
 聚合把数据放在不同存储里的服务，在 `wow.stores.<name>` 下命名存储实例（每个带它的 `type`，例如 `postgres`、`mongo`、`elasticsearch` 或 `memory`，以及它运行所基于的 Bean），并把每个聚合类型的日志和快照放到这些实例上：`wow.log.store`、`wow.snapshot.store`，以及按类型的 `wow.aggregates.[<context>.<aggregate>].log.store` 和 `.snapshot.store`。`query.snapshot.store` 指向另一个存储的类型，会在那里为它的查询保存一份快照副本。布局示例见 [PostgreSQL](../operate/postgresql)。`query.events.store` 指向 Elasticsearch 存储的类型，它的事件由宿主自行启动的 Sink 在那里建立索引（[Elasticsearch](../operate/elasticsearch#store-combinations)）。[选择存储](../operate/choosing-storage)说明了什么时候用哪种存储：默认用 MongoDB，在它旁边用 Elasticsearch 做检索副本。
 
-`wow.ddl` 决定存储是创建它们的表、集合和索引（`auto`，默认），只检查它们（`validate`），还是两者都不做（`none`）。
+`wow.ddl` 决定存储是创建它们的表、集合和索引（`auto`，默认），只检查它们（`validate`），还是两者都不做（`none`）。即使在 `none` 下，存储也拒绝它读不了的已记录格式；有[被覆盖的快照](../operate/postgresql#covered-snapshots)的 PostgreSQL 存储，没有可用的 `wow_database_life` 时拒绝启动。
 
 ## 应用提供的 Bean {#beans-the-application-gives}
 

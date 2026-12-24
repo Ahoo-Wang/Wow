@@ -15,35 +15,63 @@ import { ViewStoreError } from '@ahoo-wang/wow-view-engine';
 
 /**
  * Where a list page starts: the audience being read, and its own cursor: a
- * query cursor of the shared and personal views, the offset into the system
- * views, which the service answers whole.
+ * query cursor of the shared and personal views, or the id of the last system
+ * view listed (the service answers system views whole; #10789).
  */
-export interface ListAt {
-  audience: 'system' | 'shared' | 'personal';
-  cursor: string | null;
+export type ListAt =
+  | { audience: 'system'; after: string | null }
+  | { audience: 'shared' | 'personal'; cursor: string | null };
+
+/** Stable key identifying a list position within its audience. */
+export function cursorKey(at: ListAt): string {
+  return at.audience === 'system'
+    ? `system:${at.after ?? ''}`
+    : `${at.audience}:${at.cursor ?? ''}`;
 }
 
-/** A list page's cursor: {@link ListAt} as base64url JSON, opaque to the engine. */
-export function listCursor(at: ListAt): string {
-  return btoa(JSON.stringify(at))
+/** Encodes UTF-8 text as base64url without `btoa`'s Latin-1 limit (#10789). */
+function encodeBase64Url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary)
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '');
 }
 
+/** Decodes base64url UTF-8 text, throwing on malformed base64 or invalid UTF-8. */
+function decodeBase64Url(encoded: string): string {
+  const binary = atob(encoded.replace(/-/g, '+').replace(/_/g, '/'));
+  const bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0));
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+}
+
+/** A list page's cursor: {@link ListAt} as base64url JSON, opaque to the engine. */
+export function listCursor(at: ListAt): string {
+  return encodeBase64Url(JSON.stringify(at));
+}
+
 /** The page a cursor names; the first page without one. */
 export function readListCursor(cursor: string | null | undefined): ListAt {
-  if (!cursor) return { audience: 'system', cursor: null };
+  if (!cursor) return { audience: 'system', after: null };
   try {
-    const at = JSON.parse(
-      atob(cursor.replace(/-/g, '+').replace(/_/g, '/')),
-    ) as ListAt;
-    if (
-      ['shared', 'personal'].includes(at.audience) ||
-      (at.audience === 'system' &&
-        (at.cursor === null || /^[1-9]\d{0,14}$/.test(String(at.cursor))))
-    )
-      return at;
+    const parsed: unknown = JSON.parse(decodeBase64Url(cursor));
+    if (typeof parsed === 'object' && parsed !== null) {
+      const at = parsed as Record<string, unknown>;
+      if (
+        (at.audience === 'shared' || at.audience === 'personal') &&
+        (at.cursor === null || typeof at.cursor === 'string')
+      ) {
+        return { audience: at.audience, cursor: at.cursor };
+      }
+      if (
+        at.audience === 'system' &&
+        (at.after === null || (typeof at.after === 'string' && at.after !== ''))
+      ) {
+        return { audience: 'system', after: at.after };
+      }
+    }
   } catch {
     // Read as the malformed cursor below.
   }

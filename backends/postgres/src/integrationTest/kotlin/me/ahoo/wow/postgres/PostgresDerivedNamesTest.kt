@@ -29,6 +29,7 @@ import me.ahoo.wow.postgres.reservation.PostgresReservationTables
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
+import me.ahoo.wow.postgres.subscription.PostgresDatabaseLife
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.postgres.timer.PostgresTimerStore
 import me.ahoo.wow.postgres.timer.PostgresTimerTables
@@ -298,6 +299,7 @@ class PostgresDerivedNamesTest {
                 PostgresFailureLedger(pool).createSchema()
                 PostgresCheckpointStore(pool).createSchema()
                 PostgresLeaseStore(pool).use { it.createSchema() }
+                PostgresDatabaseLife(pool).createSchema()
 
                 val tables = tablesInCurrentSchema(pool)
                 tables.assert().contains(
@@ -315,6 +317,7 @@ class PostgresDerivedNamesTest {
                     PostgresCheckpointStore.INCARNATIONS,
                     PostgresLeaseStore.LEASES,
                     PostgresLeaseStore.MEMBERS_TABLE,
+                    PostgresDatabaseLife.TABLE,
                 )
 
                 tables.forEach { table ->

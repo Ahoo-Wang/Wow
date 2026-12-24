@@ -102,7 +102,11 @@ class StoreLayout(
         val targets = SnapshotTargets(snapshot, names.associateWith { stores.getValue(it).snapshots(context) }, placed)
         // A context on one store alone, its log, the checkpoints its snapshot subscription saves and every snapshot
         // target: those checkpoints cover its snapshot writes there (CoveredSnapshots). Split, none is covered.
-        if (groups.isEmpty() && names == setOf(log)) default.facet(CoveredSnapshots::class.java)?.cover(context)
+        val covering = if (groups.isEmpty() && names == setOf(log)) {
+            default.facet(CoveredSnapshots::class.java)?.cover(context)
+        } else {
+            null
+        }
         val backends = ContextBackends(
             log = default.log(context, partitions),
             checkpoints = default.checkpoints,
@@ -120,6 +124,7 @@ class StoreLayout(
         return backends.copyWith(
             stores = PlacedStores(writePath, names.map(stores::getValue).toSet() - writePath),
             snapshotTails = snapshotTailsOf(context, stores),
+            covering = covering,
         )
     }
 

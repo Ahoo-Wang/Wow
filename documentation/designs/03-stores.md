@@ -34,11 +34,19 @@ PostgreSQL、MongoDB、ClickHouse 与 Kafka 都用同步的客户端，每次调
 
 ### 快照的批量写不等落盘，只限上下文整个在一个存储上
 
-快照丢了能从日志重写。PostgreSQL 按序写 WAL，检查点在快照之后提交并等落盘，会把它们一并带上；崩溃丢掉的都在最后一个落盘的检查点之后，订阅会重写。日志、检查点与全部快照（副本也算）不在同一个存储时，照旧等落盘：别处的检查点会盖住这里丢掉的快照，没有人再写。由 `StoreLayout` 判定，经 `CoveredSnapshots` 告诉存储；日志的追加照旧。
+快照丢了能从日志重写。PostgreSQL 按序写 WAL，检查点在快照之后提交并等落盘，会把它们一并带上；崩溃丢掉的都在最后一个落盘的检查点之后，订阅会重写；活过崩溃的节点怎么做到，见下一条。日志、检查点与全部快照（副本也算）不在同一个存储时，照旧等落盘：别处的检查点会盖住这里丢掉的快照，没有人再写。由 `StoreLayout` 判定，经 `CoveredSnapshots` 告诉存储；日志的追加照旧。
 
 - 没取：一律等落盘。每条命令多一次 WAL flush，PostgreSQL 一次只做一个，单次 0.5 ms 的盘在每秒 1,000 条命令就饱和；改后同一基准的 p50 从 4.1～4.3 ms 降到 1.4 ms
 - 守住：`PostgresSnapshotDurabilityTest` `HostStoresTest` `PostgresSnapshotStoreTest`
 - 来历：D398
+
+### 数据库崩没崩过，看一张不记日志的表
+
+节点活过数据库的崩溃，内存里的水位已越过丢掉的快照，照存检查点就没有人再写它们。`wow_database_life` 是 `UNLOGGED` 的，只有一行：从崩溃恢复就清空，正常重启还在。分区先读它再读检查点，存检查点的事务里核对它没变；变了就不存，分区从存下的检查点重新开始。快照订阅记着存储已有哪一版，任何分区一停就全忘掉。停放条目的重试后面没有检查点，快照单独写，等落盘。
+
+- 没取：看 `pg_postmaster_start_time()`，只杀一个后端也丢快照，它却不变；快照一律等落盘，代价见上一条
+- 守住：`LostSnapshotTest` `PartitionRestartsTest` `PostgresDatabaseLifeTest` `PostgresCrashedSnapshotTest`
+- 来历：#10968、#10978
 
 ## MongoDB
 
