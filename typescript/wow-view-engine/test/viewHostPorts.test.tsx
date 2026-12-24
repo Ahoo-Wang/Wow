@@ -491,6 +491,97 @@ describe('the address: two workbenches on one page', () => {
     await waitFor(() => expect(openIn('Overview')).toMatch(/^Home board/));
     expect(at().search).toBe(`?view=${ALL}`);
   });
+
+  it('leaves a hand-over of another definition alone, for both unsaved and saved views (#10665)', async () => {
+    const customersDef = ordersDefinition({
+      id: 'customers',
+      title: 'Customers',
+      views: [{ id: 'all', title: 'All customers', config: recordConfig() }],
+    });
+    const vip = {
+      ...mine,
+      id: 'customers-1',
+      definitionId: 'customers',
+      title: 'VIP customers',
+    };
+    const engine = new ViewEngine({
+      resources: resourcesOf(
+        [
+          ordersDefinition({
+            title: text('orders.title'),
+            views: [
+              { id: 'all', title: text('orders.all'), config: recordConfig() },
+            ],
+          }),
+          customersDef,
+        ],
+        () => testSource(),
+      ),
+      store: new MemoryViewStore({
+        instances: [mine, other, vip],
+        preferences: {
+          customers: {
+            order: [],
+            defaultInstanceId: 'customers-1',
+            revision: '0',
+          },
+        },
+      }),
+      onIssue: () => {},
+    });
+    const TWO_DATA = (
+      <>
+        <DataWorkbench definitionId="orders" defaultSidebarOpen />
+        <DataWorkbench definitionId="customers" defaultSidebarOpen />
+      </>
+    );
+
+    const { router } = hosted({ '/': TWO_DATA }, '/', { engine });
+    await waitFor(() => expect(openIn('Orders')).toMatch(/^All orders/));
+    await waitFor(() => expect(openIn('Customers')).toMatch(/^VIP customers/));
+
+    // 1. Hand over an unsaved view for `orders`: `orders` opens it, while
+    // `customers` keeps its own view untouched.
+    await act(() =>
+      router.navigate('/', {
+        state: {
+          handOver: {
+            kind: 'unsaved',
+            definitionId: 'orders',
+            title: 'Orders from board',
+            config: recordConfig(),
+            scopeFilter: null,
+          },
+        },
+      }),
+    );
+    await waitFor(() => expect(titles()).toContain('Orders from board'));
+    expect(
+      titles().filter(title => title === 'Orders from board'),
+    ).toHaveLength(1);
+    expect(titles()).toContain('VIP customers');
+    expect(openIn('Customers')).toMatch(/^VIP customers/);
+
+    // 2. Hand over a saved view for `orders`: `orders` opens `orders-2`, while
+    // `customers` keeps `VIP customers` without pinning `orders-2` or failing.
+    await act(() =>
+      router.navigate('/?view=orders-2', {
+        state: {
+          handOver: {
+            kind: 'view',
+            definitionId: 'orders',
+            instanceId: 'orders-2',
+            scopeFilter: null,
+            conditions: [],
+          },
+        },
+      }),
+    );
+    await waitFor(() => expect(openIn('Orders')).toBe('Other'));
+    expect(openIn('Customers')).toMatch(/^VIP customers/);
+    expect(titles()).toContain('VIP customers');
+    expect(screen.queryByText(/belongs to another page/)).toBeNull();
+  });
 });
 
 describe('the address: `?id=`, the record a bound resource’s detail holds', () => {

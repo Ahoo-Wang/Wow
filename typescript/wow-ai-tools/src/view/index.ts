@@ -222,7 +222,7 @@ export function composeWowTools(
   return composeWowToolsWith(options, createViewEngineTools);
 }
 
-export { createViewToolRegistry } from './registry.js';
+export { createViewToolRegistry } from '../registry/registry.js';
 export type {
   ComposeWowToolsOptions,
   WowToolObservation,

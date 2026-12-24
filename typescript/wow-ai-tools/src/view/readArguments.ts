@@ -167,10 +167,51 @@ function part(
   };
 }
 
+/** Whether the call applies pending draft edits before paging. */
+function willApplyRecordDraft(args: ToolJsonObject): boolean {
+  if (
+    args.removeUnavailable === true ||
+    args.clearFilter === true ||
+    isRecordObject(args.filter) ||
+    args.search !== undefined ||
+    Array.isArray(args.sort)
+  ) {
+    return true;
+  }
+  const record = isRecordObject(args.record) ? args.record : undefined;
+  if (!record) return false;
+  return (
+    isRecordObject(record.columns) ||
+    Array.isArray(record.summaries) ||
+    (isRecordObject(record.kanban) &&
+      typeof record.kanban.laneField === 'string') ||
+    (isRecordObject(record.page) &&
+      (typeof record.page.size === 'number' ||
+        typeof record.page.pageSize === 'number'))
+  );
+}
+
 /** Whether the call leaves the view a kanban, which has no pages. */
-function isKanban({ runtime }: RecordSurfaceBinding, record: unknown): boolean {
-  const layout = isRecordObject(record) ? record.layout : undefined;
-  return (layout ?? runtime.getSnapshot().draft.layout) === 'kanban';
+function isKanban(
+  { runtime }: RecordSurfaceBinding,
+  args: ToolJsonObject,
+): boolean {
+  const record = isRecordObject(args.record) ? args.record : undefined;
+  if (record && typeof record.layout === 'string') {
+    return record.layout === 'kanban';
+  }
+  const snap = runtime.getSnapshot();
+  if (args.reset === true) {
+    const afterReset =
+      snap.saved?.config.kind === 'record'
+        ? snap.saved.config.layout
+        : snap.applied.layout;
+    return afterReset === 'kanban';
+  }
+  return (
+    (willApplyRecordDraft(args) ? snap.draft.layout : snap.applied.layout) ===
+    'kanban'
+  );
 }
 
 const pagesByCursor = ({ runtime }: RecordSurfaceBinding): boolean =>
@@ -182,18 +223,37 @@ const pagesByCursor = ({ runtime }: RecordSurfaceBinding): boolean =>
  */
 function pagePart(
   binding: RecordSurfaceBinding,
+  args: ToolJsonObject,
   record: Readonly<Record<string, unknown>>,
 ): CallPart {
   const isFirst: Is = value => value === 1;
   return part('record.page', record.page, {
     size: isNumber,
     pageSize: isNumber,
-    ...(isKanban(binding, record)
+    ...(isKanban(binding, args)
       ? { index: isFirst, page: isFirst }
       : pagesByCursor(binding)
         ? { cursor: isText }
         : { index: isNumber, page: isNumber }),
   });
+}
+
+const KANBAN_NO_PAGES =
+  'a kanban has no pages, so load more cards of one lane by record.kanban.loadMoreLaneId';
+
+/** Refusal when `record.page` asks for a page beyond the first on a kanban. */
+export function kanbanPageRefusal(args: ToolJsonObject): ToolJsonObject {
+  const preMutated =
+    args.reset === true ||
+    args.removeUnavailable === true ||
+    args.refresh === true;
+  return toolError(
+    'invalid_arguments',
+    `record.page cannot page a kanban view; ${KANBAN_NO_PAGES}.${preMutated ? '' : ' Nothing was changed.'}`,
+    {
+      hint: 'Use record.kanban.loadMoreLaneId to load more cards of one lane, or switch record.layout to "table" or "card".',
+    },
+  );
 }
 
 /** Where a page belongs in this view, whatever part of the call gives it. */
@@ -204,8 +264,8 @@ function pageWords(
   const isRecord = binding.kind === 'record';
   const place = !isRecord
     ? 'an analysis has no pages, and analysis.limit bounds its groups'
-    : isKanban(binding, args.record)
-      ? 'a kanban has no pages, so load more cards of one lane by record.kanban.loadMoreLaneId'
+    : isKanban(binding, args)
+      ? KANBAN_NO_PAGES
       : pagesByCursor(binding)
         ? 'this view pages by cursor, so give record.page as { cursor, size }, the cursor being the nextCursor that view_inspect tells, or leave it out for the first page'
         : 'this view pages by index, so give record.page as { index, size }';
@@ -232,15 +292,16 @@ function entriesIn(
 
 function recordParts(
   binding: RecordSurfaceBinding,
-  given: unknown,
+  args: ToolJsonObject,
 ): CallPart[] {
+  const given = args.record;
   if (!isRecordObject(given)) return [];
   const { columns, summaries, kanban, selection, detail } = given;
   const { draft } = binding.runtime.getSnapshot();
   const clears = isRecordObject(selection) && selection.mode === 'clear';
   return [
     part('record', given, { ...RECORD, ...DESCRIBED }, draft),
-    pagePart(binding, given),
+    pagePart(binding, args, given),
     part('record.columns', columns, COLUMNS),
     ...entriesIn('record.summaries', summaries, allOf('field', 'function')),
     part(
@@ -338,7 +399,7 @@ export function unreadViewArguments(
       part('', args, isRecord ? ON_RECORD : ON_ANALYSIS),
       ...entriesIn('sort', args.sort, allOf('field', 'alias', 'direction')),
       ...(isRecord
-        ? recordParts(binding, args.record)
+        ? recordParts(binding, args)
         : analysisParts(binding, args.analysis)),
     ].map(each => ({
       ...each,

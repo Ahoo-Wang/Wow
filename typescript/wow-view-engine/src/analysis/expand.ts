@@ -220,11 +220,14 @@ function measuresInScope(
 }
 
 function expressionFields(
-  expression: Extract<
-    AnalysisMetric,
-    { type: typeof AggregationMetricType.NUMERIC }
-  >['expression'],
+  expression:
+    | Extract<
+        AnalysisMetric,
+        { type: typeof AggregationMetricType.NUMERIC }
+      >['expression']
+    | undefined,
 ): string[] {
+  if (!expression || typeof expression !== 'object') return [];
   switch (expression.type) {
     case AggregationExpressionTypes.FIELD:
       return [expression.field];

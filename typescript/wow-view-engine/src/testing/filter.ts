@@ -172,7 +172,7 @@ export function criteria(filter: Filter): AnyObject {
             : text;
       const flags =
         filter.stringComparison === StringComparison.CASE_INSENSITIVE
-          ? 'i'
+          ? 'iu'
           : '';
       return { [filter.field]: new RegExp(pattern, flags) };
     }
@@ -180,11 +180,22 @@ export function criteria(filter: Filter): AnyObject {
     // no size.
     case FilterOperator.IS_EMPTY:
       return { [filter.field]: { $size: 0 } };
-    // `= null` matches null and a missing field; `!= null` neither.
+    // `= null` matches null and a missing field, never an array holding a null
+    // element (#7321, #10518); `!= null` is its negation, so every array matches.
     case FilterOperator.IS_NULL:
-      return { [filter.field]: { $eq: null } };
+      return {
+        $and: [
+          { [filter.field]: { $eq: null } },
+          { [filter.field]: { $not: { $type: 'array' } } },
+        ],
+      };
     case FilterOperator.IS_NOT_NULL:
-      return { [filter.field]: { $ne: null } };
+      return {
+        $or: [
+          { [filter.field]: { $ne: null } },
+          { [filter.field]: { $type: 'array' } },
+        ],
+      };
     // Wow lowers both before a store reads them (`FilterOperatorSpec`):
     // `= ""`, and `!= null AND != ""` — a missing or null field is not a
     // non-empty string.
@@ -220,7 +231,7 @@ export function criteria(filter: Filter): AnyObject {
       return {
         $or: filter.fields.flatMap(field =>
           words.map(word => ({
-            [String(field)]: new RegExp(escape(word), 'i'),
+            [String(field)]: new RegExp(escape(word), 'iu'),
           })),
         ),
       };

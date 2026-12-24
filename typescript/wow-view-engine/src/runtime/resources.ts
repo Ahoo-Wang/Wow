@@ -27,6 +27,7 @@ import {
   recordSource,
   type OptionSource,
   type RecordSource,
+  type ViewSource,
 } from './source.js';
 import { EngineText } from './text.js';
 import {
@@ -56,6 +57,8 @@ export class Resources {
   /** The words the definitions' keys are checked against; see `EngineText`. */
   private readonly text: EngineText;
   private readonly sources = new Map<string, RecordSource>();
+  /** The host's source object as given, to tell a replacement from a re-register. */
+  private readonly rawSources = new Map<string, ViewSource>();
   /** Each dataset's wording editor, by definition id. */
   private readonly wordings = new Map<string, DatasetWordingEditor>();
   /** What was told to lack words, by language, code and key; see `setText`. */
@@ -71,6 +74,7 @@ export class Resources {
     private readonly host: ResourceHost,
     kinds: FieldKindRegistry,
     limits: RuntimeLimits,
+    private readonly onSourceChanged?: (source: string) => void,
   ) {
     // Called on the host's object, as a method.
     this.reporter = host.onIssue
@@ -93,8 +97,10 @@ export class Resources {
         source &&
         definition.kind === 'data' &&
         !this.sources.has(definition.source)
-      )
+      ) {
+        this.rawSources.set(definition.source, source);
         this.sources.set(definition.source, recordSource(source));
+      }
       if (wording) this.wordings.set(definition.id, wording);
     }
     this.registry = new DefinitionRegistry(
@@ -201,11 +207,18 @@ export class Resources {
   /** See `ViewEngine.register`: the resource, without the boards asked again. */
   register(resource: ViewResource): void {
     const { definition, source, wording } = resource;
-    if (source && definition.kind === 'data')
+    let sourceChanged = false;
+    if (source && definition.kind === 'data') {
+      const previous = this.rawSources.get(definition.source);
+      this.rawSources.set(definition.source, source);
       this.sources.set(definition.source, recordSource(source));
+      sourceChanged = previous !== undefined && previous !== source;
+    }
     if (wording) this.wordings.set(definition.id, wording);
     else this.wordings.delete(definition.id);
     this.registry.register(definition);
+    if (sourceChanged && definition.kind === 'data')
+      this.onSourceChanged?.(definition.source);
   }
 
   /** See `ViewEngine.wordingOf`. */
@@ -227,8 +240,11 @@ export class Resources {
       ![...this.definitions.values()].some(
         other => other.kind === 'data' && other.source === definition.source,
       )
-    )
+    ) {
       this.sources.delete(definition.source);
+      this.rawSources.delete(definition.source);
+      this.onSourceChanged?.(definition.source);
+    }
     return true;
   }
 

@@ -34,6 +34,7 @@ import {
   shapeScatter,
   withUnfinished,
 } from './chartShapes.js';
+import { carryCartesian, carryFunnel, carryScatter } from './familyCarry.js';
 import {
   boxplotSlots,
   calendarSlots,
@@ -207,23 +208,7 @@ function profileFamily(
 export const FAMILY_RULES = Object.freeze({
   cartesian: {
     lead: chart => chart.cartesian?.series[0]?.metric,
-    carry: (chart, next, lead) => {
-      const spec = chart.cartesian;
-      if (!spec) return next;
-      if (spec.splitBy !== undefined)
-        return {
-          ...next,
-          cartesian: {
-            ...spec,
-            series: [{ ...spec.series[0], metric: lead }],
-          },
-        };
-      if (spec.series.some(series => series.metric === lead)) return next;
-      return {
-        ...next,
-        cartesian: { ...spec, series: [{ metric: lead }, ...spec.series] },
-      };
-    },
+    carry: carryCartesian,
     fit: (chart, shape) => ({
       ...chart,
       cartesian: cartesianSlots(chart.cartesian, shape, chart.type),
@@ -293,10 +278,7 @@ export const FAMILY_RULES = Object.freeze({
   },
   scatter: {
     lead: chart => chart.scatter?.x,
-    carry: (chart, next, lead) =>
-      chart.scatter && chart.scatter.y !== lead
-        ? { ...next, scatter: { ...chart.scatter, x: lead } }
-        : next,
+    carry: carryScatter,
     fit: (chart, shape) => ({
       ...chart,
       scatter: scatterSlots(chart.scatter, shape),
@@ -312,16 +294,7 @@ export const FAMILY_RULES = Object.freeze({
       chart.funnel?.stages.from === 'group'
         ? chart.funnel.stages.value
         : chart.funnel?.stages.items[0]?.metric,
-    carry: (chart, next, lead) =>
-      chart.funnel?.stages.from === 'group'
-        ? {
-            ...next,
-            funnel: {
-              ...chart.funnel,
-              stages: { ...chart.funnel.stages, value: lead },
-            },
-          }
-        : next,
+    carry: carryFunnel,
     fit: (chart, shape) => ({
       ...chart,
       funnel: funnelSlots(chart.funnel, shape),

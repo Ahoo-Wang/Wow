@@ -131,14 +131,21 @@ export class PanelReferenceLoads {
    * resolves once it has settled, however it settled; `null` when it is
    * already known (and did not fail) or on its way. A failed reference is
    * asked again, so a target whose dataset registered since recovers (#10821).
+   * When `fresh` is true, asks the store again even when a previous answer is
+   * held (keeping that answer in place until the new one settles) so a press
+   * judges its destination by what is saved now (#10582).
    */
-  fetch(instanceId: string): Promise<void> | null {
-    if (this.references.has(instanceId) && !this.failures.has(instanceId))
+  fetch(instanceId: string, fresh = false): Promise<void> | null {
+    if (
+      !fresh &&
+      this.references.has(instanceId) &&
+      !this.failures.has(instanceId)
+    )
       return null;
     const pending = this.pending.get(instanceId);
     if (pending) return pending.catch(() => undefined);
     this.failures.delete(instanceId);
-    this.references.delete(instanceId);
+    if (!fresh) this.references.delete(instanceId);
     return this.start(instanceId, false);
   }
 

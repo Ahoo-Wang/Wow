@@ -12,6 +12,7 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
+import { maskConditions } from '../core/maskConditions.js';
 import type {
   DataViewDefinition,
   FieldDefinition,
@@ -24,7 +25,7 @@ import type { ViewToolRegistry } from './types.js';
 import { collectDefinitionFields } from './definitionFields.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { unknownDefinition } from './unknownDefinition.js';
-import { maskExpression, withheldPaths } from './withheldConditions.js';
+import { withheldPaths } from './withheldConditions.js';
 import { safeListedTitle } from './withheldTitles.js';
 import {
   formatBoundedList,
@@ -146,9 +147,9 @@ export function describeDataDefinition(
     // A definition lists only some of its dataset's fields (not those the
     // host hides): a condition on another one cannot be judged here, so it
     // is masked. An element's fields are listed by their path.
-    metrics: maskExpression(def.metrics ?? [], withheldPaths(def), path =>
-      listedPaths.has(path),
-    ),
+    metrics: maskConditions(def.metrics ?? [], withheldPaths(def), {
+      listed: path => listedPaths.has(path),
+    }),
     access: def.access ?? null,
     fields: def.fields.map(field =>
       describeField(field, def, engine, words, hostWords),

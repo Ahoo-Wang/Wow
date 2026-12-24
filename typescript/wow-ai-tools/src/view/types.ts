@@ -19,7 +19,6 @@ import type {
   ToolJsonValue,
   ToolProfile,
   WowCatalogProvider,
-  WowTool,
 } from '../core/contract.js';
 import type {
   AnalysisViewConfig,
@@ -694,6 +693,3 @@ export interface ViewToolRegistry {
   /** Clears all registrations and listeners. */
   dispose(): void;
 }
-
-/** Factory signature creating the view engine tool set. */
-export type ViewEngineToolList = readonly WowTool[];

@@ -22,7 +22,7 @@ import {
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import { buildActionPlan } from '../../src/view/actionPlan.js';
 import { createViewToolRegistry } from '../../src/view/index.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import type {
   RecordDetailBridge,
   WorkbenchActionDescriptor,
@@ -89,7 +89,7 @@ async function createRecordFixture(options?: {
   });
   const rt = await engine.open('system:orders:all');
   if (rt.kind !== 'record') throw new Error('expected record runtime');
-  await waitForRuntimeQuery(rt, () => rt.apply(), {
+  await waitForRuntimeQueryOutcome(rt, () => rt.apply(), {
     signal: new AbortController().signal,
   });
   return { engine, rt };

@@ -35,7 +35,7 @@ import { createViewToolRegistry } from '../../src/view/index.js';
 import { createViewRunActionTool } from '../../src/view/runAction.js';
 import { createFormSubmitTool } from '../../src/view/submitForm.js';
 import type { WorkbenchActionProvider } from '../../src/view/types.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { ordersDefinition } from '../fixtures.js';
 import { ctx, fixture } from './manageFixture.js';
 
@@ -71,7 +71,7 @@ async function actionTool(
     store: new MemoryViewStore(),
   });
   const runtime = (await engine.open('system:orders:all')) as RecordViewRuntime;
-  await waitForRuntimeQuery(runtime, () => runtime.apply(), ctx());
+  await waitForRuntimeQueryOutcome(runtime, () => runtime.apply(), ctx());
   const registry = createViewToolRegistry();
   registry.registerSurface({
     kind: 'record',

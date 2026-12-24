@@ -126,6 +126,11 @@ function toIsoDateBound(raw: unknown, isSeconds: boolean): string | null {
   return null;
 }
 
+/** Qualifies an element-relative field path under `scope`. */
+export function qualifyField(field: string, scope?: string): string {
+  return scope ? `${scope}.${field}` : field;
+}
+
 /**
  * The view filter nodes `expr` means, or `null` where any part of it has no
  * view filter of the same meaning (match-none, search, an id or tenant
@@ -213,16 +218,17 @@ function convertFilterNode(
     ];
   }
   if (expr.op === FilterOperator.ELEMENT_MATCH) {
+    const qualified = qualifyField(expr.field, scope);
     const predicate = toFilterTree(
       expr.predicate,
       lookup,
       descriptor,
-      expr.field,
+      qualified,
     );
     if (predicate === null) return null;
     return [
       {
-        field: expr.field,
+        field: qualified,
         operator: FilterOperator.ELEMENT_MATCH,
         value: predicate,
       },
@@ -231,7 +237,8 @@ function convertFilterNode(
   if (!('field' in expr) || typeof expr.field !== 'string') {
     return null;
   }
-  const field = expr.field;
+  const rawField = expr.field;
+  const field = qualifyField(rawField, scope);
   if (
     expr.op === FilterOperator.CONTAINS ||
     expr.op === FilterOperator.STARTS_WITH ||
@@ -255,7 +262,7 @@ function convertFilterNode(
   ) {
     return null;
   }
-  const fieldDesc = lookup.resolve(field, scope);
+  const fieldDesc = lookup.resolve(rawField, scope);
   const { temporal, isSeconds, instant, days } = temporalInfoOf(fieldDesc);
   const isEnum = Array.isArray(fieldDesc?.enum) && fieldDesc.enum.length > 0;
 

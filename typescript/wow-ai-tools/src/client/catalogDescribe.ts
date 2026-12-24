@@ -33,6 +33,7 @@ import {
 } from './errorHints.js';
 import { resolveManifestSchema } from './manifestSchema.js';
 import type { ListedModel, ResolvedManifestCommand } from './registryErrors.js';
+import { findManifestCommand } from './registryPolicies.js';
 import {
   buildDegradedItem,
   formatClientError,
@@ -237,7 +238,7 @@ export async function describeCatalogCommand(
   }
   try {
     const manifest = await registry.getManifest(resolved.name, input.signal);
-    const lookup = registry.findCommand(resolved.name, manifest, input.command);
+    const lookup = findManifestCommand(resolved.name, manifest, input.command);
     let found: ResolvedManifestCommand;
     if (lookup.status === 'ambiguous') {
       const visible = lookup.matches.filter(

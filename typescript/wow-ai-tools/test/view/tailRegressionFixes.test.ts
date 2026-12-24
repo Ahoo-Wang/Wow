@@ -49,7 +49,7 @@ import {
   type FormToolHandle,
 } from '../../src/view/index.js';
 import { UNSAVED_WORK_HINT } from '../../src/view/unsavedWork.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 function callCtx(extra: Partial<ToolCallContext> = {}): ToolCallContext {
@@ -519,7 +519,7 @@ describe('#9667 #4 & #9663 #3b & #9664 #4b: export_csv localization, analysis al
       store: new MemoryViewStore(),
     });
     const rt = (await engine.open('system:orders:all')) as RecordViewRuntime;
-    await waitForRuntimeQuery(rt, () => rt.apply(), callCtx());
+    await waitForRuntimeQueryOutcome(rt, () => rt.apply(), callCtx());
 
     const registry = createViewToolRegistry();
     registry.registerSurface({
@@ -605,7 +605,7 @@ describe('#9667 #4 & #9663 #3b & #9664 #4b: export_csv localization, analysis al
       ],
     });
     expect(anaRt.getSnapshot().issues).toEqual([]);
-    await waitForRuntimeQuery(anaRt, () => anaRt.apply(), callCtx());
+    await waitForRuntimeQueryOutcome(anaRt, () => anaRt.apply(), callCtx());
     registry.registerSurface({
       kind: 'analysis',
       targetId: 'ana-csv-i18n',
@@ -723,7 +723,7 @@ describe('#9667 #4 & #9663 #3b & #9664 #4b: export_csv localization, analysis al
       },
     });
     expect(anaRt.getSnapshot().issues).toEqual([]);
-    await waitForRuntimeQuery(anaRt, () => anaRt.apply(), callCtx());
+    await waitForRuntimeQueryOutcome(anaRt, () => anaRt.apply(), callCtx());
 
     const registry = createViewToolRegistry();
     registry.registerSurface({
@@ -772,7 +772,7 @@ describe('#9667 #4 & #9663 #3b & #9664 #4b: export_csv localization, analysis al
         cartesian: { x: 'g_el', series: [{ metric: 'm_cnt' }] },
       },
     });
-    await waitForRuntimeQuery(elRt, () => elRt.apply(), callCtx());
+    await waitForRuntimeQueryOutcome(elRt, () => elRt.apply(), callCtx());
     registry.registerSurface({
       kind: 'analysis',
       targetId: 'ana-el-redact',

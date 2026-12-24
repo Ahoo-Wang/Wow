@@ -12,8 +12,22 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationDateUnit,
+  AggregationExpressionType,
+  AggregationFunction,
+  AggregationGroupType,
+  AggregationMetricType,
+  type AggregationQuery,
+  FilterOperator,
+  type QueryModelDescriptor,
+  QuerySemanticTypes,
+  QueryValueKind,
+  QueryValueTypes,
+} from '@ahoo-wang/wow-client/dsl';
 import { createWowClientTools } from '../../src/client.js';
+import { buildVisualSuggestion } from '../../src/client/aggregateVisualSuggestion.js';
+import { buildFieldLookup } from '../../src/client/descriptorValidation.js';
 import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';
 import { TEST_DESCRIPTOR, TEST_MANIFEST } from './fixtures.js';
 
@@ -541,7 +555,7 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
         path: 'state.items',
         filter: {
           op: 'and',
-          children: [{ field: 'sku', operator: 'eq', value: 'A1' }],
+          children: [{ field: 'state.items.sku', operator: 'eq', value: 'A1' }],
         },
       },
     ]);
@@ -551,7 +565,7 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
         alias: 'cnt',
         filter: {
           op: 'and',
-          children: [{ field: 'sku', operator: 'eq', value: 'A1' }],
+          children: [{ field: 'state.items.sku', operator: 'eq', value: 'A1' }],
         },
       },
     ]);
@@ -617,7 +631,7 @@ describe('wow_aggregate buildVisualSuggestion AnalysisViewConfig conformance', (
         op: 'and',
         children: [
           {
-            field: 'sku',
+            field: 'state.items.sku',
             operator: 'starts-with',
             value: 'SKU-',
             stringComparison: 'case-sensitive',
@@ -890,5 +904,320 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
         },
       ],
     });
+  });
+
+  it('joins multi-level element scopes, qualifies expressions/first/any, and leaves derived aliases untouched (#10700)', () => {
+    const desc: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      timeZone: 'UTC',
+      fields: [
+        {
+          path: 'state.items.parts.kind',
+          kind: QueryValueKind.SCALAR,
+          types: [QueryValueTypes.STRING],
+          nullable: false,
+          project: true,
+          aliases: [],
+          enum: [{ value: 'BOLT' }, { value: 'NUT' }],
+          filter: { operators: [FilterOperator.EQ, FilterOperator.IN] },
+          sort: { paged: false, cursor: false },
+          aggregate: {
+            groups: [AggregationGroupType.TERMS],
+            missingKey: false,
+            functions: [],
+            distinctCount: true,
+            percentile: false,
+            any: true,
+            firstLast: false,
+            expressionInput: false,
+            inMetricFilter: true,
+          },
+        },
+        {
+          path: 'state.items.parts.madeOn',
+          kind: QueryValueKind.SCALAR,
+          types: [QueryValueTypes.STRING],
+          nullable: false,
+          project: true,
+          aliases: [],
+          semantic: { type: QuerySemanticTypes.TEMPORAL_DATE },
+          filter: { operators: [FilterOperator.GTE, FilterOperator.EQ] },
+          sort: { paged: true, cursor: false },
+          aggregate: {
+            groups: [AggregationGroupType.DATE_HISTOGRAM],
+            missingKey: false,
+            functions: [],
+            distinctCount: false,
+            percentile: false,
+            any: false,
+            firstLast: false,
+            expressionInput: false,
+            inMetricFilter: true,
+          },
+        },
+      ],
+      elements: [
+        { path: 'state.items', filter: true, aggregate: true },
+        { path: 'parts', filter: true, aggregate: true },
+      ],
+    };
+    const target = {
+      kind: 'snapshot' as const,
+      context: 'crm',
+      name: 'customer',
+    };
+    const lookup = buildFieldLookup(desc);
+    const sug = buildVisualSuggestion(
+      target,
+      {
+        elements: [
+          {
+            path: 'state.items',
+            filter: {
+              op: FilterOperator.ELEMENT_MATCH,
+              field: 'parts',
+              predicate: {
+                op: FilterOperator.EQ,
+                field: 'kind',
+                value: 'BOLT',
+              },
+            },
+          },
+          {
+            path: 'parts',
+            filter: {
+              op: FilterOperator.AND,
+              operands: [
+                { op: FilterOperator.EQ, field: 'kind', value: 'BOLT' },
+                {
+                  op: FilterOperator.GTE,
+                  field: 'madeOn',
+                  value: '2026-09-01',
+                },
+              ],
+            },
+          },
+        ],
+        groupBy: [
+          {
+            type: AggregationGroupType.TERMS,
+            field: 'warehouse',
+            alias: 'warehouse',
+            scope: 'root',
+          },
+          {
+            type: AggregationGroupType.DATE_HISTOGRAM,
+            field: 'madeOn',
+            unit: AggregationDateUnit.DAY,
+            alias: 'day',
+          },
+          {
+            type: AggregationGroupType.HISTOGRAM,
+            expression: {
+              type: AggregationExpressionType.BINARY,
+              operator: 'multiply',
+              left: { type: AggregationExpressionType.FIELD, field: 'qty' },
+              right: { type: AggregationExpressionType.CONSTANT, value: 2 },
+            },
+            interval: 10,
+            alias: 'band',
+          },
+        ],
+        metrics: [
+          {
+            type: AggregationMetricType.NUMERIC,
+            function: AggregationFunction.AVG,
+            expression: {
+              type: AggregationExpressionType.DATE_DIFF,
+              from: 'madeOn',
+              to: 'shippedOn',
+              unit: 'day',
+            },
+            alias: 'leadDays',
+          },
+          {
+            type: AggregationMetricType.ANY,
+            field: 'kind',
+            alias: 'anyKind',
+          },
+          {
+            type: AggregationMetricType.FIRST,
+            field: 'code',
+            orderBy: 'madeOn',
+            alias: 'firstCode',
+          },
+          {
+            type: AggregationMetricType.DERIVED,
+            expression: {
+              type: 'window',
+              window: 'running',
+              function: 'sum',
+              metric: 'leadDays',
+              order: { field: 'day', direction: 'asc' },
+            } as never,
+            alias: 'runningDays',
+          },
+        ],
+      },
+      lookup,
+      desc,
+      3,
+    );
+
+    expect(sug).toBeDefined();
+    const cfg = sug!.suggestedAnalysisConfig as Record<string, unknown>;
+    // Element 0 nested element-match AND element 1 enum/date both resolve under joined scope!
+    expect(cfg.elements).toEqual([
+      {
+        path: 'state.items',
+        filter: {
+          op: 'and',
+          children: [
+            {
+              field: 'state.items.parts',
+              operator: 'element-match',
+              value: {
+                op: 'and',
+                children: [
+                  {
+                    field: 'state.items.parts.kind',
+                    operator: 'in',
+                    value: ['BOLT'],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+      {
+        path: 'parts',
+        filter: {
+          op: 'and',
+          children: [
+            {
+              field: 'state.items.parts.kind',
+              operator: 'in',
+              value: ['BOLT'],
+            },
+            {
+              field: 'state.items.parts.madeOn',
+              operator: 'gte',
+              value: { type: 'absolute', from: '2026-09-01' },
+            },
+          ],
+        },
+      },
+    ]);
+    expect(cfg.groups).toEqual([
+      { type: 'terms', field: 'warehouse', alias: 'warehouse' },
+      {
+        type: 'date-histogram',
+        field: 'state.items.parts.madeOn',
+        unit: 'day',
+        timeZone: 'UTC',
+        alias: 'day',
+      },
+      {
+        type: 'histogram',
+        expression: {
+          type: 'binary',
+          operator: 'multiply',
+          left: { type: 'field', field: 'state.items.parts.qty' },
+          right: { type: 'constant', value: 2 },
+        },
+        interval: 10,
+        alias: 'band',
+      },
+    ]);
+    expect(cfg.metrics).toEqual([
+      {
+        type: 'numeric',
+        function: 'avg',
+        expression: {
+          type: 'date-diff',
+          from: 'state.items.parts.madeOn',
+          to: 'state.items.parts.shippedOn',
+          unit: 'day',
+        },
+        alias: 'leadDays',
+      },
+      { type: 'any', field: 'state.items.parts.kind', alias: 'anyKind' },
+      {
+        type: 'first',
+        field: 'state.items.parts.code',
+        orderBy: 'state.items.parts.madeOn',
+        alias: 'firstCode',
+      },
+      {
+        type: 'derived',
+        expression: {
+          type: 'window',
+          window: 'running',
+          function: 'sum',
+          metric: 'leadDays',
+          order: { field: 'day', direction: 'asc' },
+        },
+        alias: 'runningDays',
+      },
+    ]);
+  });
+
+  it('uses descriptor.timeZone (falling back to UTC) only when a date group omits timeZone (#10700)', () => {
+    const query: AggregationQuery = {
+      groupBy: [
+        {
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          field: 'state.createdAt',
+          unit: AggregationDateUnit.DAY,
+          alias: 'day',
+        },
+        {
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          field: 'state.createdAt',
+          unit: AggregationDateUnit.DAY,
+          timeZone: 'America/New_York',
+          alias: 'nyDay',
+        },
+      ],
+      metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+    };
+
+    const target = {
+      kind: 'snapshot' as const,
+      context: 'crm',
+      name: 'customer',
+    };
+    const noZoneDesc: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      timeZone: '',
+    };
+    const noZoneCfg = buildVisualSuggestion(
+      target,
+      query,
+      buildFieldLookup(noZoneDesc),
+      noZoneDesc,
+      1,
+    )?.suggestedAnalysisConfig as Record<string, unknown>;
+    expect(noZoneCfg.groups).toEqual([
+      expect.objectContaining({ alias: 'day', timeZone: 'UTC' }),
+      expect.objectContaining({ alias: 'nyDay', timeZone: 'America/New_York' }),
+    ]);
+
+    const tokyoDesc: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      timeZone: 'Asia/Tokyo',
+    };
+    const tokyoCfg = buildVisualSuggestion(
+      target,
+      query,
+      buildFieldLookup(tokyoDesc),
+      tokyoDesc,
+      1,
+    )?.suggestedAnalysisConfig as Record<string, unknown>;
+    expect(tokyoCfg.groups).toEqual([
+      expect.objectContaining({ alias: 'day', timeZone: 'Asia/Tokyo' }),
+      expect.objectContaining({ alias: 'nyDay', timeZone: 'America/New_York' }),
+    ]);
   });
 });

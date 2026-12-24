@@ -116,6 +116,7 @@ async function harness(
   target: string | PanelClick,
   fixed?: FilterTree,
   fields: DashboardField[] = FILTERS,
+  store = new MemoryViewStore({ instances: views }),
 ) {
   const panel = {
     id: 'chart',
@@ -136,7 +137,6 @@ async function harness(
     panels: [panel],
     ...(fixed ? { fixed } : {}),
   });
-  const store = new MemoryViewStore({ instances: views });
   const engine = new ViewEngine({
     resources: resourcesOf(
       [ordersDefinition(), payments, overviewDefinition()],
@@ -351,6 +351,94 @@ describe('a press that opens another board leaves nothing the page holds behind 
     expect(pressed && 'to' in pressed && pressed.to).toMatchObject({
       kind: 'dashboard',
       filters: { values: { stage: ['OPEN'] } },
+    });
+  });
+
+  it('re-reads the destination board on a later press so a removed filter is not left behind (#10582)', async () => {
+    const store = new MemoryViewStore({ instances: views });
+    const runtime = await harness(
+      toRegional({ area: { filter: 'region' } }),
+      undefined,
+      FILTERS,
+      store,
+    );
+    runtime.holdFilters({ values: { region: ['CN'] } });
+
+    const first = await runtime.destination('chart', { warehouse: 'CN' });
+    expect(first && 'to' in first && first.to).toMatchObject({
+      kind: 'dashboard',
+      instanceId: 'regional',
+      filters: { values: { area: ['CN'], stage: ['OPEN'] } },
+    });
+
+    // The target board's author removes the mapped `area` filter meanwhile.
+    const current = await store.get('regional');
+    await store.save(
+      'regional',
+      dashboardConfig({
+        fields: [{ name: 'stage', label: 'Stage', kind: 'string' }],
+      }),
+      current.revision,
+      { requestId: 'drop-area' },
+    );
+
+    const second = await runtime.destination('chart', { warehouse: 'CN' });
+    expect(second && 'to' in second).toBe(false);
+    expect(second && 'fallback' in second && second.fallback).toMatchObject({
+      code: 'dashboard.click.board-filter-unknown',
+      params: { filter: 'area' },
+    });
+  });
+
+  it('re-reads the destination board when a mapped filter narrows to single-value (#10582)', async () => {
+    const store = new MemoryViewStore({
+      instances: views.map(entry =>
+        entry.id === 'regional'
+          ? {
+              ...entry,
+              config: dashboardConfig({
+                fields: [
+                  {
+                    name: 'area',
+                    label: 'Area',
+                    kind: 'string',
+                    multiple: true,
+                  },
+                ],
+              }),
+            }
+          : entry,
+      ),
+    });
+    const runtime = await harness(
+      toRegional({ area: { filter: 'region' } }),
+      undefined,
+      FILTERS,
+      store,
+    );
+    runtime.holdFilters({ values: { region: ['CN', 'EU'] } });
+
+    const first = await runtime.destination('chart', { warehouse: 'CN' });
+    expect(first && 'to' in first && first.to).toMatchObject({
+      kind: 'dashboard',
+      instanceId: 'regional',
+      filters: { values: { area: ['CN', 'EU'] } },
+    });
+
+    const current = await store.get('regional');
+    await store.save(
+      'regional',
+      dashboardConfig({
+        fields: [{ name: 'area', label: 'Area', kind: 'string' }],
+      }),
+      current.revision,
+      { requestId: 'narrow-area' },
+    );
+
+    const second = await runtime.destination('chart', { warehouse: 'CN' });
+    expect(second && 'refused' in second && second.refused).toMatchObject({
+      code: 'dashboard.click.scope-not-carried',
+      params: { fields: 'Region' },
     });
   });
 });

@@ -30,6 +30,7 @@ import {
   AggregationMetricTypes,
   DerivedExpressionTypes,
 } from '../model/index.js';
+import { safeText } from '../filter/values.js';
 import { freeAlias } from './freeAlias.js';
 import type { MetricCondition } from './metricCondition.js';
 import type { MetricFunction } from './metricFormat.js';
@@ -173,15 +174,16 @@ export function derivedMetric(
  * labels it. A nested formula is parenthesised.
  */
 export function expressionText(
-  expression: AnalysisExpression,
+  expression: AnalysisExpression | undefined,
   nameOf: (field: string) => string,
   nested = false,
 ): string {
+  if (!expression || typeof expression !== 'object') return '';
   switch (expression.type) {
     case AggregationExpressionTypes.FIELD:
       return nameOf(expression.field);
     case AggregationExpressionTypes.CONSTANT:
-      return String(expression.value);
+      return safeText(expression.value);
     case AggregationExpressionTypes.BINARY: {
       const text = `${expressionText(expression.left, nameOf, true)} ${
         OPERATOR_SIGN[expression.operator]
@@ -194,33 +196,38 @@ export function expressionText(
       const text = `${nameOf(expression.from)} → ${nameOf(expression.to)}`;
       return nested ? `(${text})` : text;
     }
+    default: {
+      const exhaustive: never = expression;
+      void exhaustive;
+      return '';
+    }
   }
-  // No `default`: `AnalysisExpression` is a closed union, so the switch is
-  // exhaustive and this end is unreachable. Add a member and it becomes
-  // reachable, and the declared `string` return makes that a compile error
-  // — which is the guard the old `default: return ''` only looked like,
-  // while quietly putting an empty formula on the screen.
 }
 
 /** A derived metric as its author would say it, naming each metric it reads. */
 export function derivedText(
-  expression: AnalysisDerivedExpression,
+  expression: AnalysisDerivedExpression | undefined,
   nameOf: (metric: string) => string,
   nested = false,
 ): string {
+  if (!expression || typeof expression !== 'object') return '';
   switch (expression.type) {
     case DerivedExpressionTypes.METRIC_REF:
       return nameOf(expression.metric);
     case DerivedExpressionTypes.CONSTANT:
-      return String(expression.value);
+      return safeText(expression.value);
     case DerivedExpressionTypes.BINARY: {
       const text = `${derivedText(expression.left, nameOf, true)} ${
         OPERATOR_SIGN[expression.operator]
       } ${derivedText(expression.right, nameOf, true)}`;
       return nested ? `(${text})` : text;
     }
+    default: {
+      const exhaustive: never = expression;
+      void exhaustive;
+      return '';
+    }
   }
-  // Closed union, exhaustive switch, unreachable end — as above.
 }
 
 /**
@@ -275,6 +282,8 @@ export function isFormula(metric: AnalysisMetric): metric is Extract<
 } {
   return (
     metric.type === AggregationMetricTypes.NUMERIC &&
+    typeof metric.expression === 'object' &&
+    metric.expression !== null &&
     metric.expression.type === AggregationExpressionTypes.BINARY
   );
 }

@@ -38,7 +38,7 @@ import type {
   FormSubmitResult,
   FormToolHandle,
 } from '../../src/view/types.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { ordersDefinition } from '../fixtures.js';
 
 function callCtx(extra: Partial<ToolCallContext> = {}): ToolCallContext {
@@ -107,7 +107,7 @@ function makeFormHandle(
   };
 }
 
-describe('#9661: waitForRuntimeQuery error recovery', () => {
+describe('#9661: waitForRuntimeQueryOutcome error recovery', () => {
   it('ignores stale error notification before execute() starts and resolves with the recovered result', async () => {
     const listeners = new Set<() => void>();
     const notify = () => listeners.forEach(fn => fn());
@@ -123,7 +123,7 @@ describe('#9661: waitForRuntimeQuery error recovery', () => {
       },
     };
 
-    const settled = waitForRuntimeQuery(
+    const settled = waitForRuntimeQueryOutcome(
       fakeRuntime,
       () => {
         // Mimics ViewRuntime.apply(): synchronous setState({ applied: next }) while status is still stale 'error'
@@ -146,7 +146,7 @@ describe('#9661: waitForRuntimeQuery error recovery', () => {
       { signal: new AbortController().signal },
     );
 
-    const finalSnap = (await settled) as unknown as typeof snap;
+    const finalSnap = (await settled).state as unknown as typeof snap;
     expect(finalSnap.query.status).toBe('success');
     expect(finalSnap.query.requestId).toBe(2);
     expect(finalSnap.result).toEqual({ rows: 3 });
@@ -168,7 +168,7 @@ describe('#9661: waitForRuntimeQuery error recovery', () => {
     };
 
     // Quiet mode ignores stale error (same requestId, no sawLoading) and resolves on new error (requestId=11)
-    const quietWait = waitForRuntimeQuery(
+    const quietWait = waitForRuntimeQueryOutcome(
       fakeRuntime,
       () => {
         snap = { query: { status: 'error', requestId: 10 }, result: null };
@@ -180,19 +180,21 @@ describe('#9661: waitForRuntimeQuery error recovery', () => {
       },
       { signal: new AbortController().signal, quiet: true },
     );
-    const quietFinal = (await quietWait) as unknown as typeof snap;
+    const quietFinal = (await quietWait).state as unknown as typeof snap;
     expect(quietFinal.query.status).toBe('error');
     expect(quietFinal.query.requestId).toBe(11);
 
     // Synchronous new error during quiet trigger (no listener fire) settles via immediatelyAfter check
     snap = { query: { status: 'error', requestId: 20 }, result: null };
-    const quietSyncNewErr = await waitForRuntimeQuery(
-      fakeRuntime,
-      () => {
-        snap = { query: { status: 'error', requestId: 21 }, result: null };
-      },
-      { signal: new AbortController().signal, quiet: true },
-    );
+    const quietSyncNewErr = (
+      await waitForRuntimeQueryOutcome(
+        fakeRuntime,
+        () => {
+          snap = { query: { status: 'error', requestId: 21 }, result: null };
+        },
+        { signal: new AbortController().signal, quiet: true },
+      )
+    ).state;
     expect(quietSyncNewErr.query.requestId).toBe(21);
   });
 
@@ -219,16 +221,20 @@ describe('#9661: waitForRuntimeQuery error recovery', () => {
     const rt = (await engine.open('system:orders:all')) as RecordViewRuntime;
 
     // First query fails -> query.status === 'error'
-    const failedSnap = await waitForRuntimeQuery(rt, () => rt.apply(), {
-      signal: new AbortController().signal,
-    });
+    const failedSnap = (
+      await waitForRuntimeQueryOutcome(rt, () => rt.apply(), {
+        signal: new AbortController().signal,
+      })
+    ).state;
     expect(failedSnap.query.status).toBe('error');
 
-    // Second query succeeds -> waitForRuntimeQuery must NOT settle early on the stale error
+    // Second query succeeds -> waitForRuntimeQueryOutcome must NOT settle early on the stale error
     shouldFail = false;
-    const recoveredSnap = await waitForRuntimeQuery(rt, () => rt.apply(), {
-      signal: new AbortController().signal,
-    });
+    const recoveredSnap = (
+      await waitForRuntimeQueryOutcome(rt, () => rt.apply(), {
+        signal: new AbortController().signal,
+      })
+    ).state;
     expect(recoveredSnap.query.status).toBe('success');
     expect(recoveredSnap.result?.data.kind).toBe('record');
     if (recoveredSnap.result?.data.kind === 'record') {
