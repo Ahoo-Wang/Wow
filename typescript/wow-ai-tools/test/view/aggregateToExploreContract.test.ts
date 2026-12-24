@@ -13,9 +13,11 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AggregationDatePart,
   AggregationDateUnit,
   AggregationExpressionType,
   AggregationFunction,
+  AggregationGroupScope,
   AggregationGroupType,
   AggregationMetricType,
   ComparisonOperator,
@@ -31,14 +33,21 @@ import {
   SortDirection,
   TimeUnit,
 } from '@ahoo-wang/wow-client/dsl';
-import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
+import type {
+  AggregationQuery,
+  QueryModelDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 import type {
   ToolCallContext,
   ToolJsonObject,
 } from '../../src/core/contract.js';
 import { createWowClientTools } from '../../src/client.js';
 import { Fetcher } from '@ahoo-wang/fetcher';
-import { MemoryViewStore, ViewEngine } from '@ahoo-wang/wow-view-engine';
+import {
+  defaultRuntimeEnvironment,
+  MemoryViewStore,
+  ViewEngine,
+} from '@ahoo-wang/wow-view-engine';
 import type { DataViewDefinition } from '@ahoo-wang/wow-view-engine';
 import type { AnalysisViewRuntime } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
@@ -129,6 +138,38 @@ const SAMPLE_ORDERS = [
     orderDate: '2026-09-20',
   },
 ];
+
+const SHOP_MANIFEST = {
+  format: 1 as const,
+  service: { name: 'shop', version: '1.0.0' },
+  errors: [],
+  contexts: [
+    {
+      name: 'shop',
+      subscriptions: [],
+      published: [],
+      errors: [],
+      aggregates: [
+        {
+          name: 'orders',
+          state: { schema: '#/$defs/OrderState' },
+          snapshot: { enabled: true },
+          events: [],
+          queries: [
+            {
+              model: QueryModels.SNAPSHOT,
+              routes: [{ method: 'POST', path: '/shop/orders/snapshot/query' }],
+            },
+          ],
+          commands: [],
+        },
+      ],
+      commands: [],
+      routes: [],
+    },
+  ],
+  $defs: {},
+};
 
 describe('#9659 end-to-end contract: wow_aggregate -> view_explore(open_ad_hoc) with zero manual rewriting', () => {
   afterEach(() => {
@@ -616,6 +657,611 @@ describe('#9659 end-to-end contract: wow_aggregate -> view_explore(open_ad_hoc) 
     )) as ToolJsonObject;
     expect(open4.ok).toBe(true);
     expect(open4.rowCount).toBe(1);
+
+    engine.dispose();
+  });
+
+  it('preserves descriptor timeZone (UTC) on date-histogram and date-part groups even when the ViewEngine runs in Asia/Shanghai (#10700)', async () => {
+    const descriptor: QueryModelDescriptor = {
+      model: QueryModels.SNAPSHOT,
+      version: 'sha256:orders-tz-v1',
+      timeZone: 'UTC',
+      record: {
+        identity: 'id',
+        paging: [PagingMode.LIST, PagingMode.PAGED],
+        defaultScope: DeletionState.ACTIVE,
+        rootOperators: [FilterOperator.DELETION, FilterOperator.MATCH_ALL],
+        search: { modes: [], fields: [] },
+      },
+      limits: {
+        maxListSize: 50,
+        defaultListSize: 20,
+        maxPageSize: 50,
+        maxPageWindow: 1000,
+        maxFilterNodes: 20,
+        maxFilterValues: 50,
+        maxSortFields: 4,
+        aggregation: {
+          maxGroups: 5,
+          maxMetrics: 8,
+          maxElements: 2,
+          maxLimit: 500,
+          maxExpressionDepth: 3,
+          maxExpressionNodes: 16,
+        },
+      },
+      analysis: {
+        metrics: [AggregationMetricType.COUNT],
+        approximate: [],
+        expressions: true,
+        having: { metrics: [AggregationMetricType.COUNT] },
+        sort: { groups: true, metrics: true },
+        dense: false,
+        dateUnits: [AggregationDateUnit.DAY],
+        dateParts: [AggregationDatePart.HOUR_OF_DAY],
+        dateDiffUnits: [],
+        windows: [],
+        rootGroups: false,
+      },
+      fields: [
+        {
+          path: 'createdAt',
+          kind: QueryValueKind.SCALAR,
+          types: [QueryValueTypes.INTEGER],
+          nullable: false,
+          project: true,
+          aliases: [],
+          semantic: {
+            type: QuerySemanticTypes.TEMPORAL_EPOCH,
+            timeUnit: TimeUnit.MILLISECONDS,
+          },
+          filter: { operators: [FilterOperator.GTE, FilterOperator.LTE] },
+          sort: { paged: true, cursor: false },
+          aggregate: {
+            groups: [
+              AggregationGroupType.DATE_HISTOGRAM,
+              AggregationGroupType.DATE_PART,
+            ],
+            missingKey: false,
+            functions: [],
+            distinctCount: false,
+            percentile: false,
+            any: false,
+            firstLast: false,
+            expressionInput: false,
+            inMetricFilter: true,
+          },
+        },
+      ],
+      elements: [],
+      dynamic: [],
+      constraints: [],
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as Request).url;
+      const method = (
+        init?.method ??
+        (typeof input === 'string'
+          ? 'GET'
+          : ((input as Request).method ?? 'GET'))
+      ).toUpperCase();
+      if (method === 'GET' && url.endsWith('/query')) {
+        return new Response(JSON.stringify(descriptor), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (method === 'POST' && url.endsWith('/query')) {
+        return new Response(
+          JSON.stringify({ rows: [{ day: '2026-09-17', cnt: 1 }] }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const clientTools = createWowClientTools({
+      services: {
+        shop: {
+          fetcher: new Fetcher({ baseURL: 'http://localhost' }),
+          manifest: SHOP_MANIFEST,
+        },
+      },
+      defaultService: 'shop',
+      resolveDefinitionId: t => t.name,
+    });
+    const wowAggregate = clientTools.find(t => t.name === 'wow_aggregate')!;
+
+    const baseDef = makeContractOrdersDef();
+    const def: DataViewDefinition = {
+      ...baseDef,
+      analysis: {
+        ...baseDef.analysis!,
+        fields: baseDef.analysis!.fields.map(f =>
+          f.field === 'createdAt'
+            ? {
+                ...f,
+                groups: [
+                  AggregationGroupType.DATE_HISTOGRAM,
+                  AggregationGroupType.DATE_PART,
+                ],
+                dateParts: [AggregationDatePart.HOUR_OF_DAY],
+              }
+            : f,
+        ),
+      },
+    };
+    const source = memorySource(SAMPLE_ORDERS);
+    const aggregateSpy = vi.spyOn(source, 'aggregate');
+    const engine = new ViewEngine({
+      environment: defaultRuntimeEnvironment({ timeZone: 'Asia/Shanghai' }),
+      resources: [{ definition: def, source }],
+      store: new MemoryViewStore(),
+    });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
+    const viewExplore = createViewEngineTools({
+      registry,
+      profile: 'analyst',
+    }).find(t => t.name === 'view_explore')!;
+
+    const target = { kind: 'snapshot', context: 'shop', name: 'orders' };
+
+    const aggDay = (await wowAggregate.execute(
+      {
+        target,
+        groupBy: [
+          {
+            type: AggregationGroupType.DATE_HISTOGRAM,
+            field: 'createdAt',
+            unit: AggregationDateUnit.DAY,
+            alias: 'day',
+          },
+          {
+            type: AggregationGroupType.DATE_PART,
+            field: 'createdAt',
+            part: AggregationDatePart.HOUR_OF_DAY,
+            alias: 'hour',
+          },
+        ],
+        metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(aggDay.ok, JSON.stringify(aggDay)).toBe(true);
+    const sugDay = aggDay.visualSuggestion as ToolJsonObject;
+
+    const openDay = (await viewExplore.execute(
+      {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: {
+          kind: 'analysis',
+          title: 'Orders by UTC day and hour',
+          showInWorkbench: false,
+          config: sugDay.suggestedAnalysisConfig as ToolJsonObject,
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(openDay.ok, JSON.stringify(openDay)).toBe(true);
+    const asked = aggregateSpy.mock.calls[0]?.[0] as AggregationQuery;
+    expect(asked.groupBy).toEqual([
+      expect.objectContaining({ alias: 'day', timeZone: 'UTC' }),
+      expect.objectContaining({ alias: 'hour', timeZone: 'UTC' }),
+    ]);
+
+    // Explicit group timeZone is preserved untouched.
+    aggregateSpy.mockClear();
+    const aggNy = (await wowAggregate.execute(
+      {
+        target,
+        groupBy: [
+          {
+            type: AggregationGroupType.DATE_HISTOGRAM,
+            field: 'createdAt',
+            unit: AggregationDateUnit.DAY,
+            timeZone: 'America/New_York',
+            alias: 'day',
+          },
+        ],
+        metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(aggNy.ok, JSON.stringify(aggNy)).toBe(true);
+    const sugNy = aggNy.visualSuggestion as ToolJsonObject;
+    const openNy = (await viewExplore.execute(
+      {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: {
+          kind: 'analysis',
+          title: 'Orders by NY day',
+          showInWorkbench: false,
+          config: sugNy.suggestedAnalysisConfig as ToolJsonObject,
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(openNy.ok, JSON.stringify(openNy)).toBe(true);
+    const askedNy = aggregateSpy.mock.calls[0]?.[0] as AggregationQuery;
+    expect(askedNy.groupBy).toEqual([
+      expect.objectContaining({ alias: 'day', timeZone: 'America/New_York' }),
+    ]);
+
+    engine.dispose();
+  });
+
+  it('qualifies expanded-list elements, root-scoped groups, and element-match predicates so open_ad_hoc admits them and queries the same fields (#10700)', async () => {
+    const descriptor: QueryModelDescriptor = {
+      model: QueryModels.SNAPSHOT,
+      version: 'sha256:orders-items-v1',
+      timeZone: 'UTC',
+      record: {
+        identity: 'id',
+        paging: [PagingMode.LIST, PagingMode.PAGED],
+        defaultScope: DeletionState.ACTIVE,
+        rootOperators: [FilterOperator.DELETION, FilterOperator.MATCH_ALL],
+        search: { modes: [], fields: [] },
+      },
+      limits: {
+        maxListSize: 50,
+        defaultListSize: 20,
+        maxPageSize: 50,
+        maxPageWindow: 1000,
+        maxFilterNodes: 20,
+        maxFilterValues: 50,
+        maxSortFields: 4,
+        aggregation: {
+          maxGroups: 5,
+          maxMetrics: 8,
+          maxElements: 2,
+          maxLimit: 500,
+          maxExpressionDepth: 3,
+          maxExpressionNodes: 16,
+        },
+      },
+      analysis: {
+        metrics: [AggregationMetricType.COUNT, AggregationMetricType.NUMERIC],
+        approximate: [],
+        expressions: true,
+        having: {
+          metrics: [AggregationMetricType.COUNT, AggregationMetricType.NUMERIC],
+        },
+        sort: { groups: true, metrics: true },
+        dense: false,
+        dateUnits: [],
+        dateParts: [],
+        dateDiffUnits: [],
+        windows: [],
+        rootGroups: true,
+      },
+      fields: [
+        {
+          path: 'warehouse',
+          kind: QueryValueKind.SCALAR,
+          types: [QueryValueTypes.STRING],
+          nullable: false,
+          project: true,
+          aliases: [],
+          filter: { operators: [FilterOperator.EQ] },
+          sort: { paged: true, cursor: false },
+          aggregate: {
+            groups: [AggregationGroupType.TERMS],
+            missingKey: false,
+            functions: [],
+            distinctCount: true,
+            percentile: false,
+            any: true,
+            firstLast: false,
+            expressionInput: false,
+            inMetricFilter: true,
+          },
+        },
+        {
+          path: 'state.items',
+          kind: QueryValueKind.ARRAY,
+          types: [QueryValueTypes.OBJECT],
+          nullable: false,
+          project: true,
+          aliases: [],
+          filter: { operators: [FilterOperator.ELEMENT_MATCH] },
+          sort: { paged: false, cursor: false },
+          aggregate: {
+            groups: [],
+            missingKey: false,
+            functions: [],
+            distinctCount: false,
+            percentile: false,
+            any: false,
+            firstLast: false,
+            expressionInput: false,
+            inMetricFilter: false,
+          },
+        },
+        {
+          path: 'state.items.sku',
+          kind: QueryValueKind.SCALAR,
+          types: [QueryValueTypes.STRING],
+          nullable: false,
+          project: true,
+          aliases: [],
+          filter: { operators: [FilterOperator.EQ] },
+          sort: { paged: false, cursor: false },
+          aggregate: {
+            groups: [AggregationGroupType.TERMS],
+            missingKey: false,
+            functions: [],
+            distinctCount: true,
+            percentile: false,
+            any: true,
+            firstLast: false,
+            expressionInput: false,
+            inMetricFilter: true,
+          },
+        },
+        {
+          path: 'state.items.qty',
+          kind: QueryValueKind.SCALAR,
+          types: [QueryValueTypes.INTEGER],
+          nullable: false,
+          project: true,
+          aliases: [],
+          filter: { operators: [FilterOperator.GT, FilterOperator.GTE] },
+          sort: { paged: false, cursor: false },
+          aggregate: {
+            groups: [],
+            missingKey: false,
+            functions: [AggregationFunction.SUM],
+            distinctCount: false,
+            percentile: false,
+            any: false,
+            firstLast: false,
+            expressionInput: true,
+            inMetricFilter: true,
+          },
+        },
+      ],
+      elements: [{ path: 'state.items', filter: true, aggregate: true }],
+      dynamic: [],
+      constraints: [],
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as Request).url;
+      const method = (
+        init?.method ??
+        (typeof input === 'string'
+          ? 'GET'
+          : ((input as Request).method ?? 'GET'))
+      ).toUpperCase();
+      if (method === 'GET' && url.endsWith('/query')) {
+        return new Response(JSON.stringify(descriptor), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (method === 'POST' && url.endsWith('/query')) {
+        return new Response(
+          JSON.stringify({
+            rows: [{ warehouse: 'CN', sku: 'A1', totalQty: 5 }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const clientTools = createWowClientTools({
+      services: {
+        shop: {
+          fetcher: new Fetcher({ baseURL: 'http://localhost' }),
+          manifest: SHOP_MANIFEST,
+        },
+      },
+      defaultService: 'shop',
+      resolveDefinitionId: t => t.name,
+    });
+    const wowAggregate = clientTools.find(t => t.name === 'wow_aggregate')!;
+
+    const def: DataViewDefinition = {
+      id: 'orders',
+      title: 'Orders',
+      kind: 'data',
+      source: 'orders',
+      fields: [
+        { name: 'id', label: 'ID', kind: 'string', sortable: true },
+        { name: 'warehouse', label: 'Warehouse', kind: 'string' },
+        {
+          name: 'state.items',
+          label: 'Items',
+          kind: 'elementMatch',
+          elements: [
+            { name: 'sku', label: 'SKU', kind: 'string' },
+            { name: 'qty', label: 'Quantity', kind: 'number' },
+          ],
+        },
+      ],
+      record: { rowKey: 'id', paging: 'paged', layouts: ['table'] },
+      analysis: {
+        count: true,
+        rootGroups: true,
+        fields: [
+          {
+            field: 'warehouse',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+        ],
+        elements: [
+          {
+            path: 'state.items',
+            aggregations: [
+              {
+                field: 'sku',
+                groups: [AggregationGroupType.TERMS],
+                functions: [],
+              },
+              {
+                field: 'qty',
+                groups: [],
+                functions: [AggregationFunction.SUM],
+              },
+            ],
+          },
+        ],
+      },
+      views: [],
+    };
+
+    const source = memorySource([
+      {
+        id: 'o1',
+        warehouse: 'CN',
+        state: { items: [{ sku: 'A1', qty: 5 }] },
+      },
+    ]);
+    const aggregateSpy = vi.spyOn(source, 'aggregate');
+    const engine = new ViewEngine({
+      resources: [{ definition: def, source }],
+      store: new MemoryViewStore(),
+    });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
+    const viewExplore = createViewEngineTools({
+      registry,
+      profile: 'analyst',
+    }).find(t => t.name === 'view_explore')!;
+
+    const target = { kind: 'snapshot', context: 'shop', name: 'orders' };
+
+    // 1. Expanded list with element filter, root-scoped group, element group, sum & metric filter
+    const aggExpanded = (await wowAggregate.execute(
+      {
+        target,
+        elements: [
+          {
+            path: 'state.items',
+            filter: { op: FilterOperator.EQ, field: 'sku', value: 'A1' },
+          },
+        ],
+        groupBy: [
+          {
+            type: AggregationGroupType.TERMS,
+            field: 'warehouse',
+            alias: 'warehouse',
+            scope: AggregationGroupScope.ROOT,
+          },
+          {
+            type: AggregationGroupType.TERMS,
+            field: 'sku',
+            alias: 'sku',
+          },
+        ],
+        metrics: [
+          {
+            type: AggregationMetricType.NUMERIC,
+            function: AggregationFunction.SUM,
+            expression: {
+              type: AggregationExpressionType.FIELD,
+              field: 'qty',
+            },
+            filter: { op: FilterOperator.GTE, field: 'qty', value: 1 },
+            alias: 'totalQty',
+          },
+        ],
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(aggExpanded.ok, JSON.stringify(aggExpanded)).toBe(true);
+    const sugExpanded = aggExpanded.visualSuggestion as ToolJsonObject;
+
+    const openExpanded = (await viewExplore.execute(
+      {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: {
+          kind: 'analysis',
+          title: 'Top SKUs by Warehouse',
+          showInWorkbench: false,
+          config: sugExpanded.suggestedAnalysisConfig as ToolJsonObject,
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(openExpanded.ok, JSON.stringify(openExpanded)).toBe(true);
+    const askedExpanded = aggregateSpy.mock.calls[0]?.[0] as AggregationQuery;
+    expect(askedExpanded.elements).toEqual([
+      {
+        path: 'state.items',
+        filter: { op: FilterOperator.EQ, field: 'sku', value: 'A1' },
+      },
+    ]);
+    expect(askedExpanded.groupBy).toEqual([
+      expect.objectContaining({
+        field: 'warehouse',
+        alias: 'warehouse',
+        scope: AggregationGroupScope.ROOT,
+      }),
+      expect.objectContaining({
+        field: 'sku',
+        alias: 'sku',
+      }),
+    ]);
+    expect(askedExpanded.metrics).toEqual([
+      expect.objectContaining({
+        type: AggregationMetricType.NUMERIC,
+        function: AggregationFunction.SUM,
+        expression: { type: AggregationExpressionType.FIELD, field: 'qty' },
+        filter: { op: FilterOperator.GTE, field: 'qty', value: 1 },
+        alias: 'totalQty',
+      }),
+    ]);
+
+    // 2. Root filter with element-match predicate (no elements expansion)
+    aggregateSpy.mockClear();
+    const aggElemMatch = (await wowAggregate.execute(
+      {
+        target,
+        filter: {
+          op: FilterOperator.ELEMENT_MATCH,
+          field: 'state.items',
+          predicate: { op: FilterOperator.EQ, field: 'sku', value: 'A1' },
+        },
+        groupBy: [
+          {
+            type: AggregationGroupType.TERMS,
+            field: 'warehouse',
+            alias: 'warehouse',
+          },
+        ],
+        metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(aggElemMatch.ok, JSON.stringify(aggElemMatch)).toBe(true);
+    const sugElemMatch = aggElemMatch.visualSuggestion as ToolJsonObject;
+
+    const openElemMatch = (await viewExplore.execute(
+      {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: {
+          kind: 'analysis',
+          title: 'Orders containing A1',
+          showInWorkbench: false,
+          config: sugElemMatch.suggestedAnalysisConfig as ToolJsonObject,
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(openElemMatch.ok, JSON.stringify(openElemMatch)).toBe(true);
+    const askedElemMatch = aggregateSpy.mock.calls[0]?.[0] as AggregationQuery;
+    expect(askedElemMatch.filter).toEqual({
+      op: FilterOperator.ELEMENT_MATCH,
+      field: 'state.items',
+      predicate: { op: FilterOperator.EQ, field: 'sku', value: 'A1' },
+    });
 
     engine.dispose();
   });
