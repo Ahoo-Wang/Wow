@@ -50,6 +50,18 @@ class WowProblemException @InternalWowApi constructor(
      */
     @InternalWowApi
     val challenges: List<String>,
+    /**
+     * The request id (`Wow-Request-Id`) of the command this answers, as the client sent it over HTTP, whether the
+     * request named it or the client drew it: a retry with [RetryAdvice.SAME_REQUEST] names it. The [result]'s may be
+     * another, that of a command a saga derived.
+     *
+     * Null for a command that did not go over HTTP (in process, or through a peer's command topic), where the
+     * [result] tells the id only when it speaks of the command itself; and for a query or a saga's call.
+     *
+     * One that starts with `wow:` is derived, for a command that a service route or a decide function sent without
+     * one. The peer refuses a request that names it (400): repeat the whole call or decision, which derives it again.
+     */
+    val requestId: String? = null,
 ) : RuntimeException(message, cause) {
     /** A local problem raised by this service (not [relayed] from a downstream peer's HTTP answer). */
     @JvmOverloads

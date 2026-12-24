@@ -41,7 +41,7 @@ submitted.ref.assert().isEqualTo(ref)
 | `CommandRejectedException` | 聚合拒绝了命令，或者准入拒绝了它（未知、格式错误或无效的命令，被禁止的调用方）。`code` 是错误码，`error` 是整个错误，`violations` 是命令违反的字段 | 否：同一个请求会再次被拒绝。[被拒绝的可能是命令之后的一步](#when-what-failed-came-after-the-command) |
 | `WowProblemException` | 技术故障：节点繁忙或正在关闭、存储或 broker 不可用、等待超时。`code` 和 `status` 说明是哪一种，`violations` 列出对方拒绝的字段（例如 `wow.request.invalid` 的） | 按它的 `retry` 和 `retryAfter`：是否重试、是否用同一个请求 ID，以及多久之后 |
 
-要区分结果已经确定的命令和结果未知的命令，除了异常类型，还要读异常的 `retry`。`CommandRejectedException` 是已决定的答复，同一个请求会再次被拒绝；被拒绝的是不是命令本身，由它的结果说明（[见下](#when-what-failed-came-after-the-command)）。`retry` 为 `SAME_REQUEST` 的 `WowProblemException` 可能已经提交（`wow.command.unknown`、`wow.wait.timeout`）：用同一个请求 ID 再发一次，已经提交的命令会作为重复被答复，绝不会提交两次。`NEW_REQUEST` 表示没有做过重试会重复的事，`NONE` 表示再试同样失败（`wow.command.failed` 什么也没提交）。回答你自己的重试时，只有来自命令处理之处的异常，才说明前一次尝试的结果：它的 `retry` 不是 `SAME_REQUEST`，`result` 停在 `COMMITTED`（403 也算），或者错误码是 `wow.command.request-voided`。对端在那里才查请求 ID，那已过了准入，所以准入时的拒绝无论状态码是什么，都只说那一次尝试：`CommandRejectedException` 的结果停在 `ACCEPTED`，来自校验或授权。没有结果的异常也一样：登录过期；`wow.peer.unavailable` 和 `wow.request.rate-limited`，它们的 `NEW_REQUEST` 只说那一次尝试；网关的回答，`code` 是 `http.<状态码>`（它自己的错误码，如 `Request.Invalid` 或 CoSec 的 `TOKEN_EXPIRED`，写在消息里）。这时结果仍然未知：保留那个请求 ID，[失败的是命令之后的一步](#when-what-failed-came-after-the-command)时也一样。不带 `requestId` 的请求每次发送都取新的，所以自己重试时要设置它。修改后的命令请使用新的 `requestId` 发送：对端只按命令类型识别复用的请求 ID，不比较命令体，同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答。
+要区分结果已经确定的命令和结果未知的命令，除了异常类型，还要读异常的 `retry`。`CommandRejectedException` 是已决定的答复，同一个请求会再次被拒绝；被拒绝的是不是命令本身，由它的结果说明（[见下](#when-what-failed-came-after-the-command)）。`retry` 为 `SAME_REQUEST` 的 `WowProblemException` 可能已经提交（`wow.command.unknown`、`wow.wait.timeout`）：用同一个请求 ID 再发一次，已经提交的命令会作为重复被答复，绝不会提交两次。`NEW_REQUEST` 表示没有做过重试会重复的事，`NONE` 表示再试同样失败（`wow.command.failed` 什么也没提交）。回答你自己的重试时，只有来自命令处理之处的异常，才说明前一次尝试的结果：它的 `retry` 不是 `SAME_REQUEST`，`result` 停在 `COMMITTED`（403 也算），或者错误码是 `wow.command.request-voided`。对端在那里才查请求 ID，那已过了准入，所以准入时的拒绝无论状态码是什么，都只说那一次尝试：`CommandRejectedException` 的结果停在 `ACCEPTED`，来自校验或授权。没有结果的异常也一样：登录过期；`wow.peer.unavailable` 和 `wow.request.rate-limited`，它们的 `NEW_REQUEST` 只说那一次尝试；网关的回答，`code` 是 `http.<状态码>`（它自己的错误码，如 `Request.Invalid` 或 CoSec 的 `TOKEN_EXPIRED`，写在消息里）。这时结果仍然未知：保留那个请求 ID，[失败的是命令之后的一步](#when-what-failed-came-after-the-command)时也一样。不带 `requestId` 的请求每次发送都取新的，所以自己重试时要设置它。经 HTTP 发送的命令，异常也写明了它：异常的 `requestId` 就是命令发送时用的 ID，无论是你给的还是客户端取的；在进程内或经命令主题发送的命令，它是 null。以 `wow:` 开头的 ID 是推导出来的，用于服务路由或决策函数发送时没有给 ID 的命令。对端拒绝写明这种 ID 的请求：重做整个调用或决策，会再推导出同一个 ID。修改后的命令请使用新的 `requestId` 发送：对端只按命令类型识别复用的请求 ID，不比较命令体，同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答。
 
 经对端命令主题发送的命令，在 `send` 应答之后才由对端决定。只有对端才给出的拒绝，会让命令在那里结束：已以 `ACCEPTED` 应答的 `send` 看不到它，等待 `COMMITTED` 的 `wait` 在等待期间会收到它。无论有没有人等待，对端都会把它按聚合和错误码计入 `wow.command.refusals`（[可观测性](../operate/observability)），并在日志里留下一行 WARN。对端的授权器出错时没有给出答复，所以命令会保留：对端会重试它，一直失败就把它停放在自己的失败台账里（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
 
@@ -55,7 +55,7 @@ submitted.ref.assert().isEqualTo(ref)
 - **命令已经提交**：阶段是 `HANDLED`，或者 `commandId` 不是 `correlationId`，后者说明这是 Saga 派生的命令。被拒绝或失败的是处理这次提交的函数，或者那条派生的命令。
 - **`wow.subscription.parked` 从不表示命令被拒绝。** 在 `HANDLED`，命令已经提交，等待到达的某个订阅停放了。在 `COMMITTED`，命令被挡在同一聚合更早的命令之后，那条命令重试或跳过之后它就会执行。
 
-后两种情况下，不要把命令作为新的请求再发一次，否则它会执行两次。用它发送时的请求 ID 再发是安全的：已经提交的命令会作为重复被答复。这个 ID 要自己留着：派生命令的结果写的是它自己的 ID。
+后两种情况下，不要把命令作为新的请求再发一次，否则它会执行两次。用它发送时的请求 ID 再发是安全的：已经提交的命令会作为重复被答复。经 HTTP 发送的，异常的 `requestId` 就是这个 ID；否则要自己留着，因为派生命令的结果写的是它自己的 ID。
 
 ## 每条命令发往哪里 {#where-each-command-goes}
 

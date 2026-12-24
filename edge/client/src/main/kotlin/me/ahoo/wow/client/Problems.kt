@@ -139,11 +139,11 @@ class PeerProblem(
      * The exception of this problem for [what] was asked: a [CommandRejectedException] for a command's rejection,
      * else a [WowProblemException] with its [violations], its code the service's ([serviceCode]), else the status alone
      * (`http.<status>`): a gateway's own [code] stays in the message, as whoever passes the exception on answers its
-     * code as one of its own (#10541).
+     * code as one of its own (#10541). Either names [requestId], the one a command was sent with (#10682).
      */
-    fun exception(what: String): RuntimeException {
+    fun exception(what: String, requestId: String? = null): RuntimeException {
         if (result?.status == CommandResult.Status.REJECTED) {
-            return CommandRejectedException(result)
+            return CommandRejectedException(result, requestId)
         }
         val message = "$what was answered HTTP $status${code?.let { " $it" }.orEmpty()}" +
             detail?.let { ": $it" }.orEmpty()
@@ -158,6 +158,7 @@ class PeerProblem(
             violations,
             relayed = true,
             challenges = challenges,
+            requestId = requestId,
         )
     }
 
@@ -214,10 +215,11 @@ class PeerProblem(
             return tells(code, FrameworkErrors.BY_CODE[code]?.retry ?: RetryAdvice.NONE, result)
         }
 
-        /** The problem of the catalog [code] the client's transport met itself, said as [detail], from [cause]. */
-        fun of(code: String, detail: String, cause: Throwable): PeerProblem {
+        /** The problem of the catalog [code] the client met itself, said as [detail], from [cause] or in [result]. */
+        fun of(code: String, detail: String, cause: Throwable?, result: CommandResult? = null): PeerProblem {
             val error = checkNotNull(FrameworkErrors.BY_CODE[code]) { "$code is no code of the error catalog." }
-            return PeerProblem(error.status, code, detail, null, error.retry, error.retryAfter?.seconds, cause = cause)
+            val retryAfter = error.retryAfter?.seconds
+            return PeerProblem(error.status, code, detail, result, error.retry, retryAfter, cause = cause)
         }
 
         /**

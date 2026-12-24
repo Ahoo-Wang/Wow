@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Causation
@@ -31,6 +32,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.spi.call.OutgoingCall
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.net.URI
@@ -80,11 +82,19 @@ class UnansweredRequestsTest {
         return Reply.problem(status, mapOf("code" to code, "result" to result))
     }
 
+    /** First answers that leave the outcome unknown, each with the code the call ends with when nothing settles it. */
+    private val leavesOpen = listOf(
+        cut to FrameworkCodes.COMMAND_UNKNOWN,
+        Reply.problem(503, mapOf("code" to FrameworkCodes.COMMAND_UNKNOWN), "0") to FrameworkCodes.COMMAND_UNKNOWN,
+        Reply(503, mapOf("Content-Type" to "text/html", "Retry-After" to "0"), "<html/>".toByteArray()) to "http.503",
+    )
+
     private fun client(
         attempts: Int,
         endpoints: EndpointResolver = EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
-    ) = WowClient.openService(
-        "reader-service",
+        mode: ClientMode = ClientMode.Service("reader-service"),
+    ) = WowClient.open(
+        mode,
         endpoints,
         WowClientOptions(retry = RetryPolicy.of(maxAttempts = attempts, backoff = 1.milliseconds)),
         contracts = contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java),
@@ -111,26 +121,30 @@ class UnansweredRequestsTest {
     @Test
     fun `a command whose outcome is unknown should stay unknown when its retry finds no node to connect to`() {
         withRefusingPort { refusing ->
-            // The first lookup lists the node that took the command and cut its answer; the next, a node gone since.
-            val lookups = AtomicInteger()
             val gone = URI.create("http://127.0.0.1:$refusing")
-            val resolver = object : EndpointResolver {
-                override suspend fun resolve(context: String, port: Port): URI? = null
+            leavesOpen.forEach { (first, code) ->
+                // The first lookup lists the node that left the outcome unknown; the next, a node gone since.
+                val lookups = AtomicInteger()
+                val resolver = object : EndpointResolver {
+                    override suspend fun resolve(context: String, port: Port): URI? = null
 
-                override suspend fun resolveAll(context: String, port: Port): List<URI> =
-                    listOf(if (lookups.getAndIncrement() == 0) peer.base else gone)
+                    override suspend fun resolveAll(context: String, port: Port): List<URI> =
+                        listOf(if (lookups.getAndIncrement() == 0) peer.base else gone)
 
-                override suspend fun reaches(context: String, port: Port): Boolean = true
+                    override suspend fun reaches(context: String, port: Port): Boolean = true
+                }
+                peer.taken.clear()
+                peer.reply(first)
+                val failure = caught<WowProblemException> {
+                    runBlocking { client(attempts = 2, endpoints = resolver).commands.wait(deliver()) }
+                }
+                peer.taken.assert().hasSize(1)
+                lookups.get().assert().isEqualTo(2)
+                // The command was taken: whether it committed is unknown, and a retry keeps its request id, not
+                // `wow.peer.unavailable`'s new request, which could commit it twice (#6806, #10682).
+                failure.code.assert().isEqualTo(code)
+                failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
             }
-            peer.reply(cut)
-            val failure = caught<WowProblemException> {
-                runBlocking { client(attempts = 2, endpoints = resolver).commands.wait(deliver()) }
-            }
-            peer.taken.assert().hasSize(1)
-            // The command was taken: whether it committed is unknown, and a retry keeps its request id, not
-            // `wow.peer.unavailable`'s new request, which could commit it twice (#6806).
-            failure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
-            failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
         }
     }
 
@@ -142,14 +156,13 @@ class UnansweredRequestsTest {
             Reply.problem(503, mapOf("code" to FrameworkCodes.AUTH_UNAVAILABLE), retryAfter = "0"),
             Reply.problem(404, mapOf("code" to FrameworkCodes.ROUTE_NOT_FOUND), retryAfter = "0"),
         ) + saysNothing
-        notTaken.forEach { reply ->
+        leavesOpen.flatMap { first -> notTaken.map { first to it } }.forEach { (first, reply) ->
             peer.taken.clear()
-            peer.reply(cut, reply)
+            peer.reply(first.first, reply)
             val failure = caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
             peer.taken.assert().hasSize(2)
             // Not "nothing was done, send a new request": the first attempt was taken and may have committed (#6806).
-            failure.code.assert().describedAs("after a cut, %s", reply.body.decodeToString())
-                .isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            failure.code.assert().describedAs("then %s", reply.body.decodeToString()).isEqualTo(first.second)
             failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
         }
     }
@@ -266,6 +279,71 @@ class UnansweredRequestsTest {
             peer.taken.assert().describedAs(reply.body.decodeToString()).hasSize(2)
         }
     }
+
+    @Test
+    fun `whatever ends a command, its exception should name the request id it was sent with, not its result's (#10682)`() {
+        // What failed is a command a saga derived, so the result holds that one's request id.
+        val derived = listOf(CommandResult.Status.FAILED, CommandResult.Status.REJECTED).map { status ->
+            resultOf(ref, status, ErrorInfo("mail.no", "No."), commandId = "c-2", requestId = "wow:derived")
+        }
+        val (_, open) = leavesOpen.map { it.first }
+        val unread = Reply.problem(403, mapOf("code" to FrameworkCodes.AUTH_FORBIDDEN))
+        val later = WowJson.mapper.writeValueAsString(resultOf(ref)).replace("\"succeeded\"", "\"deferred\"")
+        val answers = mapOf(
+            "cut on every attempt" to listOf(cut),
+            "left unknown by the attempt before" to listOf(open, unread),
+            "no result" to listOf(Reply.json("none")),
+            "a result of a later format" to listOf(Reply.json(mapOf("format" to 9))),
+        )
+        val results = mapOf(
+            "a problem of a derived command" to listOf(Reply.problem(500, mapOf("result" to derived[0]))),
+            "a derived command's rejection" to listOf(Reply.problem(422, mapOf("result" to derived[1]))),
+            "a rejection answered 200" to listOf(Reply.json(derived[1])),
+            "a status of a later release" to
+                listOf(Reply(200, mapOf("Content-Type" to "application/json"), later.toByteArray())),
+        )
+        val accepted = eventOf(resultOf(ref, hop = Hop.accepted("mail")))
+        val refused = resultOf(ref, CommandResult.Status.REJECTED, ErrorInfo("mail.no", "No."), Hop.accepted("mail"))
+        val end = "event: end\ndata: {\"reason\":\"complete\"}\n\n"
+        val streams = mapOf(
+            "lost after its head" to listOf(Reply.cut(accepted)),
+            "ended without its end" to listOf(Reply.events(accepted)),
+            "ended for another reason" to listOf(Reply.events("event: end\ndata: {}\n\n")),
+            "an event without a result" to listOf(Reply.events("event: committed\ndata: {}\n\n")),
+            "told only of its own attempt" to listOf(open, Reply.events(eventOf(refused), end)),
+            "told nothing" to listOf(open, Reply.events(end)),
+        )
+        val service = client(attempts = 2).commands
+        val user = client(attempts = 2, mode = ClientMode.User(UserCredential.NONE)).commands
+
+        /** The rows of [replies] whose exception names another request id than the peer took, or none. */
+        fun wrong(client: CommandClient, call: String, replies: Map<String, List<Reply>>): List<String> =
+            replies.mapNotNull { (what, answered) ->
+                peer.taken.clear()
+                peer.reply(*answered.toTypedArray())
+                val failure = runCatching {
+                    runBlocking {
+                        when (call) {
+                            "wait" -> client.wait(deliver())
+                            "send" -> client.send(deliver())
+                            else -> client.stream(deliver()).toList()
+                        }
+                    }
+                }.exceptionOrNull()
+                val named = (failure as? WowProblemException)?.requestId
+                    ?: (failure as? CommandRejectedException)?.requestId
+                val sent = peer.taken.map { it.headers["Wow-Request-Id"] }.distinct().single()
+                "$call, $what: $named, not $sent".takeIf { named != sent }
+            }
+        val wrong = listOf(service, user).flatMap { client ->
+            wrong(client, "wait", answers + results) + wrong(client, "send", answers + results) +
+                wrong(client, "stream", answers)
+        }
+        (wrong + wrong(user, "stream", streams)).assert().isEmpty()
+    }
+
+    private fun eventOf(result: CommandResult): String =
+        "event: ${result.hop.stage.name.lowercase()}\ndata: ${WowJson.mapper.writeValueAsString(result)}\n\n"
 
     @Test
     fun `a query whose answer was cut should be asked again`(): Unit = runBlocking {
