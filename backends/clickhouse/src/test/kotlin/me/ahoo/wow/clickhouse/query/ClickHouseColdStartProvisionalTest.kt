@@ -560,6 +560,63 @@ class ClickHouseColdStartProvisionalTest {
             presentTracker.rebuilding.assert().isFalse()
         }
 
+    @Test
+    fun `checkRebuilding and isRebuilding reflect cold-start missing table, present table, and non-Sink datasets (#10344)`(): Unit =
+        runBlocking {
+            val tables = AtomicReference<Map<Pair<String, String>, Pair<String, List<ClickHouseColumn>>>>(emptyMap())
+            val hasCommits = AtomicBoolean(false)
+            val sinkBindings = ClickHouseDatasetBindings(
+                fakeClient(tables),
+                ClickHouseDatasetOptions(database = DATABASE, metadataTtl = Duration.ZERO),
+                sources,
+                AggregateLogPresence { hasCommits.get() },
+            )
+            val sinkBackend = checkNotNull(sinkBindings.binding(memberFlatDataset())).backend as RebuildingAware
+            sinkBackend.isRebuilding().assert().isFalse()
+            sinkBackend.checkRebuilding().assert().isFalse()
+
+            hasCommits.set(true)
+            sinkBackend.checkRebuilding().assert().isTrue()
+            sinkBackend.isRebuilding().assert().isTrue()
+
+            tables.set(memberFlatTable())
+            sinkBackend.checkRebuilding().assert().isFalse()
+            sinkBackend.isRebuilding().assert().isFalse()
+
+            // Non-Sink dataset has no cold-start status: always false.
+            val nonSinkBindings = ClickHouseDatasetBindings(
+                fakeClient(tables),
+                ClickHouseDatasetOptions(database = DATABASE, metadataTtl = Duration.ZERO),
+                sources,
+                AggregateLogPresence { true },
+            )
+            val nonSinkDataset = memberFlatDataset(table = "manual_analytics_view")
+            val nonSinkBackend = checkNotNull(nonSinkBindings.binding(nonSinkDataset)).backend as RebuildingAware
+            nonSinkBackend.isRebuilding().assert().isFalse()
+            nonSinkBackend.checkRebuilding().assert().isFalse()
+        }
+
+    @Test
+    fun `non-provisional query on a missing Sink table throws QuerySchemaUnavailableException (#10344)`(): Unit =
+        runBlocking {
+            val tables = AtomicReference(memberFlatTable())
+            val bindings = ClickHouseDatasetBindings(
+                fakeClient(tables),
+                ClickHouseDatasetOptions(database = DATABASE, metadataTtl = Duration.ZERO),
+                sources,
+                AggregateLogPresence { true },
+            )
+            val dataset = memberFlatDataset()
+            val binding = checkNotNull(bindings.binding(dataset))
+            val established = compile(dataset, bindings)
+            established.provisional.assert().isFalse()
+
+            tables.set(emptyMap())
+            assertThrows<QuerySchemaUnavailableException> {
+                binding.backend.countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter, 5), established))
+            }
+        }
+
     private companion object {
         const val DATABASE = "crm_db"
     }

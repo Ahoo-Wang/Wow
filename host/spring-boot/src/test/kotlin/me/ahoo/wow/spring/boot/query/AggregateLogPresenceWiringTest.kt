@@ -24,15 +24,21 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.manifest.ManifestLoader
+import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.Routing
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spring.boot.Account
@@ -67,6 +73,7 @@ class AggregateLogPresenceWiringTest {
 
             presence.hasCommits(account).assert().isFalse()
             presence.hasCommits(coupon).assert().isFalse()
+            presence.hasCommits(AggregateType("bank", "unknown")).assert().isFalse()
             presence.hasCommits(AggregateType("other", "missing")).assert().isFalse()
 
             // Commit ONLY to coupon in the shared log group: coupon is present, account MUST remain false.
@@ -92,6 +99,56 @@ class AggregateLogPresenceWiringTest {
                     commandType = "bank.account.OpenAccount",
                     eventName = "account_opened",
                     body = """{"owner":"Alice"}""",
+                ),
+            )
+            presence.hasCommits(account).assert().isTrue()
+        }
+
+    @Test
+    fun `wowAggregateLogPresence handles missing ServiceNode and non-AccessWalks EventLog fallback`(): Unit =
+        runBlocking {
+            val account = AggregateType("bank", "account")
+            val emptyFactory = StaticListableBeanFactory()
+            val absentPresence = QueryAutoConfiguration.NodeQueries()
+                .wowAggregateLogPresence(emptyFactory.getBeanProvider(ServiceNode::class.java))
+            absentPresence.hasCommits(account).assert().isFalse()
+
+            val backingLog = InMemoryEventLog(2)
+            val plainLog: EventLog = object : EventLog by backingLog {}
+            val manifest = ManifestLoader(javaClass.classLoader, WowJson.mapper).load("bank-service")
+            val node = ServiceNode(
+                service = "bank-service",
+                node = "node-1",
+                address = "127.0.0.1:1",
+                models = ServiceNode.models(Dependencies.of(DecidedCommands()), listOf(BankModels())),
+                manifest = manifest,
+                backends = {
+                    ContextBackends.of(
+                        plainLog,
+                        InMemoryCheckpointStore(),
+                        InMemoryLeaseStore(),
+                        InMemoryFailureLedger(),
+                        null,
+                        null,
+                        null,
+                    )
+                },
+                channel = ClusterChannel { _, _ -> error("A single node forwards nothing.") },
+                options = ServiceNodeOptions(routing = Routing.LOCAL),
+            )
+            val beanFactory = StaticListableBeanFactory(mapOf("wowServiceNode" to node))
+            val presence = QueryAutoConfiguration.NodeQueries()
+                .wowAggregateLogPresence(beanFactory.getBeanProvider(ServiceNode::class.java))
+            presence.hasCommits(account).assert().isFalse()
+
+            backingLog.append(
+                eventRecord(
+                    type = account,
+                    id = "acc-plain-1",
+                    commandId = "cmd-p1",
+                    commandType = "bank.account.OpenAccount",
+                    eventName = "account_opened",
+                    body = """{"owner":"Bob"}""",
                 ),
             )
             presence.hasCommits(account).assert().isTrue()

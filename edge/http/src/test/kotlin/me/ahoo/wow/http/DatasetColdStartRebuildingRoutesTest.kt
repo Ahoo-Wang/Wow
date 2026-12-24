@@ -226,7 +226,7 @@ class DatasetColdStartRebuildingRoutesTest {
                 unchanged.headers.getFirst(WowHeaders.REBUILDING).assert().isEqualTo("true")
             }
 
-        // 3. Sink writes the table and inserts a row: count is exact 1 and Wow-Rebuilding clears.
+        // 3. Sink writes the table and inserts a row: count is exact 1, single returns 200, and Wow-Rebuilding clears.
         backing.put(
             "sales",
             listOf(WowJson.mapper.createObjectNode().put("id", "s-1").put("tenant_id", TENANT)),
@@ -237,6 +237,11 @@ class DatasetColdStartRebuildingRoutesTest {
             answer.headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
             answer.body!!["count"].asLong().assert().isEqualTo(1L)
             answer.body["exact"].asBoolean().assert().isTrue()
+        }
+        node.post(PATH, """{"kind":"single","filter":{"op":"id","value":"s-1"}}""", "alice").let { answer ->
+            answer.status.assert().isEqualTo(200)
+            answer.headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
+            answer.body!!["id"].asString().assert().isEqualTo("s-1")
         }
         node.get(PATH, "alice").headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
     }
