@@ -38,7 +38,8 @@ import {
   type BuiltExport,
 } from './exportFile.js';
 import type { ToolLocale } from './titles.js';
-import { withheldOnPanel } from './withheldBoard.js';
+import { PERIODS_WITHHELD, withholdsPeriods } from './insights.js';
+import { answerOnPanel, withheldOnPanel } from './withheldBoard.js';
 import {
   withheldAnalysisAliases,
   withheldCurrencies,
@@ -383,6 +384,10 @@ export async function buildCsvExport(
     snap.applied,
     appliedScope?.reachable,
   );
+  const arePeriodsWithheld =
+    entry.binding.kind === 'dashboard' &&
+    panelId !== undefined &&
+    withholdsPeriods(answerOnPanel(entry.binding, panelId, analysisRuntime));
   const {
     titles,
     header,
@@ -406,7 +411,9 @@ export async function buildCsvExport(
                   ? undefined
                   : column.numberFormat,
             }
-          : column,
+          : arePeriodsWithheld
+            ? { ...column, unfinished: undefined }
+            : column,
       ),
       withholds: column => 'alias' in column && withholdsAlias(column.alias),
       unsaid: withheldMetricConditions(
@@ -421,11 +428,14 @@ export async function buildCsvExport(
   const columns: readonly ExportCsvColumn[] = view.columns.map(
     ({ alias }, at) => ({ field: alias, label: titles[at] }),
   );
-  const baseWarnings = view.truncated
-    ? [
-        'Analysis result is truncated at the group limit; narrow filters or adjust limit to export all groups.',
-      ]
-    : [];
+  const baseWarnings = [
+    ...(view.truncated
+      ? [
+          'Analysis result is truncated at the group limit; narrow filters or adjust limit to export all groups.',
+        ]
+      : []),
+    ...(arePeriodsWithheld ? [PERIODS_WITHHELD] : []),
+  ];
   return {
     kind: 'analysis',
     title: titleOf(entry, analysisRuntime, panelId, resolver),

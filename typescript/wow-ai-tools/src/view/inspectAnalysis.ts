@@ -25,7 +25,6 @@ import { drawnResultIssues } from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisColumnView,
   AnalysisProjection,
-  AnalysisViewConfig,
   AnalysisViewRuntime,
   ViewEngine,
 } from '@ahoo-wang/wow-view-engine';
@@ -34,6 +33,7 @@ import {
   chartInsightsShown,
   PERIODS_WITHHELD,
   withholdsPeriods,
+  type BoardAnswer,
 } from './insights.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { projectAnalysisView } from './projectedView.js';
@@ -110,9 +110,8 @@ function unfinishedOf(
  */
 export function analysisMarks(
   view: AnalysisProjection,
-  config: AnalysisViewConfig,
   withholdsAlias: WithholdsPath,
-  withheldScope: ReadonlySet<string>,
+  answer: BoardAnswer | undefined,
 ): ToolJsonObject {
   const approximate = view.columns
     .filter(column => isEstimated(column, view.approximate))
@@ -126,7 +125,7 @@ export function analysisMarks(
     atLimit: view.atLimit ?? null,
     ...(view.narrowed ? { narrowed: true } : {}),
     ...(approximate.length > 0 ? { approximate } : {}),
-    ...(withholdsPeriods(config, withheldScope)
+    ...(withholdsPeriods(answer)
       ? { periodsWithheld: PERIODS_WITHHELD }
       : unfinished.length > 0
         ? { unfinished: Object.fromEntries(unfinished) }
@@ -218,6 +217,8 @@ export interface BuildAnalysisInspectOptions {
   readonly resolver: TextResolver;
   /** Fields carrying board-withheld scope values (`withheldOnPanel`). */
   readonly withheldScope?: ReadonlySet<string>;
+  /** What the answer of a board's panel ran as (`answerOnPanel`). */
+  readonly answer?: BoardAnswer;
 }
 
 /** Builds a polymorphic `AnalysisInspectOutput` snapshot for an `AnalysisViewRuntime`. */
@@ -228,6 +229,7 @@ export function buildAnalysisInspect({
   rowLimit,
   resolver,
   withheldScope,
+  answer,
 }: BuildAnalysisInspectOptions): AnalysisInspectOutput {
   const snap = runtime.getSnapshot();
   const draft = snap.draft;
@@ -332,11 +334,11 @@ export function buildAnalysisInspect({
           resultView.chart,
           snap.applied,
           projected.withholdsAlias,
-          withheldScope,
+          answer,
         )
       : undefined;
 
-  const arePeriodsWithheld = withholdsPeriods(snap.applied, withheldScope);
+  const arePeriodsWithheld = withholdsPeriods(answer);
   const drawnIssues = drawnResultIssues(snap);
   const result =
     include.has('data') && resultView

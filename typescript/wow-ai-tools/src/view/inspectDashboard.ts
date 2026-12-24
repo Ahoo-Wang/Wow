@@ -19,6 +19,7 @@ import {
 } from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisViewConfig,
+  AnalysisViewRuntime,
   DataViewConfig,
   TextResolver,
   ViewRuntime,
@@ -35,7 +36,7 @@ import {
   withheldPaths,
 } from './withheldConditions.js';
 import { safePanelTitle, safeViewTitle } from './withheldTitles.js';
-import { withheldOnPanel } from './withheldBoard.js';
+import { answerOnPanel } from './withheldBoard.js';
 import { analysisMarks } from './inspectAnalysis.js';
 import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
 import {
@@ -88,10 +89,9 @@ const TOLD_BY_CHART: ReadonlySet<string> = new Set([
 const LEFT_TO_DETAIL: ReadonlySet<string> = new Set(['type', 'share', 'drop']);
 
 /**
- * A chart's insights as a panel tells them, short enough that a full board of
- * charts fits the byte limit: of a funnel's stages, which are counted, the
- * first five. A pie's slices are few, and its folded rest is of those not
- * listed, so they are listed whole.
+ * A chart's insights as a panel tells them: of a funnel's stages, which are
+ * counted, the first five. A pie's slices are few, and its folded rest is of
+ * those not listed, so they are listed whole.
  */
 function insightsOfPanel(insights: ToolJsonObject = {}): ToolJsonObject {
   const short = (told: ToolJsonObject) =>
@@ -111,8 +111,9 @@ function insightsOfPanel(insights: ToolJsonObject = {}): ToolJsonObject {
 }
 
 function summarizeLoadedPanel(
+  binding: DashboardSurfaceBinding,
+  panelId: string,
   childRuntime: ViewRuntime<DataViewConfig>,
-  withheldScope: ReadonlySet<string>,
 ): ToolJsonObject | undefined {
   const childSnap = childRuntime.getSnapshot();
   if (!childSnap.result) return undefined;
@@ -141,7 +142,12 @@ function summarizeLoadedPanel(
     const overall = view.overall
       ? redactRecordCells(view.overall, withholdsAlias)
       : undefined;
-    const marks = analysisMarks(view, applied, withholdsAlias, withheldScope);
+    const answer = answerOnPanel(
+      binding,
+      panelId,
+      childRuntime as AnalysisViewRuntime,
+    );
+    const marks = analysisMarks(view, withholdsAlias, answer);
 
     // A drawn chart's figures name its categories and values whole: none
     // where it shows a withheld field. Its masked table rows still are.
@@ -165,7 +171,7 @@ function summarizeLoadedPanel(
         kind: 'analysis',
         chartType: chart.type,
         ...insightsOfPanel(
-          chartInsightsShown(chart, applied, withholdsAlias, withheldScope),
+          chartInsightsShown(chart, applied, withholdsAlias, answer),
         ),
         ...marks,
       });
@@ -207,6 +213,9 @@ function summarizeLoadedPanel(
 
   const sensitiveLane = isSensitiveKanban(childSnap.applied, withholdsPath);
   const total = sensitiveLane ? null : (paging?.total ?? null);
+  const folded = rec.issues.find(
+    found => found.code === 'runtime.kanban.lanes-folded',
+  );
 
   return toToolJsonObject({
     kind: 'record',
@@ -220,6 +229,7 @@ function summarizeLoadedPanel(
       : view.lanes
         ? {
             laneCount: view.lanes.length,
+            ...(folded ? { foldedLaneCount: folded.params?.count } : {}),
             lanes: view.lanes.slice(0, MAX_PANEL_LANES).map(lane => ({
               id: lane.id,
               label: lane.label || lane.id,
@@ -435,15 +445,7 @@ export function buildDashboardInspect({
           status === 'ready' &&
           panelState.runtime !== null &&
           panelState.runtime !== undefined
-            ? summarizeLoadedPanel(
-                panelState.runtime,
-                withheldOnPanel(
-                  runtime,
-                  binding.engine,
-                  panel.id,
-                  panelState.runtime.scopeFilter,
-                ),
-              )
+            ? summarizeLoadedPanel(binding, panel.id, panelState.runtime)
             : undefined;
         return toToolJsonObject({
           id: panel.id,

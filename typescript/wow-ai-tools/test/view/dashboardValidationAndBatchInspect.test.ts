@@ -1185,7 +1185,7 @@ describe('dashboard view_inspect batch panel summaries, editability, malformed g
     expect(opOut.editable).toBe(false);
     expect(opOut.allowedDraftActions).toEqual([]);
 
-    // 3. Budget shrink steps trim sampleRows/topRows first, then dataSummary under tight byte limits
+    // 3. Budget shrink steps trim the lists of a dataSummary first, then the dataSummary under tight byte limits
     const tightTools = createViewEngineTools({
       registry,
       profile: 'analyst',

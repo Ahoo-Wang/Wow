@@ -13,6 +13,7 @@
 
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import type {
+  AnalysisViewRuntime,
   CrossFilterOutcome,
   DashboardRuntime,
   DashboardRuntimeState,
@@ -40,6 +41,7 @@ import {
   withholdsAnywhere,
 } from './lookupModes.js';
 import { predictEdit, valuesAfter } from './boardEditPrediction.js';
+import type { BoardAnswer } from './insights.js';
 import { panelTimeField } from './panelTimeField.js';
 import { maskedOrNull } from './redact.js';
 import { formatBoundedList, toolError, toToolJson } from './text.js';
@@ -108,6 +110,33 @@ export function withheldOnPanel(
       })
       .map(leaf => leaf.field),
   );
+}
+
+/**
+ * The question an analysis panel's answer ran as, and the fields the board
+ * withholds a value on there: by the scope in force, and by the one the answer
+ * ran under, which it outlives until another answers.
+ */
+export function answerOnPanel(
+  { runtime, engine }: DashboardSurfaceBinding,
+  panelId: string,
+  panel: AnalysisViewRuntime,
+): BoardAnswer | undefined {
+  const { result } = panel.getSnapshot();
+  if (!result) return undefined;
+  const { config, own } = result;
+  // The view's own conditions are on no wire, which is read as withheld.
+  const owned = new Set(outerLeaves(own.filter).map(stableFingerprint));
+  const ranUnder = outerLeaves(config.filter).filter(
+    leaf => !owned.has(stableFingerprint(leaf)),
+  );
+  return {
+    config,
+    withheld: withheldOnPanel(runtime, engine, panelId, panel.scopeFilter, {
+      op: 'and',
+      children: ranUnder,
+    }),
+  };
 }
 
 /**

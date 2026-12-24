@@ -31,6 +31,7 @@ import {
   MemoryViewStore,
   ViewEngine,
   type AnalysisViewConfig,
+  type AnalysisViewRuntime,
   type DashboardField,
   type DashboardViewConfig,
   type DataViewConfig,
@@ -44,7 +45,9 @@ import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/view/index.js';
-import { PERIODS_WITHHELD } from '../../src/view/insights.js';
+import { PERIODS_WITHHELD, withholdsPeriods } from '../../src/view/insights.js';
+import type { DashboardSurfaceBinding } from '../../src/view/types.js';
+import { answerOnPanel } from '../../src/view/withheldBoard.js';
 import {
   analysisConfig,
   dashboardConfig,
@@ -154,6 +157,7 @@ async function inspected(
   runtime: Awaited<ReturnType<ViewEngine['open']>>,
   args: ToolJsonObject = {},
   maxOutputBytes?: number,
+  name = 'view_inspect',
 ): Promise<ToolJsonObject> {
   const registry = createViewToolRegistry();
   registry.registerSurface({
@@ -164,7 +168,7 @@ async function inspected(
     runtime,
   } as Parameters<typeof registry.registerSurface>[0]);
   return (await createViewEngineTools({ registry, maxOutputBytes })
-    .find(tool => tool.name === 'view_inspect')!
+    .find(tool => tool.name === name)!
     .execute(args, {
       signal: new AbortController().signal,
     })) as ToolJsonObject;
@@ -221,18 +225,27 @@ async function boardOf(
   return { engine, runtime };
 }
 
-/** What the tool says of one panel over `source`, and of the panel alone. */
-async function panelOf(
+/** A board of the view of `config`, under a filter, and the panel beside it. */
+function boardUnder(
   config: DataViewConfig,
   source: Partial<ViewSource>,
   [dashboardField, shown, hidden]: readonly string[] = [],
 ) {
   const wiredTo = (panelField: string | undefined) =>
     panelField ? [{ dashboardField, panelField }] : [];
-  const { engine, runtime } = await boardOf(definition(config), source, [
+  return boardOf(definition(config), source, [
     { instanceId: 'system:orders:asked0', bindings: wiredTo(shown) },
     { instanceId: 'system:orders:all', bindings: wiredTo(hidden) },
   ]);
+}
+
+/** What the tool says of one panel over `source`, and of the panel alone. */
+async function panelOf(
+  config: DataViewConfig,
+  source: Partial<ViewSource>,
+  under: readonly string[] = [],
+) {
+  const { engine, runtime } = await boardUnder(config, source, under);
   const out = await inspected(engine, runtime, { panelId: 'p0' });
   const [panel] = out.panels as readonly ToolJsonObject[];
   return {
@@ -322,6 +335,18 @@ describe('a record panel', () => {
     expect(summary.lanes).toHaveLength(6);
     // The eight declared, and the one of every other value.
     expect(summary.laneCount).toBe(9);
+    expect(summary).not.toHaveProperty('foldedLaneCount');
+  });
+
+  it('counts the lanes folded away beside those it shows', async () => {
+    const { summary } = await panelOf(
+      recordConfig({
+        layout: 'kanban',
+        kanban: { lane: 'status', hidden: ['S0', 'S1'] },
+      }),
+      {},
+    );
+    expect(summary).toMatchObject({ laneCount: 7, foldedLaneCount: 2 });
   });
 });
 
@@ -539,7 +564,9 @@ describe('a chart over dates the board withholds', () => {
 
   const ofALine = ['chart', 'crowded', 'series', 'seriesCount', 'type'];
 
-  // The rule rather than its members: the same rows, the same answer.
+  // The rule rather than its members: the same rows, the same answer. Two
+  // members may still differ and are told, as they are the card itself: the
+  // headline of a last period, and what a headline is compared with.
   it.each<[string, AnalysisViewConfig, readonly string[]]>([
     ['a line', along('line'), ofALine],
     ['bars', along('bar'), ofALine],
@@ -574,6 +601,25 @@ describe('a chart over dates the board withholds', () => {
         },
       }),
       ['headline', 'type', 'whole'],
+    ],
+    [
+      'a card beside another metric',
+      byMonth('createdAt', {
+        metrics: ['orders', 'paid'].map(alias => ({
+          alias,
+          type: AggregationMetricType.COUNT,
+        })),
+        layout: 'chart',
+        chart: {
+          type: 'metric',
+          metric: {
+            metric: 'orders',
+            compare: { metric: 'paid', mode: 'delta' },
+            trend: { x: 'month', headline: 'whole' },
+          },
+        },
+      } as Partial<AnalysisViewConfig>),
+      ['compare', 'headline', 'type', 'whole'],
     ],
   ])('answers alike whatever the range is: %s', async (_n, config, told) => {
     const under = async (range: string, ...hidden: string[]) =>
@@ -616,6 +662,145 @@ describe('a chart over dates the board withholds', () => {
   });
 });
 
+describe('an answer whose board moved on', () => {
+  const never = () => new Promise<never>(() => {});
+  const down = () => Promise.reject(new Error('down'));
+
+  /** A panel answered under dates its board withholds, and then lets go of. */
+  async function answered(config = byMonth('createdAt', trend)) {
+    let aggregate = answers(MONTHS).aggregate!;
+    const board = await boardUnder(
+      config,
+      { aggregate: ((...asked) => aggregate(...asked)) as typeof aggregate },
+      ['sinceApril', 'createdAt', 'born'],
+    );
+    const child = board.runtime.panelRuntime('p0') as AnalysisViewRuntime;
+    return {
+      ...board,
+      child,
+      detail: async () =>
+        (await inspected(board.engine, board.runtime, { panelId: 'p0' }))
+          .panelDetail as ToolJsonObject,
+      cleared: async (next: () => Promise<unknown>, status: string) => {
+        aggregate = next as typeof aggregate;
+        board.runtime.setFilterValue('sinceApril', null);
+        board.runtime.apply();
+        board.runtime.refresh();
+        await expect.poll(() => child.getSnapshot().query.status).toBe(status);
+      },
+    };
+  }
+
+  it.each<[string, AnalysisViewConfig]>([
+    ['a card', byMonth('createdAt', trend)],
+    ['bars', byMonth('createdAt', { layout: 'chart' })],
+  ])(
+    'leaves out what the scope it ran under does, until another comes: %s',
+    async (_name, config) => {
+      const { detail, cleared, child } = await answered(config);
+      const before = await detail();
+      for (const [next, status] of [
+        [never, 'loading'],
+        [down, 'error'],
+      ] as const) {
+        await cleared(next, status);
+        expect(child.scopeFilter?.children ?? []).toEqual([]);
+        const now = await detail();
+        expect(now.queryStatus).toBe(status);
+        expect(now.insights).toEqual(before.insights);
+        expect(now.result).toEqual(before.result);
+        expect(now.warnings).toContain(PERIODS_WITHHELD);
+      }
+
+      await cleared(answers(MONTHS).aggregate as never, 'success');
+      const after = await detail();
+      expect(after.warnings ?? []).not.toContain(PERIODS_WITHHELD);
+      expect(after.result).toMatchObject({
+        columns: [{ unfinished: SEPTEMBER }, {}],
+      });
+    },
+  );
+
+  it('is judged as the question it answers, not as the next one', async () => {
+    const { detail, cleared, child } = await answered();
+    const { insights } = await detail();
+    await cleared(never, 'loading');
+    child.edit(analysisConfig());
+    child.apply();
+    expect(child.getSnapshot().applied.groups).toMatchObject([
+      { alias: 'warehouse' },
+    ]);
+    expect((await detail()).insights).toEqual(insights);
+  });
+
+  it('is judged by its scope whatever became of the query', async () => {
+    const { engine, runtime, child } = await answered();
+    const binding = { engine, runtime } as unknown as DashboardSurfaceBinding;
+    const snapshot = child.getSnapshot();
+    expect(snapshot.query.status).toBe('success');
+    const unscoped = { scopeFilter: null, getSnapshot: () => snapshot };
+    expect(
+      withholdsPeriods(
+        answerOnPanel(binding, 'p0', unscoped as AnalysisViewRuntime),
+      ),
+    ).toBe(true);
+  });
+
+  it.each<[string, keyof typeof UNDER, boolean]>([
+    ['no board withholds', 'a withheld warehouse', false],
+    ['the board withholds too', 'withheld dates', true],
+  ])('is judged under dates of the view’s own: %s', async (_n, under, held) => {
+    const own = {
+      field: 'createdAt',
+      operator: 'between',
+      value: FILTERS[0]!.default,
+    };
+    const { detail } = await panelOf(
+      byMonth('createdAt', {
+        ...trend,
+        filter: { op: 'and', children: [own] },
+      } as Partial<AnalysisViewConfig>),
+      answers(MONTHS),
+      UNDER[under],
+    );
+    expect('period' in (detail.insights as object)).toBe(!held);
+    expect(JSON.stringify(detail).includes(PERIODS_WITHHELD)).toBe(held);
+  });
+});
+
+describe('the export of a panel', () => {
+  const exported = async (...under: readonly string[]) => {
+    const { engine, runtime } = await boardUnder(
+      byMonth('createdAt'),
+      answers(MONTHS),
+      under,
+    );
+    return inspected(
+      engine,
+      runtime,
+      { action: 'export_csv', panelId: 'p0' },
+      undefined,
+      'view_explore',
+    );
+  };
+
+  it('marks the month under way, unless the board withholds the dates', async () => {
+    const shown = await exported('sinceJuly', 'createdAt');
+    expect(shown.preview).toMatchObject([
+      expect.anything(),
+      expect.not.stringContaining('in progress'),
+      expect.stringContaining('in progress'),
+    ]);
+    expect(shown.warnings).not.toContain(PERIODS_WITHHELD);
+
+    const withheld = await exported('sinceJuly', 'createdAt', 'born');
+    expect(withheld.rowCount).toBe(2);
+    expect(withheld.warnings).toContain(PERIODS_WITHHELD);
+    // One of the two ranges ends before now, the other after it.
+    expect(await exported('sinceApril', 'createdAt', 'born')).toEqual(withheld);
+  });
+});
+
 describe('an answer cut to the byte limit', () => {
   // The first cuts as the tool does, the second as every answer is at last.
   it.each([2_000, 1_000])(
@@ -648,13 +833,9 @@ describe('an answer cut to the byte limit', () => {
 });
 
 describe('a full board of charts', () => {
-  it.each([
-    ['funnels, pies and cards', [0, 1, 2]],
-    ['funnels', [0]],
-    ['pies', [1]],
-  ])('is told whole within the default byte limit: %s', async (_n, kinds) => {
-    const stages = Array.from({ length: 12 }, (_, at) => `第${at}号中心仓库`);
-    const funnel = {
+  const stages = Array.from({ length: 12 }, (_, at) => `第${at}号中心仓库`);
+  const views = {
+    funnel: analysisConfig({
       layout: 'chart',
       chart: {
         type: 'funnel',
@@ -667,18 +848,30 @@ describe('a full board of charts', () => {
           },
         },
       },
-    } as const satisfies Partial<AnalysisViewConfig>;
+    }),
+    pie: analysisConfig(pie),
+    card: byMonth('createdAt', trend),
+    'pie of months': byMonth('createdAt', {
+      layout: 'chart',
+      chart: { type: 'pie', pie: { category: 'month', value: 'orders' } },
+    }),
+  };
+
+  /** What a board of these views, in turn, says of its panels. */
+  async function fullBoard(
+    names: readonly (keyof typeof views)[],
+    bindings: readonly object[] = [],
+  ) {
     const { engine, runtime } = await boardOf(
-      definition(
-        analysisConfig(funnel),
-        analysisConfig(pie),
-        byMonth('createdAt', trend),
-      ),
+      definition(...names.map(name => views[name])),
       {
         aggregate: (question: object) =>
           Promise.resolve({
             rows: JSON.stringify(question).includes('month')
-              ? MONTHS
+              ? stages.map((_, at) => ({
+                  month: new Date(Date.UTC(2025, 9 + at)).toISOString(),
+                  orders: 123_457 - 10_007 * at,
+                }))
               : stages.map((warehouse, at) => ({
                   warehouse,
                   orders: 123_457 - 10_007 * at,
@@ -688,14 +881,55 @@ describe('a full board of charts', () => {
       Array.from(
         { length: DEFAULT_RUNTIME_LIMITS.maxDashboardPanels },
         (_, at) => ({
-          instanceId: `system:orders:asked${kinds[at % kinds.length]}`,
-          bindings: [],
+          instanceId: `system:orders:asked${at % names.length}`,
+          bindings,
         }),
       ),
     );
     const out = await inspected(engine, runtime);
-    const panels = out.panels as readonly ToolJsonObject[];
-    expect(out.outputTruncated).toBe(false);
-    expect(panels.filter(panel => panel.dataSummary)).toHaveLength(24);
+    return {
+      isCut: out.outputTruncated,
+      summaries: (out.panels as readonly ToolJsonObject[])
+        .map(panel => panel.dataSummary as ToolJsonObject | undefined)
+        .filter(summary => summary !== undefined),
+    };
+  }
+
+  it.each<[string, readonly (keyof typeof views)[]]>([
+    ['funnels, pies and cards', ['funnel', 'pie', 'card']],
+    ['funnels', ['funnel']],
+    ['pies', ['pie']],
+  ])('is told whole within the default byte limit: %s', async (_n, names) => {
+    const { isCut, summaries } = await fullBoard(names);
+    expect(isCut).toBe(false);
+    expect(summaries).toHaveLength(24);
   });
+
+  it.each<[string, readonly (keyof typeof views)[], readonly object[]]>([
+    ['pies of months', ['pie of months'], []],
+    [
+      'funnels and pies under two filters',
+      ['funnel', 'pie'],
+      [
+        { dashboardField: 'sinceJuly', panelField: 'createdAt' },
+        { dashboardField: 'where', panelField: 'warehouse' },
+      ],
+    ],
+  ])(
+    'keeps the counts of every panel where its lists do not fit: %s',
+    async (_n, names, bindings) => {
+      const { isCut, summaries } = await fullBoard(names, bindings);
+      expect(isCut).toBe(true);
+      expect(summaries).toHaveLength(24);
+      for (const summary of summaries) {
+        expect(summary).toMatchObject(
+          summary.chartType === 'pie'
+            ? { sliceCount: 8, total: expect.any(Number) }
+            : { stageCount: 12 },
+        );
+        expect(summary).not.toHaveProperty('topSlices');
+        expect(summary).not.toHaveProperty('stages');
+      }
+    },
+  );
 });
