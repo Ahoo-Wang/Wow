@@ -13,7 +13,6 @@
 
 import type {
   ToolJsonObject,
-  ToolJsonValue,
   ToolSchemaObject,
   WowTool,
 } from '../core/contract.js';
@@ -31,11 +30,8 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import type { SurfaceRegistrationEntry, ViewToolRegistry } from './types.js';
 import type { ViewInspectBase } from './inspectTypes.js';
-import {
-  applyOutputBudget,
-  DEFAULT_MAX_OUTPUT_BYTES,
-  type BudgetShrinkStep,
-} from '../core/budget.js';
+import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
+import { inspectShrinkSteps } from './inspectBudget.js';
 import {
   attachAnalysisResolvedLabels,
   buildAnalysisInspect,
@@ -43,7 +39,6 @@ import {
 import { buildDashboardInspect } from './inspectDashboard.js';
 import { buildRecordInspect } from './inspectRecord.js';
 import { projectedSurfaceTitle } from './projectedView.js';
-import { RESOLVED_LABELS_SHRINK_STEPS } from './resolveLabels.js';
 import { safeListedTitle, safeViewTitle } from './withheldTitles.js';
 import { answerOnPanel, withheldOnPanel } from './withheldBoard.js';
 import {
@@ -235,103 +230,16 @@ function buildInspectBase(
   };
 }
 
-/** What a panel's summary lists beside the counts that stay when it is cut. */
-const PANEL_LISTS: ReadonlySet<string> = new Set([
-  'sampleRows',
-  'topRows',
-  'topSlices',
-  'stages',
-]);
-
-const INSPECT_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[] = [
-  current => {
-    if (!current.rows || typeof current.rows !== 'object') return null;
-    const rowsObj = current.rows as ToolJsonObject;
-    const items = Array.isArray(rowsObj.items) ? rowsObj.items : [];
-    if (items.length <= 5) return null;
-    const nextItems = items.slice(0, Math.max(5, Math.floor(items.length / 2)));
-    return {
-      ...current,
-      rows: {
-        ...rowsObj,
-        items: nextItems,
-        returnedCount: nextItems.length,
-        truncated: true,
-      },
-    };
-  },
-  current => {
-    if (!current.result || typeof current.result !== 'object') return null;
-    const resObj = current.result as ToolJsonObject;
-    const rows = Array.isArray(resObj.rows) ? resObj.rows : [];
-    if (rows.length <= 5) return null;
-    const nextRows = rows.slice(0, Math.max(5, Math.floor(rows.length / 2)));
-    return {
-      ...current,
-      result: {
-        ...resObj,
-        rows: nextRows,
-        truncated: true,
-      },
-    };
-  },
-  ...RESOLVED_LABELS_SHRINK_STEPS,
-  current => {
-    if (!current.fields) return null;
-    const next = { ...current };
-    delete next.fields;
-    return next;
-  },
-  current => {
-    if (!current.fieldOptions) return null;
-    const next = { ...current };
-    delete next.fieldOptions;
-    return next;
-  },
-  current => {
-    if (!Array.isArray(current.panels)) return null;
-    let changed = false;
-    const panels = current.panels as readonly ToolJsonValue[];
-    const nextPanels: ToolJsonValue[] = panels.map(panel => {
-      const panelObj = panel as ToolJsonObject;
-      const summary = panelObj.dataSummary;
-      if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
-        return panelObj;
-      }
-      const summaryObj = summary as ToolJsonObject;
-      const trimmed = Object.fromEntries(
-        Object.entries(summaryObj).filter(([name]) => !PANEL_LISTS.has(name)),
-      );
-      if (Object.keys(trimmed).length === Object.keys(summaryObj).length) {
-        return panelObj;
-      }
-      changed = true;
-      return { ...panelObj, dataSummary: trimmed };
-    });
-    return changed ? { ...current, panels: nextPanels } : null;
-  },
-  current => {
-    if (!Array.isArray(current.panels)) return null;
-    let changed = false;
-    const panels = current.panels as readonly ToolJsonValue[];
-    const nextPanels: ToolJsonValue[] = panels.map(panel => {
-      const panelObj = panel as ToolJsonObject;
-      if (!('dataSummary' in panelObj)) return panelObj;
-      changed = true;
-      const stripped = { ...panelObj };
-      delete stripped.dataSummary;
-      return stripped;
-    });
-    return changed ? { ...current, panels: nextPanels } : null;
-  },
-];
-
 function finalizeInspectOutput(
   raw: ToolJsonObject,
   maxBytes: number,
   said: readonly string[],
 ): ToolJsonObject {
-  const budgeted = applyOutputBudget(raw, maxBytes, INSPECT_SHRINK_STEPS);
+  const budgeted = applyOutputBudget(
+    raw,
+    maxBytes,
+    inspectShrinkSteps(maxBytes),
+  );
   const existing = Array.isArray(budgeted.warnings)
     ? (budgeted.warnings as readonly string[])
     : [];

@@ -639,6 +639,10 @@ export interface RecordInspectOutput extends ViewInspectBase {
             readonly rowKey: RecordKey;
             readonly actions: readonly WorkbenchActionDescriptor[];
         }[];
+        readonly detail?: {
+            readonly rowKey: RecordKey;
+            readonly actions: readonly WorkbenchActionDescriptor[];
+        };
     };
     // (undocumented)
     readonly detail?: {

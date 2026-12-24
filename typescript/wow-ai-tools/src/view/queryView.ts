@@ -84,7 +84,7 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
       type: 'object',
       additionalProperties: false,
       description:
-        'Filter patch using { mode?: "merge"|"replace", op?: "and"|"or"|"nor", conditions: [{ field, operator, value }] }. "nor" matches what none of the conditions match. In "merge" mode, conditions on a field already in the current group replace the existing condition instead of duplicating it. Also accepts FilterTree / Wow FilterExpression shapes; a filter that cannot be read or held as written is refused and nothing changes. The time zone of days, how a field compares text and where a search looks are the view\'s own: leave timeZone, stringComparison, fields and mode out of an expression to take them.',
+        'Filter patch using { mode?: "merge"|"replace", op?: "and"|"or"|"nor", conditions: [{ field, operator, value }] }. Without mode, the filter replaces every condition in force; "merge" adds to them (and replaces any existing condition on the same field in the current group instead of duplicating it). "nor" matches what none of the conditions match. Also accepts FilterTree / Wow FilterExpression shapes; a filter that cannot be read or held as written is refused and nothing changes. The time zone of days, how a field compares text and where a search looks are the view\'s own: leave timeZone, stringComparison, fields and mode out of an expression to take them.',
       properties: {
         mode: { type: 'string', enum: ['merge', 'replace'] },
         op: {
