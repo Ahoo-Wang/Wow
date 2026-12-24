@@ -433,12 +433,14 @@ export class DatasetResources {
 
   /** A dataset's wording as its editor gets it: its catalog's stored one, else the host's. */
   private wordingOf(id: string, listed: Listed): StoredDatasetWording {
-    return (
-      this.stored.get(listed.catalog)?.get(id) ?? {
-        wording: this.catalogs[listed.catalog].overrides?.(listed.entry) ?? {},
-        revision: '0',
-      }
-    );
+    const stored = this.stored.get(listed.catalog)?.get(id);
+    const raw = stored
+      ? stored.wording
+      : this.catalogs[listed.catalog].overrides?.(listed.entry);
+    return {
+      wording: isPlainObject(raw) ? raw : {},
+      revision: stored ? stored.revision : '0',
+    };
   }
 
   /**
@@ -448,11 +450,10 @@ export class DatasetResources {
    */
   private registeredIn(id: string, listed: Listed): StoredDatasetWording {
     const { wording, revision } = this.wordingOf(id, listed);
-    const words: DatasetOverrides = isPlainObject(wording) ? wording : {};
     const host = this.catalogs[listed.catalog].overrides?.(listed.entry);
-    if (!host?.valueLabels) return { wording: words, revision };
-    const valueLabels = { ...words.valueLabels, ...host.valueLabels };
-    return { wording: { ...words, valueLabels }, revision };
+    if (!host?.valueLabels) return { wording, revision };
+    const valueLabels = { ...wording.valueLabels, ...host.valueLabels };
+    return { wording: { ...wording, valueLabels }, revision };
   }
 
   private async serve(
