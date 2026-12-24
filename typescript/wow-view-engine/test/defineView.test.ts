@@ -702,7 +702,7 @@ describe('defineView', () => {
       withRootGroups,
       builtinFieldKindRegistry,
     ).definition;
-    expect(narrowed.analysis?.rootGroups).toBe(false);
+    expect(narrowed.analysis).not.toHaveProperty('rootGroups');
   });
 
   it('is admitted with what it found, and its time field checked', () => {
