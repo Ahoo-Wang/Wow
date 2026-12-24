@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import {
   MAX_VIEW_TITLE_LENGTH,
   type Issue,
@@ -292,6 +292,12 @@ function SaveAsForm({
       : messages.label('label.save-as.copy-title', { title }),
   );
   const [next, setNext] = useState(shown);
+  // Tracks a submission made by this dialog opening: prevents synchronous
+  // double-submit before `state.pending` updates and hides any prior refusal
+  // left on `state.error` from the open view (#9952).
+  const submittingRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const named = next.trim();
   const allowed = allows(can, scope);
@@ -303,16 +309,38 @@ function SaveAsForm({
   // What does stop the button is what is true of this form alone: a write in
   // flight, no title, or a scope this user may not create in.
   const stopped =
-    state.pending || held != null || named.length === 0 || !allowed;
+    submitting ||
+    state.pending ||
+    held != null ||
+    named.length === 0 ||
+    !allowed;
   const submit = () => {
+    if (stopped || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setFailed(false);
     const kept = first
       ? keptKey(named, title, messages.say, shown.trim())
       : named;
-    void commands.saveAs({ title: kept, scope }).then(saved => {
-      if (!saved) return;
-      onSaved?.(saved);
-      onOpenChange(false);
-    });
+    void commands
+      .saveAs({ title: kept, scope })
+      .then(
+        saved => {
+          if (!saved) {
+            setFailed(true);
+            return;
+          }
+          onSaved?.(saved);
+          onOpenChange(false);
+        },
+        () => {
+          setFailed(true);
+        },
+      )
+      .finally(() => {
+        submittingRef.current = false;
+        setSubmitting(false);
+      });
   };
 
   return (
@@ -417,7 +445,7 @@ function SaveAsForm({
             refusal is still announced where it appears, and it renders
             nothing at all when there is nothing to say. */}
         {held ??
-          (state.error && (
+          (failed && state.error && (
             <FieldError>{messages.issue(refusal(state.error))}</FieldError>
           ))}
       </FieldGroup>
@@ -429,7 +457,7 @@ function SaveAsForm({
         <Button disabled={stopped} onClick={submit}>
           {/* The vendored spinner hardcodes an English `aria-label`; the name
               comes from the catalogue at the call site. */}
-          {state.pending && (
+          {(submitting || state.pending) && (
             <Spinner
               data-icon="inline-start"
               aria-label={messages.label('label.status.loading')}

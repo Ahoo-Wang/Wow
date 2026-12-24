@@ -15,11 +15,16 @@ import {
   act,
   cleanup,
   fireEvent,
+  render,
   screen,
   waitFor,
   within,
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AddToDashboardDialog } from '../src/ui/workbench/AddToDashboardDialog.js';
+import type { ViewInstance } from '../src/index.js';
+import { ViewSurface } from '../src/ui/kit/ViewSurface.js';
+import { dashboardConfig, deferred } from './fixtures.js';
 import {
   button,
   engineWith,
@@ -400,5 +405,94 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     expect(await screen.findByText('Added to “Daily”')).toBeTruthy();
     expect(vi.mocked(store.save).mock.calls.length).toBe(sends + 1);
     expect(engine.pendingWrites().size).toBe(0);
+  });
+
+  it('does not close a reopened AddToDashboardDialog when an earlier direct add lands (#9952)', async () => {
+    const inflight = deferred<ViewInstance | null>();
+    const savedBoard: ViewInstance = {
+      id: 'board-1',
+      definitionId: 'overview',
+      title: 'Daily',
+      scope: 'personal',
+      revision: '2',
+      config: dashboardConfig(),
+    };
+    const onOpenChange = vi.fn();
+    const onAdded = vi.fn();
+    const board = {
+      id: 'board-1',
+      title: 'Daily',
+      definitionId: 'overview',
+      definitionTitle: 'Overview',
+    };
+    const commands = {
+      dashboards: vi.fn(() => Promise.resolve({ items: [board], failed: [] })),
+      addToDashboard: vi.fn(() => inflight.promise),
+      state: {
+        pending: false,
+        error: null,
+        dirty: false,
+        blocked: false,
+        hasErrors: false,
+        audience: 'personal' as const,
+        isNew: false,
+        applies: false,
+        lastSavedAt: null,
+        write: null,
+      },
+    };
+
+    const { rerender } = render(
+      <ViewSurface>
+        <AddToDashboardDialog
+          open
+          onOpenChange={onOpenChange}
+          commands={commands}
+          title="Mine"
+          onAdded={onAdded}
+        />
+      </ViewSurface>,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    const dailyBtn = await within(dialog).findByRole('button', {
+      name: 'Daily',
+    });
+    fireEvent.click(dailyBtn);
+    expect(commands.addToDashboard).toHaveBeenCalledWith('board-1');
+
+    // Close and reopen while the first direct add is still in flight.
+    rerender(
+      <ViewSurface>
+        <AddToDashboardDialog
+          open={false}
+          onOpenChange={onOpenChange}
+          commands={commands}
+          title="Mine"
+          onAdded={onAdded}
+        />
+      </ViewSurface>,
+    );
+    rerender(
+      <ViewSurface>
+        <AddToDashboardDialog
+          open
+          onOpenChange={onOpenChange}
+          commands={commands}
+          title="Mine"
+          onAdded={onAdded}
+        />
+      </ViewSurface>,
+    );
+    await screen.findByRole('dialog');
+    onOpenChange.mockClear();
+
+    // First add lands: must NOT close the new opening, still reports onAdded.
+    await act(async () => {
+      inflight.resolve(savedBoard);
+      await inflight.promise;
+    });
+    expect(onAdded).toHaveBeenCalledWith(board);
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 });

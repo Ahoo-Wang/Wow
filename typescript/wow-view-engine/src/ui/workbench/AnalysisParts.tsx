@@ -171,28 +171,17 @@ export function AnalysisParts({
   const headerSort = useHeaderSort(analysis, result.ran?.sort ?? NO_SORT);
   const sortable = (result.ran?.groups.length ?? 0) > 0;
 
-  // The visualization panel (D20 屏 I／J): open from the result's toolbar,
-  // it takes the sidebar column, first as the chart types, then as the
-  // chosen type's options; both fit the shape that ran.
-  const [panel, setPanel] = useState<VisualizationLevel | null>(null);
-  // A host that switched the panel off has no panel, whatever this state
-  // says: the one way in is the toolbar's button, which is gone with it, and
-  // an absent feature is absent rather than merely unreachable.
+  const runtimeId = runtime?.id ?? null;
+
+  // The visualization panel (D20 屏 I／J) and follow-up pick (D20 追问) are
+  // tied to `runtimeId`, as `fold` is, so switching views clears them (#9952).
+  const [panel, setLevel] = useViewScoped<VisualizationLevel>(runtimeId);
   const level = shown.visualization ? panel : null;
-  // The keyboard follows the level (A1, `useVisualizationFocus`). Once
-  // anything was asked the button is there to go back to: the toolbar
-  // stands from the moment a question is sent — an empty result and a
-  // failed one keep it. It used to go with the rows, so the focus kept a
-  // second landing (the result block) for a result that came back empty
-  // under an open panel; that state no longer exists. The one other way in,
-  // the status line's chart options over a chart refused before it ran, has
-  // no result block to land on either: nothing was asked.
   const focus = useVisualizationFocus(level);
-  // The group the user pressed, on the chart or in the table, and the menu
-  // over it (D20 追问). What the menu offers is the controller's; which row
-  // was pressed, and where, is the screen's.
-  const [pick, setPick] = useState<Pressed | null>(null);
-  const followUp = pick ? result.followUp(pick.row, pick.through) : null;
+  const [activePick, setPick] = useViewScoped<Pressed>(runtimeId);
+  const followUp = activePick
+    ? result.followUp(activePick.row, activePick.through)
+    : null;
   const onPick =
     result.pickable && followUps
       ? (...pressed: Parameters<typeof pickOf>) => setPick(pickOf(...pressed))
@@ -221,16 +210,11 @@ export function AnalysisParts({
   useSentence(sentence, voice);
 
   // The tray's fold, held here only so a config that will not run can open
-  // it from the status line (F11). Tagged with the runtime it was set for
-  // and handed to the shell, which owns the fold otherwise.
-  const runtimeId = runtime?.id ?? null;
-  const [fold, setFold] = useState<{ id: string | null; open: boolean } | null>(
-    null,
-  );
-  const editorOpen =
-    controlledEditorOpen ?? (fold?.id === runtimeId ? fold.open : undefined);
+  // it from the status line (F11).
+  const [fold, setFold] = useViewScoped<boolean>(runtimeId);
+  const editorOpen = controlledEditorOpen ?? fold ?? undefined;
   const setEditorOpen = (open: boolean) => {
-    if (controlledEditorOpen === undefined) setFold({ id: runtimeId, open });
+    if (controlledEditorOpen === undefined) setFold(open);
     onHostEditorOpenChange?.(open);
   };
 
@@ -312,7 +296,7 @@ export function AnalysisParts({
           <Button
             variant="outline"
             size="xs"
-            onClick={() => setPanel(question ? 'options' : 'picker')}
+            onClick={() => setLevel(question ? 'options' : 'picker')}
           >
             {messages.label('label.analysis.open-chart-options')}
           </Button>
@@ -352,7 +336,7 @@ export function AnalysisParts({
           : {})}
         {...(shown.visualization
           ? {
-              onVisualize: (open: boolean) => setPanel(open ? 'picker' : null),
+              onVisualize: (open: boolean) => setLevel(open ? 'picker' : null),
             }
           : {})}
       />
@@ -370,14 +354,14 @@ export function AnalysisParts({
       onChange: next => analysis.updateChart(next),
       windows: analysis.windows,
       maxMetrics: runtime?.definition.analysis?.limits?.maxMetrics,
-      onLevel: setPanel,
-      onBack: () => setPanel(null),
+      onLevel: setLevel,
+      onBack: () => setLevel(null),
       ...(visualizationBack === undefined
         ? {}
         : { backLabel: visualizationBack }),
     }),
     // Dismissed as a drawer on a narrow screen: the panel's own way back.
-    onPanelClose: () => setPanel(null),
+    onPanelClose: () => setLevel(null),
     result: question && (
       <>
         <div
@@ -436,7 +420,7 @@ export function AnalysisParts({
                 columns={view.schema ?? view.columns}
                 onPick={onPick}
                 cutShort={view.truncated || view.atLimit !== undefined}
-                menuOpen={followUp !== null && pick !== null}
+                menuOpen={followUp !== null && activePick !== null}
                 pressHint={result.pickable && !!followUps}
                 zoomGestures
               />
@@ -450,7 +434,7 @@ export function AnalysisParts({
           )}
           {result.pickable && followUps && (
             <DrillMenu
-              pick={followUp ? pick : null}
+              pick={followUp ? activePick : null}
               onClose={close}
               followUp={followUp}
             />
@@ -479,6 +463,19 @@ export function AnalysisParts({
       </>
     ),
   });
+}
+
+/** State scoped to one open runtime id: resets to `null` when switching views. */
+function useViewScoped<T>(
+  runtimeId: string | null,
+): [T | null, (next: T | null) => void] {
+  const [held, setHeld] = useState<{ id: string | null; value: T } | null>(
+    null,
+  );
+  const value = held?.id === runtimeId ? held.value : null;
+  const set = (next: T | null) =>
+    setHeld(next === null ? null : { id: runtimeId, value: next });
+  return [value, set];
 }
 
 /** What the analysis result hands the frame to dress (`ResultBlock.slots`). */

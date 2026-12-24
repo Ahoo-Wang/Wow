@@ -1073,4 +1073,41 @@ describe('DatasetWorkbench leave guard and DatasetSwitcher keyboard handling (#1
     expect(onDatasetChange).toHaveBeenCalledTimes(1);
     expect(onDatasetChange).toHaveBeenLastCalledWith(REFUNDS.id);
   });
+
+  it('exposes the keyboard-highlighted option via aria-activedescendant and option ids (#9952)', async () => {
+    const user = userEvent.setup();
+    const engine = buildEngine();
+
+    render(
+      <ViewHost engine={engine} locale="zh-CN">
+        <DatasetWorkbench
+          datasets={makeDatasetsState([ENGAGEMENT, SALES, REFUNDS, LEDGER])}
+          defaultView="dataset"
+        />
+      </ViewHost>,
+    );
+
+    await user.click(await screen.findByRole('button', { name: /^数据集 / }));
+    const search = (await screen.findByLabelText(
+      '搜索想看的数据、说明或指标…',
+    )) as HTMLInputElement;
+    const listbox = screen.getByRole('listbox', { name: '切换数据表' });
+
+    await user.click(search);
+    await user.keyboard('{ArrowDown}');
+    const activeId = search.getAttribute('aria-activedescendant');
+    expect(activeId).toBeTruthy();
+    expect(listbox.getAttribute('aria-activedescendant')).toBe(activeId);
+    const activeOption = document.getElementById(activeId!);
+    expect(activeOption?.getAttribute('role')).toBe('option');
+    expect(activeOption?.getAttribute('data-highlighted')).toBe('true');
+
+    await user.keyboard('{ArrowDown}');
+    const secondId = search.getAttribute('aria-activedescendant');
+    expect(secondId).toBeTruthy();
+    expect(secondId).not.toBe(activeId);
+    expect(
+      document.getElementById(secondId!)?.getAttribute('data-highlighted'),
+    ).toBe('true');
+  });
 });

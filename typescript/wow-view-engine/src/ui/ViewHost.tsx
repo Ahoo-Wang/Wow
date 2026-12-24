@@ -190,7 +190,15 @@ export function ViewHost({
   const bindings = useMemo(() => {
     if (appBindings.length === 0) return ownBindings;
     if (!ownBindings?.length) return appBindings;
-    return [...appBindings, ...ownBindings];
+    const byId = new Map(appBindings.map(b => [b.definitionId, b]));
+    for (const ownBinding of ownBindings) {
+      const base = byId.get(ownBinding.definitionId);
+      byId.set(
+        ownBinding.definitionId,
+        base ? { ...base, ...ownBinding } : ownBinding,
+      );
+    }
+    return [...byId.values()];
   }, [appBindings, ownBindings]);
   const entities = useMemo(() => {
     const appEntities = app?.entities ?? [];

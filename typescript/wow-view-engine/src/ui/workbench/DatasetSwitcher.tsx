@@ -20,7 +20,7 @@ import {
   SearchIcon,
   XIcon,
 } from 'lucide-react';
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useId, useMemo, useState, type KeyboardEvent } from 'react';
 import type { DataViewDefinition, ViewDefinition } from '../../model/index.js';
 import type { DatasetResource } from '../../runtime/datasetResources.js';
 import type { ViewEngine } from '../../runtime/index.js';
@@ -163,6 +163,7 @@ export function DatasetSwitcher({
   onRefresh,
 }: DatasetSwitcherProps) {
   const messages = useViewMessages();
+  const listId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
@@ -200,6 +201,11 @@ export function DatasetSwitcher({
     [groups],
   );
   const showSearch = datasets.length > 3;
+  const optionId = (index: number) => `${listId}-option-${index}`;
+  const activeDescendant =
+    highlightedIndex >= 0 && highlightedIndex < flatItems.length
+      ? optionId(highlightedIndex)
+      : undefined;
 
   const selectAndClose = (datasetId: string) => {
     onSelect(datasetId);
@@ -217,37 +223,24 @@ export function DatasetSwitcher({
   };
 
   const handlePopoverKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (isComposingKey(event)) return;
-    if (flatItems.length === 0) return;
-    if (event.key === 'ArrowDown') {
+    if (isComposingKey(event) || flatItems.length === 0) return;
+    const next = nextHighlight(event.key, highlightedIndex, flatItems.length);
+    if (next !== null) {
       event.preventDefault();
-      setHighlightedIndex(current => {
-        if (current < 0) return 0;
-        return (current + 1) % flatItems.length;
-      });
-    } else if (event.key === 'ArrowUp') {
+      setHighlightedIndex(next);
+      return;
+    }
+    if (event.key !== 'Enter' || highlightedIndex < 0) return;
+    const element = event.target instanceof HTMLElement ? event.target : null;
+    if (
+      !element?.matches('[data-slot="dataset-switcher-search"]') &&
+      element?.closest('[data-dataset-option]') === null
+    )
+      return;
+    const target = flatItems[highlightedIndex];
+    if (target) {
       event.preventDefault();
-      setHighlightedIndex(current => {
-        if (current <= 0) return flatItems.length - 1;
-        return current - 1;
-      });
-    } else if (event.key === 'Home') {
-      event.preventDefault();
-      setHighlightedIndex(0);
-    } else if (event.key === 'End') {
-      event.preventDefault();
-      setHighlightedIndex(flatItems.length - 1);
-    } else if (event.key === 'Enter' && highlightedIndex >= 0) {
-      const element = event.target instanceof HTMLElement ? event.target : null;
-      const inSearchOrOption =
-        element?.matches('[data-slot="dataset-switcher-search"]') ||
-        element?.closest('[data-dataset-option]') !== null;
-      if (!inSearchOrOption) return;
-      const target = flatItems[highlightedIndex];
-      if (target) {
-        event.preventDefault();
-        selectAndClose(target.id);
-      }
+      selectAndClose(target.id);
     }
   };
 
@@ -295,6 +288,8 @@ export function DatasetSwitcher({
                 }}
                 placeholder={messages.label('label.dataset.search')}
                 aria-label={messages.label('label.dataset.search')}
+                aria-controls={listId}
+                aria-activedescendant={activeDescendant}
                 data-slot="dataset-switcher-search"
               />
               {query.length > 0 && (
@@ -316,8 +311,10 @@ export function DatasetSwitcher({
         )}
 
         <div
+          id={listId}
           role="listbox"
           aria-label={messages.label('label.dataset.switcher')}
+          aria-activedescendant={activeDescendant}
           className="fve:relative fve:flex fve:max-h-80 fve:flex-col fve:gap-1 fve:overflow-y-auto fve:p-1.5"
         >
           <SwitcherList
@@ -325,6 +322,7 @@ export function DatasetSwitcher({
             flatItems={flatItems}
             value={value}
             highlightedIndex={highlightedIndex}
+            optionId={optionId}
             engine={engine}
             tagLabels={tagLabels}
             hiddenTagSet={hiddenTagSet}
@@ -359,11 +357,24 @@ export function DatasetSwitcher({
   );
 }
 
+function nextHighlight(
+  key: string,
+  current: number,
+  count: number,
+): number | null {
+  if (key === 'ArrowDown') return current < 0 ? 0 : (current + 1) % count;
+  if (key === 'ArrowUp') return current <= 0 ? count - 1 : current - 1;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return null;
+}
+
 function SwitcherList({
   groups,
   flatItems,
   value,
   highlightedIndex,
+  optionId,
   engine,
   tagLabels,
   hiddenTagSet,
@@ -375,6 +386,7 @@ function SwitcherList({
   flatItems: readonly DatasetResource[];
   value: string | null;
   highlightedIndex: number;
+  optionId(index: number): string;
   engine?: ViewEngine;
   tagLabels?: Readonly<Record<string, string>>;
   hiddenTagSet: ReadonlySet<string>;
@@ -411,6 +423,7 @@ function SwitcherList({
             return (
               <SwitcherOption
                 key={dataset.id}
+                id={optionId(flatIndex)}
                 dataset={dataset}
                 definition={datasetDefinitionOf(engine, dataset.id)}
                 active={dataset.id === value}
@@ -430,6 +443,7 @@ function SwitcherList({
 }
 
 function SwitcherOption({
+  id,
   dataset,
   definition,
   active,
@@ -440,6 +454,7 @@ function SwitcherOption({
   onHover,
   onSelect,
 }: {
+  id: string;
   dataset: DatasetResource;
   definition: DataViewDefinition | undefined;
   active: boolean;
@@ -457,6 +472,7 @@ function SwitcherOption({
 
   return (
     <button
+      id={id}
       type="button"
       role="option"
       aria-selected={active}
