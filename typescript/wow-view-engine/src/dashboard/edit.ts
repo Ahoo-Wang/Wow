@@ -42,13 +42,17 @@ import {
   without,
 } from '../model/index.js';
 import { isPlainObject } from '../filter/index.js';
+import { freeSpot } from './layout.js';
 import {
-  compactLayout,
-  freeSpot,
-  withLayouts,
-  type PlacedPanel,
-} from './layout.js';
-import { freshId, isViewPanel, panelTab } from './panels.js';
+  boxesOn,
+  compactTab,
+  findPanel as find,
+  mapPanel,
+  mapViewPanel,
+} from './panelEdits.js';
+import { freshId, panelTab } from './panels.js';
+
+export { compactTab, removePanel, replacePanelView } from './panelEdits.js';
 
 /** A content panel as it is added: what it holds, and optionally a title. */
 export type NewContentPanel = DashboardContentPanel extends infer P
@@ -146,21 +150,6 @@ export function addPanel(
   return { config: { ...config, panels: [...config.panels, added] }, id };
 }
 
-/** The board without one panel, its tab compacted where the panel stood. */
-export function removePanel(
-  config: DashboardViewConfig,
-  id: string,
-): DashboardViewConfig {
-  const panel = find(config, id);
-  if (!panel) return config;
-  const tab = panelTab(config, panel);
-  const rest = {
-    ...config,
-    panels: config.panels.filter(entry => entry !== panel),
-  };
-  return compactTab(rest, tab);
-}
-
 /**
  * The board with a copy of one panel beside it and the copy's id, or `null`
  * when there is no such panel or no room for one more. The copy keeps the
@@ -214,44 +203,6 @@ export function renamePanel(
     return (
       name.length > 0 ? { ...panel, title: name } : without(panel, 'title')
     ) as DashboardPanel;
-  });
-}
-
-/**
- * A data panel showing another saved view (「替换视图」). The title
- * and the wiring stay the panel's — a replaced view is usually the same
- * data asked better, and a binding the new view cannot carry is reported by
- * admission. The override goes: it said how to look at the view replaced;
- * so does `opens`.
- * An owned view is let go with it.
- */
-export function replacePanelView(
-  config: DashboardViewConfig,
-  id: string,
-  instanceId: string,
-): DashboardViewConfig {
-  return mapViewPanel(config, id, panel => {
-    if (
-      panel.instanceId === instanceId &&
-      panel.presentation === undefined &&
-      panel.opens === undefined
-    )
-      return panel;
-    // So does a view opened in its stead: it stood for the one replaced.
-    const rest = without(
-      without(without(panel, 'owned'), 'presentation'),
-      'opens',
-    );
-    // And a time wire made from the old view (D1), whatever the board's
-    // filters: the new one's, if it says when its records happen, is made
-    // when the board is read.
-    const stored: unknown = panel.bindings;
-    const bindings = Array.isArray(stored)
-      ? (stored as unknown[]).filter(
-          entry => !(isPlainObject(entry) && entry.derived === true),
-        )
-      : stored;
-    return { ...rest, instanceId, bindings } as DashboardViewPanel;
   });
 }
 
@@ -351,14 +302,6 @@ export function movePanelToTab(
   return compactTab(moved, from);
 }
 
-/** The panels of one tab floated up, holes and all gone. */
-export function compactTab(
-  config: DashboardViewConfig,
-  tab: string | null,
-): DashboardViewConfig {
-  return withLayouts(config, compactLayout(boxesOn(config, tab)));
-}
-
 /**
  * The board laid out at another width. It is written even when it is
  * `full` — a board the author chose full for says so, rather than looking
@@ -373,58 +316,10 @@ export function setBoardWidth(
   return config.width === width ? config : { ...config, width };
 }
 
-/** The boxes of the panels on one tab (`null`: a board without tabs). */
-function boxesOn(
-  config: DashboardViewConfig,
-  tab: string | null,
-): PlacedPanel[] {
-  return config.panels.flatMap(panel =>
-    isPlainObject(panel) &&
-    typeof panel.id === 'string' &&
-    fitsGrid(panel.layout) &&
-    panelTab(config, panel) === tab
-      ? [{ id: panel.id, ...panel.layout }]
-      : [],
-  );
-}
-
 /** The tab asked for when the board has it, its first otherwise. */
 function tabOf(
   config: DashboardViewConfig,
   wanted: string | undefined,
 ): string | null {
   return panelTab(config, { tab: wanted });
-}
-
-function find(
-  config: DashboardViewConfig,
-  id: string,
-): DashboardPanel | undefined {
-  return config.panels.find(panel => isPlainObject(panel) && panel.id === id);
-}
-
-function mapPanel(
-  config: DashboardViewConfig,
-  id: string,
-  change: (panel: DashboardPanel) => DashboardPanel,
-): DashboardViewConfig {
-  const panel = find(config, id);
-  if (!panel) return config;
-  const next = change(panel);
-  return next === panel
-    ? config
-    : {
-        ...config,
-        panels: config.panels.map(entry => (entry === panel ? next : entry)),
-      };
-}
-
-function mapViewPanel(
-  config: DashboardViewConfig,
-  id: string,
-  change: (panel: DashboardViewPanel) => DashboardViewPanel,
-): DashboardViewConfig {
-  return mapPanel(config, id, panel =>
-    isViewPanel(panel) ? change(panel) : panel,
-  );
 }

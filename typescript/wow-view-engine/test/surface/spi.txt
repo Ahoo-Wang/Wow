@@ -14,6 +14,7 @@ type  ChartFamily
 type  ChartShape
 value DASHBOARD_FILTER_TYPES
 value DASHBOARD_GRID_COLUMNS
+type  DataPanelSource
 type  DateInstant
 type  DateTimeFilterValue
 type  DescribeFilterOptions
@@ -28,6 +29,8 @@ value MAX_MARKDOWN_LENGTH
 value MAX_PANEL_LINKS
 type  MappedFilter
 type  MetricFunction
+type  NewFilter
+type  PanelFields
 type  PanelTime
 type  PlainFile
 type  PlainReading
@@ -42,10 +45,12 @@ type  TextWords
 value URL_PLACEHOLDER
 value actionState
 value actionsOver
+value addFilter
 value analysisCellValue
 value analysisScope
 value asksFirst
 value asksForWhole
+value bindPanel
 value bindingsOf
 value boardFindings
 value boardWidth
@@ -101,6 +106,11 @@ value panelsOf
 value plainFile
 value readInstant
 value refusalsByReason
+value removeFilter
+value removePanel
+value removeTab
+value replacePanelView
+value retypeFilter
 value rootSearch
 value rowNameOf
 value runOne
@@ -118,6 +128,7 @@ value switchChartType
 value targetFieldOf
 value temporalOf
 value timeFilterOf
+value unbindPanels
 value validateDataConfig
 value validateKanban
 value valueCandidateField

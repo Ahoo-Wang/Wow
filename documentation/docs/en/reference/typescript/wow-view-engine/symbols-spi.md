@@ -28,6 +28,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `ChartShape` | interface | The shape a chart is fitted to: what there is to draw. | — |
 | `DASHBOARD_FILTER_TYPES` | const | The six types, in the order a choice among them is offered. | — |
 | `DASHBOARD_GRID_COLUMNS` | const | Columns of the dashboard grid. | — |
+| `DataPanelSource` | interface | What of a data panel says which view it shows: the saved one it points at, or the one it owns — all a panel being added has yet, before it has an id or a place, and all that finding its fields reads. | — |
 | `DateInstant` | interface | The instant a value of this kind names, and what kind of value said it. | — |
 | `DateTimeFilterValue` | type | — | — |
 | `DescribeFilterOptions` | interface | Options for `describeFilter`. | — |
@@ -42,6 +43,8 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `MAX_PANEL_LINKS` | const | Links one links panel may hold. | — |
 | `MappedFilter` | interface | A filter carried onto another dataset, and what of it could not be. | — |
 | `MetricFunction` | type | Which summary a metric is, in one token. | — |
+| `NewFilter` | interface | A filter as it is added: its type and its name on the bar. | — |
+| `PanelFields` | type | The fields of the view a data panel shows that a board filter can be wired to (`boardFieldsOf` in `boardFields.ts`), once it is known; `null` for a panel whose view has not loaded, or cannot be — nothing is said about it. | — |
 | `PanelTime` | type | What a panel's view says of time: the field its records happen at, `null` for a view read whole, `undefined` where it says nothing — a view not known yet, or a definition that declares no time field, whose wires are all the author's. | — |
 | `PlainFile` | interface | A file written without a surface (`plainFile`). | — |
 | `PlainReading` | interface | What a file written without a surface is read with (`plainFile`). | — |
@@ -56,10 +59,12 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `URL_PLACEHOLDER` | const | `{{ name }}`, spaces inside the braces allowed; the name has none. | — |
 | `actionState` | function | What one action says about one record now. | — |
 | `actionsOver` | function | `list` as it is taken over the records of `runtime`: an action that needs a field is refused where the view, as it runs now, does not hand it out. | — |
+| `addFilter` | function | The board with one more filter, last on the bar, and its name — the first `filter-n` not taken, by a filter or by the fixed scope — or `null` when the board holds as many as it may. | — |
 | `analysisCellValue` | function | `row[alias]` as a surface that shows it as text reads it: a null the source answered for a bucket with no records, in a metric that adds, is its known 0, as every chart reads it (`answeredEmpty`); everything else — a group key, a null the projection wrote, a metric that does not add — is the value the row holds. | — |
 | `analysisScope` | function | — | — |
 | `asksFirst` | function | Whether pressing the action at `place` opens a dialog before anything is sent: a selection always does (how many, and which will not take it), a form to fill does, and a record's own press does where the action asks first. | — |
 | `asksForWhole` | function | Reports whether `config` asks for whole-series totals or shares. | — |
+| `bindPanel` | function | The board with one panel wired by hand to `panelField` for a filter, and every other data panel not yet wired to it connected on its own where its view has a field of that very name and of the filter's type — on any tab, over any data. | — |
 | `bindingsOf` | function | A panel's bindings, read as the untrusted thing a stored config is. | — |
 | `boardFindings` | function | What a board says about itself, above its panels (A-07): every finding on the draft that no panel carries. | — |
 | `boardWidth` | function | The width a config lays its board out at. | — |
@@ -115,6 +120,11 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `plainFile` | function | A view's rows as a CSV, written where no surface is, each column headed and every time, choice, reference, number and amount read as the view's own export does it (`viewFile`). | — |
 | `readInstant` | function | The instant one of this kind's values names, or `undefined` when it names none. | — |
 | `refusalsByReason` | function | — | — |
+| `removeFilter` | function | The board without a filter, and without every wire to it. | — |
+| `removePanel` | function | The board without one panel, its tab compacted where the panel stood. | — |
+| `removeTab` | function | A board without one of its tabs and the panels on it; the same board for a tab it lacks or its last tab. | — |
+| `replacePanelView` | function | A data panel showing another saved view (「替换视图」). | — |
+| `retypeFilter` | function | — | — |
 | `rootSearch` | function | The search a view keeps on hand: the text of the search condition on the tree's root, which is where a search box reads and writes it. | — |
 | `rowNameOf` | function | What a reader calls a row (`RecordCapability.rowName`): the value of `field` where it is a string or a number with something in it, else the row's key. | — |
 | `runOne` | function | Sends one record the command as the engine does: asked again at the moment it goes (the state may have changed since it was picked), and refused with the reason rather than sent where it no longer takes it. | — |
@@ -132,6 +142,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `targetFieldOf` | function | The target field a source field is carried onto: the sole field referencing the same aggregate, or the same-named one among several referencing it (none when several share the reference and none shares the name), else the one of the same name, of the same filter type. | — |
 | `temporalOf` | function | How this field keeps its time: its declaration, or the default. | — |
 | `timeFilterOf` | function | The board's time filter: its one date filter. | — |
+| `unbindPanels` | function | The board with these panels no longer wired to a filter. | — |
 | `validateDataConfig` | function | Admission, dispatched by kind. | — |
 | `validateKanban` | function | The kanban's rules, for a config whose layout is the kanban: it has its half, the lane field is one a kanban can be laid out by, and the lanes it shows are no more than `MAX_KANBAN_LANES`. | — |
 | `valueCandidateField` | function | Resolves the underlying field definition for value candidate lookup. | — |
