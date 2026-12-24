@@ -19,6 +19,7 @@ import {
 import {
   isBlankFilter,
   isBlankLeafValue,
+  operatorsOf,
   validateFilter,
   type FieldKindRegistry,
 } from '../filter/index.js';
@@ -32,19 +33,29 @@ import type { DrillContext, DrilledGroup } from './drill.js';
  */
 
 /**
- * "This field has no value": `IS_NULL`, or `IS_EMPTY` for a kind of lists,
- * which offers that alone and asks it of an empty list and of none — both are
- * in the group.
+ * "This field has no value": `IS_EMPTY` for a kind of lists (which offers
+ * that alone) or a path narrowed as a list (`FieldDefinition.list`) whose
+ * field takes `IS_EMPTY` — each compiles `IS_EMPTY` as "empty or null",
+ * matching absent, `null`, and empty lists (#10510); `IS_NULL` otherwise.
+ *
+ * A list whose field does not take `IS_EMPTY` still gets `IS_NULL` here so
+ * `drillGroups` and `drillSpan` keep naming the group for presses on another
+ * dimension; `asTaken` and `groupsOnto` refuse to carry that `IS_NULL`
+ * unless `emptyIsMissing` is set.
  */
 export function noValue(
   name: string,
   field: FieldDefinition,
   kinds: FieldKindRegistry,
 ): FilterLeaf {
-  const offered = kinds.get(field.kind)?.operators ?? [];
+  const kind = kinds.get(field.kind);
+  const offered = kind?.operators ?? [];
   const lists =
-    offered.includes(FilterOperators.IS_EMPTY) &&
-    !offered.includes(FilterOperators.IS_NULL);
+    (offered.includes(FilterOperators.IS_EMPTY) &&
+      !offered.includes(FilterOperators.IS_NULL)) ||
+    (field.list === true &&
+      kind !== undefined &&
+      operatorsOf(field, kind).includes(FilterOperators.IS_EMPTY));
   return {
     field: name,
     operator: lists ? FilterOperators.IS_EMPTY : FilterOperators.IS_NULL,
@@ -117,19 +128,52 @@ export function allTaken(
 }
 
 /**
+ * Whether `IS_NULL` on `field` would silently omit records whose list is
+ * empty: the path holds a list, the field does not take `IS_EMPTY`, and the
+ * source does not read an empty list as missing (`emptyIsMissing`, #10510).
+ */
+function missesEmptyList(
+  condition: FilterLeaf,
+  field: FieldDefinition | undefined,
+  kinds: FieldKindRegistry,
+): boolean {
+  if (
+    condition.operator !== FilterOperators.IS_NULL ||
+    field?.list !== true ||
+    field.emptyIsMissing === true
+  )
+    return false;
+  const kind = kinds.get(field.kind);
+  return (
+    kind === undefined ||
+    !operatorsOf(field, kind).includes(FilterOperators.IS_EMPTY)
+  );
+}
+
+/**
  * A condition as its field takes it: as written, else an `EQ` as the `IN` of
- * its one value, for a field whose definition offers that instead; `null`
- * where it takes neither. Judged as a view admits it (`validateFilter`), so
- * an option the field does not list counts as much as an operator it leaves
- * out. One the field would read as not filled in yet is not taken
- * either: it would be dropped, and every record answered.
+ * its one value, for a field whose definition offers that instead, or an
+ * `IS_NULL` on a list without `emptyIsMissing` as `IS_EMPTY` where the field
+ * takes it; `null` where it takes none faithfully — including `IS_NULL` on a
+ * list that does not take `IS_EMPTY` and has no `emptyIsMissing` (#10510).
+ * Judged as a view admits it (`validateFilter`), so an option the field does
+ * not list counts as much as an operator it leaves out. One the field would
+ * read as not filled in yet is not taken either: it would be dropped, and
+ * every record answered.
  */
 export function asTaken(
   condition: FilterLeaf,
   fields: readonly FieldDefinition[],
   kinds: FieldKindRegistry,
 ): FilterLeaf | null {
-  const ways = [condition];
+  const field = fields.find(entry => entry.name === condition.field);
+  if (missesEmptyList(condition, field, kinds)) return null;
+  const ways =
+    condition.operator === FilterOperators.IS_NULL &&
+    field?.list === true &&
+    field.emptyIsMissing !== true
+      ? [{ ...condition, operator: FilterOperators.IS_EMPTY }]
+      : [condition];
   if (condition.operator === FilterOperators.EQ)
     ways.push({
       ...condition,
@@ -151,19 +195,27 @@ export function asTaken(
 
 /**
  * The conditions of the groups pressed for another view, on the fields it
- * has too (`carries`), each as its field there takes it. One it takes in no
- * way goes along as it is, and the view opened says what it refuses: left
- * out, that view would show more than was pressed.
+ * has too (`carries`), each as its field there takes it, or `null` when a
+ * group would carry `IS_NULL` onto a list that does not take `IS_EMPTY` and
+ * has no `emptyIsMissing` (the view would admit `IS_NULL` and silently omit
+ * empty lists, #10510). Any other condition it takes in no way goes along as
+ * it is, and the view opened says what it refuses: left out, that view would
+ * show more than was pressed.
  */
 export function groupsOnto(
   groups: readonly DrilledGroup[],
   carries: (field: string) => boolean,
   target: readonly FieldDefinition[],
   kinds: FieldKindRegistry,
-): FilterLeaf[] {
-  return groups.flatMap(({ group, conditions }) =>
-    group.field !== undefined && carries(group.field)
-      ? conditions.map(leaf => asTaken(leaf, target, kinds) ?? leaf)
-      : [],
-  );
+): FilterLeaf[] | null {
+  const byName = new Map(target.map(field => [field.name, field]));
+  const carried: FilterLeaf[] = [];
+  for (const { group, conditions } of groups) {
+    if (group.field === undefined || !carries(group.field)) continue;
+    for (const leaf of conditions) {
+      if (missesEmptyList(leaf, byName.get(leaf.field), kinds)) return null;
+      carried.push(asTaken(leaf, target, kinds) ?? leaf);
+    }
+  }
+  return carried;
 }
