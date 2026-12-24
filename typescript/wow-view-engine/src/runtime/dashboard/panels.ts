@@ -31,7 +31,6 @@ import type {
   ViewKind,
 } from '../../model/index.js';
 import { clickOf, panelTab, type FilterReach } from '../../dashboard/index.js';
-import { issue } from '../../filter/index.js';
 import type { PanelGrouping } from './grouping.js';
 import type { PanelChild } from './children.js';
 import { drawnResultIssues } from '../execute.js';
@@ -177,11 +176,6 @@ export function stopsSave(kind: ViewKind, issues: readonly Issue[]): boolean {
     : issues.some(found => found.severity === 'error');
 }
 
-/** What a thrown value says for itself; not everything thrown is an `Error`. */
-export function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * What a panel reports for a child that runs: the dashboard's own findings
  * about it, then what the child still has to say about its saved config,
@@ -308,16 +302,4 @@ export function shownTab(
   requested: string | null,
 ): string | null {
   return panelTab(config, requested === null ? {} : { tab: requested });
-}
-
-/** A panel whose reference could not be put to work, as its finding. */
-export function panelFailure(
-  index: number,
-  instanceId: string,
-  reason: string,
-): Issue {
-  return issue('dashboard.panel.failed', ['panels', index, 'instanceId'], {
-    instance: instanceId,
-    reason,
-  });
 }

@@ -43,11 +43,14 @@ import {
   type RecordData,
 } from '../src/index.js';
 import { compileSummaries, recordProjection } from '../src/record/compile.js';
+import { compileKanbanCounts, projectKanban } from '../src/record/kanban.js';
+import { memorySource } from '../src/testing/index.js';
 import { numberFormatOf } from '../src/model/fieldNumeric.js';
 import { pageSummaries, projectSummaries } from '../src/record/summaries.js';
 import { narrowDefinition } from '../src/capabilities/index.js';
 import { numericOf, semanticText } from '../src/capabilities/semantic.js';
 import { currencyIssues } from '../src/analysis/currency.js';
+import { rowCurrency } from '../src/analysis/columns.js';
 import { cellText, csvCellText } from '../src/ui/kit/display.js';
 import { formatNumber } from '../src/runtime/reading/numbers.js';
 import { inRowCurrency } from '../src/ui/kit/currency.js';
@@ -428,6 +431,7 @@ describe('record views of row-currency money', () => {
       'amount_sum',
       'amount_sum__currencies',
       'amount_sum__currency',
+      'amount_sum__currencyMissing',
     ]);
     const total = projectSummaries(definition, config, {
       scope: 'total',
@@ -494,6 +498,7 @@ describe('analyses of row-currency money', () => {
       'total',
       'total__currencies',
       'total__currency',
+      'total__currencyMissing',
     ]);
   });
 
@@ -892,5 +897,382 @@ describe('a derived amount over money in each record’s currency', () => {
       ),
     });
     expect(codes(plain)).toContain('analysis.derived.currency-unknown');
+  });
+});
+
+describe('uncurrencied amounts beside currencied ones (#10776)', () => {
+  it('never stamps an analysis group or column with USD when an amount has no currency', async () => {
+    const def = moneyDefinition();
+    const config = sumConfig();
+    const query = compileAnalysis(def, config, {
+      kinds: builtinFieldKindRegistry,
+      context: CONTEXT,
+    });
+    const run = async (records: RecordData[]) => {
+      const { rows } = await memorySource(records).aggregate(query);
+      const view = projectAnalysis(def, config, rows as RecordData[], {
+        context: CONTEXT,
+      });
+      const column = view.columns.find(one => one.alias === 'total')!;
+      return { view, column };
+    };
+
+    // USD + null currency in the same group: unknown currency, never USD.
+    const mixedNull = await run([
+      { id: '1', warehouse: 'A', amount: 100, currency: 'USD' },
+      { id: '2', warehouse: 'A', amount: 50, currency: null },
+    ]);
+    expect(mixedNull.view.rows[0]?.total).toBe(150);
+    expect(
+      rowCurrency(mixedNull.view.rows[0], mixedNull.column),
+    ).toBeUndefined();
+    expect(mixedNull.column.numberFormat?.currency).toBeUndefined();
+
+    // Missing currency property behaves the same as null.
+    const omitted = await run([
+      { id: '1', warehouse: 'A', amount: 100, currency: 'USD' },
+      { id: '2', warehouse: 'A', amount: 50 },
+    ]);
+    expect(rowCurrency(omitted.view.rows[0], omitted.column)).toBeUndefined();
+    expect(omitted.column.numberFormat?.currency).toBeUndefined();
+
+    // One group all USD beside one with USD + null: only the all-USD group reads USD.
+    const twoGroups = await run([
+      { id: '1', warehouse: 'A', amount: 100, currency: 'USD' },
+      { id: '2', warehouse: 'A', amount: 50, currency: null },
+      { id: '3', warehouse: 'B', amount: 80, currency: 'USD' },
+    ]);
+    expect(twoGroups.column.numberFormat?.currency).toBeUndefined();
+    const rowA = twoGroups.view.rows.find(row => row.warehouse === 'A');
+    const rowB = twoGroups.view.rows.find(row => row.warehouse === 'B');
+    expect(rowCurrency(rowA, twoGroups.column)).toBeUndefined();
+    expect(rowCurrency(rowB, twoGroups.column)).toEqual({
+      type: 'one',
+      code: 'USD',
+    });
+
+    // A record with no amount adds nothing to the sum, so its missing currency is ignored.
+    const nullAmount = await run([
+      { id: '1', warehouse: 'A', amount: 100, currency: 'USD' },
+      { id: '2', warehouse: 'A', amount: null, currency: null },
+    ]);
+    expect(rowCurrency(nullAmount.view.rows[0], nullAmount.column)).toEqual({
+      type: 'one',
+      code: 'USD',
+    });
+    expect(nullAmount.column.numberFormat?.currency).toBe('USD');
+
+    // Two distinct currencies plus a null currency stays mixed (mixed > unknown > one).
+    const mixedAndNull = await run([
+      { id: '1', warehouse: 'A', amount: 100, currency: 'USD' },
+      { id: '2', warehouse: 'A', amount: 50, currency: 'EUR' },
+      { id: '3', warehouse: 'A', amount: 25, currency: null },
+    ]);
+    expect(mixedAndNull.view.rows[0]?.total).toBeNull();
+    expect(rowCurrency(mixedAndNull.view.rows[0], mixedAndNull.column)).toEqual(
+      { type: 'mixed', count: 2 },
+    );
+
+    // Both records in USD keep USD.
+    const allUsd = await run([
+      { id: '1', warehouse: 'A', amount: 100, currency: 'USD' },
+      { id: '2', warehouse: 'A', amount: 50, currency: 'USD' },
+    ]);
+    expect(allUsd.view.rows[0]?.total).toBe(150);
+    expect(rowCurrency(allUsd.view.rows[0], allUsd.column)).toEqual({
+      type: 'one',
+      code: 'USD',
+    });
+    expect(allUsd.column.numberFormat?.currency).toBe('USD');
+  });
+
+  it('scopes the missing-currency count to a conditioned metric’s own filter', async () => {
+    const def = moneyDefinition({
+      fields: [
+        ...moneyDefinition().fields,
+        { name: 'status', label: 'Status', kind: 'string' },
+      ],
+    });
+    const config = sumConfig({
+      metrics: [
+        {
+          alias: 'total',
+          type: AggregationMetricType.NUMERIC,
+          function: AggregationFunction.SUM,
+          expression: {
+            type: AggregationExpressionType.FIELD,
+            field: 'amount',
+          },
+          filter: {
+            op: 'and',
+            children: [
+              { field: 'status', operator: FilterOperator.EQ, value: 'paid' },
+            ],
+          },
+        },
+      ],
+    });
+    const query = compileAnalysis(def, config, {
+      kinds: builtinFieldKindRegistry,
+      context: CONTEXT,
+    });
+
+    // Uncurrencied record is outside the metric's own filter -> paid total stays USD.
+    const outside = await memorySource([
+      { id: '1', warehouse: 'A', status: 'paid', amount: 100, currency: 'USD' },
+      {
+        id: '2',
+        warehouse: 'A',
+        status: 'unpaid',
+        amount: 50,
+        currency: null,
+      },
+    ]).aggregate(query);
+    const outsideView = projectAnalysis(
+      def,
+      config,
+      outside.rows as RecordData[],
+      {
+        context: CONTEXT,
+      },
+    );
+    const outsideCol = outsideView.columns.find(one => one.alias === 'total')!;
+    expect(rowCurrency(outsideView.rows[0], outsideCol)).toEqual({
+      type: 'one',
+      code: 'USD',
+    });
+
+    // Uncurrencied record matches the metric's own filter -> currency becomes unknown.
+    const inside = await memorySource([
+      { id: '1', warehouse: 'A', status: 'paid', amount: 100, currency: 'USD' },
+      { id: '2', warehouse: 'A', status: 'paid', amount: 50, currency: null },
+    ]).aggregate(query);
+    const insideView = projectAnalysis(
+      def,
+      config,
+      inside.rows as RecordData[],
+      {
+        context: CONTEXT,
+      },
+    );
+    const insideCol = insideView.columns.find(one => one.alias === 'total')!;
+    expect(rowCurrency(insideView.rows[0], insideCol)).toBeUndefined();
+    expect(insideCol.numberFormat?.currency).toBeUndefined();
+  });
+
+  it('agrees between record page and total summaries for uncurrencied amounts', async () => {
+    const def = moneyDefinition();
+    const config = recordConfig({
+      summaries: [{ field: 'amount', function: AggregationFunction.SUM }],
+    });
+    const query = compileSummaries(
+      def,
+      config,
+      builtinFieldKindRegistry,
+      CONTEXT,
+    )!;
+
+    const cases: readonly {
+      name: string;
+      rows: RecordData[];
+      value: number | null;
+      currency:
+        | { type: 'one'; code: string }
+        | { type: 'mixed'; count: number }
+        | undefined;
+    }[] = [
+      {
+        name: 'USD + null currency',
+        rows: [
+          { id: '1', amount: 100, currency: 'USD' },
+          { id: '2', amount: 50, currency: null },
+        ],
+        value: 150,
+        currency: undefined,
+      },
+      {
+        name: 'USD + null amount with null currency',
+        rows: [
+          { id: '1', amount: 100, currency: 'USD' },
+          { id: '2', amount: null, currency: null },
+        ],
+        value: 100,
+        currency: { type: 'one', code: 'USD' },
+      },
+      {
+        name: 'all USD',
+        rows: [
+          { id: '1', amount: 100, currency: 'USD' },
+          { id: '2', amount: 50, currency: 'USD' },
+        ],
+        value: 150,
+        currency: { type: 'one', code: 'USD' },
+      },
+      {
+        name: 'USD + EUR + null currency stays mixed',
+        rows: [
+          { id: '1', amount: 100, currency: 'USD' },
+          { id: '2', amount: 50, currency: 'EUR' },
+          { id: '3', amount: 25, currency: null },
+        ],
+        value: null,
+        currency: { type: 'mixed', count: 2 },
+      },
+    ];
+
+    for (const entry of cases) {
+      const page = projectSummaries(def, config, {
+        scope: 'page',
+        rows: entry.rows,
+      });
+      const { rows: aggregated } = await memorySource(entry.rows).aggregate(
+        query,
+      );
+      const total = projectSummaries(def, config, {
+        scope: 'total',
+        result: aggregated as RecordData[],
+      });
+      expect(page.cells[0]?.value, `page value: ${entry.name}`).toBe(
+        entry.value,
+      );
+      expect(page.cells[0]?.currency, `page currency: ${entry.name}`).toEqual(
+        entry.currency,
+      );
+      expect(total.cells[0]?.value, `total value: ${entry.name}`).toBe(
+        entry.value,
+      );
+      expect(total.cells[0]?.currency, `total currency: ${entry.name}`).toEqual(
+        entry.currency,
+      );
+    }
+  });
+
+  it('marks money unchecked when the source cannot run COUNT', () => {
+    const def = moneyDefinition({
+      analysis: { ...moneyDefinition().analysis!, count: false },
+    });
+    const query = compileAnalysis(def, sumConfig(), {
+      kinds: builtinFieldKindRegistry,
+      context: CONTEXT,
+    });
+    expect(query.metrics.map(metric => metric.alias)).toEqual(['total']);
+    expect(
+      currencyIssues(def, sumConfig(), []).map(found => found.code),
+    ).toEqual(['analysis.metric.currency-unchecked']);
+
+    const summaryQuery = compileSummaries(
+      def,
+      recordConfig({
+        summaries: [{ field: 'amount', function: AggregationFunction.SUM }],
+      }),
+      builtinFieldKindRegistry,
+      CONTEXT,
+    );
+    expect(summaryQuery?.metrics.map(metric => metric.alias)).toEqual([
+      'amount_sum',
+    ]);
+  });
+
+  it('keeps kanban lane summaries uncurrencied when a lane holds an amount without a currency', async () => {
+    const def = moneyDefinition({
+      fields: [
+        ...moneyDefinition().fields,
+        {
+          name: 'status',
+          label: 'Status',
+          kind: 'enum',
+          options: [
+            { value: 'open', label: 'Open' },
+            { value: 'closed', label: 'Closed' },
+          ],
+        },
+      ],
+    });
+    const config = recordConfig({
+      layout: 'kanban',
+      kanban: { lane: 'status' },
+      summaries: [{ field: 'amount', function: AggregationFunction.SUM }],
+    });
+    const query = compileKanbanCounts(
+      def,
+      config,
+      builtinFieldKindRegistry,
+      CONTEXT,
+    )!;
+    const records: RecordData[] = [
+      { id: '1', status: 'open', amount: 100, currency: 'USD' },
+      { id: '2', status: 'open', amount: 50, currency: null },
+      { id: '3', status: 'closed', amount: 80, currency: 'USD' },
+    ];
+    const { rows: counts } = await memorySource(records).aggregate(query);
+    const view = projectKanban(
+      def,
+      config,
+      [
+        {
+          lane: {
+            id: 'open',
+            value: 'open',
+            option: { value: 'open', label: 'Open' },
+          },
+          page: { list: records.slice(0, 2), total: 2, exact: true },
+          index: 1,
+        },
+        {
+          lane: {
+            id: 'closed',
+            value: 'closed',
+            option: { value: 'closed', label: 'Closed' },
+          },
+          page: { list: records.slice(2), total: 1, exact: true },
+          index: 1,
+        },
+      ],
+      counts as RecordData[],
+    );
+    const open = view.lanes?.find(lane => lane.id === 'open');
+    const closed = view.lanes?.find(lane => lane.id === 'closed');
+    expect(open?.summaries?.cells[0]).toMatchObject({ value: 150 });
+    expect(open?.summaries?.cells[0]?.currency).toBeUndefined();
+    expect(closed?.summaries?.cells[0]).toMatchObject({
+      value: 80,
+      currency: { type: 'one', code: 'USD' },
+    });
+  });
+
+  it('drops an empty metric filter tree cleanly when compiling missing-currency count', () => {
+    const def = moneyDefinition();
+    const config = sumConfig({
+      metrics: [
+        {
+          alias: 'total',
+          type: AggregationMetricType.NUMERIC,
+          function: AggregationFunction.SUM,
+          expression: {
+            type: AggregationExpressionType.FIELD,
+            field: 'amount',
+          },
+          filter: { op: 'and', children: [] },
+        },
+      ],
+    });
+    const query = compileAnalysis(def, config, {
+      kinds: builtinFieldKindRegistry,
+      context: CONTEXT,
+    });
+    const missing = query.metrics.find(
+      metric => metric.alias === 'total__currencyMissing',
+    );
+    expect(missing).toEqual({
+      type: AggregationMetricType.COUNT,
+      alias: 'total__currencyMissing',
+      filter: {
+        op: 'and',
+        operands: [
+          { field: 'amount', op: FilterOperator.IS_NOT_NULL },
+          { field: 'currency', op: FilterOperator.IS_NULL },
+        ],
+      },
+    });
   });
 });

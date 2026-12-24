@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/ui exports, generated from i
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/ui` exports — 169 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 21 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/ui` exports, with its kind and the first sentence of its TSDoc, generated from the built declarations. The last column links those that the curated pages describe by hand; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
 
 ::: v-pre
 
@@ -161,7 +161,7 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 169 — with its kind and
 | `WowViewApp` | interface | Assembled L2 view application returned by `createWowViewApp`, ready to hand directly to `<ViewHost app={app} />`. | — |
 | `WowViewAppDatasetsOptions` | interface | Dataset discovery options for `createWowViewApp`. | — |
 | `WowViewAppOptions` | interface | Options for `createWowViewApp`: one-stop L2 factory wiring a `ViewEngine`, dataset directory discovery, tiered `ViewStore` with automatic `GET /view-store/capabilities` probe/fallback, and entity-level bindings. | — |
-| `WowViewAppReady` | interface | Result of `WowViewApp.ready`. | — |
+| `WowViewAppReady` | interface | Result of `WowViewApp.ready`: the store in use, and what the first read of the datasets found. | — |
 | `WowViewAppStoreOption` | type | Declarative store configuration accepted by `createWowViewApp`. | — |
 | `WowViewStoreTier` | type | Storage tier resolved for a `WowViewApp`. | — |
 | `bind` | function | Binds a definition's behaviour in the host (host-integration.md 4). | [Host Wiring](./host#api-bind) |

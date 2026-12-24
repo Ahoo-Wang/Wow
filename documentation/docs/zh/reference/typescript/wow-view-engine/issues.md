@@ -289,7 +289,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.click.url-unsafe` | 点击时去的地址不是 http、https、mailto 或本应用内的地址，点一组会打开追问菜单。 |
 | `dashboard.click.view-not-a-view` | 点击时要去的不是记录视图或分析视图，点一组会打开追问菜单。 |
 | `dashboard.click.view-undeclared` | 「{definition}」里没有点击时要去的视图，点一组会打开追问菜单。 |
-| `dashboard.click.view-unknown` | 点击时要去的视图在这个应用里找不到，点一组会打开追问菜单。 |
+| `dashboard.click.view-unknown` | 点击时要去的视图所用的数据，这里现在没有提供，点一组会打开追问菜单。 |
 | `dashboard.field.duplicate` | 筛选字段 {field} 声明了两次。 |
 | `dashboard.field.name-empty` | 筛选字段需要一个名称。 |
 | `dashboard.field.name-invalid` | {field} 不是可用的字段名。 |
@@ -315,7 +315,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.link.label-empty` | 链接需要一个标签。 |
 | `dashboard.links.too-many` | 链接面板最多放 {max} 个链接。 |
 | `dashboard.markdown.too-long` | 一段文字最多 {max} 个字符。 |
-| `dashboard.panel.definition-unknown` | 这个面板里的分析所用的数据已经不可用了。 |
+| `dashboard.panel.definition-unknown` | 这个面板里的分析所用的数据，这里现在没有提供。 |
 | `dashboard.panel.failed` | 这个面板显示的视图没能打开。 |
 | `dashboard.panel.id-duplicate` | 两个面板共用了 id {id}。 |
 | `dashboard.panel.id-empty` | 面板需要一个 id。 |
@@ -325,7 +325,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.panel.opens-elsewhere` | 这个面板设定在工作台中打开的「{view}」看的是「{definition}」，不是这个面板的数据，改为打开面板自己的视图。 |
 | `dashboard.panel.opens-invalid` | 这个面板设定在工作台中打开的视图写得不对，改为打开面板自己的视图。 |
 | `dashboard.panel.opens-undeclared` | 「{definition}」里没有这个面板设定在工作台中打开的视图，改为打开面板自己的视图。 |
-| `dashboard.panel.opens-unknown` | 这个面板设定在工作台中打开的视图在这个应用里找不到，改为打开面板自己的视图。 |
+| `dashboard.panel.opens-unknown` | 这个面板设定在工作台中打开的视图所用的数据，这里现在没有提供，改为打开面板自己的视图。 |
 | `dashboard.panel.owned-invalid` | 这个面板里的分析不是预期的结构。 |
 | `dashboard.panel.presentation-dropped` | 这个面板改过的展示已经不适用于它的视图，按视图本来的样子显示。 |
 | `dashboard.panel.scope-too-narrow` | 这个面板显示的视图并不对这个仪表盘的所有读者开放。 |
@@ -334,7 +334,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.panel.unavailable` | 这个面板显示的视图已被删除，或者你没有查看权限。 |
 | `dashboard.panel.unknown-kind` | 这种面板类型不可用。 |
 | `dashboard.panel.view-undeclared` | 「{definition}」里没有这个面板要显示的视图。 |
-| `dashboard.panel.view-unknown` | 这个面板要显示的视图在这个应用里找不到。 |
+| `dashboard.panel.view-unknown` | 这个面板显示的视图所用的数据，这里现在没有提供。 |
 | `dashboard.panels.too-many` | 一个仪表盘最多放 {max} 个面板。 |
 | `dashboard.scope.unsupported` | 仪表盘不接受外部条件：请改为锁定或隐藏它的筛选。 |
 | `dashboard.shape.invalid` | 仪表盘的这一部分不是预期的结构。 |
@@ -523,6 +523,7 @@ export type IssuePath = (string | number)[];
 |---|---|
 | `runtime.dataset.unavailable` | 数据正在同步或初始化中，请稍后重试。 |
 | `runtime.kanban.counts-unavailable` | 各栏的条数没取到，栏头只写已载入的张数。 |
+| `runtime.kanban.lanes-folded` | 收起了 {count} 栏，其中的记录没有显示。 |
 | `runtime.kind.not-declared` | {definition} 不提供 {kind} 视图。 |
 | `runtime.options.unresolved` | {source} 没有配置候选来源。 |
 | `runtime.query.failed` | 没能加载数据：{reason} |
@@ -602,7 +603,8 @@ export type IssuePath = (string | number)[];
 | `view.config.too-large` | 这个视图太大，存不下：{size} KB，上限是 {max} KB。 |
 | `view.create.forbidden` | 你不能在这里创建视图。 |
 | `view.definition.invalid` | {id} 定义有 {issues} 个问题，无法打开。 |
-| `view.definition.not-found` | 没有名为 {id} 的定义。 |
+| `view.definition.not-found` | 这里现在没有提供名为 {id} 的定义。 |
+| `view.definition.unlisted` | 清单里没有名为 {id} 的数据集，但 {services} 没有给出清单，它可能在那里。 |
 | `view.delete.failed` | 这个视图删不掉。 |
 | `view.delete.forbidden` | 你不能删除这个视图，请联系它的归属人。 |
 | `view.field.deprecated` | 这个视图用到了「{field}」，数据源已弃用它。 |

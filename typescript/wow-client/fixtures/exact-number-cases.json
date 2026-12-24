@@ -24,6 +24,38 @@
             "$ref": "#/$defs/Line"
           }
         },
+        "refs": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "card"
+                  },
+                  "no": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": ["kind", "no"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "named"
+                  },
+                  "no": {
+                    "type": "string"
+                  }
+                },
+                "required": ["kind", "no"]
+              }
+            ]
+          }
+        },
         "pages": {
           "type": "integer",
           "format": "int32"
@@ -196,6 +228,30 @@
         ]
       },
       "json": "{\"lines\":[{\"kind\":\"card\",\"no\":9007199254740993},{\"kind\":\"named\",\"code\":\"9007199254740993\"}]}"
+    },
+    {
+      "name": "one name of two alternatives, by the alternative it stands in",
+      "value": {
+        "refs": [
+          {
+            "kind": "card",
+            "no": "9007199254740993"
+          },
+          {
+            "kind": "named",
+            "no": "9007199254740993"
+          },
+          {
+            "kind": "named",
+            "no": "0017"
+          },
+          {
+            "kind": "named",
+            "no": "A-17"
+          }
+        ]
+      },
+      "json": "{\"refs\":[{\"kind\":\"card\",\"no\":9007199254740993},{\"kind\":\"named\",\"no\":\"9007199254740993\"},{\"kind\":\"named\",\"no\":\"0017\"},{\"kind\":\"named\",\"no\":\"A-17\"}]}"
     },
     {
       "name": "the alternatives of a union that may be null",

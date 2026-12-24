@@ -516,6 +516,8 @@ describe('the store `auto` chooses', () => {
       storeTier: 'local',
       capabilities: null,
       datasets: [],
+      duplicates: [],
+      missing: [],
     });
     expect(fetch).not.toHaveBeenCalled();
   });

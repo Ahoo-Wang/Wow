@@ -17,6 +17,7 @@ import {
   appendLane,
   compileKanbanCounts,
   compileRecord,
+  foldedLanes,
   kanbanLanes,
   laneConfig,
   projectKanban,
@@ -26,6 +27,7 @@ import {
 } from '../record/index.js';
 import { issue, type FilterCompileContext } from '../filter/index.js';
 import type {
+  Issue,
   RecordData,
   RecordPageTarget,
   RecordViewConfig,
@@ -42,6 +44,9 @@ import type { KernelContext } from './execute.js';
  * as empty that only did not answer. The aggregation failing costs the
  * counts and the summaries, said by `runtime.kanban.counts-unavailable`,
  * and never the cards.
+ *
+ * Nothing is asked for a folded lane, whoever folded it, so
+ * `runtime.kanban.lanes-folded` says how many the answer leaves out.
  */
 export async function executeKanban(
   context: KernelContext,
@@ -69,22 +74,27 @@ export async function executeKanban(
       : null,
   ]);
   const view = projectKanban(definition, config, pages, rows, context.limits);
-  return {
-    kind: 'record',
-    view,
-    summaries: null,
-    issues:
-      counts && rows === null
-        ? [
-            issue(
-              'runtime.kanban.counts-unavailable',
-              ['kanban'],
-              undefined,
-              'warning',
-            ),
-          ]
-        : [],
-  };
+  const issues: Issue[] = [];
+  if (counts && rows === null)
+    issues.push(
+      issue(
+        'runtime.kanban.counts-unavailable',
+        ['kanban'],
+        undefined,
+        'warning',
+      ),
+    );
+  const folded = foldedLanes(definition, config);
+  if (folded > 0)
+    issues.push(
+      issue(
+        'runtime.kanban.lanes-folded',
+        ['kanban'],
+        { count: folded },
+        'note',
+      ),
+    );
+  return { kind: 'record', view, summaries: null, issues };
 }
 
 /**

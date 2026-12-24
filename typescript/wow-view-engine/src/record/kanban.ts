@@ -135,6 +135,21 @@ function shownOptions(
 }
 
 /**
+ * How many of the lane field's options are folded away: lanes nothing is
+ * asked for, whose records the「其他」lane does not hold either.
+ */
+export function foldedLanes(
+  definition: DataViewDefinition,
+  config: RecordViewConfig,
+): number {
+  const field = laneFieldOf(definition, config);
+  if (!config.kanban || !field) return 0;
+  return (
+    (field.options ?? []).length - shownOptions(field, config.kanban).length
+  );
+}
+
+/**
  * The lanes a kanban asks for, in the order it draws them: the lane field's
  * options as the definition lists them, less the folded ones, then the
  * 「其他」lane. Empty for a config that is no kanban, or whose lane field

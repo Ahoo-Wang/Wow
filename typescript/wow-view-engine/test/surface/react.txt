@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/react — 125 names, from src/react/index.ts.
+# @ahoo-wang/wow-view-engine/react — from src/react/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionFailureContext
@@ -81,6 +81,7 @@ type  SplitOption
 type  SurfaceDetailBridge
 type  SurfaceExploreBridge
 type  SurfaceHostContextData
+type  SurfaceHostDatasetList
 type  SurfaceHostDatasetSummary
 type  SurfaceHostRole
 value SurfaceScope

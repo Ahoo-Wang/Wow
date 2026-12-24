@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-ai-tools/registry exports, generated fro
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-ai-tools test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-ai-tools/registry` exports — 65 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/registry.api.md). This index is English only.
+Every name `@ahoo-wang/wow-ai-tools/registry` exports, with its kind and the first sentence of its TSDoc, generated from the built declarations. The last column links those that the curated pages describe by hand; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/registry.api.md). This index is English only.
 
 ::: v-pre
 
@@ -33,6 +33,7 @@ Every name `@ahoo-wang/wow-ai-tools/registry` exports — 65 — with its kind a
 | `FormSnapshot` | interface | Live snapshot of a mounted form used for inspection, prefill, and anti-TOCTOU checks. | — |
 | `FormSubmitResult` | type | Structured outcome returned by `FormToolHandle.submit`. | — |
 | `FormToolHandle` | interface | Headless handle bridging a command form or action dialog into `ViewToolRegistry`. | — |
+| `HostDatasetList` | interface | The datasets a host serves, exposed by host context for catalog discovery. | — |
 | `HostDatasetSummary` | interface | Dataset summary item optionally exposed by host context for catalog discovery. | — |
 | `PendingActionFormOptions` | interface | Options configuring `useRegisterPendingActionForm`. | — |
 | `RecordDetailBridge` | interface | Bridge to a record surface's slide-over detail drawer. | — |

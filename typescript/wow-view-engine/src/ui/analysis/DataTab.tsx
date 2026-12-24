@@ -243,7 +243,12 @@ function FunnelData({ chart, shape, rows, label, onChange }: OptionsPageProps) {
   if (!spec) return null;
   const update = (next: FunnelSpec) => onChange({ ...chart, funnel: next });
   if (spec.stages.from === 'metrics') {
-    const items = spec.stages.items;
+    const { items } = spec.stages;
+    const setItems = (next: typeof items) =>
+      update({
+        ...spec,
+        stages: { ...spec.stages, from: 'metrics', items: next },
+      });
     return (
       <StageList
         title={messages.label('label.chart.slot.stages')}
@@ -254,12 +259,7 @@ function FunnelData({ chart, shape, rows, label, onChange }: OptionsPageProps) {
             item.metric,
           given: item.label,
         }))}
-        onReorder={(from, to) =>
-          update({
-            ...spec,
-            stages: { from: 'metrics', items: withMovedTo(items, from, to) },
-          })
-        }
+        onReorder={(from, to) => setItems(withMovedTo(items, from, to))}
         /**
          * What the stage is called on the drawing. A metric's column title
          * names what was measured — 「金额的总和」 — and a funnel's stage
@@ -269,19 +269,15 @@ function FunnelData({ chart, shape, rows, label, onChange }: OptionsPageProps) {
          * falls to the column title again.
          */
         onName={(index, given) =>
-          update({
-            ...spec,
-            stages: {
-              from: 'metrics',
-              items: items.map((item, at) =>
-                at !== index
-                  ? item
-                  : given === undefined
-                    ? without(item, 'label')
-                    : { ...item, label: given },
-              ),
-            },
-          })
+          setItems(
+            items.map((item, at) =>
+              at !== index
+                ? item
+                : given === undefined
+                  ? without(item, 'label')
+                  : { ...item, label: given },
+            ),
+          )
         }
       />
     );
@@ -563,7 +559,11 @@ function MetricData({
                 ? without(spec, 'compare')
                 : {
                     ...spec,
-                    compare: { metric, mode: spec.compare?.mode ?? 'delta' },
+                    compare: {
+                      ...spec.compare,
+                      metric,
+                      mode: spec.compare?.mode ?? 'delta',
+                    },
                   },
             )
           }

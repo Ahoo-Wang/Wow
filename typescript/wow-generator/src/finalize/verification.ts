@@ -25,6 +25,7 @@ import { ts } from 'ts-morph';
  *   method named `constructor`;
  * - 1117: an object literal with a key given twice;
  * - 2308: an index re-exporting the same name from two modules;
+ * - 2452: an enum member with a numeric name;
  * - 2456: a type alias that references itself;
  * - 2315, 2395, 2440, 2749: a declared name that shadows one the module
  *   uses for something else (a global generic, an import, a value).
@@ -35,8 +36,8 @@ import { ts } from 'ts-morph';
  * whatever the project: a file that does not parse.
  */
 const INTEGRITY_DIAGNOSTICS = new Set([
-  1093, 1117, 2300, 2304, 2308, 2315, 2392, 2393, 2395, 2440, 2451, 2456, 2503,
-  2552, 2749,
+  1093, 1117, 2300, 2304, 2308, 2315, 2392, 2393, 2395, 2440, 2451, 2452, 2456,
+  2503, 2552, 2749,
 ]);
 
 /**

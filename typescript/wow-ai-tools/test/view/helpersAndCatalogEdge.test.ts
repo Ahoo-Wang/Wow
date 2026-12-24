@@ -334,22 +334,24 @@ describe('catalog_discover, field_lookup_values, and view_inspect edge cases', (
     registry.setHostContext({
       engine,
       listDatasets: () =>
-        Promise.resolve([
-          {
-            id: 'orders',
-            context: 'sales',
-            dataset: 'orders',
-            title: 'Orders',
-            tags: ['finance'],
-          },
-          {
-            id: 'users',
-            context: 'iam',
-            dataset: 'users',
-            title: 'Users',
-            tags: ['auth'],
-          },
-        ]),
+        Promise.resolve({
+          datasets: [
+            {
+              id: 'orders',
+              context: 'sales',
+              dataset: 'orders',
+              title: 'Orders',
+              tags: ['finance'],
+            },
+            {
+              id: 'users',
+              context: 'iam',
+              dataset: 'users',
+              title: 'Users',
+              tags: ['auth'],
+            },
+          ],
+        }),
     });
 
     const tools = createViewEngineTools({ registry, profile: 'readonly' });

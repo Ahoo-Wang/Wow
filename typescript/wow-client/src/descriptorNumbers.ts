@@ -13,8 +13,14 @@
 
 import type { QueryModelDescriptor } from './dsl/descriptor.js';
 import {
+  chosenBy,
+  kind,
+  mapValuesOf,
+  pastDouble,
   pastDoubles,
+  pastSafe,
   pastSafeIntegers,
+  textNumbersBy,
   textNumbersMap,
   textNumbersOr,
   type TextNumbers,
@@ -139,28 +145,200 @@ export function textNumbersFromDescriptor(
     : marks(root);
 }
 
+/** Whether `marks` is an explicit empty `{}`: reads every number as JSON does. */
+function isEmptyMarks(marks: TextNumbers): boolean {
+  return (
+    typeof marks === 'object' &&
+    Object.keys(marks).length === 0 &&
+    Object.getOwnPropertySymbols(marks).length === 0
+  );
+}
+
+/** Whether `marks` can serve as a `WeakMap` key (object or lazy function). */
+function isWeakKey(
+  marks: TextNumbers | undefined,
+): marks is Exclude<TextNumbers, true> {
+  return (
+    (typeof marks === 'object' && marks !== null) || typeof marks === 'function'
+  );
+}
+
+/** Attaches outer overflow scalar marks (`pastDoubles`, `pastSafeIntegers`) from either side. */
+function withOverflow(
+  marks: TextNumbers,
+  given: TextNumbers,
+  described: TextNumbers,
+): TextNumbers {
+  let result = marks;
+  if (pastDouble(given) || pastDouble(described)) {
+    result = pastDoubles(result as Record<string, TextNumbers>);
+  }
+  if (pastSafe(given) || pastSafe(described)) {
+    result = pastSafeIntegers(result as Record<string, TextNumbers>);
+  }
+  return result;
+}
+
 /**
- * The marks a descriptor's take the place of, by identity: those
- * {@link marksWith} took from an earlier one, and those of a type that has
- * none, the framework's own, which {@link recordOf} keeps.
+ * The original given marks behind marks produced by {@link marksWith}, and
+ * framework-only defaults ({@link SNAPSHOT_NUMBERS}, {@link COMMIT_NUMBERS})
+ * whose given marks are `undefined`. Remembering the original given marks
+ * lets a later descriptor replace an earlier one while keeping what the
+ * client was given.
  */
-const REPLACED = new WeakSet<object>([SNAPSHOT_NUMBERS, COMMIT_NUMBERS]);
+const GIVEN = new WeakMap<object, TextNumbers | undefined>([
+  [SNAPSHOT_NUMBERS, undefined],
+  [COMMIT_NUMBERS, undefined],
+]);
 
 /**
  * The marks a client that reads by `held` reads by once it is handed
- * `descriptor` (internal, #10453): `held` where the client was given them, as
- * a generated one is, whose types rest on them; else the descriptor's, in
- * place of none or of those an earlier descriptor gave.
+ * `descriptor` (internal, #10453, #10722): the marks the client was given
+ * decide for the fields they name, while `descriptor`'s marks decide for the
+ * rest, replacing any earlier descriptor's. An explicit `{}` keeps reading
+ * every number as JSON does.
  */
 export function marksWith(
   held: TextNumbers | undefined,
   descriptor: QueryModelDescriptor,
 ): TextNumbers | undefined {
-  const replaced = typeof held === 'object' && REPLACED.has(held);
-  if (held !== undefined && !replaced) return held;
-  const marks = recordOf(descriptor);
-  if (typeof marks === 'object') REPLACED.add(marks);
-  return marks;
+  const base = isWeakKey(held) && GIVEN.has(held) ? GIVEN.get(held) : held;
+  const result = mergeMarks(base, recordOf(descriptor));
+  if (isWeakKey(result) && result !== base) GIVEN.set(result, base);
+  return result;
+}
+
+/**
+ * Merges `given` marks with `described` marks: `given` decides for every path
+ * it names (and an explicit `{}` opts out of descriptor marks at that node),
+ * while `described` fills in the rest.
+ */
+function mergeMarks(
+  given: TextNumbers | undefined,
+  described: TextNumbers | undefined,
+): TextNumbers | undefined {
+  if (given === described || described === undefined) return given;
+  if (given === undefined) return described;
+  if (given === true || isEmptyMarks(given)) return given;
+  if (typeof given === 'function') {
+    let resolved: TextNumbers | undefined;
+    return () => (resolved ??= mergeMarks(given(), described)!);
+  }
+  if (typeof described === 'function') described = described();
+
+  // `TextNumbersOr`: scalar numbers are always exact (`true`); merge the
+  // compound side when the other side has one.
+  if (kind(given, false) === true) {
+    const descCompound = kind(described, true);
+    if (descCompound === undefined || descCompound === true) return given;
+    const merged = mergeMarks(kind(given, true), descCompound);
+    return merged === undefined ? true : textNumbersOr(merged);
+  }
+  if (described === true) return textNumbersOr(given);
+  if (kind(described, false) === true) {
+    const descCompound = kind(described, true);
+    return textNumbersOr(
+      mergeMarks(given, descCompound === true ? undefined : descCompound)!,
+    );
+  }
+
+  // `TextNumbersByName`: merge matching discriminants case-by-case, or apply
+  // the other side to every case and to the default `'*'` case.
+  const givenBy = chosenBy(given);
+  const descBy = chosenBy(described);
+  if (givenBy !== undefined) {
+    const cases: Record<string, TextNumbers> = {};
+    if (descBy !== undefined && givenBy.discriminant === descBy.discriminant) {
+      const givenDefault = givenBy.cases['*'];
+      const fallbackDefault = descBy.cases['*'];
+      for (const [name, caseMarks] of Object.entries(givenBy.cases)) {
+        const fallback = Object.prototype.hasOwnProperty.call(
+          descBy.cases,
+          name,
+        )
+          ? descBy.cases[name]
+          : fallbackDefault;
+        cases[name] = mergeMarks(caseMarks, fallback)!;
+      }
+      for (const [name, caseMarks] of Object.entries(descBy.cases)) {
+        if (!Object.prototype.hasOwnProperty.call(cases, name)) {
+          cases[name] = mergeMarks(givenDefault, caseMarks)!;
+        }
+      }
+    } else {
+      for (const [name, caseMarks] of Object.entries(givenBy.cases)) {
+        cases[name] = mergeMarks(caseMarks, described)!;
+      }
+      if (!Object.prototype.hasOwnProperty.call(cases, '*')) {
+        cases['*'] = described;
+      }
+    }
+    return withOverflow(
+      textNumbersBy(givenBy.discriminant, cases),
+      given,
+      described,
+    );
+  }
+  if (descBy !== undefined) {
+    const cases: Record<string, TextNumbers> = {};
+    for (const [name, caseMarks] of Object.entries(descBy.cases)) {
+      cases[name] = mergeMarks(given, caseMarks)!;
+    }
+    if (!Object.prototype.hasOwnProperty.call(cases, '*')) {
+      cases['*'] = given;
+    }
+    return withOverflow(
+      textNumbersBy(descBy.discriminant, cases),
+      given,
+      described,
+    );
+  }
+
+  // Record / map / overflow-scalar marks.
+  const givenRecord = given as Readonly<Record<string, TextNumbers>>;
+  const descRecord = described as Readonly<Record<string, TextNumbers>>;
+  const givenMap = mapValuesOf(given);
+  const descMap = mapValuesOf(described);
+  const givenFallback =
+    givenMap ??
+    (Object.prototype.hasOwnProperty.call(givenRecord, '*')
+      ? givenRecord['*']
+      : undefined);
+  const descFallback =
+    descMap ??
+    (Object.prototype.hasOwnProperty.call(descRecord, '*')
+      ? descRecord['*']
+      : undefined);
+  const mergedMap =
+    givenMap !== undefined || descMap !== undefined
+      ? mergeMarks(givenFallback, descFallback)
+      : undefined;
+  const keys = new Set([
+    ...Object.keys(givenRecord),
+    ...Object.keys(descRecord),
+  ]);
+  const mergedMembers = Object.fromEntries(
+    [...keys].map(name => {
+      const inGiven = Object.prototype.hasOwnProperty.call(givenRecord, name);
+      const inDesc = Object.prototype.hasOwnProperty.call(descRecord, name);
+      const left = inGiven
+        ? givenRecord[name]
+        : name === '*'
+          ? undefined
+          : givenFallback;
+      const right = inDesc
+        ? descRecord[name]
+        : name === '*'
+          ? undefined
+          : descFallback;
+      return [name, mergeMarks(left, right)!] as const;
+    }),
+  );
+  const merged: TextNumbers =
+    mergedMap === undefined
+      ? mergedMembers
+      : textNumbersMap(mergedMap, mergedMembers);
+  return withOverflow(merged, given, described);
 }
 
 /**
@@ -173,7 +351,7 @@ function recordOf(descriptor: QueryModelDescriptor): TextNumbers | undefined {
   const described = textNumbersFromDescriptor(descriptor);
   const record = described as Record<string, TextNumbers> | undefined;
   if (descriptor.model === 'snapshot') {
-    return { ...SNAPSHOT_NUMBERS, ...record };
+    return mergeMarks(SNAPSHOT_NUMBERS, described);
   }
   if (descriptor.model !== 'events') return described;
   const events = record?.events as Record<string, TextNumbers> | undefined;

@@ -44,6 +44,7 @@ Ignoring a parameter does not remove its URL template placeholder or supply a va
 | The file cannot be read, is neither JSON nor YAML               | Fails, exit code 3                                    |
 | A block or option has the wrong shape (`apiClients` not an object, `ignorePathParameters` not an array of strings, a `methodNames` value that is not a valid method name) | Fails, exit code 3 |
 | An unknown key, such as a misspelt `apiClient`                  | Warning naming the key; the key is ignored            |
+| A configured tag, `methodNames` `operationId`, or `ignorePathParameters` name that matches nothing in the document | Warning naming the unmatched entry; generation continues (`--strict` fails) |
 
 The CLI summary names the configuration it read, and `--verbose` logs the settings it resolved to (`apiClients=Items, Orders`). There is no environment-variable merging or automatic multi-file configuration hierarchy.
 

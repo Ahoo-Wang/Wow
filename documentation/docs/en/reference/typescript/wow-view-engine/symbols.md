@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine exports, generated from its 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine` exports — 475 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine` exports, with its kind and the first sentence of its TSDoc, generated from the built declarations. The last column links those that the curated pages describe by hand; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -63,6 +63,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 475 — with its kind and th
 | `BoxplotSpec` | interface | A boxplot: how a number is spread within each group — its lowest and highest value, its lower and upper quartile and its median, one box per value of one dimension. | — |
 | `BuiltinFieldKindId` | type | The id of a field kind the engine ships. | — |
 | `CachedDatasetEntry` | interface | Dataset directory entry returned by `GET /wow/dataset` (structurally identical to `DatasetEntry`). | — |
+| `CachedDatasetList` | interface | The dataset directory as the widgets of a page share it (`listDatasetsCached`). | — |
 | `CalendarData` | interface | What a calendar heatmap draws: one value per day, a block per year. | — |
 | `CalendarDay` | interface | One day of a calendar: its bucket, its date in the zone, its number. | — |
 | `CalendarSpec` | interface | A calendar heatmap: a number a day, laid out as the calendar lays the days out — weeks across, weekdays down, a year a block — so a season, a weekday rhythm and a single odd day are seen at once. | — |
@@ -124,13 +125,15 @@ Every name `@ahoo-wang/wow-view-engine` exports — 475 — with its kind and th
 | `DataViewDefinition` | interface | A data view's definition: its source, fields, capabilities and the views it ships. | — |
 | `DatasetCatalog` | interface | What `DatasetResources` reads: the dataset directory, and each dataset's source. | — |
 | `DatasetDirectoryEntry` | interface | One dataset of a service's directory, named as wow-client's `DatasetEntry` names it: the bounded context it lives in, its name there, and its title. | — |
+| `DatasetDirectoryList` | interface | What a directory lists, named as wow-client's `DatasetList` names it. | — |
 | `DatasetDuplicate` | interface | A dataset a catalog listed under an id an earlier catalog serves: left out, the earlier one's kept. | — |
 | `DatasetFieldSpec` | interface | One field of a dataset: what `FieldSpec` says of it, and its place. | — |
+| `DatasetMissing` | interface | An upstream of a dataset BFF that gave it no listing. | — |
 | `DatasetOverrides` | type | What a host may say over a dataset's derived definition; see `DatasetCatalog.overrides`. | — |
 | `DatasetRefresh` | interface | What one `DatasetResources.refresh` found. | — |
 | `DatasetRegistrar` | interface | The part of an engine `DatasetResources` drives (`ViewEngine` is one). | — |
 | `DatasetResource` | interface | A dataset served, as registered: its directory entry and its definition id. | — |
-| `DatasetResources` | class | Keeps an engine's datasets in step with services' directories: each `refresh` registers a dataset a directory newly lists, registers again one whose version changed, and removes one no directory lists any more. | — |
+| `DatasetResources` | class | Keeps an engine's datasets in step with services' directories: each `refresh` registers a dataset a directory newly lists, registers again one whose entry changed (its version, its path, its words), and removes one no directory lists any more. | — |
 | `DatasetResourcesOptions` | interface | What `DatasetResources` reads and whom it tells: the catalogs, and the callbacks for what it cannot serve. | — |
 | `DatasetWordingEditor` | interface | What a dataset's wording editor reads and writes: the fields the descriptor derives, the wording in force, and a save that stores it and registers the dataset again in the new words. | — |
 | `DatasetWordingStore` | interface | Where a dataset's wording is kept; see `DatasetCatalog.wordings`. | — |

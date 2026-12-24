@@ -11,9 +11,8 @@
  * limitations under the License.
  */
 
-import type { DatasetEntry } from "@ahoo-wang/wow-client";
-import type { DataViewDefinition } from "@ahoo-wang/wow-view-engine";
 import type { DatasetsState } from "@ahoo-wang/wow-view-engine/react";
+import type { QuickDatasetTarget } from "@ahoo-wang/wow-view-engine/ui/embed";
 import type {
   ColorMode,
   WowViewStoreTier,
@@ -24,13 +23,9 @@ import type { InsightsServices } from "@/services/insights.ts";
 
 export interface DatasetCardMeta {
   readonly id: string;
-  readonly context: string;
-  readonly dataset: string;
   readonly title: string;
-  readonly description?: string;
-  readonly tags: readonly string[];
-  readonly entry?: DatasetEntry;
-  readonly definition?: DataViewDefinition;
+  /** What an embed of it opens: its directory entry with the path it is served on, or its id. */
+  readonly target: QuickDatasetTarget;
 }
 
 export interface InsightsContextValue {

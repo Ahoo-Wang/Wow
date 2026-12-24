@@ -289,7 +289,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.click.url-unsafe` | The click’s address is not http, https, mailto or inside this application; pressing it opens the follow-up menu. |
 | `dashboard.click.view-not-a-view` | What a press goes to is not a record or an analysis view; pressing it opens the follow-up menu. |
 | `dashboard.click.view-undeclared` | “{definition}” has no view like the one a press goes to; pressing it opens the follow-up menu. |
-| `dashboard.click.view-unknown` | The view a press goes to cannot be found in this application; pressing it opens the follow-up menu. |
+| `dashboard.click.view-unknown` | The data the view a press goes to reads is not served here now; pressing it opens the follow-up menu. |
 | `dashboard.field.duplicate` | The filter field {field} is declared twice. |
 | `dashboard.field.name-empty` | A filter field needs a name. |
 | `dashboard.field.name-invalid` | {field} is not a usable field name. |
@@ -315,7 +315,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.link.label-empty` | A link needs a label. |
 | `dashboard.links.too-many` | A links panel holds at most {max} links. |
 | `dashboard.markdown.too-long` | A text panel holds at most {max} characters. |
-| `dashboard.panel.definition-unknown` | The data the analysis in this panel was built on is no longer available. |
+| `dashboard.panel.definition-unknown` | The data the analysis in this panel reads is not served here now. |
 | `dashboard.panel.failed` | The view this panel shows could not be opened. |
 | `dashboard.panel.id-duplicate` | Two panels share the id {id}. |
 | `dashboard.panel.id-empty` | A panel needs an id. |
@@ -325,7 +325,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.panel.opens-elsewhere` | The view this panel was set to open in the workbench, “{view}”, is over “{definition}”, not this panel's data, so it opens the panel's own view. |
 | `dashboard.panel.opens-invalid` | The view this panel was set to open in the workbench is not named properly, so it opens the panel's own view. |
 | `dashboard.panel.opens-undeclared` | “{definition}” has no view like the one this panel was set to open in the workbench, so it opens the panel's own view. |
-| `dashboard.panel.opens-unknown` | The view this panel was set to open in the workbench cannot be found in this application, so it opens the panel's own view. |
+| `dashboard.panel.opens-unknown` | The data the view this panel was set to open in the workbench reads is not served here now, so it opens the panel's own view. |
 | `dashboard.panel.owned-invalid` | The analysis this panel holds is not in the expected shape. |
 | `dashboard.panel.presentation-dropped` | How this panel was set to look no longer fits its view, so it shows the view's own look. |
 | `dashboard.panel.scope-too-narrow` | The view this panel shows is not open to everyone who reads this dashboard. |
@@ -334,7 +334,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.panel.unavailable` | The view this panel shows was deleted, or you do not have access to it. |
 | `dashboard.panel.unknown-kind` | This type of panel is not available. |
 | `dashboard.panel.view-undeclared` | “{definition}” has no view like the one this panel shows. |
-| `dashboard.panel.view-unknown` | The view this panel shows cannot be found in this application. |
+| `dashboard.panel.view-unknown` | The data the view in this panel reads is not served here now. |
 | `dashboard.panels.too-many` | A dashboard holds at most {max} panels. |
 | `dashboard.scope.unsupported` | A dashboard takes no outer condition: lock or hide its filters instead. |
 | `dashboard.shape.invalid` | This part of the dashboard is not in the expected shape. |
@@ -523,6 +523,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 |---|---|
 | `runtime.dataset.unavailable` | This dataset is currently updating or initializing. Please try again in a moment. |
 | `runtime.kanban.counts-unavailable` | The lane counts could not be fetched, so each lane shows only the cards loaded. |
+| `runtime.kanban.lanes-folded` | {count} lanes are folded away, and their records are not shown. |
 | `runtime.kind.not-declared` | {definition} does not offer a {kind} view. |
 | `runtime.options.unresolved` | No candidate source is configured for {source}. |
 | `runtime.query.failed` | Could not load the data: {reason} |
@@ -602,7 +603,8 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `view.config.too-large` | This view is too large to save: {size} KB, where the store keeps at most {max} KB. |
 | `view.create.forbidden` | You may not create views here. |
 | `view.definition.invalid` | The {id} definition has {issues} problem(s) and cannot be opened. |
-| `view.definition.not-found` | No definition named {id}. |
+| `view.definition.not-found` | No definition named {id} is served here now. |
+| `view.definition.unlisted` | No dataset named {id} is listed, but {services} gave no listing: it may be one of theirs. |
 | `view.delete.failed` | This view could not be deleted. |
 | `view.delete.forbidden` | You may not delete this view; ask whoever owns it to remove it. |
 | `view.field.deprecated` | This view uses {field}, which its data source deprecates. |

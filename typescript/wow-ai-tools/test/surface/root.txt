@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-ai-tools — 58 names, from src/index.ts.
+# @ahoo-wang/wow-ai-tools — from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  CommandFormOpenInput

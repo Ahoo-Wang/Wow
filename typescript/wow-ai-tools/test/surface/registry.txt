@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-ai-tools/registry — 65 names, from src/registry.ts.
+# @ahoo-wang/wow-ai-tools/registry — from src/registry.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AnalysisSurfaceBinding
@@ -19,6 +19,7 @@ type  FormRiskLevel
 type  FormSnapshot
 type  FormSubmitResult
 type  FormToolHandle
+type  HostDatasetList
 type  HostDatasetSummary
 type  PendingActionFormOptions
 type  RecordDetailBridge

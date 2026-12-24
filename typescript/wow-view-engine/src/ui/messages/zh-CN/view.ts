@@ -192,13 +192,17 @@ export const viewZhCN = {
   'runtime.summary.page-only': '合计查询失败，表尾只汇总了本页的行。',
   'runtime.kanban.counts-unavailable':
     '各栏的条数没取到，栏头只写已载入的张数。',
+  'runtime.kanban.lanes-folded': '收起了 {count} 栏，其中的记录没有显示。',
+  'runtime.kanban.lanes-folded-one': '收起了 1 栏，其中的记录没有显示。',
   'view.abandon.failed': '无法放弃那次写入。',
   'view.change.notify-failed':
     '视图变化的订阅者出错：{reason}。列表可能慢一拍。',
   'view.config.invalid': '先修正这个视图报出的问题，再保存。',
   'view.create.forbidden': '你不能在这里创建视图。',
   'view.definition.invalid': '{id} 定义有 {issues} 个问题，无法打开。',
-  'view.definition.not-found': '没有名为 {id} 的定义。',
+  'view.definition.not-found': '这里现在没有提供名为 {id} 的定义。',
+  'view.definition.unlisted':
+    '清单里没有名为 {id} 的数据集，但 {services} 没有给出清单，它可能在那里。',
   'view.changeAudience.failed': '没能改变这个视图的可见范围。',
   'view.addToDashboard.failed': '没能放进仪表盘。',
   'view.addToDashboard.not-board': '那不是一个仪表盘。',

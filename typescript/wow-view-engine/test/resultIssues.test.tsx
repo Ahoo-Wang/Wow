@@ -39,16 +39,28 @@ import {
   type ViewSource,
 } from '../src/index.js';
 import { resultIssues } from '../src/runtime/source.js';
+import { memorySource } from '../src/testing/index.js';
 import { DataWorkbench, EmbeddedView, zhCN } from '../src/ui/index.js';
 import { defaultMessages } from '../src/ui/kit/messages.js';
 import {
   analysisConfig,
+  dailyOrdersDefinition,
   ordersDefinition,
   recordConfig,
   testSource,
   resourcesOf,
 } from './fixtures.js';
-import { AggregationFunction, SortDirection } from '@ahoo-wang/wow-client/dsl';
+import {
+  DEALS,
+  manyStagesDefinition,
+  manyStagesKanban,
+} from './fixtures/kanban.js';
+import {
+  AggregationFunction,
+  AggregationMetricType,
+  FilterOperator,
+  SortDirection,
+} from '@ahoo-wang/wow-client/dsl';
 
 afterEach(cleanup);
 
@@ -95,7 +107,11 @@ function grouped(count: number): ViewSource {
   });
 }
 
-function engineOver(config: DataViewConfig, source: ViewSource): ViewEngine {
+function engineOver(
+  config: DataViewConfig,
+  source: ViewSource,
+  definition = ordersDefinition(),
+): ViewEngine {
   const instance: ViewInstance = {
     id: 'orders-1',
     definitionId: 'orders',
@@ -105,7 +121,7 @@ function engineOver(config: DataViewConfig, source: ViewSource): ViewEngine {
     config,
   };
   return new ViewEngine({
-    resources: resourcesOf([ordersDefinition()], () => source),
+    resources: resourcesOf([definition], () => source),
     store: new MemoryViewStore({ instances: [instance] }),
   });
 }
@@ -449,6 +465,72 @@ describe('what the screen says about a downgraded total', () => {
     expect(
       await screen.findByText(zhCN['runtime.summary.page-only']),
     ).toBeDefined();
+  });
+});
+
+/** What is true of an answer and not wrong with it: an embed said none (#10664). */
+describe('what an embedded view notes about its result', () => {
+  it('says how many lanes of a kanban are folded away', async () => {
+    const engine = new ViewEngine({
+      resources: resourcesOf([manyStagesDefinition()], () =>
+        memorySource(DEALS),
+      ),
+      store: new MemoryViewStore({ instances: [manyStagesKanban] }),
+    });
+    render(<EmbeddedView engine={engine} instanceId={manyStagesKanban.id} />);
+
+    expect(
+      await screen.findByText(
+        '2 lanes are folded away, and their records are not shown.',
+      ),
+    ).toBeDefined();
+  });
+
+  it('says that an analysis has more groups than it shows', async () => {
+    render(
+      <EmbeddedView
+        engine={engineOver(analysisConfig({ limit: 2 }), grouped(4))}
+        instanceId="orders-1"
+      />,
+    );
+
+    expect(
+      await screen.findByText(said('analysis.result.more-groups', 2)),
+    ).toBeDefined();
+  });
+
+  it('names a metric as its column is headed, not by its alias', async () => {
+    const days = (from: string, to: string) => ({
+      op: 'and' as const,
+      children: [
+        {
+          field: 'createdAt',
+          operator: FilterOperator.BETWEEN,
+          value: { type: 'absolute' as const, from, to },
+        },
+      ],
+    });
+    const config = analysisConfig({
+      filter: days('2026-09-21', '2026-09-21'),
+      groups: [],
+      metrics: [
+        {
+          type: AggregationMetricType.COUNT,
+          alias: 'count_1',
+          filter: days('2026-08-01', '2026-08-31'),
+        },
+      ],
+    });
+    render(
+      <EmbeddedView
+        engine={engineOver(config, testSource(), dailyOrdersDefinition())}
+        instanceId="orders-1"
+      />,
+    );
+
+    const note = await screen.findByText(/^The span of/);
+    expect(note.textContent).toContain('Record count');
+    expect(note.textContent).not.toContain('count_1');
   });
 });
 

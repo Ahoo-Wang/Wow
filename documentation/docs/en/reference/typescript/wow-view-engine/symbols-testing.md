@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/testing exports, generated f
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/testing` exports — 17 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 15 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/testing.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/testing` exports, with its kind and the first sentence of its TSDoc, generated from the built declarations. The last column links those that the curated pages describe by hand; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/testing.api.md). This index is English only.
 
 ::: v-pre
 

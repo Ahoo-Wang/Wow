@@ -19,6 +19,7 @@ import {
   clickOf,
   crossFilterChoices,
   draftedClick,
+  isViewPanel,
   pressableGroups,
   withBoard,
   type ClickChoice,
@@ -29,6 +30,7 @@ import type {
   DashboardController,
   DashboardPanelView,
 } from '../../react/index.js';
+import { isPlainObject } from '../../filter/index.js';
 import type { DashboardField } from '../../model/index.js';
 import type { ViewEngine } from '../../runtime/index.js';
 import { CompactSelect } from '../analysis/CompactSelect.js';
@@ -181,6 +183,9 @@ function ClickForm({
         fields: panel.runtime?.fields ?? null,
         own: dashboard.filterFields,
       },
+      isViewPanel(panel.panel) && isPlainObject(panel.panel.click)
+        ? panel.panel.click
+        : null,
     );
     if (click === undefined) {
       setTried(true);

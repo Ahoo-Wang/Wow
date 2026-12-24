@@ -235,17 +235,25 @@ export function ohlcMetrics(
 }
 
 /**
- * The four numbers a candlestick draws (`fitChartSlots`): the set the spec
- * names while every alias of it is still one of the sets the metrics hold,
- * the first set otherwise — a candle is four numbers of one field, so a set
- * is kept or replaced whole, never patched. Empty slots, which validation
- * names, when there is none.
+ * The four numbers a candlestick draws (`fitChartSlots`): the four slots the
+ * spec names for as long as `isOhlcSet` still accepts them, the first set
+ * otherwise — a candle is four numbers of one field, so a set is kept or
+ * replaced whole, never patched. Empty slots, which validation names, when
+ * there is none.
  */
-export function ohlcSet(spec: Ohlc | undefined, sets: readonly Ohlc[]): Ohlc {
-  const kept = sets.find(
-    set => spec && OHLC_SLOTS.every(slot => set[slot] === spec[slot]),
-  );
-  return kept ?? sets[0] ?? { open: '', high: '', low: '', close: '' };
+export function ohlcSet(
+  spec: Ohlc | undefined,
+  sets: readonly Ohlc[],
+  metricOf: (alias: string) => AnalysisMetric | undefined,
+): Ohlc {
+  if (spec && isOhlcSet(spec, metricOf))
+    return {
+      open: spec.open,
+      high: spec.high,
+      low: spec.low,
+      close: spec.close,
+    };
+  return sets[0] ?? { open: '', high: '', low: '', close: '' };
 }
 
 /** One candle: a period and its four numbers. */

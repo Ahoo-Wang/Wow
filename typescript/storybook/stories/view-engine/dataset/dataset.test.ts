@@ -52,7 +52,7 @@ describe('FakeDatasetServer & DatasetClient wire contract', () => {
       datasets: coreDatasetSeeds(),
     });
     const catalog = datasetCatalogOf(server.client);
-    const listed = await catalog.list();
+    const { datasets: listed } = await catalog.list();
     expect(listed.map(entry => `${entry.context}.${entry.dataset}`)).toEqual([
       DATASET_IDS.SALES,
       DATASET_IDS.SHIPMENTS,

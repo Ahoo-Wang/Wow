@@ -185,7 +185,7 @@ describe('hidden metric and window limits agree between compile and draft (#8014
     },
     {
       name: 'row-money metric with 1 spare slot skips 2-metric money previous but fits 1-metric cumulative',
-      maxMetrics: 4,
+      maxMetrics: 5,
       money: true,
       metrics: [AMOUNT] as [AnalysisMetric, ...AnalysisMetric[]],
       derived: [
@@ -194,18 +194,18 @@ describe('hidden metric and window limits agree between compile and draft (#8014
       ],
       candidate: { kind: 'previous' as const, metric: 'total' },
       cutShort: true,
-      expectedCompiled: 4,
+      expectedCompiled: 5,
       expectedGap: 'unsupported' as const,
     },
     {
       name: 'row-money metric with 2 spare slots fits 2-metric money previous',
-      maxMetrics: 5,
+      maxMetrics: 6,
       money: true,
       metrics: [AMOUNT] as [AnalysisMetric, ...AnalysisMetric[]],
       derived: [{ kind: 'previous' as const, metric: 'total' }],
       candidate: { kind: 'previous' as const, metric: 'total' },
       cutShort: false,
-      expectedCompiled: 5,
+      expectedCompiled: 6,
       expectedGap: undefined,
     },
     {
@@ -245,13 +245,25 @@ describe('hidden metric and window limits agree between compile and draft (#8014
           day: 0,
           orders: 2,
           total: 10,
-          ...(money ? { total__currencies: 1, total__currency: 'USD' } : {}),
+          ...(money
+            ? {
+                total__currencies: 1,
+                total__currency: 'USD',
+                total__currencyMissing: 0,
+              }
+            : {}),
         },
         {
           day: DAY_MS,
           orders: 3,
           total: 20,
-          ...(money ? { total__currencies: 1, total__currency: 'USD' } : {}),
+          ...(money
+            ? {
+                total__currencies: 1,
+                total__currency: 'USD',
+                total__currencyMissing: 0,
+              }
+            : {}),
         },
       ];
       const data = shaped(config, rows, cutShort);
@@ -416,30 +428,14 @@ describe('hidden metric and window limits agree between compile and draft (#8014
       ),
     ).toBeUndefined();
 
-    // Money card needs 2 extra metrics (year-ago + companion): fits at 5, skipped at 4.
+    // Money card needs 2 extra metrics (year-ago + companion) on top of 1 own + 3 currency companions: fits at 6, skipped at 5.
     const moneyCard = cardConfig('total', [AMOUNT]);
-    expect(
-      compileAnalysis(definition(4, true), moneyCard, {
-        kinds: builtinFieldKindRegistry,
-        context: CONTEXT,
-      }).metrics,
-    ).toHaveLength(3);
-    expect(
-      yearAgoGap(
-        WINDOWS,
-        moneyCard,
-        'total',
-        new Set(),
-        new Set(['total']),
-        hiddenMetricRoom(moneyCard, 2, 4),
-      ),
-    ).toBe('unsupported');
     expect(
       compileAnalysis(definition(5, true), moneyCard, {
         kinds: builtinFieldKindRegistry,
         context: CONTEXT,
       }).metrics,
-    ).toHaveLength(5);
+    ).toHaveLength(4);
     expect(
       yearAgoGap(
         WINDOWS,
@@ -447,7 +443,23 @@ describe('hidden metric and window limits agree between compile and draft (#8014
         'total',
         new Set(),
         new Set(['total']),
-        hiddenMetricRoom(moneyCard, 2, 5),
+        hiddenMetricRoom(moneyCard, 3, 5),
+      ),
+    ).toBe('unsupported');
+    expect(
+      compileAnalysis(definition(6, true), moneyCard, {
+        kinds: builtinFieldKindRegistry,
+        context: CONTEXT,
+      }).metrics,
+    ).toHaveLength(6);
+    expect(
+      yearAgoGap(
+        WINDOWS,
+        moneyCard,
+        'total',
+        new Set(),
+        new Set(['total']),
+        hiddenMetricRoom(moneyCard, 3, 6),
       ),
     ).toBeUndefined();
   });
@@ -625,9 +637,13 @@ describe('hidden counts fit the filter nodes a source admits', () => {
   };
 
   it('for the question, whose own conditions come first', () => {
-    // 1 for the question, 4 for each sum and each of its two companions.
-    expect(asked(sums(10), true)).toEqual({
-      main: { nodes: 1 + 10 * 12 + 4, counts: ['s0__records'] },
+    // 1 for the question, 4 for each sum, 4 for each of its two currency
+    // companions, and 6 for its missing-currency count (18 per money sum).
+    expect(asked(sums(6), true)).toEqual({
+      main: {
+        nodes: 1 + 6 * 18 + 4 * 4,
+        counts: ['s0__records', 's1__records', 's2__records', 's3__records'],
+      },
       totals: null,
       refused: [],
     });
@@ -638,16 +654,16 @@ describe('hidden counts fit the filter nodes a source admits', () => {
   });
 
   it('for the totals, which no admission weighs', () => {
-    const { main, totals, refused } = asked(sums(8), true, {
+    const { main, totals, refused } = asked(sums(6), true, {
       groups: [
         { type: AggregationGroupType.TERMS, field: 'cur', alias: 'cur' },
       ],
       table: { columns: [], totals: true },
     });
     expect(refused).toEqual([]);
-    expect(main).toEqual({ nodes: 97, counts: [] });
-    expect(totals?.counts).toHaveLength(7);
-    expect(totals?.nodes).toBe(97 + 7 * 4);
+    expect(main).toEqual({ nodes: 109, counts: [] });
+    expect(totals?.counts).toHaveLength(4);
+    expect(totals?.nodes).toBe(109 + 4 * 4);
   });
 
   it('beside the nodes of what the question keeps', () => {

@@ -21,9 +21,15 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '../components/empty.js';
-import { useViewMessages } from '../kit/MessagesProvider.js';
+import {
+  useViewMessages,
+  type MessageFormatters,
+} from '../kit/MessagesProvider.js';
 import type { MessageKey } from '../kit/messages.js';
-import type { FilterEditorController } from '../../react/index.js';
+import type {
+  FilterEditorController,
+  RecordKanbanController,
+} from '../../react/index.js';
 import type { EmptyWayOut } from './emptyWayOut.js';
 
 interface EmptyResultProps {
@@ -96,6 +102,26 @@ const ACTION: Record<EmptyWayOut, MessageKey> = {
   edit: 'label.record.empty-edit',
   add: 'label.record.empty-add',
 };
+
+/** An empty result's wording, when the host has its own. */
+interface EmptyWords {
+  emptyTitle?: string;
+  emptyDescription?: string;
+}
+
+/**
+ * The wording of an empty result: the host's, which is about all the records,
+ * unless the answer left lanes out (`RecordKanbanController.folded`).
+ */
+export function emptyWords(
+  kanban: RecordKanbanController,
+  words: EmptyWords,
+  messages: MessageFormatters,
+): EmptyWords {
+  return kanban.folded
+    ? { emptyDescription: messages.label('label.kanban.empty-shown') }
+    : words;
+}
 
 /**
  * What an empty result says where it has no way out to offer — a board's

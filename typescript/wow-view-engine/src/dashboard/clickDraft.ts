@@ -25,6 +25,7 @@ import type {
   FieldDefinition,
   PanelClick,
 } from '../model/index.js';
+import { isPlainObject } from '../filter/index.js';
 import {
   boardFilterChoices,
   boardValueChoices,
@@ -188,27 +189,55 @@ export function mappedValues(
   return { kept, stale };
 }
 
+/** Known members of any `PanelClick` variant, replaced or cleared on edit. */
+const CLICK_MEMBERS = new Set([
+  'kind',
+  'filter',
+  'instanceId',
+  'values',
+  'tab',
+  'url',
+]);
+
+/** Unknown members on a stored click, carried across a confirmed edit. */
+function keptClick(
+  previous: PanelClick | null | undefined,
+): Record<string, unknown> {
+  if (!isPlainObject(previous)) return {};
+  return Object.fromEntries(
+    Object.entries(previous).filter(([key]) => !CLICK_MEMBERS.has(key)),
+  );
+}
+
 /**
  * The click a draft makes: `null` for the follow-up menu, `undefined`
  * while the choice picked still lacks what it needs — no filter, no view,
  * no board read yet (`board` is the destination board's config once read),
  * or a URL no board may open. A board's mapping is kept only where it still
- * holds (`mappedValues`).
+ * holds (`mappedValues`). When `previous` is given, unknown members already
+ * stored on it are kept on the drafted click.
  */
 export function draftedClick(
   draft: ClickDraft,
   board: DashboardViewConfig | undefined,
   sources: MappingSources,
+  previous?: PanelClick | null,
 ): PanelClick | null | undefined {
   if (draft.choice === 'menu') return null;
+  const extra = keptClick(previous);
   if (draft.choice === 'filter')
-    return draft.filter ? { kind: 'filter', filter: draft.filter } : undefined;
+    return draft.filter
+      ? { ...extra, kind: 'filter', filter: draft.filter }
+      : undefined;
   switch (draft.goKind) {
     case 'view':
-      return draft.view ? { kind: 'view', instanceId: draft.view } : undefined;
+      return draft.view
+        ? { ...extra, kind: 'view', instanceId: draft.view }
+        : undefined;
     case 'dashboard':
       return board
         ? {
+            ...extra,
             kind: 'dashboard',
             instanceId: draft.board,
             values: mappedValues(board, draft.values, sources).kept,
@@ -219,7 +248,7 @@ export function draftedClick(
         : undefined;
     case 'url':
       return urlFillable(draft.url)
-        ? { kind: 'url', url: draft.url.trim() }
+        ? { ...extra, kind: 'url', url: draft.url.trim() }
         : undefined;
   }
 }

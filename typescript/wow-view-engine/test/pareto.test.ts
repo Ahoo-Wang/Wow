@@ -44,6 +44,7 @@ import { cartesianTooltip } from '../src/ui/charts/cartesianTooltip.js';
 import { CHART_FALLBACK } from '../src/ui/charts/theme.js';
 import { defaultMessages, formatMessage } from '../src/ui/kit/messages.js';
 import {
+  AggregationDatePart,
   AggregationExpressionType,
   AggregationFunction,
   AggregationMetricType,
@@ -51,6 +52,7 @@ import {
   HavingExpressionType,
   SortDirection,
   AggregationGroupType,
+  WindowFunction,
 } from '@ahoo-wang/wow-client/dsl';
 
 function pareto(
@@ -300,6 +302,76 @@ describe('a running share along a sorted categorical axis', () => {
       ),
     ).toBe('negative');
   });
+
+  it.each([
+    ['cumulative-share', AggregationDatePart.DAY_OF_WEEK, SortDirection.DESC],
+    ['cumulative', AggregationDatePart.DAY_OF_WEEK, SortDirection.DESC],
+    ['cumulative-share', AggregationDatePart.HOUR_OF_DAY, SortDirection.ASC],
+    ['cumulative', AggregationDatePart.MONTH_OF_YEAR, SortDirection.DESC],
+  ] as const)(
+    'refuses %s on a DATE_PART (%s) axis sorted %s as not-sorted (#10770)',
+    (kind, part, direction) => {
+      const config = pareto(
+        {
+          groups: [
+            {
+              type: AggregationGroupType.DATE_PART,
+              field: 'createdAt',
+              alias: 'part',
+              part,
+            },
+          ],
+          metrics: [{ type: AggregationMetricType.COUNT, alias: 'orders' }],
+          sort: [{ alias: 'orders', direction }],
+          chart: {
+            type: 'bar',
+            cartesian: {
+              x: 'part',
+              series: [{ metric: 'orders' }],
+              derived: [{ kind, metric: 'orders' }],
+            },
+          },
+        },
+        kind,
+      );
+      // Issue #10770 rows (weekday/orders sorted DESC), both plain and with server window columns.
+      const plain: RecordData[] = [
+        { part: 3, orders: 50 },
+        { part: 7, orders: 45 },
+        { part: 6, orders: 40 },
+        { part: 1, orders: 30 },
+        { part: 2, orders: 20 },
+        { part: 5, orders: 10 },
+        { part: 4, orders: 5 },
+      ];
+      let running = 0;
+      const served: RecordData[] = plain.map(row => {
+        running += row.orders as number;
+        return {
+          ...row,
+          orders__cumulative: running,
+          orders__share: running / 200,
+        };
+      });
+      for (const rows of [plain, served]) {
+        const data = shaped(config, rows);
+        expect(data.derived).toBeUndefined();
+        expect(data.gaps).toEqual([
+          { kind, metric: 'orders', gap: 'not-sorted' },
+        ]);
+        expect(
+          draftGap(
+            config,
+            data,
+            { kind, metric: 'orders' },
+            false,
+            [WindowFunction.RUNNING, WindowFunction.TOTAL],
+            rows,
+          ),
+        ).toBe('not-sorted');
+      }
+    },
+  );
 });
 
 describe('the share line as drawn', () => {

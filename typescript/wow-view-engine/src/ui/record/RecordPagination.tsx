@@ -129,8 +129,9 @@ export function RecordPagination({
   const pages = paged ? paging.pages : undefined;
   // The rows those pages hold, when the source's window stops them short of
   // the total: Wow over Elasticsearch refuses a page past row 10 000, so
-  // "第 1 / 31205 页" offered 31 205 pages and served 500 of them.
-  const reachable = paged ? paging.reachable : undefined;
+  // "第 1 / 31205 页" offered 31 205 pages and served 500 of them. The count
+  // alone has no pages to stop, so it says nothing of the window.
+  const reachable = paged && controls !== 'none' ? paging.reachable : undefined;
 
   // Numbers go to the catalogue as numbers: it groups them the surface's
   // way (`formatMessage`), as it does every count on screen — 「共 624000
