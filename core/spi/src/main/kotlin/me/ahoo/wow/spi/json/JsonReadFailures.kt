@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spi.json
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.json.JsonReadFailure.Reason
 import tools.jackson.core.JacksonException
@@ -28,10 +29,14 @@ import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.cfg.MapperConfig
 import tools.jackson.databind.deser.ValueDeserializerModifier
 import tools.jackson.databind.deser.std.DelegatingDeserializer
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.exc.PropertyBindingException
+import tools.jackson.databind.introspect.Annotated
+import tools.jackson.databind.introspect.AnnotatedClass
+import tools.jackson.databind.introspect.JacksonAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.node.MissingNode
@@ -100,11 +105,13 @@ class JsonReadFailures(private val mapper: JsonMapper) {
     private val located: JsonMapper by lazy { mapper.rebuild().addModule(LOCATED_NUMBERS).build() }
 
     /** [mapper] capped at Jackson's default 1,000-digit number limit, for external request bodies. */
-    private val requestMapper: JsonMapper = WowJson.withRequestReadConstraints(mapper)
+    private val requestMapper: JsonMapper =
+        WowJson.withRequestReadConstraints(mapper).rebuild().annotationIntrospector(GivenUpNames).build()
 
     /**
      * The reader of a request's body: [mapper]'s, keeping Jackson's default 1,000-digit number limit and refusing a
      * property given more than once in one object, which Jackson would read as its last value ([duplicateIn] names it).
+     * A name a class gives up, for the events stored with it, is one it does not have ([GivenUpNames]).
      */
     val requestReader: ObjectReader = requestMapper.reader().with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
 
@@ -315,6 +322,36 @@ class JsonReadFailures(private val mapper: JsonMapper) {
             Long::class.javaPrimitiveType -> "Out of range: -9223372036854775808 to 9223372036854775807."
             else -> "Out of range: -2147483648 to 2147483647."
         }
+    }
+
+    /**
+     * Takes a name a class lists in `@JsonIgnoreProperties` and has no property of for an unknown one, which a request
+     * is refused for: a class lists it for the stored events that hold it (#10338), and no caller is told by leaving it
+     * out.
+     */
+    private object GivenUpNames : JacksonAnnotationIntrospector() {
+        /** Describes a class with every property it has: some of Jackson's minors leave out one it lists as ignored. */
+        private val whole = WowJson.builder().annotationIntrospector(IgnoringNone).build().deserializationConfig()
+
+        override fun findPropertyIgnoralByName(
+            config: MapperConfig<*>,
+            annotated: Annotated,
+        ): JsonIgnoreProperties.Value {
+            val ignoral = super.findPropertyIgnoralByName(config, annotated)
+            if (annotated !is AnnotatedClass || ignoral.ignored.isEmpty()) return ignoral
+            val introspector = whole.classIntrospectorInstance()
+            val type = whole.constructType(annotated.rawType)
+            val held = introspector.introspectForDeserialization(type, introspector.introspectClassAnnotations(type))
+                .findProperties().map { it.name }
+            return ignoral.withoutIgnored().withIgnored(ignoral.ignored.intersect(held.toSet()))
+        }
+    }
+
+    private object IgnoringNone : JacksonAnnotationIntrospector() {
+        override fun findPropertyIgnoralByName(
+            config: MapperConfig<*>,
+            annotated: Annotated,
+        ): JsonIgnoreProperties.Value = JsonIgnoreProperties.Value.empty()
     }
 
     /** An integer's reader that reports an out-of-range number as [OutOfRange], which a bean prefixes with its path. */

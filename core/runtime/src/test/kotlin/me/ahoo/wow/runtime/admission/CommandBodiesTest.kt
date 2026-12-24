@@ -17,6 +17,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.CancelSchedule
@@ -48,6 +49,14 @@ class CommandBodiesTest {
     }
 
     data class ChangePin(val pin: Int)
+
+    /** Gives `note` up, which stored events hold, and reads neither `code`, a property of its own, nor `label`. */
+    @JsonIgnoreProperties(value = ["note", "code", "label"], allowGetters = true)
+    data class Item(val sku: String, val code: String = "") {
+        val label: String get() = "item $sku"
+    }
+
+    data class AddItems(val items: List<Item>)
 
     private val bodies = CommandBodies(WowJson.mapper)
 
@@ -119,6 +128,15 @@ class CommandBodiesTest {
             .containsExactly(
                 Violation.of("lines[0].quantity", "out-of-range", "Out of range: -2147483648 to 2147483647."),
             )
+    }
+
+    @Test
+    fun `a name a class gives up for its stored events should be refused as one it does not have, its own not`() {
+        fun decode(json: String) = bodies.decode(CommandBody.Bytes(json.toByteArray()), AddItems::class.java)
+        (decode("""{"items":[{"sku":"a"},{"sku":"b","note":"gift"}]}""") as Undecodable).violations.assert()
+            .containsExactly(Violation.of("items[1].note", "unknown-property", "Not a property of its type."))
+        (decode("""{"items":[{"sku":"a","code":"c","label":"l"}]}""") as Decoded).value.assert()
+            .isEqualTo(AddItems(listOf(Item("a"))))
     }
 
     @Test

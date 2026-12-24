@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.json
 
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.json.JsonReadFailure.Reason
@@ -217,6 +218,27 @@ class JsonReadFailuresTest {
             reason.assert().isEqualTo(Reason.UNKNOWN_PROPERTY)
             message.assert().isEqualTo("Not a property of its type.")
         }
+    }
+
+    /** Gives `note` up for the stored events that hold it, and `total`, which it computes now. */
+    @JsonIgnoreProperties(value = ["note", "total"], allowGetters = true)
+    data class GivingUp(val price: Int) {
+        val total: Int get() = price
+    }
+
+    @Test
+    fun `a name a class gives up should be one it does not have to a request alone, a computed one known`() {
+        val json = """{"price":2,"note":"gift"}"""
+        val reader = failures.requestReader.forType(GivingUp::class.java)
+            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+        val failure = assertThrows<JacksonException> { reader.readValue<GivingUp>(json) }
+        failures.of(WowJson.mapper.readTree(json), GivingUp::class.java, failure)!!.run {
+            path.assert().isEqualTo("note")
+            reason.assert().isEqualTo(Reason.UNKNOWN_PROPERTY)
+        }
+        reader.readValue<GivingUp>("""{"price":2,"total":9}""").assert().isEqualTo(GivingUp(2))
+        WowJson.mapper.readerFor(GivingUp::class.java).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .readValue<GivingUp>(json).assert().isEqualTo(GivingUp(2))
     }
 
     data class Amount(val value: BigDecimal)
