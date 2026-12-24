@@ -21,11 +21,23 @@ import com.mongodb.event.CommandListener
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.accessPolicy
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.mongo.MongoPoolGauge
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
+import me.ahoo.wow.query.dataset.QueryDatasetLineage
+import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.spi.json.WowJson
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.autoconfigure.SpringBootApplication
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
@@ -74,7 +86,9 @@ class MongoBackend {
  * claims travel with each command, and `policy` also holds the accounts to an access policy the teller passes, so the
  * two compare the write path's cost under a policy. `dataset` makes every request an analyst's, whose claims name the
  * owners it reads, and holds the accounts to a policy that compares each account's owner with them: the access scale
- * check's (bench.sh measure), where a dataset of the accounts' rows reads them by that comparison.
+ * check's (bench.sh measure), where a dataset of the accounts' rows reads them by that comparison. `dataset-inlined`
+ * uses the same analyst caller and policy, and registers `transfer.account_rows_inlined` with hidden `__access_a_*`
+ * columns so the benchmark compares direct predicate evaluation against the outer semi-join on the same joined view.
  */
 @Configuration(proxyBeanMethods = false)
 class BenchCallers {
@@ -82,7 +96,7 @@ class BenchCallers {
     fun benchCallerResolver(environment: Environment): CallerResolver =
         when (environment.getProperty(ACCESS, NONE)) {
             NONE -> CallerResolver.ANONYMOUS
-            DATASET -> CallerResolver { ANALYST }
+            DATASET, DATASET_INLINED -> CallerResolver { ANALYST }
             else -> CallerResolver { TELLER }
         }
 
@@ -94,11 +108,74 @@ class BenchCallers {
     }
 
     @Bean
-    @ConditionalOnProperty(ACCESS, havingValue = DATASET)
+    @ConditionalOnExpression(
+        "'\${benchmark.access:none}' == 'dataset' || '\${benchmark.access:none}' == 'dataset-inlined'",
+    )
     fun accountOwnersAccess(): AccessPolicy<AccountState> = accessPolicy {
         // The analyst owns no account: the second comparison decides, one of a disjunction, as a policy's often is.
         readWrite { caller ->
             anyOf(AccessAttribute.OWNER eq caller.subject, AccessAttribute.OWNER isIn caller.claims(OWNERS))
+        }
+    }
+
+    /**
+     * Registers `transfer.account_rows_inlined` over the catalog-style wide-table view with hidden `__access_a_*`
+     * columns (`dataset-access.sql`, #10382), so the `inlined` arm measures `ClickHouseAccessPlan` directly against
+     * `account_rows`'s outer semi-join.
+     */
+    @Bean
+    @ConditionalOnProperty(ACCESS, havingValue = DATASET_INLINED)
+    fun inlinedAccountRowsRegistrar(): BeanPostProcessor = object : BeanPostProcessor {
+        override fun postProcessAfterInitialization(bean: Any, beanName: String): Any {
+            if (bean is QueryDatasets) {
+                bean.put(inlinedAccountRowsDataset())
+            }
+            return bean
+        }
+    }
+
+    internal fun inlinedAccountRowsDataset(): QueryDataset = QueryDataset.of(INLINED_DATASET) {
+        title("Account rows (inlined access)")
+        identity("id")
+        eventTime("created_at")
+        tenant("tenant_id")
+        accessSource(
+            QueryDatasetAccessSource.of(
+                alias = "a",
+                aggregate = ACCOUNT_TYPE,
+                role = DatasetAccessSourceRole.INNER,
+                mode = DatasetJoinAccessMode.RESTRICT,
+                allowUnmatched = false,
+                accessColumnPrefix = "__access_a_",
+                rawAccessColumn = "__access_a__raw",
+            ),
+        )
+        storage(WowJson.mapper.createObjectNode().put("table", INLINED_TABLE))
+        lineage(QueryDatasetLineage.NONE)
+        field("id") {
+            types(QueryValueType.STRING)
+            nullable(false)
+        }
+        field("tenant_id") {
+            types(QueryValueType.STRING)
+            nullable(false)
+        }
+        field("account_id") {
+            types(QueryValueType.STRING)
+            nullable(false)
+        }
+        field("branch") {
+            types(QueryValueType.STRING)
+            nullable(false)
+        }
+        field("amount") {
+            types(QueryValueType.DECIMAL)
+            nullable(false)
+        }
+        field("created_at") {
+            types(QueryValueType.STRING)
+            semantic(Temporal.Date)
+            nullable(false)
         }
     }
 
@@ -107,7 +184,11 @@ class BenchCallers {
         const val NONE = "none"
         const val POLICY = "policy"
         const val DATASET = "dataset"
+        const val DATASET_INLINED = "dataset-inlined"
         const val OWNERS = "owners"
+        const val INLINED_TABLE = "account_rows_inlined"
+        val ACCOUNT_TYPE = AggregateType("transfer", "account")
+        val INLINED_DATASET = AggregateType("transfer", INLINED_TABLE)
         val TELLER = Caller.of(subject = "bench-teller", roles = listOf("teller"))
 
         /** Reads the accounts of 10 of the scale check's 100 owners (`u0` to `u9`): a tenth of them. */

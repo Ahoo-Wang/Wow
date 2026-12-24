@@ -63,7 +63,9 @@ elasticsearch_up() {
 # The access scale check (D390 C4's, test/benchmarks/README.md): on fresh containers, ClickHouse seeded with 100,000
 # accounts' access records in each of two tenants and a dataset of 1,000,000 rows over them in each
 # (measure/dataset-access.sql), and one node of the server, whose access mode the arm gives (SPRING_APPLICATION_JSON:
-# benchmark.access `claims`, no policy of the accounts, or `dataset`, one an analyst's claims pass for a tenth of them).
+# benchmark.access `claims`, no policy of the accounts; `dataset`, an analyst's claims compared by a semi-join on
+# `_state FINAL`; or `dataset-inlined`, the same policy evaluated directly on hidden `__access_a_*` columns of a view).
+# `--dataset` selects which dataset (`account_rows`, `account_rows_joined`, `account_rows_inlined`) is queried.
 # Each query of the dataset (a list page, a count, an aggregation) is sent --warm-up-runs times, then --runs times
 # timed by curl; the times, one answer of each and ClickHouse's query log of the timed ones go to --out, with
 # measure.json naming them.
@@ -97,12 +99,14 @@ measure_dataset() {
     fi
     if [ -n "$statement" ]; then clickhouse "$statement" >/dev/null; fi
   done <"$HARNESS/measure/dataset-access.sql"
-  cp "$HARNESS/measure/transfer.account_rows.json" "$OUT/config/wow/dataset/"
+  cp "$HARNESS/measure/transfer.account_rows"*.json "$OUT/config/wow/dataset/"
   OPTIONS="${OPTIONS}server-args=$(opt server-args "") --wow.transport=none --wow.clickhouse.endpoint=$CLICKHOUSE_URL --wow.clickhouse.username=bench --wow.clickhouse.password=bench --wow.query.dataset.config-directory=$OUT/config
 "
   start_node 1
   await_node 1
-  local url="${TARGETS[0]}/wow/dataset/transfer/account_rows/query"
+  local dataset
+  dataset=$(opt dataset account_rows)
+  local url="${TARGETS[0]}/wow/dataset/transfer/${dataset}/query"
   local -a shapes=(list count aggregate)
   local -a bodies=(
     '{"kind":"list","filter":{"op":"match-all"},"sort":[{"field":"created_at","direction":"desc"}],"limit":50}'
@@ -125,7 +129,7 @@ measure_dataset() {
     clickhouse "SYSTEM FLUSH LOGS" >/dev/null
     clickhouse "SELECT query_duration_ms, read_rows, read_bytes, memory_usage FROM system.query_log
       WHERE type = 'QueryFinish' AND event_time_microseconds >= fromUnixTimestamp64Milli(toInt64($since))
-        AND query LIKE '%account_rows%' AND query NOT LIKE '%system.query_log%'
+        AND query LIKE '%${dataset}%' AND query NOT LIKE '%system.query_log%'
       FORMAT JSONEachRow" >"$OUT/$shape.log.jsonl"
   done
   printf '{"schema":"wow-e2e-bench/measure/1","measure":"dataset-access","runs":%s,"warmUpRuns":%s,"shapes":["list","count","aggregate"]}\n' \

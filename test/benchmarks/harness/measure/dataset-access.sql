@@ -1,9 +1,12 @@
 -- The access scale check's warehouse (bench.sh measure): 100,000 accounts in each of two tenants, the caller's `(0)`
 -- and another, in the Sink's `_state` (its DDL without the history and without its flat columns, which no query here
 -- reads: its stored columns and the access columns the access restriction reads, held to the Sink's by
--- ScaleCheckDdlTest), and 1,000,000 rows of a dataset over them in each tenant, ten rows an account. An account's owner is one of 100 (`u0` to `u99`), and half
--- of the accounts have a second commit that moved them to another owner, in a part of its own that merges stay off,
--- so `FINAL` merges them on every query. Statements end with a semicolon at the end of a line.
+-- ScaleCheckDdlTest), 1,000,000 rows of a dataset over them in each tenant, ten rows an account, and two catalog-style
+-- joined views over them (`account_rows_joined` without hidden access columns for the semi-join baseline, and
+-- `account_rows_inlined` carrying hidden `__access_a_*` columns, #10382). An account's owner
+-- is one of 100 (`u0` to `u99`), and half of the accounts have a second commit that moved them to another owner, in a
+-- part of its own that merges stay off, so `FINAL` merges them on every query. Statements end with a semicolon at the
+-- end of a line.
 
 CREATE TABLE IF NOT EXISTS `default`.`transfer__account__state`
 (
@@ -70,3 +73,30 @@ SELECT concat('r', toString(number)), tenant, concat('a', toString(intDiv(number
        concat('b', toString(number % 10)), toDecimal64(number % 1000, 2),
        fromUnixTimestamp64Milli(toInt64(1760000000000 + number * 1000), 'UTC')
 FROM numbers(1000000) ARRAY JOIN ['(0)', 'other'] AS tenant;
+
+CREATE OR REPLACE VIEW `default`.`account_rows_joined` AS
+SELECT
+    `r`.`id` AS `id`,
+    `r`.`tenant_id` AS `tenant_id`,
+    `r`.`account_id` AS `account_id`,
+    `r`.`branch` AS `branch`,
+    `r`.`amount` AS `amount`,
+    `r`.`created_at` AS `created_at`
+FROM `default`.`account_rows` AS `r`
+INNER JOIN (SELECT `tenant_id`, `aggregate_id` FROM `default`.`transfer__account__state` FINAL) AS `a`
+    ON `r`.`tenant_id` = `a`.`tenant_id` AND `r`.`account_id` = `a`.`aggregate_id`;
+
+CREATE OR REPLACE VIEW `default`.`account_rows_inlined` AS
+SELECT
+    `r`.`id` AS `id`,
+    `r`.`tenant_id` AS `tenant_id`,
+    `r`.`account_id` AS `account_id`,
+    `r`.`branch` AS `branch`,
+    `r`.`amount` AS `amount`,
+    `r`.`created_at` AS `created_at`,
+    `a`.`access` AS `__access_a__raw`,
+    `a`.`access_owner` AS `__access_a_owner`,
+    `a`.`access_space` AS `__access_a_space`
+FROM `default`.`account_rows` AS `r`
+INNER JOIN (SELECT `tenant_id`, `aggregate_id`, `access`, `access_owner`, `access_space` FROM `default`.`transfer__account__state` FINAL) AS `a`
+    ON `r`.`tenant_id` = `a`.`tenant_id` AND `r`.`account_id` = `a`.`aggregate_id`;
