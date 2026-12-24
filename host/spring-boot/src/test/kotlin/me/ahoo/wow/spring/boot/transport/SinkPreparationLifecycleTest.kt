@@ -24,6 +24,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.runtime.health.HealthStatus
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkConfig
@@ -31,12 +32,14 @@ import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.sink.StreamSinks
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spring.boot.node.WowLifecycles
+import me.ahoo.wow.spring.boot.observability.NodeReadinessPart
 import org.junit.jupiter.api.Test
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 
 class SinkPreparationLifecycleTest {
     @Test
@@ -71,33 +74,143 @@ class SinkPreparationLifecycleTest {
     }
 
     @Test
-    fun `a failing sink or target resolution during startup should degrade gracefully without blocking others (#9608)`(): Unit =
-        runTest {
+    fun `a failing sink or target resolution during startup should degrade health without blocking others and stop cleanly`(): Unit =
+        runBlocking {
             val prepared = CopyOnWriteArrayList<String>()
+            val healthyDone = CompletableDeferred<Unit>()
+            val attempts = AtomicInteger(0)
             val lifecycle = SinkPreparationLifecycle(
                 listOf(
                     SinkPreparationTarget("wow.clickhouse-sink@2.broken-resolve") {
-                        error("sink factory temporarily unavailable")
+                        error("secret resolve detail")
                     },
                     SinkPreparationTarget("wow.clickhouse-sink@2.unreachable") {
                         object : Sink, PreparableSink {
                             override suspend fun write(records: List<StateEventRecord>) = Unit
                             override suspend fun prepare() {
-                                throw IllegalStateException("ClickHouse unreachable during boot")
+                                attempts.incrementAndGet()
+                                throw IllegalStateException("secret warehouse detail")
                             }
                         }
                     },
                     SinkPreparationTarget("wow.clickhouse-sink@2.healthy") {
-                        recordingPreparableSink("healthy", prepared)
+                        object : Sink, PreparableSink {
+                            override suspend fun write(records: List<StateEventRecord>) = Unit
+                            override suspend fun prepare() {
+                                prepared += "healthy"
+                                healthyDone.complete(Unit)
+                            }
+                        }
                     },
                 ),
+                initialBackoff = 10.milliseconds,
+                maxBackoff = 30.milliseconds,
+            )
+
+            lifecycle.start()
+            healthyDone.await()
+            prepared.assert().containsExactly("healthy")
+
+            val health = lifecycle.readiness()
+            health.status.assert().isEqualTo(HealthStatus.DEGRADED)
+            health.components.map { it.name }.assert().containsExactly(
+                "wow.clickhouse-sink@2.broken-resolve",
+                "wow.clickhouse-sink@2.unreachable",
+            )
+            health.components.forEach { part ->
+                part.status.assert().isEqualTo(HealthStatus.DEGRADED)
+                part.details["error"].assert().isEqualTo(IllegalStateException::class.java.name)
+                part.details.values.toString().assert().doesNotContain("secret")
+            }
+
+            lifecycle.stop()
+            lifecycle.awaitPrepared()
+            val afterStop = attempts.get()
+            Thread.sleep(60)
+            attempts.get().assert().isEqualTo(afterStop)
+        }
+
+    @Test
+    fun `a sink that fails twice should be retried in the background and prepared without a write`(): Unit =
+        runBlocking {
+            val attempts = AtomicInteger(0)
+            val lifecycle = SinkPreparationLifecycle(
+                listOf(
+                    SinkPreparationTarget("wow.clickhouse-sink@2.flaky") {
+                        object : Sink, PreparableSink {
+                            override suspend fun write(records: List<StateEventRecord>) = Unit
+                            override suspend fun prepare() {
+                                if (attempts.incrementAndGet() <= 2) {
+                                    throw IllegalStateException("transient failure")
+                                }
+                            }
+                        }
+                    },
+                ),
+                initialBackoff = 10.milliseconds,
+                maxBackoff = 20.milliseconds,
             )
 
             lifecycle.start()
             lifecycle.awaitPrepared()
-            prepared.assert().containsExactly("healthy")
+            attempts.get().assert().isEqualTo(3)
+            lifecycle.readiness().status.assert().isEqualTo(HealthStatus.UP)
+            lifecycle.readiness().components.assert().isEmpty()
             lifecycle.stop()
         }
+
+    @Test
+    fun `a sink with unsettled catalog issues should retry via retryPreparation until healthy`(): Unit = runBlocking {
+        val prepareCalls = AtomicInteger(0)
+        val retryCalls = AtomicInteger(0)
+        val firstFailureObserved = CompletableDeferred<Unit>()
+        val allowRecovery = CompletableDeferred<Unit>()
+        val settled = AtomicBoolean(false)
+        val sink = object : Sink, PreparableSink {
+            override suspend fun write(records: List<StateEventRecord>) = Unit
+            override suspend fun prepare() {
+                prepareCalls.incrementAndGet()
+                firstFailureObserved.complete(Unit)
+            }
+
+            override suspend fun retryPreparation() {
+                allowRecovery.await()
+                if (retryCalls.incrementAndGet() >= 2) {
+                    settled.set(true)
+                }
+            }
+
+            override val prepared: Boolean get() = settled.get()
+
+            override fun preparationIssues(): Map<String, Any?> = if (settled.get()) {
+                emptyMap()
+            } else {
+                mapOf("catalog" to mapOf("tables" to listOf("shop__order__state"), "missingColumns" to listOf("note")))
+            }
+        }
+        val lifecycle = SinkPreparationLifecycle(
+            listOf(SinkPreparationTarget("wow.clickhouse-sink@2.order") { sink }),
+            initialBackoff = 10.milliseconds,
+            maxBackoff = 20.milliseconds,
+        )
+
+        lifecycle.start()
+        firstFailureObserved.await()
+        // Wait until first pass finishes recording resolved sink.
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (lifecycle.readiness().status != HealthStatus.DEGRADED && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5)
+        }
+        lifecycle.readiness().status.assert().isEqualTo(HealthStatus.DEGRADED)
+        lifecycle.readiness().components.single().details["catalog"].assert().isNotNull()
+
+        allowRecovery.complete(Unit)
+        lifecycle.awaitPrepared()
+        prepareCalls.get().assert().isEqualTo(1)
+        retryCalls.get().assert().isEqualTo(2)
+        lifecycle.readiness().status.assert().isEqualTo(HealthStatus.UP)
+        lifecycle.stop()
+    }
 
     @Test
     fun `stop should cancel an in-flight startup preparation cleanly (#9608)`(): Unit = runBlocking {
@@ -181,6 +294,9 @@ class SinkPreparationLifecycleTest {
                 runBlocking { lifecycle.awaitPrepared() }
                 prepared.assert().containsExactly("crm.customer", "crm.lead")
                 created.get().assert().isEqualTo(2)
+                val readinessPart = context.getBean(NodeReadinessPart::class.java)
+                readinessPart.health().name.assert().isEqualTo(SinkPreparationLifecycle.SINKS)
+                readinessPart.health().status.assert().isEqualTo(HealthStatus.UP)
             }
     }
 

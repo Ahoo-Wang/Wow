@@ -59,6 +59,9 @@ internal object ClickHouseFailures {
     /** The server codes of a ClickHouse at its capacity: too many queries at once, no connection free. */
     val BUSY_CODES: Set<Int> = setOf(202, 203)
 
+    /** The server code for a table that does not exist (`UNKNOWN_TABLE`). */
+    const val UNKNOWN_TABLE_CODE: Int = 60
+
     private const val MAX_CAUSES = 8
 
     /** The server's error code of [failure] or the first of its causes that carries one; null when none does. */

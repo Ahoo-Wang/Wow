@@ -215,6 +215,12 @@ object ClickHouseCatalog {
         return ADDITIVE_COLUMNS.filter { it.name !in present }
     }
 
+    /** The columns of [COLUMNS] that [actual] lacks, in canonical order. */
+    fun missingColumns(actual: List<ClickHouseColumn>): List<ClickHouseColumn> {
+        val present = actual.mapTo(HashSet(actual.size)) { it.name }
+        return COLUMNS.filter { it.name !in present }
+    }
+
     /**
      * The `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` statements that add [lacking] to [database]'s `wow_catalog`,
      * leaving existing and operator-defined columns untouched. When [engine] describes a `Distributed` table over a

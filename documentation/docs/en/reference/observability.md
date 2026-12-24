@@ -131,6 +131,7 @@ With Actuator's health support on the class path, the host contributes three hea
 | `ownership` | `wow.health.ownership.*`: `handover-grace` |
 | `topics` | `wow.health.topics.*`: `required` |
 | `subscriptions` | `wow.health.subscriptions.*`: `lag-degraded-at`, `parked-degraded-at`; a stalled partition: the subscription's stalled-after ([configuration](./configuration#wow-subscription)) |
+| `sinks` | Present when the node runs sinks; `DEGRADED` (never `DOWN`) while a sink is not prepared or has tables whose `wow_catalog` rows could not be written |
 | `executor` | `wow.health.executor.*`: `saturation` |
 | `liveness` | `wow.health.liveness.*`: `stall-timeout` |
 | `queries` | Always `UP`: each store's query bound and its pressure, for reading |

@@ -13,6 +13,11 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import com.clickhouse.client.api.ServerException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
@@ -21,6 +26,7 @@ import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -34,6 +40,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.milliseconds
 
 class ClickHouseCatalogTest {
@@ -490,6 +497,222 @@ class ClickHouseCatalogTest {
         statements.create(first.schema)
         first.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
         statements.inserts.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a wow_catalog missing columns under validate should report them with ALTER SQL and recover via retryPreparation`(): Unit =
+        runTest {
+            val schema = sinks(ClickHouseSinkOptions(ddl = Ddl.VALIDATE)).schemaOf(CatalogFixtures.MEMBER)
+            statements.create(schema)
+            statements.comments["default.crm__member__state_flat"] =
+                "${ClickHouseSinkSchema.FORMAT_COMMENT} ${FlatLineage(listOf(schema.flatFingerprint)).comment}"
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] = ClickHouseCatalog.COLUMNS.filterNot {
+                it.name == ClickHouseCatalog.ACCESS_POLICY_RULE
+            }
+            statements.failCatalog = IllegalStateException("Unknown field: access_policy_rule")
+
+            var catalogAttempts = 0
+            val counting = object : ClickHouseStatements by statements {
+                override suspend fun insert(table: String, body: ByteArray, token: String) {
+                    if (table.endsWith("`${ClickHouseCatalog.TABLE}`")) {
+                        catalogAttempts++
+                    }
+                    statements.insert(table, body, token)
+                }
+            }
+            val sink = ClickHouseSinks(counting, CatalogFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.VALIDATE))
+                .sinkOf("crm", "member")
+            val warnings = captureWarnings {
+                sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+                // A second write within the recheck interval must not re-attempt catalog writes.
+                sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER, version = 2)))
+            }
+
+            statements.inserts.size.assert().isEqualTo(2)
+            catalogAttempts.assert().isEqualTo(1)
+            sink.prepared.assert().isFalse()
+            @Suppress("UNCHECKED_CAST")
+            val catalogDetail = sink.preparationIssues()[ClickHouseCatalogWriter.CATALOG] as Map<String, Any?>
+            catalogDetail["database"].assert().isEqualTo("default")
+            @Suppress("UNCHECKED_CAST")
+            (catalogDetail["tables"] as List<String>).assert().containsExactly(
+                "crm__member__state_events",
+                "crm__member__state",
+                "crm__member__events",
+                "crm__member__state_flat",
+            )
+            @Suppress("UNCHECKED_CAST")
+            (catalogDetail["missingColumns"] as List<String>).assert().containsExactly(
+                ClickHouseCatalog.ACCESS_POLICY_RULE,
+            )
+            catalogDetail.assert().doesNotContainKey("error")
+            warnings.single { "lacks access_policy_rule" in it }.assert()
+                .contains("ALTER TABLE `default`.`wow_catalog` ADD COLUMN IF NOT EXISTS `access_policy_rule` String")
+
+            // Once the operator adds the column, retryPreparation writes the rows without needing a new commit.
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] = ClickHouseCatalog.COLUMNS
+            statements.failCatalog = null
+            sink.retryPreparation()
+            sink.prepared.assert().isTrue()
+            sink.preparationIssues().assert().isEmpty()
+            statements.catalog.size.assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a catalog failure without missing columns reports exception class only and UNKNOWN_TABLE stays healthy`(): Unit =
+        runTest {
+            val sink = sinks(ClickHouseSinkOptions(ddl = Ddl.VALIDATE)).sinkOf("crm", "member")
+            statements.create(sink.schema)
+            statements.comments["default.crm__member__state_flat"] =
+                "${ClickHouseSinkSchema.FORMAT_COMMENT} ${FlatLineage(listOf(sink.schema.flatFingerprint)).comment}"
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] = ClickHouseCatalog.COLUMNS
+            statements.failCatalog = IllegalStateException("secret failure detail")
+
+            sink.prepare()
+            sink.prepared.assert().isFalse()
+            @Suppress("UNCHECKED_CAST")
+            val detail = sink.preparationIssues()[ClickHouseCatalogWriter.CATALOG] as Map<String, Any?>
+            detail["error"].assert().isEqualTo(IllegalStateException::class.java.name)
+            detail.values.toString().assert().doesNotContain("secret failure detail")
+
+            // UNKNOWN_TABLE (code 60) means no wow_catalog exists in this database: settled and healthy.
+            statements.failCatalog =
+                ServerException(ClickHouseFailures.UNKNOWN_TABLE_CODE, "Table does not exist", 404, "q-1")
+            sink.retryPreparation()
+            sink.prepared.assert().isTrue()
+            sink.preparationIssues().assert().isEmpty()
+        }
+
+    @Test
+    fun `unreadable table UUIDs leave those tables reported in preparationIssues until readable`(): Unit = runTest {
+        var uuidReads = 0
+        val tracked = object : ClickHouseStatements by statements {
+            override suspend fun uuid(database: String, name: String): String? {
+                uuidReads++
+                return statements.uuid(database, name)
+            }
+        }
+        val sink = ClickHouseSinks(tracked, CatalogFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.NONE))
+            .sinkOf("crm", "member")
+        statements.tables["default.crm__member__state"] = ClickHouseSinkSchema.STATE_COLUMNS
+
+        val firstWarnings = captureWarnings { sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER))) }
+        firstWarnings.size.assert().isEqualTo(1)
+        val readsAfterFirstWrite = uuidReads
+        readsAfterFirstWrite.assert().isGreaterThan(0)
+        sink.prepared.assert().isFalse()
+        @Suppress("UNCHECKED_CAST")
+        val detail = sink.preparationIssues()[ClickHouseCatalogWriter.CATALOG] as Map<String, Any?>
+        detail["reason"].assert().isEqualTo(ClickHouseCatalogWriter.UUID_UNREADABLE)
+        @Suppress("UNCHECKED_CAST")
+        (detail["tables"] as List<String>).assert().containsExactly(
+            "crm__member__state_events",
+            "crm__member__events",
+            "crm__member__state_flat",
+        )
+
+        // A second write under ddl=none must not re-query UUIDs on the write path; only retryPreparation() retries.
+        sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER, version = 2)))
+        uuidReads.assert().isEqualTo(readsAfterFirstWrite)
+
+        // Retrying with the same unreadable UUIDs emits no duplicate warning.
+        val repeatWarnings = captureWarnings {
+            sink.retryPreparation()
+            sink.retryPreparation()
+        }
+        repeatWarnings.assert().isEmpty()
+        uuidReads.assert().isGreaterThan(readsAfterFirstWrite)
+
+        statements.create(sink.schema)
+        sink.retryPreparation()
+        sink.prepared.assert().isTrue()
+        sink.preparationIssues().assert().isEmpty()
+    }
+
+    @Test
+    fun `repeated failing catalog retries and ALTERs dedupe across changing queryIds and re-fire after recovery`(): Unit =
+        runTest {
+            var attempt = 0
+            var failCode: Int? = 497
+            val tracked = object : ClickHouseStatements by statements {
+                override suspend fun insert(table: String, body: ByteArray, token: String) {
+                    if (table.endsWith("`${ClickHouseCatalog.TABLE}`")) {
+                        failCode?.let { code ->
+                            val q = "q-${++attempt}"
+                            throw ServerException(code, "Access denied (queryId=$q)", 403, q)
+                        }
+                    }
+                    statements.insert(table, body, token)
+                }
+
+                override suspend fun execute(sql: String) {
+                    if (sql.startsWith("ALTER TABLE")) {
+                        failCode?.let { code ->
+                            val q = "q-${++attempt}"
+                            throw ServerException(code, "Access denied (queryId=$q)", 403, q)
+                        }
+                    }
+                    statements.execute(sql)
+                }
+            }
+            val sink = ClickHouseSinks(tracked, CatalogFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.VALIDATE))
+                .sinkOf("crm", "member")
+            statements.create(sink.schema)
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] = ClickHouseCatalog.COLUMNS
+
+            // Same ServerException class & code with a different per-query UUID each retry logs only once.
+            captureWarnings {
+                sink.prepare()
+                sink.retryPreparation()
+                sink.retryPreparation()
+            }.size.assert().isEqualTo(1)
+
+            // A different ClickHouse error code logs again once.
+            failCode = 16
+            captureWarnings {
+                sink.retryPreparation()
+                sink.retryPreparation()
+            }.size.assert().isEqualTo(1)
+
+            // Repeated failing ALTERs dedupe across changing queryIds, and recovery clears both warning keys.
+            val aggregate = CatalogFixtures.MANIFEST.contexts.single().aggregates.first()
+            val writer = ClickHouseCatalogWriter(
+                sink.schema,
+                tracked,
+                { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
+                "inst-1",
+            )
+            val future = listOf(ClickHouseColumn("future_col", "String"))
+            captureWarnings {
+                writer.addMissingColumns(future)
+                writer.addMissingColumns(future)
+            }.size.assert().isEqualTo(1)
+            failCode = 497
+            captureWarnings {
+                writer.describe()
+                writer.describe()
+            }.size.assert().isEqualTo(1)
+            failCode = null
+            writer.addMissingColumns(future)
+            writer.describe().assert().isTrue()
+            statements.uuids["default.crm__member__state_flat"] = "00000000-0000-0000-0000-000000000010"
+            failCode = 497
+            captureWarnings {
+                writer.addMissingColumns(future)
+                writer.describe()
+            }.size.assert().isEqualTo(2)
+        }
+
+    private suspend fun captureWarnings(block: suspend () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.clickhouse.sink") as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
     }
 }
 
