@@ -372,6 +372,7 @@ class TopicReadHealthTest : NodeHealthFixtures() {
     ): Unit = runBlocking {
         val now = AtomicLong(1_000_000L)
         val node = startedNode()
+        eventually { (0 until PARTITIONS).all { (reader.topic to it) in source.begun } }
         val options = HealthOptions(storeDownAfter = Duration.ZERO)
         val health = healthOf(node, options) { sampler -> NodeHealth(node, sampler, options, nanos = now::get) }
         source.past = 1L

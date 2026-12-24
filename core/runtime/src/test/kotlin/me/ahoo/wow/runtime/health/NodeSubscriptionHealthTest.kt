@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.health
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -21,6 +22,7 @@ import kotlinx.coroutines.sync.Semaphore
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -34,8 +36,11 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.accountsManifest
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
+import me.ahoo.wow.runtime.subscription.EntryDecoder
+import me.ahoo.wow.runtime.subscription.ExternalSink
 import me.ahoo.wow.runtime.subscription.PausedPartition
 import me.ahoo.wow.runtime.subscription.SMALL_BACKLOG
+import me.ahoo.wow.runtime.subscription.SinkPreparation
 import me.ahoo.wow.runtime.subscription.StalledPartition
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -50,6 +55,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import org.junit.jupiter.api.Test
@@ -231,7 +237,7 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
             val node = waitNode(lacking)
             val health = healthAt(node, now)
             node.start()
-            eventually { node.bankPositions().size == PARTITIONS }
+            eventually { node.bankReading().size == PARTITIONS }
 
             // A quiet partition stays UP across a minute.
             health.sample()
@@ -281,7 +287,7 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
         val node = waitNode(lacking)
         val health = healthAt(node, now)
         node.start()
-        eventually { node.bankPositions().size == PARTITIONS }
+        eventually { node.bankReading().size == PARTITIONS }
         repeat(3) { appendTo(lacking, it + 1) }
 
         health.sample()
@@ -395,6 +401,68 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
         }
     }
 
+    @Test
+    fun `a PreparableSink still preparing is not reported as waiting (#10643)`(): Unit = runBlocking {
+        val log = InMemoryEventLog(1)
+        appendTo(log, 1)
+        val preparing = CompletableDeferred<Unit>()
+        val sink = object : PreparableSink {
+            override suspend fun prepare() {
+                preparing.await()
+            }
+        }
+        val runtime = SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            InMemoryCheckpointStore(),
+            InMemoryFailureLedger(),
+            listOf(
+                Subscription("projector", SubscriptionFilter(BANK)) {},
+                Subscription.sink(
+                    name = "sink.account",
+                    filter = SubscriptionFilter(BANK),
+                    startFrom = StartFrom.BEGINNING,
+                    decoder = EntryDecoder.RECORDS,
+                    takesEventless = false,
+                    externalSink = ExternalSink(preparation = SinkPreparation(sink)),
+                ) {},
+            ),
+            testOptions(),
+        )
+        val now = AtomicLong(1_000_000L)
+        val health = SubscriptionsHealth(
+            HealthOptions(),
+            Clock.systemUTC(),
+            now::get,
+            { it.paused() },
+            { it.stalled() },
+        )
+        fun sample() = NodeSample(
+            now.get(),
+            mapOf((runtime.shown() to 0) to PartitionOffsets.of(0, 1)),
+            emptyMap(),
+            null,
+            emptySet(),
+            emptySet(),
+        )
+
+        runtime.start(setOf(0))
+        try {
+            // Wait until the partition is actively reading (projector appears in reading()), proving
+            // sink.account is excluded by needsPreparation rather than by partition open timing.
+            eventually { runtime.progressOf.reading().map { it.subscription } == listOf("projector") }
+            health.sampled(listOf(runtime), sample())
+            now.addAndGet(2.minutes.inWholeNanoseconds)
+            health.sampled(listOf(runtime), sample())
+            val component = health.of(listOf(runtime), sample()).components.single().component("sink.account")!!
+            component.status.assert().isEqualTo(HealthStatus.UP)
+            component.details.containsKey("waiting").assert().isFalse()
+        } finally {
+            preparing.complete(Unit)
+            runtime.stop()
+        }
+    }
+
     private fun waitNode(
         eventLog: EventLog,
         handle: suspend () -> Unit = {},
@@ -424,6 +492,10 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
 
     private fun ServiceNode.bankPositions(): List<SubscriptionPosition> =
         context(BANK).logGroups.single().subscriptions.positions().filter { it.subscription == "Mirror.onDeposit" }
+
+    private fun ServiceNode.bankReading(): List<SubscriptionPosition> =
+        context(BANK).logGroups.single().subscriptions.progressOf.reading()
+            .filter { it.subscription == "Mirror.onDeposit" }
 
     private fun NodeHealth.mirror(): ComponentHealth =
         health().component(NodeHealth.SUBSCRIPTIONS)!!.components.single().component("Mirror.onDeposit")!!

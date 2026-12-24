@@ -46,9 +46,9 @@ internal class SubscriptionsHealth(
     /** Takes [sample], the node's next: what each subscription of [runtimes] waits in is told by the samples alone. */
     fun sampled(runtimes: List<SubscriptionRuntime>, sample: NodeSample) = waits.sampled(sample) {
         runtimes.flatMap { runtime ->
-            val listed = listedIn(runtime)
+            val held = heldIn(runtime, includeWaiting = false)
             runtime.progressOf.reading()
-                .filter { it.inFlight == 0 && it.partition !in listed[it.subscription].orEmpty() }
+                .filter { it.inFlight == 0 && it.partition !in held(it.subscription).listed }
                 .map { runtime.shown() to it }
         }
     }
@@ -57,7 +57,7 @@ internal class SubscriptionsHealth(
     fun of(runtimes: List<SubscriptionRuntime>, sample: NodeSample): ComponentHealth = ComponentHealth.of(
         NodeHealth.SUBSCRIPTIONS,
         runtimes.map { runtime ->
-            val held = heldIn(runtime)
+            val held = heldIn(runtime, includeWaiting = true)
             ComponentHealth.of(
                 runtime.shown().display,
                 runtime.subscriptionIds.map { it.name }.sorted().map { subscription ->
@@ -88,24 +88,15 @@ internal class SubscriptionsHealth(
         val any: Boolean get() = listed.isNotEmpty() || waiting.isNotEmpty()
     }
 
-    /** The partitions paused, stalled, or failing in [runtime], grouped by subscription name. */
-    private fun listedIn(runtime: SubscriptionRuntime): Map<String, Set<Int>> {
-        val grouped = HashMap<String, MutableSet<Int>>()
-        pausedOf(runtime).forEach { grouped.getOrPut(it.subscription) { HashSet() } += it.partition }
-        stalledOf(runtime).forEach { grouped.getOrPut(it.subscription) { HashSet() } += it.partition }
-        runtime.progressOf.failing().forEach { grouped.getOrPut(it.subscription) { HashSet() } += it.partition }
-        return grouped
-    }
-
     /** What holds the partitions of each subscription of [runtime] back, by its name: only those it runs here now. */
-    private fun heldIn(runtime: SubscriptionRuntime): (String) -> Held {
-        val here = runtime.partitions
+    private fun heldIn(runtime: SubscriptionRuntime, includeWaiting: Boolean): (String) -> Held {
+        val here = if (includeWaiting) runtime.partitions else emptySet()
         val paused = pausedOf(runtime).groupBy { it.subscription }
         val stalled = stalledOf(runtime).groupBy { it.subscription }
         val failing = runtime.progressOf.failing().groupBy { it.subscription }
         val group = runtime.shown()
         return { name ->
-            val waiting = waits.of(group, name).filter { it.partition in here }
+            val waiting = if (includeWaiting) waits.of(group, name).filter { it.partition in here } else emptyList()
             Held(paused[name].orEmpty(), stalled[name].orEmpty(), failing[name].orEmpty(), waiting)
         }
     }
@@ -170,7 +161,7 @@ internal class SubscriptionsHealth(
             }
         }
         if (held.waiting.isNotEmpty()) {
-            details["waiting"] = held.waiting.sortedBy { it.partition }.map {
+            details["waiting"] = held.waiting.map {
                 mapOf("partition" to it.partition, "waitingMillis" to it.waitingFor.inWholeMilliseconds)
             }
         }

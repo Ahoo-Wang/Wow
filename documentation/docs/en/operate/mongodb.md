@@ -98,11 +98,13 @@ The backend's integration tests run on a replica set of three every night: appen
 
 ### A tail that waits at a sequence no block holds {#a-tail-that-waits-at-a-sequence-no-block-holds}
 
-A missing sequence that no open block holds can occur if a log collection holding the stream is not listed in `wow_log_aggregate`, or if a log entry was lost in a damaged or incomplete restore. Every tail of the partition stops before such a sequence. No open block holds it, so no append can land there any more, and a tail never steps over a missing sequence. The node warns after about ten seconds of waiting, and once a minute after that, naming the partition and the sequence; after a minute of waiting, the node's `subscriptions` health also reports the subscription `DEGRADED`, naming the partition under `waiting` ([Health](./observability#health)):
+A missing sequence that no open block holds can occur if a log collection holding the stream is not listed in `wow_log_aggregate`, or if a log entry was lost in a damaged or incomplete restore. Every tail of the partition stops before such a sequence. No open block holds it, so no append can land there any more, and a tail never steps over a missing sequence. The node warns after about ten seconds of waiting, and once a minute after that, naming the partition and the sequence:
 
 ```text
 The tail of partition 3 of shop has waited at sequence 1041, which no open block holds, for 10 graces: …
 ```
+
+After a minute of waiting, once a later stream has committed in the partition, the node's `subscriptions` health also reports the subscription `DEGRADED`, naming the partition under `waiting` ([Health](./observability#health)).
 
 Nobody writes a placeholder into the log to get past it: where a stream belongs at that position, every tail would step over it for good. Compare the database's `wow_log__<context>__…` collections with the documents of `wow_log_aggregate`, which tells which of two it is:
 
