@@ -25,20 +25,31 @@
  */
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+  RecordViewRuntime,
+  ViewEngine,
+  ViewInstance,
+} from '../src/index.js';
 import type { RecordColumnView } from '../src/record/index.js';
+import { useOpenView, useRecordTable } from '../src/react/index.js';
+import { memorySource } from '../src/testing/source.js';
 import { RecordTable } from '../src/ui/index.js';
 import {
   ColumnResizer,
   MIN_COLUMN_WIDTH,
 } from '../src/ui/record/ColumnResizer.js';
+import { mine, nextTask, recordConfig } from './fixtures.js';
+import { engineWith } from './fixtures/hooks.js';
 import { recordTableController } from './fixtures/ui.js';
 import { AggregationFunction } from '@ahoo-wang/wow-client/dsl';
 
@@ -179,6 +190,84 @@ describe('the resize handle', () => {
     await user.keyboard('{ArrowLeft}');
 
     expect(setColumnWidth).toHaveBeenLastCalledWith('amount', MIN_COLUMN_WIDTH);
+  });
+
+  /** Already at the floor, another step narrower changes nothing. */
+  it('commits nothing when ArrowLeft is pressed at the narrowest width', async () => {
+    const user = userEvent.setup();
+    const setColumnWidth = table({ width: MIN_COLUMN_WIDTH });
+
+    handle().focus();
+    await user.keyboard('{ArrowLeft}');
+
+    expect(setColumnWidth).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Clicking an edge without dragging has decided nothing — neither for a
+   * sized column nor for an unsized one, which must not acquire its measured
+   * box as a fixed width.
+   */
+  it('commits nothing when the pointer is pressed and released without moving', async () => {
+    const user = userEvent.setup();
+    const sized = table({ width: 120 });
+    await user.pointer([
+      {
+        keys: '[MouseLeft>]',
+        target: handle(),
+        coords: { clientX: 200, y: 5 },
+      },
+      {
+        keys: '[/MouseLeft]',
+        target: handle(),
+        coords: { clientX: 200, y: 5 },
+      },
+    ]);
+    expect(sized).not.toHaveBeenCalled();
+
+    cleanup();
+    const unsized = table();
+    await user.pointer([
+      {
+        keys: '[MouseLeft>]',
+        target: handle(),
+        coords: { clientX: 200, y: 5 },
+      },
+      {
+        keys: '[/MouseLeft]',
+        target: handle(),
+        coords: { clientX: 200, y: 5 },
+      },
+    ]);
+    expect(unsized).not.toHaveBeenCalled();
+    for (const cell of cells()) {
+      expect(cell.style.width).toBe('');
+      expect(cell.style.maxWidth).toBe('');
+    }
+  });
+
+  /**
+   * A drag brought back to its starting width commits nothing and puts an
+   * unsized column's preview styles back to automatic.
+   */
+  it('commits nothing and restores the preview when dragged back to the start', async () => {
+    const user = userEvent.setup();
+    const setColumnWidth = table();
+    const edge = handle();
+
+    await user.pointer([
+      { keys: '[MouseLeft>]', target: edge, coords: { clientX: 200, y: 5 } },
+      { target: edge, coords: { clientX: 260, y: 5 } },
+      { target: edge, coords: { clientX: 200, y: 5 } },
+      { keys: '[/MouseLeft]', target: edge, coords: { clientX: 200, y: 5 } },
+    ]);
+
+    expect(setColumnWidth).not.toHaveBeenCalled();
+    for (const cell of cells()) {
+      expect(cell.style.width).toBe('');
+      expect(cell.style.maxWidth).toBe('');
+      expect(cell.style.overflow).toBe('');
+    }
   });
 
   /**
@@ -451,5 +540,168 @@ describe('a resize handle with no table around it', () => {
     expect(edge.getAttribute('aria-valuenow')).toBe(
       String(MIN_COLUMN_WIDTH + 8),
     );
+  });
+});
+
+/**
+ * A no-op resize against a real runtime must not ask the source again:
+ * otherwise an `apply()` with nothing changed runs as a refresh, sending the
+ * table back to page 1 and dropping ticked rows, while a click on an unsized
+ * column stamps its measured width and marks the view edited.
+ */
+describe('a no-op resize against a real runtime', () => {
+  const ROWS = [
+    { id: 'o-1', amount: 10, warehouse: 'CN' },
+    { id: 'o-2', amount: 20, warehouse: 'US' },
+    { id: 'o-3', amount: 30, warehouse: 'EU' },
+    { id: 'o-4', amount: 40, warehouse: 'JP' },
+  ];
+
+  function LiveTable({
+    engine,
+    onReady,
+  }: {
+    engine: ViewEngine;
+    onReady: (api: {
+      runtime: RecordViewRuntime;
+      table: ReturnType<typeof useRecordTable>;
+    }) => void;
+  }) {
+    const opened = useOpenView(engine, 'orders-1');
+    const runtime = opened.runtime as RecordViewRuntime | null;
+    const controller = useRecordTable(runtime);
+    if (runtime) onReady({ runtime, table: controller });
+    return <RecordTable table={controller} />;
+  }
+
+  it('keeps the page, selection and cleanliness on no-op edge clicks and keys, while double-click still clears a sized column', async () => {
+    const user = userEvent.setup();
+    const source = memorySource(ROWS);
+    const paged = vi.spyOn(source, 'paged');
+    const instance: ViewInstance = {
+      ...mine,
+      config: recordConfig({
+        pageSize: 2,
+        table: {
+          columns: [
+            { field: 'id' },
+            { field: 'amount', width: 120 },
+            { field: 'warehouse', width: MIN_COLUMN_WIDTH },
+          ],
+        },
+      }),
+    };
+    const { engine } = engineWith({ instances: [instance], source });
+    let live:
+      | {
+          runtime: RecordViewRuntime;
+          table: ReturnType<typeof useRecordTable>;
+        }
+      | undefined;
+
+    const pageOf = () =>
+      live?.table.paging?.mode === 'paged'
+        ? live.table.paging.index
+        : undefined;
+
+    render(<LiveTable engine={engine} onReady={api => (live = api)} />);
+    await waitFor(() => expect(live?.table.status).toBe('success'));
+
+    act(() => {
+      live!.table.goTo(2);
+    });
+    await waitFor(() => expect(pageOf()).toBe(2));
+    act(() => {
+      live!.table.toggle('o-3');
+    });
+    await waitFor(() => expect(live?.table.selection).toEqual(['o-3']));
+
+    expect(paged).toHaveBeenCalledTimes(2);
+    expect(live!.runtime.getSnapshot().dirty).toBe(false);
+
+    // 1. Click without moving on a sized column edge.
+    const amountEdge = screen.getByRole('separator', { name: 'Resize Amount' });
+    await user.pointer([
+      {
+        keys: '[MouseLeft>]',
+        target: amountEdge,
+        coords: { clientX: 200, y: 5 },
+      },
+      {
+        keys: '[/MouseLeft]',
+        target: amountEdge,
+        coords: { clientX: 200, y: 5 },
+      },
+    ]);
+    await nextTask();
+    expect(paged).toHaveBeenCalledTimes(2);
+    expect(pageOf()).toBe(2);
+    expect(live!.table.selection).toEqual(['o-3']);
+    expect(live!.runtime.getSnapshot().dirty).toBe(false);
+
+    // 2. Click without moving on an unsized column edge.
+    const idEdge = screen.getByRole('separator', { name: 'Resize Order' });
+    await user.pointer([
+      { keys: '[MouseLeft>]', target: idEdge, coords: { clientX: 100, y: 5 } },
+      { keys: '[/MouseLeft]', target: idEdge, coords: { clientX: 100, y: 5 } },
+    ]);
+    await nextTask();
+    expect(paged).toHaveBeenCalledTimes(2);
+    expect(pageOf()).toBe(2);
+    expect(live!.table.selection).toEqual(['o-3']);
+    expect(live!.runtime.getSnapshot().dirty).toBe(false);
+    expect(live!.runtime.getSnapshot().draft.table?.columns?.[0]).toEqual({
+      field: 'id',
+    });
+
+    const headerStop = (edge: HTMLElement): HTMLElement => {
+      const th = edge.closest('th')!;
+      return th.hasAttribute('data-header-stop')
+        ? th
+        : th.querySelector<HTMLElement>('[data-header-stop]')!;
+    };
+
+    // 3. Alt+Left at the narrowest width on a column already at MIN_COLUMN_WIDTH.
+    const warehouseHeader = headerStop(
+      screen.getByRole('separator', { name: 'Resize Warehouse' }),
+    );
+    warehouseHeader.focus();
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+    await nextTask();
+    expect(paged).toHaveBeenCalledTimes(2);
+    expect(pageOf()).toBe(2);
+    expect(live!.table.selection).toEqual(['o-3']);
+    expect(live!.runtime.getSnapshot().dirty).toBe(false);
+
+    // 4. Alt+Enter on an unsized column.
+    const idHeader = headerStop(idEdge);
+    idHeader.focus();
+    await user.keyboard('{Alt>}{Enter}{/Alt}');
+    await nextTask();
+    expect(paged).toHaveBeenCalledTimes(2);
+    expect(pageOf()).toBe(2);
+    expect(live!.table.selection).toEqual(['o-3']);
+    expect(live!.runtime.getSnapshot().dirty).toBe(false);
+
+    // 5. Direct no-op setColumnWidth calls (same width / already automatic).
+    act(() => {
+      live!.table.setColumnWidth('amount', 120);
+      live!.table.setColumnWidth('id', null);
+    });
+    await nextTask();
+    expect(paged).toHaveBeenCalledTimes(2);
+    expect(pageOf()).toBe(2);
+    expect(live!.table.selection).toEqual(['o-3']);
+    expect(live!.runtime.getSnapshot().dirty).toBe(false);
+
+    // 6. Double-clicking a sized column still clears its width back to content.
+    await user.dblClick(amountEdge);
+    await waitFor(() =>
+      expect(live!.runtime.getSnapshot().draft.table?.columns?.[1]).toEqual({
+        field: 'amount',
+      }),
+    );
+    expect(live!.runtime.getSnapshot().dirty).toBe(true);
+    expect(paged).toHaveBeenCalledTimes(2);
   });
 });
