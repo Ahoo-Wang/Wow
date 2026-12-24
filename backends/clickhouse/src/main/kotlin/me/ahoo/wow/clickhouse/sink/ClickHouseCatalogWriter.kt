@@ -102,13 +102,13 @@ internal class ClickHouseCatalogWriter(
      * Returns `true` when every table is described (or `wow_catalog` does not exist in the database), `false` when at
      * least one table's row could not be written and background retries should continue.
      */
-    suspend fun describe(retryRefresh: Boolean = false): Boolean {
+    suspend fun describe(retryRefresh: Boolean = false, snapshot: TableMetadataSnapshot? = null): Boolean {
         if (catalog.isEmpty()) {
             clearIssues()
             return true
         }
         return try {
-            val (rows, missingUuids) = collectRows()
+            val (rows, missingUuids) = collectRows(snapshot)
             insertIfNeeded(rows, retryRefresh)
             if (missingUuids.isNotEmpty()) {
                 recordMissingUuids(missingUuids)
@@ -133,11 +133,15 @@ internal class ClickHouseCatalogWriter(
         loggedAlters.clear()
     }
 
-    private suspend fun collectRows(): Pair<List<String>, List<String>> {
+    private suspend fun collectRows(snapshot: TableMetadataSnapshot?): Pair<List<String>, List<String>> {
         val rows = ArrayList<String>(catalog.size)
         val missingUuids = ArrayList<String>()
         for (entry in catalog) {
-            val uuid = statements.uuid(schema.database, entry.table)
+            val uuid = if (snapshot != null && entry.table in snapshot.queried) {
+                snapshot.uuid(entry.table)
+            } else {
+                statements.uuid(schema.database, entry.table)
+            }
             if (uuid == null) {
                 missingUuids += entry.table
             } else {
@@ -200,8 +204,15 @@ internal class ClickHouseCatalogWriter(
      * `wow_catalog` lacks, leaving existing and operator-defined columns untouched. A failure is logged once per
      * `(sql, exception class, ClickHouse code)` and never fails the Sink's writes.
      */
-    suspend fun addMissingColumns(lackingOverride: List<ClickHouseColumn>? = null) {
-        val actual = statements.columns(schema.database, ClickHouseCatalog.TABLE)
+    suspend fun addMissingColumns(
+        lackingOverride: List<ClickHouseColumn>? = null,
+        snapshot: TableMetadataSnapshot? = null,
+    ) {
+        val actual = if (snapshot != null && ClickHouseCatalog.TABLE in snapshot.queried) {
+            snapshot.columns(ClickHouseCatalog.TABLE)
+        } else {
+            statements.columns(schema.database, ClickHouseCatalog.TABLE)
+        }
         if (actual.none { it.name == "format" } || actual.none { it.name == "fingerprint" }) {
             return
         }
@@ -210,7 +221,11 @@ internal class ClickHouseCatalogWriter(
             loggedAlters.clear()
             return
         }
-        val engine = statements.engine(schema.database, ClickHouseCatalog.TABLE)
+        val engine = if (snapshot != null && ClickHouseCatalog.TABLE in snapshot.queried) {
+            snapshot.engine(ClickHouseCatalog.TABLE)
+        } else {
+            statements.engine(schema.database, ClickHouseCatalog.TABLE)
+        }
         ClickHouseCatalog.addColumns(schema.database, lacking, engine).forEach { sql ->
             try {
                 statements.execute(sql)

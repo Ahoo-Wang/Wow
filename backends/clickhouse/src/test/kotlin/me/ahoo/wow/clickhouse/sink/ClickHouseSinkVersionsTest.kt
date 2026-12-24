@@ -128,6 +128,7 @@ class ClickHouseSinkVersionsTest {
         val error = runCatching { old.write(listOf(recordOf(version = 4))) }.exceptionOrNull()
         error!!.message.assert().contains("shop__order__events does not exist")
         statements.create(new.schema)
+        now += RefusalBackoff.DEFAULT_INITIAL.inWholeMilliseconds
         old.write(listOf(recordOf(version = 4)))
         statements.inserts.size.assert().isEqualTo(5)
     }
