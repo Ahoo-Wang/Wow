@@ -766,20 +766,32 @@ describe('the V10 WowViewStore', () => {
     });
 
     it('that cannot be reached is UNAVAILABLE, and not reachable', async () => {
+      installFake();
+      const store = storeOf();
+      const made = await personal(store);
       vi.stubGlobal(
         'fetch',
         vi.fn(async () => {
           throw new TypeError('Failed to fetch');
         }),
       );
-      const refused = await storeOf()
+      const listRefused = await store
         .list('orders')
         .catch((error: unknown) => error);
-      expect(refused).toMatchObject({
+      expect(listRefused).toMatchObject({
         code: 'UNAVAILABLE',
         message: expect.stringContaining('could not be reached'),
       });
-      expect(refused).not.toHaveProperty('reachable');
+      expect(listRefused).not.toHaveProperty('reachable');
+
+      const saveRefused = await store
+        .save(made.id, config, made.revision, write())
+        .catch((error: unknown) => error);
+      expect(saveRefused).toMatchObject({
+        code: 'UNAVAILABLE',
+        detail: { code: 'wow.command.unknown' },
+      });
+      expect(saveRefused).not.toHaveProperty('reachable');
     });
 
     it('that fails on its side is UNAVAILABLE and reachable', async () => {
