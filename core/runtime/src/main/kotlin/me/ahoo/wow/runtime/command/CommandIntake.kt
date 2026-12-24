@@ -17,14 +17,12 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withPermit
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.ledger.Ledger
-import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -32,16 +30,13 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommandType
-import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.admission.AuthorizerFailedException
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
-import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.WireCommand
@@ -68,6 +63,7 @@ import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -197,16 +193,16 @@ class CommandIntake internal constructor(
     private val maxScheduleWait: Duration = DEFAULT_MAX_SCHEDULE_WAIT,
     private val clock: Clock = Clock.systemUTC(),
     /**
-     * Whether it runs the ledger's system commands alone ([LEDGER_NAME]): the intake of a node that publishes its
-     * failure ledger but takes no other command from its topic, so the operators' actions on its parked entries reach it.
-     * It passes over every other command, which the node does not take, and starts at the end of the
-     * topic: an action sent before it first ran is not run long after, on an entry parked again since.
+     * Whether it runs the ledger's system commands alone ([LEDGER_NAME]): for a node publishing its failure ledger
+     * without full intake. Passes over non-ledger commands (counted as [FrameworkCodes.COMMAND_UNHANDLED], warned once
+     * per type, no receipt or signal, #10655), starting at the topic's end.
      */
     private val ledgerOnly: Boolean = false,
     private val observer: Observer = Observer.NONE,
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val producer: TopicProducer = requireNotNull(topics.producer) { "An intake sends receipts." }
+    private val passedOver: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The intake's subscription, of every message of the command topic. */
     val subscription: Subscription = if (ledgerOnly) {
@@ -232,9 +228,7 @@ class CommandIntake internal constructor(
             executeLedger(wire, at)
             return HandledEntry.NOTHING
         }
-        if (ledgerOnly) {
-            return HandledEntry.NOTHING
-        }
+        if (ledgerOnly) return passOver(wire)
         val model = models[wire.ref.type]
             ?: return unhandled(wire, wait, at, "Context $context has no aggregate ${wire.ref.type}.")
         // A caller's request a relaying node marked as one, for an internal command, is one this context does not have
@@ -297,6 +291,21 @@ class CommandIntake internal constructor(
     // A relayed caller request never carries a decision clock override.
     private fun sanitizeDecidedAt(wire: CommandWire, command: Command<*>): Command<*> =
         if (wire.relayed && command.decidedAt != null) command.copyWith(decidedAt = null) else command
+
+    /** Passes over a non-ledger command on a ledger-only intake: warns once per type and counts it as refused. */
+    private fun passOver(wire: CommandWire): HandledEntry {
+        if (passedOver.size < MAX_PASSED_OVER && passedOver.add(wire.type)) {
+            val sender = wire.replyTo?.let { " from ${it.context}" }.orEmpty()
+            logger.warn {
+                "Commands ${wire.type}$sender on ${topics.commandsOf(context)} are passed over: this node takes the " +
+                    "ledger's commands alone. If this service should run them, set wow.kafka.command-intake.enabled " +
+                    "to true: it then also runs those the topic still holds. Warned once per command type; " +
+                    "wow.command.refusals counts each."
+            }
+        }
+        observer.observed(ObservedEvent.Refused(wire.ref.type, FrameworkCodes.COMMAND_UNHANDLED))
+        return HandledEntry.NOTHING
+    }
 
     /** Runs the `wow.ledger.*` record [wire]: its refusal is settled as any other's ([settleRefused], #8133). */
     private suspend fun executeLedger(wire: CommandWire, at: LogPosition?) {
@@ -560,6 +569,7 @@ class CommandIntake internal constructor(
         const val LEDGER_NAME: String = "wow.ledger.commands"
 
         private const val LEDGER_PREFIX: String = "${Ledger.NAMESPACE}."
+        private const val MAX_PASSED_OVER: Int = 1_024
 
         private val logger = KotlinLogging.logger {}
 
@@ -575,9 +585,10 @@ class CommandIntake internal constructor(
             topic: String,
             source: PartitionedSource,
             context: String,
-            partitions: Int
+            partitions: Int,
+            admin: TopicAdmin? = null,
         ) {
-            val count = source.partitions(topic).size
+            val count = admin?.partitions(setOf(topic))?.let { it[topic] ?: 0 } ?: source.partitions(topic).size
             check(count == partitions) {
                 val found = if (count == 0) "does not exist" else "has $count partitions"
                 "The command topic $topic of context $context $found: it must have $partitions partitions, as many " +
@@ -586,69 +597,3 @@ class CommandIntake internal constructor(
         }
     }
 }
-
-/**
- * Why [settlement] of the command [id] on [ref] fails the intake's handling: the problem of its result, with its code,
- * as a saga's derived command fails, so the subscription classifies it by the code (a store that is unavailable is
- * systemic and pauses the partition; a wait that ran out is backpressure), from the cause when it is known. The cause
- * is named by its class alone: the message is a caller's answer, which a parked reason keeps, and the cause's own
- * message may carry the values it failed on (#6796).
- */
-internal fun failureOf(id: String, ref: AggregateRef, settlement: Settlement): WowProblemException {
-    val error = settlement.committed.error
-    val message = if (settlement.committed.status == CommandResult.Status.UNKNOWN) {
-        "The command $id on $ref ended with a status this node does not know: whether it committed is unknown."
-    } else {
-        "The command $id on $ref failed: ${error?.code} ${error?.message}" +
-            settlement.cause?.let { " (${it.javaClass.name})" }.orEmpty()
-    }
-    return InProcessCommandClient.problemOf(settlement.committed, message, settlement.failure)
-}
-
-/**
- * Why [settlement] fails the intake's handling of its command: [failureOf], unless the command's decision ran past its
- * bound ([DecideTimeoutException.bounded]). That is the aggregate the intake handles hanging, its own failure
- * ([HungDecisionException]), as a handler's timeout is (#8467): retried within its budget and parked, counted toward
- * no pause. A decision a store's time limit or a query's ended stays counted, as a store that hangs hangs for every
- * aggregate (#8484).
- */
-internal fun intakeFailureOf(id: String, ref: AggregateRef, settlement: Settlement): Exception {
-    val failure = failureOf(id, ref, settlement)
-    val hung = (settlement.cause as? DecideTimeoutException)?.bounded == true
-    return if (hung) HungDecisionException(failure) else failure
-}
-
-/**
- * The command the intake ran hung: its decision ran past its bound ([problem], `wow.command.decide-timeout`). The
- * aggregate's own failure ([AggregateOwnFailure]), classified as its problem is.
- */
-internal class HungDecisionException(val problem: WowProblemException) :
-    RuntimeException(problem.message, problem),
-    AggregateOwnFailure
-
-/**
- * The intake could not write the receipt of the command [commandId] to [topic], the receipts topic of the context its
- * record names (`replyTo`), while the broker answers the node ([CommandIntake], #7804): the topic is [missing], as the
- * node's admin describes it, or it does not take the node's writes, refusing them or with a partition that takes none
- * (no leader, too few replicas in sync), which the admin does not tell apart. Only the commands that reply there meet
- * it, so it is that command's own failure, never an outage of the node's transport, and it counts toward no pause of
- * the partition however many aggregates meet it ([AggregateOwnFailure]): retried, then parked with a reason naming the
- * topic and what to do, create it, or grant the node `Write` on it or wait until its partitions take writes again, then
- * retry the parked command, as its automatic retries do. [cause] is the send's failure, as the transport gave it.
- */
-internal class UndeliverableReceiptException(
-    val topic: String,
-    commandId: String,
-    val missing: Boolean,
-    cause: TransportUnavailableException,
-) : RuntimeException(
-    "The receipt of the command $commandId could not be written to $topic while the broker answers this node: " +
-        if (missing) {
-            "the topic is missing. Create it, then retry the parked command."
-        } else {
-            "the topic does not take this node's writes. Grant the node Write on it, or wait until its partitions " +
-                "take writes again, then retry the parked command."
-        },
-    cause,
-),
-    AggregateOwnFailure
