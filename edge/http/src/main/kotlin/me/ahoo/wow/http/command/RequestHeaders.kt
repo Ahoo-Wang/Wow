@@ -111,9 +111,9 @@ internal class RequestHeaders(
      * - The version its strong tags name: a state read's tag (`"3-…"`) or the version alone (`"3"`), the same version
      *   however many tags name it. Tags naming two versions or more are [FrameworkCodes.REQUEST_MALFORMED]: a command
      *   takes one expected version.
-     * - Tags that name no version (weak, or not a version) never match: 412 [FrameworkCodes.AGGREGATE_VERSION_MISMATCH].
-     * - `*` on a command that creates its aggregate is 412 too: there is none yet. On any other command `*` adds no
-     *   condition, and a missing aggregate is refused as not found, as without it.
+     * - Tags that name no version (weak, or not a version) are 400 [FrameworkCodes.REQUEST_MALFORMED].
+     * - `*` on a command that creates its aggregate is 412 [FrameworkCodes.AGGREGATE_VERSION_MISMATCH]: there is none
+     *   yet. On any other command `*` adds no condition, and a missing aggregate is refused as not found, as without it.
      * - A header that does not parse is [FrameworkCodes.REQUEST_MALFORMED].
      */
     fun expectedVersion(request: ServerRequest, context: String, creates: Boolean): Int? {

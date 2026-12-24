@@ -446,7 +446,9 @@ internal class StateViewSources(
             }
             append('"')
         }
-
-        fun comment(text: String): String = text.replace("*/", "*&#47;").replace(Regex("\\s*\\n\\s*"), " ")
     }
 }
+
+/** [text] on one line of a KDoc comment, which it can neither open nor close. */
+internal fun comment(text: String): String =
+    text.replace("/*", "&#47;*").replace("*/", "*&#47;").replace(Regex("\\s*\\n\\s*"), " ")

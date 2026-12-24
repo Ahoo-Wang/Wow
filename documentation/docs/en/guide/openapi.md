@@ -44,6 +44,7 @@ The document a running service serves (`GET /wow/openapi`, and springdoc's) also
 - **The request facts:** the headers `wow.http.request-facts` lists, each a header parameter of every command, which copies it into its headers.
 - **The request id headers:** the ones an integration reads beside `Wow-Request-Id`, a parameter of every command; `CoSec-Request-Id` with CoSec on.
 - **What a filter answers before the routes:** with CoSec on, its 429 `wow.request.rate-limited` and 503 `wow.auth.unavailable`, listed on every operation.
+- **The space header, error statuses and Wow's own routes:** the space header the host reads (the build's document names `Wow-Space`, while a CoSec host reads `CoSec-Space-Id` and answers `Wow-Space` with 400), the HTTP statuses `wow.http.errors` configures, and which of Wow's own routes the host serves (`GET /wow/manifest`, the datasets' routes and the operator's routes).
 
 ## Clients from the document
 

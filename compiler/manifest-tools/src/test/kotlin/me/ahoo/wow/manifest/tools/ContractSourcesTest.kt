@@ -235,6 +235,14 @@ class ContractSourcesTest {
         )
     }
 
+    @Test
+    fun `descriptions holding block comment openers or closers should be escaped in KDoc`() {
+        val glob = aggregate().copyWith(description = "Accepts /files/* and /*/ paths")
+        val text = contractOf(contract(glob), queryFields = false).text
+        text.assert().contains(" * Accepts /files&#47;* and &#47;*&#47; paths\n")
+        text.assert().doesNotContain("/files/*").doesNotContain("/*/")
+    }
+
     private fun subscription(name: String, kind: SubscriptionKind = SubscriptionKind.SAGA): SubscriptionManifest {
         val (processor, function) = name.substringBeforeLast('.', "") to name.substringAfterLast('.')
         return SubscriptionManifest(
