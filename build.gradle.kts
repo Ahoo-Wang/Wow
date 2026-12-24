@@ -866,8 +866,21 @@ project(":spi") {
             )
         }
     }
+    val wowVersionDir = layout.buildDirectory.dir("generated/wow-version")
+    val wowVersion = project.version.toString()
+    val generateWowVersion = tasks.register("generateWowVersion") {
+        description = "Writes Wow's own version into wow-spi so flattened jars do not read the application's manifest."
+        inputs.property("version", wowVersion)
+        outputs.dir(wowVersionDir)
+        doLast {
+            val file = wowVersionDir.get().file("META-INF/wow/version.properties").asFile
+            file.parentFile.mkdirs()
+            file.writeText("# The version of Wow this wow-spi module belongs to (#10495).\nversion=$wowVersion\n")
+        }
+    }
     extensions.getByType<SourceSetContainer>().named(SourceSet.MAIN_SOURCE_SET_NAME) {
         resources.srcDir(generate)
+        resources.srcDir(generateWowVersion)
     }
 }
 

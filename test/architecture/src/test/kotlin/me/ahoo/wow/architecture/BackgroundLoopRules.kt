@@ -71,7 +71,7 @@ object BackgroundLoopRules {
      * which launch no loop, and why.
      */
     val GIVEN: Map<String, String> = mapOf(
-        "cluster/ServiceMembership.kt" to "NodeAssembly's membership, `fatals.contextOf(MEMBERSHIP, service)`",
+        "cluster/ServiceMembership.kt" to "NodeMemberships's membership, `fatals.contextOf(MEMBERSHIP, service)`",
         "cluster/PartitionOwnership.kt" to "ContextAssembly's and TopicSubscriptions' `contextOf(OWNERSHIP, group)`",
         "ledger/LedgerPublisher.kt" to "NodeAssembly's `wiring.contextOf(LEDGER, context)`",
         "log/PartitionAppendQueue.kt" to "ContextAssembly's `wiring.contextOf(APPEND_QUEUE, context)`",

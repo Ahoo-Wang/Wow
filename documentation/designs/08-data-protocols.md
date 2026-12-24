@@ -110,12 +110,13 @@
 - **同一格式里只加可省的成员**：旧的读者忽略它，新的读者说清它缺失时是什么意思；有默认值的成员不写成 `null`。删掉或改变含义分两个次版本：先让节点都会读，下一个次版本才写。命令体例外，`DeleteAggregate`、`SetSchedule` 等系统命令也在内：旧节点拒绝不认识的成员（[§6](08-json.md#6-json)），所以新成员只能可空、默认 `null`，节点都升级了才写值。还要标 `@JsonInclude(NON_NULL)`，没设就不写出：Kotlin 客户端与 Saga 的同步调用走的是端口，那里连 `null` 也拒绝。
 - **枚举加新值，看是哪一类**。结果的状态、阶段与函数种类，不认识的读作 `UNKNOWN`，绝不当成功或业务拒绝：状态不认识，Saga、定时器、作业与命令主题的接收端按“结果不明”带原请求 ID 重试，答给调用方的（HTTP、进程内与两种客户端）也是 `wow.command.unknown`；阶段不认识，就丢掉这一跳，等的人超时。没有 `UNKNOWN` 可退的（定时规则的种类、`Misfire`、`TimerStatus`），先读后写。`Recoverable` 与 `SnapshotFill` 在 10.x 里不加值。
 - **契约是 JSON，不是 Kotlin 的构造函数**：公开的线上与存储类型是普通类，构造函数标 `@InternalWowApi`，经工厂创建，加字段才不改公开的签名。`data class` 的 `copy` 与 `componentN` 会变，只留给字段就是身份的几个，如 `AggregateRef`、`Scope`。守 `SurfaceRulesTest`。只在节点间用、标了 `@InternalWowApi` 的（`ForwardCommand`、`ClusterMembers`、`CallWire` 等）没有公开的签名，可以是 `data class`。
+- **启动与激活核对版本**：先查租约活成员、加入后再核：跨主版本或次版本差过一即拒绝并点名，预发布按自身次版本算，缺或不可读仅告警。版本取 `META-INF/wow/version.properties`，运行中不停。守 `VersionSkewTest`。
 - **形状由冻结样本守**：各后端的 `*FrozenShapeGuardTest`、`KafkaFrozenWireGuardTest` 与 `FrozenWireShapesGuardTest`。10.0.0 发布前，格式号一直是 1，要改就就地改，在同一个 PR 里重写样本，不转换，也不为旧形状留代码；候选版存下的数据不延续，从空库开始。发布以后按[准则](principles.md)第十条，样本只增不改。
 
 ### 节点间的协议不作公开接口冻结，只保证相邻次版本互通
 
-这套话只有 Wow 的节点自己说，要的是滚动升级时新旧节点能对话。所以 `10.N` 与 `10.N+1` 的节点可以同时跑，相邻次版本的服务可以互相调用；用户一次升一个次版本。内部路由与 `Wow-` 请求头在 10.x 里只增不删；不认识的 `Wow-` 请求头，内部端口忽略，公开端口拒绝。每个节点必须算得一样的函数（`Partitioner`、`Hrw`）也是协议的一部分。旧版本读不了的变化，等下一个主版本由迁移工具转换，运行时只读当前的格式。
+节点间协议只需滚动升级时新旧互通：`10.N` 与 `10.N+1` 可同跑、相邻次版本服务可互调，一次升一个次版本，差更远启动拒绝。内部路由与 `Wow-` 请求头在 10.x 只增不删；不认识的 `Wow-` 头，内部端口忽略、公开端口拒绝。`Partitioner`、`Hrw` 等各节点须同算的函数也是协议一部分。不兼容变化留待下个主版本迁移，运行时只读当前格式。
 
 - 没取：当公开接口冻结，10.x 里要改它的事（如分区在线分裂）就做不成；不作承诺，滚动升级就没有了
-- 守住：`NodeWireCompatibilityTest` `InternalWireCompatibilityTest` `UnknownStatusCompatibilityTest`
-- 来历：D22、D48、D59、D574、#8637
+- 守住：`NodeWireCompatibilityTest` `InternalWireCompatibilityTest` `UnknownStatusCompatibilityTest` `VersionSkewTest`
+- 来历：D22、D48、D59、D574、#8637、#10495

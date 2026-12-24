@@ -32,7 +32,11 @@ import kotlin.time.Duration
  * continues its epoch. A heartbeat deletes the member records of its membership long expired ([LeaseStore.heartbeat]).
  */
 @InternalWowApi
-class InMemoryLeaseStore(private val clock: Clock = Clock.systemUTC()) : LeaseStore {
+class InMemoryLeaseStore(
+    private val clock: Clock = Clock.systemUTC(),
+    /** The version of Wow the member records carry: this node's ([WowVersion.CURRENT]); a test's own. */
+    private val wowVersion: String? = WowVersion.CURRENT,
+) : LeaseStore {
     private val lock = Mutex()
     private val leases = HashMap<Pair<LeaseGroup, Int>, Lease>()
     private val members = HashMap<Triple<String, String, String>, Member>()
@@ -89,7 +93,7 @@ class InMemoryLeaseStore(private val clock: Clock = Clock.systemUTC()) : LeaseSt
         membership: String,
     ): Member = lock.withLock {
         val expiresAt = clock.millis() + ttl.inWholeMilliseconds
-        val member = Member(service, node, address, expiresAt, groups.toSortedSet(), WowVersion.CURRENT, membership)
+        val member = Member(service, node, address, expiresAt, groups.toSortedSet(), wowVersion, membership)
         members[Triple(service, membership, node)] = member
         expired.due(service, membership, ttl)?.let { before ->
             members.entries.removeIf { (key, record) ->

@@ -70,6 +70,8 @@ class ServiceMembership(
     private val context: CoroutineContext = Dispatchers.Default,
     /** Times the [acquisitions] gate's windows; a test passes its virtual time. */
     timeSource: TimeSource = TimeSource.Monotonic,
+    /** Checked on the first join's read of the members, after this node's own heartbeat: throws to refuse the join. */
+    private val admits: (List<Member>) -> Unit = {},
 ) {
     /**
      * This node's acquisitions on the store, held back while it fails (#6675): every lease group of the node on the store
@@ -108,6 +110,9 @@ class ServiceMembership(
     @Volatile
     private var stopping = false
 
+    /** Whether the first join on this store passed [admits]: reset when the last group leaves. */
+    private var admitted = false
+
     /** The service's live members as last read, each with the groups it serves. */
     @Volatile
     var members: List<Member> = emptyList()
@@ -137,7 +142,12 @@ class ServiceMembership(
         reads += read
         try {
             heartbeat()
-            refresh()
+            readMembers()
+            if (!admitted) {
+                admits(members)
+                admitted = true
+            }
+            reads.forEach { it() }
         } catch (
             @Suppress("TooGenericExceptionCaught") // Whatever failed, the join is undone before it is thrown again.
             failure: Exception,
@@ -177,6 +187,7 @@ class ServiceMembership(
     /** After a [leave]: the record without the groups left, or, with none joined, no record nor heartbeat. */
     private suspend fun heartbeatWithout() {
         if (joined.isEmpty()) {
+            admitted = false
             stopLoops()
             leaveService()
         } else {
@@ -194,6 +205,7 @@ class ServiceMembership(
         reads -= read
         stuckGroups -= key
         if (joined.isEmpty()) {
+            admitted = false
             stopLoops()
             listed = null
         }
@@ -224,12 +236,19 @@ class ServiceMembership(
      */
     fun whenEnded(scope: CoroutineScope, action: suspend (String) -> Unit): Job = scope.launch { action(ended.await()) }
 
+    /** Reads the service's live members directly from this store, without notifying joined groups. */
+    internal suspend fun liveMembers(): List<Member> = leases.members(service)
+
     /** Reads the service's members, unless the reads ended, and calls each group's [join] callback. */
     suspend fun refresh() {
+        readMembers()
+        reads.forEach { it() }
+    }
+
+    private suspend fun readMembers() {
         if (!readsEnded) {
             members = leases.members(service)
         }
-        reads.forEach { it() }
     }
 
     /** Removes the record, unless the heartbeats ended: it then expires on its own. */

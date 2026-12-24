@@ -146,7 +146,7 @@ The design rests on a few assumptions about the environment. A deployment that b
 - **One cluster.** All the services of a system run in the same cluster and can reach each other's internal ports directly. A wait that crosses into another service is signalled by that service's nodes straight to the node the command came from.
 - **Synchronized clocks.** Leases expire by the nodes' clocks. The clock skew between nodes must be far below the lease time to live, 10 seconds by default.
 - **One tenant space.** All the contexts of a system share one set of tenant ids. A tenant id crosses services as it is, in commands, published streams, receipts and timers, so every service must resolve a caller's tenant the same way.
-- **Adjacent versions.** During a rolling upgrade, the nodes of a service may run two adjacent minor versions of the same major version, and no wider range. A major version upgrade is a blue-green switch.
+- **Adjacent versions.** During a rolling upgrade, the nodes of a service may run two adjacent minor versions of the same major version, and no wider range; a node starting or activating outside it refuses ([Two versions side by side](./upgrades#two-versions-side-by-side)). A major version upgrade is a blue-green switch.
 - **A fixed partition count.** A context's partition count cannot change once its log is created. It must be a power of two that divides 4,096. Choose it before the first deployment; 64 suits most services.
 
 ## Starting and stopping
