@@ -73,7 +73,7 @@ class BaselinesTest {
 
         build(BASELINE, "10.1.0")
         assertThrows<IllegalStateException> { gate() }.message.assert().isEqualTo(
-            "project ':shop-server' has no Manifest baseline (baseline.json): run updateWowManifestBaseline of " +
+            "project ':shop-server' has no Manifest baseline (${baseline.absolutePath}): run updateWowManifestBaseline of " +
                 "project ':shop-server' to record the Manifest this build produces, review it and commit it.",
         )
         record()

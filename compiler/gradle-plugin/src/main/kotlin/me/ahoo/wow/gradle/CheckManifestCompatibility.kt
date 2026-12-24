@@ -31,14 +31,16 @@ import org.gradle.workers.WorkerExecutor
 import javax.inject.Inject
 
 /**
- * The Manifest gate, part of `check`: compares the service's merged Manifest with its committed [baseline] and fails,
- * naming `updateWowManifestBaseline`, when there is no baseline, when the baseline was recorded by another schema
- * generator revision (reporting that mismatch instead of a list of breaks), when a change breaks the contract (listing
- * each breaking change with its path, `contexts[shop].aggregates[cart].commands[AddItem]`), and when the baseline is
- * not the Manifest this build produces, its version aside: the baseline records every change, so its diff in review
- * shows what the clients will see. Every change, additive or breaking, goes to [report]. The commands the service's
- * sagas send are compared by their names, with the aliases the peer contracts on the merge's [classpath] keep. It runs
- * in an isolated worker with the tools, like [MergeManifest].
+ * The Manifest gate, part of `check`: compares the service's merged Manifest with its committed [baseline] and fails
+ * when there is no baseline (writing the initial file first in non-CI builds when [autoInitializeBaseline] is `true`,
+ * and still failing so the file is reviewed and committed before a build passes; naming `updateWowManifestBaseline`
+ * when it does not write), when the baseline was recorded by another schema generator revision (reporting that mismatch
+ * instead of a list of breaks), when a change breaks the contract (listing each breaking change with its path,
+ * `contexts[shop].aggregates[cart].commands[AddItem]`), and when the baseline is not the Manifest this build produces,
+ * its version aside: the baseline records every change, so its diff in review shows what the clients will see. Every
+ * change, additive or breaking, goes to [report]. The commands the service's sagas send are compared by their names,
+ * with the aliases the peer contracts on the merge's [classpath] keep. It runs in an isolated worker with the tools,
+ * like [MergeManifest].
  */
 @CacheableTask
 internal abstract class CheckManifestCompatibility @Inject constructor(
@@ -71,7 +73,8 @@ internal abstract class CheckManifestCompatibility @Inject constructor(
 
     /**
      * Whether to write the initial [baseline] automatically when the file does not exist yet (enabled only in non-CI
-     * builds when [WowServiceExtension.autoInitializeBaseline] is `true`).
+     * builds when [WowServiceExtension.autoInitializeBaseline] is `true`); the build that writes the file still fails
+     * so the baseline is reviewed and committed before a build passes.
      */
     @get:Input
     abstract val autoInitializeBaseline: Property<Boolean>

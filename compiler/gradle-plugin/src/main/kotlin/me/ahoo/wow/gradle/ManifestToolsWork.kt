@@ -235,7 +235,7 @@ internal object ManifestToolsWork {
         }
     }
 
-    /** Compares the service's Manifest with its baseline: fails on none (unless auto-initializing locally), on a breaking change and on a stale one. */
+    /** Compares the service's Manifest with its baseline: fails on none (writing the initial baseline first when auto-initializing locally), on a breaking change and on a stale one. */
     abstract class CheckCompatibility : WorkAction<CheckCompatibility.Parameters> {
         interface Parameters : WorkParameters {
             val baseline: RegularFileProperty
@@ -265,10 +265,9 @@ internal object ManifestToolsWork {
                     false,
                     warnings(CheckCompatibility::class.java),
                 )
-                Logging.getLogger(CheckCompatibility::class.java).lifecycle(
-                    "Initialized Manifest baseline for {} at {} (first local build; review and commit it).",
-                    owner,
-                    baselineFile.name,
+                error(
+                    "$owner had no Manifest baseline: wrote the initial baseline to ${baselineFile.absolutePath}. " +
+                        "Review it, commit it, and run the build again.",
                 )
             }
             call(
