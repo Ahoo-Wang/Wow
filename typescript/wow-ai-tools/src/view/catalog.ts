@@ -78,10 +78,9 @@ const CATALOG_DISCOVER_SCHEMA: ToolSchemaObject = {
         'model_descriptor',
         'command_schema',
         'routes',
-        'list_routes',
       ],
       description:
-        'list: discover definitions, datasets, dashboards, views, aggregates, and commands; view_schema: expand one view definition; model_descriptor: fetch one QueryModelDescriptor; command_schema: expand one command schema; routes / list_routes: list custom service routes.',
+        'list: discover definitions, datasets, dashboards, views, aggregates, and commands; view_schema: expand one view definition; model_descriptor: fetch one QueryModelDescriptor; command_schema: expand one command schema; routes: list custom service routes.',
     },
     scope: {
       type: 'string',
@@ -533,7 +532,7 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
         }
       }
 
-      if (action === 'routes' || action === 'list_routes') {
+      if (action === 'routes') {
         if (!deps.catalogProvider) {
           return toolError(
             'unsupported',

@@ -384,7 +384,9 @@ export function buildActionPlan(
   }
 
   const rowByKey = collectLoadedRows(binding);
-  const explicitKeys = parseRowKeys(args.rowKeys);
+  const parsedKeys = parseRowKeys(args.rowKeys);
+  if (!parsedKeys.ok) return parsedKeys;
+  const explicitKeys = parsedKeys.keys;
   const explicitPlace = parsePlace(args.place);
   if (args.place !== undefined && explicitPlace === undefined) {
     return {
@@ -421,6 +423,15 @@ export function buildActionPlan(
       (binding.detail?.openKey != null ? [binding.detail.openKey] : []);
   } else if (place === 'row') {
     resolvedRowKeys = explicitKeys ?? [];
+  }
+
+  if ((place === 'row' || place === 'detail') && resolvedRowKeys.length > 1) {
+    return {
+      ok: false,
+      code: 'invalid_arguments',
+      message: `Action "${actionId}" at place "${place}" targets one record at a time, got ${resolvedRowKeys.length} rowKeys.`,
+      hint: 'Pass a single rowKey for place "row" or "detail", or use place: "bulk" to run over multiple records.',
+    };
   }
 
   const maxBulk = deps.policy.maxBulkCount ?? DEFAULT_MAX_BULK_COUNT;

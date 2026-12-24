@@ -178,6 +178,113 @@ describe('projectSummaries', () => {
     expect(ends.cells.map(cell => cell.value)).toEqual(['10.50', '20.25']);
   });
 
+  it('adds page SUM and AVG in exact decimal arithmetic through both entry points (#10669)', () => {
+    const sumAndAvg = config({
+      summaries: [
+        { field: 'amount', function: AggregationFunction.SUM },
+        { field: 'amount', function: AggregationFunction.AVG },
+      ],
+    });
+    const total = projectSummaries(definition(), sumAndAvg, {
+      scope: 'total',
+      result: [{ amount_sum: 0, amount_avg: 0 }],
+    });
+
+    const cases: readonly {
+      name: string;
+      rows: readonly Record<string, unknown>[];
+      sum: number | string | null;
+      avg: number | null;
+    }[] = [
+      {
+        name: 'decimal texts whose binary sum would drift (10.10 + 20.20)',
+        rows: [
+          { id: '1', amount: '10.10' },
+          { id: '2', amount: '20.20' },
+        ],
+        sum: 30.3,
+        avg: 15.15,
+      },
+      {
+        name: 'plain decimal numbers whose binary sum would drift (10.1 + 20.2)',
+        rows: [
+          { id: '1', amount: 10.1 },
+          { id: '2', amount: 20.2 },
+        ],
+        sum: 30.3,
+        avg: 15.15,
+      },
+      {
+        name: 'int64 texts past 2^53 whose sum double cannot hold',
+        rows: [
+          { id: '1', amount: '9007199254740993' },
+          { id: '2', amount: '2' },
+        ],
+        sum: '9007199254740995',
+        avg: Number('9007199254740995') / 2,
+      },
+      {
+        name: 'int64 text and plain number past 2^53',
+        rows: [
+          { id: '1', amount: '9007199254740993' },
+          { id: '2', amount: 2 },
+        ],
+        sum: '9007199254740995',
+        avg: Number('9007199254740995') / 2,
+      },
+      {
+        name: 'int64 text whose sum settles back into a double',
+        rows: [
+          { id: '1', amount: '9007199254740993' },
+          { id: '2', amount: 1 },
+        ],
+        sum: 9007199254740994,
+        avg: 9007199254740994 / 2,
+      },
+      {
+        name: 'high-precision decimal texts past double precision',
+        rows: [
+          { id: '1', amount: '123456789012345.67' },
+          { id: '2', amount: '0.01' },
+        ],
+        sum: '123456789012345.68',
+        avg: Number('123456789012345.68') / 2,
+      },
+      {
+        name: 'non-finite numbers yield null rather than NaN',
+        rows: [
+          { id: '1', amount: Number.NaN },
+          { id: '2', amount: 10 },
+        ],
+        sum: null,
+        avg: null,
+      },
+    ];
+
+    for (const entry of cases) {
+      const projected = projectSummaries(definition(), sumAndAvg, {
+        scope: 'page',
+        rows: entry.rows,
+      });
+      expect(
+        projected.cells.map(cell => cell.value),
+        `projectSummaries: ${entry.name}`,
+      ).toEqual([entry.sum, entry.avg]);
+
+      const paged = pageSummaries(
+        total.cells,
+        entry.rows.map((data, index) => ({
+          key: String(data.id ?? index),
+          data,
+        })),
+      );
+      expect(
+        paged.cells.map(cell => cell.value),
+        `pageSummaries: ${entry.name}`,
+      ).toEqual([entry.sum, entry.avg]);
+    }
+  });
+
   it('picks exact MIN and MAX for integers past 2^53 regardless of row order (#9031)', () => {
     const minMax = config({
       summaries: [

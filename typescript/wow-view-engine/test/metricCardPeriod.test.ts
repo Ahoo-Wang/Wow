@@ -159,6 +159,47 @@ describe('a metric card over a trend, read as its last period', () => {
     });
   });
 
+  it('takes the first bucket still under way when rows lie ahead of now (#10667)', () => {
+    const now = new Date(Date.UTC(2026, 8, 22, 12));
+    // Starting today, with planned future days ahead: headline is today, not the furthest day.
+    const fromToday = shape(
+      card(),
+      [
+        { day: day(22), orders: 3 },
+        { day: day(24), orders: 5 },
+        { day: day(28), orders: 9 },
+      ],
+      { timeZone: 'UTC', now },
+    );
+    expect(fromToday.value).toBe(3);
+    expect(fromToday.period).toEqual({
+      at: day(22),
+      unit: AggregationDateUnit.DAY,
+      unfinished: true,
+    });
+
+    // Starting last week, with planned future days ahead: headline is yesterday and skipped is today.
+    const fromLastWeek = shape(
+      card(),
+      [
+        { day: day(15), orders: 6 },
+        { day: day(20), orders: 8 },
+        { day: day(21), orders: 10 },
+        { day: day(22), orders: 3 },
+        { day: day(28), orders: 9 },
+      ],
+      { timeZone: 'UTC', now },
+    );
+    expect(fromLastWeek.value).toBe(10);
+    expect(fromLastWeek.period).toEqual({
+      at: day(21),
+      unit: AggregationDateUnit.DAY,
+      skipped: day(22),
+      previous: { at: day(20), value: 8 },
+      change: { delta: 2, ratio: 0.25 },
+    });
+  });
+
   it('decides whether a period is over on the engine’s clock', () => {
     // A day written as a wall-clock date names no zone: the 22nd is over
     // once a clock in the engine's zone has passed midnight. At 20:00 UTC

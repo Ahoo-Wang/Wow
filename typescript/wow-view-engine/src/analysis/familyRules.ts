@@ -416,7 +416,12 @@ export const FAMILY_RULES = Object.freeze({
     }),
     shape: (chart, input) =>
       chart.candlestick &&
-      shapeCandlestick(chart.candlestick, input.rows, metricsOf(input)),
+      shapeCandlestick(
+        chart.candlestick,
+        input.rows,
+        metricsOf(input),
+        input.config,
+      ),
     validate: candlestickIssues,
     boundTo: UNBOUND,
   },

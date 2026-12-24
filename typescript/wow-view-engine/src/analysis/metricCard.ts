@@ -51,7 +51,9 @@ import {
   changeOf,
   deltaOf,
   exactMeasured,
+  sameCut,
   summed,
+  withMetricCurrencies,
 } from './metricMath.js';
 import { narrowsGroups } from './top.js';
 
@@ -307,42 +309,49 @@ export function metricCard(
     spec.compare !== undefined &&
     !unmatched &&
     apartIn(config, headline, spec.metric, spec.compare.metric);
-  return {
-    type: 'metric',
-    value: exact
-      ? written
-      : (value ?? (typeof written === 'string' ? written : null)),
-    ...(exact && value !== null ? { measured: value } : {}),
-    ...(spec.compare
-      ? {
-          compare: unmatched
-            ? { value: compare, delta: null, unmatched: true as const }
-            : compareMixed
-              ? { value: compare, delta: null, mixedCurrency: true as const }
-              : {
-                  value: compare,
-                  delta: deltaOf(rawValue, rawCompare, spec.compare.mode),
-                },
-        }
-      : {}),
-    ...(spec.target === undefined ? {} : { target: spec.target }),
-    ...(trend
-      ? {
-          trend: buckets.map(bucket => {
-            const point = orNull(measured(bucket, spec.metric));
-            return FILLED.get(bucket)?.has(spec.metric) === true &&
-              point !== null
-              ? { x: bucket[trend.x], value: point, filled: true as const }
-              : { x: bucket[trend.x], value: point };
-          }),
-        }
-      : {}),
-    ...(last ? { period: last.period } : {}),
-    ...(trend && whole ? { whole: true as const } : {}),
-    ...(cut ? { cut: { limit: config.limit } } : {}),
-    ...(wholeUnknown ? { wholeUnknown: true as const } : {}),
-    ...(mixedCurrency ? { mixedCurrency: true as const } : {}),
-  };
+  return withMetricCurrencies(
+    {
+      type: 'metric',
+      value: exact
+        ? written
+        : (value ?? (typeof written === 'string' ? written : null)),
+      ...(exact && value !== null ? { measured: value } : {}),
+      ...(spec.compare
+        ? {
+            compare: unmatched
+              ? { value: compare, delta: null, unmatched: true as const }
+              : compareMixed
+                ? { value: compare, delta: null, mixedCurrency: true as const }
+                : {
+                    value: compare,
+                    delta: deltaOf(rawValue, rawCompare, spec.compare.mode),
+                  },
+          }
+        : {}),
+      ...(spec.target === undefined ? {} : { target: spec.target }),
+      ...(trend
+        ? {
+            trend: buckets.map(bucket => {
+              const point = orNull(measured(bucket, spec.metric));
+              return FILLED.get(bucket)?.has(spec.metric) === true &&
+                point !== null
+                ? { x: bucket[trend.x], value: point, filled: true as const }
+                : { x: bucket[trend.x], value: point };
+            }),
+          }
+        : {}),
+      ...(last ? { period: last.period } : {}),
+      ...(trend && whole ? { whole: true as const } : {}),
+      ...(cut ? { cut: { limit: config.limit } } : {}),
+      ...(wholeUnknown ? { wholeUnknown: true as const } : {}),
+      ...(mixedCurrency ? { mixedCurrency: true as const } : {}),
+    },
+    spec,
+    config,
+    headline,
+    buckets,
+    measured,
+  );
 }
 
 /**
@@ -518,7 +527,8 @@ function lastPeriod(
   if (timed.length === 0) return undefined;
   let ended = timed.length - 1;
   while (ended >= 0 && !timed[ended].span.ended) ended -= 1;
-  const index = ended === -1 ? timed.length - 1 : ended;
+  const open = timed.find(entry => !entry.span.ended);
+  const index = ended === -1 ? 0 : ended;
   const at = timed[index];
   const before = timed[index - 1];
   const adjacent =
@@ -548,9 +558,7 @@ function lastPeriod(
         : {}),
       unit: axis.unit,
       ...(ended === -1 ? { unfinished: true as const } : {}),
-      ...(index < timed.length - 1
-        ? { skipped: timed[timed.length - 1].row[x] }
-        : {}),
+      ...(ended !== -1 && open ? { skipped: open.row[x] } : {}),
       ...(adjacent && !matched ? { unmatched: true as const } : {}),
       ...(matched
         ? {
@@ -582,6 +590,7 @@ function yearAgo(
   delete period.previous;
   delete period.change;
   delete period.unmatched;
+  delete period.mixedCurrency;
   const alias = yearAgoAlias(metric);
   // The year-ago value is the metric's own, under another alias.
   const entry = config.metrics.find(one => one.alias === metric);
@@ -605,23 +614,6 @@ function yearAgo(
       ...(was === undefined ? {} : { change: changeOf(value, was) }),
     },
   };
-}
-
-/**
- * Whether the dates cut two buckets alike: neither at all, or both from
- * the same distance into the bucket to the same length.
- */
-function sameCut(one: CutSpan, other: CutSpan): boolean {
-  if (!one.span.clipped && !other.span.clipped) return true;
-  return (
-    one.span.from - one.whole.from === other.span.from - other.whole.from &&
-    one.span.to - one.span.from === other.span.to - other.span.from
-  );
-}
-
-interface CutSpan {
-  span: { from: number; to: number; clipped?: true };
-  whole: { from: number };
 }
 
 /**
@@ -649,15 +641,15 @@ export function periodRollover(
   if (!axis) return undefined;
   const buckets = trendRows(trend.x, axis, config, rows, context);
   const window = askedWindow(config, axis.field, context);
-  for (let index = buckets.length - 1; index >= 0; index -= 1) {
+  for (const bucket of buckets) {
     const span = bucketSpan(
       axis,
-      buckets[index][trend.x],
+      bucket[trend.x],
       context.timeZone,
       context.now,
       window,
     );
-    if (span) return span.left;
+    if (span && !span.ended) return span.left;
   }
   return undefined;
 }

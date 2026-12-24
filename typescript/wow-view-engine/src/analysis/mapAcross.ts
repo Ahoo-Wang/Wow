@@ -13,12 +13,12 @@
 
 import {
   FilterOperators,
-  sameFilterType,
   type FieldDefinition,
   type FilterLeaf,
   type FilterNode,
   type FilterTree,
 } from '../model/index.js';
+import { matchTargetField } from '../model/fieldMatch.js';
 import { isFilterLeaf } from '../filter/index.js';
 
 /** A filter carried onto another dataset, and what of it could not be. */
@@ -30,28 +30,16 @@ export interface MappedFilter {
 }
 
 /**
- * The target field a source field is carried onto: the one referencing the
- * same aggregate, else the one of the same name, of the same filter type.
+ * The target field a source field is carried onto: the sole field referencing
+ * the same aggregate, or the same-named one among several referencing it (none
+ * when several share the reference and none shares the name), else the one of
+ * the same name, of the same filter type.
  */
 export function targetFieldOf(
   source: FieldDefinition,
   targetFields: readonly FieldDefinition[],
 ): FieldDefinition | undefined {
-  if (source.reference) {
-    const byReference = targetFields.find(
-      candidate =>
-        candidate.reference !== undefined &&
-        candidate.reference.contextName === source.reference!.contextName &&
-        candidate.reference.aggregateName === source.reference!.aggregateName &&
-        sameFilterType(source.kind, candidate.kind),
-    );
-    if (byReference) return byReference;
-  }
-  return targetFields.find(
-    candidate =>
-      candidate.name === source.name &&
-      sameFilterType(source.kind, candidate.kind),
-  );
+  return matchTargetField(source, targetFields)?.field;
 }
 
 /**

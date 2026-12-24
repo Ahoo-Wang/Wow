@@ -402,13 +402,10 @@ export function cartesianFit(
     ...captions.series,
   ];
   const wrote = outer !== 'none' && outerTexts.some(text => text !== '');
-  const hasTopMarks =
-    wrote || series.some(entry => plan.extremesOf(entry) !== undefined);
   const ongoing = ongoingFit({
     plan,
     wrote,
     outer,
-    hasTopMarks,
     outerTexts,
     widestOuter,
     labelLine: LABEL_LINE,
@@ -447,29 +444,36 @@ export function cartesianFit(
  * Grid headroom and ongoing-band caption offset fitted to the visible outer
  * value labels so the ongoing caption never collides with marks or numbers.
  */
-function ongoingFit(input: {
+function ongoingFit({
+  plan,
+  wrote,
+  outer,
+  outerTexts,
+  widestOuter,
+  labelLine,
+  measure,
+}: {
   plan: CartesianPlan;
   wrote: boolean;
   outer: LabelFit;
-  hasTopMarks: boolean;
   outerTexts: readonly string[];
   widestOuter: number;
   labelLine: number;
   measure: (text: string) => number;
 }): { top: number; right: number; patch?: object } {
-  const {
-    plan,
-    wrote,
-    outer,
-    hasTopMarks,
-    outerTexts,
-    widestOuter,
-    labelLine,
-    measure,
-  } = input;
+  const hasTopMarks =
+    wrote || plan.series.some(entry => plan.extremesOf(entry) !== undefined);
   const ongoingLabel = ongoingLabelText(plan);
   const hasOngoing = ongoingLabel !== undefined && ongoingLabel !== '';
-  const widestRightOuter = wrote ? Math.max(0, ...outerTexts.map(measure)) : 0;
+  const rightTexts = [
+    ...(wrote ? outerTexts : []),
+    ...(plan.horizontal
+      ? plan.series.flatMap(entry => [
+          ...(extremeWords(plan, entry)?.values() ?? []),
+        ])
+      : []),
+  ];
+  const widestRightOuter = Math.max(0, ...rightTexts.map(measure));
   const ongoingWidth = hasOngoing ? measure(ongoingLabel) : 0;
   const distance = plan.horizontal
     ? widestRightOuter > 0
@@ -492,7 +496,7 @@ function ongoingFit(input: {
           : 16;
   const right = hasOngoing
     ? Math.max(16, distance + Math.ceil(ongoingWidth) + 4)
-    : wrote
+    : widestRightOuter > 0
       ? Math.max(16, Math.ceil(widestRightOuter) + LABEL_DISTANCE + 4)
       : 16;
   return {

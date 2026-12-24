@@ -35,6 +35,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
+  ViewStoreError,
   type DashboardPanel,
   type DashboardViewConfig,
   type ViewInstance,
@@ -46,6 +47,7 @@ import { DashboardWorkbench, EmbeddedDashboard } from '../src/ui/index.js';
 import {
   analysisConfig,
   dashboardConfig,
+  deferred,
   ordersDefinition,
   overviewDefinition,
   testSource,
@@ -805,4 +807,180 @@ describe('DashboardTabs alone', () => {
     render(<Harness />);
     expect(screen.getByTestId('bar').childElementCount).toBe(0);
   });
+});
+
+describe('board save dialogs stay open while a write is in flight (#10674)', () => {
+  const personalView: ViewInstance = {
+    id: 'personal-view',
+    definitionId: 'orders',
+    title: 'Personal view',
+    scope: 'personal',
+    revision: '1',
+    config: analysisConfig(),
+  };
+
+  function setupBoard(panel: DashboardPanel) {
+    const source = testSource();
+    const board: ViewInstance = {
+      id: 'board',
+      definitionId: 'overview',
+      title: 'Operations',
+      scope: 'shared',
+      revision: '1',
+      config: dashboardConfig({ panels: [panel] }),
+    };
+    const store = new MemoryViewStore({
+      instances: [personalView, board],
+      permissions: () => ({
+        createPersonal: true,
+        createShared: true,
+        reorder: true,
+        setDefault: true,
+        editSystem: false,
+        instance: () => ({ save: true, rename: true, delete: true }),
+      }),
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf(
+        [ordersDefinition(), overviewDefinition()],
+        () => source,
+      ),
+      store,
+    });
+    return { engine, store };
+  }
+
+  it.each([
+    {
+      name: 'Save as a view',
+      panel: {
+        id: 'mine',
+        kind: 'view',
+        title: 'Mine',
+        owned: { definitionId: 'orders', config: analysisConfig() },
+        bindings: [],
+        layout: { x: 0, y: 0, w: 12, h: 4 },
+      } as DashboardPanel,
+      panelTitle: 'Mine',
+      menuItem: 'Save as a view…',
+      dialogName: 'Save as a view',
+      submitName: 'Save view',
+      savedTitle: 'Mine',
+    },
+    {
+      name: 'Copy as a shared view and replace',
+      panel: {
+        id: 'shared-copy',
+        kind: 'view',
+        title: 'Personal view',
+        instanceId: 'personal-view',
+        bindings: [],
+        layout: { x: 0, y: 0, w: 12, h: 4 },
+      } as DashboardPanel,
+      panelTitle: 'Personal view',
+      menuItem: 'Copy as a shared view and replace…',
+      dialogName: 'Copy as a shared view and replace',
+      submitName: 'Copy and replace',
+      savedTitle: 'Personal view',
+    },
+  ])(
+    '$name: refuses Cancel, Escape and Close while pending, then surfaces UNAVAILABLE and lands cleanly',
+    async ({
+      panel,
+      panelTitle,
+      menuItem,
+      dialogName,
+      submitName,
+      savedTitle,
+    }) => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const { engine, store } = setupBoard(panel);
+      const realCreate = store.create.bind(store);
+      const pendingCreate = deferred<ViewInstance>();
+      const secondGate = deferred<void>();
+      let attempt = 0;
+      vi.spyOn(store, 'create').mockImplementation(async (...args) => {
+        attempt += 1;
+        if (attempt === 1) return pendingCreate.promise;
+        if (attempt === 2) {
+          await secondGate.promise;
+          return realCreate(...args);
+        }
+        return realCreate(...args);
+      });
+
+      render(
+        <DashboardWorkbench
+          engine={engine}
+          definitionId="overview"
+          instanceId="board"
+        />,
+      );
+      await startBuilding(user);
+      await panelMenu(user, panelTitle, menuItem);
+
+      const dialog = await screen.findByRole('dialog', { name: dialogName });
+      await user.click(
+        within(dialog).getByRole('button', { name: submitName }),
+      );
+
+      // Cancel, Escape, and Close (✕) all leave the dialog open while the create is in flight.
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.getByRole('dialog', { name: dialogName })).toBeTruthy();
+
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('dialog', { name: dialogName })).toBeTruthy();
+
+      await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+      expect(screen.getByRole('dialog', { name: dialogName })).toBeTruthy();
+
+      // Answer arrives as UNAVAILABLE: dialog stays open with Retry and Abandon.
+      await act(async () => {
+        pendingCreate.reject(new ViewStoreError('UNAVAILABLE', 'lost'));
+        await Promise.resolve();
+      });
+      await within(dialog).findByRole('button', { name: 'Try again' });
+      expect(
+        within(dialog).getByRole('button', { name: 'Abandon' }),
+      ).toBeTruthy();
+
+      // Abandon the unknown write so we can exercise a fresh submit that lands directly.
+      await user.click(within(dialog).getByRole('button', { name: 'Abandon' }));
+      const confirmGroup = await waitFor(() => {
+        const found = dialog.querySelector<HTMLElement>(
+          '[data-slot="held-write-confirm"]',
+        );
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      await user.click(
+        within(confirmGroup).getByRole('button', { name: 'Abandon' }),
+      );
+      await waitFor(() =>
+        expect(
+          within(dialog).queryByRole('button', { name: 'Try again' }),
+        ).toBeNull(),
+      );
+
+      // Submit again, press Cancel / Escape / Close while pending, then resolve: dialog closes and announces saved.
+      await user.click(
+        within(dialog).getByRole('button', { name: submitName }),
+      );
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await user.keyboard('{Escape}');
+      await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+      expect(screen.getByRole('dialog', { name: dialogName })).toBeTruthy();
+
+      await act(async () => {
+        secondGate.resolve();
+        await Promise.resolve();
+      });
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(
+        document.querySelector('[data-slot="dashboard-announcement"]')
+          ?.textContent,
+      ).toContain(savedTitle);
+    },
+  );
 });

@@ -21,7 +21,9 @@ import {
 import {
   MAX_MARKDOWN_LENGTH,
   MAX_PANEL_LINKS,
+  overlaid,
   type DashboardContentPanel,
+  type DashboardLink,
 } from '../../model/index.js';
 import { Button } from '../components/button.js';
 import {
@@ -140,10 +142,10 @@ interface LinkDraft {
   description: string;
   /**
    * The link this row opened on, keys and all, and the words it was shown
-   * in: carried with the row, so a row still gives back its own keys after
-   * a row above it is removed.
+   * in: carried with the row, so a row still gives back its own keys and
+   * unknown members after a row above it is removed.
    */
-  was?: { label: Opened; description: Opened };
+  was?: { item: DashboardLink; label: Opened; description: Opened };
 }
 
 /** A label as the form opened on it: the key, and the words it showed. */
@@ -172,6 +174,7 @@ function draftOf(target: ContentTarget, say: (value: string) => string) {
           href: item.href,
           description: say(item.description ?? ''),
           was: {
+            item,
             label: opened(item.label, say),
             description: opened(item.description ?? '', say),
           },
@@ -271,11 +274,15 @@ function ContentForm({
       onSubmit({
         kind,
         title,
-        items: draft.links.map(link => ({
-          label: back(link.label.trim(), link.was?.label),
-          href: link.href.trim(),
-          description: optional(back(link.description, link.was?.description)),
-        })),
+        items: draft.links.map(link =>
+          overlaid(link.was?.item ?? ({} as DashboardLink), {
+            label: back(link.label.trim(), link.was?.label),
+            href: link.href.trim(),
+            description: optional(
+              back(link.description, link.was?.description),
+            ),
+          }),
+        ),
       });
   };
 

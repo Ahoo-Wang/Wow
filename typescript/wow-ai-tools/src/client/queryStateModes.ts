@@ -307,12 +307,7 @@ export async function executeDirectStateMode(params: {
     events && confidentialPathsOf(events),
   );
   const body = numbersUnder(events, 'events', '*', 'body');
-  const includeState =
-    typeof args.includeState === 'boolean'
-      ? args.includeState
-      : typeof stateOptsRaw?.includeState === 'boolean'
-        ? stateOptsRaw.includeState
-        : false;
+  const includeState = args.includeState === true;
   const traceLimit = clampSize(
     stateOptsRaw?.limit,
     Math.min(defaultSize, maxTraceCommits),

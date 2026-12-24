@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/spi exports, generated from 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/spi` exports — 121 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first sentence of its TSDoc, generated from the built declarations. The last column links those that the curated pages describe by hand; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/spi.api.md). This index is English only.
 
 ::: v-pre
 
@@ -125,7 +125,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports — 121 — with its kind an
 | `stageValue` | function | A stage's number, or none where nothing measured it (`unmeasured`): the one way the package reads a stage's value, so the placeholder a stage with no number carries is never read as one (#7900). | — |
 | `stepValue` | function | A step's change, or none where nothing measured it (`unmeasured`): the one way the package reads a step's value, so the placeholder a step with no number carries is never read as one (#7900). | — |
 | `switchChartType` | function | Adapts an analysis config when switching to another chart type. | — |
-| `targetFieldOf` | function | The target field a source field is carried onto: the one referencing the same aggregate, else the one of the same name, of the same filter type. | — |
+| `targetFieldOf` | function | The target field a source field is carried onto: the sole field referencing the same aggregate, or the same-named one among several referencing it (none when several share the reference and none shares the name), else the one of the same name, of the same filter type. | — |
 | `temporalOf` | function | How this field keeps its time: its declaration, or the default. | — |
 | `timeFilterOf` | function | The board's time filter: its one date filter. | — |
 | `validateDataConfig` | function | Admission, dispatched by kind. | — |

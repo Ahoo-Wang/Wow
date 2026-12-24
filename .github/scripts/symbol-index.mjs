@@ -181,7 +181,6 @@ export function coverageCell(name, coverage) {
  * whose API report is `test/api/<report>.api.md`.
  */
 export function renderIndex({ packageDir, entry, report, items, coverage }) {
-  const covered = items.filter(({ name }) => coverage.has(name)).length;
   return [
     '---',
     `title: '${entry} symbol index'`,
@@ -194,7 +193,7 @@ export function renderIndex({ packageDir, entry, report, items, coverage }) {
     '     built declarations; regenerate with',
     `     \`pnpm --filter @ahoo-wang/${packageDir} test:api -u\` after a build. -->`,
     '',
-    `Every name \`${entry}\` exports — ${items.length} — with its kind and the first sentence of its TSDoc, generated from the built declarations. ${covered} of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/${packageDir}/test/api/${report}.api.md). This index is English only.`,
+    `Every name \`${entry}\` exports, with its kind and the first sentence of its TSDoc, generated from the built declarations. The last column links those that the curated pages describe by hand; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/${packageDir}/test/api/${report}.api.md). This index is English only.`,
     '',
     // A summary may hold a URL template's `{{name}}`, which the site would
     // read as a Vue interpolation even in a code span.

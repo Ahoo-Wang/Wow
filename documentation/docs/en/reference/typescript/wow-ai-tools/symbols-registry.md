@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-ai-tools/registry exports, generated fro
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-ai-tools test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-ai-tools/registry` exports — 66 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/registry.api.md). This index is English only.
+Every name `@ahoo-wang/wow-ai-tools/registry` exports, with its kind and the first sentence of its TSDoc, generated from the built declarations. The last column links those that the curated pages describe by hand; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-ai-tools/test/api/registry.api.md). This index is English only.
 
 ::: v-pre
 
@@ -73,11 +73,9 @@ Every name `@ahoo-wang/wow-ai-tools/registry` exports — 66 — with its kind a
 | `redactSensitiveValues` | function | Recursively converts a value into `ToolJsonValue` while redacting keys matching sensitive naming heuristics or optional `sensitivePaths`. | — |
 | `useAttachSurfaceCapabilities` | function | Declaratively attaches `detail` and/or `actionProvider` capabilities onto a registered record surface in `ViewToolRegistry`, re-applying across surface updates and cleanly detaching on unmount. | — |
 | `useRecordDetailBridge` | function | Creates a live `RecordDetailBridge` and stable `ReportRecordDetail` callback for synchronizing a custom host detail drawer with a record surface. | — |
-| `useRegisterDashboard` | function | Registers a dashboard surface into the active `ViewToolRegistry`. | — |
 | `useRegisterForm` | function | Registers a mounted command or action form handle into the active `ViewToolRegistry`. | — |
 | `useRegisterPendingActionForm` | function | Auto-registers an active `RecordActionsController.pending` action dialog form into the `ViewToolRegistry`. | — |
 | `useRegisterSurface` | function | Registers a mounted view surface (`record`, `analysis`, or `dashboard`) into the active `ViewToolRegistry`. | — |
-| `useRegisterWorkbench` | function | Registers a record or analysis workbench surface into the active `ViewToolRegistry`. | — |
 | `useReportRecordDetail` | function | Synchronizes a custom host detail drawer's live state into a `ReportRecordDetail` callback and automatically resets it to idle on unmount. | — |
 | `useScopedToolRegistry` | function | Returns the nearest active `ViewToolRegistry` while `active` is true, or `null` when inactive or inside an inactive `ToolSurfaceScope`. | — |
 | `useToolRegistry` | function | Returns an explicit `own` registry if provided, otherwise the nearest `ToolRegistryContext` or `ViewSurfaceHostContext` registry; `null` inside an inactive `ToolSurfaceScope`, an explicit one included. | — |

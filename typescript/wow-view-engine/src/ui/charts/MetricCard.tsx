@@ -14,6 +14,10 @@
 import { type CSSProperties, useCallback } from 'react';
 import { MinusIcon, TrendingDownIcon, TrendingUpIcon } from 'lucide-react';
 import { useChartMotion } from './motion.js';
+import {
+  hasMixedChartCurrencies,
+  metricHeadlineCurrency,
+} from '../../analysis/chartCurrencies.js';
 import type { MetricCardData, MetricPeriod } from '../../analysis/index.js';
 import { AggregationDateUnits } from '../../model/index.js';
 import { Progress } from '../components/progress.js';
@@ -392,6 +396,7 @@ export function MetricCard({
       sparklineOption(
         trend ?? [],
         {
+          data,
           spec,
           label,
           x: card?.trend?.x,
@@ -402,8 +407,9 @@ export function MetricCard({
         },
         theme,
       ),
-    [trend, spec, label, card, trendName, animate, filled],
+    [data, trend, spec, label, card, trendName, animate, filled],
   );
+  const headlineCurrency = metricHeadlineCurrency(data);
   /**
    * The headline number as its own column reads it, so a card of money says
    * ¥10,230.00 where the table under it says the same. `MetricCardSpec.format`
@@ -415,7 +421,7 @@ export function MetricCard({
   const show = (value: number | string) =>
     card?.format === undefined ||
     (typeof value === 'string' && data.measured === undefined)
-      ? label(card?.metric, value)
+      ? label(card?.metric, value, undefined, headlineCurrency)
       : formatValue(value as number | `${number}`, card.format, locale);
   // A change of the headline, signed, as `show` writes the headline — and a
   // percentage's in points (`ChangeAmount`).
@@ -423,7 +429,7 @@ export function MetricCard({
     card?.format === 'percent'
       ? pointsText(delta, PERCENT, locale, messages)
       : card?.format === undefined && change
-        ? change(card?.metric, delta)
+        ? change(card?.metric, delta, headlineCurrency)
         : `${delta > 0 ? '+' : ''}${show(delta)}`;
   const period = data.period;
   const periodOf = (key: unknown) =>
@@ -519,6 +525,15 @@ export function MetricCard({
           className="fve:text-muted-foreground fve:text-sm"
         >
           {messages.label('label.chart.metric.mixed-currency')}
+        </span>
+      )}
+      {hasMixedChartCurrencies(data) && (
+        <span
+          data-slot="metric-mixed-currencies"
+          role="note"
+          className="fve:text-muted-foreground fve:text-xs"
+        >
+          {messages.label('label.chart.mixed-currencies')}
         </span>
       )}
       {data.compare && (

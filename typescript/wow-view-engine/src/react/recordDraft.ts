@@ -68,6 +68,7 @@ function sortDirection(value: unknown): SortDirectionName {
 
 export function recordSort(value: unknown): RecordSort[] {
   return entries(value).map(entry => ({
+    ...entry,
     field: entry.field as string,
     direction: sortDirection(entry.direction),
   }));
@@ -84,6 +85,7 @@ export function recordSummaries(value: unknown): RecordSummary[] {
     SUMMARY_FUNCTIONS.includes(entry.function as SummaryFunction)
       ? [
           {
+            ...entry,
             field: entry.field as string,
             function: entry.function as SummaryFunction,
           },
@@ -117,10 +119,14 @@ export function wasSound(raw: unknown, read: readonly unknown[]): boolean {
  */
 export function recordColumns(value: unknown): RecordColumn[] {
   return entries(value).map(entry =>
-    recordColumn(entry.field as string, {
-      width: typeof entry.width === 'number' ? entry.width : null,
-      pinned: columnPinned(entry.pinned),
-      hidden: columnHidden(entry.hidden),
-    }),
+    recordColumn(
+      entry.field as string,
+      {
+        width: typeof entry.width === 'number' ? entry.width : null,
+        pinned: columnPinned(entry.pinned),
+        hidden: columnHidden(entry.hidden),
+      },
+      entry,
+    ),
   );
 }

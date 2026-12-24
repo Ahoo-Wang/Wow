@@ -539,9 +539,6 @@ export function useAttachSurfaceCapabilities(targetId: string | null | undefined
 export function useRecordDetailBridge(openDetail: RecordDetailBridge['open'], onClose?: () => void): RecordDetailBridgeHandle;
 
 // @public
-export function useRegisterDashboard(binding: DashboardSurfaceBinding | null, registry?: ViewToolRegistry | null): void;
-
-// @public
 export function useRegisterForm(handle: FormToolHandle | null, registry?: ViewToolRegistry | null): void;
 
 // @public
@@ -549,9 +546,6 @@ export function useRegisterPendingActionForm(controller: RecordActionsController
 
 // @public
 export function useRegisterSurface(binding: SurfaceToolBinding | null, registry?: ViewToolRegistry | null): void;
-
-// @public
-export function useRegisterWorkbench(binding: RecordSurfaceBinding | AnalysisSurfaceBinding | null, registry?: ViewToolRegistry | null): void;
 
 // @public
 export function useReportRecordDetail(snapshot: RecordDetailReport | null, report?: ReportRecordDetail | null): void;
@@ -578,7 +572,7 @@ export interface ViewToolRegistry {
     resolveSurface(targetId?: string, kinds?: readonly SurfaceKind[]): SurfaceResolveResult;
     setHostContext(ctx: ToolHostContext): void;
     subscribe(listener: () => void): () => void;
-    syncActionController?(id: string, controller: RecordActionsController | null): void;
+    syncActionController?(id: string, controller: RecordActionsController | null, formId?: string): void;
     updateForm(handle: FormToolHandle): void;
     updateSurface(binding: SurfaceToolBinding): void;
 }

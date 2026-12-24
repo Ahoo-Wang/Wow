@@ -112,9 +112,11 @@ export class QueryModelClient<R, FIELDS extends string = string> {
 
   /**
    * Returns a new {@link QueryModelClient} bound to the same route and client
-   * options that needs no `describe()` of its own: it reads exact numbers by
-   * the {@link textNumbers} this client was given, which a generated client's
-   * types rest on, else by `descriptor`'s, in place of an earlier descriptor's.
+   * options that needs no `describe()` of its own: any {@link textNumbers} this
+   * client was given decide for the fields they name (and an explicit `{}`
+   * keeps reading every number as JSON does), while `descriptor`'s marks decide
+   * for the rest — keeping digits where a `number` does not hold the value —
+   * in place of any earlier descriptor's.
    *
    * @param descriptor - The capability descriptor returned by {@link describe}
    */

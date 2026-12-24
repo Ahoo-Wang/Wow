@@ -12,8 +12,11 @@
  */
 
 import { useCallback, useState } from 'react';
-import type { AnalysisSort } from '../../model/index.js';
-import { SortDirections } from '../../model/index.js';
+import {
+  SortDirections,
+  without,
+  type AnalysisSort,
+} from '../../model/index.js';
 import type { AnalysisEditorController } from '../../react/index.js';
 import { cycledSort } from '../../react/recordEdits.js';
 
@@ -58,11 +61,14 @@ export function headerSorted(
   base: readonly AnalysisSort[],
 ): AnalysisSort[] {
   const lead = current[0];
-  if (lead?.alias !== alias) return [{ alias, direction: SortDirections.ASC }];
+  if (lead?.alias !== alias) {
+    const existing = current.find(entry => entry.alias === alias);
+    return [{ ...existing, alias, direction: SortDirections.ASC }];
+  }
   if (lead.direction === SortDirections.ASC)
-    return [{ alias, direction: SortDirections.DESC }];
+    return [{ ...lead, alias, direction: SortDirections.DESC }];
   return sameSort(base, current)
-    ? [{ alias, direction: SortDirections.ASC }]
+    ? [{ ...lead, alias, direction: SortDirections.ASC }]
     : [...base];
 }
 
@@ -113,6 +119,7 @@ export function useHeaderSort(
       const sorted =
         options?.exclusive === false
           ? cycledSort(asFields(drafted), alias, false).map(entry => ({
+              ...without(entry, 'field'),
               alias: entry.field,
               direction: entry.direction,
             }))
@@ -142,6 +149,7 @@ function sameSort(
 
 function asFields(sort: readonly AnalysisSort[]) {
   return sort.map(entry => ({
+    ...without(entry, 'alias'),
     field: entry.alias,
     direction: entry.direction,
   }));

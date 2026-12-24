@@ -14,6 +14,7 @@
 import {
   AggregationExpressionType,
   AggregationFunction,
+  AggregationGroupType,
   AggregationMetricType,
 } from '@ahoo-wang/wow-client/dsl';
 import {
@@ -39,7 +40,12 @@ import {
   en,
   ViewHost,
 } from '../src/ui/workbench.js';
-import { ordersDefinition, resourcesOf, testSource } from './fixtures.js';
+import {
+  ordersDefinition,
+  recordConfig,
+  resourcesOf,
+  testSource,
+} from './fixtures.js';
 
 afterEach(() => {
   cleanup();
@@ -105,6 +111,7 @@ function buildEngine(): ViewEngine {
         name: 'order_id',
         label: '订单号',
         kind: 'string',
+        sortable: true,
         description: '业务唯一订单编号',
       },
       {
@@ -117,6 +124,28 @@ function buildEngine(): ViewEngine {
         name: 'phone',
         label: '联系电话',
         kind: 'string',
+      },
+    ],
+    record: { rowKey: 'order_id', paging: 'paged', layouts: ['table', 'card'] },
+    analysis: {
+      count: true,
+      fields: [
+        {
+          field: 'order_id',
+          groups: [AggregationGroupType.TERMS],
+          functions: [],
+        },
+        { field: 'amount', groups: [], functions: [AggregationFunction.SUM] },
+      ],
+    },
+    views: [
+      {
+        id: 'all',
+        title: '全部记录',
+        config: recordConfig({
+          table: { columns: [{ field: 'order_id' }, { field: 'amount' }] },
+          card: { title: 'order_id', fields: ['amount'] },
+        }),
       },
     ],
     fieldGroups: [
@@ -159,7 +188,19 @@ function buildEngine(): ViewEngine {
         withRichMeta(REFUNDS),
         withRichMeta(LEDGER),
       ],
-      () => testSource(),
+      () =>
+        testSource({
+          paged: vi.fn(() =>
+            Promise.resolve({
+              total: 2,
+              exact: true,
+              list: [
+                { order_id: 'o-1', amount: 10, phone: '13800000001' },
+                { order_id: 'o-2', amount: 20, phone: '13800000002' },
+              ],
+            }),
+          ),
+        }),
     ),
     store: new MemoryViewStore(),
   });
@@ -620,7 +661,19 @@ describe('Data Plaza tagLabels, hiddenTags, Field Guide system-field filtering, 
             ],
           },
         ],
-        () => testSource(),
+        () =>
+          testSource({
+            paged: vi.fn(() =>
+              Promise.resolve({
+                total: 2,
+                exact: true,
+                list: [
+                  { order_id: 'o-1', amount: 10, phone: '13800000001' },
+                  { order_id: 'o-2', amount: 20, phone: '13800000002' },
+                ],
+              }),
+            ),
+          }),
       ),
       store: new MemoryViewStore(),
     });

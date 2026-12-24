@@ -526,13 +526,7 @@ function canonicalOf(
   name: string,
   scope: string | undefined,
 ): string {
-  return (
-    context.descriptor.fields.find(
-      entry =>
-        entry.scope === scope &&
-        (entry.path === name || (entry.aliases ?? []).includes(name)),
-    )?.path ?? name
-  );
+  return describedField(context.descriptor, name, scope)?.canonical ?? name;
 }
 
 function sameList(one: readonly string[], other: readonly string[]): boolean {

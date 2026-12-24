@@ -286,6 +286,7 @@ export function createViewToolRegistry(
     syncActionController(
       id: string,
       controller: RecordActionsController | null,
+      formId?: string,
     ): void {
       if (controller === null) {
         const existing = actionControllers.get(id);
@@ -321,7 +322,7 @@ export function createViewToolRegistry(
         ? `${pending.action.id}:${pending.place}:${pending.keys.map(String).join(',')}`
         : null;
       const resolvedFormId = hasOpenForm
-        ? `action:${pending.action.id}:${pending.place}`
+        ? (formId ?? `action:${pending.action.id}:${pending.place}`)
         : null;
 
       if (state.signature !== openSignature) {

@@ -22,9 +22,10 @@ import type {
 import { AggregationDateUnits, SortDirections } from '../model/index.js';
 import type { CartesianData } from './cartesian.js';
 import { isPercentStacked } from './chartOptions.js';
-import { timeGroup } from './timeAxis.js';
+import { partGroup, timeGroup } from './timeAxis.js';
 import { isAdditiveMetric } from './additive.js';
 import {
+  hasEmptyBucket,
   isPrevious,
   previousCompanion,
   serverLineAlias,
@@ -159,8 +160,13 @@ export function derivedGap(
     if (!running) return 'not-time';
     // Along categories, the order is the result's own: the one it is
     // sorted in, which must be the metric's for the running line to mean
-    // "the first N groups make up this much" (D38).
-    if (config.sort[0]?.alias !== derived.metric) return 'not-sorted';
+    // "the first N groups make up this much" (D38). A calendar part
+    // (`DATE_PART`) always stands in its cycle's order, never the metric's.
+    if (
+      partGroup(config, spec?.x) !== undefined ||
+      config.sort[0]?.alias !== derived.metric
+    )
+      return 'not-sorted';
   }
   if (spec && isPercentStacked(spec, data.chart)) return 'shares';
   // An earlier period is the source's alone: each point is the bucket's own.
@@ -168,10 +174,11 @@ export function derivedGap(
   if (!server && narrowsGroups(config)) return 'narrowed';
   if (!server && cutShort) return 'cut-short';
   const values = data.points.map(point => point.values[derived.metric]);
+  const unmeasured = values.some(value => typeof value !== 'number');
   const holes = server
-    ? !running && data.points.some(point => !server.has(point.x))
-    : (time && data.timeline !== true) ||
-      values.some(value => typeof value !== 'number');
+    ? !running &&
+      (data.points.some(point => !server.has(point.x)) || unmeasured)
+    : (time && data.timeline !== true) || unmeasured;
   if (holes) return 'holes';
   if (
     running &&
@@ -304,13 +311,14 @@ export function draftGap(
       money,
       room,
     ).some(metric => metric.alias === alias);
-  const served = asked
-    ? new Map<unknown, number | null>(
-        data.points
-          .filter(point => !point.filled?.includes(derived.metric))
-          .map(point => [point.x, null]),
-      )
-    : undefined;
+  const served =
+    asked && !hasEmptyBucket(config, rows, derived)
+      ? new Map<unknown, number | null>(
+          data.points
+            .filter(point => !point.filled?.includes(derived.metric))
+            .map(point => [point.x, null]),
+        )
+      : undefined;
   return lineGap(config, data, derived, cutShort, served, rows, whole);
 }
 
@@ -491,7 +499,9 @@ export function deriveLines(
     // A line of a metric that is a number reads its exact text (#9149, #9152).
     const of = config.metrics.find(metric => metric.alias === derived.metric);
     const server =
-      derived.kind === 'trend' || x === undefined
+      derived.kind === 'trend' ||
+      x === undefined ||
+      hasEmptyBucket(config, rows, derived)
         ? undefined
         : servedLine(
             rows,

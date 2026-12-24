@@ -90,6 +90,7 @@ describe('tools behavioral security coverage for URL guards, sensitivity, quiet 
 
     const engine = new ViewEngine({
       resources: [
+        { definition: ordersDefinition(), source: memorySource([]) },
         {
           definition: {
             id: 'dash-xss',
@@ -310,13 +311,25 @@ describe('tools behavioral security coverage for URL guards, sensitivity, quiet 
         )) as ToolJsonObject
       ).code,
     ).toBe('invalid_arguments');
+    const safeView = (await dashCtrl.execute(
+      {
+        targetId: 'dash-xss',
+        action: 'add_panel',
+        panelSpec: {
+          kind: 'view',
+          instanceId: 'system:orders:all',
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(safeView.ok).toBe(true);
     expect(
       (
         (await dashCtrl.execute(
           {
             targetId: 'dash-xss',
             action: 'update_panel',
-            panelId: safeImg.panelId as string,
+            panelId: safeView.panelId as string,
             panelSpec: {
               click: { kind: 'url', url: 'https://example.com/item' },
             },

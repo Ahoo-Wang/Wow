@@ -87,10 +87,6 @@ const VIEW_MANAGE_SCHEMA: ToolSchemaObject = {
       type: 'string',
       description: 'Target dashboard ID (used by add_to_dashboard).',
     },
-    boardId: {
-      type: 'string',
-      description: 'Alias for dashboardId.',
-    },
     title: {
       type: 'string',
       maxLength: MAX_VIEW_TITLE_LENGTH,
