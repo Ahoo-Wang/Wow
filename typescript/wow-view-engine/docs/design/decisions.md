@@ -1057,7 +1057,7 @@
   - **根维度排在前**（用户 2026-10-11 确认，各后端统一）：编译时根维度放在 `groupBy` 最前；显式排序把元素维度排在根维度之前时报 `analysis.sort.root-group-first`。
   - **内存源同样支持**：`@ahoo-wang/wow-view-engine/testing` 的 `memorySource` 展开时记住每个元素所属的根记录，`ROOT` 分组按根记录取键。
 - **控制台**：「补偿活动」板上方四张结局卡换成一张「每天的结局」折线图：展开 `body` 只留四种结局事件，按天（根上的 `createTime`）× 事件类型计数，按类型分线；`limit` 用分析的行数上限 1000，按天倒序，超出时丢的是最早的日子。描述符快照（`e2e/support/descriptors/`）按本地 9.9 服务端重新核对。
-- **落点**：`src/analysis/capability.ts`（`rootAggregations`、`isRootGroup`）、`validateGroups.ts`、`compile.ts`、`src/react/analysisFields.ts`、`src/analysis/drill.ts`、`src/capabilities/analysis.ts`、`open.ts`、`src/testing/aggregate.ts`；控制台 `src/views/activityAnalyses.ts`、`overview.ts`。
+- **落点**：`src/analysis/capability.ts`（`rootAggregations`、`isRootGroup`）、`validateGroups.ts`、`compile.ts`、`src/react/analysisFields.ts`、`src/analysis/drill.ts`、`src/analysis/project.ts`、`src/capabilities/analysis.ts`、`open.ts`、`src/testing/aggregate.ts`；控制台 `src/views/activityAnalyses.ts`、`overview.ts`。
 
 ## D93 独立的数据集视图：几个目录合在一个引擎里，宿主拿来就用（2026-10-20，落实 Wow D238 ⑨）
 
