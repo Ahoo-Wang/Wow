@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.Schedules
 import kotlin.time.Duration
@@ -45,8 +46,9 @@ import kotlin.time.toKotlinDuration
  *   (`Wow-Wait-Timeout`).
  * - [requestId], which makes the command idempotent (`Wow-Request-Id`). When null, each send takes a new one, which the
  *   client's own retries keep; a request sent again by the application is then another request. For an
- *   application-level retry, set [requestId] and send that request again. A result reports one too, but past a saga it
- *   is that of the command the saga derived, and a request sent under it is a new one.
+ *   application-level retry, set [requestId] and send that request again. Of a command sent over HTTP the exception
+ *   names the id it went with too ([WowProblemException.requestId]); otherwise it names none. A result reports one, but
+ *   past a saga it is that of the command the saga derived, and a request sent under it is a new one.
  * - [expectedVersion] of the aggregate (`If-Match`; 0 for one never written).
  *
  * Build it with [toCommandRequest] (`PayOrder(amount).toCommandRequest(orderId) { wait(WaitPlan.COMMITTED) }`), which
