@@ -176,6 +176,17 @@ class EventReadsTest {
     data class HeldWide(@JsonAlias("pair") val two: WideOfNote? = null)
     data class WideOfNote(val sku: String, @JsonAlias("note") val remark: Long = 0)
 
+    data class HeldRemarks(val one: RemarkOfNote, val many: List<RemarkOfNote> = emptyList())
+    data class HeldRemarksListed(
+        @field:JsonIncludeProperties("sku", "remark") val one: RemarkOfNote,
+        @field:JsonIncludeProperties("sku", "remark") val many: List<RemarkOfNote> = emptyList(),
+    )
+
+    data class HeldRemarksListedNote(
+        @field:JsonIncludeProperties("sku", "remark", "note") val one: RemarkOfNote,
+        @field:JsonIncludeProperties("sku", "remark", "note") val many: List<RemarkOfNote> = emptyList(),
+    )
+
     data class Holding(val line: Line? = null, val lines: List<Line> = emptyList(), val by: Map<String, Line> = emptyMap())
     data class HoldingLess(
         val line: LineLess? = null,
@@ -206,6 +217,9 @@ class EventReadsTest {
 
     @JsonAppend(attrs = [JsonAppend.Attr("tenant")])
     data class Appended(val sku: String)
+
+    @JsonAppend(attrs = [JsonAppend.Attr("tenant")])
+    data class AppendedNote(val sku: String, val note: String? = null)
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     sealed interface Pay {
@@ -272,10 +286,60 @@ class EventReadsTest {
         data class B(val sku: String = "") : BoxedLess
     }
 
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    sealed interface BoxedOne {
+        @JsonTypeName("a")
+        data class A(val a: String = "") : BoxedOne
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    sealed interface BoxedOneGiven {
+        @JsonTypeName("a")
+        @JsonIgnoreProperties("a")
+        data class A(val sku: String = "") : BoxedOneGiven
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    sealed interface BoxedOneRenamed {
+        @JsonTypeName("a")
+        data class A(@JsonAlias("a") val text: String = "") : BoxedOneRenamed
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    sealed interface BoxedOneLess {
+        @JsonTypeName("a")
+        data class A(val sku: String = "") : BoxedOneLess
+    }
+
+    data class BoxOne(val box: BoxedOne, val maybe: BoxedOne? = null)
+    data class BoxOneGiven(val box: BoxedOneGiven, val maybe: BoxedOneGiven? = null)
+    data class BoxOneRenamed(val box: BoxedOneRenamed, val maybe: BoxedOneRenamed? = null)
+    data class BoxOneLess(val box: BoxedOneLess, val maybe: BoxedOneLess? = null)
     data class Boxes(val box: Boxed)
     data class BoxesGiven(val box: BoxedGiven)
     data class BoxesLess(val box: BoxedLess)
 
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface PayRemark {
+        @JsonTypeName("card")
+        data class Card(val number: String, val holder: String = "", val remark: String = "") : PayRemark
+
+        @JsonTypeName("cash")
+        data class Cash(val note: String = "") : PayRemark
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface PayRemarkOfNote {
+        @JsonTypeName("card")
+        @JsonIgnoreProperties("holder")
+        data class Card(val number: String, @JsonAlias("note") val remark: String = "") : PayRemarkOfNote
+
+        @JsonTypeName("cash")
+        data class Cash(val note: String = "") : PayRemarkOfNote
+    }
+
+    data class PaidRemark(val pay: PayRemark)
+    data class PaidRemarkOfNote(val pay: PayRemarkOfNote)
     data class Paid(val pay: Pay)
     data class PaidRenamed(val pay: PayRenamed)
     data class PaidLess(val pay: PayLess)
@@ -287,6 +351,19 @@ class EventReadsTest {
         data class Card(val number: String) : OnlyCard
     }
 
+    /** Its type id is a property of the class too, which the schema says beside the `const`. */
+    @JsonTypeInfo(
+        use = JsonTypeInfo.Id.NAME,
+        include = JsonTypeInfo.As.EXISTING_PROPERTY,
+        property = "kind",
+        visible = true,
+    )
+    sealed interface OnlyKind {
+        @JsonTypeName("card")
+        data class Card(val number: String, val kind: String = "card") : OnlyKind
+    }
+
+    data class PaidByKind(val pay: OnlyKind)
     data class CardAlone(val number: String)
     data class PaidByCard(val pay: OnlyCard)
     data class PaidAlone(val pay: CardAlone)
@@ -335,6 +412,8 @@ class EventReadsTest {
 
     data class ListedAt(@field:JsonIncludeProperties("sku") val line: Bare)
     data class ListedAtNote(@field:JsonIncludeProperties("sku", "note") val line: Note)
+    data class GivenAt(@field:JsonIgnoreProperties("extra") val line: Bare)
+    data class GivenAtNote(@field:JsonIgnoreProperties("extra") val line: Note)
     data class UnnamedAt(@field:JsonIgnoreProperties(ignoreUnknown = true) val lines: List<Bare>)
     data class UnnamedAtNote(@field:JsonIgnoreProperties(ignoreUnknown = true) val lines: List<Note>)
 
@@ -445,6 +524,7 @@ class EventReadsTest {
         row<Open, Bare>("{}"),
         row<Open, Appended>("{}"),
         row<Boxes, BoxesLess>(".box.anyOf[0].a.a"),
+        row<BoxOne, BoxOneLess>(".box.a.a", ".maybe.anyOf[1].a.a"),
     ).tests()
 
     @TestFactory
@@ -468,7 +548,11 @@ class EventReadsTest {
         row<Note, CountedAlias>(".note"),
         row<Note, InheritedAlias>(".note"),
         row<Note, IncludedAlias>(".note", ".remark"),
-        row<Note, RecordOfNoteHidden>(".note"),
+        row<RemarkOfNote, IncludedAlias>(".note"),
+        row<HeldRemarks, HeldRemarksListed>(".one.note", ".many[].note"),
+        row<HeldRemarksListedNote, HeldRemarksListed>(".one.note", ".many[].note"),
+        row<Note, RecordOfNoteHidden>(".note", ".remark"),
+        row<Counted, RecordOfNoteHidden>(".note", ".remark"),
         row<Remark, CountedAlias>(".note"),
         row<Assigned, AssignedAlias>(".note"),
         row<Counted, RemarkOfNote>(".note"),
@@ -496,7 +580,9 @@ class EventReadsTest {
         row<Unwrapping, UnwrappingNote>(".note"),
         row<Listed, ListedNote>(".note"),
         row<Open, OpenNote>(".note"),
+        row<Appended, AppendedNote>(".note"),
         row<ListedAt, ListedAtNote>(".line.note"),
+        row<GivenAt, GivenAtNote>(".line.note"),
         row<HoldsOwn, HoldsOwnNote>(".own.line.note"),
         row<Converted, ConvertedNote>(".lines[].note"),
         row<Built, BuiltNote>(".note"),
@@ -516,6 +602,8 @@ class EventReadsTest {
         row<Paid, PaidGiven>(),
         // The type id beside the object, not in it, is called as the field.
         row<Boxes, BoxesGiven>(),
+        row<BoxOne, BoxOneGiven>(),
+        row<BoxOne, BoxOneRenamed>(),
         row<Needed, NeededAlias>(),
         row<HeldNote, HeldSame>(),
         row<RemarkOfNote, RemarkOfNote>(),
@@ -533,6 +621,7 @@ class EventReadsTest {
         row<Computes, ComputesNote>(),
         row<Totals, TotalsNeeded>(),
         row<PaidByCard, PaidAlone>(),
+        row<PaidByKind, PaidAlone>(),
     ).tests()
 
     @TestFactory
@@ -583,6 +672,15 @@ class EventReadsTest {
     }
 
     @Test
+    fun `the refusal of a field added should name each kind of class that is not read plainly`() {
+        refused(Listed::class.java, ListedNote::class.java).single().description.assert().contains(
+            "field added to ${ListedNote::class.java.name}, which Jackson does not read plainly",
+            "(a @JsonUnwrapped member, @JsonIncludeProperties, @JsonAppend, an any-setter, a reader or converter of its own, ",
+            "or names in @JsonIgnoreProperties on the property that holds it)",
+        )
+    }
+
+    @Test
     fun `a new revision should let every such change pass`() {
         val raised = completed(Remark::class.java).let { built ->
             val context = built.contexts.single()
@@ -605,6 +703,8 @@ class EventReadsTest {
         Unnamed::class.java to emptyMap(),
         UnnamedAt::class.java to emptyMap(),
         Listed::class.java to mapOf(READER to "partial"),
+        IncludedAlias::class.java to mapOf(READER to "partial"),
+        RecordOfNoteHidden::class.java to mapOf(ALIAS to mapOf("remark" to listOf("note")), READER to "partial"),
         Appended::class.java to mapOf(READER to "partial"),
         Open::class.java to emptyMap(),
         Built::class.java to mapOf(READER to "own"),
@@ -649,6 +749,8 @@ class EventReadsTest {
             Triple(row<Bare, Bare>(".note"), "note", text),
             Triple(row<Bare, Given>(), "note", text),
             Triple(row<Bare, Counted>(".note"), "note", text),
+            Triple(row<Counted, Counted>(".note"), "note", text),
+            Triple(row<Counted, CountedGiven>(), "note", text),
             Triple(row<Listed, ListedNote>(".note"), "note", text),
             Triple(row<Bare, Bare>(".note"), "note", text + ("const" to "A")),
             // Held again, as it was.
@@ -766,14 +868,17 @@ class EventReadsTest {
     @TestFactory
     fun `a change that is recorded should pass, unchanged, from then on`(@TempDir directory: File): List<DynamicTest> =
         listOf(
-            row<ComputesNote, Computes>("held.bare.note", "line.note"),
-            row<HeldNote, HeldTree>("pair.note", "pair.sku"),
-            row<Holding, HoldingGiven>("by{}.qty", "line.qty", "lines[].qty"),
-            row<HeldNote, HeldSame>("pair"),
-        ).map { row ->
-            dynamicTest("${row.before.simpleName} to ${row.after.simpleName}") {
-                val gate = Gate(File(directory, row.after.simpleName))
-                listOf(row.before, row.after, row.after).forEach {
+            row<ComputesNote, Computes>("held.bare.note", "line.note") to null,
+            // Nothing read what a computed property held once it is gone, either.
+            row<ComputesNote, Computes>("held", "held.bare.note", "line", "line.note") to Bare::class.java,
+            row<HeldNote, HeldTree>("pair.note", "pair.sku") to null,
+            row<Holding, HoldingGiven>("by{}.qty", "line.qty", "lines[].qty") to null,
+            row<HeldNote, HeldSame>("pair") to null,
+        ).map { (row, next) ->
+            val releases = listOfNotNull(row.before, row.after, next)
+            dynamicTest(releases.joinToString(" to ") { it.simpleName }) {
+                val gate = Gate(File(directory, releases.joinToString("-") { it.simpleName }))
+                (releases + releases.last()).forEach {
                     gate.build(completed(it))
                     gate.record()
                     gate.check().assert().isZero()
@@ -888,6 +993,8 @@ class EventReadsTest {
         row<Remark, RemarkOfNote>("note") to "note",
         row<RemarkOfNote, RemarkOfNote>("note") to "note",
         row<Order, OrderAlias>("status") to null,
+        // In a subtype that gives another field up, which breaks its readers.
+        row<PaidRemark, PaidRemarkOfNote>("pay.anyOf[0].note") to "pay.anyOf[kind=\"card\"].note",
         // One new property takes the name over: nothing else was read into it.
         row<Bare, RemarkOfNote>() to "note",
         row<Bare, Given>() to "note",

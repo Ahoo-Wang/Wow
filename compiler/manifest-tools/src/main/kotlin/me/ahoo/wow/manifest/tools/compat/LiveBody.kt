@@ -19,7 +19,6 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ADDITIONAL_PROPERTIES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
@@ -45,6 +44,9 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
 
     /** Each property that is read: not one that is computed (`readOnly`), nor what it holds. */
     val properties = linkedMapOf<String, Property>()
+
+    /** The computed properties, each left out of [properties] with what it holds. */
+    val computed = mutableSetOf<String>()
 
     /** Each property, and what it holds, under each other name it is read from (`@JsonAlias`). */
     val former = linkedMapOf<String, Property>()
@@ -114,15 +116,13 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
                 place(key, at, held.keys.takeIf { asked })
             }
         }
-        held.forEach { (name, schema) ->
-            if (isReadOnly(schema, defs)) {
-                place(join(key, name), join(at, name), null)
-            } else {
-                walkProperty(schema, join(key, name), join(at, name), into)
-            }
+        val reads = JsonReading.reads(resolved, defs)
+        (held.keys - reads.map { it.second }).forEach { name ->
+            computed += join(key, name)
+            place(join(key, name), join(at, name), null)
         }
-        JsonReading.aliases(resolved, defs).forEach { (alias, name) ->
-            held[name]?.let { walkProperty(it, join(key, alias), join(at, name), former) }
+        reads.filter { it.second in held }.forEach { (name, property) ->
+            walkProperty(held[property], join(key, name), join(at, property), if (name == property) into else former)
         }
     }
 

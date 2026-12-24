@@ -288,8 +288,12 @@ internal object TombstoneAlternatives {
         }
     }
 
-    /** Whether [schema] is a type id's, a `const` alone: a property of one value (an enum's) says its type as well. */
-    fun isTypeId(schema: Any?): Boolean = (schema as? Map<*, *>)?.keys == setOf(CONST)
+    /**
+     * Whether [schema] is a type id's: a `const` alone, or the `allOf` of one and the property of the class that holds it
+     * too (`EXISTING_PROPERTY`). A property of one value (an enum's) says its type beside the `const`.
+     */
+    fun isTypeId(schema: Any?): Boolean = (schema as? Map<*, *>)
+        ?.let { it.keys == setOf(CONST) || (it[ALL_OF] as? List<*>).orEmpty().any(::isTypeId) } == true
 
     /** What may name [alternative] in a key, its type id as [Tag.key] writes it among them. */
     fun idsOf(alternative: Any?, defs: Map<String, Any?>): List<String> = tagsOf(alternative, defs).map { it.key }
@@ -304,7 +308,7 @@ internal object TombstoneAlternatives {
         val required = required(map)
         if (required.isNotEmpty() && required != setOf(name)) return null
         val propSchema = entry.value as? Map<*, *> ?: return null
-        if (!isTypeId(propSchema)) return null
+        if (propSchema.keys != setOf(CONST)) return null
         val value = propSchema[CONST]
         return Tag(name, "$name=${json(value)}", mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to propSchema)))
     }

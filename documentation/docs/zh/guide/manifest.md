@@ -135,7 +135,7 @@ Polymorphic types no schema can describe: com.example.ledger.Ledger.payments[] (
 
 ## 兼容检查 {#the-compatibility-check}
 
-每个服务把合并后的 Manifest 作为基线 `manifest/baseline.json` 提交。基线记录服务的兼容线（即其版本的主版本号 `"line": 10`）以及生成它的 schema 生成器修订号（`"generatorRevision": 2`），而不是随每次发布变化的服务版本。`checkWowManifest`（`check` 的一部分）先检查生成器修订号：若升级 Wow 改变了 schema 的生成方式，`checkWowManifest` 会直接报告生成器修订号不匹配并指明运行 `updateWowManifestBaseline`，而不是误报一串破坏性变更；`updateWowManifestBaseline` 用新的修订号重新记录基线时，按名称比较（上下文、聚合、事件及其修订号和别名、命令、定时命令、订阅以及 Manifest 的其余部分），不比较旧生成器写出的 `$defs` schema：同一修订号下会拒绝的变更，同样需要相应的标志（审阅 diff 以确认只有生成器带来的变更）。对修订号 1 的基线，schema 也照样比较，因为修订号 2 只多写了 Jackson 怎样读取每个类（见下文）；修订号 1 没有写明的，即属性还能从曾用名读取（`@JsonAlias`），视为本来如此，任务对这样认定的每个存储名称告警一次：如果别名是这次构建新加的，应改为提高事件的修订号。在同一生成器修订号下，`checkWowManifest` 把每次构建合并出的 Manifest 与基线比较，并为每处差异归类：
+每个服务把合并后的 Manifest 作为基线 `manifest/baseline.json` 提交。基线记录服务的兼容线（即其版本的主版本号 `"line": 10`）以及生成它的 schema 生成器修订号（`"generatorRevision": 2`），而不是随每次发布变化的服务版本。`checkWowManifest`（`check` 的一部分）先检查生成器修订号：若升级 Wow 改变了 schema 的生成方式，`checkWowManifest` 会直接报告生成器修订号不匹配并指明运行 `updateWowManifestBaseline`，而不是误报一串破坏性变更；`updateWowManifestBaseline` 用新的修订号重新记录基线时，按名称比较（上下文、聚合、事件及其修订号和别名、命令、定时命令、订阅以及 Manifest 的其余部分），不比较旧生成器写出的 `$defs` schema：同一修订号下会拒绝的变更，同样需要相应的标志（审阅 diff 以确认只有生成器带来的变更）。对修订号 1 的基线，schema 也照样比较，因为修订号 2 只多写了 Jackson 怎样读取每个类（见下文）；修订号 1 没有写明的，即属性还能从曾用名读取（`@JsonAlias`），视为本来如此，任务对这样认定的每个存储名称告警一次：如果别名是这次构建新加的，应改为提高事件的修订号。修订号 1 也分不出类是接收任何字段（`@JsonAnySetter`），还是只多写出一些字段（`@JsonAppend`），所以这次构建把前者改成后者时，也要提高事件的修订号：这时没有任何提示。在同一生成器修订号下，`checkWowManifest` 把每次构建合并出的 Manifest 与基线比较，并为每处差异归类：
 
 | 类别 | 例子 | 在 `check` 中 |
 | --- | --- | --- |
@@ -230,7 +230,7 @@ Manifest 中的每个名称都遵循同一套语法。编译器要求领域遵�
 
 同一上下文的两个类不能有同一个键。构建会停止，并指明这个键和两个类：用 [`@Name`](../reference/annotations#name) 给其中之一另取名称（一个字母，后接字母、数字、`_` 和 `-`），标在这个类或包着它的类上（状态以它的聚合为键，所以要给另一个取名）；两者都不能由你取名时，用你自己的类型代替其中之一。同一上下文的两个模块各描述其中一个类时，服务在合并它们时以同样的方式拒绝。命令或事件上的 `@Name` 也会改变它在线上的名称（[演进事件](./event-evolution)）。只由另一个上下文的命令或事件触及的类不受此限：对端契约为那个命令给出名称后，它的定义在合并之前就离开各个片段。没有唯一名称时它会留下，例如那个上下文的几个聚合都接收的命令。
 
-schema 以 `#/$defs/<key>` 引用一个定义。这些键在每份文档中都相同，公开端口的和 OpenAPI 文档的也不例外：JVM 二进制类名只写在 `x-wow-class` 关键字中，契约和内部端口保留它，公开端口略去它。另有三个关键字也是如此，它们说明 Jackson 怎样读取这个类，供[兼容检查](#the-compatibility-check)使用：`x-wow-given-up` 是 `@JsonIgnoreProperties` 列出的名称；`x-wow-json-alias` 是每个属性还能从哪些名称读取；`x-wow-json-reader` 为 `own` 时，由自己的读取器、转换器或构建器读取这个值，为 `partial` 时，这个类列出了要读哪些属性，或者还写出自己不读取的属性（`@JsonAppend`）。
+schema 以 `#/$defs/<key>` 引用一个定义。这些键在每份文档中都相同，公开端口的和 OpenAPI 文档的也不例外：JVM 二进制类名只写在 `x-wow-class` 关键字中，契约和内部端口保留它，公开端口略去它。另有三个关键字也是如此，它们说明 Jackson 怎样读取这个类，供[兼容检查](#the-compatibility-check)使用：`x-wow-given-up` 是 `@JsonIgnoreProperties` 列出的名称；`x-wow-json-alias` 是每个属性还能从哪些名称读取；`x-wow-json-reader` 为 `own` 时，由自己的读取器、转换器或构建器读取这个值，或者持有它的属性用 `@JsonIgnoreProperties` 点名了字段；为 `partial` 时，这个类列出了要读哪些属性，或者还写出自己不读取的属性（`@JsonAppend`）；持有这个值的属性用 `@JsonIncludeProperties` 列出名称时，它就是这些名称。
 
 可为 null 的引用写作 `"anyOf": [{"type": "null"}, {"$ref": "#/$defs/<key>"}]`，`null` 选项在前；可为 null 的类型值则在其类型中含有 `null`，例如 `"type": ["string", "null"]`。无论怎样使用，一个类型只有一个定义：没有哪个键指称类型的可为 null 的变体，只在可为 null 处使用的类型也以它自己的键定义，并照此引用。手写的 schema（`schemaOverrides`）可以用 `oneOf` 写可为 null 的引用，或者把引用放在前面：契约生成器和 TypeScript 生成器把每种写法都读作该引用或 `null`。兼容检查把 `anyOf` 写法读作可为 null 的该引用，而把 `oneOf` 按它列出的选项比较。
 

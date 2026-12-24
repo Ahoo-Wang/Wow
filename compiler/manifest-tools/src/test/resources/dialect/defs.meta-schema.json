@@ -126,7 +126,12 @@
           "additionalProperties": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true },
           "minProperties": 1
         },
-        "x-wow-json-reader": { "enum": ["own", "partial"] },
+        "x-wow-json-reader": {
+          "anyOf": [
+            { "enum": ["own", "partial"] },
+            { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+          ]
+        },
         "x-wow-alias": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
         "x-wow-text": { "type": "object", "maxProperties": 0 },
         "x-wow-index": {

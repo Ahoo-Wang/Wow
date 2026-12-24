@@ -122,8 +122,8 @@ internal fun Comparison.compareAlternatives(
             val at = "$path.$keyword[$index]"
             val description = "alternative no longer accepted"
             if (read) breaking(at, description) else refused(at, description)
-            // The fields it gained that the stored snapshots stay without are named all the same (#10332).
-            changes += own?.changes.orEmpty().filter { SNAPSHOTS_STAY in it.description && it !in changes }
+            // What is warned of, as the fields it gained that the stored snapshots stay without, is named all the same (#10332).
+            changes += own?.changes.orEmpty().filter { it.isWarned && it !in changes }
         } else {
             // Unchanged only when every old alternative it matched is.
             matched.merge(attempts.indexOf(match), match.unchanged, Boolean::and)

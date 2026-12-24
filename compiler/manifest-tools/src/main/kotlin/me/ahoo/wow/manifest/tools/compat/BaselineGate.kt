@@ -180,8 +180,7 @@ internal object BaselineGate {
         revisionNote?.let(warn::accept)
         val discarded = unreadable.map { "With -P$DISCARD_HISTORY: recorded ${it.path}: ${it.description}" }
         discarded.forEach { warn.accept(it) }
-        result?.changes.orEmpty().filter { SNAPSHOTS_STAY in it.description || ASSUMED_FORMER in it.description }
-            .forEach { warn.accept("${it.path}: ${it.description}") }
+        result?.changes.orEmpty().filter { it.isWarned }.forEach { warn.accept("${it.path}: ${it.description}") }
         report.writeText(
             "Recorded on the compatibility line ${recorded.line ?: "(none)"} (version ${version ?: "(none)"})\n" +
                 "Schema generator revision ${recorded.generatorRevision}\n" +
@@ -335,7 +334,8 @@ internal object BaselineGate {
     /**
      * The baseline whose removed-field tombstones and stored-command records a record carries: [existing], unless an
      * unreadable baseline replaced ([replacedUnreadable]) left nothing readable to carry. A schema generator revision
-     * change skips schema comparison, but still carries prior tombstones and stored-command entries (#8944).
+     * change that skips schema comparison ([Baseline.isCompared]) still carries prior tombstones and stored-command
+     * entries (#8944).
      */
     private fun carried(existing: Baseline?, replacedUnreadable: String?): Baseline? =
         existing.takeUnless { replacedUnreadable != null }
