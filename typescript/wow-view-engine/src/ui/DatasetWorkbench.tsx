@@ -34,6 +34,7 @@ import { Spinner } from './components/spinner.js';
 import { DataWorkbench, type DataWorkbenchProps } from './DataWorkbench.js';
 import { DatasetPlaza } from './DatasetPlaza.js';
 import { StartingWords, useViewMessages } from './kit/MessagesProvider.js';
+import { StatusStrip } from './kit/StatusStrip.js';
 import { ViewSurface } from './kit/ViewSurface.js';
 import { DatasetFieldGuide } from './workbench/DatasetFieldGuide.js';
 import {
@@ -172,6 +173,7 @@ function DatasetWorkbenchSurface({
   const controlled = datasetId !== undefined;
   const asked = controlled ? datasetId : own;
   const matched = asked ? datasets.find(({ id }) => id === asked) : undefined;
+  const missingId = missingDatasetId(datasetId, loading, error, matched);
   const multi = datasets.length > 1;
 
   // Decide whether to render Data Plaza or open a dataset directly:
@@ -229,6 +231,11 @@ function DatasetWorkbenchSurface({
           className,
         )}
       >
+        <DatasetNotFound
+          id={missingId}
+          messages={messages}
+          surface={workbench}
+        />
         <DatasetPlaza
           datasets={served}
           engine={workbench.engine}
@@ -326,6 +333,7 @@ function DatasetWorkbenchSurface({
           messages={messages}
           className="fve:px-3 fve:pt-2"
         />
+        <DatasetNotFound id={missingId} messages={messages} />
         <DatasetFieldGuide
           dataset={guideOpen ? activeDataset : null}
           definition={
@@ -350,6 +358,52 @@ function DatasetWorkbenchSurface({
         </div>
       )}
     </div>
+  );
+}
+
+function missingDatasetId(
+  datasetId: string | null | undefined,
+  loading: boolean,
+  error: unknown,
+  matched: unknown,
+): string | null {
+  return datasetId && !loading && !error && !matched ? datasetId : null;
+}
+
+function DatasetNotFound({
+  id,
+  messages,
+  surface,
+}: {
+  id: string | null;
+  messages: ReturnType<typeof useViewMessages>;
+  surface?: Omit<DataWorkbenchProps, 'definitionId'>;
+}) {
+  if (!id) return null;
+  const strip = (
+    <div className="fve:px-3 fve:pt-2">
+      <StatusStrip
+        tone="warning"
+        slot="dataset-not-found"
+        title={messages.label('view.definition.not-found', { id })}
+      />
+    </div>
+  );
+  return surface ? (
+    <ViewSurface
+      engine={surface.engine}
+      colorMode={surface.colorMode}
+      preset={surface.preset}
+      density={surface.density}
+      tokens={surface.tokens}
+      messages={surface.messages}
+      locale={surface.locale}
+      className="fve:shrink-0"
+    >
+      {strip}
+    </ViewSurface>
+  ) : (
+    strip
   );
 }
 

@@ -320,6 +320,37 @@ describe('DatasetWorkbench (D93)', () => {
       />,
     );
     expect(await screen.findByRole('heading', { name: 'Orders' })).toBeTruthy();
+    expect(
+      screen.getByText('No definition named shop.gone is served here now.'),
+    ).toBeTruthy();
+  });
+
+  it('says when a controlled datasetId is not served under defaultView="plaza" too (#9930)', async () => {
+    const engine = engineOf();
+    const { rerender } = render(
+      <DatasetWorkbench
+        engine={engine}
+        datasets={datasetsState([ORDERS, MEMBERS])}
+        datasetId="shop.gone"
+        defaultView="plaza"
+      />,
+    );
+    expect(
+      await screen.findByText(
+        'No definition named shop.gone is served here now.',
+      ),
+    ).toBeTruthy();
+    rerender(
+      <DatasetWorkbench
+        engine={engine}
+        datasets={datasetsState([ORDERS, MEMBERS])}
+        datasetId={ORDERS.id}
+        defaultView="plaza"
+      />,
+    );
+    expect(
+      screen.queryByText('No definition named shop.gone is served here now.'),
+    ).toBeNull();
   });
 
   it('offers to read the datasets again', async () => {
