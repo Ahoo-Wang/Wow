@@ -13,11 +13,17 @@
 
 package me.ahoo.wow.runtime.admission
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateIdSource
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.RetryCheckUnknownException
+import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.RequestLookup
 
@@ -63,7 +69,7 @@ internal class RefusedRetries(private val creations: CreationIds) {
         }
         val owned = !command.ref.isAssigned && model.idSource == AggregateIdSource.OWNER
         val sent = (if (owned) AdmissionIdentity.toItsOwners(command) else command) ?: return null
-        return when (val held = creations.find(sent.ref, sent.requestId)) {
+        return when (val held = findOrUnknown(sent.ref, sent.requestId)) {
             null -> null
             RequestLookup.Voided -> RefusedRetry.Voided(CreationIds.voided(sent.requestId))
             is EventStreamRecord -> {
@@ -71,6 +77,19 @@ internal class RefusedRetries(private val creations: CreationIds) {
                 if (coordinator.executor.retries(model, retry, held)) RefusedRetry.Committed(retry) else null
             }
         }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Non-storage lookup failures leave commitment unknown, never refused.
+    private suspend fun findOrUnknown(ref: AggregateRef, requestId: String): RequestLookup? = try {
+        creations.find(ref, requestId)
+    } catch (unavailable: StorageUnavailableException) {
+        throw unavailable
+    } catch (failure: Throwable) {
+        if (NodeFatals.isFatal(failure)) {
+            throw failure
+        }
+        currentCoroutineContext().ensureActive()
+        throw RetryCheckUnknownException(failure)
     }
 }
 

@@ -139,6 +139,8 @@ class KernelRetriesTest {
         failure { flow { throw StorageUnavailableException("The log is down.") } }
             .assert().isInstanceOf(StorageUnavailableException::class.java)
         // A history the log lost a part of: the request did commit, whoever sent it.
-        failure { emptyFlow() }!!.message.assert().contains("and not the stream before it")
+        val unknown = failure { emptyFlow() }
+        unknown.assert().isInstanceOf(RetryCheckUnknownException::class.java)
+        unknown!!.cause!!.message.assert().contains("and not the stream before it")
     }
 }

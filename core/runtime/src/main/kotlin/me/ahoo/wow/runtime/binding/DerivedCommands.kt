@@ -36,6 +36,7 @@ import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.HandlingRejectedException
+import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.runtime.admission.AdmissionIdentity
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
@@ -300,7 +301,8 @@ internal class DerivedCommands(
         if (failure is StorageUnavailableException) {
             ErrorInfo(FrameworkCodes.STORAGE_UNAVAILABLE, failure.message ?: "A store is unavailable.")
         } else {
-            val message = "The outcome of ${derived.id} on ${derived.ref} is not known: ${failure.javaClass.name}."
+            val root = if (failure is RetryCheckUnknownException) failure.cause ?: failure else failure
+            val message = "The outcome of ${derived.id} on ${derived.ref} is not known: ${root.javaClass.name}."
             ErrorInfo(FrameworkCodes.COMMAND_UNKNOWN, message)
         }
 

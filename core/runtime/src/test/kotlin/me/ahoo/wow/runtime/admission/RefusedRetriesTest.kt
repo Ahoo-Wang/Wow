@@ -183,6 +183,23 @@ class RefusedRetriesTest : CommandGatewayFixtures() {
             failed.error!!.violations.assert().isEmpty()
         }
 
+    @Test
+    fun `a refused retry whose request lookup fails with a non-storage error fails as command unknown`(): Unit =
+        runBlocking {
+            val failingLog = object : EventLog by log {
+                override suspend fun findByRequestId(ref: AggregateRef, requestId: String) =
+                    error("corrupt record")
+            }
+            val gateway = gateway(validators = listOf(REFUSING), committed = CommittedRequests.of(failingLog))
+
+            val failed = gateway.execute(request(requestId = "r-corrupt", wait = WaitPlan.COMMITTED))
+
+            failed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            failed.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            failed.error!!.message.assert().doesNotContain("corrupt record")
+            failed.error!!.violations.assert().isEmpty()
+        }
+
     private companion object {
         val REFUSING = CommandValidator { listOf(RefusingLater.VIOLATION) }
     }

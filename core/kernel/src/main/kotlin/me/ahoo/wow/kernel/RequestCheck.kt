@@ -424,21 +424,17 @@ suspend fun Kernel.retries(model: AggregateModel<*>, admitted: Command<*>, exist
     return when (val answer = check.duplicateOf(existing)) {
         is CommandOutcome.AlreadyCommitted -> true
         is CommandOutcome.Rejected -> answer.duplicate
-        is CommandOutcome.Unknown -> throw if (answer.cause is StorageUnavailableException) {
-            answer.cause
-        } else {
-            RetryCheckUnknownException(answer.cause)
-        }
+        is CommandOutcome.Unknown -> throw RetryCheckUnknownException(answer.cause)
         else -> false
     }
 }
 
 /**
- * [Kernel.retries] could not determine whether a committed stream answers a refused command as its duplicate (for
- * example, part of the aggregate's history was lost or could not be replayed): the request did commit, so admission
- * must never answer a refusal.
+ * [Kernel.retries] or admission's request lookup could not determine whether a committed stream answers a refused
+ * command as its duplicate (for example, a non-transient lookup error or lost aggregate history): the request may have
+ * committed, so admission must never answer a refusal. Uses a fixed value-free message (#6796).
  */
 @InternalWowApi
-class RetryCheckUnknownException(cause: Throwable) : RuntimeException(cause.message, cause)
+class RetryCheckUnknownException(cause: Throwable) : RuntimeException("The retry check could not be decided.", cause)
 
 private val logger = KotlinLogging.logger(Kernel::class.java.name)

@@ -478,9 +478,9 @@ class CommandGateway @InternalWowApi constructor(
     }
 
     /**
-     * [admit]s [request]; a store that admission reads (the stream its request id committed) and that
-     * is unavailable refuses it, FAILED with [FrameworkCodes.STORAGE_UNAVAILABLE]: nothing ran, so a retry with the
-     * same request id is safe.
+     * [admit]s [request]; a store that admission reads (the stream its request id committed) and that is unavailable
+     * refuses it FAILED with [FrameworkCodes.STORAGE_UNAVAILABLE], and a retry check that cannot be decided answers
+     * FAILED with [FrameworkCodes.COMMAND_UNKNOWN]: nothing ran, so a retry with the same request id is safe.
      */
     private suspend fun admitting(request: ServerCommandRequest): Admission {
         // A service's call keeps the id its saga derived; any other command gets a new one.

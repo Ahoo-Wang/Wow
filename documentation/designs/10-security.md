@@ -69,7 +69,7 @@ Wow 不认证终端用户。登录、令牌、限流、CORS 与对外的 TLS 归
 
 ### 准入拒绝时不凭请求 ID 泄露提交
 
-请求 ID 可能猜得出，或调用方如今已够不到该聚合。所以授权器（含转换后）、服务许可、平台角色与租户的拒绝从不查请求 ID，答复与没用过的一字不差。只有[校验不过的](02-write-path.md#校验不过先查这个请求提交过没有)才查，且先问内核会不会当重复答（`Kernel.retries`），不会就照答“无效”。已作废请求（`wow.command.request-voided`）除外：作废不带作用域，也只说明未提交，与内核一致。
+请求 ID 可能猜得出，或调用方如今已够不到该聚合。所以授权器（含转换后）、服务许可、平台角色与租户的拒绝从不查请求 ID，答复与没用过的一字不差。只有[校验不过的](02-write-path.md#校验不过先查这个请求提交过没有)才查，且先问内核会不会当重复答（`Kernel.retries`），不会就照答“无效”。例外与内核一致：已作废答 `wow.command.request-voided`（不带作用域、说明未提交），判不出答 `wow.command.unknown`。
 
 - 没取：授权拒绝也查，会泄露提交；查到直接送内核，“不存在”与“无效”之差说出同一件事
 - 守住：`RefusedRetriesSecurityTest` `IntakeRefusedRetryTest` `KernelRetriesTest`
