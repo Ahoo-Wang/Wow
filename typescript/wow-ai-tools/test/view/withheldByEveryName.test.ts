@@ -588,6 +588,24 @@ describe('a name the definition does not know', () => {
       expect(rows).toMatchObject({ items: [] });
   });
 
+  it('is refused as masked where a group over it is drilled into', async () => {
+    const { call, drop, shown } = await answered(
+      orders(analysisConfig(by('warehouse'))),
+      rowsOf({ g: 'CN', orders: 2 }),
+    );
+    const drill = (g: string) =>
+      call('view_explore', {
+        targetId: 'view',
+        action: 'drill_records',
+        row: { g },
+      });
+    expect(await drill('CN')).not.toMatchObject({ code: 'forbidden' });
+    drop('warehouse');
+    for (const { result } of await shown())
+      expect(result).toMatchObject({ rows: [{ g: REDACTED_VALUE }] });
+    expect(await drill(REDACTED_VALUE)).toMatchObject({ code: 'forbidden' });
+  });
+
   it('is withheld where an analysis groups or sums by it', () => {
     const judged = withheldAnalysisAliases(
       orders(recordConfig()),
