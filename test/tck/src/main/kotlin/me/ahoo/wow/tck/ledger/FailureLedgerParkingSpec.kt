@@ -566,17 +566,21 @@ abstract class FailureLedgerParkingSpec {
         ledger.adopt(member(5)).assert().isTrue()
         parked().assert().isEqualTo(member(5))
 
-        // It is a request like any other: one another member carries does not replace it, nor is its claim cleared.
-        val known = member(5)
-            .copyWith(unknownRequest = null, request = LedgerRequest.SKIP, recoverable = Recoverable.RECOVERABLE)
+        // It is a request like any other: one another member carries does not replace it, nor is its claim overwritten.
+        val known = member(5).copyWith(
+            unknownRequest = null,
+            request = LedgerRequest.SKIP,
+            recoverable = Recoverable.RECOVERABLE,
+            nextAttemptAt = until + 1,
+        )
         ledger.adopt(known).assert().isTrue()
         parked().assert().isEqualTo(member(5).copyWith(recoverable = Recoverable.RECOVERABLE, revision = 1))
 
         // A request an operator leaves replaces it.
-        ledger.amend(subscription, ref, ParkedAmendment.Request(LedgerRequest.RETRY))!!.let {
-            it.request.assert().isEqualTo(LedgerRequest.RETRY)
-            it.unknownRequest.assert().isNull()
-        }
+        val requested = ledger.amend(subscription, ref, ParkedAmendment.Request(LedgerRequest.RETRY))!!
+        requested.request.assert().isEqualTo(LedgerRequest.RETRY)
+        requested.unknownRequest.assert().isNull()
+        parked().assert().isEqualTo(requested)
 
         // Adopted from an earlier version it takes the place of the standing request, and a take settles it.
         ledger.adopt(member(2)).assert().isTrue()
@@ -592,6 +596,12 @@ abstract class FailureLedgerParkingSpec {
         parked().assert().isEqualTo(
             taken.copyWith(unknownRequest = LATER_REQUEST, nextAttemptAt = until + 1, revision = taken.revision + 1),
         )
+
+        // Adopting an earlier version with no request clears the standing unknown request.
+        ledger.adopt(entry(1, FAILED_AT + 20, reason = "earliest")).assert().isTrue()
+        parked().fromVersion.assert().isEqualTo(1)
+        parked().request.assert().isNull()
+        parked().unknownRequest.assert().isNull()
     }
 
     @Test

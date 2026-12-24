@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import kotlin.time.Duration
 
@@ -379,6 +380,12 @@ class ParkedAggregate @InternalWowApi constructor(
         require(revision >= 0) { "A ledger revision is never negative." }
         require(request == null || unknownRequest == null) {
             "A parked entry cannot carry both a known request ($request) and an unknown one ($unknownRequest)."
+        }
+        require(
+            unknownRequest == null ||
+                (unknownRequest.isNotBlank() && WireNames.entryOf<LedgerRequest>(unknownRequest) == null),
+        ) {
+            "An unknown request must be a non-blank wire name not in LedgerRequest, not \"$unknownRequest\"."
         }
     }
 

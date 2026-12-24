@@ -635,7 +635,7 @@ abstract class FailureLedgerSpec {
     fun `a later version's request stays until it is settled, replaced or parked anew (#10969)`(): Unit = runBlocking {
         fun keeping(revision: Long) = (operatorAmendments() + conditionalAmendments(revision))
             .filterNot { it is ParkedAmendment.Request || it is ParkedAmendment.TakeRequest }
-        var expected = entry(ref("a"), 1).copyWith(unknownRequest = "later-request")
+        var expected = entry(ref("a"), 5).copyWith(unknownRequest = "later-request")
         ledger.park(expected).assert().isTrue()
         ledger.parked(subscription, ref("a")).assert().isEqualTo(expected)
         ledger.list(subscription).assert().containsExactly(expected)
@@ -646,11 +646,30 @@ abstract class FailureLedgerSpec {
             ledger.amend(subscription, ref("a"), amendment).assert().isEqualTo(expected)
         }
         // Re-homed by an entry that names no request: the same parking keeps the stored one, another one clears it.
-        val rehomed = entry(ref("a"), 1, partition = 2).copyWith(failedAt = expected.failedAt)
+        val rehomed = entry(ref("a"), 5, partition = 2).copyWith(failedAt = expected.failedAt)
         ledger.repark(rehomed, from = 0).assert().isTrue()
         ledger.parked(subscription, ref("a"))!!.unknownRequest.assert().isEqualTo("later-request")
         ledger.repark(rehomed.copyWith(failedAt = rehomed.failedAt + 1)).assert().isTrue()
         ledger.parked(subscription, ref("a"))!!.unknownRequest.assert().isNull()
+
+        // Request replaces it, TakeRequest settles it, and a park from an earlier version clears it.
+        val b = entry(ref("b"), 5).copyWith(unknownRequest = "later-request")
+        ledger.park(b).assert().isTrue()
+        val replaced = ledger.amend(subscription, ref("b"), ParkedAmendment.Request(LedgerRequest.RETRY))!!
+        replaced.request.assert().isEqualTo(LedgerRequest.RETRY)
+        replaced.unknownRequest.assert().isNull()
+        ledger.parked(subscription, ref("b")).assert().isEqualTo(replaced)
+
+        val c = entry(ref("c"), 5).copyWith(unknownRequest = "later-request")
+        ledger.park(c).assert().isTrue()
+        val taken = ledger.amend(subscription, ref("c"), ParkedAmendment.TakeRequest(0))!!
+        taken.unknownRequest.assert().isNull()
+        ledger.parked(subscription, ref("c")).assert().isEqualTo(taken)
+
+        val d = entry(ref("d"), 5).copyWith(unknownRequest = "later-request")
+        ledger.park(d).assert().isTrue()
+        ledger.park(entry(ref("d"), 2)).assert().isTrue()
+        ledger.parked(subscription, ref("d"))!!.unknownRequest.assert().isNull()
     }
 
     @Test
@@ -664,33 +683,12 @@ abstract class FailureLedgerSpec {
         ledger.parked(another, ref("a")).assert().isEqualTo(entry(ref("a"), 1, subscription = another))
     }
 
-    /** One of each amendment an operator makes, and a worker's hold, applied whatever the entry's revision. */
-    private fun operatorAmendments(): List<ParkedAmendment> = listOf(
-        ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE),
-        ParkedAmendment.ApplyRetrySpec(SPEC),
-        ParkedAmendment.Request(LedgerRequest.RETRY),
-        ParkedAmendment.Hold,
-    )
+    private fun operatorAmendments(): List<ParkedAmendment> = operatorAmendments(SPEC)
 
-    /** One of each amendment that acts on what its caller read, read at [revision]. */
-    private fun conditionalAmendments(revision: Long): List<ParkedAmendment> = listOf(
-        ParkedAmendment.ClaimRetry(revision, FAILED_AT + 1),
-        ParkedAmendment.Schedule(revision, FAILED_AT + 2),
-        ParkedAmendment.TakeRequest(revision),
-        ParkedAmendment.ClaimRequest(revision, FAILED_AT + 3),
-        restate(revision),
-    )
+    private fun conditionalAmendments(revision: Long): List<ParkedAmendment> =
+        conditionalAmendments(revision, FAILED_AT, SPEC)
 
-    /** A restate read at [revision]: another reason and time, and a retry state that differs in every field. */
-    private fun restate(revision: Long) = ParkedAmendment.Restate(
-        revision = revision,
-        reason = "restated",
-        failedAt = FAILED_AT + 30,
-        retries = 3,
-        lastRetryAt = FAILED_AT + 20,
-        retrySpec = SPEC,
-        recoverable = Recoverable.UNRECOVERABLE,
-    )
+    private fun restate(revision: Long) = restateAmendment(revision, FAILED_AT, SPEC)
 
     /**
      * Every write of [ref]'s entry that is not conditional on a revision read, by name: each operator amendment, a
