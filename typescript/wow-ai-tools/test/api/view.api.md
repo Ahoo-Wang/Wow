@@ -1258,7 +1258,6 @@ interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
     readonly precheck?: (args: Args, ctx?: ToolPrecheckContext) => ToolConfirmDecision | Promise<ToolConfirmDecision>;
     readonly risk?: ToolRisk;
     readonly safety: ToolSafety;
-    readonly timeoutMs?: number;
     readonly title: string;
 }
 
