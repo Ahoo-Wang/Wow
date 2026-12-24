@@ -55,7 +55,6 @@ import {
   ownScalarRecord,
   type RouteConfirmationSnapshot,
   ROUTES_DISCOVER_HINT,
-  routeSnapshotKey,
   undeclaredKeys,
   WOW_ROUTE_PARAMETERS,
 } from './routeHelpers.js';
@@ -447,15 +446,6 @@ export function createWowServiceRouteTool(
       }
       return { ok: true, plan: checked };
     },
-
-    fallbackKey: (_args, checked, ctx) =>
-      routeSnapshotKey(
-        ctx,
-        checked.service,
-        checked.resolved.context.name,
-        checked.resolved.route.name,
-        checked.payloadFingerprint,
-      ),
 
     freeze: checked => ({
       service: checked.service,
