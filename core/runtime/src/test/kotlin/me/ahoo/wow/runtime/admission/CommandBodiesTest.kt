@@ -137,6 +137,11 @@ class CommandBodiesTest {
             .containsExactly(Violation.of("items[1].note", "unknown-property", "Not a property of its type."))
         (decode("""{"items":[{"sku":"a","code":"c","label":"l"}]}""") as Decoded).value.assert()
             .isEqualTo(AddItems(listOf(Item("a"))))
+        // A node of the release before, whose class has the property still, writes it left unset as null.
+        val between = CommandBodies(WowJson.mapper, unknownNullIsAbsent = true)
+        val forwarded = """{"items":[{"sku":"a","note":null}]}""".toByteArray()
+        (between.decode(CommandBody.Bytes(forwarded), AddItems::class.java) as Decoded).value.assert()
+            .isEqualTo(AddItems(listOf(Item("a"))))
     }
 
     @Test

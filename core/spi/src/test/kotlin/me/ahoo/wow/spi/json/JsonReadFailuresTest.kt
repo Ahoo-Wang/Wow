@@ -13,12 +13,21 @@
 
 package me.ahoo.wow.spi.json
 
+import com.fasterxml.jackson.annotation.JsonAlias
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonTypeName
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.json.JsonReadFailure.Reason
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.core.JacksonException
 import tools.jackson.core.JsonParser
@@ -240,6 +249,77 @@ class JsonReadFailuresTest {
         WowJson.mapper.readerFor(GivingUp::class.java).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .readValue<GivingUp>(json).assert().isEqualTo(GivingUp(2))
     }
+
+    @JsonIgnoreProperties("role", "tenantId")
+    data class AnyGivingUp(
+        val sku: String,
+        @param:JsonAnySetter @get:JsonAnyGetter val more: Map<String, Any?> = emptyMap(),
+    )
+
+    @JsonIgnoreProperties("role")
+    class AnySetterGivingUp(val sku: String) {
+        private val more = mutableMapOf<String, Any?>()
+
+        @JsonAnySetter
+        fun put(name: String, value: Any?) = more.set(name, value)
+    }
+
+    @JsonIgnoreProperties("note")
+    data class AliasGivingUp(val sku: String, @JsonAlias("note") val remark: String = "")
+
+    data class Payment(val status: String = "", val amount: Int = 0)
+
+    @JsonIgnoreProperties("status", "note")
+    data class UnwrappingGivingUp(val sku: String, @get:JsonUnwrapped val pay: Payment)
+
+    @JsonIgnoreProperties("note")
+    data class PaymentGivingUp(val status: String = "")
+    data class UnwrappingGivenUp(val sku: String, @get:JsonUnwrapped(prefix = "pay_") val pay: PaymentGivingUp)
+
+    data class Holding(@field:JsonIgnoreProperties("extra") val held: GivingUp)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind", visible = true)
+    @JsonIgnoreProperties("kind", "note")
+    sealed interface Told {
+        @JsonTypeName("card")
+        data class Card(val number: String) : Told
+    }
+
+    private fun strict(type: Class<*>) =
+        failures.requestReader.forType(type).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+
+    @TestFactory
+    fun `a name a class gives up should be refused, not read into what else would take it`(): List<DynamicTest> = listOf(
+        Triple(AnyGivingUp::class.java, """{"sku":"a","role":"admin","color":"red"}""", "role"),
+        Triple(AnySetterGivingUp::class.java, """{"sku":"a","role":"admin"}""", "role"),
+        Triple(AliasGivingUp::class.java, """{"sku":"a","note":"n"}""", "note"),
+        Triple(UnwrappingGivingUp::class.java, """{"sku":"a","amount":1,"note":"n"}""", "note"),
+        Triple(UnwrappingGivenUp::class.java, """{"sku":"a","pay_status":"paid","note":"n"}""", "note"),
+        Triple(Holding::class.java, """{"held":{"price":2,"note":"n"}}""", "held.note"),
+        Triple(Told::class.java, """{"kind":"card","number":"1","note":"n"}""", "note"),
+    ).map { (type, json, path) ->
+        dynamicTest(type.simpleName) {
+            val failure = assertThrows<JacksonException> { strict(type).readValue<Any>(json) }
+            failures.of(WowJson.mapper.readTree(json), type, failure)!!.run {
+                this.path.assert().isEqualTo(path)
+                reason.assert().isEqualTo(Reason.UNKNOWN_PROPERTY)
+            }
+        }
+    }
+
+    @TestFactory
+    fun `a name a class lists should be read as Wow's JSON reads it where a member of the class or its type has it`() =
+        listOf(
+            UnwrappingGivingUp::class.java to """{"sku":"a","status":"paid","amount":1}""",
+            UnwrappingGivenUp::class.java to """{"sku":"a","pay_status":"paid"}""",
+            Told::class.java to """{"kind":"card","number":"1"}""",
+            AnyGivingUp::class.java to """{"sku":"a","color":"red"}""",
+            Holding::class.java to """{"held":{"price":2,"extra":1}}""",
+        ).map { (type, json) ->
+            dynamicTest(type.simpleName) {
+                strict(type).readValue<Any>(json).assert().isEqualTo(WowJson.mapper.readValue(json, type))
+            }
+        }
 
     data class Amount(val value: BigDecimal)
 
