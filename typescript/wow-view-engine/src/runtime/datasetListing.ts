@@ -11,8 +11,6 @@
  * limitations under the License.
  */
 
-import type { DatasetResource } from './datasetResources.js';
-
 /**
  * One dataset of a service's directory, named as wow-client's `DatasetEntry`
  * names it: the bounded context it lives in, its name there, and its title.
@@ -44,6 +42,71 @@ export interface DatasetDirectoryList {
    */
   missing?: readonly string[];
 }
+
+/** A dataset served, as registered: its directory entry and its definition id. */
+export interface DatasetResource {
+  id: string;
+  entry: DatasetDirectoryEntry;
+  /**
+   * Which of the catalogs serves it, by its place in the list
+   * `DatasetResources` was given (0 for one catalog).
+   */
+  catalog: number;
+}
+
+/**
+ * A dataset a catalog listed under an id an earlier catalog serves:
+ * left out, the earlier one's kept.
+ */
+export interface DatasetDuplicate {
+  /** The definition id both name, `{context}.{dataset}`. */
+  id: string;
+  /** The entry left out, of the catalog at `dropped`. */
+  entry: DatasetDirectoryEntry;
+  dropped: number;
+  /** The catalog whose dataset of that id is served. */
+  kept: number;
+}
+
+/**
+ * Something a refresh of the datasets could not read: an upstream a BFF's
+ * listing misses, a catalog that could not be listed, stored wordings that
+ * could not be read, or a dataset that could not be described or registered
+ * (including one still served as it was read before).
+ */
+export type DatasetMissing =
+  | {
+      kind: 'upstream';
+      /** The catalog whose listing misses it, by its place in the list. */
+      catalog: number;
+      /** The upstream's name, as the BFF gives it. */
+      upstream: string;
+    }
+  | {
+      kind: 'dataset';
+      /** The catalog that lists it, by its place in the list. */
+      catalog: number;
+      /** The definition id, `{context}.{dataset}`. */
+      id: string;
+      /** The directory entry that could not be described or registered. */
+      entry: DatasetDirectoryEntry;
+      /** Why it could not be described or registered. */
+      reason: unknown;
+    }
+  | {
+      kind: 'catalog';
+      /** The catalog that could not be listed, by its place in the list. */
+      catalog: number;
+      /** Why it could not be listed. */
+      reason: unknown;
+    }
+  | {
+      kind: 'wordings';
+      /** The catalog whose stored wordings could not be read, by its place in the list. */
+      catalog: number;
+      /** Why its stored wordings could not be read. */
+      reason: unknown;
+    };
 
 /** A dataset's definition id. */
 export function datasetIdOf({

@@ -124,6 +124,7 @@ function useSyncDatasetsToSurfaceHost({
   const surfaceHost = useSurfaceHost();
   useEffect(() => {
     if (!surfaceHost) return;
+    const services = missingServices(missing);
     surfaceHost.setHostContext({
       listDatasets: () =>
         Promise.resolve({
@@ -135,7 +136,7 @@ function useSyncDatasetsToSurfaceHost({
               ? { description: item.entry.description }
               : {}),
           })),
-          ...(missing.length > 0 ? { missing: missingServices(missing) } : {}),
+          ...(services.length > 0 ? { missing: services } : {}),
         }),
     });
     return () => {

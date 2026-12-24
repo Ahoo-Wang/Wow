@@ -56,6 +56,14 @@ export const datasetMessages = {
   // another service's dataset of the same name may have been opened (#10822).
   'label.dataset.resolved-with-missing':
     '{services} gave no listing when this dataset was opened; another service’s dataset of the same name may be shown.',
+  'label.dataset.missing-datasets':
+    'Some datasets could not be read: {datasets}.',
+  'label.dataset.missing-catalogs':
+    '{count} dataset catalogs could not be listed; some datasets may be missing.',
+  'label.dataset.missing-catalogs-one':
+    '1 dataset catalog could not be listed; some datasets may be missing.',
+  'label.dataset.missing-wordings':
+    'Custom dataset wordings could not be read; showing default or earlier names.',
   'label.dataset.loading': 'Reading the datasets…',
   'label.dataset.refresh': 'Read the datasets again',
   'label.dataset.view.overview': 'Overview',

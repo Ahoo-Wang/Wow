@@ -183,9 +183,16 @@ function createMockFetcher(
     directory?: () => Response | null;
     /** How the view store's capabilities answer, while they are not themselves. */
     capabilities?: () => Response | null;
+    /** How a dataset descriptor request answers, while it is not itself. */
+    descriptor?: (url: string) => Response | null;
   } = {},
 ) {
-  const { viewStoreAvailable = false, directory, capabilities } = options;
+  const {
+    viewStoreAvailable = false,
+    directory,
+    capabilities,
+    descriptor,
+  } = options;
   return new Fetcher({
     baseURL: "http://insights.test",
     fetch: async (input, init) => {
@@ -237,6 +244,10 @@ function createMockFetcher(
           ],
         });
       }
+      if (method === "GET" && url.includes("/api/datasets/")) {
+        const instead = descriptor?.(url);
+        if (instead) return instead;
+      }
       if (
         method === "GET" &&
         url.includes("/api/datasets/orders/sales_summary/query")
@@ -252,6 +263,9 @@ function createMockFetcher(
       if (method === "POST" && url.includes("/api/datasets/")) {
         return jsonResponse({ total: 0, list: [] });
       }
+      if (url.includes("/view-store/") && url.includes("dataset_wording")) {
+        return jsonResponse({ list: [], nextCursor: null });
+      }
       return jsonResponse([]);
     },
   });
@@ -264,6 +278,7 @@ function renderPortal(
     viewStoreAvailable?: boolean;
     directory?: () => Response | null;
     capabilities?: () => Response | null;
+    descriptor?: (url: string) => Response | null;
   } = {},
 ) {
   const {
@@ -272,11 +287,13 @@ function renderPortal(
     viewStoreAvailable = false,
     directory,
     capabilities,
+    descriptor,
   } = options;
   const fetcher = createMockFetcher({
     viewStoreAvailable,
     directory,
     capabilities,
+    descriptor,
   });
   const services = createInsightsServices({
     fetcher,
@@ -441,6 +458,34 @@ describe("Wow Insights Portal", () => {
         expect(screen.getByText("库存健康视图")).toBeTruthy();
       });
       expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      services.dispose();
+    }
+  });
+
+  it("names a dataset whose descriptor answers 500 on first load, on Plaza and Embed/Dashboard pages (#10476)", async () => {
+    const user = userEvent.setup();
+    const { services } = renderPortal({
+      initialPath: "/plaza",
+      locale: "en",
+      descriptor: (url) =>
+        url.includes("/inventory/stock_health/query")
+          ? jsonResponse({ title: "Internal Server Error" }, 500)
+          : null,
+    });
+
+    try {
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("库存健康视图");
+      expect(screen.getByText("订单销售宽表")).toBeTruthy();
+
+      for (const page of ["Embed Center", "Dashboard Space"]) {
+        await user.click(screen.getByRole("link", { name: page }));
+        await screen.findByRole("heading", { name: page });
+        expect(
+          await screen.findByText(/Some datasets could not be read: 库存健康视图/),
+        ).toBeTruthy();
+      }
     } finally {
       services.dispose();
     }

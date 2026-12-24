@@ -19,15 +19,47 @@ export function MissingDatasets() {
   const { messages } = useI18n();
   const { missing } = useInsights().datasetsState;
   if (missing.length === 0) return null;
+  const lines: string[] = [];
+  const services = [
+    ...new Set(
+      missing.flatMap((item) =>
+        item.kind === "upstream" ? [item.upstream] : [],
+      ),
+    ),
+  ];
+  if (services.length > 0) {
+    lines.push(messages.missingDatasets.replace("{services}", services.join(", ")));
+  }
+  const datasets = [
+    ...new Set(
+      missing.flatMap((item) =>
+        item.kind === "dataset" ? [item.entry.title?.trim() || item.id] : [],
+      ),
+    ),
+  ];
+  if (datasets.length > 0) {
+    lines.push(
+      messages.missingDatasetDetails.replace("{datasets}", datasets.join(", ")),
+    );
+  }
+  const catalogs = new Set(
+    missing.flatMap((item) => (item.kind === "catalog" ? [item.catalog] : [])),
+  ).size;
+  if (catalogs > 0) {
+    lines.push(
+      messages.missingDatasetCatalogs.replace("{count}", String(catalogs)),
+    );
+  }
+  if (missing.some((item) => item.kind === "wordings")) {
+    lines.push(messages.missingDatasetWordings);
+  }
+  if (lines.length === 0) return null;
   return (
     <p
       role="alert"
       className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground"
     >
-      {messages.missingDatasets.replace(
-        "{services}",
-        missing.map(({ upstream }) => upstream).join(", "),
-      )}
+      {lines.join(" ")}
     </p>
   );
 }

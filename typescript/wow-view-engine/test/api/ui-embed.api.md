@@ -1684,6 +1684,10 @@ const enCatalogue: {
     'label.dataset.none-hint': string;
     'label.dataset.missing': string;
     'label.dataset.resolved-with-missing': string;
+    'label.dataset.missing-datasets': string;
+    'label.dataset.missing-catalogs': string;
+    'label.dataset.missing-catalogs-one': string;
+    'label.dataset.missing-wordings': string;
     'label.dataset.loading': string;
     'label.dataset.refresh': string;
     'label.dataset.view.overview': string;

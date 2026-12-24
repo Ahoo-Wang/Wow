@@ -430,6 +430,52 @@ describe('DatasetPlaza discovery, filtering, favorites, and field guide (#9600)'
       document.querySelector('[data-slot="dataset-empty"]'),
     ).not.toBeNull();
   });
+
+  it('names missing datasets, catalogs, and wordings beside served datasets and with none left (#10476)', () => {
+    const engine = buildEngine();
+    const missing: DatasetsState['missing'] = [
+      {
+        kind: 'dataset',
+        catalog: 0,
+        id: 'shop.broken',
+        entry: {
+          context: 'shop',
+          dataset: 'broken',
+          title: 'Broken Orders',
+        },
+        reason: new Error('500'),
+      },
+      { kind: 'catalog', catalog: 1, reason: new Error('down') },
+      { kind: 'wordings', catalog: 0, reason: new Error('down') },
+    ];
+
+    const { rerender } = render(
+      <ViewHost engine={engine} locale="en">
+        <DatasetPlaza
+          datasets={makeDatasetsState([ENGAGEMENT], { missing })}
+          onSelect={() => {}}
+        />
+      </ViewHost>,
+    );
+    const beside = screen.getByRole('alert').textContent ?? '';
+    expect(beside).toContain('Broken Orders');
+    expect(beside).toContain('1 dataset catalog could not be listed');
+    expect(beside).toContain('wordings could not be read');
+
+    rerender(
+      <ViewHost engine={engine} locale="en">
+        <DatasetPlaza
+          datasets={makeDatasetsState([], { missing })}
+          onSelect={() => {}}
+        />
+      </ViewHost>,
+    );
+    expect(screen.getByText('No dataset yet')).toBeTruthy();
+    const empty = screen.getByRole('alert').textContent ?? '';
+    expect(empty).toContain('Broken Orders');
+    expect(empty).toContain('1 dataset catalog could not be listed');
+    expect(empty).toContain('wordings could not be read');
+  });
 });
 
 describe('DatasetWorkbench searchable DatasetSwitcher and back-to-plaza flow (#9600)', () => {
