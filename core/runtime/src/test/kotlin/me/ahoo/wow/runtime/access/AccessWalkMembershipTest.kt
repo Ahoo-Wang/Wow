@@ -129,7 +129,7 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
         }
 
     @Test
-    fun `a version that takes the place of another walks the history over, however briefly that one ran`() =
+    fun `a version walks the history over that another left, whether that one ran for a second or a minute`() =
         runTest(timeout = 1.minutes) {
             for (ran in listOf(1.seconds, 5.seconds, 20.seconds, 60.seconds)) {
                 for (back in listOf(1.seconds, 15.seconds, 35.seconds)) {
