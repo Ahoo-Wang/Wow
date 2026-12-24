@@ -55,6 +55,25 @@ function isFieldUnsaid(name: string, definition: DataViewDefinition): boolean {
   });
 }
 
+/** Whether `data` holds no value at the dotted path `name`. */
+function rowLacksField(
+  data: Readonly<Record<string, unknown>>,
+  name: string,
+): boolean {
+  let current: unknown = data;
+  for (const part of name.split('.')) {
+    if (
+      current === null ||
+      typeof current !== 'object' ||
+      !Object.prototype.hasOwnProperty.call(current, part)
+    )
+      return true;
+    current = (current as Record<string, unknown>)[part];
+    if (current === undefined) return true;
+  }
+  return false;
+}
+
 /**
  * `list` as it is taken over the records of `runtime`: an action that needs a
  * field is refused where the view, as it runs now, does not hand it out. The
@@ -69,7 +88,11 @@ export function actionsOver(
   return list.map(action => {
     if (!action.needs?.length) return action;
     const available: RecordAction['available'] = (row, context) =>
-      action.needs?.some(name => isFieldUnsaid(name, runtime.definition))
+      action.needs?.some(
+        name =>
+          isFieldUnsaid(name, runtime.definition) ||
+          rowLacksField(row.data, name),
+      )
         ? WITHHELD_TARGET
         : (action.available?.(row, context) ?? true);
     // The action itself stays underneath, every member of it read through.
