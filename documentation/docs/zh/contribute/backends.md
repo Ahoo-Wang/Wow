@@ -253,15 +253,9 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 
 | Spec | 制品 | 需实现 | 可选 |
 | --- | --- | --- | --- |
-<<<<<<< HEAD
-| `StoreTck` | `wow-tck` | `config()`：后端类型的一个存储；`refused(stream)` | `provider(type)`、`facets`、`requestKeySpansType` |
-| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`、`opensOneStorePerContext`、`requestKeySpansType`、`holdingLog(context, partitions, hold)`、`refused(stream)`、`unwritableType(context, partitions, unwritable)`、`failingReadAfterWrite(context, partitions)`、`createSnapshots(context)`（不适用的钩子回答 `null` 或 `false`） | `snapshotTailsOf(log, snapshots)`、`tailTimeout` |
-| `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`、`createGatedStore(context, beforeRecordWrite)`、`refusedTypeStore(context, made)`、`writeRecordField(aggregate, field, value)` 与 `recordField(aggregate, field)` |
-=======
 | `StoreTck` | `wow-tck` | `config()`：后端类型的一个存储；`refused(stream)` 与 `laterFormat(port, type)`：后端没有时回答 `null` | `provider(type)`、`facets`、`requestKeySpansType` |
 | `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`、`opensOneStorePerContext`、`holdingLog(context, partitions, hold)`、`refused(stream)`、`unwritableType(context, partitions, unwritable)`、`failingReadAfterWrite(context, partitions)`、`losingAnswer(context, partitions, lost)`、`requestKeySpansType`、`createSnapshots(context)`：后端没有时回答 `null` 或 `false` | `snapshotTailsOf(log, snapshots)`、`tailTimeout` |
-| `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`、`createGatedStore(context, beforeRecordWrite)`、`writeRecordField(aggregate, field, value)` 与 `recordField(aggregate, field)` |
->>>>>>> c5aff54c7e (fix(spi,kernel,runtime,postgres,mongo,tck)!: treat thrown appends as unknown, answer Unwritable when unsent, and enforce store rules)
+| `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`、`createGatedStore(context, beforeRecordWrite)`、`refusedTypeStore(context, made)`、`writeRecordField(aggregate, field, value)` 与 `recordField(aggregate, field)` |
 | `CheckpointStoreSpec` | `wow-tck` | `createStore()` | |
 | `LeaseStoreSpec` | `wow-tck` | `createStore(clock)`：spec 会拨动时钟 | |
 | `FailureLedgerSpec` | `wow-tck` | `createLedger()` | |
