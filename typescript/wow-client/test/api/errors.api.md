@@ -268,6 +268,9 @@ export function isWowProblemError(error: unknown): error is WowProblemError;
 const MAP: unique symbol;
 
 // @public
+export function mayHaveCommitted(error: unknown): boolean;
+
+// @public
 const OR: unique symbol;
 
 // @public

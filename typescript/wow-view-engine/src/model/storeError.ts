@@ -83,9 +83,10 @@ export class ViewStoreError extends Error {
    * What this attempt of a write was answered says nothing of an earlier one
    * under the same request id: it was refused before the backend looked that
    * id up, by a gateway in front of it, by its door (a sign-in that ran out) or
-   * by a check at its admission; or, with `UNAVAILABLE`, nothing took it (a
-   * rate limit, a busy node). A retry refused so leaves the write unknown
-   * where an attempt before it may have been carried out.
+   * by a check at its admission; or, with `UNAVAILABLE`, it committed nothing
+   * (a rate limit, a busy or closing node, a store out of reach). A retry
+   * answered so leaves the write unknown where an attempt before it may have
+   * been carried out, and opens none itself.
    */
   readonly undecided?: true;
   /**

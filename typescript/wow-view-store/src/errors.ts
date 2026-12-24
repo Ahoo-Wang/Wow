@@ -14,6 +14,7 @@
 import {
   FrameworkErrorCodes,
   CommandRejectedError,
+  mayHaveCommitted,
   settlesCommand,
   toWowProblemError,
   WowProblemError,
@@ -157,7 +158,9 @@ export class Failure {
    * for `UNAVAILABLE` whether the server answered (`reachable`), and whether
    * it says nothing of an earlier attempt of the write (`undecided`): for a
    * refusal as wow-client's `settlesCommand` tells, a gateway's, the door's
-   * and one at admission; for `UNAVAILABLE` a 429, whose attempt nothing took.
+   * and one at admission; for `UNAVAILABLE` an answer that committed nothing
+   * itself (`mayHaveCommitted`), a busy or closing node's, a store's out of
+   * reach.
    */
   held(): {
     cause: unknown;
@@ -171,9 +174,10 @@ export class Failure {
       ...(code === undefined ? {} : { detail: { code } }),
     };
     const unavailable = this.code === 'UNAVAILABLE';
+    const answer = this.rejection ?? this.problem;
     const undecided = unavailable
-      ? this.problem?.status === 429
-      : !settlesCommand(this.rejection ?? this.problem);
+      ? answer !== undefined && !mayHaveCommitted(answer)
+      : !settlesCommand(answer);
     return {
       ...held,
       ...(unavailable && this.reached ? { reachable: true } : {}),

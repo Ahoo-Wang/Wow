@@ -36,6 +36,7 @@ Every name `@ahoo-wang/wow-client/errors` exports, with its kind and the first s
 | `isNotFoundProblem` | function | Whether `error` (or any entry in its cycle-safe `cause` chain) represents a not-found failure: HTTP `404`, `FrameworkErrorCodes.QUERY_NOT_FOUND`, or `FrameworkErrorCodes.AGGREGATE_NOT_FOUND`. | — |
 | `isProblem` | function | Whether `value` reads as a problem: an object with a numeric `status`. | — |
 | `isWowProblemError` | function | Whether `error` is a `WowProblemError`. | — |
+| `mayHaveCommitted` | function | Whether the attempt of a command that `error` answers may have been carried out: its outcome is unknown (`wow.command.unknown`, a wait that ran out, a 5xx without a code of the service's, such as a gateway's 502, or a status or a stage of a newer service's), or something after the command failed or holds it back (`failedAfterCommand`). | — |
 | `partitionViolations` | function | Partitions RFC 9457 `Violation` entries (including indexed array paths such as `items[0].quantity` or `items.0.quantity`) into direct field errors, indexed array-item errors, and unmatched form-level errors. | — |
 | `problemOf` | function | Finds the RFC 9457 `Problem` associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |
 | `readProblem` | function | The problem a response that did not succeed carries: its body when it is a JSON object, whatever members it has, else one made of its status. | — |

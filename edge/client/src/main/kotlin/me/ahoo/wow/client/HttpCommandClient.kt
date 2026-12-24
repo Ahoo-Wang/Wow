@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.takeWhile
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
@@ -133,9 +134,23 @@ internal class HttpCommandClient(
             return@flow
         }
         when (val answer = transport.streamOrWhole(peer.http, Exchange.COMMAND)) {
-            is Answer.Ok -> when (val body = answer.value) {
-                is StreamBody.Whole -> emit(decode(peer.what, body.body))
-                is StreamBody.Lines -> emitAll(streamResults(peer, body.lines))
+            is Answer.Ok -> {
+                val results = when (val body = answer.value) {
+                    is StreamBody.Whole -> flow { emit(decode(peer.what, body.body)) }
+                    is StreamBody.Lines -> streamResults(peer, body.lines)
+                }
+                var last: CommandResult? = null
+                var told = false
+                emitAll(
+                    results.onEach {
+                        last = it
+                        told = told || PeerProblem.tellsOutcome(it)
+                    },
+                )
+                // The client sent it again itself, which its caller cannot know: unknown until a result tells (#10749).
+                if (!told && last?.status != CommandResult.Status.SUCCEEDED) {
+                    answer.open?.let { throw it.exception(peer.what) }
+                }
             }
             is Answer.Problem -> emit(answer.problem.result ?: throw answer.problem.exception(peer.what))
         }

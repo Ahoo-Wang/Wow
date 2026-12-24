@@ -191,6 +191,33 @@ class UnansweredRequestsTest {
     }
 
     @Test
+    fun `an outcome should be unknown once an attempt may have committed, whichever it was (#10749)`() {
+        val unreachable = Reply.problem(503, mapOf("code" to FrameworkCodes.STORAGE_UNAVAILABLE), "0")
+        val contended = Reply.problem(409, mapOf("code" to FrameworkCodes.COMMAND_CONTENDED), "0")
+        val busy = Reply.problem(429, mapOf("code" to FrameworkCodes.COMMAND_BUSY), "0")
+        val unknown = Reply.problem(503, mapOf("code" to FrameworkCodes.COMMAND_UNKNOWN), "0")
+        val bare = Reply(503, mapOf("Content-Type" to "text/html", "Retry-After" to "0"), "<html/>".toByteArray())
+        listOf(
+            // The first committed nothing: what the gateway answered the last is the end, as it leaves that one open.
+            listOf(unreachable, Reply.problem(502, mapOf("code" to "BAD_GATEWAY"))) to "http.502",
+            listOf(contended, Reply.problem(504, emptyMap())) to "http.504",
+            // The second may have committed, and the last says nothing of it.
+            listOf(unreachable, unknown, unreachable) to FrameworkCodes.COMMAND_UNKNOWN,
+            listOf(contended, unknown, busy) to FrameworkCodes.COMMAND_UNKNOWN,
+            listOf(unreachable, bare, busy) to "http.503",
+        ).forEach { (replies, code) ->
+            peer.taken.clear()
+            peer.reply(*replies.toTypedArray())
+            val failure = caught<WowProblemException> {
+                runBlocking { client(attempts = replies.size).commands.wait(deliver()) }
+            }
+            peer.taken.assert().hasSize(replies.size)
+            failure.code.assert().describedAs(replies.joinToString { it.body.decodeToString() }).isEqualTo(code)
+            failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        }
+    }
+
+    @Test
     fun `an unknown outcome should end as the retry's answer when that leaves it unknown itself`() {
         peer.reply(cut, Reply.problem(504, mapOf("code" to FrameworkCodes.WAIT_TIMEOUT)))
         caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
@@ -199,17 +226,19 @@ class UnansweredRequestsTest {
     }
 
     @Test
-    fun `a refusal at admission after a 429 should end the request with its violations, as nothing took the 429 one`() {
-        // The node's own, not taken, and one without a Wow code: a gateway's or CoSec's, which never reached the service.
-        val nothingTook = listOf(
+    fun `a refusal at admission after an attempt that committed nothing should end the request with its violations`() {
+        // The node's own 429, and one without a Wow code: a gateway's or CoSec's, which never reached the service.
+        val nothingCommitted = listOf(
             Reply.problem(429, mapOf("code" to FrameworkCodes.COMMAND_BUSY), "0"),
             Reply.problem(429, mapOf("code" to "RATE_LIMITED"), "0"),
+            Reply.problem(503, mapOf("code" to FrameworkCodes.STORAGE_UNAVAILABLE), "0"),
+            Reply.problem(409, mapOf("code" to FrameworkCodes.COMMAND_CONTENDED), "0"),
         )
         val violation = Violation("items", "size", "is too long")
         val error = ErrorInfo(FrameworkCodes.COMMAND_INVALID, "Not valid.", listOf(violation))
         val result = resultOf(ref, CommandResult.Status.REJECTED, error, Hop.accepted("mail"))
         val invalid = Reply.problem(400, mapOf("code" to FrameworkCodes.COMMAND_INVALID, "result" to result))
-        nothingTook.forEach { reply ->
+        nothingCommitted.forEach { reply ->
             peer.taken.clear()
             peer.reply(reply, invalid)
             caught<CommandRejectedException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }

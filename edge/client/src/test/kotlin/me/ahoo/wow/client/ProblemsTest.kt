@@ -267,8 +267,11 @@ class ProblemsTest {
                 body.set("result", (table["result"].deepCopy() as ObjectNode).setAll(differs as ObjectNode))
             }
             // What failed after the command tells that it was carried out, or still may be: the request ends with it.
-            read(row["status"].asInt(), body.toString()).tellsOutcome.assert().describedAs(row["what"].asString())
+            val problem = read(row["status"].asInt(), body.toString())
+            problem.tellsOutcome.assert().describedAs(row["what"].asString())
                 .isEqualTo(row["earlier"].asString() != "unknown")
+            problem.mayHaveCommitted.assert().describedAs(row["what"].asString())
+                .isEqualTo(row["mayHaveCommitted"].asBoolean())
         }
     }
 

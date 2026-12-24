@@ -845,14 +845,19 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
     },
   );
 
-  it.each(['wow.command.busy', 'TOO_MANY_REQUESTS'])(
-    'has the engine take a refusal at admission for the end of a create answered 429 %s, which nothing took (#10749)',
-    async code => {
+  it.each([
+    [429, 'wow.command.busy'],
+    [429, 'TOO_MANY_REQUESTS'],
+    [503, 'wow.node.closing'],
+    [503, 'wow.storage.unavailable'],
+  ])(
+    'has the engine take a refusal at admission for the end of a create answered %i %s, which committed nothing (#10749)',
+    async (status, code) => {
       const fake = installFake();
       const { engine, board } = boardUnsaved(fake);
       const answerNext = (status: number, members: object) =>
         fake.failNext(/create-view$/, () => Response.json(members, { status }));
-      answerNext(429, { code });
+      answerNext(status, { code });
       const busy = await failedWrite(engine.save(board));
       expect(busy.state.kind).toBe('unknown');
 

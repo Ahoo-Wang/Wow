@@ -109,13 +109,23 @@ class PeerProblem(
      * [FrameworkCodes.COMMAND_REQUEST_VOIDED], which says that no attempt commits. A [retry] of the same request leaves
      * the outcome open. The TypeScript client holds the same table of answers (`settled-commands.json`).
      */
-    internal val tellsOutcome: Boolean
-        get() = code == FrameworkCodes.COMMAND_REQUEST_VOIDED ||
-            (retry != RetryAdvice.SAME_REQUEST && result?.status in ENDED && result?.let(::pastAdmission) == true)
+    internal val tellsOutcome: Boolean get() = tells(code, retry, result)
 
-    /** Whether this answer says itself that what came of its command is unknown: it may have committed. */
-    internal val leavesUnknown: Boolean
-        get() = code == FrameworkCodes.COMMAND_UNKNOWN || code == FrameworkCodes.WAIT_TIMEOUT
+    /**
+     * Whether the attempt answered so may have been carried out itself: an outcome its service does not know or that
+     * outran the wait, a step past the commit that failed, a status or a stage of a newer peer, or a 5xx without a code
+     * of the service's, a gateway's or that of a route that threw. Any other answer says that this attempt committed
+     * nothing: a refusal, a busy or closing node, a store out of reach, contended writers. The other half of
+     * [tellsOutcome], in the same table.
+     */
+    internal val mayHaveCommitted: Boolean
+        get() = when {
+            code in MAY_HAVE_COMMITTED -> true
+            result != null ->
+                result.status !in ENDED || result.hop.stage !in BEFORE_HANDLERS ||
+                    result.commandId != result.correlationId
+            else -> status >= INTERNAL_ERROR && serviceCode == null
+        }
 
     /**
      * Whether a query answered so is run again: a retry may get past it, a query repeating nothing; but a state read
@@ -169,9 +179,25 @@ class PeerProblem(
         private val ENDED = setOf(CommandResult.Status.REJECTED, CommandResult.Status.FAILED)
         private val HANDLED = setOf(Stage.COMMITTED, Stage.HANDLED)
 
+        /** The codes that leave a command open, or hold it back, and the stages up to its commit ([mayHaveCommitted]). */
+        private val MAY_HAVE_COMMITTED =
+            setOf(FrameworkCodes.COMMAND_UNKNOWN, FrameworkCodes.WAIT_TIMEOUT, FrameworkCodes.SUBSCRIPTION_PARKED)
+        private val BEFORE_HANDLERS = setOf(Stage.ACCEPTED, Stage.COMMITTED)
+
         /** Whether [result] is of a command that was past admission, or of one derived from its commit. */
         private fun pastAdmission(result: CommandResult): Boolean =
             result.hop.stage in HANDLED || result.commandId != result.correlationId
+
+        private fun tells(code: String?, retry: RetryAdvice, result: CommandResult?): Boolean =
+            code == FrameworkCodes.COMMAND_REQUEST_VOIDED ||
+                (retry != RetryAdvice.SAME_REQUEST && result?.status in ENDED && result?.let(::pastAdmission) == true)
+
+        /** [PeerProblem.tellsOutcome] of a [result] a stream emits: one past admission that succeeded, else as its problem. */
+        internal fun tellsOutcome(result: CommandResult): Boolean {
+            if (result.status == CommandResult.Status.SUCCEEDED) return result.hop.stage != Stage.ACCEPTED
+            val code = result.error?.code
+            return tells(code, FrameworkErrors.BY_CODE[code]?.retry ?: RetryAdvice.NONE, result)
+        }
 
         /** The problem of the catalog [code] the client's transport met itself, said as [detail], from [cause]. */
         fun of(code: String, detail: String, cause: Throwable): PeerProblem {

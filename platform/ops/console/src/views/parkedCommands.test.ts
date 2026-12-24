@@ -406,6 +406,28 @@ describe("a command whose outcome is unknown (#9964)", () => {
     expect(new Set(sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID))).size).toBe(1);
   });
 
+  it.each([
+    ["a closing node", ANSWERED(503, { code: "wow.node.closing", retry: "same-request" })],
+    ["a store out of reach", ANSWERED(503, { code: "wow.storage.unavailable", retry: "same-request" })],
+    ["a busy node", ANSWERED(429, { code: "wow.command.busy", retry: "same-request" })],
+  ])("is not opened by %s, which carried nothing out: the next refusal is one", async (_what, answer) => {
+    const answers = [answer, REFUSED(403, "wow.auth.forbidden", "accepted")];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await pressed(parked);
+    expect(((await pressed(parked)) as Error).message).toBe("No. (wow.auth.forbidden)");
+    expect(new Set(sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID))).size).toBe(1);
+  });
+
+  it("is that of a route that threw, whatever its retry says", async () => {
+    const answers = [ANSWERED(500, { type: "about:blank", retry: "none" }), OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    expect(isUnknownOutcome(await pressed(parked))).toBe(true);
+    await pressed(parked);
+    expect(new Set(sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID))).size).toBe(1);
+  });
+
   it("is a failure where no earlier press was left open", async () => {
     service(REFUSED(403, "wow.auth.forbidden", "accepted"));
     const error = await pressed();

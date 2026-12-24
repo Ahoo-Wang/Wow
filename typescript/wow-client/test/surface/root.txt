@@ -152,6 +152,7 @@ value isNotFoundProblem
 value isProblem
 value isWowProblemError
 value iterateAll
+value mayHaveCommitted
 value newRequestId
 value parseHop
 value parseJson

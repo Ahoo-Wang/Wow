@@ -1485,6 +1485,9 @@ type MatchFilter = {
 };
 
 // @public
+export function mayHaveCommitted(error: unknown): boolean;
+
+// @public
 type MetadataFilter = MetadataValueFilter | MetadataValuesFilter;
 
 // @public

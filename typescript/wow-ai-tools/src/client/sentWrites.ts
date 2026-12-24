@@ -19,6 +19,7 @@ import {
   isCommandFailedError,
   isCommandRejectedError,
   isWowProblemError,
+  mayHaveCommitted,
   newRequestId,
   settlesCommand,
   type WowProblemError,
@@ -29,22 +30,6 @@ import { stableFingerprint } from '../core/snapshots.js';
 import { enrichClientError } from './errorHints.js';
 import { formatClientError, toolError } from './registryErrors.js';
 import type { WowToolErrorOutput } from './types.js';
-
-/**
- * Whether `error` is an answer that leaves open what came of the write: the
- * command's own unknown outcome, a wait that ran out, or a 5xx without a
- * code of the service's, a gateway's in its place or that of a route whose
- * handler threw, perhaps after it had sent something. Its `retry` does not
- * matter: a service writes `none` beside such a route's.
- */
-function leavesOpen(error: unknown): boolean {
-  if (!isWowProblemError(error)) return false;
-  const { code, serviceCode, status } = error;
-  return serviceCode === undefined
-    ? status >= 500
-    : code === FrameworkErrorCodes.COMMAND_UNKNOWN ||
-        code === FrameworkErrorCodes.WAIT_TIMEOUT;
-}
 
 /** Whether `error` is an answer to the write, whatever it says of it. */
 function isAnswer(
@@ -193,10 +178,12 @@ export class SentWrites {
       const like = this.open.filter(each => each.identity === identity).length;
       return sentAgain(output, requestId, decided ? like : undefined);
     } catch (error) {
-      const unknown = isAnswer(error)
-        ? leavesOpen(error)
-        : signal.aborted || kind === 'route';
       const past = failedAfterCommand(error);
+      const unknown =
+        !past &&
+        (isAnswer(error)
+          ? mayHaveCommitted(error)
+          : signal.aborted || kind === 'route');
       const failed = unknown
         ? unknownOutcome(error, requestId, signal)
         : past

@@ -14,9 +14,8 @@
 import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
   CommandRejectedError,
-  failedAfterCommand,
   FrameworkErrorCodes,
-  httpStatusOf,
+  mayHaveCommitted,
   requestIdOf,
   settlesCommand,
   type CommandOptions,
@@ -76,27 +75,15 @@ function actionOf(
 }
 
 /**
- * Whether `error` may be retried only as the same request: its outcome is
- * unknown (`wow.command.unknown`, a wait that timed out, a contended
- * commit), as the client's advice (`retry: 'same-request'`) says, or what
- * failed came after the command or held it back (`wow.subscription.parked`).
- * The command may have committed, or still will, and a new request id could
- * commit it twice.
+ * Whether `error` may be retried only as the same request: the command may
+ * have been carried out, or still will be (`mayHaveCommitted`), and a new
+ * request id could carry it out twice; or the client's advice says so
+ * (`retry: 'same-request'`), as of a busy node or a contended commit.
  */
 export function isUnknownOutcome(error: unknown): boolean {
   return (
-    failedAfterCommand(error) ||
+    mayHaveCommitted(error) ||
     (error instanceof WowProblemError && error.retry === "same-request")
-  );
-}
-
-/** Whether `error` says itself that the command may have been carried out, or was. */
-function mayHaveBeenDone(error: unknown): boolean {
-  const { code } = error as { code?: unknown };
-  return (
-    failedAfterCommand(error) ||
-    code === FrameworkErrorCodes.COMMAND_UNKNOWN ||
-    code === FrameworkErrorCodes.WAIT_TIMEOUT
   );
 }
 
@@ -126,11 +113,11 @@ function stillUnknown(answer: unknown): WowProblemError {
  * among it) sends it again under that id, which the service answers as the
  * first if that one committed, rather than as a second request. The id is
  * let go once an answer settles the command (`settlesCommand`); until then
- * each press after one that may have been carried out ends as unknown,
- * whatever this one was answered. A 429 keeps the id alone: nothing took
- * that press. Another body is another
- * request: the service matches a request id by command type, not by body, so
- * it would be answered as the first's duplicate.
+ * each press after one that may have been carried out (`mayHaveCommitted`)
+ * ends as unknown, whatever this one was answered. An answer that says that
+ * its press carried nothing out, as of a busy or closing node, keeps the id
+ * alone. Another body is another request: the service matches a request id by
+ * command type, not by body, so it would be answered as the first's duplicate.
  */
 export function parkedCommands(fetcher: Fetcher): ParkedCommands {
   const client = new OpsClient({ fetcher }).parked.commands;
@@ -152,17 +139,15 @@ export function parkedCommands(fetcher: Fetcher): ParkedCommands {
       return result;
     } catch (error) {
       const requestId = requestIdOf(error);
-      const open = before?.open === true;
       if (settlesCommand(error)) {
         kept.delete(sameAs);
         throw error;
       }
+      const itself = mayHaveCommitted(error);
+      const open = before?.open === true || itself;
       if (isUnknownOutcome(error) && requestId !== undefined)
-        kept.set(sameAs, {
-          requestId,
-          open: open || httpStatusOf(error) !== 429,
-        });
-      throw open && !mayHaveBeenDone(error) ? stillUnknown(error) : error;
+        kept.set(sameAs, { requestId, open });
+      throw open && !itself ? stillUnknown(error) : error;
     }
   };
   return {

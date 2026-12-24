@@ -569,8 +569,8 @@ export function parseRetryAfter(
 /** The `CommandResult` format version this client reads (`CommandResult.FORMAT`). */
 const COMMAND_RESULT_FORMAT = 1;
 
-/** Whether `value` is a JSON object that names no format but {@link COMMAND_RESULT_FORMAT}. */
-function isReadableResult(value: unknown): value is RefusedResult {
+/** Whether `value` is a JSON object that names no format but {@link COMMAND_RESULT_FORMAT} (internal). */
+export function isReadableResult(value: unknown): value is RefusedResult {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }

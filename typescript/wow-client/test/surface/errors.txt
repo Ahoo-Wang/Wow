@@ -22,6 +22,7 @@ value isCommandRejectedError
 value isNotFoundProblem
 value isProblem
 value isWowProblemError
+value mayHaveCommitted
 value partitionViolations
 value problemOf
 value readProblem

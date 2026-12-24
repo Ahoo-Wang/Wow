@@ -107,9 +107,16 @@ describe('the V10 store reads a failure', () => {
     [403, refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden'), true],
     [400, refusedAt(Stage.COMMITTED, 'view-store.invalid'), undefined],
     [403, refusedAt(Stage.COMMITTED, 'wow.aggregate.forbidden'), undefined],
-    // Unknown by its code already.
+    // Each may have been carried out: a lost forward, a gateway's, a route's that threw.
     [503, { code: 'wow.command.unknown' }, undefined],
-    // Nothing took a busy node's, nor a rate limit's, CoSec's among them.
+    [504, { code: 'wow.wait.timeout' }, undefined],
+    [502, { code: 'BAD_GATEWAY' }, undefined],
+    [500, { type: 'about:blank', retry: 'none' }, undefined],
+    // Each committed nothing: a closing node, a store out of reach, contended writers, a busy node and a rate limit,
+    // CoSec's among them.
+    [503, { code: 'wow.node.closing' }, true],
+    [503, { code: 'wow.storage.unavailable' }, true],
+    [409, { code: 'wow.command.contended' }, true],
     [429, { code: 'wow.command.busy' }, true],
     [429, { code: 'wow.request.rate-limited', retry: 'new-request' }, true],
     [429, { code: 'TOO_MANY_REQUESTS' }, true],

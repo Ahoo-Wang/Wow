@@ -309,6 +309,23 @@ describe.each<[string, Call]>([
   });
 });
 
+it('a command is of unknown outcome when a newer service answers a status these tools do not know', async () => {
+  const service = serve();
+  const later = await service.ask(COMMAND, {
+    answer: request =>
+      problemOf(500, {
+        code: 'crm.later',
+        retry: 'none',
+        result: { ...resultOf(requestIdOf(request)), status: 'deferred' },
+      }),
+  });
+  expect(later).toMatchObject({
+    code: 'outcome_unknown',
+    requestId: service.applied[0],
+  });
+  expect((await service.ask(COMMAND)).requestId).toBe(service.applied[0]);
+});
+
 describe('the same write', () => {
   const COUNTED = {
     tool: 'wow_command_execute',

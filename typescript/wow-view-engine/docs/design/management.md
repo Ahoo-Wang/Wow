@@ -205,7 +205,8 @@ export class ViewStoreError extends Error {
   reachable?: true;
   /**
    * 对同一请求 id 的前一次尝试什么也没说：拒绝在后端查请求 id 之前就给出了
-   * （网关、代理、门口或准入）；`UNAVAILABLE` 时是没有谁接下它（限流、节点忙）。
+   * （网关、代理、门口或准入）；`UNAVAILABLE` 时是这一次什么都没有提交
+   * （限流、节点忙或正在关闭、存储不可达）。
    */
   undecided?: true;
   /** 后端自己的错误码（Wow 问题的 `code`），只供诊断。 */
@@ -214,7 +215,7 @@ export class ViewStoreError extends Error {
 }
 ```
 
-**「无法连接」只说给真连不上的。** `UNAVAILABLE` 而 `reachable` 时，Engine 的 Issue 是 `<命令>.unavailable.server`（「服务端暂时无法处理：{reason}」），写入的结局未知照旧、附 Issue `view.write.unavailable.server`；没有 `reachable` 才是「无法连接服务端」。某次尝试可能已经执行、结局未知的写入，重试遇到 `undecided` 的拒绝时仍是未知、仍用原来的请求 id；只被答过 429 的，没有谁接下它，拒绝就是拒绝。把未知的当成被拒绝，下一次保存就会换新的 id，已经落库的那次创建便成了两个视图（#10541、#10749，test/writeLedger.test.ts）。`UNSUPPORTED` 说「服务端未提供视图存储」，不说「这个视图已不存在」。（见 test/store.test.ts、test/engine.test.ts「says why the store refused a write」；`@ahoo-wang/wow-view-store` 的单元测试「a server with no view store」）
+**「无法连接」只说给真连不上的。** `UNAVAILABLE` 而 `reachable` 时，Engine 的 Issue 是 `<命令>.unavailable.server`（「服务端暂时无法处理：{reason}」），写入的结局未知照旧、附 Issue `view.write.unavailable.server`；没有 `reachable` 才是「无法连接服务端」。某次尝试可能已经执行、结局未知的写入，重试遇到 `undecided` 的拒绝时仍是未知、仍用原来的请求 id；此前每次答复都说什么都没有提交的（限流、节点忙或正在关闭、存储不可达），拒绝就是拒绝。把未知的当成被拒绝，下一次保存就会换新的 id，已经落库的那次创建便成了两个视图（#10541、#10749，test/writeLedger.test.ts）。`UNSUPPORTED` 说「服务端未提供视图存储」，不说「这个视图已不存在」。（见 test/store.test.ts、test/engine.test.ts「says why the store refused a write」；`@ahoo-wang/wow-view-store` 的单元测试「a server with no view store」）
 
 **列表顺序是端口的一部分**：系统视图、共享视图、个人视图，每种受众按创建先后。没有偏好时默认打开列表第一个，各 store 于是开同一个。**标题与配置大小的上限**也是：标题去空白后非空、至多 `MAX_VIEW_TITLE_LENGTH`（120），配置的 JSON 至多 `MAX_VIEW_CONFIG_BYTES`（240 KB，低于 WebFlux 默认缓冲的 256 KB 请求体，过大的配置于是遇到的是领域的拒绝而不是编解码器的 `IllegalState`）；服务端 `ViewConfigs` 是源头，`model/instance.ts` 照抄（test/storeLimits.test.ts 读 Kotlin 源码核对），Engine 发送前就拒绝（`view.title.too-long`、`view.config.too-large`），`MemoryViewStore` 与服务端一样拒为 `INVALID`，一致性套件两边都考。
 

@@ -17,6 +17,7 @@ import {
   CommandFailedError,
   CommandRejectedError,
   failedAfterCommand,
+  mayHaveCommitted,
   readProblem,
   settlesCommand,
   WowProblemError,
@@ -28,9 +29,10 @@ import {
 } from '../src/index.js';
 import { commandResultOf } from '../src/testing.js';
 
-/** One answer, and what it says of the attempt before it; a `result` holds what differs from the table's. */
+/** One answer, and what it says of the attempt before it and of its own; a `result` holds what differs from the table's. */
 interface Row {
   readonly earlier: 'settled' | 'failed-after' | 'unknown';
+  readonly mayHaveCommitted: boolean;
   readonly what: string;
   readonly status: number;
   readonly body: { readonly result?: object };
@@ -69,7 +71,30 @@ describe('what an answer says of an earlier attempt', () => {
     for (const error of thrownFor(answer)) {
       expect(settlesCommand(error)).toBe(earlier === 'settled');
       expect(failedAfterCommand(error)).toBe(earlier === 'failed-after');
+      expect(mayHaveCommitted(error)).toBe(row.mayHaveCommitted);
     }
+    // A stream emits the result alone: it is judged as the problem it would have been answered with.
+    if (answer.result !== undefined) {
+      expect(settlesCommand(answer.result)).toBe(earlier === 'settled');
+      expect(failedAfterCommand(answer.result)).toBe(
+        earlier === 'failed-after',
+      );
+      expect(mayHaveCommitted(answer.result)).toBe(row.mayHaveCommitted);
+    }
+  });
+
+  it.each([
+    [Stage.ACCEPTED, false],
+    [Stage.COMMITTED, true],
+    [Stage.HANDLED, true],
+  ])('is settled by a result that succeeded at %s: %s', (stage, settles) => {
+    const succeeded = commandResultOf(
+      { type: { context: 'shop', name: 'cart' }, tenantId: 't1', id: 'c1' },
+      { hop: { stage, context: 'shop' } },
+    );
+    expect(settlesCommand(succeeded)).toBe(settles);
+    expect(failedAfterCommand(succeeded)).toBe(false);
+    expect(mayHaveCommitted(succeeded)).toBe(true);
   });
 
   /** A failed result the client threw on its own, no problem beside it. */
@@ -111,5 +136,7 @@ describe('what an answer says of an earlier attempt', () => {
   ])('is settled: %s, for %s', (settles, _what, error) => {
     expect(settlesCommand(error)).toBe(settles);
     expect(failedAfterCommand(error)).toBe(false);
+    // Each says that nothing was carried out, or is no answer to judge.
+    expect(mayHaveCommitted(error)).toBe(false);
   });
 });
