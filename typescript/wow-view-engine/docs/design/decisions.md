@@ -984,7 +984,7 @@
     - 累计占比：`RUNNING(SUM) ÷ TOTAL`；
     - 移动平均：`RUNNING(AVG, frame = 窗口)`；窗口没满之前仍然**没有数**（Q53 的读法不变），内核把头 `窗口 − 1` 个点置空。
     - 窗口数会超过 Wow 的 `MAX_WINDOWS`（8）时，图表在准入阶段即以 `chart.derived.windows` 拒绝（#8009，D532 ④），不再静默跳过并在上一期对比上误报 `unsupported`；先前存下、超过上限的视图打开时在图表布局下报 `chart.derived.windows` 且不发查询，切回表格（D20，表格不评图表规则，`serverLineMetrics` 仍保底不越界）或删去多余的线后即可恢复。别名撞上配置里已有的别名时，多出的线照旧在客户端算，规则照旧。
-  - **置灰收窄**：由 Wow 算的线不再因 `cut-short`（截断）与 `narrowed`（「只保留」）置灰——窗口在 `limit`、`having` 之前对全部分组算，画出的每一点都是对的；两种累计也不再因 `holes` 置灰（缺的桶没有记录，对和是 0）。仍然置灰的：`split`、`not-time`、`not-sorted`、`shares`、`not-additive`、`too-few`，以及移动平均的 `holes`——Wow 的窗口数的是行，不是时间桶，缺桶时「最近三行」不是「最近三期」。
+  - **置灰收窄**：由 Wow 算的线不再因 `cut-short`（截断）与 `narrowed`（「只保留」）置灰——窗口在 `limit`、`having` 之前对全部分组算，画出的每一点都是对的；两种累计也不再因 `holes` 置灰：没有行的桶只在确知没有记录时（`absenceReader`）停在上一点的值，被「只保留」或行数上限裁掉的桶没有数（#10769）。仍然置灰的：`split`、`not-time`、`not-sorted`、`shares`、`not-additive`、`too-few`，以及移动平均的 `holes`——Wow 的窗口数的是行，不是时间桶，缺桶时「最近三行」不是「最近三期」。
   - **隐藏指标只供算出的线读**：不进表格、图例、导出与读屏表，也不参与「只保留」与排序。
   - **趋势仍在内核算**：最小二乘不是窗口函数，Q53 的规则对它不变。
   - **不在这一批**：与上一期、去年同期的整段对比（Q59，改用 `PREVIOUS`），以及组内 TopN（`RANK` + `having`），见 D88、D89。
