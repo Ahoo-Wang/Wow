@@ -196,13 +196,56 @@ class ClickHouseCatalogIntegrationTest {
     private fun me(): String = client.queryAll("SELECT currentUser() AS me").single().getString("me")
 
     @Test
-    fun `without wow_catalog the sink should write its records all the same`(): Unit = runTest {
+    fun `without wow_catalog the sink should write its records all the same and report no issue`(): Unit = runTest {
         sinks().sinkOf("crm", "member").prepare()
         execute("DROP TABLE $database.wow_catalog")
-        sinks(Ddl.VALIDATE).sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+        val sink = sinks(Ddl.VALIDATE).sinkOf("crm", "member")
+        sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
         client.queryAll("SELECT count() AS n FROM $database.crm__member__state_events").single().getLong("n")
             .assert().isEqualTo(1)
+        sink.prepared.assert().isTrue()
+        sink.preparationIssues().assert().isEmpty()
     }
+
+    @Test
+    fun `a wow_catalog missing a column under validate should write records, name the table and column, and recover without a commit`(): Unit =
+        runTest {
+            sinks().sinkOf("crm", "member").prepare()
+            execute("ALTER TABLE $database.wow_catalog DROP COLUMN ${ClickHouseCatalog.ACCESS_POLICY_RULE}")
+            execute("TRUNCATE TABLE $database.wow_catalog")
+
+            val sink = sinks(Ddl.VALIDATE).sinkOf("crm", "member")
+            sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+            client.queryAll("SELECT count() AS n FROM $database.crm__member__state_events").single().getLong("n")
+                .assert().isEqualTo(1)
+
+            sink.prepared.assert().isFalse()
+            @Suppress("UNCHECKED_CAST")
+            val detail = sink.preparationIssues()[ClickHouseCatalogWriter.CATALOG] as Map<String, Any?>
+            detail["database"].assert().isEqualTo(database)
+            @Suppress("UNCHECKED_CAST")
+            (detail["tables"] as List<String>).assert().contains(
+                "crm__member__state_events",
+                "crm__member__state",
+                "crm__member__events",
+                "crm__member__state_flat",
+            )
+            @Suppress("UNCHECKED_CAST")
+            (detail["missingColumns"] as List<String>).assert().containsExactly(ClickHouseCatalog.ACCESS_POLICY_RULE)
+            client.queryAll("SELECT count() AS n FROM $database.wow_catalog FINAL").single().getLong("n")
+                .assert().isEqualTo(0)
+
+            // Restore the missing column; retryPreparation records all rows without any new commit.
+            execute(
+                "ALTER TABLE $database.wow_catalog ADD COLUMN IF NOT EXISTS " +
+                    "`${ClickHouseCatalog.ACCESS_POLICY_RULE}` String",
+            )
+            sink.retryPreparation()
+            sink.prepared.assert().isTrue()
+            sink.preparationIssues().assert().isEmpty()
+            client.queryAll("SELECT count() AS n FROM $database.wow_catalog FINAL").single().getLong("n")
+                .assert().isEqualTo(4)
+        }
 
     private companion object {
         val databases = AtomicInteger()

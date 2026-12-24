@@ -25,6 +25,8 @@ import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.query.HostDatasetCatalogSubscriber
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
+import me.ahoo.wow.spring.boot.transport.SinkAutoConfiguration
+import me.ahoo.wow.spring.boot.transport.SinkPreparationLifecycle
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.EnvironmentPostProcessor
 import org.springframework.boot.SpringApplication
@@ -53,9 +55,9 @@ import kotlin.time.toKotlinDuration
  * - a [NodeHealth] of the node, sampling from the bean's start to its end (it samples nothing while the node does
  *   not run);
  * - the contributor `wow`: one indicator per component (`node`, `ownership`, `stores`, `topics`, `subscriptions`,
- *   `executor`, `liveness`), each `UP`, `DEGRADED` (Spring Boot's status aggregation leaves it out, so it does not
- *   change a group's status) or `DOWN`, the parts of each in its details; and `queries`, always `UP`, each store's
- *   query bulkhead (its limit and write pressure), which no probe group reads;
+ *   `executor`, `liveness`, plus `sinks` when the node runs sinks), each `UP`, `DEGRADED` (Spring Boot's status
+ *   aggregation leaves it out, so it does not change a group's status) or `DOWN`, the parts of each in its details;
+ *   and `queries`, always `UP`, each store's query bulkhead (its limit and write pressure), which no probe group reads;
  * - `wowReadiness`, [NodeHealth.readiness], and `wowLiveness`, [NodeHealth.liveness], which
  *   [HealthGroupsEnvironmentPostProcessor] adds to Actuator's availability probe groups: `/actuator/health/readiness`
  *   is `readinessState` and `wowReadiness`, `/actuator/health/liveness` is `livenessState` and `wowLiveness`;
@@ -65,7 +67,7 @@ import kotlin.time.toKotlinDuration
  * `never` by default, and the web exposure): the host exposes no detail on the public port the application did not
  * ask for, and the details hold no message or address, only counts, states and exception class names.
  */
-@AutoConfiguration(after = [WowAutoConfiguration::class])
+@AutoConfiguration(after = [WowAutoConfiguration::class, SinkAutoConfiguration::class])
 @ConditionalOnClass(name = [HEALTH_INDICATOR])
 @ConditionalOnBooleanProperty(name = [HealthGroupsEnvironmentPostProcessor.ENABLED], matchIfMissing = true)
 class HealthAutoConfiguration {
@@ -117,6 +119,7 @@ class HealthAutoConfiguration {
         health: NodeHealth,
         queries: ObjectProvider<QueryStores>,
         datasetCatalog: ObjectProvider<HostDatasetCatalogSubscriber>,
+        sinks: ObjectProvider<SinkPreparationLifecycle>,
     ): HealthContributor {
         val components: MutableMap<String, HealthContributor> = COMPONENTS.associateWithTo(LinkedHashMap()) { name ->
             HealthIndicator { toHealth(health.health().components.first { it.name == name }) }
@@ -126,6 +129,9 @@ class HealthAutoConfiguration {
         }
         datasetCatalog.ifAvailable?.let { subscriber ->
             components[DATASET_CATALOG] = HealthIndicator { datasetCatalogHealth(subscriber) }
+        }
+        sinks.ifAvailable?.takeIf { it.hasTargets }?.let { lifecycle ->
+            components[SINKS] = HealthIndicator { toHealth(lifecycle.health()) }
         }
         return CompositeHealthContributor.fromMap(components)
     }
@@ -167,6 +173,9 @@ class HealthAutoConfiguration {
 
         /** The `datasetCatalog` component of `wow` when `wow.query.dataset.catalog.enabled=true`. */
         const val DATASET_CATALOG: String = "datasetCatalog"
+
+        /** The `sinks` component of `wow` when the node configures sinks. */
+        internal const val SINKS: String = SinkPreparationLifecycle.SINKS
 
         /** Health of the host dataset catalog subscriber, surfacing `degraded=catalog-unreachable` during LKG serving. */
         fun datasetCatalogHealth(subscriber: HostDatasetCatalogSubscriber): Health {

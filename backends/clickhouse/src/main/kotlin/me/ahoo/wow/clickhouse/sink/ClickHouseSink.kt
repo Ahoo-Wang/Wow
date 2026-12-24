@@ -95,9 +95,9 @@ class ClickHouseSink internal constructor(
     private val includeClientFacts: Boolean = false,
 ) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
-    private val catalog by lazy(catalog)
     private val stampSeq = AtomicLong(0L)
     private val instanceId: String = UUID.randomUUID().toString().replace("-", "").take(INSTANCE_ID_LENGTH)
+    private val catalogWriter = ClickHouseCatalogWriter(schema, statements, catalog, instanceId)
 
     /** When the tables were last created or validated, by [clock]; null before the first time. */
     @Volatile
@@ -106,10 +106,6 @@ class ClickHouseSink internal constructor(
     /** Whether a newer writer's flat view was found at the last check: logged when it changes. */
     @Volatile
     private var superseded = false
-
-    /** The `wow_catalog` rows appended last; null before the first ([describe]). */
-    @Volatile
-    private var described: String? = null
 
     /** With `ddl=none`, whether the `wow_catalog` rows were described without failing; a failure is tried again. */
     @Volatile
@@ -133,6 +129,11 @@ class ClickHouseSink internal constructor(
 
     /** Stamps only `<ctx>__<agg>__state` current state, not event history tables (`__state_events` / `__events`). */
     override val stampsHistory: Boolean get() = false
+
+    override val prepared: Boolean
+        get() = catalogWriter.issue == null && (if (ddl.checks) checkedAt != null else catalogTried)
+
+    override fun preparationIssues(): Map<String, Any?> = catalogWriter.issues()
 
     override suspend fun write(records: List<StateEventRecord>) {
         if (records.isEmpty()) {
@@ -214,8 +215,11 @@ class ClickHouseSink internal constructor(
         checkServerVersion()
         if (!ddl.checks && !catalogTried) {
             preparation.withLock {
-                if (!catalogTried && describe()) {
-                    catalogTried = true
+                if (!catalogTried) {
+                    val described = catalogWriter.describe()
+                    if (described || catalogWriter.issue?.reason == ClickHouseCatalogWriter.UUID_UNREADABLE) {
+                        catalogTried = true
+                    }
                 }
             }
         }
@@ -228,47 +232,41 @@ class ClickHouseSink internal constructor(
             }
             val lineage = if (ddl.creates) create() else lineage()
             validate(lineage)
-            describe()
+            catalogWriter.describe()
             checkedAt = clock()
         }
     }
 
-    /**
-     * Appends the [catalog] entries of the tables, with their uuids, when they differ from the ones appended last (a
-     * view replaced has another uuid); a failure is only logged, and tried again at the next check. Returns `true`
-     * once the attempt completed without failing (or had no entries to describe), `false` when it failed.
-     */
-    private suspend fun describe(): Boolean {
-        if (catalog.isEmpty()) {
-            return true
-        }
-        return try {
-            val rows = catalog.mapNotNull { entry ->
-                val uuid = statements.uuid(schema.database, entry.table)
-                if (uuid == null) {
-                    logger.warn { "No uuid of ${schema.database}.${entry.table} is readable: wow_catalog gets no row of it." }
+    override suspend fun retryPreparation() {
+        if (!ddl.checks) {
+            if (!catalogTried) {
+                prepare()
+                return
+            }
+            if (!prepared) {
+                preparation.withLock {
+                    if (!prepared) {
+                        catalogWriter.describe()
+                    }
                 }
-                uuid?.let { ClickHouseCatalog.rowOf(schema.database, entry, it) }
             }
-            val text = rows.joinToString(separator = "\n", postfix = "\n")
-            if (rows.isNotEmpty() && text != described) {
-                statements.insert(
-                    schema.qualified(ClickHouseCatalog.TABLE),
-                    text.toByteArray(Charsets.UTF_8),
-                    // Of this instance: a replicated table drops a repeated token's rows whichever account sends them.
-                    "catalog:$instanceId:" + ClickHouseCatalog.sha256(text),
-                )
-                described = text
+            return
+        }
+        if (checkedAt == null || due()) {
+            prepare()
+            return
+        }
+        if (prepared) {
+            return
+        }
+        preparation.withLock {
+            if (!prepared) {
+                if (ddl.creates) {
+                    statements.execute(ClickHouseCatalog.ddl(schema.database))
+                    catalogWriter.addMissingColumns()
+                }
+                catalogWriter.describe()
             }
-            true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // The catalog never fails the Sink's writes.
-            failure: Exception,
-        ) {
-            logger.warn(failure) { "The wow_catalog rows of ${schema.type} in ${schema.database} were not written." }
-            false
         }
     }
 
@@ -295,7 +293,7 @@ class ClickHouseSink internal constructor(
             throw refusal(foreign)
         }
         statements.execute(ClickHouseCatalog.ddl(schema.database))
-        addCatalogColumns()
+        catalogWriter.addMissingColumns()
         // Before the views are created: a view selects the columns a table made before them lacks.
         addStored()
         schema.ddl.forEach { statements.execute(it) }
@@ -307,34 +305,6 @@ class ClickHouseSink internal constructor(
             return lineage
         }
         return lineage.then(fingerprint).also { statements.execute(schema.flatView(it)) }
-    }
-
-    /**
-     * Adds additive columns introduced within `wow_catalog` format 1 that an existing catalog table lacks, leaving
-     * existing and operator-defined columns untouched; a failure is logged and never fails the Sink's writes.
-     */
-    private suspend fun addCatalogColumns() {
-        val actual = statements.columns(schema.database, ClickHouseCatalog.TABLE)
-        if (actual.none { it.name == "format" } || actual.none { it.name == "fingerprint" }) {
-            return
-        }
-        val lacking = ClickHouseCatalog.lacking(actual)
-        if (lacking.isEmpty()) {
-            return
-        }
-        val engine = statements.engine(schema.database, ClickHouseCatalog.TABLE)
-        ClickHouseCatalog.addColumns(schema.database, lacking, engine).forEach { sql ->
-            try {
-                statements.execute(sql)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // Migrating wow_catalog never fails the Sink's writes.
-                failure: Exception,
-            ) {
-                logger.warn(failure) { "Failed to migrate ${schema.database}.${ClickHouseCatalog.TABLE}: $sql" }
-            }
-        }
     }
 
     /**

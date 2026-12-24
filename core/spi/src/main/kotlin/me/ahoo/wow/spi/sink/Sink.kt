@@ -77,10 +77,30 @@ interface StateSink
 
 /**
  * A [Sink] whose destination tables or catalog metadata should be prepared eagerly on host startup
- * (for example, migrating `wow_catalog` and recording metadata for idle aggregates that receive no new events).
+ * (for example, creating or validating tables and recording `wow_catalog` metadata for idle aggregates that receive no
+ * new events).
  */
 @InternalWowApi
 interface PreparableSink {
     /** Prepares the sink's destination tables and metadata; idempotent and safe to retry on write. */
     suspend fun prepare()
+
+    /**
+     * Retries unfinished background preparation (such as describing tables whose catalog rows have not been written
+     * yet) without waiting for the write path's recheck interval. Defaults to [prepare].
+     */
+    suspend fun retryPreparation() = prepare()
+
+    /**
+     * Whether every table and catalog entry this sink maintains is settled as of its last preparation; false while
+     * background retries should continue.
+     */
+    val prepared: Boolean get() = true
+
+    /**
+     * Unsettled preparation or metadata issues to report in degraded node health, keyed by detail name
+     * (counts, states, table/column names, and exception class names only; never raw failure messages).
+     * Empty when healthy.
+     */
+    fun preparationIssues(): Map<String, Any?> = emptyMap()
 }
