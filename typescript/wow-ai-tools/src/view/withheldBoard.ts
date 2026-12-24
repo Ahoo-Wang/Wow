@@ -31,9 +31,11 @@ import {
   panelsOf,
 } from '@ahoo-wang/wow-view-engine/spi';
 import { stableFingerprint } from '../core/snapshots.js';
+import { underCurrentNames } from './definitionFields.js';
 import {
   awaitsPanelDefinition,
   hiddenFilterReason,
+  knownPanelDefinition,
   ownWithheldReason,
   resolvePanelDefinition,
   shownBoards,
@@ -71,7 +73,9 @@ function outerLeaves(tree: FilterTree | null | undefined): FilterLeaf[] {
 
 /**
  * Returns panel field names in `trees` whose board-supplied values are not
- * safe to show to the assistant.
+ * safe to show to the assistant. The board's wires, what it hands over and an
+ * answer on hand may each name a field as it was: they are held together under
+ * the names in force.
  */
 export function withheldOnPanel(
   runtime: DashboardRuntime,
@@ -80,6 +84,9 @@ export function withheldOnPanel(
   ...trees: readonly (FilterTree | null | undefined)[]
 ): ReadonlySet<string> {
   const withholds = withheldOnBoard(runtime, engine);
+  const definition = knownPanelDefinition(panelId, runtime, engine);
+  const named = <T extends object>(given: T): T =>
+    definition ? underCurrentNames(definition, given) : given;
   const shown = new Set(
     runtime.fields.filter(each => !withholds(each)).map(each => each.name),
   );
@@ -87,13 +94,17 @@ export function withheldOnPanel(
     panelsOf(board)
       .filter(isViewPanel)
       .filter(panel => panel.id === panelId)
-      .flatMap(bindingsOf),
+      .flatMap(bindingsOf)
+      .map(({ dashboardField, panelField }) => ({
+        dashboardField,
+        ...named({ field: panelField }),
+      })),
   );
   const handed = runtime.handOver?.(panelId) ?? null;
   const present = new Set(
     [handed?.scopeFilter, handed?.filter]
       .flatMap(outerLeaves)
-      .map(stableFingerprint),
+      .map(leaf => stableFingerprint(named(leaf))),
   );
   const isMarked = withholdsAnywhere(engine);
   return new Set(
@@ -101,11 +112,12 @@ export function withheldOnPanel(
       .flatMap(outerLeaves)
       .filter(leaf => {
         if (holdsNothing(leaf.value)) return false;
-        const from = wires.filter(wire => wire.panelField === leaf.field);
+        const now = named(leaf);
+        const from = wires.filter(wire => wire.field === now.field);
         return !(
           from.every(wire => shown.has(wire.dashboardField)) &&
           (!isMarked ||
-            (from.length > 0 && present.has(stableFingerprint(leaf))))
+            (from.length > 0 && present.has(stableFingerprint(now))))
         );
       })
       .map(leaf => leaf.field),
@@ -149,7 +161,7 @@ export function shownOffBoard(
   panelId: string,
   ...handed: readonly (FilterTree | null | undefined)[]
 ): readonly string[] {
-  const definition = runtime.panelDefinition?.(panelId) ?? null;
+  const definition = knownPanelDefinition(panelId, runtime, engine);
   if (!definition) return [];
   const withholds = withheldPaths(definition);
   return [...withheldOnPanel(runtime, engine, panelId, ...handed)].filter(

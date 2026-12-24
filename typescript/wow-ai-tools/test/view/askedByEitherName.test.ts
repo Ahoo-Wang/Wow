@@ -27,9 +27,11 @@ import {
   MemoryViewStore,
   ViewEngine,
   emptyDashboardConfig,
+  type AnalysisViewConfig,
   type DataViewDefinition,
   type FieldSensitivity,
   type FilterTree,
+  type RecordViewConfig,
 } from '@ahoo-wang/wow-view-engine';
 import { describe, expect, it, vi } from 'vitest';
 import type { ToolJsonObject } from '../../src/core/contract.js';
@@ -44,6 +46,7 @@ import {
   ordersDescriptor,
   read,
 } from '../fixtures/descriptor.js';
+import { engineOf } from './withheldOrdersFixture.js';
 
 const terms = (field: string) => ({
   field,
@@ -372,6 +375,115 @@ describe('a field its source gives another name', () => {
       narrowing: { version: '1', findings: [], renamed: { was: 'is' } },
     };
     expect(underCurrentNames(definition, config('was'))).toEqual(config('is'));
+  });
+
+  /** A view's conditions on a field it calls `was`, those on an entry and on a time since included. */
+  const under: FilterTree = {
+    op: 'and',
+    children: [
+      { field: 'was', operator: FilterOperator.EQ, value: 'kept' },
+      {
+        op: 'or',
+        children: [
+          {
+            field: 'lines',
+            operator: FilterOperator.ELEMENT_MATCH,
+            value: is('lines.parts', 'kept') as never,
+          },
+        ],
+      },
+      {
+        field: 'was',
+        operator: FilterOperator.EXPRESSION,
+        value: { from: 'was', comparison: 'gt', value: 1, unit: 'hour' },
+      },
+    ],
+  };
+  const was = { type: 'field', field: 'was' } as const;
+  // Every member a view's configuration has: one it gets is to be added here.
+  const RECORD: Required<RecordViewConfig> = {
+    kind: 'record',
+    refresh: { interval: null },
+    filter: under,
+    filterMode: 'advanced',
+    sort: [{ field: 'was', direction: 'asc' }],
+    pageSize: 20,
+    summaries: [{ field: 'was', function: 'count' }],
+    layout: 'kanban',
+    table: { columns: [{ field: 'was' }, { field: 'lines.parts' }] },
+    card: { title: 'was', fields: ['was'], image: 'was', perRow: 3 },
+    kanban: { lane: 'was', hidden: ['kept'] },
+  };
+  const ANALYSIS: Required<AnalysisViewConfig> = {
+    kind: 'analysis',
+    refresh: { interval: null },
+    filter: under,
+    filterMode: 'advanced',
+    elements: [
+      { path: 'lines' },
+      { path: 'parts', filter: under },
+      // The source has it outside the list it lies in.
+      { path: 'away' },
+    ],
+    groups: [
+      { alias: 'a', type: 'terms', field: 'lines.parts' },
+      { alias: 'b', type: 'histogram', expression: was, interval: 1 },
+    ],
+    metrics: [
+      { alias: 'c', type: 'count', filter: under },
+      { alias: 'd', type: 'any', field: 'was' },
+      { alias: 'e', type: 'last', field: 'was', orderBy: 'was' },
+      {
+        alias: 'f',
+        type: 'numeric',
+        function: 'sum',
+        expression: {
+          type: 'binary',
+          operator: 'add',
+          left: was,
+          right: { type: 'date-diff', from: 'was', to: 'was', unit: 'hour' },
+        },
+      },
+      { alias: 'g', type: 'distinct-count', expression: was },
+      { alias: 'h', type: 'percentile', expression: was, percentile: 50 },
+    ],
+    having: { type: 'condition', metric: 'c', operator: 'gt', value: 1 },
+    top: { within: 'a', metric: 'c', count: 3 },
+    sort: [{ alias: 'a', direction: 'asc' }],
+    limit: 10,
+    layout: 'chart',
+    table: { columns: [{ alias: 'a' }] },
+    chart: { type: 'pie', pie: { category: 'a', value: 'c' } },
+  };
+  const renamed = {
+    was: 'is',
+    lines: 'items',
+    'items.parts': 'items.pieces',
+    'items.pieces.away': 'elsewhere',
+  };
+  const underOther = {
+    ...orders(),
+    narrowing: { version: '1', findings: [], renamed },
+  };
+
+  it.each([RECORD, ANALYSIS])(
+    'is read in a $kind view as the engine reads it there',
+    config => {
+      const { draft } = engineOf(underOther)
+        .create('orders', { title: 'Asked', audience: 'personal', config })
+        .getSnapshot();
+      expect(JSON.stringify(draft)).not.toMatch(/"was|"lines|"parts/);
+      expect(underCurrentNames(underOther, config)).toEqual(draft);
+    },
+  );
+
+  it('is read past an expansion that is no list of steps', () => {
+    const given = (path: string) => ({
+      elements: ['lines', { path: 7 }, { path }, null],
+    });
+    expect(underCurrentNames(underOther, given('lines'))).toEqual(
+      given('items'),
+    );
   });
 
   it.each(NAMES)('has its values looked up as %s', async field => {
