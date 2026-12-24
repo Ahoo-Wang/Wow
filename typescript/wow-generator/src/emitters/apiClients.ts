@@ -26,6 +26,7 @@ import type {
 import { addImport, modelModuleSpecifier } from '../emit/imports';
 import { addJSDoc } from '../emit/jsdoc';
 import type { ModuleBuilder } from '../emit/moduleBuilder';
+import { compound, unwrapParentheses } from '../manifest/typeText';
 import { quoteStringLiteral } from '../naming/naming';
 import type { TypeScope } from '../types/typeContext';
 import { resolveType } from '../types/typeResolver';
@@ -219,7 +220,8 @@ function bodyType(body: BodyModel, types: ClientTypes): string {
       const type = types.resolveType(content.schema);
       const optional = content.optionalFields;
       const required = content.requiredFields ?? [];
-      if (/[|&]/.test(type) || type === 'any') return type;
+      const unwrapped = unwrapParentheses(type);
+      if (compound(unwrapped) || unwrapped === 'any') return type;
       let body = type;
       if (optional.length > 0) {
         addImport(types.module, FETCHER_MODULE_SPECIFIER, ['PartialBy']);
