@@ -23,16 +23,18 @@ import type {
   PanelClick,
 } from '@ahoo-wang/wow-view-engine';
 import { isViewPanel, panelsOf } from '@ahoo-wang/wow-view-engine/spi';
+import { currentPath } from './definitionFields.js';
 import { resolvePanelDefinition } from './lookupModes.js';
 import { isRecordObject, toolError } from './text.js';
 import type { DashboardSurfaceBinding } from './types.js';
-import { questionsOf, withheldPaths } from './withheldConditions.js';
+import { questionsOf, withheldGroups } from './withheldConditions.js';
 import { hidesFilter, withheldOnPanel } from './withheldBoard.js';
 
 interface PanelGroup {
   readonly alias: string;
-  readonly field?: string;
   readonly withheld: boolean;
+  /** Whether it groups by the field at `path`, by any name that field has had. */
+  readonly reads: (path: string) => boolean;
 }
 
 function groupsIn(
@@ -41,11 +43,14 @@ function groupsIn(
 ): PanelGroup[] {
   const analysis = config as Partial<AnalysisViewConfig> | undefined;
   if (analysis?.kind !== 'analysis') return [];
-  const withholds = withheldPaths(definition);
-  return (analysis.groups ?? []).map(group => ({
+  const groups = analysis.groups ?? [];
+  const withheld = withheldGroups(definition, { groups });
+  return groups.map(group => ({
     alias: group.alias,
-    ...(group.field === undefined ? {} : { field: group.field }),
-    withheld: group.field !== undefined && withholds(group.field),
+    withheld: withheld.has(group.alias),
+    reads: path =>
+      group.field !== undefined &&
+      currentPath(definition, group.field) === currentPath(definition, path),
   }));
 }
 
@@ -134,13 +139,11 @@ export function maskedPressRefusal(
     .getSnapshot()
     .panels.find(entry => entry.id === panelId);
   if (state?.panel.kind !== 'view') return undefined;
-  const wired = new Set(
-    state.panel.bindings
-      .filter(binding => binding.dashboardField === name)
-      .map(binding => binding.panelField),
-  );
+  const wired = state.panel.bindings
+    .filter(binding => binding.dashboardField === name)
+    .map(binding => binding.panelField);
   const withheld = groupsOf(runtime, panelId)
-    .filter(group => group.withheld && wired.has(group.field!))
+    .filter(group => group.withheld && wired.some(group.reads))
     .map(group => group.alias);
   return withheld.length === 0
     ? undefined
@@ -228,7 +231,7 @@ export function withheldClickRefusal(
                   group =>
                     group.withheld &&
                     (group.alias === source.dimension ||
-                      group.field === source.dimension),
+                      group.reads(source.dimension as string)),
                 )),
         ).length > 0
       : groups.some(group => group.withheld));

@@ -643,6 +643,9 @@ interface CandlestickSpec {
 }
 
 // @public
+export function canonicalFieldPath(field: string, renamed: Readonly<Record<string, string>>): string;
+
+// @public
 interface CartesianData {
     // (undocumented)
     chart: ChartType;

@@ -94,6 +94,7 @@ export {
   isReferenceFilterValue,
 } from './filter/values.js';
 export { expressionFieldsOf, groupFieldsOf } from './model/analysis.js';
+export { canonicalFieldPath } from './model/canonicalPath.js';
 export { type ChartFamily, CHART_FAMILY, CHART_TYPES } from './model/chart.js';
 export {
   DASHBOARD_FILTER_TYPES,

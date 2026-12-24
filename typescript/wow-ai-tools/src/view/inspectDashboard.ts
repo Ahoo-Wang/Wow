@@ -32,7 +32,7 @@ import type {
 } from './inspectTypes.js';
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import { projectDashboardView, withheldInAnswer } from './projectedView.js';
-import { withheldPaths } from './withheldConditions.js';
+import { withheldOrUnnamed } from './withheldConditions.js';
 import { safePanelTitle, safeViewTitle } from './withheldTitles.js';
 import { answerOnPanel } from './withheldBoard.js';
 import {
@@ -182,7 +182,7 @@ function summarizeLoadedPanel(
   const rec = childSnap.result.data;
   const view = rec.view;
   // Element fields too (`items.cost`): a row is masked at every depth.
-  const withholdsPath = withheldPaths(childRuntime.definition);
+  const withholdsPath = withheldOrUnnamed(childRuntime.definition);
   const paging = view.paging.mode === 'paged' ? view.paging : undefined;
 
   let summaries: Record<string, ToolJsonValue> | undefined;

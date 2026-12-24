@@ -49,7 +49,7 @@ import {
 } from './redact.js';
 import {
   questionsOf,
-  withheldPaths,
+  withheldOrUnnamed,
   type WithholdsPath,
 } from './withheldConditions.js';
 import {
@@ -108,7 +108,7 @@ function collectRecordWarnings(params: {
     containsMarkerValue(params.detailFields, REDACTED_VALUE)
   ) {
     warnings.push(
-      'One or more sensitive fields were redacted ([REDACTED]) in this inspection output.',
+      'One or more fields were redacted ([REDACTED]) in this inspection output: sensitive ones, and any the definition does not name.',
     );
   }
   return warnings;
@@ -150,7 +150,7 @@ export function isSensitiveKanban(
 function closingQuestion(
   runtime: RecordViewRuntime,
 ): RecordViewConfig | undefined {
-  const withholds = withheldPaths(runtime.definition);
+  const withholds = withheldOrUnnamed(runtime.definition);
   return questionsOf(runtime.getSnapshot()).find(config =>
     isSensitiveKanban(config, withholds),
   );

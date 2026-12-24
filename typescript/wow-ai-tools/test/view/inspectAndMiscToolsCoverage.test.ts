@@ -555,7 +555,11 @@ describe('inspectAnalysis, inspectDashboard, inspectForm, inspectRecord, inspect
           summaries: {
             over: 'page',
             cells: {
-              amount: { function: AggregationFunction.SUM, value: 360 },
+              amount: {
+                field: 'amount',
+                function: AggregationFunction.SUM,
+                value: 360,
+              },
             },
           },
           view: {

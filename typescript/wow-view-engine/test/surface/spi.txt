@@ -49,6 +49,7 @@ value bindingsOf
 value boardFindings
 value boardWidth
 value callerStays
+value canonicalFieldPath
 value choiceOf
 value columnHidden
 value columnPinned

@@ -28,7 +28,6 @@ import {
   drillFilter,
   drillGroups,
   focusOn,
-  groupFieldsOf,
   groupFor,
   isSimpleTree,
   momentMetrics,
@@ -64,7 +63,7 @@ import {
   questionsOf,
   shownAcross,
   whyNotCarried,
-  withheldPaths,
+  withheldGroups,
 } from './withheldConditions.js';
 import { safeViewTitle, titledByTool } from './withheldTitles.js';
 import { maskedGroupRefusal } from './withheldToken.js';
@@ -413,11 +412,8 @@ export async function handleAnalysisDrillAction(
   const throughRow = isRecordObject(args.throughRow)
     ? (args.throughRow as RecordData)
     : null;
-  const withholds = withheldPaths(def);
   const masked = maskedGroupRefusal(
-    config.groups
-      .filter(group => groupFieldsOf(group).some(withholds))
-      .map(group => group.alias),
+    [...withheldGroups(def, config)],
     row,
     throughRow,
   );

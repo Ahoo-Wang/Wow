@@ -39,7 +39,11 @@ import {
 import {
   collectDefinitionFields,
   collectDerivedMetricRefs,
+  currencyPathAt,
+  currentPath,
+  fieldsByPath,
   metricSourceFields,
+  namedPaths,
 } from './definitionFields.js';
 import {
   hiddenFilterReason,
@@ -109,24 +113,47 @@ export function withheldPaths(
   definition: DataViewDefinition,
   reachable?: ReadonlyMap<string, FieldDefinition>,
 ): WithholdsPath {
-  const byPath = new Map<string, FieldDefinition>();
-  collectDefinitionFields(definition.fields, '', byPath);
-  if (reachable) {
-    for (const [name, field] of reachable) byPath.set(name, field);
-  }
-  return path => {
+  const byPath = fieldsByPath(definition, reachable);
+  const isWithheld = (path: string) => {
     const field = byPath.get(path);
     return field
       ? isWithheldIn(definition, field)
       : isMaskedFieldInDefinition(definition, path) ||
           isSensitiveFieldDefinition(undefined, path);
   };
+  return path => isWithheld(path) || isWithheld(currentPath(definition, path));
+}
+
+/** {@link withheldPaths}, and each path `definition` names nowhere: it may be another name of one. */
+export function withheldOrUnnamed(
+  definition: DataViewDefinition,
+  reachable?: ReadonlyMap<string, FieldDefinition>,
+): WithholdsPath {
+  const withholds = withheldPaths(definition, reachable);
+  const isNamed = namedPaths(definition, reachable);
+  return path => withholds(path) || !isNamed(path);
+}
+
+/** The aliases of the groups of `config` that read a field {@link withheldOrUnnamed}. */
+export function withheldGroups(
+  definition: DataViewDefinition,
+  config: Pick<AnalysisViewConfig, 'groups'>,
+  reachable?: ReadonlyMap<string, FieldDefinition>,
+): ReadonlySet<string> {
+  const withholds = withheldOrUnnamed(definition, reachable);
+  return new Set(
+    entriesOf(config.groups)
+      .filter(group => groupFieldsOf(group).some(withholds))
+      .map(group => group.alias),
+  );
 }
 
 /**
  * Returns the alias-level withholding predicate for an analysis result over
  * `definition` and `config`, resolving group fields, metric source fields, and
  * arbitrary-order transitive derived-metric references with cycle protection.
+ * A column asked beside a metric and named after it (`total__share`) is judged
+ * by that metric, and by its currency.
  */
 export function withheldAnalysisAliases(
   definition: DataViewDefinition,
@@ -134,19 +161,20 @@ export function withheldAnalysisAliases(
   reachable?: ReadonlyMap<string, FieldDefinition>,
 ): WithholdsPath {
   const fieldWithholds = withheldPaths(definition, reachable);
-  const metricWithheld = withheldAliases(config, fieldWithholds);
-  const withheldGroupAliases = new Set<string>();
-  for (const group of entriesOf(config.groups)) {
-    if (groupFieldsOf(group).some(fieldWithholds)) {
-      withheldGroupAliases.add(group.alias);
-    }
-  }
-  const metricAliases = new Set(entriesOf(config.metrics).map(m => m.alias));
+  const sourceWithheld = withheldOrUnnamed(definition, reachable);
+  const metricWithheld = withheldAliases(config, sourceWithheld);
+  const currencyWithheld = withheldCurrencies(definition, config, reachable);
+  const withheldGroupAliases = withheldGroups(definition, config, reachable);
+  const metricAliases = entriesOf(config.metrics).map(metric => metric.alias);
   return path => {
     const root = path.split('.')[0] ?? path;
     if (withheldGroupAliases.has(root)) return true;
-    if (metricAliases.has(root)) return metricWithheld(root);
-    return fieldWithholds(path);
+    if (metricAliases.includes(root)) return metricWithheld(root);
+    const beside = metricAliases.filter(alias => root.startsWith(`${alias}__`));
+    return (
+      fieldWithholds(path) ||
+      beside.some(alias => metricWithheld(alias) || currencyWithheld(alias))
+    );
   };
 }
 
@@ -158,20 +186,14 @@ export function withheldAnalysisAliases(
 export function withheldCurrencies(
   definition: DataViewDefinition,
   config: Pick<AnalysisViewConfig, 'metrics'>,
-  reachable: ReadonlyMap<string, FieldDefinition> = new Map(),
+  reachable?: ReadonlyMap<string, FieldDefinition>,
 ): (alias: string) => boolean {
   const withholds = withheldPaths(definition, reachable);
-  const fields = new Map<string, FieldDefinition>();
-  collectDefinitionFields(definition.fields, '', fields);
-  for (const [name, field] of reachable) fields.set(name, field);
-  const isWithheld = withheldAliases(config, path => {
-    const numeric = fields.get(path)?.numeric;
-    const beside = path.slice(0, path.lastIndexOf('.') + 1);
-    return (
-      numeric?.type === 'money' &&
-      numeric.currencyField !== undefined &&
-      withholds(`${beside}${numeric.currencyField}`)
-    );
+  const fields = fieldsByPath(definition, reachable);
+  const isWithheld = withheldAliases(config, named => {
+    const path = currentPath(definition, named);
+    const currency = currencyPathAt(path, fields.get(path));
+    return currency !== undefined && withholds(currency);
   });
   return alias =>
     entriesOf(config.metrics).some(metric => metric.alias === alias) &&
@@ -188,7 +210,7 @@ export function withheldMetricConditions(
   config: Pick<AnalysisViewConfig, 'metrics'>,
   reachable?: ReadonlyMap<string, FieldDefinition>,
 ): (column: object) => boolean {
-  const withholds = withheldPaths(definition, reachable);
+  const withholds = withheldOrUnnamed(definition, reachable);
   const metrics = entriesOf(config.metrics);
   const holds = (metric: AnalysisMetric): boolean => {
     const { filter } = metric as { readonly filter?: unknown };
@@ -527,7 +549,7 @@ function boardHoldsWithheld(
 
 /** Whether a view's own conditions or scope hold a value it withholds. */
 function viewHoldsWithheld(view: ViewRuntime<DataViewConfig>): boolean {
-  const withholds = withheldPaths(view.definition);
+  const withholds = withheldOrUnnamed(view.definition);
   return (
     heldConditions(view.getSnapshot().applied, withholds).length > 0 ||
     leavesIn(view.scopeFilter, withholds).length > 0

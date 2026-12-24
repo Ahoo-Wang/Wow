@@ -14,9 +14,11 @@
 import type {
   AnalysisDerivedExpression,
   AnalysisMetric,
+  DataViewDefinition,
   FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
 import {
+  canonicalFieldPath,
   expressionFieldsOf,
   isWithheldField,
 } from '@ahoo-wang/wow-view-engine/spi';
@@ -39,6 +41,63 @@ export function collectDefinitionFields(
     }
   }
   return out;
+}
+
+/** The fields of `definition` by path, and those in `reachable` by theirs. */
+export function fieldsByPath(
+  definition: DataViewDefinition,
+  reachable: ReadonlyMap<string, FieldDefinition> = new Map(),
+): ReadonlyMap<string, FieldDefinition> {
+  const byPath = collectDefinitionFields(definition.fields);
+  for (const [path, field] of reachable) byPath.set(path, field);
+  return byPath;
+}
+
+/**
+ * `path` as `definition` names it now: a question and its answer still name a
+ * field as it was named before its source's descriptor came.
+ */
+export function currentPath(
+  definition: DataViewDefinition,
+  path: string,
+): string {
+  return canonicalFieldPath(path, definition.narrowing?.renamed ?? {});
+}
+
+/** Where a record holds the currency of the money `field` reads at `path`. */
+export function currencyPathAt(
+  path: string,
+  field: FieldDefinition | undefined,
+): string | undefined {
+  const numeric = field?.numeric;
+  return numeric?.type === 'money' && numeric.currencyField !== undefined
+    ? `${path.slice(0, path.lastIndexOf('.') + 1)}${numeric.currencyField}`
+    : undefined;
+}
+
+/**
+ * Whether `definition` names a path, by its name now or the one before
+ * ({@link currentPath}): as a field or the currency of one, as what holds a
+ * field, or as a part of a field it names no part of.
+ */
+export function namedPaths(
+  definition: DataViewDefinition,
+  reachable?: ReadonlyMap<string, FieldDefinition>,
+): (path: string) => boolean {
+  const above = (path: string) =>
+    path.split('.').map((_, at, all) => all.slice(0, at).join('.'));
+  const names = new Set<string>();
+  for (const [path, field] of fieldsByPath(definition, reachable)) {
+    names.add(path);
+    const currency = currencyPathAt(path, field);
+    if (currency !== undefined) names.add(currency);
+  }
+  const holders = new Set([...names].flatMap(above));
+  const isNamed = (path: string) =>
+    names.has(path) ||
+    holders.has(path) ||
+    above(path).some(at => names.has(at) && !holders.has(at));
+  return path => isNamed(path) || isNamed(currentPath(definition, path));
 }
 
 /**

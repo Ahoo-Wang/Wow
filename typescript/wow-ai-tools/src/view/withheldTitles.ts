@@ -31,7 +31,7 @@ import {
   HAVING_OPERANDS,
   heldConditions,
   leavesIn,
-  withheldPaths,
+  withheldOrUnnamed,
   type HeldCondition,
 } from './withheldConditions.js';
 
@@ -103,7 +103,7 @@ function saysHeld(
 }
 
 function heldIn(runtime: ViewRuntime<DataViewConfig>): HeldCondition[] {
-  const withholds = withheldPaths(runtime.definition);
+  const withholds = withheldOrUnnamed(runtime.definition);
   return [
     ...heldConditions(runtime.getSnapshot().applied, withholds),
     ...leavesIn(runtime.scopeFilter, withholds).map(asHeld),
@@ -146,7 +146,7 @@ export function listedTitleWithheld(
   if (config === undefined || config.kind === 'dashboard') return true;
   return saysHeld(
     title,
-    heldConditions(config, withheldPaths(definition)),
+    heldConditions(config, withheldOrUnnamed(definition)),
     definition,
   );
 }
@@ -245,7 +245,7 @@ export function safePanelTitle(
   const held = [
     ...(config === undefined
       ? []
-      : heldConditions(config, withheldPaths(definition))),
+      : heldConditions(config, withheldOrUnnamed(definition))),
     ...fromBoard,
   ];
   return saysHeld(title, held, definition) ? definition.title : title;
