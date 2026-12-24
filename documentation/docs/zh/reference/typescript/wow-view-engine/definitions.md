@@ -92,7 +92,7 @@ export interface DefineViewSpec {
 | `kind` | 描述留有选择余地时的类型：可复制的引用 id、当作类别读的字符串。不写时由描述的值类型决定 |
 | `cell` | 单元格的读法：`string`、`number`、`boolean`、`date`、`datetime`、`enum`、`status`、`tags`、`link`、`text`、`copyable` |
 | `operators` | 提供的比较，必须是该路径比较的子集，超出是警告 `definition.field.operator-wider` |
-| `sortable` | `false` 不在能排序的路径上提供排序；`true` 而路径不能排序是警告 `definition.field.sort-wider` |
+| `sortable` | `false` 不在能排序的路径上提供排序；`true` 而路径不能排序是警告 `definition.field.sort-wider`。按名称显示的引用字段（`more.remote`）只有在设为 `true` 时才提供排序，按存储的 id 排序 |
 | `summary` | 表尾提供的汇总，在路径能喂的函数之内，超出是警告 `definition.field.summary-wider` |
 | `options` | 类别的取值，按列出的顺序，各带措辞与色调，`false` 隐藏一个。描述不给取值的路径上，这就是宿主自己的封闭列表。数字取值的类别写成 `[值, 措辞]` 列表，因为对象的整数键会被 JavaScript 排到前面 |
 | `elements`、`elementTitle` | 数组的条目：它们的字段按条目内的路径写，路径必须是描述列出的元素 |

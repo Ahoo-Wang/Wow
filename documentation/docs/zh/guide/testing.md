@@ -74,6 +74,7 @@ class AccountSpec {
 | `givenReservation(namespace, key, owner)` | 把一个预留键交给同一类型的另一个聚合，于是预留它的命令会被拒绝。 |
 | `givenCommands(vararg commands, target, headers, operator, caller)` | 把这些命令作为场景的准备发出；被拒绝或抛出异常的命令会让规格失败，并指出是哪一条。 |
 | `whenCommand(command, target, requestId, expectedVersion, headers, operator, caller) { … }` | 把命令送进内核，并在块中检查它的结果。`caller`（默认为 `aggregateSpec(model, caller = …)` 给出的调用方）像命令网关那样，给出命令的作用域、操作人和应用；`target`（`TargetScope`）像 `Wow-Scope` 那样指定调用方去往的租户、作用域或两者。网关会拒绝的调用方让规格直接失败，并给出网关的答复：租户不是规格的租户的调用方（`400 wow.command.malformed`），或没有 `crossScope` 却指定了 `target` 的调用方（`403 wow.auth.forbidden`）。没有调用方的命令属于匿名调用方，和没有调用方的请求一样，所以指定了 `target` 的这种命令也同样让规格失败。请求 ID、聚合的 ID，或租户、所有者、空间的 ID 超过网关所接受的长度时，规格按网关自己的检查以 `400 wow.command.malformed` 失败。可以跨作用域的调用方在它指定的 `target` 中行事。`aggregateSpec(model, fixedTenant = …)` 给出类型的固定租户（[固定的租户](./ownership#a-fixed-tenant)）：聚合在这个租户里，任何租户的调用方的命令都送到那里。`headers` 可以添加请求事实，但不能写 `app_id`，它只由调用方给出：`headers` 里写了它的规格直接失败，有没有调用方都一样，因为网关从不记录请求自己写的 `app_id`。 |
+| `whenConflicted(command, competing = emptyList(), conflicts = 1, target, requestId, expectedVersion, headers, operator, caller) { … }` | 发送命令，并在前 `conflicts` 次追加尝试上制造版本冲突（给出 `competing` 时，在第一次尝试前将其作为竞争流提交），以此验证 `onAppendFailure` 补偿以及换用新 `attemptKey()` 的重新决策；命令从未走到追加阶段时失败。 |
 | `asCaller(caller) { … }` | 以另一个调用方发出块中的命令，与 `whenCommand` 的调用方一样经过准入：另一个租户的调用方让规格失败。 |
 | `advanceTime(duration) { … }` | 拨动时钟，并把聚合给自己定时、到那时已到期的每条命令发给它；块检查最后一条。 |
 | `expectNothingDue(within)` | 拨动时钟；到那时若有聚合给自己定时的命令到期，就失败。 |
@@ -100,6 +101,8 @@ class AccountSpec {
 | `expectRejected(code) { … }` | 以这个错误码被拒绝，无论是返回的还是抛出的（`reject`，或领域自身抛出的 `require`）；块检查这个拒绝。 |
 | `expectError<T> { … }` | 决定函数抛出了 `T`。 |
 | `expectNoError()` | 没有抛出异常，命令也没有被拒绝。 |
+| `expectCompensated(times = null) { … }` | 命令至少有一次尝试执行了它的 `onAppendFailure` 补偿（给出 `times` 时恰好执行 `times` 次），且块中的检查对其副作用成立。 |
+| `expectContended(attempts = null)` | 命令的每次尝试都遇到版本冲突，耗尽了内核的重试上限（给出 `attempts` 时恰好经过 `attempts` 次尝试）。 |
 | `expectState { … }` | 块中的检查在命令之后的状态上成立。 |
 | `expectState(expected)` | 命令之后的状态逐字段等于 `expected`；不一致时列出每一处差异。 |
 | `expectResult(key, value)`、`results` | 命令已提交，且决定函数为调用方放入了这个值（`putResult`）；`results` 读取全部结果，命令什么都没提交时读取它会失败，因为只有已提交的命令才带着结果回答。 |

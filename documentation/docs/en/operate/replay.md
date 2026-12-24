@@ -12,10 +12,10 @@ The log is the only fact. Snapshots, read models, the warehouse and search index
 
 A projection's position is its subscription's checkpoint, so a read model is rebuilt by giving the projection a subscription without one:
 
-1. Deploy the changed projection under a new name (a new class, or `@Name`), writing to a new table or index. A projection without a checkpoint starts at the beginning of the log and fills its store with the history; `wow.subscriptions.[<context>.<processor.function>].start` can start it at an instant instead: at the first entry of each partition committed at or after it, handling every entry after that one, whatever its commit time. Finding it reads the partition from the beginning once, on the first start, without handling what it reads.
+1. Deploy the changed projection under a new name (a new class, or `@Name`), writing to a new table or index. A projection without a checkpoint starts at the beginning of the log and fills its store with the history; `wow.subscriptions.[<context>.<processor.function>].start` can start it at an instant instead: at the first entry of each partition written at or after it, handling every entry after that one, whatever its written time. Finding it reads the partition from the beginning once, on the first start, without handling what it reads.
 2. Wait until it has caught up: its `wow.subscription.backlog` falls to zero and `wow.subscription.progress` reaches 1.
 3. Switch the reads to the new store.
-4. Remove the old projection, and drop its store.
+4. Remove the old projection, and drop its store. Because a removed subscription is a breaking change in the Manifest, run `updateWowManifestBaseline -Pwow.manifest.allowBreaking` to record the removal once the listed breaks are that one alone.
 
 The old and the new read model run side by side until the switch, so the reads never see a half-built model. A reactor or a saga is never replayed this way: a new one starts at the end of the log, so deploying it does not repeat effects or commands for the past.
 
@@ -67,7 +67,7 @@ Each snapshot table has a generation in its record, 1 from its first claim. Rais
 1. **Delete the table, or leave it deleted.** On Elasticsearch, delete its concrete index `<name>--1`, which Elasticsearch deletes through no alias ([Elasticsearch](./elasticsearch#rebuild)). A kept table is not emptied: the backfill writes every aggregate of the log at its latest version over an older row, and leaves as it is a row the log does not exceed or one of an aggregate the log does not hold. Delete it when it may hold what the log does not: a log restored to an earlier point, a table copied from another environment. One restored from a backup is not a way out on its own: the nodes passed the type's entries over while it was refused ([Backup and restore](./backup#what-to-back-up)).
 2. **Raise its key** above the generation in the error: `wow.aggregates.[<context>.<aggregate>].snapshot.generation` for the type's own table, `.query.snapshot.generation` for its query copy. Both are 1 by default, so the first time it is 2.
 3. **Restart the nodes one by one.** The first node that starts at the raised generation makes the table again, as a first claim does, then resets its record: not removed, filled by a backfill, at the new generation. The revision, and whether it is rebuilding, stay as they were. Until the backfill catches up, the type's queries answer `rebuilding`.
-4. **The table answers again** once its backfill is marked caught up. **The procedure is finished** when every node runs at the raised generation. A node still configured lower says so in its own log, once, at its start or at its next round after another node renewed the table: the record's generation stands, naming both.
+4. **The table answers again** once its backfill is marked caught up and has no parked aggregate either — retry or skip each. **The procedure is finished** when every node runs at the raised generation. A node still configured lower says so in its own log, once, at its start or at its next round after another node renewed the table: the record's generation stands, naming both.
 
 What it assumes and what it leaves:
 
