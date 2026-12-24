@@ -88,6 +88,8 @@ curl -X POST https://gateway.example.com/bank/account/alice/deposit \
 | `same-request` | 在 `Retry-After` 之后，用同一个 `Wow-Request-Id` 再发 |
 | `new-request` | 在 `Retry-After` 之后，作为新请求再发 |
 
+这适用于每次答复都收到了的命令。丢失过一次答复之后，重试得到的答复可能只说重试本身：只有 `result` 停在 `committed` 且 `retry` 不是 `same-request`，或者 `wow.command.request-voided`，才说明第一次怎么样了。在那之前命令可能已经提交，改好后换新 ID 再发就会做两遍：先查聚合的状态（[安全地重试](./http#retry-safely)）。即使是这样的 `result`，有两种说明命令仍然有效：`wow.subscription.parked`，命令只是被挡住了；以及 `commandId` 不等于 `correlationId`，[失败的是命令之后的一步](./calling-services#when-what-failed-came-after-the-command)。
+
 调用方最常遇到的错误码：
 
 | 错误码 | 状态 | 含义 |

@@ -13,7 +13,7 @@
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { CommandResultStatus, FunctionKind } from "@ahoo-wang/wow-client";
+import { CommandResultStatus, FunctionKind, Stage } from "@ahoo-wang/wow-client";
 import { describe, expect, it } from "vitest";
 import { CHECKOUT_TO_PAID } from "@/shop/checkout";
 import checkoutToPaid from "@/test/checkout-to-paid.sse?raw";
@@ -399,6 +399,180 @@ describe("the basket", () => {
     expect(checkouts[1].headers["wow-request-id"]).toBe(
       checkouts[0].headers["wow-request-id"],
     );
+  });
+
+  it.each([
+    ["a gateway in the service's place", "Request.Invalid", { status: 400, json: { code: "Request.Invalid" } }],
+    [
+      "admission",
+      "wow.command.invalid",
+      problemAnswer(400, "Command invalid", "wow.command.invalid", {
+        retry: "none",
+        result: result({
+          status: CommandResultStatus.REJECTED,
+          hop: { stage: Stage.ACCEPTED, context: "eshop-basket" },
+        }),
+      }),
+    ],
+    // The stream's head is out once the command is accepted: what comes after is its last result.
+    [
+      "a stream that ends in a refusal at admission",
+      "wow.command.malformed",
+      {
+        events: [
+          result({
+            status: CommandResultStatus.REJECTED,
+            hop: { stage: Stage.ACCEPTED, context: "eshop-basket" },
+            error: { code: "wow.command.malformed", message: "Not read" },
+          }),
+        ],
+      },
+    ],
+    [
+      "a stream that ends unknown",
+      "wow.command.unknown",
+      {
+        events: [
+          result({
+            status: CommandResultStatus.FAILED,
+            hop: CHECKOUT_TO_PAID[0].hop,
+            error: { code: "wow.command.unknown", message: "Not known" },
+          }),
+        ],
+      },
+    ],
+    [
+      "a stream that ends at a store out of reach",
+      "wow.storage.unavailable",
+      {
+        events: [
+          result({
+            status: CommandResultStatus.FAILED,
+            hop: CHECKOUT_TO_PAID[0].hop,
+            error: { code: "wow.storage.unavailable", message: "Not reached" },
+          }),
+        ],
+      },
+    ],
+  ])("keeps the request of a lost checkout when %s answers (#10541, #10749)", async (_who, code, answer) => {
+    const lost = hops(3)
+      .map((event) => `event:${event.hop.stage.toLowerCase()}\ndata:${JSON.stringify(event)}\n\n`)
+      .join("");
+    const answers: ReturnType<Parameters<typeof basket>[0]>[] = [
+      { stream: lost },
+      answer,
+      { events: hops(15) },
+    ];
+    const { transport, received } = basket(() => answers.shift()!);
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    const sameRequest = { name: "Check out again as the same request" };
+    await userEvent.click(await screen.findByRole("button", sameRequest));
+    expect(await screen.findByText(code)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", sameRequest));
+    expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
+    const ids = received
+      .filter((r) => r.path.endsWith("checkout-basket"))
+      .map((r) => r.headers["wow-request-id"]);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(1);
+  });
+
+  it("offers the same request after a first checkout whose stream ends unknown (#10749)", async () => {
+    const answers: ReturnType<Parameters<typeof basket>[0]>[] = [
+      {
+        events: [
+          result({
+            status: CommandResultStatus.FAILED,
+            hop: CHECKOUT_TO_PAID[0].hop,
+            requestId: "checkout-1",
+            error: { code: "wow.command.unknown", message: "Not known" },
+          }),
+        ],
+      },
+      { events: hops(15) },
+    ];
+    const { transport, received } = basket(() => answers.shift()!);
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Check out again as the same request" }),
+    );
+    expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
+    const [, again] = received.filter((r) => r.path.endsWith("checkout-basket"));
+    expect(again.headers["wow-request-id"]).toBe("checkout-1");
+  });
+
+  it.each([
+    [
+      "a status of a later release",
+      { ...hops(1)[0], status: "deferred" as CommandResultStatus },
+    ],
+    [
+      "a wait that ran out before the commit",
+      result({
+        status: CommandResultStatus.FAILED,
+        hop: { stage: Stage.ACCEPTED, context: "eshop-basket" },
+        requestId: "checkout-1",
+        error: { code: "wow.wait.timeout", message: "Not in time" },
+      }),
+    ],
+  ])("offers the same request after a checkout and its retry that end with %s (#10749)", async (_what, last) => {
+    const answers: ReturnType<Parameters<typeof basket>[0]>[] = [
+      { events: [last] },
+      { events: [last] },
+      { events: hops(15) },
+    ];
+    const { transport, received } = basket(() => answers.shift()!);
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    const sameRequest = { name: "Check out again as the same request" };
+    await userEvent.click(await screen.findByRole("button", sameRequest));
+    await userEvent.click(await screen.findByRole("button", sameRequest));
+    expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
+    const [, ...again] = received.filter((r) => r.path.endsWith("checkout-basket"));
+    expect(again.map((r) => r.headers["wow-request-id"])).toEqual([last.requestId, last.requestId]);
+  });
+
+  it("offers no second checkout once a retry reached its commit, though its wait ran out", async () => {
+    const lost = hops(1)
+      .map((event) => `event:${event.hop.stage.toLowerCase()}\ndata:${JSON.stringify(event)}\n\n`)
+      .join("");
+    const timedOut = result({
+      status: CommandResultStatus.FAILED,
+      hop: CHECKOUT_TO_PAID[2].hop,
+      error: { code: "wow.wait.timeout", message: "Not in time" },
+    });
+    const answers: ReturnType<Parameters<typeof basket>[0]>[] = [
+      { stream: lost },
+      { events: [...hops(2), timedOut] },
+    ];
+    const { transport } = basket(() => answers.shift()!);
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    const sameRequest = { name: "Check out again as the same request" };
+    await userEvent.click(await screen.findByRole("button", sameRequest));
+    expect(await screen.findByText("wow.wait.timeout")).toBeInTheDocument();
+    expect(screen.queryByRole("button", sameRequest)).toBeNull();
+  });
+
+  it("keeps the request of a first checkout lost before its first hop (#10541)", async () => {
+    const answers: ReturnType<Parameters<typeof basket>[0]>[] = [
+      { status: 502, json: { code: "BAD_GATEWAY" } },
+      { events: hops(15) },
+    ];
+    const { transport, received } = basket(() => answers.shift()!);
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Check out again as the same request" }),
+    );
+    expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
+    const ids = received
+      .filter((r) => r.path.endsWith("checkout-basket"))
+      .map((r) => r.headers["wow-request-id"]);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(1);
   });
 
   it("shows the problem of a checkout refused at admission", async () => {

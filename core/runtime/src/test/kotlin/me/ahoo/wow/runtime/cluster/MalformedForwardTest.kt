@@ -33,7 +33,8 @@ class MalformedForwardTest : ClusterTestCase() {
 
     private fun CommandResult.assertRefused() {
         status.assert().isEqualTo(CommandResult.Status.REJECTED)
-        hop.assert().isEqualTo(Hop.committed(CONTEXT))
+        // As admission: the request id was not looked up, so it says nothing of an earlier attempt (#10749).
+        hop.assert().isEqualTo(Hop.accepted(CONTEXT))
         error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         error!!.message.assert().isEqualTo("The body is not a bank.account.Deposit.")
         error!!.violations.assert()

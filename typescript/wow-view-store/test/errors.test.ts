@@ -15,6 +15,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CommandRejectedError,
   CommandResultStatus,
+  readProblem,
+  Stage,
   WowProblemError,
 } from '@ahoo-wang/wow-client';
 import { commandResultOf } from '@ahoo-wang/wow-client/testing';
@@ -27,6 +29,7 @@ import {
   request,
 } from '../src/errors.js';
 import { Remembered } from '../src/remembered.js';
+import { refusedAt } from './support.js';
 
 function answered(status: number, code?: string): Failure {
   return new Failure(
@@ -83,8 +86,59 @@ describe('the V10 store reads a failure', () => {
 
   it('reads a 404 without a code as a route the service does not serve', () => {
     expect(answered(404).code).toBe('UNSUPPORTED');
+    // A gateway's own code is none of the service's (#10541).
+    const routeless = { type: 'about:blank', title: 'x', status: 404 };
+    expect(
+      new Failure(
+        new Error('failed'),
+        new WowProblemError({ ...routeless, code: 'NOT_FOUND' }),
+      ).code,
+    ).toBe('UNSUPPORTED');
     expect(answered(404, 'later.unknown-code').code).toBe('NOT_FOUND');
   });
+
+  it.each<[number, object, true | undefined]>([
+    [400, { code: 'Request.Invalid' }, true],
+    [404, { code: 'NOT_FOUND' }, true],
+    [422, {}, true],
+    [401, { code: 'wow.auth.unauthenticated' }, true],
+    // At admission, before the request id is looked up, and past it.
+    [400, refusedAt(Stage.ACCEPTED, 'wow.command.invalid'), true],
+    [403, refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden'), true],
+    [400, refusedAt(Stage.COMMITTED, 'view-store.invalid'), undefined],
+    [403, refusedAt(Stage.COMMITTED, 'wow.aggregate.forbidden'), undefined],
+    // Each may have been carried out: a lost forward, a gateway's, a route's that threw.
+    [503, { code: 'wow.command.unknown' }, undefined],
+    [504, { code: 'wow.wait.timeout' }, undefined],
+    [502, { code: 'BAD_GATEWAY' }, undefined],
+    [500, { type: 'about:blank', retry: 'none' }, undefined],
+    // Each committed nothing: a closing node, a store out of reach, contended writers, a busy node and a rate limit,
+    // CoSec's among them.
+    // The aggregate's rejection that asks for a new request settles the write (#10749).
+    [
+      409,
+      {
+        ...refusedAt(Stage.COMMITTED, 'view-store.busy'),
+        retry: 'new-request',
+      },
+      undefined,
+    ],
+    [503, { code: 'wow.node.closing' }, true],
+    [503, { code: 'wow.storage.unavailable' }, true],
+    [409, { code: 'wow.command.contended' }, true],
+    [429, { code: 'wow.command.busy' }, true],
+    [429, { code: 'wow.request.rate-limited', retry: 'new-request' }, true],
+    [429, { code: 'TOO_MANY_REQUESTS' }, true],
+  ])(
+    'says when a %i %j says nothing of an earlier attempt (#10541, #10749)',
+    async (status, members, undecided) => {
+      const body = JSON.stringify(members);
+      const read = await failureOf(
+        new WowProblemError(await readProblem(new Response(body, { status }))),
+      );
+      expect(read.toStoreError().undecided).toBe(undecided);
+    },
+  );
 
   it('holds the problem’s code and whether the service answered', () => {
     expect(answered(503, 'wow.storage.unavailable').held()).toMatchObject({
@@ -129,6 +183,7 @@ describe('the V10 store reads a failure', () => {
     const without = await failureOf(new CommandRejectedError(result));
     expect(without.problem).toBeUndefined();
     expect(without.problemCode).toBe('view-store.app-required');
+    expect(without.toStoreError()).not.toHaveProperty('undecided');
     expect(without.reached).toBe(true);
     expect(without.message).toContain('rejected the command');
   });

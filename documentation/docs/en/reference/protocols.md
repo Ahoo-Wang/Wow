@@ -434,7 +434,7 @@ A hop that completes sends a signal straight to the internal port of the node th
 }
 ```
 
-A node may send several signals to one node as a JSON array of them. The receiving node deduplicates a signal by its wait id, its hop, its command and the function that produced its result (its context and subscription). It answers 400 to a body that is not signals, or holds a signal of a format it does not read, and 413 to one larger than its internal port takes (`spring.http.codecs.max-in-memory-size`): the sender sends a batch refused as malformed again one signal a request, and one refused as too large by halves, so that a signal the node cannot take costs only itself.
+A node may send several signals to one node as a JSON array of them. The receiving node deduplicates a signal by its wait id, its hop, its command and the function that produced its result (its context and subscription). A rejection at `ACCEPTED`, which a command topic's reader gives a command it refuses before it looks the request id up, is no copy of the `ACCEPTED` the wait reached: it ends the wait. The node answers 400 to a body that is not signals, or holds a signal of a format it does not read, and 413 to one larger than its internal port takes (`spring.http.codecs.max-in-memory-size`): the sender sends a batch refused as malformed again one signal a request, and one refused as too large by halves, so that a signal the node cannot take costs only itself.
 
 ## Cluster channel
 
@@ -443,7 +443,7 @@ The nodes of one service forward commands to each other on their internal ports,
 | Message | Fields |
 | --- | --- |
 | Forward | `{format, command, transport, deadline}`: the [command](#commands-on-a-topic) in its wire form, the transport data (the wait context of an open wait and the trace propagation fields, null when there is neither) and the absolute deadline. |
-| Reply | `{format, result, reached, refused}`: either the owner's `result` at `COMMITTED` with the later hops it `reached` at once, or `refused` with one of `not-owner`, `expired`, `unknown-type`, `too-large`, `unknown-format` (the forward, or a format it carries, is one the node does not read) and `malformed` (a body the node cannot read as a forward). |
+| Reply | `{format, result, reached, refused}`: either the owner's `result` at `COMMITTED` with the later hops it `reached` at once, its `result` at `ACCEPTED` (`wow.command.malformed`) when it cannot read the body as the command's type, or `refused` with one of `not-owner`, `expired`, `unknown-type`, `too-large`, `unknown-format` (the forward, or a format it carries, is one the node does not read) and `malformed` (a body the node cannot read as a forward). |
 | Parked | `{format, subscription, ref, partition}`: a node that parked an aggregate tells the partition's owner, which then holds the aggregate's later entries back at once. When it is lost, the owner finds the parked entry at its next scan of the failure ledger. |
 
 A node answers every forward it does not run with a refusal, never with a 400, so its sender knows it was not executed. A forward refused before its deadline is executed by the sending node itself; one refused after it is not executed at all. A reply of a format the sender does not read leaves the outcome unknown to it, as no reply does. A forward that was sent and got no reply by its deadline and the 2 seconds after it is not executed by the sender either: the sender answers that the outcome is unknown, and the caller retries with the same request id.

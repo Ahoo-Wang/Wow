@@ -324,9 +324,11 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
 
 /**
  * Whether a descriptor read failed because nothing serves it: a 404 or 405
- * with no Wow code, as a gateway answers a method or route it does not pass
- * on. A Wow service answers its own refusals with a code, and those, a 5xx
- * and a failure no server answered still fail the read.
+ * with no code, as a gateway answers a method or route it does not pass on.
+ * A Wow service answers its own refusals with a code, and those, a 5xx and a
+ * failure no server answered still fail the read. So does a gateway's own
+ * code: to read without marks rounds an integer past 2^53 with nothing to
+ * tell it by.
  */
 function unserved(error: unknown): boolean {
   return (

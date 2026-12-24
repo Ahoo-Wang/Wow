@@ -116,16 +116,16 @@ export class WriteLedger {
   private readonly inFlight = new Set<string>();
   private readonly owners = new Map<string, ManagedViewRuntime>();
   /**
-   * The runtime a write's effect acts on besides its owner (`dispatch`), by
-   * `requestId`, so a retry and an overwrite complete the same operation.
+   * What each write was dispatched with, by `requestId`: a retry and an
+   * overwrite complete the same operation, and an overwrite asks the
+   * system-board rule at the scope the first attempt did.
    */
-  private readonly targets = new Map<string, ManagedViewRuntime>();
+  private readonly options = new Map<string, DispatchOptions>();
   /**
-   * The scope of the instance a save writes, by `requestId`, so an
-   * overwrite asks the system-board rule at the scope the first attempt
-   * did.
+   * The request ids an attempt of which may have been carried out, until an
+   * answer settles it: a refusal that is `undecided` leaves these unknown.
    */
-  private readonly scopes = new Map<string, ViewScope>();
+  private readonly open = new Set<string>();
   private readonly nextRequestId: () => string;
   /** Whose writes these are: another object once `forget` was called. */
   private calls: object = {};
@@ -214,18 +214,20 @@ export class WriteLedger {
     this.settled.clear();
     this.inFlight.clear();
     this.owners.clear();
-    this.targets.clear();
-    this.scopes.clear();
+    this.options.clear();
+    this.open.clear();
     this.feed.changed();
   }
 
   /** Replays the original intent under its original `requestId`. */
   async retryWrite(target: WriteTarget): Promise<WriteResult> {
     const { requestId, state } = this.requireWrite(target);
-    return this.replay(state.payload, requestId, this.owners.get(requestId), {
-      target: this.targets.get(requestId),
-      scope: this.scopes.get(requestId),
-    });
+    return this.replay(
+      state.payload,
+      requestId,
+      this.owners.get(requestId),
+      this.options.get(requestId) ?? {},
+    );
   }
 
   /**
@@ -267,10 +269,7 @@ export class WriteLedger {
       );
 
     const runtime = this.owners.get(requestId);
-    const options: DispatchOptions = {
-      target: this.targets.get(requestId),
-      scope: this.scopes.get(requestId),
-    };
+    const options = this.options.get(requestId);
     this.settle(requestId, 'resolved');
     if (choice === 'reload') return this.reload(state, runtime);
     return this.dispatch(
@@ -292,7 +291,7 @@ export class WriteLedger {
     payload: WritePayload,
     retryId: string | undefined,
     runtime: ManagedViewRuntime | undefined,
-    { target, scope }: DispatchOptions,
+    options: DispatchOptions,
     before?: () => Promise<void>,
   ): Promise<WriteResult> {
     // One write at a time per target. Two saves of one view would carry the
@@ -318,8 +317,7 @@ export class WriteLedger {
       const requestId = retryId ?? this.nextRequestId();
       const context: WriteOptions = { requestId };
       if (runtime) this.owners.set(requestId, runtime);
-      if (target) this.targets.set(requestId, target);
-      if (scope) this.scopes.set(requestId, scope);
+      this.options.set(requestId, options);
       let result: WriteResult;
       try {
         result = await this.send(payload, context);
@@ -337,6 +335,10 @@ export class WriteLedger {
         if (payload.action === 'delete' && state.kind === 'conflict')
           this.host.noteInstance(state.remote as ViewInstance);
         this.writes.set(requestId, state);
+        const undecided = isViewStoreError(error) ? error.undecided : undefined;
+        if (state.kind !== 'unknown' || undecided === false)
+          this.open.delete(requestId);
+        else if (!undecided) this.open.add(requestId);
         this.feed.changed();
         if (runtime && this.mayShow(runtime, payload, requestId))
           runtime.setWrite(state);
@@ -345,7 +347,7 @@ export class WriteLedger {
       if (this.calls !== calls) return result;
       // Once the store has confirmed the write, its landing never answers for
       // the write (#8208): only `send` failures enter the store-error catch.
-      applyWriteEffect(this.host, payload, result, runtime, target);
+      applyWriteEffect(this.host, payload, result, runtime, options.target);
       this.settle(requestId, 'landed');
       return result;
     } finally {
@@ -441,7 +443,9 @@ export class WriteLedger {
       // raising a `ViewStoreError`.
       return { kind: 'unknown', requestId, payload };
 
-    switch (error.code) {
+    // It says nothing of an attempt before it, which may have been carried out.
+    const open = error.undecided && this.open.has(requestId);
+    switch (open ? 'UNAVAILABLE' : error.code) {
       case 'UNAVAILABLE':
         // The browser's own storage would not keep it (`storage`): nothing
         // was written, and the retry that follows writes it again once
@@ -458,7 +462,7 @@ export class WriteLedger {
         // The server answered with an error of its own: the outcome is
         // still unknown — a 5xx may come after the write — but the reader
         // is told it was the server, with its reason, not the network.
-        if (error.reachable === true)
+        if (error.reachable === true || open)
           return {
             kind: 'unknown',
             requestId,
@@ -577,8 +581,8 @@ export class WriteLedger {
     if (owner?.getSnapshot().write?.requestId === requestId)
       owner.setWrite(null);
     this.owners.delete(requestId);
-    this.targets.delete(requestId);
-    this.scopes.delete(requestId);
+    this.options.delete(requestId);
+    this.open.delete(requestId);
   }
 
   /** Records a settled outcome inside a bounded FIFO map. */

@@ -83,7 +83,7 @@ await datasets.refresh();
 - **写入**以 `Wow-Request-Id` 带上端口的请求 id，以 `If-Match` 带上修订号；服务按请求 id 对每次写入去重，
   创建也一样，所以任何标签页的重试都得到第一次的结果。把视图设为共享或个人时，会等服务把它移到新 owner 的 saga。
 - **错误**按 problem 的 `code` 读取：`ViewStoreError` 以 `detail.code` 带着它（`WowViewStoreErrorCodes`
-  列出视图存储自己的码），服务不提供的路由（没有码的 `404`）是 `UNSUPPORTED`。
+  列出视图存储自己的码），服务不提供的路由（没有服务自己的码的 `404`）是 `UNSUPPORTED`。
 - **一页的总数**是服务默认的 `BOUNDED` 计数：服务经 HTTP 拒绝精确总数。
 
 ## 文档

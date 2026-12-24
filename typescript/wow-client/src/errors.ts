@@ -19,7 +19,10 @@
  * the RFC 9457 problem helpers ({@link readProblem},
  * {@link toWowProblemError}, {@link retryOf}, {@link requestIdOf}), and the
  * cycle-safe cause-chain helpers ({@link httpStatusOf}, {@link problemOf},
- * {@link violationsMessage}, {@link isNotFoundProblem}).
+ * {@link violationsMessage}, {@link isNotFoundProblem}), and what an error
+ * says of its command: {@link mayHaveCommitted}, when its outcome is unknown,
+ * {@link settlesCommand}, when its request id is done with, and
+ * {@link failedAfterCommand}, that something after it failed.
  *
  * It loads no HTTP client code: no `CommandClient`, no query clients, no
  * Fetcher, and none of the global stream patches
@@ -27,6 +30,11 @@
  * same bindings as the root entry's, so `instanceof` and {@link requestIdOf}
  * work across both entries.
  */
+export {
+  failedAfterCommand,
+  mayHaveCommitted,
+  settlesCommand,
+} from './commandOutcome.js';
 export {
   type ExtractedWowError,
   extractWowError,

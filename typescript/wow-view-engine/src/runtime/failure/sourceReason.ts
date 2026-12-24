@@ -29,10 +29,9 @@ export interface SourceFailure {
    */
   violation?: QueryViolation;
   /**
-   * The problem's Wow `code`, as the service gave it, when it gave one. A
-   * 5xx's or a 429's is the service's only when it is a framework one (`wow.*`) or stands
-   * beside a `retry`, which every problem of a Wow service carries: any other
-   * is a gateway's own word, read as none, as wow-client reads it (#10541).
+   * The problem's Wow `code`, as the service gave it, when it gave one, read
+   * by wow-client's rule (`WowProblemError.code`): a gateway's own on a 5xx
+   * or a 429 is none (#10541).
    */
   code?: string;
   /** The HTTP status the source answered with, when there was one. */
@@ -169,6 +168,33 @@ async function bodyOf(exchange: ExchangeLike): Promise<unknown> {
   }
 }
 
+/** The prefix of a problem's `type` that names a Wow code. */
+const WOW_TYPE = 'urn:wow:error:';
+
+/**
+ * The code of a problem, by wow-client's rule (`WowProblemError.code`): its
+ * `code`, else the one its `type` names. On a 5xx or a 429 it is the
+ * service's only when it is a framework one or stands beside a `type` of
+ * Wow's or a `retry`; any other is a gateway's own word, which says nothing
+ * of what the service did (#10541). The rule is written again because the
+ * engine imports nothing of wow-client's but its DSL
+ * (`test/architecture.test.ts`); `test/sourceReason.test.ts` holds the two
+ * to one reading.
+ */
+function codeOf(body: object, status = 0): string | undefined {
+  const { code, type, retry } = body as Record<string, unknown>;
+  const named =
+    typeof type === 'string' && type.startsWith(WOW_TYPE)
+      ? type.slice(WOW_TYPE.length)
+      : undefined;
+  const read = typeof code === 'string' ? code : named;
+  const service =
+    named !== undefined ||
+    typeof retry === 'string' ||
+    read?.startsWith('wow.') === true;
+  return service || (status < 500 && status !== 429) ? read : undefined;
+}
+
 /**
  * The service's own words and violation from a problem, if it gives some:
  * its `detail`, else its `title`, else its `code`.
@@ -178,25 +204,17 @@ function toldFailure(
   status: number | undefined,
 ): SourceFailure | null {
   if (typeof body !== 'object' || body === null) return null;
-  const { detail, title, code, retry, violations } = body as Record<
-    string,
-    unknown
-  >;
-  const reason = [detail, title, code]
+  const { detail, title, code, violations } = body as Record<string, unknown>;
+  const own = codeOf(body, status);
+  const reason = [detail, title, code, own]
     .map(text => (typeof text === 'string' ? text.trim() : ''))
     .find(Boolean);
   if (!reason) return null;
   const violation = violationOf(violations, reason);
-  const own =
-    typeof code === 'string' &&
-    code !== '' &&
-    ((status !== 429 && (status ?? 0) < 500) ||
-      code.startsWith('wow.') ||
-      typeof retry === 'string');
   return {
     reason,
     ...(violation ? { violation } : {}),
-    ...(own ? { code } : {}),
+    ...(own ? { code: own } : {}),
     ...(status !== undefined ? { status } : {}),
   };
 }

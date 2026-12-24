@@ -19,7 +19,7 @@ import {
   isWowProblemError,
   type Problem,
 } from './problem.js';
-import type { Violation } from './wire.js';
+import { type Violation } from './wire.js';
 
 /** Framework error codes that explicitly represent a missing record or aggregate. */
 const NOT_FOUND_CODES: ReadonlySet<string> = new Set([

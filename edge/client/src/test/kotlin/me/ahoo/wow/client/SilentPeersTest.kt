@@ -340,7 +340,7 @@ class SilentPeersTest {
     }
 
     @Test
-    fun `the resend of a request a node went silent on should end with what it meets, its outcome still unknown`() {
+    fun `the resend of a request a node went silent on should leave its outcome unknown, whatever it meets`() {
         // The other node refuses the connection: nothing more was sent, and the outcome stays the silent node's.
         withRefusingPort { port ->
             val held = peer(Reply.HELD)
@@ -348,11 +348,12 @@ class SilentPeersTest {
             transport(RETRIES).send().code().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
             held.taken.assert().hasSize(1)
         }
-        // The other node answers a problem a retry may get past: not retried, the resend being the request's last.
+        // The other node answers a problem a retry may get past: not retried, the resend being the request's last. It
+        // says that the resend committed nothing, and nothing of what the silent node did (#10749).
         val held = peer(Reply.HELD)
         val busy = peer(Reply.problem(503, mapOf("code" to FrameworkCodes.STORAGE_UNAVAILABLE), retryAfter = "0"))
         listed = listOf(held.base, busy.base)
-        transport(RETRIES).send().code().assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+        transport(RETRIES).send().code().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         busy.taken.assert().hasSize(1)
         // The other node refuses it before handling, stopping: that says only the resend was not taken, and nothing
         // of what the silent node did, so the outcome stays unknown, never "not taken" (#6806).

@@ -204,8 +204,8 @@ class DatasetBffAutoConfigurationTest {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/wow/dataset") { exchange ->
                 exchange.use {
-                    val body = """{"status":401,"title":"Unauthorized","code":"up.expired","detail":"Expired."}"""
-                        .toByteArray()
+                    // Its `retry` is what tells a service's code from a gateway's own (#10541).
+                    val body = """{"status":401,"code":"up.expired","detail":"Expired.","retry":"none"}""".toByteArray()
                     it.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_PROBLEM_JSON_VALUE)
                     // Its challenges, every line, whatever the case of the header's name (#10061).
                     it.responseHeaders.add("www-authenticate", "Bearer realm=\"a\"")

@@ -21,11 +21,19 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { Fetcher } from '@ahoo-wang/fetcher';
-import { DevelopmentCallerHeaders, WowHeaders } from '@ahoo-wang/wow-client';
-import type {
-  ViewConfig,
-  ViewPermissions,
-  WriteOptions,
+import {
+  DevelopmentCallerHeaders,
+  Stage,
+  WowHeaders,
+} from '@ahoo-wang/wow-client';
+import {
+  emptyDashboardConfig,
+  isViewWriteError,
+  type ViewConfig,
+  ViewEngine,
+  type ViewPermissions,
+  type ViewResource,
+  type WriteOptions,
 } from '@ahoo-wang/wow-view-engine';
 import {
   WowViewStore,
@@ -43,6 +51,7 @@ import {
   BASE_URL,
   installFake,
   installGateway,
+  refusedAt,
   WRITER_ROLES,
   type Caller,
 } from './support.js';
@@ -66,6 +75,31 @@ function storeOf(caller: Caller = ALICE): WowViewStore {
 
 function write(requestId = `r-${crypto.randomUUID()}`): WriteOptions {
   return { requestId };
+}
+
+async function failedWrite(write: Promise<unknown>) {
+  const error = await write.catch((thrown: unknown) => thrown);
+  if (!isViewWriteError(error)) throw new Error(`no failed write: ${error}`);
+  return error;
+}
+
+/** A board not saved yet, and the request ids of the creates sent for it. */
+function boardUnsaved(fake: ReturnType<typeof installFake>) {
+  const definition = { id: 'boards', title: 'Boards', kind: 'dashboard' };
+  const engine = new ViewEngine({
+    resources: [{ definition } as ViewResource],
+    store: storeOf(),
+  });
+  const board = engine.create('boards', {
+    title: 'Mine',
+    audience: 'personal',
+    config: emptyDashboardConfig(),
+  });
+  const creates = () =>
+    fake.requests
+      .filter(({ path }) => path.endsWith('/create-view'))
+      .map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+  return { engine, board, creates };
 }
 
 function personal(store: WowViewStore, title = 'Mine') {
@@ -563,6 +597,43 @@ describe('the V10 WowViewStore', () => {
       );
       expect(renamed).toMatchObject({ title: 'Renamed', revision: '2' });
     });
+
+    it.each([
+      [400, { code: 'Request.Invalid' }],
+      [401, { code: 'wow.auth.unauthenticated' }],
+      [403, { code: 'BLOCKED' }],
+      [404, { code: 'view-store.not-found', retry: 'none' }],
+      [429, { code: 'wow.request.rate-limited', retry: 'new-request' }],
+    ])(
+      'is unknown, never a refusal, when both reads back are answered %i %j (#10541)',
+      async (status, members) => {
+        const fake = installFake();
+        const { engine, board, creates } = boardUnsaved(fake);
+        const answer = () => Response.json(members, { status });
+        fake.failNext(/\/state$/, answer);
+        fake.failNext(/\/view-store\/views\//, answer);
+        const unread = await failedWrite(engine.save(board));
+        expect(fake.requests).toHaveLength(3);
+        expect(unread.state).toMatchObject({
+          kind: 'unknown',
+          issue: { code: 'view.write.unavailable.server' },
+        });
+
+        // It landed: a refusal of the retry at admission does not end it.
+        const refusal = refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden');
+        fake.failNext(/create-view$/, () =>
+          Response.json(refusal, { status: 403 }),
+        );
+        const refused = await failedWrite(engine.retryWrite(unread.handle));
+        expect(refused.state.kind).toBe('unknown');
+
+        // Answered as the duplicate it is: one view, under one request id.
+        await engine.retryWrite(unread.handle);
+        expect(creates()).toHaveLength(3);
+        expect(new Set(creates()).size).toBe(1);
+        expect((await storeOf().list('boards')).items).toHaveLength(1);
+      },
+    );
   });
 
   describe('stored system views', () => {
@@ -737,6 +808,325 @@ describe('the V10 WowViewStore', () => {
 });
 
 describe('the V10 WowViewStore, a write’s revision and retry, and its list', () => {
+  it.each([
+    [400, 'Request.Invalid'],
+    [403, 'BLOCKED'],
+    [404, 'NOT_FOUND'],
+    [409, 'CONFLICT'],
+    // Refused at admission, before the service looks the request id up.
+    [400, 'wow.command.invalid'],
+    [403, 'wow.auth.forbidden'],
+  ])(
+    'has the engine keep a lost create under its request id when its retry is answered %i %s, by a gateway or at admission (#10541, #10749)',
+    async (status, code) => {
+      const fake = installFake();
+      const { engine, board, creates } = boardUnsaved(fake);
+      // The first create lands, and its answer is lost.
+      const { fetch } = globalThis;
+      vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+        const answer = await fetch(...asked);
+        if (creates().length > 1) return answer;
+        throw new TypeError('Failed to fetch');
+      });
+      const lost = await failedWrite(engine.save(board));
+      expect(lost.state.kind).toBe('unknown');
+
+      const answer = code.startsWith('wow.')
+        ? refusedAt(Stage.ACCEPTED, code)
+        : { code };
+      fake.failNext(/create-view$/, () => Response.json(answer, { status }));
+      const refused = await failedWrite(engine.retryWrite(lost.handle));
+      expect(refused.state.kind).toBe('unknown');
+
+      await engine.retryWrite(lost.handle);
+      expect(creates()).toHaveLength(3);
+      expect(new Set(creates()).size).toBe(1);
+      expect((await storeOf().list('boards')).items).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    [429, 'wow.command.busy'],
+    [429, 'TOO_MANY_REQUESTS'],
+    [503, 'wow.node.closing'],
+    [503, 'wow.storage.unavailable'],
+  ])(
+    'has the engine take a refusal at admission for the end of a create answered %i %s, which committed nothing (#10749)',
+    async (status, code) => {
+      const fake = installFake();
+      const { engine, board } = boardUnsaved(fake);
+      const answerNext = (status: number, members: object) =>
+        fake.failNext(/create-view$/, () => Response.json(members, { status }));
+      answerNext(status, { code });
+      const busy = await failedWrite(engine.save(board));
+      expect(busy.state.kind).toBe('unknown');
+
+      answerNext(403, refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden'));
+      const refused = await failedWrite(engine.retryWrite(busy.handle));
+      expect(refused.state).toMatchObject({
+        kind: 'rejected',
+        issue: { code: 'view.write.forbidden' },
+      });
+    },
+  );
+
+  it.each([
+    ['refusal of a retry, a 403 too', 403, 'wow.aggregate.forbidden'],
+    ['failure of a retry, a 500', 500, 'wow.command.failed'],
+  ])(
+    'has the engine take the service’s own %s, for the end of a lost create (#10749)',
+    async (_what, status, code) => {
+      const fake = installFake();
+      const { engine, board } = boardUnsaved(fake);
+      fake.failNext(/create-view$/, () => {
+        throw new TypeError('Failed to fetch');
+      });
+      const lost = await failedWrite(engine.save(board));
+      expect(lost.state.kind).toBe('unknown');
+
+      const settled = refusedAt(Stage.COMMITTED, code);
+      fake.failNext(/create-view$/, () => Response.json(settled, { status }));
+      const refused = await failedWrite(engine.retryWrite(lost.handle));
+      expect(refused.state.kind).toBe('rejected');
+    },
+  );
+
+  /** The reads beside a write, each with what is sent before it. */
+  const BESIDE: [
+    string,
+    (store: WowViewStore, id: string) => Promise<unknown>,
+    string[],
+  ][] = [
+    [
+      'where the view is',
+      (_store, id) => storeOf().rename(id, 'Other', '1', write()),
+      [],
+    ],
+    [
+      'where the view went, after a refusal',
+      (store, id) => store.rename(id, 'Other', '1', write()),
+      ['rename-view'],
+    ],
+    [
+      'the view a move was refused for, as it is there already',
+      (store, id) => store.changeAudience!(id, 'shared', '1', write()),
+      ['share-view'],
+    ],
+  ];
+  /** How a read fails, and what the reader is told of it. */
+  const READS: [string, () => Response, object][] = [
+    [
+      'is lost',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+      { cause: expect.any(Error) },
+    ],
+    [
+      'is answered a sign-in page',
+      () => new Response('<html>Sign in</html>'),
+      { reachable: true, cause: expect.any(SyntaxError) },
+    ],
+    [
+      'is refused for now',
+      () => problem(503, 'wow.storage.unavailable', 'Later.'),
+      { reachable: true, detail: { code: 'wow.storage.unavailable' } },
+    ],
+  ];
+
+  it.each(
+    BESIDE.flatMap(([what, act, sent]) =>
+      READS.map(
+        ([how, answer, told]) => [what, how, act, sent, answer, told] as const,
+      ),
+    ),
+  )(
+    'leaves no write open whose read of %s %s: it committed nothing (#10749)',
+    async (_what, _how, act, sent, answer, told) => {
+      const fake = installFake();
+      const store = storeOf();
+      const made = await store.create(
+        { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+        write(),
+      );
+      const before = fake.requests.length;
+      const refusal = refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden');
+      for (const command of sent)
+        fake.failNext(new RegExp(`${command}$`), () =>
+          Response.json(refusal, { status: 403 }),
+        );
+      fake.failNext(/\/view-store\/views\//, answer);
+      await expect(act(store, made.id)).rejects.toMatchObject({
+        code: 'UNAVAILABLE',
+        undecided: true,
+        ...told,
+      });
+      expect(
+        fake.requests
+          .slice(before)
+          .map(({ path }) => path.split('/').pop())
+          .filter(name => name !== made.id),
+      ).toEqual(sent);
+    },
+  );
+
+  it.each(BESIDE.filter(([, , sent]) => sent.length > 0))(
+    'says that the service settled a write whose read of %s is lost (#10749)',
+    async (_what, act, [command]) => {
+      const fake = installFake();
+      const store = storeOf();
+      const made = await store.create(
+        { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+        write(),
+      );
+      const refusal = refusedAt(Stage.COMMITTED, 'wow.aggregate.forbidden');
+      fake.failNext(new RegExp(`${command}$`), () =>
+        Response.json(refusal, { status: 403 }),
+      );
+      fake.failNext(/\/view-store\/views\//, () => {
+        throw new TypeError('Failed to fetch');
+      });
+      await expect(act(store, made.id)).rejects.toMatchObject({
+        code: 'UNAVAILABLE',
+        undecided: false,
+      });
+    },
+  );
+
+  it.each<[string, () => Response, object, boolean | undefined]>([
+    [
+      'refused at admission',
+      () =>
+        Response.json(refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden'), {
+          status: 403,
+        }),
+      { code: 'FORBIDDEN' },
+      undefined,
+    ],
+    [
+      'answered by a closing node',
+      () => problem(503, 'wow.node.closing', 'Closing.'),
+      { code: 'UNAVAILABLE' },
+      false,
+    ],
+    [
+      'lost',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+      { code: 'UNAVAILABLE' },
+      undefined,
+    ],
+  ])(
+    'keeps what settled a write when it is sent on to where the view is now, and %s there (#10749)',
+    async (_what, answer, error, undecided) => {
+      const fake = installFake();
+      const store = storeOf();
+      const made = await personal(store);
+      // Another tab shares it; the write goes to the owner it had, then to where it is.
+      await storeOf().changeAudience!(
+        made.id,
+        'shared',
+        made.revision,
+        write(),
+      );
+      const gone = refusedAt(Stage.COMMITTED, 'wow.aggregate.not-found');
+      fake.failNext(/rename-view$/, () => Response.json(gone, { status: 404 }));
+      fake.failNext(/rename-view$/, answer);
+      const refused = await store
+        .rename(made.id, 'Other', made.revision, write())
+        .catch((thrown: unknown) => thrown);
+      expect(refused).toMatchObject(error);
+      expect((refused as { undecided?: boolean }).undecided).toBe(undecided);
+    },
+  );
+
+  it('says that a share the service had settled met another’s change (#10749)', async () => {
+    const fake = installFake();
+    const store = storeOf();
+    const made = await personal(store);
+    await storeOf().changeAudience!(made.id, 'shared', made.revision, write());
+    const gone = refusedAt(Stage.COMMITTED, 'wow.aggregate.not-found');
+    fake.failNext(/share-view$/, () => Response.json(gone, { status: 404 }));
+    fake.failNext(/share-view$/, () =>
+      problem(401, 'wow.auth.unauthenticated', 'Signed out.'),
+    );
+    const refused = await store.changeAudience!(
+      made.id,
+      'shared',
+      made.revision,
+      write(),
+    ).catch((thrown: unknown) => thrown);
+    expect(refused).toMatchObject({
+      code: 'CONFLICT',
+      message: expect.stringContaining('has moved on from revision'),
+    });
+    expect(refused).not.toHaveProperty('undecided');
+  });
+
+  it('takes no share for another’s that a lost attempt may have made, until an answer settles it (#10749)', async () => {
+    const fake = installFake();
+    const store = storeOf();
+    const made = await personal(store);
+    const context = write();
+    const share = () =>
+      store.changeAudience!(made.id, 'shared', made.revision, context);
+    // It lands, and its answer is lost; the retry is refused at admission, there and where the view is now.
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+      const answer = await fetch(...asked);
+      if (!String(asked[0]).endsWith('/share-view')) return answer;
+      vi.stubGlobal('fetch', fetch);
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(share()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    for (let sent = 0; sent < 2; sent += 1)
+      fake.failNext(/share-view$/, () =>
+        problem(401, 'wow.auth.unauthenticated', 'Signed out.'),
+      );
+    // In the refusal's own words, which are what the reader can act on.
+    await expect(share()).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: expect.stringContaining('Signed out.'),
+      detail: { code: 'wow.auth.unauthenticated' },
+      undecided: true,
+    });
+    await expect(share()).resolves.toMatchObject({ scope: 'shared' });
+  });
+
+  it('leaves no write open whose read of a system view’s version is lost (#10749)', async () => {
+    const fake = installFake();
+    const store = storeOf();
+    const made = await store.create(
+      { definitionId: 'orders', title: 'Sys', scope: 'system', config },
+      write(),
+    );
+    fake.failNext(/\/view-store\/views\//, () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(
+      store.rename(made.id, 'Other', 'not-its-hash', write()),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE', undecided: true });
+  });
+
+  it('refuses a write of a view found nowhere in the service’s word on the write, not on the read after it (#10749)', async () => {
+    installFake();
+    const mine = storeOf();
+    const view = await personal(mine);
+    await storeOf().delete(view.id, view.revision, write());
+
+    const refused = await mine
+      .rename(view.id, 'Again', view.revision, write())
+      .catch((thrown: unknown) => thrown);
+
+    // Settled, whatever came before it: the read alone would leave a lost attempt open for good.
+    expect(refused).toMatchObject({
+      code: 'NOT_FOUND',
+      detail: { code: 'wow.aggregate.deleted' },
+    });
+    expect(refused).not.toHaveProperty('undecided');
+  });
+
   it('lands a write at a stored system view’s current revision after another tab changed it and changed it back, its content hash the same at a later version (#6916)', async () => {
     installFake();
     const mine = storeOf();

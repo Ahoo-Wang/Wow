@@ -27,6 +27,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.ScheduleRule
@@ -253,6 +254,30 @@ class NewerSenderForwardTest : ClusterTestCase() {
         settlement.committed.assertRefused("giftNote")
         two.decided.assert().isEmpty()
     }
+
+    /**
+     * #10749: the first attempt committed on a node of release N+1, and its answer was lost. The retry meets an owner
+     * of release N, which cannot read the body, so it looks no request id up: its refusal, at ACCEPTED, tells the
+     * client nothing of the first attempt. At COMMITTED the client would take a new id, and deposit twice.
+     */
+    @Test
+    fun `a retry its owner cannot read, of a command that committed, ends its wait at once at ACCEPTED`(): Unit =
+        runBlocking {
+            val (one, two) = ownedByNodeTwo()
+            val id = idOwnedBy("node-2")
+            val model = newer<PrioritisedDeposit>()
+            val command = commandOf(id, PrioritisedDeposit())
+            one.coordinator.executeHere(model, command, null).committed.status.assert()
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            val committed = Hop.committed()
+            for (plan in listOf(WaitPlan(listOf(committed)), WaitPlan(listOf(committed, Hop.handled(PROJECTOR))))) {
+                val retried = one.coordinator.execute(model, command.copyWith(id = "c-2", wait = plan))
+
+                retried.assertRefused("priority")
+                retried.hop.assert().isEqualTo(Hop.accepted(CONTEXT))
+            }
+            two.decided.assert().isEmpty()
+        }
 
     @Test
     fun `a computed getter its owner's release lacks is not written, and the command commits there`(): Unit =

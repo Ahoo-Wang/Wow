@@ -429,7 +429,7 @@ class RelayedAuthorizationTest {
             ).forEach { sales.gateway.execute(it).assertRefused(DENIAL.code, DENIAL.message) }
             val streamed = sales.gateway.send(reserve()).toList()
             streamed.last().assertRefused(DENIAL.code, DENIAL.message)
-            streamed.last().hop.assert().isEqualTo(Hop.committed(STOCK))
+            streamed.last().hop.assert().isEqualTo(Hop.accepted(STOCK))
             asked.filter { it.first == "stock" }.map { (_, _, action) -> action.ref to action.type.name }
                 .assert().containsExactly(
                     ITEM.ref(TENANT, "i-1") to "stock.item.Restock",

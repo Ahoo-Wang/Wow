@@ -168,7 +168,7 @@ object Refusals {
 - **A full code.** A local name (no dot) is qualified with the aggregate that rejects with it, and a route belongs to no aggregate: give a route's codes as `<context>.<code>`, declared outside an aggregate as here ([Rejections and Error Codes](./rejections#declare-the-codes)).
 - **List them.** `@ServiceRoute(errors)` lists each code the route refuses with: the Manifest, the OpenAPI document and the clients read the route's refusals from it. The service's merged Manifest refuses a listed code its context does not declare. A code the handler throws that the route does not list is still answered, and the node logs it once.
 - **The answer.** A refusal is answered as an RFC 9457 problem of its code, with the code's `@ErrorCode(status)`; `422` when the context declares no status for it. The storefront's `limit=0` is `400 eshop-catalog.limit-out-of-range`.
-- **A relayed answer.** A `WowProblemException` the handler lets through, another service's answer to a call it made, passes through with its status, code and result.
+- **A relayed answer.** A `WowProblemException` the handler lets through, another service's answer to a call it made, passes through with its status, code and result. Where a gateway answered in that service's place, the code is `http.<status>`, whatever code the gateway gave.
 
 ## Who may call it
 

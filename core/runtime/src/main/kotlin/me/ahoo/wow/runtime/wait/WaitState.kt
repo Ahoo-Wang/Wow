@@ -53,7 +53,9 @@ internal const val HOLD_GRACE_MILLIS: Long = 1_000
  * later in the current generation, is buffered and applied again, in arrival order, whenever the chain moves. Results
  * are deduplicated by their [SignalKey]: the hop, the command, and the source, the context and function
  * that produced the result. A copy from the same source is dropped, whichever node or delivery sent it, while the same
- * hop reported by another context's function is not taken for it.
+ * hop reported by another context's function is not taken for it. A refusal at ACCEPTED, of a command topic's intake or
+ * an owner that cannot read the body, is no copy of the ACCEPTED its command reached: it ends the wait, unless the
+ * command is known to have committed, when a copy of its record is what was refused (#10749).
  *
  * The results a command's decide function put ([me.ahoo.wow.api.decide.DecideScope.putResult]) are
  * answered with its commit only, at COMMITTED, and are not persisted, so a subscription that handles the commit
@@ -441,7 +443,14 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
         (otherCommitted ?: HashSet<String>(4).also { otherCommitted = it }).add(commandId)
     }
 
+    /**
+     * Whether [result] is no copy of one offered before, noted from now on. A refusal at ACCEPTED is none either,
+     * unless its command is known to have committed.
+     */
     private fun markSeen(result: CommandResult): Boolean {
+        if (result.hop.stage == Stage.ACCEPTED && result.status == CommandResult.Status.REJECTED) {
+            return !isCommitted(result.commandId) && !holds(result.commandId)
+        }
         val firstHop = firstSeenHop
         if (firstHop == null) {
             firstSeenHop = result.hop

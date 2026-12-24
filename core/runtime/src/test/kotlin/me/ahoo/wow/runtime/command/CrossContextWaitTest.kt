@@ -424,7 +424,7 @@ class CrossContextWaitTest {
             ).toList()
                 .last()
             result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-            result.hop.assert().isEqualTo(Hop.committed(STOCK))
+            result.hop.assert().isEqualTo(Hop.accepted(STOCK))
             result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
             result.error!!.violations.map { it.path to it.code }.assert().containsExactly("quantity" to "max")
             // The saga's @OnRejected handler takes it by receipt, with the violations, as a decided rejection.
@@ -443,7 +443,7 @@ class CrossContextWaitTest {
         val result = sales.place("o-v2", 1, Hop.committed(), SAGA_HOP, Hop.committed(STOCK)).toList().last()
         began.elapsedNow().assert().isLessThan(5.seconds)
         result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-        result.hop.assert().isEqualTo(Hop.committed(STOCK))
+        result.hop.assert().isEqualTo(Hop.accepted(STOCK))
         result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
         result.ref.assert().isEqualTo(ITEM.ref(TENANT, "o-v2"))
         result.function.context.assert().isEqualTo(STOCK)
