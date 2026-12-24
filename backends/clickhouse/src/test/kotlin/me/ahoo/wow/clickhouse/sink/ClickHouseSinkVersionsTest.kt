@@ -145,7 +145,7 @@ class ClickHouseSinkVersionsTest {
     }
 
     @Test
-    fun `none should never check the tables`(): Unit = runTest {
+    fun `none should not create tables or recheck them after the format check`(): Unit = runTest {
         val sink = sinkOf(SinkFixtures.MANIFEST, Ddl.NONE)
         sink.write(listOf(recordOf()))
         now += 1.minutes.inWholeMilliseconds
