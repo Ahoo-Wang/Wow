@@ -494,7 +494,8 @@ export function useWorkbench(
     choose,
     asking: leave.asking,
     onInstanceChange,
-    handOver: options.handOver,
+    handOver:
+      options.handOver?.definitionId === definitionId ? options.handOver : null,
   });
 
   const definition = engine.definitions.get(definitionId);
