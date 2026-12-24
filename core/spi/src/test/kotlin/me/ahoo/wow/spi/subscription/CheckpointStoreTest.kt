@@ -51,6 +51,11 @@ class CheckpointStoreTest {
             saved += group to Checkpoint.of(subscription, partition, position, leaderEpoch)
         }
 
+        override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> =
+            Checkpoint.inKeyOrder(checkpoints).map { first ->
+                loadCheckpoint(group, first.subscription, first.partition) ?: first.also { saved += group to it }
+            }
+
         override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) = Unit
 
         override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = emptyList()
@@ -76,6 +81,28 @@ class CheckpointStoreTest {
             store.loadCheckpoint(g, "saga", 1).assert().isEqualTo(Checkpoint.of("saga", 1, 3L))
             assertThrownBy<IllegalArgumentException> { Checkpoint.of("saga", 0, 1L, leaderEpoch = -1) }
         }
+
+    @Test
+    fun `first checkpoints are written by subscription, then partition, whatever order they are asked in`() {
+        Checkpoint.inKeyOrder(emptyList()).assert().isEmpty()
+        Checkpoint.inKeyOrder(
+            listOf(Checkpoint.of("saga", 1, 0L), Checkpoint.of("board", 2, 7L), Checkpoint.of("saga", 0, 3L, 4)),
+        ).assert().containsExactly(
+            Checkpoint.of("board", 2, 7L),
+            Checkpoint.of("saga", 0, 3L, 4),
+            Checkpoint.of("saga", 1, 0L),
+        )
+    }
+
+    @Test
+    fun `a subscription and partition named twice among first checkpoints is refused, alike or not`() {
+        // Apart in the list, and alike or not in what they ask: neither is the store's to choose.
+        listOf(Checkpoint.of("saga", 1, 0L), Checkpoint.of("saga", 1, 9L)).forEach { again ->
+            assertThrownBy<IllegalArgumentException> {
+                Checkpoint.inKeyOrder(listOf(Checkpoint.of("saga", 1, 0L), Checkpoint.of("board", 1, 0L), again))
+            }.hasMessageContaining("saga in partition 1")
+        }
+    }
 
     @Test
     fun `Checkpoint advance enforces monotonic position and leader epoch fence`() {

@@ -428,6 +428,9 @@ class KafkaCommandIntakeTest {
             leaderEpoch: Int?,
         ) = Unit
 
+        override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> =
+            checkpoints
+
         override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) = Unit
 
         override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = emptyList()

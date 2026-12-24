@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import java.sql.Connection
 import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.Types
 import javax.sql.DataSource
@@ -39,8 +40,8 @@ import javax.sql.DataSource
  * in `wow_topic_incarnation`.
  *
  * A save is one autocommitted upsert whose update applies only when the new position is higher, so concurrent saves
- * leave the highest and a lower one changes nothing. JDBC calls run on [dispatcher], virtual threads by
- * default.
+ * leave the highest and a lower one changes nothing. First checkpoints are inserted all or none, by one statement
+ * ([begin]). JDBC calls run on [dispatcher], virtual threads by default.
  */
 @InternalWowApi
 class PostgresCheckpointStore(
@@ -86,20 +87,7 @@ class PostgresCheckpointStore(
         dataSource.autoCommitted { connection ->
             connection.prepareStatement(LIST).use { query ->
                 bind(query, 1, group)
-                query.executeQuery().use { rows ->
-                    buildList {
-                        while (rows.next()) {
-                            add(
-                                Checkpoint.of(
-                                    rows.getString(1),
-                                    rows.getInt(2),
-                                    rows.getLong(3),
-                                    rows.getInt(4).takeUnless { rows.wasNull() },
-                                ),
-                            )
-                        }
-                    }
-                }
+                query.executeQuery().use(::checkpointsOf)
             }
         }
     }
@@ -244,15 +232,66 @@ class PostgresCheckpointStore(
         execute(connection, MOVE, group, rows)
     }
 
-    /** Runs [sql], [ADD] or [MOVE], over [rows] given as four arrays in key order, and [group]. */
+    /**
+     * One autocommitted statement, [BEGIN]: it inserts the rows not there yet, all or none, and answers them with those
+     * that stood before. A row that stands is neither locked nor written, and the rows inserted are locked in the order
+     * [saveAll] inserts its own in ([ADD]), so neither can deadlock with it, nor two of these with each other.
+     *
+     * A row another transaction inserted, and committed only after this statement took its snapshot, is one it neither
+     * inserts nor sees, so its answer lacks it. The conflict has waited for that commit, so a read after it finds the
+     * row ([STANDING]): the one case that takes a second statement.
+     */
+    override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
+        val first = Checkpoint.inKeyOrder(checkpoints)
+        if (first.isEmpty()) {
+            return emptyList()
+        }
+        return dispatcher.jdbc {
+            dataSource.autoCommitted { connection ->
+                val found = query(connection, BEGIN, group, first)
+                if (found.size < first.size) query(connection, STANDING, group, first) else found
+            }
+        }
+    }
+
+    /** Runs [sql], [ADD] or [MOVE], over [rows] and [group] ([bindBatch]). */
     private fun execute(connection: Connection, sql: String, group: CheckpointGroup, rows: List<Checkpoint>) {
         connection.prepareStatement(sql).use { statement ->
-            statement.setArray(1, connection.createArrayOf("text", rows.map { it.subscription }.toTypedArray()))
-            statement.setArray(2, connection.createArrayOf("integer", rows.map { it.partition }.toTypedArray()))
-            statement.setArray(3, connection.createArrayOf("bigint", rows.map { it.position }.toTypedArray()))
-            statement.setArray(4, connection.createArrayOf("integer", rows.map { it.leaderEpoch }.toTypedArray()))
-            bind(statement, 5, group)
+            bindBatch(connection, statement, group, rows)
             statement.executeUpdate()
+        }
+    }
+
+    /** The checkpoints [sql], [BEGIN] or [STANDING], answers over [rows] and [group] ([bindBatch]). */
+    private fun query(
+        connection: Connection,
+        sql: String,
+        group: CheckpointGroup,
+        rows: List<Checkpoint>,
+    ): List<Checkpoint> = connection.prepareStatement(sql).use { statement ->
+        bindBatch(connection, statement, group, rows)
+        statement.executeQuery().use(::checkpointsOf)
+    }
+
+    /** Binds [rows], in key order, as four arrays, then [group]. */
+    private fun bindBatch(
+        connection: Connection,
+        statement: PreparedStatement,
+        group: CheckpointGroup,
+        rows: List<Checkpoint>,
+    ) {
+        statement.setArray(1, connection.createArrayOf("text", rows.map { it.subscription }.toTypedArray()))
+        statement.setArray(2, connection.createArrayOf("integer", rows.map { it.partition }.toTypedArray()))
+        statement.setArray(3, connection.createArrayOf("bigint", rows.map { it.position }.toTypedArray()))
+        statement.setArray(4, connection.createArrayOf("integer", rows.map { it.leaderEpoch }.toTypedArray()))
+        bind(statement, 5, group)
+    }
+
+    /** The checkpoints of [rows]: subscription, partition, position and leader epoch, in this order. */
+    private fun checkpointsOf(rows: ResultSet): List<Checkpoint> = buildList {
+        while (rows.next()) {
+            val epoch = rows.getInt(4).takeUnless { rows.wasNull() }
+            add(Checkpoint.of(rows.getString(1), rows.getInt(2), rows.getLong(3), epoch))
         }
     }
 
@@ -368,5 +407,44 @@ class PostgresCheckpointStore(
                 AND (c.position < v.position OR (c.position = v.position AND v.leader_epoch IS NOT NULL
                     AND (c.leader_epoch IS NULL OR c.leader_epoch < v.leader_epoch)))
         """.trimIndent()
+
+        /** The rows of a batch, given as four arrays in key order and its group's three columns, as the table `v`. */
+        private val BATCH = """
+            v AS (
+                SELECT g.service, g.lease_group, g.incarnation, u.subscription, u.partition, u.position, u.leader_epoch
+                FROM unnest(?::text[], ?::integer[], ?::bigint[], ?::integer[])
+                        AS u(subscription, partition, position, leader_epoch),
+                    (SELECT ?::text AS service, ?::text AS lease_group, ?::text AS incarnation) AS g
+            )
+        """.trimIndent()
+
+        /** Where the row `c` has the key of the row `v` of [BATCH]. */
+        private const val SAME_KEY = "c.service = v.service AND c.lease_group = v.lease_group " +
+            "AND c.incarnation = v.incarnation AND c.subscription = v.subscription AND c.partition = v.partition"
+
+        /** The rows of the table that stand under a key of [BATCH], as the statement's snapshot holds them. */
+        private const val STANDING_ROWS = "SELECT c.subscription, c.partition, c.position, c.leader_epoch " +
+            "FROM v JOIN $TABLE AS c ON $SAME_KEY"
+
+        /**
+         * Inserts the rows of [BATCH] not there yet, in key order as [ADD] does, and answers them with those its
+         * snapshot holds ([begin]). The two do not overlap: what it inserts is not in its own snapshot.
+         */
+        val BEGIN = """
+            WITH $BATCH, ins AS (
+                INSERT INTO $TABLE ($KEY_COLUMNS, position, leader_epoch)
+                SELECT $KEY_COLUMNS, position, leader_epoch FROM v
+                WHERE NOT EXISTS (SELECT 1 FROM $TABLE AS c WHERE $SAME_KEY)
+                ORDER BY v.subscription, v.partition
+                ON CONFLICT ($KEY_COLUMNS) DO NOTHING
+                RETURNING subscription, partition, position, leader_epoch
+            )
+            SELECT subscription, partition, position, leader_epoch FROM ins
+            UNION ALL
+            $STANDING_ROWS
+        """.trimIndent()
+
+        /** The rows that stand under the keys of [BATCH] now ([begin]). */
+        val STANDING = "WITH $BATCH $STANDING_ROWS"
     }
 }

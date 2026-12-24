@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -51,16 +52,21 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * Every write of every store is acknowledged by a majority (finding F18), whatever the client's default: an
- * acknowledged reservation, timer, checkpoint, lease or ledger entry survives a failover of the primary.
+ * acknowledged reservation, timer, checkpoint, lease or ledger entry survives a failover of the primary. A write in a
+ * transaction, a first checkpoint's, carries no concern of its own: its commit does.
  */
 class MongoWriteConcernTest {
     @Test
     @Suppress("LongMethod") // One write of every store, each checked for its write concern: a list, not steps.
     fun `every store writes with w majority, though the client's default is w 1`(): Unit = runBlocking {
         val writes = CopyOnWriteArrayList<BsonDocument>()
+        val commits = CopyOnWriteArrayList<BsonDocument>()
         val listener = object : CommandListener {
             override fun commandStarted(event: CommandStartedEvent) {
-                if (event.commandName in WRITES) writes += event.command.clone()
+                if (event.commandName == COMMIT) commits += event.command.clone()
+                if (event.commandName in WRITES && !event.command.containsKey(IN_TRANSACTION)) {
+                    writes += event.command.clone()
+                }
             }
         }
         val settings = MongoClientSettings.builder()
@@ -112,7 +118,10 @@ class MongoWriteConcernTest {
                     1.minutes
                 )
             val group = CheckpointGroup.of(LeaseGroup.of("svc", context))
-            MongoCheckpointStore(client, database).also { it.createSchema() }.save(group, "s", 0, 1)
+            MongoCheckpointStore(client, database).also { it.createSchema() }.run {
+                save(group, "s", 0, 1)
+                begin(group, listOf(Checkpoint.of("first", 0, 0)))
+            }
             MongoLeaseStore(client, database).also { it.createSchema() }.run {
                 acquire(group.group, 0, "node-1", 1.minutes)
                 heartbeat("svc", "node-1", "127.0.0.1:1", 1.minutes, setOf(context))
@@ -126,12 +135,19 @@ class MongoWriteConcernTest {
         targets.size.assert().isGreaterThanOrEqualTo(10)
         writes.forEach { command ->
             val target = command.getString(command.getFirstKey()).value
-            command.getDocument("writeConcern", null)?.get("w")?.let { if (it.isString) it.asString().value else it }
-                .assert().describedAs("the write concern of $target").isEqualTo("majority")
+            command.concern().assert().describedAs("the write concern of $target").isEqualTo("majority")
         }
+        commits.single().concern().assert().describedAs("the commit's write concern").isEqualTo("majority")
     }
 
+    private fun BsonDocument.concern(): Any? =
+        getDocument("writeConcern", null)?.get("w")?.let { if (it.isString) it.asString().value else it }
+
     private companion object {
+        const val COMMIT = "commitTransaction"
+
+        /** What each command of a transaction carries. */
+        const val IN_TRANSACTION = "autocommit"
         val WRITES = setOf("insert", "update", "delete", "findAndModify")
     }
 }

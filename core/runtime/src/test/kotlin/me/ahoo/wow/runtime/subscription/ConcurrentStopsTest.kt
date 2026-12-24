@@ -283,6 +283,16 @@ class ConcurrentStopsTest {
         }
 
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+            admit(checkpoints)
+            inner.saveAll(group, checkpoints)
+        }
+
+        override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
+            admit(checkpoints)
+            return inner.begin(group, checkpoints)
+        }
+
+        private fun admit(checkpoints: List<Checkpoint>) {
             if (checkpoints.any { it.partition in cancelling }) {
                 throw CancellationException("The checkpoint store timed out.")
             }
@@ -290,7 +300,6 @@ class ConcurrentStopsTest {
             attempts += failed
             check(failed.isEmpty()) { "The checkpoint store is down." }
             saves += checkpoints
-            inner.saveAll(group, checkpoints)
         }
     }
 

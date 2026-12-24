@@ -32,6 +32,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -77,6 +78,9 @@ class PostgresNonAutoCommitTest {
         val saved = CheckpointGroup.of(LeaseGroup.of("svc", group))
         checkpoints.save(saved, "subscription", 0, 42)
         PostgresCheckpointStore(PostgresFixture.dataSource).load(saved, "subscription", 0).assert().isEqualTo(42L)
+        val first = Checkpoint.of("subscription", 1, 7)
+        checkpoints.begin(saved, listOf(first)).assert().containsExactly(first)
+        PostgresCheckpointStore(PostgresFixture.dataSource).list(saved).assert().contains(first)
 
         val leases = PostgresLeaseStore(dataSource).also { it.createSchema() }
         leases.acquire(saved.group, 0, "node-a", 30.seconds).assert().isNotNull()
