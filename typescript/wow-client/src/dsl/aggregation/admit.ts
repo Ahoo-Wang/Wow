@@ -248,21 +248,23 @@ function requireWindowMetric(
 
 function requireValidHavingMetric(
   metric: string,
-  metricAliases: ReadonlySet<string>,
-  anyAliases: ReadonlySet<string>,
-  edgeAliases: ReadonlySet<string>,
+  metricsByAlias: ReadonlyMap<string, AggregationMetric['type']>,
 ): void {
-  if (!metricAliases.has(metric)) {
+  const type = metricsByAlias.get(metric);
+  if (type === undefined) {
     throw new TypeError(
       `having condition [${metric}] must reference a declared metric alias.`,
     );
   }
-  if (anyAliases.has(metric)) {
+  if (type === AggregationMetricType.ANY) {
     throw new TypeError(
       `having condition [${metric}] cannot reference ANY metric.`,
     );
   }
-  if (edgeAliases.has(metric)) {
+  if (
+    type === AggregationMetricType.FIRST ||
+    type === AggregationMetricType.LAST
+  ) {
     throw new TypeError(
       `having condition [${metric}] cannot reference FIRST or LAST metric.`,
     );
@@ -282,20 +284,8 @@ function validateHaving(
   if (groupBy.length === 0) {
     throw new TypeError('having requires at least one groupBy.');
   }
-  const metricAliases = new Set(metrics.map(metric => metric.alias));
-  const anyAliases = new Set(
-    metrics
-      .filter(metric => metric.type === AggregationMetricType.ANY)
-      .map(metric => metric.alias),
-  );
-  const edgeAliases = new Set(
-    metrics
-      .filter(
-        metric =>
-          metric.type === AggregationMetricType.FIRST ||
-          metric.type === AggregationMetricType.LAST,
-      )
-      .map(metric => metric.alias),
+  const metricsByAlias = new Map(
+    metrics.map(metric => [metric.alias, metric.type] as const),
   );
 
   const pending: { expression: HavingExpression; depth: number }[] = [
@@ -310,21 +300,11 @@ function validateHaving(
     }
     switch (expression.type) {
       case HavingExpressionType.CONDITION:
-        requireValidHavingMetric(
-          expression.metric,
-          metricAliases,
-          anyAliases,
-          edgeAliases,
-        );
+        requireValidHavingMetric(expression.metric, metricsByAlias);
         requireConditionValue(expression.metric, expression.value);
         break;
       case HavingExpressionType.BETWEEN:
-        requireValidHavingMetric(
-          expression.metric,
-          metricAliases,
-          anyAliases,
-          edgeAliases,
-        );
+        requireValidHavingMetric(expression.metric, metricsByAlias);
         requireBetweenBounds(
           expression.metric,
           expression.lower,
@@ -332,21 +312,11 @@ function validateHaving(
         );
         break;
       case HavingExpressionType.IN:
-        requireValidHavingMetric(
-          expression.metric,
-          metricAliases,
-          anyAliases,
-          edgeAliases,
-        );
+        requireValidHavingMetric(expression.metric, metricsByAlias);
         requireInValues(expression.metric, expression.values);
         break;
       case HavingExpressionType.IS_NULL:
-        requireValidHavingMetric(
-          expression.metric,
-          metricAliases,
-          anyAliases,
-          edgeAliases,
-        );
+        requireValidHavingMetric(expression.metric, metricsByAlias);
         break;
       case HavingExpressionType.AND:
       case HavingExpressionType.OR:
