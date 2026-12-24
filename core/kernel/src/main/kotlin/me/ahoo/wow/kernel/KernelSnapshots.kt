@@ -360,7 +360,8 @@ internal class OutageWarnings(private val until: String) {
  * Why this node does not go on from a snapshot, as the snapshot's header alone says, its state not decoded
  * ([misfitOf]). [rewritten] says whether that one snapshot is worth writing again from the log, so that a later load on
  * this node may go on from it. It promises neither: a log that ends before the snapshot, or does not replay to its end,
- * leaves it as it is, and a node that notes no more left-out names ([LeftOutFields]) may not accept its own mark.
+ * leaves it as it is, and so does a node that leaves out a field of the events the snapshot was computed with; and a
+ * node that notes no more left-out names ([LeftOutFields]) may not accept its own mark.
  */
 @InternalWowApi
 enum class SnapshotMisfit(val rewritten: Boolean) {
