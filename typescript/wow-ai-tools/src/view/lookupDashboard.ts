@@ -21,7 +21,11 @@ import {
   safeResolveOptionSource,
   withheldFilterReason,
 } from './lookupModes.js';
-import { searchOptionSourcePage } from './lookupOptions.js';
+import {
+  buildStaticOptionsResponse,
+  buildValueCandidatesResponse,
+  searchOptionSourcePage,
+} from './lookupOptions.js';
 import { isFormPathDeclaredSensitive, isSensitiveFormField } from './redact.js';
 import {
   formatBoundedList,
@@ -30,7 +34,6 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import { withheldSafeError } from './withheldConditions.js';
 
 const MAX_FORM_RESOLVE_LIMIT = 50;
 
@@ -234,58 +237,32 @@ export async function lookupFromDashboardFilter(
     });
   }
 
-  const needle = query.trim().toLowerCase();
-  const buildStaticResponse = () => {
-    const items = (staticOpts ?? [])
-      .filter(
-        option =>
-          needle === '' ||
-          resolveText(option.label, words, hostWords, engine)
-            .toLowerCase()
-            .includes(needle) ||
-          String(option.value).toLowerCase().includes(needle),
-      )
-      .slice(0, limit)
-      .map(option => ({
-        value: option.value,
-        label: resolveText(option.label, words, hostWords, engine),
-      }));
-    return toToolJsonObject({
-      ok: true,
-      source: 'dashboard_filter',
+  const buildStaticResponse = () =>
+    buildStaticOptionsResponse({
+      meta: { source: 'dashboard_filter' },
       field: filterName,
-      mode: 'static_options',
-      items,
-      nextCursor: null,
+      options: staticOpts ?? [],
+      query,
+      limit,
+      labelOf: option => resolveText(option.label, words, hostWords, engine),
+    });
+
+  const readCandidates = () => {
+    const candidates = runtime.valueCandidates(filterName);
+    if (!candidates) return null;
+    return buildValueCandidatesResponse({
+      meta: { source: 'dashboard_filter' },
+      field: filterName,
+      search: () => candidates.search(query, { signal }),
+      scope: { boardOf: engine, board: runtime },
+      limit,
+      signal,
     });
   };
 
   if (mode === 'value_candidates') {
-    const candidates = runtime.valueCandidates(filterName);
-    if (candidates) {
-      const read = await withheldSafeError(
-        () => candidates.search(query, { signal }),
-        { boardOf: engine, board: runtime },
-        signal,
-      );
-      if ('error' in read) return read.error;
-      const found = read.value;
-      return toToolJsonObject({
-        ok: true,
-        source: 'dashboard_filter',
-        field: filterName,
-        mode: 'value_candidates',
-        complete: found.complete,
-        values: found.values.slice(0, limit),
-        ...(!found.complete
-          ? {
-              warnings: [
-                'Value candidates are incomplete (complete: false); pass a narrower query string to search for specific values.',
-              ],
-            }
-          : {}),
-      });
-    }
+    const candidatesResponse = readCandidates();
+    if (candidatesResponse) return candidatesResponse;
     if (staticOpts && staticOpts.length > 0) {
       return buildStaticResponse();
     }
@@ -354,31 +331,8 @@ export async function lookupFromDashboardFilter(
       { hint },
     );
   }
-  const candidates = runtime.valueCandidates(filterName);
-  if (candidates) {
-    const read = await withheldSafeError(
-      () => candidates.search(query, { signal }),
-      { boardOf: engine, board: runtime },
-      signal,
-    );
-    if ('error' in read) return read.error;
-    const found = read.value;
-    return toToolJsonObject({
-      ok: true,
-      source: 'dashboard_filter',
-      field: filterName,
-      mode: 'value_candidates',
-      complete: found.complete,
-      values: found.values.slice(0, limit),
-      ...(!found.complete
-        ? {
-            warnings: [
-              'Value candidates are incomplete (complete: false); pass a narrower query string to search for specific values.',
-            ],
-          }
-        : {}),
-    });
-  }
+  const candidatesResponse = readCandidates();
+  if (candidatesResponse) return candidatesResponse;
   return toolError(
     'unsupported',
     `Dashboard filter "${filterName}" has no option source or value candidates.`,
@@ -489,23 +443,13 @@ export async function lookupFromForm(
     });
   }
   if (descriptor.options) {
-    const needle = query.trim().toLowerCase();
-    const filtered = descriptor.options
-      .filter(
-        option =>
-          needle === '' ||
-          option.label.toLowerCase().includes(needle) ||
-          String(option.value).toLowerCase().includes(needle),
-      )
-      .slice(0, limit);
-    return toToolJsonObject({
-      ok: true,
-      source: 'form',
-      formId: entry.formId,
+    return buildStaticOptionsResponse({
+      meta: { source: 'form', formId: entry.formId },
       field,
-      mode: 'static_options',
-      items: filtered,
-      nextCursor: null,
+      options: descriptor.options,
+      query,
+      limit,
+      formatItem: option => option,
     });
   }
   return toolError(
