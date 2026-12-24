@@ -122,16 +122,22 @@ export const chartZhCN = {
   'label.chart.labels.share': '只标占比',
   'label.chart.labels.value-share': '数值与占比',
   'label.chart.labels.auto.peaks': '共 {count} 根柱，只标最高与最低',
+  'label.chart.labels.auto.peaks-one': '共 1 根柱，只标最高与最低',
   'label.chart.labels.auto.peaks.lines':
     '共 {count} 根柱，只标最高与最低；折线与面积不标',
+  'label.chart.labels.auto.peaks.lines-one':
+    '共 1 根柱，只标最高与最低；折线与面积不标',
   'label.chart.labels.auto.bars':
     '柱不到 {from} 根，每根都标；{from} 根及以上只标最高与最低',
   'label.chart.labels.auto.bars.lines':
     '柱不到 {from} 根，每根都标；{from} 根及以上只标最高与最低；折线与面积不标',
   'label.chart.labels.auto.totals':
     '共 {count} 摞，各段都标，合计只标最高与最低',
+  'label.chart.labels.auto.totals-one': '共 1 摞，各段都标，合计只标最高与最低',
   'label.chart.labels.auto.totals.lines':
     '共 {count} 摞，各段都标，合计只标最高与最低；折线与面积不标',
+  'label.chart.labels.auto.totals.lines-one':
+    '共 1 摞，各段都标，合计只标最高与最低；折线与面积不标',
   'label.chart.labels.auto.stacks':
     '各段都标；不到 {from} 摞时每摞标合计，{from} 摞及以上只标最高与最低',
   'label.chart.labels.auto.stacks.lines':

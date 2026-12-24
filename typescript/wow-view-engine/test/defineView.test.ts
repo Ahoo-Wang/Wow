@@ -645,6 +645,31 @@ describe('defineView', () => {
     ]);
   });
 
+  it('refuses sortable: true on an array entry’s field with its full path (#10671)', () => {
+    const definition = define({
+      fields: {
+        lines: {
+          label: 'Lines',
+          elements: {
+            sku: { label: 'SKU', sortable: true },
+            qty: { label: 'Quantity', sortable: false },
+          },
+        },
+      },
+    });
+    const [lines] = definition.fields;
+    expect(lines.elements?.some(field => field.sortable)).toBe(false);
+    expect(definition.described?.findings).toContainEqual(
+      expect.objectContaining({
+        code: 'definition.field.sort-wider',
+        severity: 'warning',
+        params: { field: 'lines.sku' },
+      }),
+    );
+    expect(definition.described?.findings).toHaveLength(1);
+    expect(definition.described?.open?.sort).toEqual([]);
+  });
+
   it('writes a search box over paths the descriptor has', () => {
     const definition = define({
       fields: {

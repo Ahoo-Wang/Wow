@@ -96,7 +96,9 @@ export interface FieldSpec {
   /**
    * `false` offers no sort on a path that sorts. A `reference` read as
    * names (`more.remote`) sorts only with `true`, by the stored id rather
-   * than the name shown, and its header says so.
+   * than the name shown, and its header says so. An array entry's field
+   * cannot sort records: `true` there is refused with
+   * `definition.field.sort-wider`.
    */
   sortable?: boolean;
   /** The footer summaries offered, among the functions the path feeds. */
