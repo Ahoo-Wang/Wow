@@ -188,19 +188,21 @@ export function useValueLabel(
         currency !== undefined
           ? inCurrency(column?.numberFormat, currency)
           : column?.numberFormat;
-      return (
-        (column &&
-          (missingText(value, column, messages) ??
-            bandText(value, column, messages, display) ??
-            displayValue(value, column, display))) ??
-        (compact && typeof value === 'number'
-          ? (compact === 'tick' ? formatTick : formatNumber)(
-              value,
-              compactFormat(format),
-              display.locale,
-            )
-          : valueText(value, messages, format, display.locale))
-      );
+      const shown =
+        column &&
+        (missingText(value, column, messages) ??
+          bandText(value, column, messages, display) ??
+          displayValue(value, column, display));
+      if (shown !== undefined && shown !== '') return shown;
+      if (column?.role === 'group' && value === '')
+        return messages.label('label.value.blank');
+      return compact && typeof value === 'number'
+        ? (compact === 'tick' ? formatTick : formatNumber)(
+            value,
+            compactFormat(format),
+            display.locale,
+          )
+        : valueText(value, messages, format, display.locale);
     };
   }, [columns, display, messages]);
 }

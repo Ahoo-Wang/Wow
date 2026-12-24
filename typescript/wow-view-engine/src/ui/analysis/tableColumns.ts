@@ -98,7 +98,13 @@ function cellReading(
     missingText(value, column, messages) ??
     bandText(value, column, messages, display) ??
     displayValue(value, column, display);
-  if (text !== undefined) return { value, text, numeric: false };
+  if (text !== undefined && text !== '') return { value, text, numeric: false };
+  if (column.role === 'group' && value === '')
+    return {
+      value,
+      text: messages.label('label.value.blank'),
+      numeric: false,
+    };
   return {
     value,
     text: valueText(value, messages, column.numberFormat, display.locale),
