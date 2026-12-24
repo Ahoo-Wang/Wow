@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import kotlin.time.Duration
 
@@ -323,7 +324,8 @@ class DueCursor @InternalWowApi constructor(
  * by a [ParkedRetrySpec] ([retrySpec] when an operator applied one, else the subscription's), [retries] times so far,
  * the last one started at [lastRetryAt] (epoch milliseconds). [recoverable] is what an operator marked it: an entry
  * marked [Recoverable.UNRECOVERABLE] is not retried automatically, though it can still be retried by hand. [request] is
- * an operator's retry or skip that the partition's owner has not taken yet.
+ * an operator's retry or skip that the partition's owner has not taken yet; [unknownRequest] is one that a later version
+ * stored and this one does not know, left for an owner that does.
  *
  * [nextAttemptAt] (epoch milliseconds) is when the owner next looks at the entry: the next automatic retry it
  * computed by the spec, [NEVER] for one that is not retried automatically, null until it has looked. Only the owner
@@ -363,8 +365,11 @@ class ParkedAggregate @InternalWowApi constructor(
      * The wire name of a request stored by a later version that this node does not recognize (`null` when there is
      * none or [request] holds the known value): kept apart from [request] so an unrecognized request is never
      * treated as absent.
+     *
+     * A store reads the name it stored by `WireNames.entryOf`: a request it gives goes in [request], and a name it
+     * gives none for goes here, never both. It writes this name back unchanged wherever it would write [request]'s.
+     * Only a name this version does not know belongs here: a known one would never be acted on.
      */
-    @property:InternalWowApi
     val unknownRequest: String? = null,
 ) {
     init {
@@ -375,6 +380,12 @@ class ParkedAggregate @InternalWowApi constructor(
         require(revision >= 0) { "A ledger revision is never negative." }
         require(request == null || unknownRequest == null) {
             "A parked entry cannot carry both a known request ($request) and an unknown one ($unknownRequest)."
+        }
+        require(
+            unknownRequest == null ||
+                (unknownRequest.isNotBlank() && WireNames.entryOf<LedgerRequest>(unknownRequest) == null),
+        ) {
+            "An unknown request must be a non-blank wire name not in LedgerRequest, not \"$unknownRequest\"."
         }
     }
 
@@ -481,6 +492,7 @@ class ParkedAggregate @InternalWowApi constructor(
             nextAttemptAt: Long? = null,
             revision: Long = 0,
             fromIncarnation: String? = null,
+            unknownRequest: String? = null,
         ): ParkedAggregate =
             ParkedAggregate(
                 subscription,
@@ -499,6 +511,7 @@ class ParkedAggregate @InternalWowApi constructor(
                 nextAttemptAt,
                 revision,
                 fromIncarnation,
+                unknownRequest,
             )
     }
 }
