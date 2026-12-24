@@ -29,6 +29,7 @@ import type {
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
+import { currentPath } from './definitionFields.js';
 import {
   buildMissingRemoteOptionSourceHint,
   buildUnsupportedCandidatesHint,
@@ -319,7 +320,7 @@ function buildStaticOptionsPayload(
 /** Looks up remote options, static options, value candidates, or resolved IDs for a data view field. */
 export async function lookupFromDataField(
   target: DataFieldLookupTarget,
-  fieldName: string,
+  field: string,
   mode: string,
   query: string,
   ids: readonly (string | number)[],
@@ -328,6 +329,7 @@ export async function lookupFromDataField(
   signal: AbortSignal,
 ): Promise<ToolJsonObject> {
   const { definition, engine, runtime, words, hostWords } = target;
+  const fieldName = currentPath(definition, field);
   const meta = lookupSourceMeta(target);
   const fieldDef: FieldDefinition | undefined = definition.fields.find(
     entry => entry.name === fieldName,

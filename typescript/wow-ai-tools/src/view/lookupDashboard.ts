@@ -12,10 +12,14 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import type { FieldOption } from '@ahoo-wang/wow-view-engine';
+import type {
+  DataViewDefinition,
+  FieldOption,
+} from '@ahoo-wang/wow-view-engine';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import type { DashboardRuntime, ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type { FormRegistrationEntry } from './types.js';
+import { currentPath } from './definitionFields.js';
 import {
   dataDefinitionsOf,
   resolveDashboardFilterLookupModes,
@@ -126,16 +130,15 @@ function findDashboardFilterSuggestions(
   }[];
   readonly matchingDefinitionIds: readonly string[];
 } {
+  const isNamedIn = (def: DataViewDefinition) =>
+    def.fields.some(entry => entry.name === currentPath(def, filterName));
   const matchingPanels: {
     readonly panelId: string;
     readonly definitionId: string;
   }[] = [];
   for (const panel of runtime.getSnapshot().draft.panels) {
     const panelRt = runtime.panelRuntime(panel.id);
-    if (
-      panelRt &&
-      panelRt.definition.fields.some(entry => entry.name === filterName)
-    ) {
+    if (panelRt && isNamedIn(panelRt.definition)) {
       matchingPanels.push({
         panelId: panel.id,
         definitionId: panelRt.definition.id,
@@ -143,7 +146,7 @@ function findDashboardFilterSuggestions(
     }
   }
   const matchingDefinitionIds = dataDefinitionsOf(engine)
-    .filter(def => def.fields.some(entry => entry.name === filterName))
+    .filter(isNamedIn)
     .map(def => def.id);
   return { matchingPanels, matchingDefinitionIds };
 }

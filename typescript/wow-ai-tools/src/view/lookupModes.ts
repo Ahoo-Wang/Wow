@@ -211,37 +211,34 @@ export interface FilterWire {
   readonly isToCome?: boolean;
 }
 
-/**
- * Resolves the `DataViewDefinition` of a dashboard view panel when known: the
- * one the board reads the panel by, which names its fields as the wires do.
- */
+/** Resolves the `DataViewDefinition` of a dashboard view panel when known. */
 export function resolvePanelDefinition(
   panel: DashboardViewPanel,
   runtime: DashboardRuntime,
   engine: ViewEngine,
 ): DataViewDefinition | null {
+  if (panel.owned !== undefined) {
+    const def = definitionInForce(engine, panel.owned.definitionId);
+    return def?.kind === 'data' ? def : null;
+  }
   const applied = (runtime.getSnapshot().panels ?? []).find(
     entry => entry.id === panel.id,
   );
   if (
     applied &&
     isViewPanel(applied.panel) &&
-    applied.panel.owned?.definitionId === panel.owned?.definitionId &&
+    applied.panel.owned === undefined &&
     applied.panel.instanceId === panel.instanceId
   ) {
     const known = runtime.panelDefinition?.(panel.id) ?? null;
     if (known) return known;
   }
-  if (panel.owned !== undefined) {
-    const def = definitionInForce(engine, panel.owned.definitionId);
-    return def?.kind === 'data' ? def : null;
+  if (typeof panel.instanceId === 'string') {
+    for (const def of dataDefinitionsOf(engine)) {
+      if (panel.instanceId.startsWith(`system:${def.id}:`)) return def;
+    }
   }
-  const { instanceId } = panel;
-  return typeof instanceId === 'string'
-    ? (dataDefinitionsOf(engine).find(def =>
-        instanceId.startsWith(`system:${def.id}:`),
-      ) ?? null)
-    : null;
+  return null;
 }
 
 /** The definition a system view's id names (`system:<definition>:<view>`). */

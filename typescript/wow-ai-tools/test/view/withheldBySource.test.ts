@@ -33,6 +33,7 @@ import {
 } from '../../src/view/index.js';
 import { ownedLaneRefusal } from '../../src/view/inspectRecord.js';
 import { resolveManageEffect } from '../../src/view/manageViewConfirm.js';
+import { readOwnedPanel } from '../../src/view/ownedPanelFilters.js';
 import { REDACTED_VALUE } from '../../src/view/redact.js';
 import {
   analysisConfig,
@@ -48,7 +49,7 @@ import {
   ordersDescriptor,
   read,
 } from '../fixtures/descriptor.js';
-import { is } from './withheldOrdersFixture.js';
+import { is, toolsOver } from './withheldOrdersFixture.js';
 
 const pii = {
   sensitivity: { level: 'pii', comparable: true, aggregatable: true },
@@ -377,6 +378,22 @@ describe('a field only the source marks, in a view nobody has opened', () => {
     expect(declared).toMatchObject({ effect: { view: { title: 'Orders' } } });
   });
 
+  it('is withheld in the title an open view is saved under', async () => {
+    const { engine, open } = closed();
+    const runtime = await open('system:orders:hers');
+    const asked = await resolveManageEffect(
+      engine,
+      {
+        targetId: 'hers',
+        binding: { kind: 'record', targetId: 'hers', engine, runtime },
+      } as never,
+      { action: 'save' },
+      new AbortController().signal,
+      {},
+    );
+    expect(asked).toMatchObject({ effect: { view: { title: 'Orders' } } });
+  });
+
   it('is no lane of a panel a board owns, once the source has said so', async () => {
     const { engine, open } = closed();
     const panel = {
@@ -413,6 +430,79 @@ describe('a field only the source marks, beside a board', () => {
     expect(await who()).toContain('Ada');
     await open('system:orders:all');
     expect(await who()).not.toContain('Ada');
+  });
+
+  it('hides the entities a filter lists where only marked fields name them', async () => {
+    const people = { remote: 'people' } as const;
+    const base = orders();
+    const { call, open } = closed({
+      definition: orders({
+        fields: base.fields.map(field =>
+          field.name === 'buyer' ? { ...field, ...people } : field,
+        ),
+      }),
+      board: {
+        fields: [
+          { name: 'who', label: 'Who', kind: 'reference', ...people },
+        ] as DashboardViewConfig['fields'],
+      },
+    });
+    await open('system:board:main');
+    const filters = async () =>
+      (await call('view_inspect', { targetId: 'system:board:main' })).filters;
+    expect(await filters()).not.toMatchObject([
+      { withheld: expect.anything() },
+    ]);
+    await open('system:orders:all');
+    expect(await filters()).toMatchObject([
+      { withheld: 'lists the entities of sensitive fields' },
+    ]);
+  });
+
+  it('takes no wire of a filter to it off by showing another view of its data', async () => {
+    const { engine, open } = closed({
+      board: {
+        fields: [
+          { name: 'who', label: 'Who', kind: 'enum' },
+        ] as DashboardViewConfig['fields'],
+        panels: [
+          {
+            id: 'p0',
+            kind: 'view',
+            instanceId: 'system:orders:all',
+            bindings: [{ dashboardField: 'who', panelField: 'buyer' }],
+            layout: { x: 0, y: 0, w: 6, h: 4 },
+          },
+        ] as DashboardViewConfig['panels'],
+      },
+    });
+    const board = await open('system:board:main');
+    if (board.kind !== 'dashboard') throw new Error('expected dashboard');
+    await board.ready();
+    board.setFilterValue('who', ['A']);
+    expect(
+      await toolsOver(engine, board)('dashboard_control', {
+        action: 'update_panel',
+        panelId: 'p0',
+        panelSpec: { instanceId: 'system:orders:hers' },
+      }),
+    ).toMatchObject({ ok: true });
+  });
+});
+
+describe('a mask shown for what only the source marks', () => {
+  it('is no value of a panel a board owns', async () => {
+    const { engine, open } = closed();
+    await open('system:orders:all');
+    expect(
+      readOwnedPanel(engine, {
+        kind: 'view',
+        owned: {
+          definitionId: 'orders',
+          config: analysisConfig({ filter: is('buyer', REDACTED_VALUE) }),
+        },
+      } as never),
+    ).toMatchObject({ error: { code: 'invalid_arguments' } });
   });
 });
 

@@ -34,11 +34,9 @@ import {
   isFilterGroup,
   isFilterLeaf,
   isFilterNode,
-  targetFieldOf,
   wordReferences,
 } from '@ahoo-wang/wow-view-engine/spi';
 import {
-  collectDefinitionFields,
   collectDerivedMetricRefs,
   currentPath,
   fieldsByPath,
@@ -132,7 +130,15 @@ export function withheldOrUnnamed(
 ): WithholdsPath {
   const withholds = withheldPaths(definition, reachable);
   const isNamed = namedPaths(definition, reachable);
-  return path => withholds(path) || !isNamed(path);
+  // Asked of every cell of every row, whose paths are few.
+  const judged = new Map<string, boolean>();
+  return path => {
+    const known = judged.get(path);
+    if (known !== undefined) return known;
+    const found = withholds(path) || !isNamed(path);
+    judged.set(path, found);
+    return found;
+  };
 }
 
 /** The aliases of the groups of `config` that read a field {@link withheldOrUnnamed}. */
@@ -462,75 +468,6 @@ export function heldConditions(
     ...trees.flatMap(tree => leavesIn(tree, withholds)).map(asHeld),
     ...(config.kind === 'analysis' ? heldHaving(config, withholds) : []),
   ];
-}
-
-/**
- * Returns a predicate identifying fields that are withheld in `source` but
- * would map onto a non-withheld field in `target`. A field whose entries
- * have fields of their own is such a field where any withheld path under it
- * would land on a path that is not withheld there.
- */
-export function shownAcross(
-  source: DataViewDefinition,
-  target: DataViewDefinition,
-): WithholdsPath {
-  const sourceWithholds = withheldPaths(source);
-  const targetWithholds = withheldPaths(target);
-  const bySource = new Map(source.fields.map(field => [field.name, field]));
-  const paths = new Map<string, FieldDefinition>();
-  collectDefinitionFields(source.fields, '', paths);
-  return name => {
-    const field = bySource.get(name);
-    const mapped = field ? targetFieldOf(field, target.fields) : undefined;
-    if (mapped === undefined) return false;
-    return [...paths.keys()].some(
-      path =>
-        (path === name || path.startsWith(`${name}.`)) &&
-        sourceWithholds(path) &&
-        !targetWithholds(`${mapped.name}${path.slice(name.length)}`),
-    );
-  };
-}
-
-/**
- * Wraps a `mapFilterAcross` admission predicate so a non-empty condition on a
- * field withheld in `source` is never carried onto a non-withheld field in
- * `target`.
- */
-export function admitsUnshown(
-  admits: (leaf: FilterLeaf) => boolean,
-  source: DataViewDefinition,
-  target: DataViewDefinition,
-): (leaf: FilterLeaf) => boolean {
-  const exposes = shownAcross(source, target);
-  const exposedTargets = new Set<string>();
-  for (const field of source.fields) {
-    if (!exposes(field.name)) continue;
-    const mapped = targetFieldOf(field, target.fields);
-    if (mapped) exposedTargets.add(mapped.name);
-  }
-  return leaf => {
-    if (exposedTargets.has(leaf.field) && !holdsNothing(leaf.value)) {
-      return false;
-    }
-    return admits(leaf);
-  };
-}
-
-/** Explains why each unmapped source field could not be carried onto `target`. */
-export function whyNotCarried(
-  unmapped: readonly string[],
-  filter: FilterTree | null,
-  source: DataViewDefinition,
-  target: DataViewDefinition,
-): string[] {
-  const exposes = shownAcross(source, target);
-  const heldFields = new Set(leavesIn(filter, exposes).map(leaf => leaf.field));
-  return unmapped.map(field =>
-    heldFields.has(field)
-      ? `${field} is withheld in "${source.id}" and would be shown in "${target.id}"; only the user can open it, in the interface`
-      : `${field} has no field there that admits it`,
-  );
 }
 
 /** Whether a filter of `board` holds a value, a default or a fixed condition its rule withholds. */

@@ -21,6 +21,7 @@ import {
 import {
   isSystemInstanceId,
   type ViewConfig,
+  type ViewDefinition,
   type ViewEngine,
   type ViewInstanceSummary,
 } from '@ahoo-wang/wow-view-engine';
@@ -110,13 +111,15 @@ async function readView(
       : current
         ? await engine.store.get(id, { signal })
         : await engine.store.get(id, { signal }).catch(() => undefined);
+    const definition = await definitionOnceDescribed(
+      engine,
+      found.definitionId,
+    );
     const view = shown(
       found,
       engine,
-      declared
-        ? declaredConfig(engine, found.definitionId, id)
-        : stored?.config,
-      await definitionOnceDescribed(engine, found.definitionId),
+      declared ? declaredConfig(definition, id) : stored?.config,
+      definition,
     );
     // A write that reads the store itself (a publish, a copy) acts on what
     // the store holds now: shown from an older read, it is refused.
@@ -300,15 +303,13 @@ type DuplicateParts = Omit<
   'action' | 'targetId'
 >;
 
-/** The config a declared view `id` of `definitionId` holds. */
+/** The config a view `id` that `definition` declares holds. */
 function declaredConfig(
-  engine: ViewEngine,
-  definitionId: string,
+  definition: ViewDefinition | undefined,
   id: string,
 ): ViewConfig | undefined {
-  const definition = definitionInForce(engine, definitionId);
-  return (definition?.views ?? []).find(
-    view => `system:${definitionId}:${view.id}` === id,
+  return definition?.views?.find(
+    view => `system:${definition.id}:${view.id}` === id,
   )?.config;
 }
 

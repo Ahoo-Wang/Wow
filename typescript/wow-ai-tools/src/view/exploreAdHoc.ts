@@ -40,18 +40,18 @@ import { ABORTED_HINT, toolError, toToolJsonObject } from './text.js';
 import { mapFilterAcross } from '@ahoo-wang/wow-view-engine/spi';
 import { boardScopeOnto } from './boardScope.js';
 import {
+  admitsUnshown,
   admittedOn,
   carriedScopeRefusal,
+  namedAsIn,
   refusedFor,
   scopeNotCarried,
+  whyNotCarried,
 } from './carriedScope.js';
+import { underCurrentNames } from './definitionFields.js';
 import { isSensitiveKanban } from './inspectRecord.js';
 import { withheldInAnswer } from './projectedView.js';
-import {
-  admitsUnshown,
-  whyNotCarried,
-  withheldPaths,
-} from './withheldConditions.js';
+import { withheldPaths } from './withheldConditions.js';
 import { titledByTool } from './withheldTitles.js';
 import { shownMaskRefusal } from './withheldToken.js';
 import { unknownDefinition } from './unknownDefinition.js';
@@ -106,7 +106,10 @@ export async function handleOpenAdHoc(
       ? toolError('not_found', message, extra)
       : unknownDefinition(host, defId, message, extra);
   }
-  const rawConfig = adHoc.config as Record<string, unknown>;
+  const rawConfig = underCurrentNames(
+    def,
+    adHoc.config as Record<string, unknown>,
+  );
   const kindError = validateAdHocKindMatch(adHoc.kind, rawConfig.kind);
   if (kindError) return kindError;
   const mask = shownMaskRefusal(withheldPaths(def), rawConfig);
@@ -281,17 +284,18 @@ function scopeCarriedOnto(
       return {
         error: scopeNotCarried(def.id, refusedFor(source.refusedScopeFilter)),
       };
+    const named = namedAsIn(source.definition, def);
     const carried =
       source.definition.id === def.id || !source.scopeFilter
         ? { filter: source.scopeFilter, unmapped: [] }
         : mapFilterAcross(
             source.scopeFilter,
             source.definition.fields,
-            def.fields,
+            named.fields,
             admitsUnshown(
-              admittedOn(def.fields, engine.kinds),
+              admittedOn(named.fields, engine.kinds),
               source.definition,
-              def,
+              named,
             ),
           );
     if (carried.unmapped.length > 0) {
@@ -302,12 +306,12 @@ function scopeCarriedOnto(
             carried.unmapped,
             source.scopeFilter,
             source.definition,
-            def,
+            named,
           ),
         ),
       };
     }
-    scope = carried.filter;
+    scope = carried.filter && underCurrentNames(def, carried.filter);
   }
   if (!scope) return { scope: null };
   const refused = carriedScopeRefusal(def, config, scope, engine);

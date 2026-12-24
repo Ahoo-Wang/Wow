@@ -725,6 +725,37 @@ describe('a name the definition does not know', () => {
     expect(withheldOrUnnamed(definition)('place.card')).toBe(false);
   });
 
+  it('is withheld where the name it had tells a secret and its name now does not', () => {
+    const definition = orders(recordConfig());
+    const withholds = withheldOrUnnamed({
+      ...definition,
+      narrowing: {
+        version: '1',
+        findings: [],
+        renamed: { password: 'warehouse', region: 'warehouse' },
+      },
+    });
+    expect(['password', 'region', 'warehouse'].map(withholds)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it('is looked for once, however many rows hold it', () => {
+    const definition = orders(recordConfig());
+    const { fields } = definition;
+    const read = vi.fn(() => fields);
+    const withholds = withheldOrUnnamed(
+      Object.defineProperty({ ...definition }, 'fields', { get: read }),
+    );
+    const paths = ['buyer', 'place.hall', 'customer'];
+    const told = paths.map(withholds);
+    const reads = read.mock.calls.length;
+    expect(paths.map(withholds)).toEqual(told);
+    expect(read).toHaveBeenCalledTimes(reads);
+  });
+
   const openOn = (
     field: string,
     definition: DataViewDefinition,
