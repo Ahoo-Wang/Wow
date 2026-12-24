@@ -516,4 +516,18 @@ describe('useRegisterPendingActionForm submit lifecycle branches', () => {
         'The form was closed after the submission was sent: whether it took is unknown.',
     });
   });
+
+  it('safely no-ops on mount, update, and unmount when no ViewToolRegistry is provided', () => {
+    const { rerender, unmount } = renderHook(
+      ({ ctrl }: { ctrl: RecordActionsController | null }) =>
+        useRegisterPendingActionForm(ctrl, { registry: null }),
+      {
+        initialProps: {
+          ctrl: makeController() as RecordActionsController | null,
+        },
+      },
+    );
+    rerender({ ctrl: null });
+    expect(() => unmount()).not.toThrow();
+  });
 });
