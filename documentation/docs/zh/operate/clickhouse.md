@@ -311,7 +311,7 @@ Sink 是一个订阅，所以一次提交可能不止一次到达它：重试、
 
 一次插入是订阅处理器超时之内的一次尝试，而它开始之前可能要等待最多一个间隔：间隔超过该超时的一半时，节点拒绝启动这个 Sink，并指出两个设置（`wow.subscription.retry.timeout`，或 `wow.subscriptions.[<context>.<name>].retry.timeout`）。超时默认 5 分钟，所以超过 `PT2M30S` 的间隔需要更长的超时。等待间隔的一次运行同样是一次在途的尝试：间隔达到 `wow.subscription.stalled-after`（1 分钟）及以上时，Sink 的分区每次运行都会被报告为停滞，所以要同时调高该 Sink 的 `wow.subscriptions.[<context>.<name>].stalled-after`。批大小也要让一次满批的插入能在超时之内完成。
 
-Sink 不使用 ClickHouse 的 `async_insert`，也不需要它：Sink 自己把插入成批。若为 Sink 的用户开启它，必须保持 `wait_for_async_insert = 1`，让插入在行进入 part 之后才得到应答；若在此之前应答，Sink 会把检查点移过那些在刷写失败时丢失的行。异步插入下，按令牌对重试的插入去重只在复制表上成立（`async_insert_deduplicate`）；除此之外，由 `ReplacingMergeTree` 的键把重放的行合并掉。
+Sink 不使用 ClickHouse 的 `async_insert`，也不需要它：Sink 自己把插入成批。若为 Sink 的用户开启了异步插入，每次插入都会自行带上 `wait_for_async_insert = 1`，让 ClickHouse 在行进入 part 之后才应答，避免检查点越过在刷写失败时丢失的行。异步插入下，按令牌对重试的插入去重只在复制表上成立（`async_insert_deduplicate`）；除此之外，由 `ReplacingMergeTree` 的键把重放的行合并掉。
 
 ## schema 管理 {#schema-management}
 

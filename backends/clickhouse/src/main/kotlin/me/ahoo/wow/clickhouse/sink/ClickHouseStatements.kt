@@ -114,6 +114,8 @@ internal class ClientStatements(
             .serverSetting(DEDUPLICATE_VIEWS, "1")
             // On a Distributed table, wait for shards to acknowledge the insert before the checkpoint advances.
             .serverSetting(INSERT_DISTRIBUTED_SYNC, "1")
+            // When the sink's user has async_insert = 1, wait for the flush to a part before the checkpoint advances.
+            .serverSetting(WAIT_FOR_ASYNC_INSERT, "1")
             .serverSetting(MAX_PARTITIONS, "0")
             // A field the table has no column for, or no element of its named tuple, refuses the insert rather than
             // being dropped without a word, under every ddl mode; a column the row leaves out takes its default.
@@ -279,6 +281,7 @@ internal class ClientStatements(
     companion object {
         const val DEDUPLICATE_VIEWS: String = "deduplicate_blocks_in_dependent_materialized_views"
         const val INSERT_DISTRIBUTED_SYNC: String = "insert_distributed_sync"
+        const val WAIT_FOR_ASYNC_INSERT: String = "wait_for_async_insert"
         const val MAX_PARTITIONS: String = "max_partitions_per_insert_block"
         const val SKIP_UNKNOWN_FIELDS: String = "input_format_skip_unknown_fields"
         const val IGNORE_UNKNOWN_TUPLE_KEYS: String = "input_format_json_ignore_unknown_keys_in_named_tuple"

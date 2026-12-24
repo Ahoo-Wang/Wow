@@ -87,6 +87,7 @@ class ClickHouseStatementsStreamingTest {
                         .contains("insert_deduplication_token=")
                         .contains("${ClientStatements.DEDUPLICATE_VIEWS}=1")
                         .contains("${ClientStatements.INSERT_DISTRIBUTED_SYNC}=1")
+                        .contains("${ClientStatements.WAIT_FOR_ASYNC_INSERT}=1")
                         .contains("${ClientStatements.MAX_PARTITIONS}=0")
                         .contains("${ClientStatements.SKIP_UNKNOWN_FIELDS}=0")
                         .contains("${ClientStatements.IGNORE_UNKNOWN_TUPLE_KEYS}=0")
