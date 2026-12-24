@@ -262,6 +262,43 @@ describe('validateRecord', () => {
       'record.sort.not-sortable',
     ]);
     expect(issues[0].path).toEqual(['sort', 0, 'direction']);
+    expect(issues[0].params).toEqual({ field: 'createdAt' });
+  });
+
+  it('reports values that cannot be turned into text without throwing (#10543)', () => {
+    const unstringifiable = { toString: 1, valueOf: 1 };
+    const issues = validateRecord(
+      definition(),
+      config({
+        layout: unstringifiable as never,
+        sort: [
+          {
+            field: 'createdAt',
+            direction: unstringifiable,
+          } as unknown as RecordSort,
+        ],
+        table: {
+          columns: [
+            {
+              field: 'id',
+              pinned: unstringifiable as never,
+              width: unstringifiable as never,
+              hidden: unstringifiable as never,
+            },
+          ],
+        },
+      }),
+      builtinFieldKindRegistry,
+    );
+
+    expect(codes(issues)).toEqual([
+      'record.layout.unsupported',
+      'record.sort.direction-invalid',
+      'record.column.pin-invalid',
+      'record.column.width-invalid',
+      'record.column.hidden-invalid',
+    ]);
+    expect(issues[1].params).toEqual({ field: 'createdAt' });
   });
 
   it('bounds the sort fields of a cursor source with the Wow limit', () => {

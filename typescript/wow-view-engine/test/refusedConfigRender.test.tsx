@@ -22,6 +22,12 @@ import {
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  AggregationExpressionOperator,
+  AggregationFunction,
+  AggregationMetricType,
+  DerivedExpressionType,
+} from '@ahoo-wang/wow-client/dsl';
+import {
   MemoryViewStore,
   ViewEngine,
   type AnalysisViewConfig,
@@ -51,6 +57,7 @@ import {
   WRONG,
   withMember,
 } from './fixtures/storedShapes.js';
+import { openTray } from './fixtures/workbench.js';
 
 /**
  * A stored config that admission refused for its shape (#9068) is never
@@ -281,4 +288,70 @@ describe('a stored config whose shape holds', () => {
     expect(workbench.text).not.toContain(REFUSED_ANALYSIS);
     cleanup();
   });
+});
+
+describe('a stored metric with a malformed expression (#10543)', () => {
+  const brokenMetrics: [string, string, Record<string, unknown>][] = [
+    [
+      'DERIVED missing expression with currency format',
+      AggregationMetricType.DERIVED,
+      {
+        type: AggregationMetricType.DERIVED,
+        alias: 'broken',
+        format: { style: 'currency' },
+      },
+    ],
+    [
+      'DERIVED missing right side with currency format',
+      AggregationMetricType.DERIVED,
+      {
+        type: AggregationMetricType.DERIVED,
+        alias: 'broken',
+        format: { style: 'currency' },
+        expression: {
+          type: DerivedExpressionType.BINARY,
+          operator: AggregationExpressionOperator.ADD,
+          left: { type: DerivedExpressionType.METRIC_REF, metric: 'orders' },
+        },
+      },
+    ],
+    [
+      'NUMERIC missing expression',
+      AggregationMetricType.NUMERIC,
+      {
+        type: AggregationMetricType.NUMERIC,
+        alias: 'broken',
+        function: AggregationFunction.SUM,
+      },
+    ],
+  ];
+
+  it.each(brokenMetrics)(
+    'reports %s and draws its card in the workbench without throwing',
+    async (_, metricType, broken) => {
+      const cfg = {
+        ...ANALYSIS_BASE,
+        metrics: [
+          { type: AggregationMetricType.COUNT, alias: 'orders' },
+          broken,
+        ],
+      };
+      const seen = await drawn(
+        <DataWorkbench
+          engine={engineOver([stored('stored', 'orders', cfg)])}
+          definitionId="orders"
+          instanceId="stored"
+        />,
+      );
+      expect(seen.thrown).toEqual([]);
+      expect(seen.text).toContain('Stored analysis');
+      expect(seen.text).not.toContain(NOT_DRAWN);
+      const tray = await openTray();
+      expect(
+        tray.querySelector(
+          `[data-slot="metric-card"][data-metric="${metricType}"]`,
+        ),
+      ).not.toBeNull();
+    },
+  );
 });

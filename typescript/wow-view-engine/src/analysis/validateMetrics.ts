@@ -32,6 +32,7 @@ import {
 import {
   filterFields,
   issue,
+  safeText,
   type FieldKindRegistry,
 } from '../filter/index.js';
 import {
@@ -326,17 +327,22 @@ function metricTypeIssues(
     case AggregationMetricTypes.DERIVED: {
       if (!expressionsAllowed)
         issues.push(issue('analysis.expressions.undeclared', path));
-      issues.push(
-        ...budgetedDerivedIssues(
-          metric.expression,
-          earlier,
-          [...path, 'expression'],
-          limits,
-          derivedNodes,
-          moments,
-        ),
+      const expressionIssues = budgetedDerivedIssues(
+        metric.expression,
+        earlier,
+        [...path, 'expression'],
+        limits,
+        derivedNodes,
+        moments,
       );
-      if ('format' in metric && metric.format !== undefined)
+      issues.push(...expressionIssues);
+      if (
+        'format' in metric &&
+        metric.format !== undefined &&
+        !expressionIssues.some(
+          found => found.code === 'analysis.expression.malformed',
+        )
+      )
         issues.push(
           ...derivedFormatIssues(metric, config, scope, [...path, 'format']),
         );
@@ -347,7 +353,7 @@ function metricTypeIssues(
       // `compileMetric` has no mapping for it and must never be reached.
       issues.push(
         issue('analysis.metric.type-unknown', [...path, 'type'], {
-          type: String((metric as { type: unknown }).type),
+          type: safeText((metric as { type: unknown }).type),
         }),
       );
   }
