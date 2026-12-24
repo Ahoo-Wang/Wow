@@ -392,7 +392,7 @@ outline: deep
 
 ### `aggregate` {#aggregate}
 
-聚合把匹配项分组，并为每组计算指标。`limit` 是分组的最大数量，不写时为 100。同时写明 `sort` 与 `limit` 的查询要的是前 N 名，返回按该顺序排在前面的 `limit` 个分组。其他查询，包括写了 `sort` 而没写 `limit` 的，分组多于上限就会被拒绝，400 `wow.query.too-many-groups`（violation `too-many-groups`，位于 `limit`），而不是不声不响地截断：需要前 N 名就两者都写明，需要全部分组就调大 `limit`。
+聚合把匹配项分组，并为每组计算指标。`limit` 是分组的最大数量，不写时为 100（`max-list-size` 更低时以它为限）。同时写明 `sort` 与 `limit` 的查询要的是前 N 名，返回按该顺序排在前面的 `limit` 个分组。其他查询，包括写了 `sort` 而没写 `limit` 的，分组多于上限就会被拒绝，400 `wow.query.too-many-groups`（violation `too-many-groups`，位于 `limit`），而不是不声不响地截断：需要前 N 名就两者都写明，需要全部分组就调大 `limit`。
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/aggregate.json -->
 

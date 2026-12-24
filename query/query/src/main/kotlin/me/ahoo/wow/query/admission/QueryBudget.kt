@@ -29,7 +29,6 @@ import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.api.query.inputExpression
-import me.ahoo.wow.query.aggregation.groupLimit
 import me.ahoo.wow.query.filter.budgetedValueCount
 import me.ahoo.wow.query.filter.hasArithmeticExpression
 import me.ahoo.wow.query.filter.isExpensive
@@ -157,7 +156,9 @@ class QueryBudget @InternalWowApi constructor(
     }
 
     internal fun check(query: AggregationQuery, scope: FilterExpression = MatchAllFilter) {
-        checkResultSize(query.groupLimit, "aggregation")
+        if (query.groupBy.isNotEmpty() && query.limit != null) {
+            checkResultSize(query.limit, "aggregation")
+        }
         val filterNodes = checkFilters(
             listOf(query.filter) +
                 query.elements.map(AggregationElement::filter) +
@@ -211,6 +212,15 @@ class QueryBudget @InternalWowApi constructor(
         }
         checkFilter(query.filter, scope, counting = true)
     }
+
+    /**
+     * The most groups [query] may answer under this budget: its own limit when it names one, else the smaller of
+     * [AggregationQuery.DEFAULT_LIMIT] and [maxListSize] (or [AggregationQuery.DEFAULT_LIMIT] when [maxListSize] is
+     * `0`). The query itself keeps `limit == null` so [me.ahoo.wow.query.aggregation.checksTruncation] still tells
+     * that the caller named no limit.
+     */
+    internal fun aggregationLimit(query: AggregationQuery): Int = query.limit
+        ?: if (maxListSize == 0) AggregationQuery.DEFAULT_LIMIT else AggregationQuery.DEFAULT_LIMIT.coerceAtMost(maxListSize)
 
     /**
      * The limit a count of [query] runs with under this budget: the query's own, else [countLimit];

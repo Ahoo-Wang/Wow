@@ -43,6 +43,7 @@ import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.aggregation.AggregationPlan
 import me.ahoo.wow.query.aggregation.EmptyAggregationValues
 import me.ahoo.wow.query.aggregation.PreviousStep
+import me.ahoo.wow.query.aggregation.groupLimit
 import me.ahoo.wow.query.aggregation.outputReadings
 import me.ahoo.wow.query.aggregation.withFilter
 import me.ahoo.wow.query.error.QueryError
@@ -228,7 +229,8 @@ fun QueryBackend.aggregate(
     query: AdmittedQuery<AggregationQuery>,
     budget: QueryBudget? = null,
 ): Flow<ObjectNode> = flow {
-    val plan = AggregationPlan.of(query.query, query.schema.storage.aggregation, query.outputReadings())
+    val limit = budget?.aggregationLimit(query.query) ?: query.query.groupLimit
+    val plan = AggregationPlan.of(query.query, query.schema.storage.aggregation, query.outputReadings(), limit)
     val aggregation = query.query
     var rows = groups(if (plan.adjusted) query.withQuery(plan.native) else query, plan, budget)
     if (aggregation.groupBy.isEmpty()) {
