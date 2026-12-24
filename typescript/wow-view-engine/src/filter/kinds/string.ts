@@ -18,7 +18,7 @@ import {
   type FilterOperatorName,
 } from '../../model/index.js';
 import { issue, readValue, type FieldKind } from '../fieldKind.js';
-import { isNonEmptyString } from '../values.js';
+import { isNonBlankString } from '../values.js';
 import { BLANK_TEXT, OPERATOR_TEXT } from '../operatorWords.js';
 import {
   compilePresence,
@@ -64,18 +64,31 @@ export const stringFieldKind: FieldKind = {
     return '';
   },
 
+  isBlank({ value, operator }) {
+    if (
+      isPresenceOperator(operator) ||
+      operator === FilterOperators.IS_EMPTY_STRING ||
+      operator === FilterOperators.IS_NOT_EMPTY_STRING
+    )
+      return false;
+    if (value === null || value === undefined) return true;
+    if (typeof value === 'string') return value.trim().length === 0;
+    if (Array.isArray(value)) return value.length === 0;
+    return false;
+  },
+
   validate({ value, operator, path }) {
     if (isPresenceOperator(operator) || isEmptyStringOperator(operator))
       return [];
 
     if (MULTI_VALUE.includes(operator)) {
-      if (!Array.isArray(value) || !value.every(isNonEmptyString))
+      if (!Array.isArray(value) || !value.every(isNonBlankString))
         return [issue('filter.value.expected-string-list', path)];
       if (value.length === 0) return [issue('filter.value.required', path)];
       return [];
     }
 
-    if (!isNonEmptyString(value))
+    if (!isNonBlankString(value))
       return [issue('filter.value.expected-string', path)];
     return [];
   },

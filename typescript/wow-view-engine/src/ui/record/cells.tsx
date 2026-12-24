@@ -126,7 +126,12 @@ export function cellValue(
 
   const remoteOptionLabel =
     field.remote !== undefined && options && options.length > 0
-      ? optionLabel(value, options, display.say)
+      ? optionLabel(
+          value,
+          options,
+          display.say,
+          messages.label('label.filter.join'),
+        )
       : undefined;
   if (remoteOptionLabel === undefined) {
     const reference = referenceValue(value, field, display);
