@@ -41,7 +41,7 @@ import { FilterModes } from '../filter/FilterModes.js';
 import { emptyWords } from '../record/EmptyResult.js';
 import { RecordCards } from '../record/RecordCards.js';
 import { RecordPagination } from '../record/RecordPagination.js';
-import { RecordKanban } from '../record/RecordKanban.js';
+import { RecordKanban, recordResultLayout } from '../record/RecordKanban.js';
 import { kanbanMove } from '../actions/kanbanMove.js';
 import { RecordTable, type RecordCell } from '../record/RecordTable.js';
 import { RecordDetail } from '../record/RecordDetail.js';
@@ -243,6 +243,7 @@ export function RecordParts({
   const table = useRecordTable(record);
   const stale = useStale(record);
   const kanban = useRecordKanban(record);
+  const layout = recordResultLayout(table, kanban, state?.result?.config);
   const detail = useRecordDetail(record, {
     open: detailOptions?.open,
     onOpenChange: detailOptions?.onOpenChange,
@@ -459,7 +460,7 @@ export function RecordParts({
         fieldGroups={table.fieldGroups}
         rowKey={table.rowKey}
         // Cards draw no pins, so nothing is let go under them.
-        released={table.layout === 'table' ? released : NO_RELEASE}
+        released={layout === 'table' ? released : NO_RELEASE}
         bulkActions={surface.bulk}
         features={features}
         runtime={record}
@@ -474,7 +475,7 @@ export function RecordParts({
     // said in this surface's one voice rather than a second region.
     result: (
       <SurfaceAnnouncer say={voice.say}>
-        {table.layout === 'kanban' ? (
+        {layout === 'kanban' ? (
           <RecordKanban
             table={table}
             stale={stale}
@@ -487,7 +488,7 @@ export function RecordParts({
             onEmptyAction={onEmptyAction}
             move={kanbanMove(surface, kanban.spec?.lane)}
           />
-        ) : table.layout === 'card' ? (
+        ) : layout === 'card' ? (
           <RecordCards
             table={table}
             stale={stale}
@@ -519,7 +520,7 @@ export function RecordParts({
           detail={detail}
           // The page in its order, to step through (R2-97); a kanban's
           // cards stand in lanes, which no one order reads.
-          {...(table.layout === 'kanban' ? {} : { rows: table.rows })}
+          {...(layout === 'kanban' ? {} : { rows: table.rows })}
           actions={surface.detail}
           status={surface.detailStatus}
           sections={bindSections(
@@ -544,7 +545,7 @@ export function RecordParts({
         {surface.status}
 
         {/* A kanban's lanes page on their own (「加载更多」, D83). */}
-        {table.layout !== 'kanban' && <RecordPagination table={table} />}
+        {layout !== 'kanban' && <RecordPagination table={table} />}
 
         {surface.dialog}
 

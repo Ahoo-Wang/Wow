@@ -52,7 +52,7 @@ import { AnalysisChart } from '../analysis/AnalysisChart.js';
 import { AnalysisTable } from '../analysis/AnalysisTable.js';
 import { AnalysisEmpty, emptyWithoutGroups } from '../analysis/EmptyResult.js';
 import { RecordTable } from '../record/RecordTable.js';
-import { RecordKanban } from '../record/RecordKanban.js';
+import { RecordKanban, recordResultLayout } from '../record/RecordKanban.js';
 import { kanbanMove } from '../actions/kanbanMove.js';
 import { RecordPagination } from '../record/RecordPagination.js';
 import { useActionSurface } from '../actions/ActionSurface.js';
@@ -168,8 +168,10 @@ export function RecordPanel({
   /** What the table is called: the panel's name (`panelName`). */
   name?: string;
 }) {
+  const state = useViewRuntime(runtime);
   const table = useRecordTable(runtime);
   const kanban = useRecordKanban(runtime);
+  const layout = recordResultLayout(table, kanban, state?.result?.config);
   const messages = useViewMessages();
   // What an empty panel says: a queue narrowed by its view, the board or
   // the page is empty of what it asks for, not of records altogether.
@@ -203,7 +205,7 @@ export function RecordPanel({
       )}
       {/* A view saved as a kanban stays one on a board (D83): its lanes,
           read-only as they always are, in the panel's width. */}
-      {table.layout === 'kanban' ? (
+      {layout === 'kanban' ? (
         <RecordKanban
           table={table}
           kanban={kanban}
@@ -252,10 +254,13 @@ export function RecordPanelPaging({
   name: string;
   readOnly?: boolean;
 }) {
+  const state = useViewRuntime(runtime);
   const table = useRecordTable(runtime);
+  const kanban = useRecordKanban(runtime);
   const messages = useViewMessages();
   // A kanban's lanes page on their own (「加载更多」, D83).
-  if (table.layout === 'kanban') return null;
+  if (recordResultLayout(table, kanban, state?.result?.config) === 'kanban')
+    return null;
   return (
     <RecordPagination
       table={table}
