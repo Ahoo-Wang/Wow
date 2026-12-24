@@ -461,8 +461,12 @@ class ClickHouseSqlCompilerTest {
             "sumOrNull(`rate`) AS __m1",
             "maxOrNull(`quantity`) AS __m2",
             "sumOrNull(ifNotFinite((toFloat64(`quantity`) * toFloat64(2.0)), NULL)) AS __m3",
-            ") WHERE throwIf(NOT (isFinite(ifNull(__m1, 0)) AND isFinite(ifNull(__m3, 0))), " +
-                "'An aggregation metric is not a finite number.') = 0 ",
+            "HAVING throwIf(countIf(NOT isFinite(ifNull(`rate`, toFloat64(0)))) > 0, " +
+                "'<<WOW_NON_FINITE:Aggregation metric [rate] must be finite.:WOW_NON_FINITE>>') = 0",
+            "throwIf(NOT isFinite(ifNull(__m1, toFloat64(0))), " +
+                "'<<WOW_NON_FINITE:Aggregation metric [rate] must be finite.:WOW_NON_FINITE>>') = 0",
+            "throwIf(NOT isFinite(ifNull(__m3, toFloat64(0))), " +
+                "'<<WOW_NON_FINITE:Aggregation metric [doubled] must be finite.:WOW_NON_FINITE>>') = 0)",
         )
     }
 

@@ -58,12 +58,22 @@ internal class ClickHouseAccessPlan(
             parameters: SqlParameters,
             access: ClickHouseDatasetAccess?,
             filter: FilterExpression = (admitted.query as? me.ahoo.wow.api.query.FilterCapable<*>)?.filter ?: MatchAllFilter,
+            postConditions: (ClickHouseFilterCompiler) -> List<String> = { emptyList() },
+            postFloatGuards: (ClickHouseTable, ClickHouseFilterCompiler) -> List<Pair<TypedColumn, String>> = { _, _ ->
+                emptyList()
+            },
         ): ClickHouseAccessPlan {
             val sources = dataset?.scope?.accessSources
                 ?.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
                 .orEmpty()
             if (sources.isEmpty()) {
-                val where = ClickHouseFilterCompiler(admitted, table, parameters, access).compile(filter)
+                val compiler = ClickHouseFilterCompiler(admitted, table, parameters, access)
+                val where = ClickHouseFloatGuards.compileGuarded(
+                    compiler,
+                    filter,
+                    postConditions = postConditions(compiler),
+                    postGuards = postFloatGuards(table, compiler),
+                )
                 return ClickHouseAccessPlan(baseSource, table, where, hasMaskedColumns = false)
             }
             val (predicatesByAlias, remainingFilter) = DatasetAccessSql.extractSourceRestrictions(filter)
@@ -75,8 +85,14 @@ internal class ClickHouseAccessPlan(
                 compileSource(source, predicate, table, parameters, rowConditions, withGuards, guardRefsByAlias)
             }
             if (guardRefsByAlias.isEmpty()) {
-                val outerSql = ClickHouseFilterCompiler(admitted, table, parameters, access).compile(remainingFilter)
-                val where = DatasetAccessSql.combineAnd(rowConditions + outerSql, SqlAccessDialect.CLICKHOUSE)
+                val compiler = ClickHouseFilterCompiler(admitted, table, parameters, access)
+                val where = ClickHouseFloatGuards.compileGuarded(
+                    compiler,
+                    remainingFilter,
+                    gatePrefix = rowConditions,
+                    postConditions = postConditions(compiler),
+                    postGuards = postFloatGuards(table, compiler),
+                )
                 return ClickHouseAccessPlan(baseSource, table, where, hasMaskedColumns = false)
             }
             return buildMaskedPlan(
@@ -91,9 +107,12 @@ internal class ClickHouseAccessPlan(
                 guardRefsByAlias = guardRefsByAlias,
                 rowConditions = rowConditions,
                 remainingFilter = remainingFilter,
+                postConditions = postConditions,
+                postFloatGuards = postFloatGuards,
             )
         }
 
+        @Suppress("LongParameterList")
         private fun buildMaskedPlan(
             dataset: QueryDataset,
             admitted: AdmittedQuery<*>,
@@ -106,6 +125,8 @@ internal class ClickHouseAccessPlan(
             guardRefsByAlias: Map<String, String>,
             rowConditions: List<String>,
             remainingFilter: FilterExpression,
+            postConditions: (ClickHouseFilterCompiler) -> List<String>,
+            postFloatGuards: (ClickHouseTable, ClickHouseFilterCompiler) -> List<Pair<TypedColumn, String>>,
         ): ClickHouseAccessPlan {
             val maskedFields = linkedSetOf<String>()
             val projectedFields = dataset.declaration.fields.keys.map(QueryField<*>::path)
@@ -128,18 +149,39 @@ internal class ClickHouseAccessPlan(
                     "if($guard, $quoted, $replacement) AS $quoted"
                 }
             }
-            val withClause = withGuards.joinToString(", ") { (alias, expr) -> "ifNull($expr, 0) AS $alias" }
-            val innerWhere = DatasetAccessSql.combineAnd(rowConditions, SqlAccessDialect.CLICKHOUSE)
-            val fromSource =
-                "(WITH $withClause SELECT ${projections.joinToString(", ")} FROM $baseSource WHERE $innerWhere)"
             val effectiveTable = maskedTable(table, projectedFields.toSet(), maskedFields)
-            val outerWhere = ClickHouseFilterCompiler(
+            val compiler = ClickHouseFilterCompiler(
                 admitted,
                 effectiveTable,
                 parameters,
                 access,
                 allowInlinedAccess = false,
-            ).compile(remainingFilter)
+            )
+            val extraConditions = postConditions(compiler)
+            val extraGuards = postFloatGuards(effectiveTable, compiler)
+            val hasFloatGuards = extraGuards.isNotEmpty() ||
+                ClickHouseFloatGuards.floatColumnsIn(compiler, remainingFilter).isNotEmpty()
+            val innerWhere = DatasetAccessSql.combineAnd(rowConditions, SqlAccessDialect.CLICKHOUSE)
+            // When outer float guards are active alongside row-access restrictions, project the row gate so predicate
+            // pushdown can never evaluate a throwIf guard on a row the caller is not allowed to see (#10747).
+            val rowGateAlias = if (hasFloatGuards && rowConditions.isNotEmpty()) {
+                quoteIdentifier(table.ownName("_wow_row_ok"))
+            } else {
+                null
+            }
+            val withEntries = withGuards.map { (alias, expr) -> "ifNull($expr, 0) AS $alias" } +
+                listOfNotNull(rowGateAlias?.let { "ifNull($innerWhere, 0) AS $it" })
+            val selectEntries = listOfNotNull(rowGateAlias) + projections
+            val innerPredicate = rowGateAlias ?: innerWhere
+            val fromSource = "(WITH ${withEntries.joinToString(", ")} " +
+                "SELECT ${selectEntries.joinToString(", ")} FROM $baseSource WHERE $innerPredicate)"
+            val outerWhere = ClickHouseFloatGuards.compileGuarded(
+                compiler,
+                remainingFilter,
+                gatePrefix = listOfNotNull(rowGateAlias),
+                postConditions = extraConditions,
+                postGuards = extraGuards,
+            )
             return ClickHouseAccessPlan(fromSource, effectiveTable, outerWhere, hasMaskedColumns = true)
         }
 
