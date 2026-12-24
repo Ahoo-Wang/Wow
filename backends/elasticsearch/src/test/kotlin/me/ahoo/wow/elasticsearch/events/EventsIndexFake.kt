@@ -37,10 +37,11 @@ import java.util.function.Function
 /**
  * An events index in memory behind a mocked [client], which answers the Sink's `_bulk` and `mget` requests as
  * Elasticsearch does: a `create` of a document that is there and an `index` whose sequence number is not the document's
- * are conflicts, and an update of a document that is not there is of a missing one. It keeps the requests.
+ * are conflicts, an update of a document that is not there is of a missing one, and a read holds the document's
+ * `_version`, one more with each write of it, and no more fields than it asks for. It keeps the requests.
  */
 internal class EventsIndexFake {
-    class Held(val source: ObjectNode, val seqNo: Long)
+    class Held(val source: ObjectNode, val seqNo: Long, val version: Long)
 
     val documents = HashMap<String, Held>()
     val bulks = mutableListOf<BulkRequest>()
@@ -85,7 +86,7 @@ internal class EventsIndexFake {
             if (request.sourceIncludes().isEmpty() && request.ids().size > fits) {
                 CompletableFuture.failedFuture(ContentTooLongException("entity content is too long"))
             } else {
-                val response = MgetResponse.of<ObjectNode> { it.docs(request.ids().map(::read)) }
+                val response = MgetResponse.of<ObjectNode> { it.docs(request.ids().map { id -> read(id, request.sourceIncludes()) }) }
                 if (request.sourceIncludes().isEmpty()) afterRead()
                 CompletableFuture.completedFuture(response)
             }
@@ -94,7 +95,7 @@ internal class EventsIndexFake {
 
     /** The document of [id] is [source] from now on, whoever wrote it. */
     fun put(id: String, source: ObjectNode) {
-        documents[id] = Held(source, ++seqNo)
+        documents[id] = Held(source, ++seqNo, (documents[id]?.version ?: 0) + 1)
     }
 
     /** The ids of the documents each `_bulk` request writes back whole, a request of none left out. */
@@ -108,15 +109,22 @@ internal class EventsIndexFake {
     /** The ids each `mget` of whole documents asks for. */
     fun wholeReads(): List<List<String>> = reads.filter { it.sourceIncludes().isEmpty() }.map { it.ids() }
 
-    private fun read(id: String): MultiGetResponseItem<ObjectNode> = MultiGetResponseItem.of { item ->
+    /** The document of [id], whole or, of [fields], those alone. */
+    private fun read(id: String, fields: List<String>): MultiGetResponseItem<ObjectNode> {
         val error = unreadable(id)
         val held = documents[id]?.takeUnless { behind(id) }
-        if (error != null) {
-            item.failure { it.index(INDEX).id(id).error { cause -> cause.type(error).reason(REASON) } }
-        } else {
-            item.result { result ->
-                held?.let { result.source(it.source.deepCopy()).seqNo(it.seqNo).primaryTerm(1) }
-                result.index(INDEX).id(id).found(held != null)
+        return MultiGetResponseItem.of { item ->
+            if (error != null) {
+                item.failure { it.index(INDEX).id(id).error { cause -> cause.type(error).reason(REASON) } }
+            } else {
+                item.result { result ->
+                    held?.let {
+                        val source = it.source.deepCopy()
+                        result.source(if (fields.isEmpty()) source else source.retain(fields))
+                            .seqNo(it.seqNo).primaryTerm(1).version(it.version)
+                    }
+                    result.index(INDEX).id(id).found(held != null)
+                }
             }
         }
     }

@@ -247,6 +247,30 @@ class ElasticsearchEventSinkAccessTest {
         }
 
     @Test
+    fun `a record takes the later version's attributes its document holds, and stamps them over those before it`(): Unit =
+        runBlocking {
+            // Another node's Sink read 3 once the log was stamped as of 5, and wrote it before 1 and 2 were.
+            sink().write(listOf(record(3, access("west"), accessVersion = 5)))
+            val sink = sink()
+            sink.write((1..2).map { record(it, access("east")) })
+            documents().assert().containsExactly(access("east") to 1, access("east") to 2, access("west") to 5)
+            sink.write(listOf(record(3, access("east"))))
+            documents().assert().containsExactly(*Array(3) { access("west") to 5 })
+        }
+
+    @Test
+    fun `a change stamps every document also when a walk stamped the last of them before`(): Unit = runBlocking {
+        val sink = sink()
+        sink.write(listOf(record(1, access("east"))))
+        // The walk stamps the log and the index as of 5, two streams at a time, 2 to 4 written in between.
+        sink.stamp(ref, access("west"), asOf = 5, from = 1, until = 3).assert().isEqualTo(1)
+        sink.write((2..4).map { record(it, access("east")) })
+        sink.stamp(ref, access("west"), asOf = 5, from = 3, until = 5).assert().isEqualTo(2)
+        sink().write(listOf(record(5, access("west"))))
+        documents().assert().containsExactly(*Array(5) { access("west") to 5 })
+    }
+
+    @Test
     fun `a stamp cut short is written whole by a record of a later version with the attributes from before it`(): Unit =
         runBlocking {
             val sink = sink()

@@ -67,6 +67,11 @@ class ElasticsearchEventSinkStampTest {
 
     private fun id(version: Int) = "6:tenant:o1@$version"
 
+    /** Every write of a document that is there already is refused, so a write stops once its records are created. */
+    private fun refuseStamps() {
+        index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id in index.documents } }
+    }
+
     /** The index holds the streams of [versions], each stamped with [department] by its own commit. */
     private fun hold(versions: IntRange, department: String = "sales") {
         versions.forEach { index.put(id(it), ElasticsearchEventDocuments.document(record(it, department))) }
@@ -186,6 +191,94 @@ class ElasticsearchEventSinkStampTest {
         }
 
     @Test
+    fun `a stamp cut short is written whole when its record is read again with the same attributes of a later version`(): Unit =
+        runBlocking {
+            hold(1..4)
+            index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == id(2) } }
+            // Commit 6 changed the attributes, and the log was stamped before 5 was read first.
+            val record = record(5, "eng", asOf = 6)
+            assertThrownBy<StorageUnavailableException> { runBlocking { sink.write(listOf(record)) } }
+            departments(1..5).assert()
+                .containsExactly("eng" to 6, "sales" to 2, "eng" to 6, "sales" to 4, "eng" to 6)
+            index.refusal = { null }
+            sink().write(listOf(record))
+            departments(1..5).assert().containsExactly(*Array(5) { "eng" to 6 })
+        }
+
+    @Test
+    fun `a record takes the later version's attributes its document holds, and stamps them over those before it`(): Unit =
+        runBlocking {
+            val sink = sink()
+            sink.write((1..2).map { record(it, "sales") })
+            // Another Sink read 3 once the log was stamped as of 5, and stopped as it had created its document.
+            refuseStamps()
+            assertThrownBy<StorageUnavailableException> {
+                runBlocking { sink().write(listOf(record(3, "eng", asOf = 5))) }
+            }
+            index.refusal = { null }
+            departments(1..3).assert().containsExactly("sales" to 1, "sales" to 2, "eng" to 5)
+            sink.write(listOf(record(3, "sales")))
+            departments(1..3).assert().containsExactly(*Array(3) { "eng" to 5 })
+            // It remembers what the document holds: the commits up to 5 have nothing to look at or to stamp.
+            index.reads.clear()
+            sink.write(listOf(record(4, "eng", asOf = 5)))
+            sink.write(listOf(record(5, "eng")))
+            departments(1..5).assert().containsExactly(*Array(5) { "eng" to 5 })
+            index.reads.assert().isEmpty()
+        }
+
+    @Test
+    fun `of the records read again in one write the attributes of the latest version are stamped`(): Unit = runBlocking {
+        hold(1..5)
+        // The log was stamped as of 7, and its first streams as of 9 as well when they were read.
+        sink.write(listOf(record(4, "eng", asOf = 9), record(5, "ops", asOf = 7)))
+        departments(1..5).assert().containsExactly(*Array(5) { "eng" to 9 })
+    }
+
+    @Test
+    fun `a record whose document the copy that was read lacks is retried`(): Unit = runBlocking {
+        hold(1..2)
+        index.behind = { id -> id == id(2) }
+        val again = listOf(record(2, "sales"))
+        assertThrownBy<StorageUnavailableException> { runBlocking { sink.write(again) } }
+            .hasMessageContaining(id(2))
+            .hasMessageContaining("[p_wow_events__shop__order]")
+        index.behind = { false }
+        sink.write(again)
+        departments(1..2).assert().containsExactly("sales" to 1, "sales" to 2)
+    }
+
+    @Test
+    fun `a change stamps every document also when a walk stamped the last of them before`(): Unit = runBlocking {
+        val sink = sink()
+        sink.observeWalk { true }
+        sink.write(listOf(record(1, "sales")))
+        // The walk stamps the log and the index as of 5, two streams at a time, 2 to 4 written in between.
+        sink.stamp(ref, access("eng"), asOf = 5, from = 1, until = 3).assert().isEqualTo(1)
+        sink.write((2..4).map { record(it, "sales") })
+        sink.stamp(ref, access("eng"), asOf = 5, from = 3, until = 5).assert().isEqualTo(2)
+        sink.write(listOf(record(5, "eng")))
+        departments(1..5).assert().containsExactly(*Array(5) { "eng" to 5 })
+    }
+
+    @Test
+    fun `a change stamps every document also when a walk stamped the last of them as of a commit after it`(): Unit =
+        runBlocking {
+            // As of 5, which kept the attributes 4 changed; and as of 6, a commit that has no document.
+            listOf(5 to listOf(record(4, "eng"), record(5, "eng")), 6 to listOf(record(4, "eng", asOf = 6)))
+                .forEach { (head, records) ->
+                    index.documents.clear()
+                    hold(1..1)
+                    sink().stamp(ref, access("eng"), asOf = head, from = 1, until = 3)
+                    hold(2..3)
+                    sink().stamp(ref, access("eng"), asOf = head, from = 3, until = head + 1)
+                    val sink = sink()
+                    records.forEach { sink.write(listOf(it)) }
+                    departments(1..3).map { it.first }.assert().containsExactly("eng", "eng", "eng")
+                }
+        }
+
+    @Test
     fun `the last document the index holds is written once the others are, whatever a stamp reaches past it`(): Unit =
         runBlocking {
             hold(1..3)
@@ -284,18 +377,29 @@ class ElasticsearchEventSinkStampTest {
             // Resumed past the first: the stream before it is among those it looks at.
             held.drop(1).chunked(4).forEach { replay.write(it) }
             index.bulks.assert().hasSize(2)
-            index.looks().assert().containsExactly((1..5).map(::id), (6..8).map(::id))
+            index.looks().assert().containsExactly((1..5).map(::id), (6..9).map(::id))
             index.wholeReads().assert().isEmpty()
             index.replaced().assert().isEmpty()
         }
 
     @Test
-    fun `a replay over documents of their own version sends one request a write`(): Unit = runBlocking {
+    fun `a replay over documents of their own version looks at them once a write, and stamps nothing`(): Unit = runBlocking {
         hold(1..6)
         val replay = sink()
         (1..6).map { record(it, "sales") }.chunked(3).forEach { replay.write(it) }
         index.bulks.assert().hasSize(2)
-        index.reads.assert().isEmpty()
+        index.looks().assert().containsExactly((1..3).map(::id), (4..6).map(::id))
+        index.wholeReads().assert().isEmpty()
+    }
+
+    @Test
+    fun `a replay into an index looks at one document of a stream the Sink does not remember`(): Unit = runBlocking {
+        // Also while a walk is pending, when it remembers none.
+        val replay = sink().apply { observeWalk { true } }
+        (1..9).map { record(it, "sales", asOf = 9) }.chunked(3).forEach { replay.write(it) }
+        index.bulks.assert().hasSize(3)
+        index.looks().assert().containsExactly(listOf(id(3)), listOf(id(6)))
+        index.wholeReads().assert().isEmpty()
     }
 
     @Test

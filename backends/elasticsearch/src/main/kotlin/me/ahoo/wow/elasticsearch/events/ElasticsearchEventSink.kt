@@ -54,7 +54,8 @@ import java.util.IdentityHashMap
  *   attributes changed serves the whole write.
  * - **Idempotent by id**: a document's id is the commit's identity ([ElasticsearchNames.streamId]: tenant, aggregate
  *   id and version), and a record written before is answered `409` by its `create`, which counts as written: a
- *   record written again changes nothing, whether a retry, a replay or an old owner of the partition writes it.
+ *   record written again adds no document and leaves its events as they are, whether a retry, a replay or an old owner
+ *   of the partition writes it. Only access attributes may move, to a later version's.
  * - **Durable on return**: Elasticsearch answers a bulk request once each document is in its shard's translog. A
  *   write does not wait for the next refresh (searches see it within the index's refresh interval, 1 s by default),
  *   unless the store's `refresh` is `true` (an immediate refresh, for tests): waiting for one would hold each
@@ -73,11 +74,13 @@ import java.util.IdentityHashMap
  *   the aggregate's earlier documents ([stampAll], the last such record of each aggregate only) when the stream before
  *   it still owes them ([owes]): its commit changed them, or the log had them stamped as of a later version when it
  *   was read, and that stream holds an earlier one's. That stream is the record before it in the write, the last one
- *   this Sink wrote of the aggregate ([capacity] of them remembered), or else its document. A record of a later
- *   version's attributes whose document was there already stamps that one too: its `409` does not say which it holds,
- *   so the document is looked at. A log read again with nothing to stamp costs its writes and, for the documents of
- *   such records, one look a write. A stamp reads each document by id, in real time, so the documents just written
- *   are among them without a refresh.
+ *   this Sink wrote of the aggregate ([capacity] of them remembered), or else its document ([Held.tellsOfEarlier]).
+ *   A record whose document was there already looks at that one too, since its `409` does not say what it holds: of
+ *   its attributes, the document's and those before it, the latest version's go over that document and the earlier
+ *   ones. So once a write returned, every document up to its records holds the attributes of the last change among
+ *   them, or later ones. A log read again with nothing to stamp costs its writes and, over documents that are there already,
+ *   one look a write. A stamp reads each document by id, in real time, so the documents just written are among them
+ *   without a refresh.
  *
  * The index is an alias of one concrete index ([ElasticsearchIndices]), made sure of before the first write as the
  * store's DDL mode says (`auto` creates the pair, `validate` requires it, `none` assumes it), and its primary waited
@@ -151,18 +154,13 @@ class ElasticsearchEventSink internal constructor(
         }
         // A record written before is answered 409 by its create: written.
         val items = bulk(records.map(::create), "streams")
-        val again = records.zip(items) { record, item ->
-            record.takeIf { item.status() == ElasticsearchFailures.CONFLICT && it.asOf > it.version }
-        }
-        follow(records, again.filterNotNull())
+        val again = records.zip(items).filter { (_, item) -> item.status() == ElasticsearchFailures.CONFLICT }
+        follow(records, again.map { it.first })
     }
-
-    /** The version the attributes of this record are of. */
-    private val StateEventRecord.asOf: Int get() = accessVersion ?: version
 
     /**
      * Stamps the attributes of each aggregate's records over the documents that still owe them; see the class. [again]
-     * are the records of a later version's attributes whose documents were there already.
+     * are the records whose documents were there already.
      */
     private suspend fun follow(records: List<StateEventRecord>, again: List<StateEventRecord>) {
         val pending = walkPending()
@@ -171,21 +169,27 @@ class ElasticsearchEventSink internal constructor(
         val before = if (pending) HashMap() else remembered(firsts)
         val unknown = firsts.filterNot { it.ref in before }
         val held = heldOf(unknown.map { it.ref to it.version - 1 } + again.map { it.ref to it.version })
-        unknown.zip(held) { record, stamped -> before[record.ref] = stamped }
-        val own = again.zip(held.drop(unknown.size)).toMap(IdentityHashMap())
+        unknown.zip(held) { record, document ->
+            before[record.ref] = document?.takeIf { it.tellsOfEarlier(record.version) }?.stamped
+        }
+        val own = again.zip(held.drop(unknown.size)) { record, document ->
+            record to (document ?: throw behind(record)).stamped
+        }.toMap(IdentityHashMap())
         val changed = LinkedHashMap<AggregateRef, AccessStamp>()
         records.forEach { record ->
-            val reread = record in own
-            val earlierOwe = record.version > 1 && record.owes(before[record.ref])
-            if (earlierOwe || (reread && record.owes(own[record]))) {
-                val until = if (reread) record.version + 1 else record.version
-                changed[record.ref] = AccessStamp(record.ref, checkNotNull(record.access), record.asOf, 1, until)
+            val there = own[record]
+            val latest = latestOf(record, there, before[record.ref])
+            val ownOwes = there != null && latest.isAfter(record.version) && latest.owes(there, record.version)
+            if (ownOwes || (record.version > 1 && latest.owes(before[record.ref], record.version))) {
+                val until = if (ownOwes) record.version + 1 else record.version
+                changed[record.ref] =
+                    AccessStamp(record.ref, checkNotNull(latest.access), checkNotNull(latest.asOf), 1, until)
             }
-            before[record.ref] = Stamped(record.access, record.accessVersion)
+            before[record.ref] = latest
         }
         synchronized(last) {
             if (!walkPending() && memoryEpoch == startedEpoch) {
-                records.forEach { last[it.ref] = it.version to Stamped(it.access, it.accessVersion) }
+                records.forEach { last[it.ref] = it.version to checkNotNull(before[it.ref]) }
             } else {
                 records.forEach { last.remove(it.ref) }
             }
@@ -194,19 +198,50 @@ class ElasticsearchEventSink internal constructor(
     }
 
     /**
-     * Whether the documents up to one that holds [held], or that the index lacks (null), still owe this record's
-     * attributes: as [Stamped.owes] tells, but for those of its own commit, which changed nothing when they are equal.
+     * The attributes the document of [record] is to hold: the record's, or, when that document was [there] already,
+     * those of the latest version among them, the ones it holds and those [before] it.
      */
-    private fun StateEventRecord.owes(held: Stamped?): Boolean {
-        val access = access ?: return false
+    private fun latestOf(record: StateEventRecord, there: Stamped?, before: Stamped?): Stamped {
+        val later = if (there == null) emptyList() else listOfNotNull(there, before)
+        return later.filter { it.isAfter(record.accessVersion ?: record.version) }.maxByOrNull { checkNotNull(it.asOf) }
+            ?: Stamped(record.access, record.accessVersion)
+    }
+
+    /** Whether these attributes are of a version after [version]. */
+    private fun Stamped.isAfter(version: Int): Boolean = asOf != null && asOf > version
+
+    /**
+     * Whether the documents up to one that holds [held], or that tells nothing of them (null), still owe these
+     * attributes, those of the record at [version]: as [Stamped.owes] tells, but for those of its own commit, which
+     * changed nothing when they are equal.
+     */
+    private fun Stamped.owes(held: Stamped?, version: Int): Boolean {
+        if (access == null || asOf == null) return false
         return held == null || (held.owes(access, asOf) && (asOf > version || held.access != access))
     }
+
+    private fun behind(record: StateEventRecord) = StorageUnavailableException(
+        "The copy of [$index] that was read lacks ${ElasticsearchNames.streamId(record.ref, record.version)}, " +
+            "which its primary holds.",
+    )
 
     /** What the last record this Sink wrote before each of [firsts] held, of those it remembers. */
     private fun remembered(firsts: List<StateEventRecord>): MutableMap<AggregateRef, Stamped?> = synchronized(last) {
         firsts.mapNotNull { record ->
             last[record.ref]?.takeIf { it.first == record.version - 1 }?.let { record.ref to it.second }
         }.toMap(HashMap())
+    }
+
+    /** What a document holds, and whether it was written over since its `create`. */
+    private class Held(val stamped: Stamped, private val rewritten: Boolean) {
+        /**
+         * Whether this document, the last before a record of [version], tells whether those before it owe a stamp. One
+         * as its write created it does: the write returned once those before it held its attributes too, or later ones.
+         * So does one of an earlier version, by the attributes its own commit left. One that a stamp gave the
+         * attributes of [version] or a later one does not, since a stamp passes over a document not written yet: those
+         * before it are read, and stamped where they owe.
+         */
+        fun tellsOfEarlier(version: Int): Boolean = !rewritten || stamped.asOf == null || stamped.asOf < version
     }
 
     /**
@@ -216,7 +251,7 @@ class ElasticsearchEventSink internal constructor(
      * retried, as a failed request is, rather than stamped from attributes it did not read; one no retry clears stays a
      * defect (#9828).
      */
-    private suspend fun heldOf(streams: List<Pair<AggregateRef, Int>>): List<Stamped?> {
+    private suspend fun heldOf(streams: List<Pair<AggregateRef, Int>>): List<Held?> {
         if (streams.isEmpty()) return emptyList()
         val ids = streams.map { (ref, version) -> ElasticsearchNames.streamId(ref, version) }
         val response = whenShardReady {
@@ -227,7 +262,8 @@ class ElasticsearchEventSink internal constructor(
         }
         return response.docs().zip(streams) { doc, (ref, version) ->
             if (doc.isFailure) throw unreadable(ref, version, doc.failure().error().type())
-            doc.result().source()?.let(ElasticsearchEventDocuments::stamped)
+            val read = doc.result()
+            read.source()?.let { Held(ElasticsearchEventDocuments.stamped(it), read.version() != CREATED) }
         }
     }
 
@@ -256,10 +292,9 @@ class ElasticsearchEventSink internal constructor(
      *   [MAX_STAMP_RUNS] times at most, then the stamp fails as transient and its retry writes only what the guard finds
      *   still to write. So of two stamps the later wins whatever their order, and stamps of one aggregate are written
      *   one after another, in their order.
-     * - **The last document speaks for the others**: a stamp counts as written only when every earlier document holds
-     *   it. [follow] looks at the last one alone to tell, so the last one that owes the stamp, whatever the range
-     *   reaches past it, is written once the others are: each range is read from its last version down, and the first
-     *   document that owes the stamp is held back ([dueNow]).
+     * - **The last document last**: the last one that owes the stamp, whatever the range reaches past it, is written
+     *   once the others are, so a stamp cut short leaves it owing, for the next record to find and stamp them all: each
+     *   range is read from its last version down, and the first document that owes the stamp is held back ([dueNow]).
      */
     override suspend fun stampAll(stamps: List<AccessStamp>): Int {
         val ranges = stamps.filter { it.from < it.until }
@@ -471,6 +506,8 @@ class ElasticsearchEventSink internal constructor(
          */
         const val DEFAULT_MAX_BATCH: Int = 1_000
 
+        /** The `_version` of a document no write changed since its `create`. */
+        private const val CREATED = 1L
         private const val MAX_REPORTED = 3
         private const val RANK_UNAVAILABLE = 0
         private const val RANK_REJECTED = 1

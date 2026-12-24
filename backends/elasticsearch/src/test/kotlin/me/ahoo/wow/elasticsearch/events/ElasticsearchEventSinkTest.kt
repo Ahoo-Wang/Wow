@@ -137,8 +137,13 @@ class ElasticsearchEventSinkTest {
 
     @Test
     fun `a record written before counts as written`(): Unit = runBlocking {
-        answer(item("6:tenant:o1@1", 409, "version_conflict_engine_exception"), item("6:tenant:o1@2", 201))
+        val index = EventsIndexFake()
+        val sink = ElasticsearchEventSink(index.client, ElasticsearchNames("p"), type, Ddl.NONE, null)
+        sink.write(listOf(record("o1", 1)))
+        val written = index.documents.getValue("6:tenant:o1@1")
         sink.write(listOf(record("o1", 1), record("o1", 2)))
+        index.documents.keys.assert().containsExactlyInAnyOrder("6:tenant:o1@1", "6:tenant:o1@2")
+        index.documents.getValue("6:tenant:o1@1").assert().isSameAs(written)
     }
 
     @Test
