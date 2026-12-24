@@ -1,7 +1,7 @@
 {
   "format" : 1,
   "line" : 10,
-  "generatorRevision" : 1,
+  "generatorRevision" : 2,
   "service" : {
     "name" : "eshop-inventory-service"
   },

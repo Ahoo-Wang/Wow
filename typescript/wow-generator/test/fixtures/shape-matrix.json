@@ -3208,6 +3208,7 @@
           }
         },
         "required": ["id", "note"],
+        "x-wow-given-up": ["draft"],
         "x-wow-class": "me.ahoo.wow.http.matrix.shapes.QDraftedState"
       },
       "shape.wallet.Noted": {
@@ -3221,6 +3222,7 @@
           }
         },
         "required": ["id", "note"],
+        "x-wow-given-up": ["draft"],
         "x-wow-class": "me.ahoo.wow.http.matrix.shapes.QDraftedState"
       }
     }
@@ -3566,6 +3568,7 @@
           }
         },
         "required": ["draft", "id", "note"],
+        "x-wow-given-up": ["draft"],
         "x-wow-class": "me.ahoo.wow.http.matrix.shapes.QAllowGettersState"
       },
       "shape.wallet.Noted": {
@@ -3583,6 +3586,7 @@
           }
         },
         "required": ["draft", "id", "note"],
+        "x-wow-given-up": ["draft"],
         "x-wow-class": "me.ahoo.wow.http.matrix.shapes.QAllowGettersState"
       }
     }

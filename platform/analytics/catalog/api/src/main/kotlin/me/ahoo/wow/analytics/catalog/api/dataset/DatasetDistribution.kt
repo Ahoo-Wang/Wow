@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.analytics.catalog.api.dataset
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+
 /**
  * Who receives a dataset's publication under OR matching across [apps], [contexts], and [tags];
  * [catalogHosted] controls whether the analytics catalog node itself serves the dataset.
@@ -51,7 +53,10 @@ data class DatasetDistributionTargets(
  * - [targets]: OR-matched selectors (`apps`, `contexts`, `tags`) plus `catalogHosted`.
  * - [channels]: named rollout channels (such as `stable` and `canary`) mapped to compiled dataset version numbers.
  * - [appOverrides]: per-application pinned dataset version numbers taking precedence over [channels].
+ *
+ * Earlier records may hold a `servingMode`, which nothing ever read.
  */
+@JsonIgnoreProperties("servingMode")
 data class DatasetDistribution(
     val targets: DatasetDistributionTargets = DatasetDistributionTargets(),
     val channels: Map<String, Int> = emptyMap(),

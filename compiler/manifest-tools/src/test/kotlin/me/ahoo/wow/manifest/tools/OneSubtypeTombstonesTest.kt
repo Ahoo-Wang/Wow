@@ -309,7 +309,7 @@ class OneSubtypeTombstonesTest {
                     GrowArrayFieldBackHolder::class.java
                 ),
                 "payment[1].number",
-                "payment[1].number",
+                "payment.allOf[0][1].number",
             ),
             row(
                 "2 wrapper array",

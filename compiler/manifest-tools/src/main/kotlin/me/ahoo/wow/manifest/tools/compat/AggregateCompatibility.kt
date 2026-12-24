@@ -372,7 +372,8 @@ private fun Changes.compareTransformsTo(path: String, baseline: List<String>?, c
  *
  * What leaves the service's own records unreadable, no version allows (#8431): at the same revision, a shape its
  * class refuses to read a stored record of (a type or a range narrowed, an enum value removed, a field made required);
- * a revision lowered, since no model reads a record above its own revision; a former name removed and not retired.
+ * a revision lowered, since no model reads a record above its own revision; a former name removed and not retired. So
+ * does, at the same revision, a stored name read otherwise, or a field added that an older node leaves out ([EventRead]).
  * A raised revision reads its records through its `@Upgrade`s, which the compiler requires from each earlier one.
  */
 private fun Changes.compareEvent(
@@ -385,8 +386,11 @@ private fun Changes.compareEvent(
     same: (String, String) -> Boolean,
 ) {
     compareEventAliases("$path.aliases", baseline.aliases, current.aliases, retired, same)
-    val schemaChanges =
-        schemas.compare("$path.schema", baseline.schema, current.schema, direction = SchemaDirection.STORED)
+    val tombstone = eventTombstones["$scope.${baseline.name}"]
+    val recorded = schemas.recordedNames("$path.schema", baseline, current, tombstone, untold)
+    val event = EventRead(baseline.revision, recorded, untold).takeIf { current.revision == baseline.revision }
+    val (old, new) = baseline.schema to current.schema
+    val schemaChanges = schemas.compare("$path.schema", old, new, direction = SchemaDirection.STORED, event = event)
     val readers = exposure.events.joinToString(" and ")
     val own = when {
         current.revision < baseline.revision -> {
@@ -417,8 +421,8 @@ private fun Changes.compareEvent(
         }
 
         else -> schemaChanges.map {
-            when (it.kind) {
-                ChangeKind.ADDITIVE -> it
+            when (it.kind.takeUnless { _ -> it.pinned }) {
+                null, ChangeKind.ADDITIVE -> it
                 ChangeKind.UNREADABLE -> it.copy(
                     description = "${it.description}: its records stored at revision ${baseline.revision} no " +
                         "longer read as written. Raise the event's @Revision, with its @Upgrade from revision " +

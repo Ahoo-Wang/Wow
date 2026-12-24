@@ -22,6 +22,7 @@ import me.ahoo.wow.manifest.tools.ManifestTools
 import me.ahoo.wow.manifest.tools.ManifestTools.ALLOW_BREAKING
 import me.ahoo.wow.manifest.tools.ManifestTools.DISCARD_HISTORY
 import me.ahoo.wow.manifest.tools.codegen.FrameworkText
+import me.ahoo.wow.manifest.tools.schema.JsonReading
 import me.ahoo.wow.manifest.tools.schema.MalformedSchemaException
 import java.io.File
 import java.util.function.Consumer
@@ -143,10 +144,9 @@ internal object BaselineGate {
         val anew = allowBreaking && discardHistory
         val (existing, unreadableReason) = readExistingBaseline(baseline, anew, owner)
         val recordedBase = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
-        val revisionChanged = existing != null && existing.generatorRevision != recordedBase.generatorRevision
         val peers = peerContracts(classpath)
         val floors = EventUpgrades.onClasspath(classpath)
-        // Across a revision change another generator's schemas are not compared, what goes by name is (#9835).
+        // Another generator's schemas are compared where it only said less, and what goes by name always (#9835).
         val (result, malformedReason) = compareForRecord(
             existing,
             recordedBase,
@@ -155,13 +155,12 @@ internal object BaselineGate {
             baseline,
             manifest,
             anew,
-            schemas = !revisionChanged,
         )
         val replacedUnreadable = unreadableReason ?: malformedReason
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
         val unreadable = result?.unreadable.orEmpty()
         val refusedWithin = within.orEmpty().takeUnless { allowBreaking }.orEmpty()
-        val refusedUnreadable = unreadable.takeUnless { discardHistory }.orEmpty()
+        val refusedUnreadable = refused(unreadable, discardHistory)
         check(refusedUnreadable.isEmpty() && refusedWithin.isEmpty()) {
             refusedWithin.takeIf { it.isNotEmpty() }?.let {
                 breaks("$owner refuses to record", it, existing?.line, version) +
@@ -171,17 +170,17 @@ internal object BaselineGate {
         }
         val carried = carried(existing, replacedUnreadable)
         val recorded = recordedBase.copy(
-            eventTombstones = EventTombstones.next(carried, recordedBase.manifest, recordedBase.generatorRevision),
-            storedCommands = StoredCommands.next(carried, recordedBase.manifest, peers, recordedBase.generatorRevision),
+            eventTombstones = EventTombstones.next(carried, recordedBase.manifest),
+            storedCommands = StoredCommands.next(carried, recordedBase.manifest, peers),
             eventUpgrades = EventUpgrades.of(recordedBase.manifest, floors),
         )
+        requirePassing(recorded, peers, manifest.name, owner)
         recorded.write(baseline)
         val revisionNote = revisionChangedNote(existing, recorded, baseline.name)
         revisionNote?.let(warn::accept)
         val discarded = unreadable.map { "With -P$DISCARD_HISTORY: recorded ${it.path}: ${it.description}" }
         discarded.forEach { warn.accept(it) }
-        result?.changes.orEmpty().filter { SNAPSHOTS_STAY in it.description }
-            .forEach { warn.accept("${it.path}: ${it.description}") }
+        result?.changes.orEmpty().filter { it.isWarned }.forEach { warn.accept("${it.path}: ${it.description}") }
         report.writeText(
             "Recorded on the compatibility line ${recorded.line ?: "(none)"} (version ${version ?: "(none)"})\n" +
                 "Schema generator revision ${recorded.generatorRevision}\n" +
@@ -195,6 +194,14 @@ internal object BaselineGate {
                     .orEmpty() +
                 discarded.joinToString("") { "$it\n" },
         )
+    }
+
+    /** Refuses what the next build, unchanged, is refused for: a field held again whose value lost one of its own. */
+    private fun requirePassing(recorded: Baseline, peers: List<Manifest>, name: String, owner: String) {
+        val built = recorded.manifest
+        val lost = ManifestCompatibility.compare(built, built, peers, name, name, recorded.eventTombstones)
+            .unreadable.filter { it.pinned }
+        check(lost.isEmpty()) { unreadableText("$owner refuses to record", lost, null) }
     }
 
     /**
@@ -235,7 +242,6 @@ internal object BaselineGate {
         baseline: File,
         manifest: File,
         anew: Boolean,
-        schemas: Boolean,
     ): Pair<CompatibilityReport?, String?> {
         if (existing == null) return null to null
         return try {
@@ -247,10 +253,11 @@ internal object BaselineGate {
                 manifest.name,
                 // A tombstone's removed fields are schemas alone; a stored command's entry says by name that timers
                 // store the command, its fields are schemas (#9835).
-                existing.eventTombstones.takeIf { schemas }.orEmpty(),
-                if (schemas) existing.storedCommands else existing.storedCommands.mapValues { StoredCommand() },
-                schemas,
+                existing.eventTombstones.takeIf { existing.isCompared }.orEmpty(),
+                if (existing.isCompared) existing.storedCommands else existing.storedCommands.mapValues { StoredCommand() },
+                existing.isCompared,
                 EventFloors(existing.eventUpgrades, floors),
+                untold = existing.generatorRevision < JsonReading.SINCE,
             ) to null
         } catch (malformed: MalformedSchemaException) {
             if (malformed.source != baseline.name) throw malformed
@@ -265,12 +272,24 @@ internal object BaselineGate {
         }
     }
 
+    /** What of [unreadable] is not recorded: with [discardHistory] still what an event reads at its revision (#10338). */
+    private fun refused(unreadable: List<ManifestChange>, discardHistory: Boolean): List<ManifestChange> =
+        if (discardHistory) unreadable.filter { it.pinned } else unreadable
+
+    /** The failure's lines of the [unreadable] changes, none for none: what stored events read otherwise, then the rest. */
+    private fun unreadableText(lead: String, unreadable: List<ManifestChange>, update: String?): String {
+        val (pinned, changes) = unreadable.partition { it.pinned }
+        val events = "$lead ${pinned.size} change(s) to what its stored events read at their revision, which no version and " +
+            "no flag allows:\n" + pinned.joinToString("") { "  - ${it.path}: ${it.description}\n" }
+        return events.takeIf { pinned.isNotEmpty() }.orEmpty() + historyText(lead, changes, update)
+    }
+
     /**
      * The failure's lines of the [unreadable] changes, none for none: each names what keeps the history readable, and
      * the lead says no version allows them. [update], the task that records them, is named with [DISCARD_HISTORY] for
      * a service that gives that history up; the refusal of the update itself names the flag alone.
      */
-    private fun unreadableText(lead: String, unreadable: List<ManifestChange>, update: String?): String {
+    private fun historyText(lead: String, unreadable: List<ManifestChange>, update: String?): String {
         if (unreadable.isEmpty()) return ""
         val record = if (update == null) "record it with -P$DISCARD_HISTORY" else "run $update with -P$DISCARD_HISTORY"
         return "$lead ${unreadable.size} change(s) that leave the service's own stored history unreadable, which no " +
@@ -315,7 +334,8 @@ internal object BaselineGate {
     /**
      * The baseline whose removed-field tombstones and stored-command records a record carries: [existing], unless an
      * unreadable baseline replaced ([replacedUnreadable]) left nothing readable to carry. A schema generator revision
-     * change skips schema comparison, but still carries prior tombstones and stored-command entries (#8944).
+     * change that skips schema comparison ([Baseline.isCompared]) still carries prior tombstones and stored-command
+     * entries (#8944).
      */
     private fun carried(existing: Baseline?, replacedUnreadable: String?): Baseline? =
         existing.takeUnless { replacedUnreadable != null }
@@ -333,9 +353,10 @@ internal object BaselineGate {
 
     private fun revisionChangedNote(existing: Baseline?, recorded: Baseline, baseline: String): String? {
         if (existing == null || existing.generatorRevision == recorded.generatorRevision) return null
+        val compared = if (existing.isCompared) "its \$defs schemas too" else "not its \$defs schemas"
         return "Schema generator revision changed from ${existing.generatorRevision} to " +
             "${recorded.generatorRevision}: recorded $baseline comparing what goes by name with the earlier " +
-            "generator revision's, not its \$defs schemas; review the diff."
+            "generator revision's, $compared; review the diff."
     }
 
     @Suppress("LongParameterList") // The two sides, what they are read with, and what a failure names.

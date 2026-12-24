@@ -243,14 +243,15 @@ class StoredCommandsTest {
         StoredCommands.next(stored, current, emptyList()).assert().isEqualTo(stored.storedCommands)
         StoredCommands.next(null, current, emptyList()).assert().isEmpty()
         // Across a generator revision change, prior stored-command tombstones are preserved (#8944).
-        StoredCommands.next(stored, current, emptyList(), generatorRevision = 2)
+        val other = SchemaIntrospector.REVISION + 1
+        StoredCommands.next(stored.copy(generatorRevision = other), current, emptyList())
             .assert().isEqualTo(stored.storedCommands)
         // Without prior tombstones, a generator revision change does not diff schemas across revisions.
-        val withoutPrior = Baseline.of(Release(AGG, NOTE to NULLABLE_STRING).manifest(VERSIONS[0]), 10)
-        StoredCommands.next(withoutPrior, current, emptyList(), generatorRevision = 2).assert().isEmpty()
+        val withoutPrior = Baseline.of(Release(AGG, NOTE to NULLABLE_STRING).manifest(VERSIONS[0]), 10, other)
+        StoredCommands.next(withoutPrior, current, emptyList()).assert().isEmpty()
         // A command leaving schedules during a generator revision change still gets a once-scheduled marker (#8943).
         val unscheduled = Release(Scheduler.NONE).manifest(VERSIONS[1])
-        StoredCommands.next(withoutPrior, unscheduled, emptyList(), generatorRevision = 2)
+        StoredCommands.next(withoutPrior, unscheduled, emptyList())
             .assert().isEqualTo(mapOf(KEY to StoredCommand()))
         StoredCommands.next(stored, current.cart { it.copyWith(name = "basket") }, emptyList()).assert().isEmpty()
         StoredCommands.next(stored, current.context { it.copyWith(name = "store") }, emptyList()).assert().isEmpty()
