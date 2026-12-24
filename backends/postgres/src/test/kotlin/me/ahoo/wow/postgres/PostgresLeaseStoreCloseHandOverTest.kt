@@ -90,6 +90,7 @@ class PostgresLeaseStoreCloseHandOverTest {
             }
         }
         return mockk(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { prepareStatement(any<String>()) } returns statement
         }

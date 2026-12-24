@@ -38,6 +38,7 @@ class TargetCheckpointTablesCleanupTest {
             every { executeQuery() } throws primary
         }
         val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { autoCommit = false } returns Unit
             every { autoCommit = true } throws autoCommitErr
@@ -59,6 +60,7 @@ class TargetCheckpointTablesCleanupTest {
     fun `transaction propagates autoCommit restore failure when commit succeeded`() {
         val autoCommitErr = SQLException("autoCommit failed", "08003")
         val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { autoCommit = false } returns Unit
             every { autoCommit = true } throws autoCommitErr
@@ -77,6 +79,7 @@ class TargetCheckpointTablesCleanupTest {
     @Test
     fun `transaction commits and restores autoCommit cleanly and rolls back without suppressed errors on clean cleanup`() {
         val okConnection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { prepareStatement(any()) } returns noFences()
         }
@@ -90,6 +93,7 @@ class TargetCheckpointTablesCleanupTest {
             every { executeQuery() } throws primary
         }
         val rollbackOkConn = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { prepareStatement(any()) } returns failingStatement
         }

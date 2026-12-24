@@ -48,6 +48,7 @@ class PostgresAccessWalksTest {
                 every { executeUpdate() } answers { updated }
             }
             val connection = mockk<Connection>(relaxed = true) {
+                answersSession()
                 every { autoCommit } returns true
                 every { prepareStatement(tables.advanceWalk) } returns statement
             }

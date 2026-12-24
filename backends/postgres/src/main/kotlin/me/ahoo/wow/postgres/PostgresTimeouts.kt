@@ -56,6 +56,10 @@ object PostgresTimeouts {
     fun timed(dataSource: DataSource, timeout: Duration = OPERATION): DataSource =
         timedSources.computeIfAbsent(dataSource to timeout) { TimedDataSource(dataSource, timeout) }
 
+    /** One store's own [timed], whose connections [commits] judges ([autoCommitted]): not shared with another store. */
+    internal fun timed(dataSource: DataSource, timeout: Duration, commits: CommitCheck): DataSource =
+        TimedDataSource(dataSource, timeout, commits)
+
     /** The underlying [DataSource] behind any [timed] wrapper, or [dataSource] itself. */
     internal fun unwrap(dataSource: DataSource): DataSource {
         var current = dataSource
@@ -198,9 +202,13 @@ object PostgresTimeouts {
  * A [DataSource] whose connections are bounded by [timeout] when they are lent, unless the application's pool bounds
  * them tighter already (pgjdbc's `socketTimeout`): Wow's default never loosens a timeout the application chose. A
  * pool such as HikariCP gives a connection its own default back when it is returned, so the next borrower of the pool
- * sees it unchanged.
+ * sees it unchanged. It carries what its store does about asynchronous [commits], which whoever borrows from it asks.
  */
-private class TimedDataSource(val delegate: DataSource, timeout: Duration) : DataSource by delegate {
+private class TimedDataSource(
+    val delegate: DataSource,
+    timeout: Duration,
+    val commits: CommitCheck = CommitCheck.REFUSING,
+) : DataSource by delegate {
     private val millis = timeout.inWholeMilliseconds.toInt()
 
     override fun getConnection(): Connection = delegate.connection.bounded()
@@ -223,3 +231,6 @@ private class TimedDataSource(val delegate: DataSource, timeout: Duration) : Dat
 
     override fun isWrapperFor(iface: Class<*>): Boolean = iface.isInstance(this) || delegate.isWrapperFor(iface)
 }
+
+/** What is done about asynchronous commits on this data source's connections: as its store says, else refused. */
+internal val DataSource.commits: CommitCheck get() = (this as? TimedDataSource)?.commits ?: CommitCheck.REFUSING

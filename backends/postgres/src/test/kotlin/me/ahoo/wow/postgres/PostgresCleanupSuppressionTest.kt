@@ -105,6 +105,7 @@ class PostgresCleanupSuppressionTest {
         val primary = SQLException("query failed", "08006")
         val restoreErr = SQLException("restore autoCommit failed", "08003")
         val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns false
             every { autoCommit = true } returns Unit
             every { autoCommit = false } throws restoreErr
@@ -127,6 +128,7 @@ class PostgresCleanupSuppressionTest {
 
         // When original autoCommit is false and restore succeeds, autoCommitted completes normally.
         val okConnection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns false
         }
         val okDataSource = mockk<DataSource> {
@@ -140,7 +142,7 @@ class PostgresCleanupSuppressionTest {
         val calls = mutableListOf<Int>()
         val connection = mockk<Connection>(relaxed = true) {
             every { autoCommit } returns true
-            every { transactionIsolation } returns Connection.TRANSACTION_REPEATABLE_READ
+            answersSession(isolation = "repeatable read")
             every { transactionIsolation = any() } answers { calls += firstArg<Int>() }
         }
         val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
@@ -157,18 +159,18 @@ class PostgresCleanupSuppressionTest {
         val alreadyRc = mockk<Connection>(relaxed = true) {
             every { transactionIsolation } returns Connection.TRANSACTION_READ_COMMITTED
         }
-        pinReadCommitted(alreadyRc).assert().isNull()
+        pinReadCommitted(alreadyRc, commits = null).assert().isNull()
         val none = mockk<Connection>(relaxed = true) {
             every { transactionIsolation } returns Connection.TRANSACTION_NONE
         }
-        pinReadCommitted(none).assert().isNull()
+        pinReadCommitted(none, commits = null).assert().isNull()
 
         // Restoring isolation suppresses secondary failure on primary and propagates when primary is null.
         val primary = SQLException("write failed", "08006")
         val isoErr = SQLException("restore isolation failed", "08003")
         val failingRestore = mockk<Connection>(relaxed = true) {
             every { autoCommit } returns true
-            every { transactionIsolation } returns Connection.TRANSACTION_SERIALIZABLE
+            answersSession(isolation = "serializable")
             every { transactionIsolation = Connection.TRANSACTION_READ_COMMITTED } returns Unit
             every { transactionIsolation = Connection.TRANSACTION_SERIALIZABLE } throws isoErr
         }

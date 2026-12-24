@@ -551,7 +551,7 @@ class PostgresTimerStore(
     )
 
     private suspend fun <T> jdbc(block: (Connection) -> T): T =
-        dispatcher.jdbc { dataSource.autoCommitted(block) }
+        dispatcher.jdbc { dataSource.autoCommitted(block = block) }
 
     internal companion object {
         /** The put's parameter of the operator's id, which its tenant, the acted-elsewhere flag and the scope follow. */

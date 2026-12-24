@@ -266,6 +266,7 @@ class PostgresFrozenShapeGuardTest {
         }
         val statement = recordingPreparedStatement(resultSet = row) { index, value -> bound[index] = value }
         val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { prepareStatement(any<String>()) } answers {
                 val sql = firstArg<String>()
@@ -310,6 +311,7 @@ class PostgresFrozenShapeGuardTest {
         val putBound = linkedMapOf<Int, Any?>()
         val settleBound = linkedMapOf<Int, Any?>()
         val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { prepareStatement(any<String>()) } answers {
                 val sql = firstArg<String>()

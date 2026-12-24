@@ -190,7 +190,7 @@ object PostgresQueryIndexes {
         indexes: List<PostgresQueryIndex>,
     ): QueryIndexReport {
         if (!mode.checks) return QueryIndexReport.NONE
-        return dataSource.autoCommitted { connection ->
+        return dataSource.autoCommitted(durable = false) { connection ->
             val before = found(connection, table)
             val pending = indexes.filter { before.valid[it.name] != true && it.name !in before.builds }
             if (!mode.creates || pending.isEmpty()) return@autoCommitted report(indexes, before, emptyList(), before)
@@ -216,7 +216,7 @@ object PostgresQueryIndexes {
         indexes: List<PostgresQueryIndex>,
     ): QueryIndexReport {
         if (!mode.checks) return QueryIndexReport.NONE
-        return dataSource.autoCommitted { connection ->
+        return dataSource.autoCommitted(durable = false) { connection ->
             found(connection, table).let { report(indexes, it, emptyList(), it) }
         }
     }
@@ -234,7 +234,7 @@ object PostgresQueryIndexes {
     ): List<String> {
         if (!mode.creates) return emptyList()
         val planned = indexes.mapTo(HashSet()) { it.name }
-        return dataSource.autoCommitted { connection ->
+        return dataSource.autoCommitted(durable = false) { connection ->
             exclusively(connection, table) {
                 val found = found(connection, table)
                 if (indexes.any { found.valid[it.name] != true } || found.builds.isNotEmpty()) {

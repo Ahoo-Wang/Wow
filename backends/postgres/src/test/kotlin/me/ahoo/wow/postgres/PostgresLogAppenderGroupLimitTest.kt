@@ -73,6 +73,7 @@ class PostgresLogAppenderGroupLimitTest {
         val probeStatement: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns absent }
         val connection: Connection = mockk(relaxed = true) {
             var lastArrayLength = 0
+            answersSession()
             every { autoCommit } returns true
             every { createArrayOf(any(), any()) } answers {
                 lastArrayLength = secondArg<Array<out Any?>>().size
@@ -174,14 +175,12 @@ class PostgresLogAppenderGroupLimitTest {
 
     @Test
     fun `an aggregate's later untried stream in a failing or skipped later chunk is a conflict behind its first (#8112)`() {
-        val absent: ResultSet = mockk(relaxed = true) {
-            every { next() } returns false
-        }
         val probeStatement: PreparedStatement = mockk(relaxed = true) {
-            every { executeQuery() } returns absent
+            every { executeQuery() } returns mockk(relaxed = true) { every { next() } returns false }
         }
         val connection: Connection = mockk(relaxed = true) {
             var lastArrayLength = 0
+            answersSession()
             every { autoCommit } returns true
             every { createArrayOf(any(), any()) } answers {
                 lastArrayLength = secondArg<Array<out Any?>>().size

@@ -155,8 +155,14 @@ internal class PostgresStore(
         appendTimeout = appendTimeout,
     )
 
-    /** [dataSource] for the stores: each connection bounded by the operation timeout ([PostgresTimeouts]). */
-    private val timed = PostgresTimeouts.timed(dataSource, operationTimeout)
+    /** What this store does about asynchronous commits: nothing until it opens more than snapshots ([facts]). */
+    private val commits = CommitCheck(name, config.development, holdsFacts = false)
+
+    /**
+     * [dataSource] for the stores: each connection bounded by the operation timeout ([PostgresTimeouts]) and judged by
+     * [commits]. One instance for them all: the log and the snapshots answer tails together only over the same one.
+     */
+    private val timed = PostgresTimeouts.timed(dataSource, operationTimeout, commits)
 
     private val pool = PostgresPool(dataSource, queryDataSource)
     private val queries = PostgresQueries(this)
@@ -192,18 +198,24 @@ internal class PostgresStore(
         createSchema()
     }
 
+    /** [opened] for what nothing builds again once it is lost, as a log does a snapshot: [commits] judges from here on. */
+    private fun <P : Any> facts(port: P, createSchema: () -> Unit): Opened<P> {
+        commits.holdsFacts = true
+        return opened(port, createSchema)
+    }
+
     override fun openCheckpoints(): Opened<CheckpointStore> =
-        PostgresCheckpointStore(timed, ddl = ddl).let { opened(it, it::createSchema) }
+        PostgresCheckpointStore(timed, ddl = ddl).let { facts(it, it::createSchema) }
 
     override fun openLeases(): Opened<LeaseStore> =
         PostgresLeaseStore(timed, clock = config.clock, ddl = ddl, operationTimeout = operationTimeout)
-            .let { opened(it, it::createSchema) }
+            .let { facts(it, it::createSchema) }
 
     override fun openLedger(): Opened<FailureLedger> =
-        PostgresFailureLedger(timed, service = config.service, ddl = ddl).let { opened(it, it::createSchema) }
+        PostgresFailureLedger(timed, service = config.service, ddl = ddl).let { facts(it, it::createSchema) }
 
     override fun openReservations(): Opened<ReservationStore> =
-        PostgresReservationStore(timed, clock = config.clock, ddl = ddl).let { opened(it, it::createSchema) }
+        PostgresReservationStore(timed, clock = config.clock, ddl = ddl).let { facts(it, it::createSchema) }
 
     private val logs = ConcurrentHashMap<String, PostgresEventLog>()
     private val snapshotStores = ConcurrentHashMap<String, PostgresSnapshotStore>()
@@ -223,7 +235,7 @@ internal class PostgresStore(
 
     override fun openLog(context: String, partitions: Int): Opened<EventLog> =
         PostgresEventLog(timed, context, partitions, options = logOptions)
-            .also { logs[context] = it }.let { opened(it, it::createSchema) }
+            .also { logs[context] = it }.let { facts(it, it::createSchema) }
 
     override fun openSnapshots(context: String): Opened<SnapshotStore> =
         PostgresSnapshotStore(timed, context, ddl = ddl, store = name).also {
@@ -232,7 +244,7 @@ internal class PostgresStore(
         }.let { opened(it, it::createSchema) }
 
     override fun openTimers(context: String, partitions: Int): Opened<TimerStore> =
-        PostgresTimerStore(timed, context, ddl = ddl).let { opened(it, it::createSchema) }
+        PostgresTimerStore(timed, context, ddl = ddl).let { facts(it, it::createSchema) }
 
     private companion object {
         /** How long a probe's connection has to prove valid, in seconds. */
