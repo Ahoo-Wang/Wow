@@ -20,23 +20,17 @@ import { type AnswerBound, unknownOutcome } from './answerBound.js';
 import type { TextNumbers } from './exactJson.js';
 import type { Answer } from './http.js';
 import { type CommandResult, Stage } from './wire.js';
-import { rememberRequestId } from './problem.js';
+import {
+  COMMAND_RESULT_FORMAT,
+  isReadableResult,
+  rememberRequestId,
+} from './problem.js';
 
 /** The event that ends an event stream (command or resumable list; decision D253). */
 export const END_EVENT = 'end';
 
 /** The `end` event's reason that says a command stream is whole. */
 const COMPLETE = 'complete';
-
-/** The `CommandResult` format version this client reads (`CommandResult.FORMAT`). */
-const COMMAND_RESULT_FORMAT = 1;
-
-/** Whether `data` names a `CommandResult` format other than {@link COMMAND_RESULT_FORMAT}. */
-function hasUnsupportedResultFormat(data: unknown): boolean {
-  if (!isObject(data)) return false;
-  const format = (data as { format?: unknown }).format;
-  return format !== undefined && format !== COMMAND_RESULT_FORMAT;
-}
 
 /**
  * The results of a command's event stream (`Accept: text/event-stream`), one
@@ -200,7 +194,7 @@ export function commandResults<R>(
         controller.close();
         return;
       }
-      if (hasUnsupportedResultFormat(data)) {
+      if (isObject(data) && !isReadableResult(data)) {
         bound.clear();
         await reader.cancel().catch(() => undefined);
         throw unknownOutcome(

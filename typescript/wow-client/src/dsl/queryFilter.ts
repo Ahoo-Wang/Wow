@@ -13,6 +13,38 @@
 
 import { filter as filters, type FilterExpression } from './filter/index.js';
 
+/** A projection input accepted by query factories, keeping literal `include` arrays readonly. */
+export type ProjectionInput = {
+  readonly include?: readonly string[];
+  readonly exclude?: readonly string[];
+};
+
+/** The field paths named by a projection input `P`. */
+export type ProjectionFields<P extends ProjectionInput> =
+  | (P extends { readonly include: readonly (infer I extends string)[] }
+      ? I
+      : never)
+  | (P extends { readonly exclude: readonly (infer E extends string)[] }
+      ? E
+      : never);
+
+/** The field union of a query built from `FIELDS` and projection input `P`. */
+export type QueryFields<
+  FIELDS extends string,
+  P extends ProjectionInput,
+> = string extends FIELDS
+  ? [ProjectionFields<P>] extends [never]
+    ? string
+    : ProjectionFields<P>
+  : FIELDS | ProjectionFields<P>;
+
+/** A query `Q` whose `projection.include` stays narrow when `P` gives literal `include` paths. */
+export type NarrowedQuery<Q, P extends ProjectionInput> = P extends {
+  readonly include: readonly (infer INCLUDE extends string)[];
+}
+  ? Q & { readonly projection: { readonly include: readonly INCLUDE[] } }
+  : Q;
+
 /** The filter a query builder sends: the one given, or `filter.matchAll()`. */
 export function queryFilter<FIELDS extends string>(
   filter: FilterExpression<FIELDS> | undefined,
