@@ -69,9 +69,9 @@ class AlternativeTombstonesTest {
         val report = File(directory, "build/report/compatibility.txt")
         val recordReport = File(directory, "build/report/baseline.txt")
 
-        fun record() = ManifestTools.recordBaseline(current, baseline, allowBreaking = true, recordReport, OWNER)
+        fun record() = EarlierReleases.record(current, baseline, allowBreaking = true, recordReport, OWNER)
 
-        fun check() = ManifestTools.checkCompatibility(baseline, current, report, OWNER)
+        fun check() = EarlierReleases.check(baseline, current, report, OWNER)
 
         /** The removed fields the baseline keeps for [member]'s body. */
         fun fields(member: Member): Set<String> = Baseline.read(baseline).let { baseline ->
@@ -152,7 +152,7 @@ class AlternativeTombstonesTest {
 
     @Test
     fun `a wrapped alternative removed whole keeps the fields of the value it wraps`(@TempDir directory: File) {
-        val build = Member.EVENT.releases(
+        val build = Member.COMMAND.releases(
             directory,
             listOf(
                 Release(
@@ -176,7 +176,7 @@ class AlternativeTombstonesTest {
             ),
         )
         build.record()
-        build.fields(Member.EVENT).assert().containsExactlyInAnyOrder(
+        build.fields(Member.COMMAND).assert().containsExactlyInAnyOrder(
             "payment.array.anyOf[[0]=\"card\"][1].number",
             "payment.object.anyOf[\"card\"].card.number",
         )
@@ -430,7 +430,7 @@ class AlternativeTombstonesTest {
             ),
             row(
                 "an alternative removed whole, which another reads, then back",
-                Member.EVENT,
+                Member.COMMAND,
                 listOf(
                     Release("10.1.0", anyOf(card("number" to STRING), BANK, OPEN)),
                     Release("11.0.0", anyOf(BANK, OPEN)),
@@ -494,7 +494,7 @@ class AlternativeTombstonesTest {
             ),
             row(
                 "control: hand-written union with two distinct consts and no allOf type-id part is not entered (#8981)",
-                Member.EVENT,
+                Member.COMMAND,
                 handWrittenConstUnion(withSecondConst = true),
                 null,
             ),
@@ -553,7 +553,7 @@ class AlternativeTombstonesTest {
             ),
             row(
                 "control: alternatives with no type id are not entered",
-                Member.EVENT,
+                Member.COMMAND,
                 lostAndBack { anyOf((it["allOf"] as List<*>).first(), mapOf("type" to "string")) },
                 null,
             ),

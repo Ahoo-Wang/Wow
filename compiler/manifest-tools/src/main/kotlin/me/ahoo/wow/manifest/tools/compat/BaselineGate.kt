@@ -161,7 +161,7 @@ internal object BaselineGate {
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
         val unreadable = result?.unreadable.orEmpty()
         val refusedWithin = within.orEmpty().takeUnless { allowBreaking }.orEmpty()
-        val refusedUnreadable = unreadable.takeUnless { discardHistory }.orEmpty()
+        val refusedUnreadable = refused(unreadable, discardHistory)
         check(refusedUnreadable.isEmpty() && refusedWithin.isEmpty()) {
             refusedWithin.takeIf { it.isNotEmpty() }?.let {
                 breaks("$owner refuses to record", it, existing?.line, version) +
@@ -265,12 +265,24 @@ internal object BaselineGate {
         }
     }
 
+    /** What of [unreadable] is not recorded: with [discardHistory] still what an event reads at its revision (#10338). */
+    private fun refused(unreadable: List<ManifestChange>, discardHistory: Boolean): List<ManifestChange> =
+        if (discardHistory) unreadable.filter { it.fixed } else unreadable
+
+    /** The failure's lines of the [unreadable] changes, none for none: what stored events read otherwise, then the rest. */
+    private fun unreadableText(lead: String, unreadable: List<ManifestChange>, update: String?): String {
+        val (fixed, changes) = unreadable.partition { it.fixed }
+        val events = "$lead ${fixed.size} change(s) to what its stored events read at their revision, which no version and " +
+            "no flag allows:\n" + fixed.joinToString("") { "  - ${it.path}: ${it.description}\n" }
+        return events.takeIf { fixed.isNotEmpty() }.orEmpty() + historyText(lead, changes, update)
+    }
+
     /**
      * The failure's lines of the [unreadable] changes, none for none: each names what keeps the history readable, and
      * the lead says no version allows them. [update], the task that records them, is named with [DISCARD_HISTORY] for
      * a service that gives that history up; the refusal of the update itself names the flag alone.
      */
-    private fun unreadableText(lead: String, unreadable: List<ManifestChange>, update: String?): String {
+    private fun historyText(lead: String, unreadable: List<ManifestChange>, update: String?): String {
         if (unreadable.isEmpty()) return ""
         val record = if (update == null) "record it with -P$DISCARD_HISTORY" else "run $update with -P$DISCARD_HISTORY"
         return "$lead ${unreadable.size} change(s) that leave the service's own stored history unreadable, which no " +

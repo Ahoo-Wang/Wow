@@ -62,7 +62,7 @@ import me.ahoo.wow.manifest.tools.schema.WireTypes
  * the bounds, `pattern` and `multipleOf`, which are additive whichever way they move, and but that what refuses a
  * value a stored record holds is [unreadable][ChangeKind.UNREADABLE] rather than breaking: Wow's JSON does not read
  * that record into the class (#8431). A name the class no longer has is not refused, since Wow's JSON ignores it: a
- * field removed or an object closed stays breaking, for the readers.
+ * field removed or an object closed stays breaking, for the readers; for an event's records, see [EventRead].
  *
  * | Change | Kind |
  * | --- | --- |
@@ -148,7 +148,8 @@ internal class SchemaCompatibility(
      * `x-wow-alias` keeps a removed one's path is that one renamed, which breaks whoever reads the JSON. With
      * [commandBody], it is a command's body, which a node of the release before reads during a rollout. With
      * [rewriteRevision], it is the state of stored snapshots that stay as they are, and that is the state revision that
-     * would have them written again: a property added whose value they then lack says so ([snapshotsStay]).
+     * would have them written again: a property added whose value they then lack says so ([snapshotsStay]). With
+     * [event], it is an event's, whose records are stored at the revision both sides have.
      */
     fun compare(
         path: String,
@@ -158,8 +159,9 @@ internal class SchemaCompatibility(
         direction: SchemaDirection = SchemaDirection.INPUT,
         commandBody: Boolean = false,
         rewriteRevision: Int? = null,
+        event: EventRead? = null,
     ): List<ManifestChange> {
-        val comparison = Comparison(direction, commandBody, rewriteRevision = rewriteRevision)
+        val comparison = Comparison(direction, commandBody, rewriteRevision = rewriteRevision, event = event)
         comparison.compare(path, refSchema(baseline), refSchema(current), if (queryRoot) STATE else null)
         return comparison.reported
     }
@@ -192,6 +194,7 @@ internal class SchemaCompatibility(
         val commandBody: Boolean,
         val comparing: MutableSet<Pair<Any?, Any?>> = mutableSetOf(),
         val rewriteRevision: Int? = null,
+        var event: EventRead? = null,
     ) {
         val changes = mutableListOf<ManifestChange>()
 
@@ -225,8 +228,8 @@ internal class SchemaCompatibility(
          * A value the old schema accepted that the new one refuses, in what is read: breaking for an input; for a
          * stored record ([SchemaDirection.STORED]), unreadable, since Wow's JSON refuses to read a stored value of
          * that shape into the class, or reads it as another value (a number rounded) (#8431). A name the class no
-         * longer has is not one: Wow's JSON ignores an unknown property at every level (`WowJson`), so a field removed
-         * or an object closed is its readers' break alone.
+         * longer has is not one: Wow's JSON ignores an unknown property at every level (`WowJson`), which an event
+         * answers for by [compareReads].
          */
         fun refused(path: String, description: String) =
             if (direction == SchemaDirection.STORED) unreadable(path, description) else breaking(path, description)
@@ -257,6 +260,8 @@ internal class SchemaCompatibility(
             val unionNew = asUnionAgainst(resolvedNew, resolvedOld)
             val old = asNullableAgainst(unionOld, baselineDefs, baselineSource, path, unionNew)
             val new = asNullableAgainst(unionNew, currentDefs, currentSource, path, unionOld)
+            val around = event
+            event = eventWithin(old, new)
             if (old === FALSE || new === FALSE) {
                 compareFalse(path, old, new)
             } else {
@@ -274,6 +279,7 @@ internal class SchemaCompatibility(
                 compareMembers(path, old, new, queryPath)
                 compareKeywords(path, old, new)
             }
+            event = around
             if (pair != null) comparing.remove(pair)
         }
 
@@ -371,8 +377,9 @@ internal class SchemaCompatibility(
             val oldRequired = requiredOf(old, oldProperties, baselineDefs, baselineSource, path)
             val newRequired = requiredOf(new, newProperties, currentDefs, currentSource, path)
             val unwrapped = hasUnwrappedMember(old, baselineDefs, source = baselineSource, path = path)
+            val settled = compareReads(path, old, new)
             val renamedTo = mutableSetOf<String>()
-            oldProperties.forEach { (name, schema) ->
+            (oldProperties - settled).forEach { (name, schema) ->
                 val fieldQueryPath = queryPath?.let { "$it.$name" }
                 val target = target(name, fieldQueryPath, newProperties, path)
                 if (target == null) {
@@ -401,7 +408,7 @@ internal class SchemaCompatibility(
                 compareAliases(targetPath, schema, newProperties[target])
                 compare(targetPath, schema, newProperties[target], queryPath?.let { "$it.$target" })
             }
-            (newProperties.keys - oldProperties.keys - renamedTo).forEach { name ->
+            (newProperties.keys - oldProperties.keys - renamedTo - settled).forEach { name ->
                 added("$path.$name", newProperties[name], name in newRequired, unwrapped)
             }
         }

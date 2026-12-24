@@ -62,6 +62,8 @@ data class GrowPlainFieldCard(val holder: String, val number: String)
 
 data class GrowPlainFieldHolder(val payment: GrowPlainFieldCard)
 
+data class GrowNullablePlainFieldHolder(val payment: GrowPlainFieldCard?)
+
 data class GrowNullableFieldBackHolder(val payment: GrowFieldBack?)
 
 data class GrowNullableFieldBankTwoHolder(val payment: GrowFieldBankTwo?)

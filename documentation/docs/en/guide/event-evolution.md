@@ -10,11 +10,24 @@ The log is never rewritten, so an event written today will be read for as long a
 
 ## Changes that need nothing
 
-Adding an optional field with a default is not a new revision: an older record without the field is read with the default. Neither is a change that only adds to what a reader may ignore.
+Adding an optional field with a default is not a new revision: an older record without the field is read with the default. Neither is a change that only adds to what a reader may ignore. A field added to a class that Jackson does not read plainly does need one ([What an older node does with a new field](#what-an-older-node-does-with-a-new-field)).
 
 But for a `@Sensitive` value added to an event of an aggregate that publishes a stream: during a rolling upgrade a node of the older code publishes the newer nodes' events too, and sends the value raw, since its schema marks nothing there to mask. So `checkWowManifest` fails such a value added at the same revision, wherever it sits: a marked property, one inside an added object, an array's items or a map's values, a new alternative of a polymorphic type, or a type the event refers to that gained it. Raise the event's revision with its upgrade: an older node does not publish an event of a revision it does not know, it retries and parks the aggregate until a newer node owns it. Recording the break in the baseline instead accepts that the older nodes may publish the value raw until the last of them stops.
 
-Everything else (removing, renaming or retyping a field, a field whose meaning changes, a required field) needs a new revision.
+Everything else (removing, renaming or retyping a field, a field whose meaning changes, a required field) needs a new revision; for a field removed or renamed, an annotation may do instead.
+
+### A field given up or renamed {#a-field-given-up-or-renamed}
+
+What an event reads is fixed at its revision. Wow's JSON leaves out a name the class does not have, so a field removed or renamed in place would lose its value in every state replayed from the log, without a word. `checkWowManifest` refuses that on every version, and no flag records it; the fields a baseline already lists as removed (`eventTombstones`) are refused as well. At one revision, a stored name may stop being read in two ways only, in the event and in every class it holds:
+
+- **Given up**: `@JsonIgnoreProperties("note")` on the class that had the field. For a field that is now computed, write `@JsonIgnoreProperties(value = ["note"], allowGetters = true)`; without `allowGetters` the property is no longer written. `ignoreUnknown = true` names no field, so it gives none up.
+- **Renamed**: `@JsonAlias("note")` on the one new property of the same type that takes the value over, in a class that Jackson reads plainly (see below).
+
+Either is said once on a value type for every event that holds it, and stays for as long as the event is at that revision: a name given up is not used again, and an alias is neither dropped nor moved. Every other change around an alias is refused too: one put on a name that is stored beside it, given up or computed, or the former name used again. The build does not ask whether the stored records would still read, so it also refuses a few changes after which they would, such as a rename turned back, or a second one. The way out is always a new revision with its upgrade.
+
+An object that took any name, such as a map, and now holds only its properties needs a new revision: nothing tells the names it held. A reader of your own is taken at its word: whether it still reads what was stored is for your tests to show.
+
+A value type that a command holds too leaves a name it gives up out of the command's body as well, without the refusal an unknown property gets. Where a caller has to be told, raise the event's revision instead.
 
 ### What an older node does with a new field {#what-an-older-node-does-with-a-new-field}
 
@@ -27,8 +40,10 @@ It holds the other way round. Where a newer release dropped a field from an even
 Only a field is told. An older node also reads some values otherwise without a word, so a change that relies on one of these raises the revision too:
 
 - a new enum constant or subtype that an older class reads as its default (`@JsonEnumDefaultValue`, `defaultImpl`);
-- a new field of a class that takes any field (`@JsonAnySetter`) or lists the ones it reads (`@JsonIncludeProperties`), or that has an `@JsonUnwrapped` member and is read through its constructor, as a data class is;
+- a new field of a class that Jackson does not read plainly: one that has a member under `@JsonUnwrapped`, lists the fields it reads (`@JsonIncludeProperties`), says `ignoreUnknown = true`, takes any field (`@JsonAnySetter`), or is read by a reader, a converter or a builder of its own, on the class or on the property that holds it;
 - a field the older class has a property for that it does not read: a computed one, or one under `@JsonIgnore` or `@JsonProperty(access = READ_ONLY)`.
+
+`checkWowManifest` refuses a field added in either way at the same revision, all but one under `@JsonIgnore`, which the Manifest does not show. It asks no more of the class than the list above, so it also refuses some fields that an older node would notice.
 
 Nor is a field told that an upgrade leaves over in a record of an earlier revision, such as the old name of a renamed one. The records are there already, so a new revision of the event does not help: a release that reads such a field again [raises the state's revision](#change-the-state-s-structure), which has the snapshots computed again.
 
@@ -135,7 +150,7 @@ An optional field added to the state needs no new revision for the service to ru
 
 ## Peers see it too
 
-The api module's events and the aggregate's state are part of the context's contract: peers read them from the published stream. The Manifest's compatibility check compares each build with the committed baseline and fails a change that breaks a reader, such as a removed or retyped field, whatever the revisions say, until the service's next major version. A change that leaves the service's own log unreadable, an event removed without being retired, an alias removed or a shape changed in place at the same revision, it fails on every version: no major reads that history again. [The Manifest](../concepts/contract#compatibility) explains the check.
+The api module's events and the aggregate's state are part of the context's contract: peers read them from the published stream. The Manifest's compatibility check compares each build with the committed baseline and fails a change that breaks a reader, such as a removed or retyped field, whatever the revisions say, until the service's next major version. A change that leaves the service's own log unreadable, an event removed without being retired, an alias removed, or a shape changed or a field lost in place at the same revision, it fails on every version: no major reads that history again. [The Manifest](../concepts/contract#compatibility) explains the check.
 
 ## Test it
 

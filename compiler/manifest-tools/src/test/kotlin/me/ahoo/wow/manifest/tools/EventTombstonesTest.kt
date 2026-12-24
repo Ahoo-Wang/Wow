@@ -68,18 +68,18 @@ class EventTombstonesTest {
             schema("productId" to STRING, "count" to int32, required = listOf("productId"))
         )
         writeCurrent(v1, "10.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         baseline.readText().assert().doesNotContain(Baseline.EVENT_TOMBSTONES)
-        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+        EarlierReleases.check(baseline, current, report, owner).assert().isZero()
 
         // Release 2 (major 11): count is removed at rev 1 (breaks readers only); baseline records a tombstone.
         val v2 = BASELINE.def("shop.ItemAdded", schema("productId" to STRING, required = listOf("productId")))
         writeCurrent(v2, "11.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         baseline.readText().assert().contains(Baseline.EVENT_TOMBSTONES, "\"shop.cart.ItemAdded\"")
         Baseline.read(baseline).eventTombstones.assert().containsKey("shop.cart.ItemAdded")
         // Unchanged build passes the gate with the tombstone preserved.
-        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+        EarlierReleases.check(baseline, current, report, owner).assert().isZero()
 
         // Release 3 (same rev 1): re-adding optional count: String? fails as UNREADABLE on every line and version.
         val v3Incompatible = BASELINE.def(
@@ -89,7 +89,7 @@ class EventTombstonesTest {
         listOf("11.1.0", "12.0.0", "12.0.0-SNAPSHOT").forEach { version ->
             writeCurrent(v3Incompatible, version, current)
             assertThrows<IllegalStateException> {
-                ManifestTools.checkCompatibility(baseline, current, report, owner)
+                EarlierReleases.check(baseline, current, report, owner)
             }.message.assert().describedAs("gate at $version").contains(
                 "leave the service's own stored history unreadable, which no version allows",
                 "$eventPath.schema.count",
@@ -101,7 +101,7 @@ class EventTombstonesTest {
             report.readText().assert().doesNotContain("ADDITIVE $eventPath.schema.count: optional field added")
             // allowBreaking alone cannot record an UNREADABLE tombstone violation.
             assertThrows<IllegalStateException> {
-                ManifestTools.recordBaseline(current, baseline, allowBreaking = true, recordReport, owner)
+                EarlierReleases.record(current, baseline, allowBreaking = true, recordReport, owner)
             }.message.assert().contains("leave the service's own stored history unreadable")
         }
 
@@ -111,17 +111,17 @@ class EventTombstonesTest {
             schema("productId" to STRING, "countText" to nullableString, required = listOf("productId")),
         )
         writeCurrent(v3NewName, "11.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         Baseline.read(baseline).eventTombstones["shop.cart.ItemAdded"]?.fields?.keys.assert().containsExactly("count")
-        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+        EarlierReleases.check(baseline, current, report, owner).assert().isZero()
 
         // Raising @Revision to 2 allows the incompatible shape (with @Upgrade) and clears the tombstone.
         val v4Revised = v3Incompatible.itemAdded { it.copyWith(revision = 2) }
         writeCurrent(v4Revised, "12.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         Baseline.read(baseline).eventTombstones.assert().isEmpty()
         baseline.readText().assert().doesNotContain(Baseline.EVENT_TOMBSTONES)
-        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+        EarlierReleases.check(baseline, current, report, owner).assert().isZero()
     }
 
     @Test
@@ -144,11 +144,11 @@ class EventTombstonesTest {
         )
 
         writeCurrent(v1, "10.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         writeCurrent(v2, "10.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, allowBreaking = true, recordReport, owner)
+        EarlierReleases.record(current, baseline, allowBreaking = true, recordReport, owner)
         writeCurrent(v3, "10.2.0", current)
-        ManifestTools.recordBaseline(
+        EarlierReleases.record(
             current,
             baseline,
             allowBreaking = false,
@@ -157,7 +157,7 @@ class EventTombstonesTest {
             discardHistory = true
         )
         Baseline.read(baseline).eventTombstones.assert().isEmpty()
-        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+        EarlierReleases.check(baseline, current, report, owner).assert().isZero()
     }
 
     @Test
@@ -180,14 +180,14 @@ class EventTombstonesTest {
         )
 
         writeCurrent(v1, "10.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         writeCurrent(v2, "11.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
 
         writeCurrent(v3Compatible, "11.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         Baseline.read(baseline).eventTombstones.assert().isEmpty()
-        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+        EarlierReleases.check(baseline, current, report, owner).assert().isZero()
     }
 
     @Test
@@ -251,12 +251,12 @@ class EventTombstonesTest {
             ),
         )
         writeCurrent(v1, "10.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
 
         // Release 2: removed -> tombstoned.
         val v2 = BASELINE.def("shop.ItemAdded", schema("productId" to STRING, required = listOf("productId")))
         writeCurrent(v2, "11.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         Baseline.read(baseline).eventTombstones["shop.cart.ItemAdded"]?.fields?.keys.assert().containsExactly("summary")
 
         // Release 3: re-added as a readOnly Int (never read back) -> allowed, and tombstone stays!
@@ -269,7 +269,7 @@ class EventTombstonesTest {
             ),
         )
         writeCurrent(v3ReadOnly, "11.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         Baseline.read(baseline).eventTombstones["shop.cart.ItemAdded"]?.fields?.keys.assert().containsExactly("summary")
 
         // Release 4: made a real stored field (readOnly dropped) -> caught against the original String tombstone!
@@ -279,7 +279,7 @@ class EventTombstonesTest {
         )
         writeCurrent(v4RealField, "11.2.0", current)
         assertThrows<IllegalStateException> {
-            ManifestTools.recordBaseline(current, baseline, allowBreaking = true, recordReport, owner)
+            EarlierReleases.record(current, baseline, allowBreaking = true, recordReport, owner)
         }.message.assert().contains("$eventPath.schema.summary", "previously removed from ItemAdded at revision 1")
     }
 
@@ -313,7 +313,7 @@ class EventTombstonesTest {
                 schema("v" to int32, "next" to mapOf("anyOf" to listOf(mapOf("type" to "null"), nodeRef))),
             )
         writeCurrent(v1, "10.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
 
         val v2 = v1
             .def(
@@ -330,7 +330,7 @@ class EventTombstonesTest {
             )
             .def("shop.Line", schema("sku" to STRING, required = listOf("sku")))
         writeCurrent(v2, "11.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         Baseline.read(baseline).eventTombstones.getValue("shop.cart.ItemAdded").fields.keys.assert()
             .containsExactlyInAnyOrder("line.price", "tags[].code", "counts{}.weight", "pair[0].x")
 
@@ -350,7 +350,7 @@ class EventTombstonesTest {
             )
         writeCurrent(v3, "12.0.0", current)
         assertThrows<IllegalStateException> {
-            ManifestTools.checkCompatibility(baseline, current, report, owner)
+            EarlierReleases.check(baseline, current, report, owner)
         }.message.assert().contains(
             "$eventPath.schema.line.price",
             "$eventPath.schema.tags[].code",
@@ -384,20 +384,20 @@ class EventTombstonesTest {
             .def("shop.Address", schema("city" to STRING, required = listOf("city")))
             .def("shop.Money", schema("amount" to int32, required = listOf("amount")))
         writeCurrent(v1, "10.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
 
         val v2 = v1
             .copyWith(defs = v1.defs - "shop.Address")
             .def("shop.ItemAdded", schema("productId" to STRING, "moneyB" to moneyRef, required = listOf("productId")))
         writeCurrent(v2, "11.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         Baseline.read(baseline).eventTombstones.getValue("shop.cart.ItemAdded").defs.keys.assert()
             .containsExactlyInAnyOrder("shop.Address", "shop.Money")
 
         // Release 2.5: shop.Money widens to int64 while moneyB is still present (recorded as additive on major 12).
         val v2b = v2.def("shop.Money", schema("amount" to int64, required = listOf("amount")))
         writeCurrent(v2b, "12.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
 
         val addrV2 = mapOf(
             "anyOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to Manifest.schemaRef("shop.AddressV2"))),
@@ -408,7 +408,7 @@ class EventTombstonesTest {
             .def("shop.AddressV2", schema("zip" to nullableString))
             .def("shop.ItemAdded", schema("productId" to STRING, "address" to addrV2, required = listOf("productId")))
         writeCurrent(v3, "13.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         val t3 = Baseline.read(baseline).eventTombstones.getValue("shop.cart.ItemAdded")
         t3.fields.keys.assert().containsExactlyInAnyOrder("address.city", "moneyA", "moneyB")
         t3.defs.keys.assert().containsExactlyInAnyOrder("shop.Money", "shop.Money#2")
@@ -427,7 +427,7 @@ class EventTombstonesTest {
             )
         writeCurrent(v4, "14.0.0", current)
         assertThrows<IllegalStateException> {
-            ManifestTools.checkCompatibility(baseline, current, report, owner)
+            EarlierReleases.check(baseline, current, report, owner)
         }.message.assert().contains(
             "$eventPath.schema.address.city",
             "$eventPath.schema.moneyA",
@@ -450,14 +450,14 @@ class EventTombstonesTest {
         )
         val v2 = BASELINE.def("shop.ItemAdded", schema("productId" to STRING, required = listOf("productId")))
         writeCurrent(v1, "10.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         writeCurrent(v2, "11.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
 
         // Rename ItemAdded -> LineAdded with @Alias("ItemAdded") at the same revision.
         val renamed = v2.itemAdded { it.copyWith(name = "LineAdded", aliases = listOf("ItemAdded")) }
         writeCurrent(renamed, "12.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         Baseline.read(baseline).eventTombstones.keys.assert().containsExactly("shop.cart.LineAdded")
 
         // Re-adding count as String? on LineAdded at rev 1 still fails as UNREADABLE!
@@ -467,13 +467,13 @@ class EventTombstonesTest {
         )
         writeCurrent(readdedOnRenamed, "12.1.0", current)
         assertThrows<IllegalStateException> {
-            ManifestTools.checkCompatibility(baseline, current, report, owner)
+            EarlierReleases.check(baseline, current, report, owner)
         }.message.assert().contains("events[LineAdded].schema.count")
 
         // Retiring LineAdded (and its alias) clears its tombstones.
         val retired = renamed.cart { it.copyWith(events = emptyList(), retired = listOf("LineAdded", "ItemAdded")) }
         writeCurrent(retired, "12.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         Baseline.read(baseline).eventTombstones.assert().isEmpty()
     }
 
@@ -548,14 +548,14 @@ class EventTombstonesTest {
             )
             .def("shop.Money", schema("amount" to int32, required = listOf("amount")))
         writeCurrent(v1, "10.1.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
 
         // Release 2: remove count and money -> tombstones recorded with snapshotted shop.Money def.
         val v2 = v1
             .copyWith(defs = v1.defs - "shop.Money")
             .def("shop.ItemAdded", schema("productId" to STRING, required = listOf("productId")))
         writeCurrent(v2, "11.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         val recordedBeforeUpgrade = Baseline.read(baseline)
         recordedBeforeUpgrade.eventTombstones.getValue("shop.cart.ItemAdded").let { tombstone ->
             tombstone.fields.keys.assert().containsExactlyInAnyOrder("count", "money")
@@ -570,7 +570,7 @@ class EventTombstonesTest {
         val afterUpgrade = Baseline.read(baseline)
         afterUpgrade.generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
         afterUpgrade.eventTombstones.assert().isEqualTo(recordedBeforeUpgrade.eventTombstones)
-        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+        EarlierReleases.check(baseline, current, report, owner).assert().isZero()
 
         // Release 3 after generator upgrade: re-adding count or money at an incompatible type is still UNREADABLE!
         val v3Incompatible = v2.def(
@@ -584,7 +584,7 @@ class EventTombstonesTest {
         )
         writeCurrent(v3Incompatible, "12.0.0", current)
         assertThrows<IllegalStateException> {
-            ManifestTools.checkCompatibility(baseline, current, report, owner)
+            EarlierReleases.check(baseline, current, report, owner)
         }.message.assert().contains(
             "leave the service's own stored history unreadable",
             "$eventPath.schema.count",
@@ -595,7 +595,7 @@ class EventTombstonesTest {
         afterUpgrade.copy(generatorRevision = SchemaIntrospector.REVISION + 1).write(baseline)
         val renamed = v2.itemAdded { it.copyWith(name = "LineAdded", aliases = listOf("ItemAdded")) }
         writeCurrent(renamed, "12.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         Baseline.read(baseline).eventTombstones.keys.assert().containsExactly("shop.cart.LineAdded")
         Baseline.read(baseline).eventTombstones.getValue("shop.cart.LineAdded").fields.keys.assert()
             .containsExactlyInAnyOrder("count", "money")
@@ -604,7 +604,7 @@ class EventTombstonesTest {
         Baseline.read(baseline).copy(generatorRevision = SchemaIntrospector.REVISION + 1).write(baseline)
         val revised = renamed.itemAdded { it.copyWith(revision = 2) }
         writeCurrent(revised, "13.0.0", current)
-        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        EarlierReleases.record(current, baseline, false, recordReport, owner)
         Baseline.read(baseline).eventTombstones.assert().isEmpty()
     }
 

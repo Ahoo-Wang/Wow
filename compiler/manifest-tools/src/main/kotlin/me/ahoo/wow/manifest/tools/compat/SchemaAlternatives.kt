@@ -96,7 +96,7 @@ internal fun Comparison.compareAlternatives(
     // ends instead of looping. A rollout break does not keep an alternative from matching. The changes of the one
     // matched and its rollout breaks are reported at its index.
     val attempt = { at: String, old: Any?, new: Any? ->
-        schemas.Comparison(direction, commandBody, comparing.toMutableSet(), rewriteRevision)
+        schemas.Comparison(direction, commandBody, comparing.toMutableSet(), rewriteRevision, event)
             .also { it.compare(at, old, new, null) }
     }
     if (direction == SchemaDirection.OUTPUT) {
@@ -113,7 +113,7 @@ internal fun Comparison.compareAlternatives(
     // Each current alternative an old one matched, and whether it now accepts the old one's values unchanged.
     val matched = mutableMapOf<Int, Boolean>()
     tried.forEachIndexed { index, attempts ->
-        val own = rewriteRevision?.let { attempts.getOrNull(now[index]) }
+        val own = attempts.getOrNull(now[index])
         val match = matching(attempts, own)
         if (match == null) {
             // A stored value a current alternative still reads, a name it lost aside, reads (#8431).
@@ -162,13 +162,14 @@ private fun Comparison.sameSubtypes(
  * Which of [attempts], a baseline's alternative compared with each current one, accepts its values: an unchanged one
  * first, then the first that breaks nothing (of `[number, integer]`, `integer` is matched with `integer`, not with
  * `number`, which accepts it too, #6880), else its [own] ([sameSubtypes]), when its class breaks only by fields
- * that the stored snapshots stay without ([snapshotsStay]): each is named, breaking as it is, rather than the
- * alternative reported as no longer accepted (#10332). Null for none.
+ * that the stored snapshots stay without ([snapshotsStay]), or reads an event's record otherwise ([EventRead]): each
+ * is named, breaking as it is, rather than the alternative reported as no longer accepted (#10332). Null for none.
  */
 private fun matching(attempts: List<Comparison>, own: Comparison?): Comparison? {
     val accepting = attempts.filter { tried -> tried.changes.all { it.kind == ChangeKind.ADDITIVE } }
     return accepting.firstOrNull { it.unchanged } ?: accepting.firstOrNull() ?: own?.takeIf { tried ->
-        tried.changes.all { it.kind == ChangeKind.ADDITIVE || SNAPSHOTS_STAY in it.description }
+        tried.changes.any { it.fixed } ||
+            tried.changes.all { it.kind == ChangeKind.ADDITIVE || SNAPSHOTS_STAY in it.description }
     }
 }
 

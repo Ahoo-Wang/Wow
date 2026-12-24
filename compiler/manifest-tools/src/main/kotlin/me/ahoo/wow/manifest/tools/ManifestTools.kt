@@ -380,7 +380,8 @@ object ManifestTools {
      * record a change that leaves the service's own stored history
      * unreadable ([ChangeKind.UNREADABLE]), on any version, unless [discardHistory] (`-Pwow.manifest.discardHistory`),
      * the person's word that that history is given up (#8431): each one it records is told to [warn], by its path, and
-     * to [report]. Neither flag stands for the other. [warn] is also told of each field added to a state that the stored
+     * to [report]. Neither flag stands for the other, and neither records a change to what a stored event reads at its
+     * revision (#10338). [warn] is also told of each field added to a state that the stored
      * snapshots stay without and a query then misses, with the state revision that has them written again (#10332).
      * [classpath] is the class path the Manifest was merged from, read as [checkCompatibility] reads it.
      * [BaselineGate] runs it.

@@ -76,7 +76,7 @@ object OneSubtypeFixtures {
 
         fun write(manifest: Manifest) = ManifestJson.write(manifest, current)
 
-        fun record(discardHistory: Boolean = false) = ManifestTools.recordBaseline(
+        fun record(discardHistory: Boolean = false) = EarlierReleases.record(
             current,
             baseline,
             allowBreaking = true,
@@ -85,7 +85,7 @@ object OneSubtypeFixtures {
             discardHistory = discardHistory,
         )
 
-        fun check() = ManifestTools.checkCompatibility(baseline, current, report, OWNER)
+        fun check() = EarlierReleases.check(baseline, current, report, OWNER)
 
         /** The fields the baseline keeps as removed from [member]'s stored body. */
         fun fields(member: Member): Set<String> = Baseline.read(baseline).let { baseline ->

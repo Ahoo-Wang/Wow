@@ -217,6 +217,13 @@ internal object TombstoneAlternatives {
          */
         fun agrees(other: Placed): Boolean = stored == other.stored &&
             alternatives.all { (at, id) -> other.alternatives[at]?.let { it == id } ?: true }
+
+        /** What is left of this path below the object at [other]; null when the object is not on it, or another subtype's. */
+        fun within(other: Placed): String? {
+            val prefix = if (other.stored.isEmpty()) "" else "${other.stored}."
+            val named = alternatives.filterKeys { it <= other.stored.length }.all { (at, id) -> other.alternatives[at] == id }
+            return stored.removePrefix(prefix).takeIf { named && stored.startsWith(prefix) }
+        }
     }
 
     /** [key] read as its [Placed] path; as it is, naming no alternative, when it holds a segment this grammar never writes. */

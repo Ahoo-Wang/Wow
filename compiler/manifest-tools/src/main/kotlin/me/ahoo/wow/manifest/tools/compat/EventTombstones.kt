@@ -50,8 +50,8 @@ internal data class EventTombstone(
 
 /**
  * Tracks, serializes and checks per-event removed-field tombstones in a service's [Baseline] (#8486): when a field is
- * removed from an event at the same revision, Wow's JSON ignores the unknown name in older stored records, so the
- * removal breaks only readers; if a later release adds a field of the same name back at that revision with an
+ * removed from an event at the same revision, Wow's JSON ignores the unknown name in older stored records, so its class
+ * has to give it up ([recordedNames]); if a later release adds a field of the same name back at that revision with an
  * incompatible shape, older stored records still carry the previous value and fail to load. The walk that keeps and
  * checks the removed fields ([nextRemoved], [readded]) and the reading of an entry serve the body of a command timers
  * store as well ([StoredCommands], #8837).
@@ -336,8 +336,17 @@ internal object EventTombstones {
         return live.filterKeys { removed.agrees(places.getValue(it)) }.values.toList()
     }
 
+    /** The objects of a body of [schema], a computed property's own aside, which nothing reads. */
+    fun objectsOf(schema: String, defs: Map<String, Any?>): List<LiveObject> =
+        mutableListOf<LiveObject>().also { collectLiveProperties(mapOf(REF to schema), defs, objects = it) }
+
     /** A live property's [schema], and the path [at] which the comparison of two bodies reports it. */
     private class LiveProperty(val schema: Any?, val at: String)
+
+    /** An object of a body, of properties of the [names], which the comparison of two bodies reports [at]. */
+    class LiveObject(key: String, val at: String, val names: Set<String>) {
+        val place = TombstoneAlternatives.placed(key)
+    }
 
     /** [segment] after [prefix], a property's name or an alternative's segment joined by a dot; none for an empty one. */
     fun join(prefix: String, segment: String): String = when {
@@ -349,7 +358,7 @@ internal object EventTombstones {
     /**
      * Collects every live (non-`readOnly`) property schema reachable from [root], keyed by its relative path ([prefix]),
      * which names an alternative by its type id ([TombstoneAlternatives]), with the path the comparison reports it at
-     * ([at]), which names one by its index.
+     * ([at]), which names one by its index; and into [objects], each object on the way.
      */
     private fun collectLiveProperties(
         root: Any?,
@@ -358,6 +367,7 @@ internal object EventTombstones {
         at: String = "",
         seen: MutableSet<Any?> = mutableSetOf(),
         out: MutableMap<String, LiveProperty> = linkedMapOf(),
+        objects: MutableList<LiveObject>? = null,
     ): Map<String, LiveProperty> {
         if (refers(root) && !seen.add(root)) return out
         val resolved = resolve(root, defs)
@@ -365,29 +375,31 @@ internal object EventTombstones {
         // A type that has one subtype: its one subtype, at the type's own key (#8960).
         val sole = soleMember(resolved)
         if (sole != null) {
-            collectLiveProperties(sole, defs, prefix, at, seen, out)
+            collectLiveProperties(sole, defs, prefix, at, seen, out, objects)
             if (refers(root)) seen.remove(root)
             return out
         }
-        objectProperties(resolved, defs).forEach { (name, prop) ->
+        val properties = objectProperties(resolved, defs)
+        if (isObject(resolved, defs)) objects?.add(LiveObject(prefix, at, properties.keys))
+        properties.forEach { (name, prop) ->
             if (!isReadOnly(prop, defs)) {
                 out[join(prefix, name)] = LiveProperty(prop, join(at, name))
-                collectLiveProperties(prop, defs, join(prefix, name), join(at, name), seen, out)
+                collectLiveProperties(prop, defs, join(prefix, name), join(at, name), seen, out, objects)
             }
         }
         if (ITEMS in resolved) {
-            collectLiveProperties(resolved[ITEMS], defs, "$prefix[]", "$at[]", seen, out)
+            collectLiveProperties(resolved[ITEMS], defs, "$prefix[]", "$at[]", seen, out, objects)
         }
         val additional = resolved[ADDITIONAL_PROPERTIES]
         if (additional is Map<*, *>) {
-            collectLiveProperties(additional, defs, "$prefix{}", "$at{}", seen, out)
+            collectLiveProperties(additional, defs, "$prefix{}", "$at{}", seen, out, objects)
         }
         requireList(resolved, PREFIX_ITEMS)?.forEachIndexed { index, item ->
-            collectLiveProperties(item, defs, "$prefix[$index]", "$at[$index]", seen, out)
+            collectLiveProperties(item, defs, "$prefix[$index]", "$at[$index]", seen, out, objects)
         }
         TombstoneAlternatives.of(resolved, defs).forEach { alternative ->
             val key = join(prefix, alternative.key)
-            collectLiveProperties(alternative.schema, defs, key, join(at, alternative.at), seen, out)
+            collectLiveProperties(alternative.schema, defs, key, join(at, alternative.at), seen, out, objects)
         }
         if (refers(root)) seen.remove(root)
         return out

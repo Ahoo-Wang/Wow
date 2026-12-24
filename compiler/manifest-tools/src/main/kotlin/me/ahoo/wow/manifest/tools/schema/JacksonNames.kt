@@ -50,12 +50,14 @@ internal class JacksonNames(
         builder.forMethods().withIgnoreCheck { computed(it) == null }
         // Omit any-getter places (#7761) and properties of @JsonIgnoreType classes (#7961).
         builder.forFields().withIgnoreCheck { anyGetterPlace(it) || ignorableType(it) }
+        builder.forFields().withInstanceAttributeOverride { a, field, _ -> JsonReading.describe(a, field) }
         // A class Jackson writes more of than its properties is open ([OpenClasses]).
         builder.forTypesInGeneral().withTypeAttributeOverride { attributes, scope, _ ->
             if (OpenClasses.isObject(attributes)) {
                 val type = scope.type.erasedType
                 val description = getBeanDescriptionForClass(scope.type)
                 OpenClasses.describe(attributes, type, description) { written.anyGetterPlace(type) }
+                JsonReading.describe(attributes, type)
                 // Its any-getter's values, which the build reads for sensitive ones ([AnyGetterValues]).
                 anyGetters.note(scope.type, description) { written.anyGetterPlace(type) }
             }

@@ -1,0 +1,221 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools.compat
+
+import me.ahoo.wow.manifest.CLASS_KEYWORD
+import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.tools.ChangeKind
+import me.ahoo.wow.manifest.tools.ManifestChange
+import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Comparison
+import me.ahoo.wow.manifest.tools.schema.JsonReading
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.OBJECT
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.TYPE
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.additionalPropertiesOf
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.hasUnwrappedMember
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectRequired
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
+
+/**
+ * What an event reads is fixed at its revision (#10338, #10399). Of an object its records hold, this passes at one
+ * [revision], and anything else is refused, whether or not every record would still read:
+ * - a stored name is read by the property that read it;
+ * - its class gives it up by name (`@JsonIgnoreProperties`) from the property of that name, and never reads it again;
+ * - one new property of the same type takes it over (`@JsonAlias`), in a class Jackson reads plainly;
+ * - a field is added to such a class: one with no unwrapped member, no other names (an any-setter), and no
+ *   [JsonReading.READER]. From any other a node of the release before leaves the field out without knowing.
+ *
+ * [recorded] are the names the baseline keeps of releases before it, by the path of their object ([EventTombstones]);
+ * [plain] is false below a reader of its own.
+ */
+internal data class EventRead(
+    val revision: Int,
+    val recorded: Map<String, Set<String>> = emptyMap(),
+    val plain: Boolean = true,
+) {
+    /** The refusal at [path] of what does not pass, for [reason]; [orElse] a way out beside a revision. */
+    fun refusal(path: String, reason: String, orElse: String = "") = ManifestChange(
+        ChangeKind.UNREADABLE,
+        path,
+        "$reason. Raise the event's @Revision, with its @Upgrade from revision $revision$orElse",
+        fixed = true,
+    )
+}
+
+/**
+ * The names [tombstone] records that the records of an event [current] at its [baseline]'s revision may hold, by the path
+ * below [schemaPath] that the comparison reports their object at: its class answers for them as for the baseline's own.
+ * None for what nothing ever read (a computed property, a type id), nor for the fields of a subtype removed whole, whose
+ * loss the comparison refused itself.
+ */
+internal fun SchemaCompatibility.recordedNames(
+    schemaPath: String,
+    baseline: EventManifest,
+    current: EventManifest,
+    tombstone: EventTombstone?,
+): Map<String, Set<String>> {
+    if (tombstone == null || setOf(tombstone.revision, baseline.revision, current.revision).size > 1) return emptyMap()
+    val (fields, defs) = tombstone.fields to tombstone.defs
+    val readAs = OwnPathKeys.read(fields, defs, baseline.schema, baselineDefs, current.schema, currentDefs)
+    val objects = EventTombstones.objectsOf(current.schema, currentDefs)
+    val names = linkedMapOf<String, Set<String>>()
+    val held = fields.filterValues { !isReadOnly(it, defs) && TombstoneAlternatives.constOf(it, defs) == null }
+    held.keys.map { TombstoneAlternatives.placed(readAs[it] ?: it) }.forEach { field ->
+        val holders = objects.mapNotNull { holder -> field.within(holder.place)?.let { holder to it } }
+        val nearest = holders.minOfOrNull { (_, name) -> name.length }
+        holders.filter { (_, name) -> name.length == nearest }.forEach { (holder, name) ->
+            // What is left of the path begins with the name of an object that is gone, or is a name with a dot.
+            val first = name.substringBefore('.').substringBefore('[').substringBefore('{')
+            val inside = EventTombstones.join(holder.place.stored, first)
+            if (first == name || objects.none { it.place.stored.isUnder(inside) }) {
+                val at = if (holder.at.isEmpty() || holder.at[0] in "[{") holder.at else ".${holder.at}"
+                names.merge(schemaPath + at, setOf(if (first in holder.names) name else first), Set<String>::plus)
+            }
+        }
+    }
+    return names
+}
+
+/** How an object reads a name: [by] which properties, whether its class computes it ([computed]) or gives it up ([givenUp]). */
+private data class NameRead(val by: Set<String>, val computed: Boolean, val givenUp: Boolean) {
+    fun isOnly(property: String?): Boolean = by == setOf(property) && !computed && !givenUp
+}
+
+/**
+ * How the class of the object [schema] reads each name of one ([JsonReading]). A name [recorded] of a release before,
+ * which it says nothing of, was read as itself.
+ */
+private class ObjectReads(schema: Map<String, Any?>, private val defs: Map<String, Any?>, recorded: Set<String>) {
+    val properties = objectProperties(schema, defs)
+    val required = objectRequired(schema, defs)
+    private val parts = SchemaShapes.parts(schema, defs)
+
+    /** The class's own part: an unwrapped member's class gives up names for itself alone. */
+    private val own = parts.firstOrNull { TYPE in it } ?: schema
+
+    /** Each other name a property is read from, and that property. */
+    private val aliases = parts.flatMap { (it[JsonReading.ALIAS] as? Map<*, *>).orEmpty().entries }
+        .flatMap { (property, names) -> namesOf(names).map { it to "$property" } }
+
+    val type = own[CLASS_KEYWORD] ?: "the object"
+    val givenUp = namesOf(own[JsonReading.GIVEN_UP])
+    val aliased = aliases.map { it.first }.toSet()
+    val gone = recorded - properties.keys - aliased - givenUp
+    val names = properties.keys + aliased + givenUp + gone
+    val closed = additionalPropertiesOf(schema, defs) == false
+    val plain = closed && parts.none { JsonReading.READER in it } && !hasUnwrappedMember(schema, defs)
+
+    fun of(name: String): NameRead {
+        val computed = name in properties && isReadOnly(properties[name], defs)
+        val own = setOf(name).filter { it in gone || it in properties && !computed }
+        return NameRead(own.toSet() + aliases.filter { it.first == name }.map { it.second }, computed, name in givenUp)
+    }
+
+    /** The one other name [property] is read from; null for none or several. */
+    fun aliasOf(property: String?): String? = aliases.singleOrNull { it.second == property }?.first
+
+    /** Whether every value of the property [name] is one its type tells, as a type id's is. */
+    fun isConstant(name: String): Boolean = TombstoneAlternatives.constOf(properties[name], defs) != null
+
+    private fun namesOf(names: Any?): Set<String> = (names as? List<*>).orEmpty().mapTo(LinkedHashSet()) { "$it" }
+}
+
+/** An object as it was read, [was], and as it is [now], by [event]'s rule. */
+private class ObjectPair(private val event: EventRead, private val was: ObjectReads, private val now: ObjectReads) {
+    private val plain = event.plain && was.plain && now.plain
+
+    /** The names to ask of: one no record holds is a field added, which a plain class may. */
+    val names = was.names + if (plain) now.aliased else now.names
+
+    /** The new property of a class read plainly that takes [name] over, and nothing else; null for none. */
+    fun heirOf(name: String): String? = now.of(name).by.singleOrNull()?.takeIf { heir ->
+        plain && was.of(name).isOnly(name) && now.of(name).isOnly(heir) && heir !in was.names &&
+            now.aliasOf(heir) == name && (heir !in now.required || name in was.required)
+    }
+
+    /** Whether nothing reads [name] any more and nothing may: it is given up, or nothing ever read it. */
+    fun isOver(name: String): Boolean {
+        val before = was.of(name)
+        val unread = before.by.isEmpty() && !before.givenUp || was.isConstant(name)
+        return now.of(name).by.isEmpty() && (unread || now.of(name).givenUp && before.by.all { it == name })
+    }
+
+    /** Whether [name] is read as it was, or is a former name that nothing is stored under. */
+    fun isKept(name: String): Boolean = was.of(name) == now.of(name) && (plain || name !in was.gone) ||
+        name !in was.names && was.closed && now.of(name).by.let { name !in it && now.of(name).isOnly(it.singleOrNull()) }
+
+    /** Why [name] may not be read as it is now, at [path]. */
+    fun refusal(path: String, name: String): ManifestChange {
+        val after = now.of(name)
+        return when {
+            after.by.isEmpty() && !after.givenUp && was.of(name).by.all { it == name } ->
+                event.refusal(path, "records hold '$name', which ${now.type} $LOST", ", or name \"$name\" $GIVE_UP")
+            !plain && after.isOnly(name) -> event.refusal(path, "field added to ${now.type}, which $NOT_PLAIN")
+            else -> event.refusal(path, "'$name' of ${now.type} $RULE")
+        }
+    }
+}
+
+/**
+ * Refuses what [EventRead] does not let pass of the names of an object. The properties of [new] to compare no further:
+ * one that takes another over, and those read by nothing now or refused; none where no event is compared.
+ */
+internal fun Comparison.compareReads(path: String, old: Map<String, Any?>, new: Map<String, Any?>): Set<String> {
+    val event = event?.takeIf { isObject(old, schemas.baselineDefs) && isObject(new, schemas.currentDefs) }
+        ?: return emptySet()
+    val was = ObjectReads(old, schemas.baselineDefs, event.recorded[path].orEmpty())
+    val now = ObjectReads(new, schemas.currentDefs, emptySet())
+    if (now.closed && !was.closed) {
+        val reason = "records may hold names beside the properties of ${now.type}, whose values are lost without a word"
+        changes += event.refusal("$path{}", reason)
+    }
+    val pair = ObjectPair(event, was, now)
+    val changed = pair.names.filterNot(pair::isKept)
+    val heirs = changed.mapNotNull { name -> pair.heirOf(name)?.let { name to it } }.toMap()
+        .filter { (name, heir) -> isSameType("$path.$heir", was.properties[name], now.properties[heir]) }
+    val refused = changed.filterNot { it in heirs || pair.isOver(it) }
+    refused.forEach { changes += pair.refusal("$path.$it", it) }
+    val settled = refused + was.names.filter(pair::isOver)
+    return settled.toSet().intersect(now.properties.keys) + heirs.values
+}
+
+/** Whether a value stored as [old] is one of [new], reported at [path], and nothing in it is read otherwise. */
+private fun Comparison.isSameType(path: String, old: Any?, new: Any?): Boolean =
+    readApart(old, schemas.baselineDefs) == readApart(new, schemas.currentDefs) &&
+        schemas.Comparison(direction, commandBody, comparing.toMutableSet(), event = event)
+            .also { it.compare(path, old, new, null) }.unchanged
+
+/** The rule for a value and all it holds: nothing may be added below a reader of its own, on either side. */
+internal fun Comparison.eventWithin(old: Any?, new: Any?): EventRead? {
+    val apart = readApart(old, schemas.baselineDefs) || readApart(new, schemas.currentDefs)
+    return event?.let { it.copy(plain = it.plain && !apart) }
+}
+
+/** Whether [schema], resolved, describes an object, `null` beside it or not. */
+internal fun isObject(schema: Map<String, Any?>, defs: Map<String, Any?>): Boolean =
+    ownOrObjectTypes(schema, defs)?.contains(OBJECT) == true
+
+private fun readApart(schema: Any?, defs: Map<String, Any?>): Boolean =
+    schema is Map<*, *> && SchemaShapes.parts(schema, defs).any { it[JsonReading.READER] == JsonReading.OWN }
+
+private const val LOST = "neither reads nor names as given up, so its value is lost without a word"
+private const val GIVE_UP = "in @JsonIgnoreProperties on that class to give the value up (with allowGetters = true where " +
+    "the class computes it now), or list it as the @JsonAlias of the one new property of the same type"
+private const val NOT_PLAIN = "Jackson does not read plainly (a @JsonUnwrapped member, @JsonIncludeProperties, " +
+    "ignoreUnknown = true, an any-setter, or a reader or converter of its own), so an older node leaves its value out " +
+    "without a word"
+private const val RULE = "is not read as it was: at one revision a stored name is read as before, given up by name, or " +
+    "taken over by one new property of the same type (@JsonAlias)"

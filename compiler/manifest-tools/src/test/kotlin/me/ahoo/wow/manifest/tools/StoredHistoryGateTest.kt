@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.HistoryRows.BOTH
+import me.ahoo.wow.manifest.tools.HistoryRows.FIXED
 import me.ahoo.wow.manifest.tools.HistoryRows.OWNER
 import me.ahoo.wow.manifest.tools.HistoryRows.READABLE
 import me.ahoo.wow.manifest.tools.HistoryRows.Row
@@ -92,6 +93,26 @@ class StoredHistoryGateTest {
                 row.fix,
                 "record it with -Pwow.manifest.discardHistory.",
             )
+            Baseline.read(baseline).assert().isEqualTo(Baseline.of(row.baseline, 10))
+        }
+
+    @TestFactory
+    fun `what a stored event reads otherwise at its revision should fail on every line, and no flag record it`() =
+        table(FIXED) { row, version ->
+            given(row, version)
+            listOf(
+                "The Manifest of $OWNER has " to { gate() },
+                "$OWNER refuses to record " to {
+                    ManifestTools.recordBaseline(current, baseline, true, recordReport, OWNER, discardHistory = true)
+                },
+            ).forEach { (lead, run) ->
+                assertThrows<IllegalStateException> { run() }.message.assert().contains(
+                    lead,
+                    " change(s) to what its stored events read at their revision, which no version and no flag allows:\n",
+                    "  - ${row.path}: ",
+                    row.fix,
+                ).doesNotContain("discardHistory")
+            }
             Baseline.read(baseline).assert().isEqualTo(Baseline.of(row.baseline, 10))
         }
 

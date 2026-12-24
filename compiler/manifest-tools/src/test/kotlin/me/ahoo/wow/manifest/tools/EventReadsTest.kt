@@ -1,0 +1,550 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JsonAlias
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonTypeName
+import com.fasterxml.jackson.annotation.JsonUnwrapped
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestTree
+import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.eventFragment
+import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.EventTombstone
+import me.ahoo.wow.manifest.tools.compat.EventTombstones
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.manifest.withoutClassNames
+import me.ahoo.wow.spi.json.StateJson
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.DynamicTest.dynamicTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonAppend
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonPOJOBuilder
+import tools.jackson.databind.util.StdConverter
+
+/**
+ * What an event reads is fixed at its revision (#10338, #10399), on classes as an author writes them, through the
+ * generator to the comparison: the two ways a stored name may stop being read, the one kind of class a field may be
+ * added to, and combinations of Jackson's annotations that reviews met, each refused. [HistoryRows] holds the gate's
+ * side of it.
+ */
+class EventReadsTest {
+    data class Line(val sku: String, val qty: Int = 1)
+    data class LineLess(val sku: String)
+
+    @JsonIgnoreProperties("qty")
+    data class LineGiven(val sku: String)
+
+    data class Note(val sku: String, val note: String = "")
+    data class Bare(val sku: String)
+    data class Remark(val sku: String, val remark: String = "")
+    data class RemarkOfNote(val sku: String, @JsonAlias("note") val remark: String = "")
+    data class RemarkOfNoteField(val sku: String, @field:JsonAlias("note") val remark: String = "")
+    data class RemarkOfNumber(val sku: String, @JsonAlias("note") val remark: Int = 0)
+
+    class Trimmed : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String = p.string.trim()
+    }
+
+    data class TrimmedOfNote(
+        val sku: String,
+        @param:JsonAlias("note") @param:JsonDeserialize(using = Trimmed::class) val remark: String = "",
+    )
+
+    data class CaptionOfAll(val sku: String, @JsonAlias("remark", "note") val caption: String = "")
+    data class NoteOfRemark(val sku: String, @JsonAlias("remark") val note: String = "")
+
+    @JsonIgnoreProperties("note")
+    data class Given(val sku: String)
+
+    @JsonIgnoreProperties("note")
+    data class GivenRemark(val sku: String, val remark: String = "")
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class Unnamed(val sku: String)
+
+    @JsonIgnoreProperties("note")
+    data class GivenAlias(val sku: String, @JsonAlias("note") val remark: String = "")
+
+    data class Counted(val sku: String) {
+        val note: Int get() = sku.length
+    }
+
+    @JsonIgnoreProperties(value = ["note"], allowGetters = true)
+    data class CountedGiven(val sku: String) {
+        val note: Int get() = sku.length
+    }
+
+    data class CountedAlias(val sku: String, @JsonAlias("note") val remark: String = "") {
+        val note: String get() = remark
+    }
+
+    interface Noted {
+        val remark: String
+        val note: String get() = remark
+    }
+
+    data class InheritedAlias(val sku: String, @JsonAlias("note") override val remark: String = "") : Noted
+
+    @JsonIncludeProperties("sku", "remark")
+    data class IncludedAlias(val sku: String, @JsonAlias("note") val remark: String = "")
+
+    class Assigned(val sku: String) {
+        var text: String = ""
+        val note: String get() = "of $text"
+    }
+
+    class AssignedAlias(val sku: String) {
+        @JsonAlias("note")
+        var text: String = ""
+        val note: String get() = "of $text"
+    }
+
+    data class Needed(val sku: String, val note: String)
+    data class NeededAlias(val sku: String, @JsonAlias("note") val remark: String)
+
+    @JsonIgnoreProperties("note")
+    data class NeededGiven(val sku: String, val remark: String)
+
+    data class Pair(val sku: String, val note: String = "", val remark: String = "")
+    data class PairOfOne(val sku: String, @JsonAlias("note", "remark") val text: String = "")
+    data class HeldPair(val pair: Pair? = null)
+    data class HeldAlias(@JsonAlias("pair") val two: RemarkOfNote? = null)
+    data class HeldNote(val pair: Note? = null)
+    data class HeldRemark(@JsonAlias("pair") val two: Remark? = null)
+    data class HeldSame(@JsonAlias("pair") val two: Note? = null)
+
+    data class Holding(val line: Line? = null, val lines: List<Line> = emptyList(), val by: Map<String, Line> = emptyMap())
+    data class HoldingLess(
+        val line: LineLess? = null,
+        val lines: List<LineLess> = emptyList(),
+        val by: Map<String, LineLess> = emptyMap(),
+    )
+
+    data class HoldingGiven(
+        val line: LineGiven? = null,
+        val lines: List<LineGiven> = emptyList(),
+        val by: Map<String, LineGiven> = emptyMap(),
+    )
+
+    data class ItemOfLine(val sku: String, @JsonAlias("line") val item: Line? = null)
+    data class ItemAndLine(val sku: String, val line: LineLess? = null, val item: Line? = null)
+
+    data class Dotted(val a: String, @get:JsonProperty("a.b") @param:JsonProperty("a.b") val b: String = "")
+    data class DottedLess(val a: String)
+
+    @JsonAppend(attrs = [JsonAppend.Attr("tenant")])
+    data class Appended(val sku: String)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface Pay {
+        @JsonTypeName("card")
+        data class Card(val number: String, val holder: String = "") : Pay
+
+        @JsonTypeName("cash")
+        data class Cash(val note: String = "") : Pay
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface PayLess {
+        @JsonTypeName("card")
+        data class Card(val number: String) : PayLess
+
+        @JsonTypeName("cash")
+        data class Cash(val note: String = "") : PayLess
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonIgnoreProperties("holder")
+    sealed interface PayGiven {
+        @JsonTypeName("card")
+        data class Card(val number: String) : PayGiven
+
+        @JsonTypeName("cash")
+        data class Cash(val note: String = "") : PayGiven
+    }
+
+    data class Paid(val pay: Pay)
+    data class PaidLess(val pay: PayLess)
+    data class PaidGiven(val pay: PayGiven)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface OnlyCard {
+        @JsonTypeName("card")
+        data class Card(val number: String) : OnlyCard
+    }
+
+    data class CardAlone(val number: String)
+    data class PaidByCard(val pay: OnlyCard)
+    data class PaidAlone(val pay: CardAlone)
+
+    data class Prefixed(val qty: Int = 1, @get:JsonUnwrapped(prefix = "line_") val line: Line)
+    data class PrefixedOwn(@get:JsonUnwrapped(prefix = "line_") val line: LineGiven)
+    data class LineAlias(val sku: String, @JsonAlias("line_qty") val count: Int = 1)
+    data class PrefixedAlias(val qty: Int = 1, @get:JsonUnwrapped(prefix = "line_") val line: LineAlias)
+    data class LineCount(val sku: String, val count: Int = 1)
+    data class PrefixedCount(val qty: Int = 1, @get:JsonUnwrapped(prefix = "line_") val line: LineCount)
+
+    data class Payment(val status: String = "", val amount: Int = 0)
+    data class Order(val state: String, @get:JsonUnwrapped val pay: Payment)
+    data class OrderAlias(@JsonAlias("status") val state: String, @get:JsonUnwrapped val pay: Payment)
+
+    data class Unwrapping(val sku: String, @get:JsonUnwrapped val line: LineCount)
+    data class UnwrappingNote(val sku: String, @get:JsonUnwrapped val line: LineCount, val note: String? = null)
+
+    @JsonIncludeProperties("sku")
+    data class Listed(val sku: String)
+
+    @JsonIncludeProperties("sku", "note")
+    data class ListedNote(val sku: String, val note: String? = null)
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class UnnamedNote(val sku: String, val note: String? = null)
+
+    data class Open(val sku: String, @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap())
+    data class OpenNote(
+        val sku: String,
+        val note: String? = null,
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    )
+
+    data class OpenAlias(
+        @JsonAlias("label") val sku: String,
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    )
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class UnnamedHolding(val line: Bare)
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class UnnamedHoldingNote(val line: Note)
+
+    data class ListedAt(@field:JsonIncludeProperties("sku") val line: Bare)
+    data class ListedAtNote(@field:JsonIncludeProperties("sku", "note") val line: Note)
+    data class UnnamedAt(@field:JsonIgnoreProperties(ignoreUnknown = true) val lines: List<Bare>)
+    data class UnnamedAtNote(@field:JsonIgnoreProperties(ignoreUnknown = true) val lines: List<Note>)
+
+    class OwnReader : ValueDeserializer<Own>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Own =
+            Own(Bare(ctxt.readTree(p).path("line").path("sku").stringValue("")))
+    }
+
+    @JsonDeserialize(using = OwnReader::class)
+    data class Own(val line: Bare)
+
+    class OwnNoteReader : ValueDeserializer<OwnNote>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): OwnNote =
+            OwnNote(Note(ctxt.readTree(p).path("line").path("sku").stringValue("")))
+    }
+
+    @JsonDeserialize(using = OwnNoteReader::class)
+    data class OwnNote(val line: Note)
+
+    data class HoldsOwn(val own: Own)
+    data class HoldsOwnNote(val own: OwnNote)
+
+    class ToBare : StdConverter<JsonNode, Bare>() {
+        override fun convert(value: JsonNode): Bare = Bare(value.path("sku").stringValue(""))
+    }
+
+    class ToNote : StdConverter<JsonNode, Note>() {
+        override fun convert(value: JsonNode): Note = Note(value.path("sku").stringValue(""))
+    }
+
+    data class Converted(@param:JsonDeserialize(contentConverter = ToBare::class) val lines: List<Bare>)
+    data class ConvertedNote(@param:JsonDeserialize(contentConverter = ToNote::class) val lines: List<Note>)
+
+    @JsonDeserialize(builder = Built.Builder::class)
+    data class Built(val sku: String) {
+        @JsonPOJOBuilder(withPrefix = "")
+        class Builder(private val sku: String) {
+            fun build() = Built(sku)
+        }
+    }
+
+    @JsonDeserialize(builder = BuiltNote.Builder::class)
+    data class BuiltNote(val sku: String, val note: String?) {
+        @JsonPOJOBuilder(withPrefix = "")
+        class Builder(private val sku: String, private val note: String? = null) {
+            fun build() = BuiltNote(sku, note)
+        }
+    }
+
+    data class Computes(val sku: String) {
+        val line: Bare get() = Bare(sku)
+        val held: HeldBare get() = HeldBare(Listed(sku))
+    }
+
+    data class HeldBare(val bare: Listed)
+    data class HeldListedNote(val bare: ListedNote)
+    data class ComputesNote(val sku: String) {
+        val line: Note get() = Note(sku)
+        val held: HeldListedNote get() = HeldListedNote(ListedNote(sku))
+    }
+
+    private fun completed(type: Class<*>): Manifest =
+        SchemaIntrospector(javaClass.classLoader).complete(eventFragment(type))
+
+    private fun refused(before: Class<*>, after: Class<*>): List<ManifestChange> =
+        ManifestCompatibility.compare(completed(before), completed(after)).unreadable
+
+    private class Row(val before: Class<*>, val after: Class<*>, vararg val at: String)
+
+    private inline fun <reified B : Any, reified A : Any> row(vararg at: String) =
+        Row(B::class.java, A::class.java, *at)
+
+    private fun List<Row>.tests(): List<DynamicTest> = map { row ->
+        dynamicTest("${row.before.simpleName} to ${row.after.simpleName}") {
+            val changes = refused(row.before, row.after)
+            changes.map { it.path.substringAfter(".schema") }.assert().containsExactlyInAnyOrder(*row.at)
+            changes.forEach { change ->
+                change.fixed.assert().isTrue()
+                change.description.assert().contains("Raise the event's @Revision, with its @Upgrade from revision 1")
+            }
+        }
+    }
+
+    @TestFactory
+    fun `a stored name that stops being read should be refused where it was`(): List<DynamicTest> = listOf(
+        row<Note, Bare>(".note"),
+        row<Note, Remark>(".note"),
+        row<Note, Unnamed>(".note"),
+        row<Note, Counted>(".note"),
+        row<Dotted, DottedLess>(".a.b"),
+        row<Note, Appended>(".note"),
+        row<Holding, HoldingLess>(".line.qty", ".lines[].qty", ".by{}.qty"),
+        row<Paid, PaidLess>(".pay.anyOf[0].holder"),
+        // A name an unwrapped member's class gives up is its own, not the one beside it.
+        row<Prefixed, PrefixedOwn>(".qty", ".line_qty"),
+        row<Open, Bare>("{}"),
+    ).tests()
+
+    @TestFactory
+    fun `any other change around an alias should be refused`(): List<DynamicTest> = listOf(
+        // Dropped, or moved.
+        row<RemarkOfNote, Remark>(".note"),
+        row<RemarkOfNote, CaptionOfAll>(".note", ".remark"),
+        row<RemarkOfNote, GivenRemark>(".note"),
+        row<NeededAlias, NeededGiven>(".note"),
+        row<ItemOfLine, ItemAndLine>(".line"),
+        // The former name used again.
+        row<RemarkOfNote, Pair>(".note"),
+        row<RemarkOfNote, NoteOfRemark>(".note", ".remark"),
+        // On a name stored beside it, or two names on one property.
+        row<Pair, RemarkOfNote>(".note"),
+        row<Pair, PairOfOne>(".note", ".remark"),
+        row<HeldPair, HeldAlias>(".pair"),
+        row<Order, OrderAlias>(".status"),
+        // On a name given up, computed or passed over.
+        row<Note, GivenAlias>(".note"),
+        row<Note, CountedAlias>(".note"),
+        row<Note, InheritedAlias>(".note"),
+        row<Note, IncludedAlias>(".note", ".remark"),
+        row<Remark, CountedAlias>(".note"),
+        row<Assigned, AssignedAlias>(".note"),
+        row<Counted, RemarkOfNote>(".note"),
+        // Of another type.
+        row<Note, RemarkOfNumber>(".note"),
+        row<HeldNote, HeldRemark>(".pair"),
+        row<Note, TrimmedOfNote>(".note"),
+        // In a class Jackson does not read plainly, though every record would read.
+        row<Prefixed, PrefixedAlias>(".line_qty", ".line_count"),
+        row<PrefixedAlias, PrefixedCount>(".line_qty"),
+        row<Open, OpenAlias>(".label"),
+    ).tests()
+
+    @TestFactory
+    fun `a name given up should stay so`(): List<DynamicTest> = listOf(
+        row<Given, Bare>(".note"),
+        row<Given, Note>(".note"),
+        row<Given, RemarkOfNote>(".note"),
+        row<CountedGiven, Counted>(".note"),
+    ).tests()
+
+    @TestFactory
+    fun `a field added to a class Jackson does not read plainly should be refused`(): List<DynamicTest> = listOf(
+        row<Unwrapping, UnwrappingNote>(".note"),
+        row<Listed, ListedNote>(".note"),
+        row<Unnamed, UnnamedNote>(".note"),
+        row<Open, OpenNote>(".note"),
+        row<ListedAt, ListedAtNote>(".line.note"),
+        row<UnnamedAt, UnnamedAtNote>(".lines[].note"),
+        row<HoldsOwn, HoldsOwnNote>(".own.line.note"),
+        row<Converted, ConvertedNote>(".lines[].note"),
+        row<Built, BuiltNote>(".note"),
+        // Known to the older class already, which computes it.
+        row<Counted, Note>(".note"),
+    ).tests()
+
+    @TestFactory
+    fun `a name given up, a plain rename and a field added to a plain class should pass`(): List<DynamicTest> = listOf(
+        row<Note, Given>(),
+        row<Note, GivenRemark>(),
+        row<Note, CountedGiven>(),
+        row<Holding, HoldingGiven>(),
+        row<Paid, PaidGiven>(),
+        row<Needed, NeededAlias>(),
+        row<HeldNote, HeldSame>(),
+        row<RemarkOfNote, RemarkOfNote>(),
+        row<GivenAlias, GivenAlias>(),
+        row<Bare, Note>(),
+        row<PaidLess, Paid>(),
+        row<HoldingLess, Holding>(),
+        // A plain class within one that is not.
+        row<UnnamedHolding, UnnamedHoldingNote>(),
+        // Nothing ever read what a class computes, nor a type id.
+        row<Counted, Bare>(),
+        row<Computes, ComputesNote>(),
+        row<PaidByCard, PaidAlone>(),
+    ).tests()
+
+    @TestFactory
+    fun `what passes should read what was stored`(): List<DynamicTest> = listOf(
+        Note("s", "gift") to RemarkOfNote("s", "gift"),
+        Note("s", "gift") to RemarkOfNoteField("s", "gift"),
+        Needed("s", "gift") to NeededAlias("s", "gift"),
+        HeldNote(Note("s", "gift")) to HeldSame(Note("s", "gift")),
+        Note("s", "gift") to Given("s"),
+        Note("s", "gift") to CountedGiven("s"),
+    ).map { (stored, read) ->
+        dynamicTest("${stored.javaClass.simpleName} to ${read.javaClass.simpleName}") {
+            refused(stored.javaClass, read.javaClass).assert().isEmpty()
+            StateJson.mapper.readValue(
+                StateJson.mapper.writeValueAsString(stored),
+                read.javaClass
+            ).assert().isEqualTo(read)
+        }
+    }
+
+    @Test
+    fun `an optional field renamed to a required one should be refused, as records may lack it`() {
+        refused(Note::class.java, NeededAlias::class.java).map { it.path.substringAfter(".schema") }.assert()
+            .containsExactlyInAnyOrder(".note", ".remark")
+    }
+
+    @Test
+    fun `the refusal of a lost name should name the class that is to say what becomes of it`() {
+        refused(Holding::class.java, HoldingLess::class.java).forEach {
+            it.description.assert().contains(
+                "records hold 'qty', which ${LineLess::class.java.name} neither reads nor names as given up",
+                "or name \"qty\" in @JsonIgnoreProperties on that class",
+            )
+        }
+    }
+
+    @Test
+    fun `a new revision should let every such change pass`() {
+        val raised = completed(Remark::class.java).let { built ->
+            val context = built.contexts.single()
+            val aggregate = context.aggregates.single()
+            val events = aggregate.events.map { it.copyWith(revision = 2) }
+            built.copyWith(
+                contexts = listOf(context.copyWith(aggregates = listOf(aggregate.copyWith(events = events))))
+            )
+        }
+        ManifestCompatibility.compare(completed(Pair::class.java), raised).unreadable.assert().isEmpty()
+    }
+
+    @TestFactory
+    fun `a schema should say how its class is read`(): List<DynamicTest> = listOf(
+        Note::class.java to emptyMap(),
+        Given::class.java to mapOf(GIVEN_UP to listOf("note")),
+        CountedGiven::class.java to mapOf(GIVEN_UP to listOf("note")),
+        RemarkOfNote::class.java to mapOf(ALIAS to mapOf("remark" to listOf("note"))),
+        RemarkOfNoteField::class.java to mapOf(ALIAS to mapOf("remark" to listOf("note"))),
+        Unnamed::class.java to mapOf(READER to "partial"),
+        Listed::class.java to mapOf(READER to "partial"),
+        Built::class.java to mapOf(READER to "own"),
+        OwnNote::class.java to mapOf(READER to "own"),
+    ).map { (type, said) ->
+        dynamicTest(type.simpleName) {
+            defOf(completed(type), type).filterKeys { it in setOf(GIVEN_UP, ALIAS, READER) }.assert().isEqualTo(said)
+        }
+    }
+
+    @Test
+    fun `what the public port serves should not say how a class is read`() {
+        listOf(Given::class.java, RemarkOfNote::class.java, Listed::class.java).forEach { type ->
+            val served = ManifestJson.pretty(ManifestTree.write(completed(type).withoutClassNames()))
+            served.assert().contains("sku").doesNotContain(GIVEN_UP, ALIAS, READER)
+        }
+    }
+
+    /** The refusals of a build of [row]'s classes over a baseline that records [key], of the schema [was], as removed. */
+    private fun recorded(row: Row, key: String, was: Map<String, Any?>): List<String> {
+        val tombstones = mapOf("shop.plan.Noted" to EventTombstone(1, mapOf(key to was)))
+        val (last, now) = completed(row.before) to completed(row.after)
+        return ManifestCompatibility.compare(last, now, emptyList(), "baseline", "current", tombstones)
+            .unreadable.map { it.path.substringAfter(".schema") }
+    }
+
+    @TestFactory
+    fun `a field the baseline recorded before should be given up too`(): List<DynamicTest> {
+        val text = mapOf("type" to "string")
+        return listOf(
+            Triple(row<Bare, Bare>(".note"), "note", text),
+            Triple(row<Bare, Given>(), "note", text),
+            Triple(row<Bare, Counted>(".note"), "note", text),
+            Triple(row<Listed, ListedNote>(".note"), "note", text),
+            // Held again, as it was.
+            Triple(row<Bare, Note>(), "note", text),
+            // What the records hold beside it is known only of an alias the baseline's class had.
+            Triple(row<Remark, RemarkOfNote>(".note"), "note", text),
+            Triple(row<RemarkOfNote, RemarkOfNote>(), "note", text),
+            // Nothing read it.
+            Triple(row<Bare, Bare>(), "note", text + ("readOnly" to true)),
+            Triple(row<Bare, Bare>(), "kind", mapOf("const" to "card")),
+            Triple(row<HoldingLess, HoldingLess>(".lines[].qty"), "lines[].qty", text),
+            Triple(row<PaidLess, PaidLess>(".pay.anyOf[0].holder"), "pay.anyOf[kind=\"card\"].holder", text),
+            // Of an object that is gone, the object's name is asked for; of a subtype that is gone, none.
+            Triple(row<Bare, Bare>(".note"), "note.by", text),
+            Triple(row<Bare, Given>(), "note.by", text),
+            Triple(row<PaidByCard, PaidByCard>(), "pay.anyOf[kind=\"bank\"].iban", text),
+            // A name with a dot is no field of the string before it.
+            Triple(row<Note, Note>(".note.by"), "note.by", text),
+        ).map { (row, key, was) ->
+            dynamicTest("$key, ${row.before.simpleName} to ${row.after.simpleName}") {
+                recorded(row, key, was).assert().containsExactly(*row.at)
+            }
+        }
+    }
+
+    @Test
+    fun `a rename should be recorded, and pass from then on`() {
+        val now = completed(RemarkOfNote::class.java)
+        val recorded = EventTombstones.next(Baseline.of(completed(Note::class.java), 10), now)
+        recorded.values.single().fields.keys.assert().containsExactly("note")
+        ManifestCompatibility.compare(now, now, emptyList(), "baseline", "current", recorded).changes.assert().isEmpty()
+    }
+
+    private companion object {
+        const val GIVEN_UP = "x-wow-given-up"
+        const val ALIAS = "x-wow-json-alias"
+        const val READER = "x-wow-json-reader"
+    }
+}
