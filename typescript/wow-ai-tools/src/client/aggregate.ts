@@ -68,7 +68,7 @@ import { type ToolArgRule, validateToolArgs } from './schemaIssues.js';
 import {
   formatClientError,
   isAccessAllowed,
-  type ListedModel,
+  type ModelLookupWarnings,
   modelAccessSubject,
   rejectForbiddenArgs,
   type ServiceRegistry,
@@ -228,7 +228,7 @@ export function createWowAggregateTool(
       }
 
       let activeDescriptor: QueryModelDescriptor | undefined;
-      let listed: Pick<ListedModel, 'unchecked'> = {};
+      let listed: ModelLookupWarnings = {};
       try {
         const model = await registry.findModel(
           serviceName,
@@ -255,18 +255,22 @@ export function createWowAggregateTool(
           );
           if (filterIssues.length > 0) {
             const feedback = buildFilterValidationFeedback(descriptor);
-            return toToolJsonValue(
-              toolError('validation_failed', filterIssues.join(' '), {
-                details: {
-                  issues: filterIssues,
-                  ...(feedback.sampleFilterableFields
-                    ? {
-                        sampleFilterableFields: feedback.sampleFilterableFields,
-                      }
-                    : {}),
-                },
-                hints: feedback.hints,
-              }),
+            return withUncheckedWarning(
+              toToolJsonValue(
+                toolError('validation_failed', filterIssues.join(' '), {
+                  details: {
+                    issues: filterIssues,
+                    ...(feedback.sampleFilterableFields
+                      ? {
+                          sampleFilterableFields:
+                            feedback.sampleFilterableFields,
+                        }
+                      : {}),
+                  },
+                  hints: feedback.hints,
+                }),
+              ) as ToolJsonObject,
+              model,
             );
           }
         }
@@ -295,11 +299,14 @@ export function createWowAggregateTool(
           args.sort,
         );
         if (!inputValidation.ok) {
-          return toToolJsonValue(
-            toolError('validation_failed', inputValidation.issues.join(' '), {
-              details: { issues: [...inputValidation.issues] },
-              hints: [...inputValidation.hints],
-            }),
+          return withUncheckedWarning(
+            toToolJsonValue(
+              toolError('validation_failed', inputValidation.issues.join(' '), {
+                details: { issues: [...inputValidation.issues] },
+                hints: [...inputValidation.hints],
+              }),
+            ) as ToolJsonObject,
+            model,
           );
         }
         const sanitizedElements = inputValidation.elements;
@@ -317,17 +324,20 @@ export function createWowAggregateTool(
             );
             if (elemFilterIssues.length > 0) {
               const feedback = buildFilterValidationFeedback(descriptor);
-              return toToolJsonValue(
-                toolError(
-                  'validation_failed',
-                  `elements[${i}].filter: ${elemFilterIssues.join(' ')}`,
-                  {
-                    details: {
-                      issues: elemFilterIssues,
+              return withUncheckedWarning(
+                toToolJsonValue(
+                  toolError(
+                    'validation_failed',
+                    `elements[${i}].filter: ${elemFilterIssues.join(' ')}`,
+                    {
+                      details: {
+                        issues: elemFilterIssues,
+                      },
+                      hints: feedback.hints,
                     },
-                    hints: feedback.hints,
-                  },
-                ),
+                  ),
+                ) as ToolJsonObject,
+                model,
               );
             }
           }
@@ -348,17 +358,20 @@ export function createWowAggregateTool(
             );
             if (metricFilterIssues.length > 0) {
               const feedback = buildFilterValidationFeedback(descriptor);
-              return toToolJsonValue(
-                toolError(
-                  'validation_failed',
-                  `metrics[${i}].filter: ${metricFilterIssues.join(' ')}`,
-                  {
-                    details: {
-                      issues: metricFilterIssues,
+              return withUncheckedWarning(
+                toToolJsonValue(
+                  toolError(
+                    'validation_failed',
+                    `metrics[${i}].filter: ${metricFilterIssues.join(' ')}`,
+                    {
+                      details: {
+                        issues: metricFilterIssues,
+                      },
+                      hints: feedback.hints,
                     },
-                    hints: feedback.hints,
-                  },
-                ),
+                  ),
+                ) as ToolJsonObject,
+                model,
               );
             }
           }
@@ -399,16 +412,19 @@ export function createWowAggregateTool(
         try {
           admitted = aggregation.query(candidate);
         } catch (error) {
-          return toToolJsonValue(
-            toolError(
-              'validation_failed',
-              error instanceof Error ? error.message : String(error),
-              {
-                hints: [
-                  'Ensure metric/group aliases are unique and follow V10 lowercase kebab-case type names. Example numeric metric: { "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }.',
-                ],
-              },
-            ),
+          return withUncheckedWarning(
+            toToolJsonValue(
+              toolError(
+                'validation_failed',
+                error instanceof Error ? error.message : String(error),
+                {
+                  hints: [
+                    'Ensure metric/group aliases are unique and follow V10 lowercase kebab-case type names. Example numeric metric: { "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }.',
+                  ],
+                },
+              ),
+            ) as ToolJsonObject,
+            model,
           );
         }
 
@@ -426,15 +442,18 @@ export function createWowAggregateTool(
                   (f.aggregate?.functions.length ?? 0) > 0),
             )
             .map(f => f.path);
-          return toToolJsonValue(
-            toolError('validation_failed', descriptorIssues.join(' '), {
-              details: { issues: descriptorIssues },
-              hints: [
-                aggregatableFields.length > 0
-                  ? `Call catalog_discover(action: "model_descriptor") to inspect field-level aggregate capabilities. Sample aggregatable fields: ${formatBoundedList(aggregatableFields)}.`
-                  : 'Call catalog_discover(action: "model_descriptor") to inspect allowed group types, metric types, and aggregatable fields.',
-              ],
-            }),
+          return withUncheckedWarning(
+            toToolJsonValue(
+              toolError('validation_failed', descriptorIssues.join(' '), {
+                details: { issues: descriptorIssues },
+                hints: [
+                  aggregatableFields.length > 0
+                    ? `Call catalog_discover(action: "model_descriptor") to inspect field-level aggregate capabilities. Sample aggregatable fields: ${formatBoundedList(aggregatableFields)}.`
+                    : 'Call catalog_discover(action: "model_descriptor") to inspect allowed group types, metric types, and aggregatable fields.',
+                ],
+              }),
+            ) as ToolJsonObject,
+            model,
           );
         }
 

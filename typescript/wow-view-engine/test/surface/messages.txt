@@ -1332,6 +1332,7 @@ label.dataset.plaza.total
 label.dataset.plaza.total-one
 label.dataset.refresh
 label.dataset.reset-filters
+label.dataset.resolved-with-missing
 label.dataset.search
 label.dataset.switcher
 label.dataset.view.detail

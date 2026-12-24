@@ -521,6 +521,7 @@ export interface CachedDatasetEntry {
     readonly dataset: string;
     // (undocumented)
     readonly description?: string | null;
+    readonly missing?: readonly string[];
     // (undocumented)
     readonly name: string;
     // (undocumented)

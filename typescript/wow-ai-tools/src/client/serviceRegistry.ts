@@ -52,6 +52,7 @@ export {
   type CommandSafetyClass,
   type FindCommandResult,
   type ListedModel,
+  type ModelLookupWarnings,
   type ResolvedManifestCommand,
   type ResolvedManifestRoute,
   type UncheckedLookup,
@@ -329,6 +330,7 @@ export class ServiceRegistry {
             context: found.entry.context,
             name: found.entry.dataset,
             entry: found.entry,
+            ...(found.missing ? { missingUpstreams: found.missing } : {}),
           };
     }
     const cached = this.manifests.get(serviceName);
@@ -432,7 +434,8 @@ export class ServiceRegistry {
     dataset: string,
     signal?: AbortSignal,
   ): Promise<
-    { readonly entry: DatasetEntry } | { readonly unchecked: UncheckedLookup }
+    | { readonly entry: DatasetEntry; readonly missing?: readonly string[] }
+    | { readonly unchecked: UncheckedLookup }
   > {
     const named = (entry: DatasetEntry): boolean =>
       entry.context === context && entry.dataset === dataset;
@@ -470,7 +473,10 @@ export class ServiceRegistry {
         })),
       );
     }
-    return { entry: found };
+    return {
+      entry: found,
+      ...(missing.length > 0 ? { missing } : {}),
+    };
   }
 
   /** Creates a query model client for a model the service lists, a dataset's on its listed path. */
@@ -510,7 +516,11 @@ export class ServiceRegistry {
       model.context,
       model.name,
     );
-    const cached = this.descriptors.get(cacheKey);
+    // A dataset resolved while another upstream gave no listing may belong to a
+    // fallback upstream (#10822): do not reuse or pollute the shared descriptor
+    // cache across upstream recovery.
+    const partialListing = Boolean(model.missingUpstreams?.length);
+    const cached = partialListing ? undefined : this.descriptors.get(cacheKey);
     const client = this.queryClientOf(serviceName, model);
     const result = await client.describe(cached?.version, { signal });
     if (result.notModified) {
@@ -519,10 +529,12 @@ export class ServiceRegistry {
         'Descriptor endpoint returned 304 without If-None-Match.',
       );
     }
-    this.descriptors.set(cacheKey, {
-      version: result.version ?? result.descriptor.version,
-      descriptor: result.descriptor,
-    });
+    if (!partialListing) {
+      this.descriptors.set(cacheKey, {
+        version: result.version ?? result.descriptor.version,
+        descriptor: result.descriptor,
+      });
+    }
     return result.descriptor;
   }
 
