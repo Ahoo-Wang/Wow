@@ -70,7 +70,7 @@ export function withCanonicalNames<C extends DataViewConfig>(
       AnalysisMetric,
       ...AnalysisMetric[],
     ],
-    ...(config.elements
+    ...(Array.isArray(config.elements)
       ? {
           elements: renamedElements(config.elements, name),
         }
@@ -90,6 +90,8 @@ function renamedElements(
   let rawParent = '';
   let canonicalParent = '';
   return elements.map(element => {
+    if (!isPlainObject(element) || typeof element.path !== 'string')
+      return element;
     const rawFull =
       rawParent === '' ? element.path : `${rawParent}.${element.path}`;
     const canonical = name(rawFull);

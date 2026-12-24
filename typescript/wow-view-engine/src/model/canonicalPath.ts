@@ -25,6 +25,9 @@ export function canonicalFieldPath(
   field: string,
   renamed: Readonly<Record<string, string>>,
 ): string {
+  // Stored configs are untrusted JSON (#9068): leave non-string values as they
+  // are for admission to report rather than throwing on string methods.
+  if (typeof field !== 'string') return field;
   const own = (key: string): string | undefined =>
     Object.prototype.hasOwnProperty.call(renamed, key)
       ? renamed[key]
