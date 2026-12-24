@@ -205,7 +205,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 | `NOT_FOUND` | `wow.aggregate.not-found`、`wow.aggregate.deleted`；404、410 | 视图不在了，或者调用方无权看到 |
 | `FORBIDDEN` | `wow.auth.*`、`wow.aggregate.forbidden`、只读的系统视图；401、403 | 调用方无权修改 |
 | `INVALID` | 视图存储的校验、缺少应用；400、422；服务的决策抛了异常，即 500 | 请求本身构造有误，或服务执行不了它 |
-| `UNAVAILABLE` | 可重试的问题、超时、没有回答 | 结果未知：用同一请求 ID 重试是安全的 |
+| `UNAVAILABLE` | 可重试的问题（已经了结命令的除外）、超时、没有回答 | 结果未知：用同一请求 ID 重试是安全的 |
 | `UNSUPPORTED` | 没有服务错误码的 404；网关自己的码不算 | 服务端不提供视图存储 |
 
 服务自己的错误码保存在 `detail.code` 里；`WowViewStoreErrorCodes` 列出了视图存储的错误码。引擎会处理所有这些错误；不要包装它们。
@@ -234,7 +234,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 - `list` 一页一页地答：`{ items, nextCursor }`，第一页不带 `cursor`，之后每页带上一页的 `nextCursor`，最后一页之后为 `null`。顺序跨页不变（系统、共享、个人，各按最早创建的在前）。每个读都收 `{ signal }`，每个写都收 `{ requestId, signal }`；把 signal 交给请求。
 - 绝不签发以 `system:` 开头的 id，也不把已删除视图的 id 给别的视图：看板和偏好仍引用着它，会在原处显示新的视图。
 - 不是你签发的列表游标或 revision 以 `INVALID` 拒绝：它是格式错误，而不是过期。
-- 把后端的失败映射到引擎认识的错误码；拒绝是在后端查请求 ID 之前给出的（例如网关的 400，或 401），就设 `undecided: true`，说这一次什么都没有提交的答复（例如 429，或写入之前的读取失败）也设：重试时，只要前面某一次可能已经执行，引擎就让这次写入保持未知，而不是当作被拒绝。让后端说明它查过了：在答复里把这个 ID 带回来。后端查过这个 ID 并拒绝了写入、只是其后的读取失败时，设 `undecided: false`：没有哪一次尝试还悬着。其他拒绝之后都设 `true`。写入已经落库、只是读不回来时，不管是什么拒绝了这次读取，都是 `UNAVAILABLE`：
+- 把后端的失败映射到引擎认识的错误码；拒绝是在后端查请求 ID 之前给出的（例如网关的 400，或 401），就设 `undecided: true`，说这一次什么都没有提交的答复（例如 429，或写入之前的读取失败）也设：重试时，只要前面某一次可能已经执行，引擎就让这次写入保持未知，而不是当作被拒绝。让后端说明它查过了：在答复里把这个 ID 带回来。后端查过这个 ID 并拒绝了写入、只是其后的读取失败时，设 `undecided: false`：没有哪一次尝试还悬着；其他拒绝之后读取失败时，设 `true`。写入已经落库、只是读不回来时，不管是什么拒绝了这次读取，都是 `UNAVAILABLE`：
 
 <!-- typecheck: file=storeErrors.ts -->
 

@@ -38,6 +38,7 @@ import { ViewStoreContract } from './generated/view-store/contract.js';
 import type { ViewStateClient } from './generated/view-store/view/queryClient.js';
 import { beside, boardTitles, Failure, guard, request } from './errors.js';
 import { Remembered } from './remembered.js';
+import { revisionOf } from './views.js';
 import { scopeAt, toInstance } from './wire.js';
 
 /**
@@ -71,12 +72,13 @@ export interface ViewWritesHost {
   read(
     id: string,
     signal: AbortSignal | undefined,
-  ): Promise<{ place: Place; instance: ViewInstance }>;
+  ): Promise<{ place: Place; instance: ViewInstance; version: number | null }>;
   systemVersion(
     id: string,
     revision: string,
     signal: AbortSignal | undefined,
   ): Promise<number>;
+  rememberSystemVersion(id: string, revision: string, version: number): void;
   commandOptions(
     place: Place,
     context: WriteOptions,
@@ -127,6 +129,7 @@ export class ViewWrites {
       let relocated = remembered === undefined;
       let reversioned = false;
       let refused: Failure | undefined;
+      let undecidedFrom: Place | undefined;
       for (;;) {
         const write = plan(place);
         const options = this.host.commandOptions(write.sentFrom, context, {
@@ -139,7 +142,7 @@ export class ViewWrites {
               : versionOf(revision),
           ...(write.moves ? { wait: AUDIENCE_WAIT } : {}),
         });
-        this.sentFrom.set(requestId, place);
+        if (undecidedFrom === undefined) this.sentFrom.set(requestId, place);
         let result: CommandResult;
         try {
           result = await request(() => write.send(options));
@@ -159,11 +162,25 @@ export class ViewWrites {
           ) {
             relocated = true;
             const found = await this.found(id, signal, thrown);
-            if (found !== undefined && found !== place) {
+            // A view never moves to `system`: finding a system view under
+            // the id means the personal or shared view did not move there,
+            // so the refusal stands in its own words (#10972).
+            if (found !== undefined && found !== place && found !== 'system') {
+              if (thrown.held().undecided === true)
+                undecidedFrom = write.sentFrom;
               place = found;
               continue;
             }
           }
+          if (
+            thrown.code === 'NOT_FOUND' &&
+            undecidedFrom !== undefined &&
+            write.sentFrom !== undecidedFrom
+          )
+            throw new ViewStoreError('NOT_FOUND', thrown.message, {
+              ...thrown.held(),
+              undecided: true,
+            });
           if (thrown.code === 'CONFLICT') {
             const current = await this.readAgain(id, signal);
             // The read remembered the version this content is at now (#6916).
@@ -184,8 +201,9 @@ export class ViewWrites {
           }
           throw refusal(thrown);
         }
-        // Landed: what goes wrong reading it back is never a reason to send
-        // it again.
+        // Landed: remember where it landed (in case reading it back fails)
+        // and never send it again for a failed read back.
+        this.sentFrom.set(requestId, place);
         return this.landed(id, write, result, context);
       }
     });
@@ -193,14 +211,21 @@ export class ViewWrites {
 
   /**
    * A landed write's answer: the view read back at the version it left
-   * (`GET …/{id}/state?version=`). A system view's revision is its content
-   * hash, so it is read by id as it is now.
+   * (`GET …/{id}/state?version=`). A system view is read by id first: when it
+   * is still at the version the write left, it is answered with its content
+   * hash as the revision; when another writer has moved it on, it is read at
+   * the version the write left and answered with that version as its revision
+   * (remembered in `systemVersions` and carrying `stored: true`), so the next
+   * save conflicts instead of overwriting (#10689). When the read at a
+   * version fails for any view, the view as it is now is answered with the
+   * version the write left as its revision (remembered for a system view).
    *
    * A move is two commits: the view's own (its audience), then the saga's
    * (its owner). Waited for, the result's version is the second; a
    * duplicate answers the first, so the move is read one version later,
    * where the owner it names must be the one it moved to. Anything else
-   * (another writer between the two) answers the view as it is now.
+   * (another writer between the two) answers the view as it is now, carrying
+   * that version as its revision.
    *
    * Where that cannot be read either, whatever the read was refused with is
    * no refusal of the write, which landed: it is `UNAVAILABLE`, so the write
@@ -220,23 +245,67 @@ export class ViewWrites {
     this.host.places.set(id, landsAt);
     const { signal } = context;
     const read = typeof result.version === 'number' ? result.version : null;
-    if (landsAt !== 'system' && read !== null)
-      try {
-        const version = write.moves && result.duplicate ? read + 1 : read;
-        const view = await request(() =>
-          this.host.states.get(id, {
-            version,
-            ...optionsAt(landsAt),
-            ...(signal === undefined ? {} : { signal }),
+    if (read === null) return (await this.readLanded(id, signal)).instance;
+    const version = write.moves && result.duplicate ? read + 1 : read;
+    if (landsAt === 'system') {
+      const current = await this.readLanded(id, signal);
+      if (current.version === read && current.instance.scope === 'system')
+        return current.instance;
+      const atVersion = await this.stateAt(id, 'system', read, signal);
+      const revision = revisionOf(read);
+      this.host.rememberSystemVersion(id, revision, read);
+      if (atVersion !== undefined)
+        return {
+          ...toInstance({
+            id,
+            version: atVersion.version,
+            state: atVersion.state,
           }),
-        );
-        if (!write.moves || ownedAt(view.ownerId) === landsAt)
-          return toInstance({ id, version: view.version, state: view.state });
-      } catch {
-        // Moved on since (another tab moved it): answered as it is.
-      }
+          stored: true,
+        };
+      return { ...current.instance, revision };
+    }
+    const atVersion = await this.stateAt(id, landsAt, version, signal);
+    if (
+      atVersion !== undefined &&
+      (!write.moves || ownedAt(atVersion.ownerId) === landsAt)
+    )
+      return toInstance({
+        id,
+        version: atVersion.version,
+        state: atVersion.state,
+      });
+    const current = await this.readLanded(id, signal);
+    return { ...current.instance, revision: revisionOf(version) };
+  }
+
+  /** Reads a view's state at `version`, or `undefined` when that read fails. */
+  private async stateAt(
+    id: string,
+    place: Place,
+    version: number,
+    signal: AbortSignal | undefined,
+  ) {
     try {
-      return (await this.host.read(id, signal)).instance;
+      return await request(() =>
+        this.host.states.get(id, {
+          version,
+          ...optionsAt(place),
+          ...(signal === undefined ? {} : { signal }),
+        }),
+      );
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Reads a landed view by id, turning any request failure into `UNAVAILABLE`. */
+  private async readLanded(
+    id: string,
+    signal: AbortSignal | undefined,
+  ): Promise<{ place: Place; instance: ViewInstance; version: number | null }> {
+    try {
+      return await this.host.read(id, signal);
     } catch (thrown) {
       if (!(thrown instanceof Failure)) throw thrown;
       const { cause, detail } = thrown.held();
