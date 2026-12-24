@@ -1,7 +1,7 @@
 {
   "format" : 1,
   "line" : 10,
-  "generatorRevision" : 1,
+  "generatorRevision" : 2,
   "service" : {
     "name" : "analytics-catalog-service"
   },
@@ -1484,6 +1484,7 @@
           "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets"
         }
       },
+      "x-wow-given-up" : [ "servingMode" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution"
     },
     "analytics-catalog.DatasetEnumValue" : {
@@ -2772,6 +2773,7 @@
             }
           },
           "required" : [ "id", "tenantId", "type" ],
+          "x-wow-json-reader" : "own",
           "x-wow-class" : "me.ahoo.wow.api.aggregate.AggregateRef"
         },
         "requestId" : {

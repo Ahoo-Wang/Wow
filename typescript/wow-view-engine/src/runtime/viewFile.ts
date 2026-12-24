@@ -41,7 +41,10 @@ import { SAID } from './reading/options.js';
 import { fileWords } from './reading/words.js';
 import { columnTitle, missingText, type TitleWords } from './columnTitle.js';
 
-/** A column of a view, record or analysis, as its rows are read. */
+/**
+ * A column of a view, record or analysis, as its rows are read.
+ * @experimental
+ */
 export type FileColumn = RecordColumnView | AnalysisColumnView;
 
 /** How a file's cells are read. */
@@ -213,7 +216,10 @@ export function ongoingCell(
   };
 }
 
-/** What a file written without a surface is read with (`plainFile`). */
+/**
+ * What a file written without a surface is read with (`plainFile`).
+ * @experimental
+ */
 export interface PlainReading {
   /** Where the file is read: its language is one this package has words in. */
   context: DisplayContext & { locale: 'en' | 'zh-CN' };
@@ -236,7 +242,10 @@ export interface PlainReading {
   unsaid(column: FileColumn): boolean;
 }
 
-/** A file written without a surface (`plainFile`). */
+/**
+ * A file written without a surface (`plainFile`).
+ * @experimental
+ */
 export interface PlainFile {
   /** What each column is headed by, one for one. */
   titles: string[];
@@ -253,6 +262,7 @@ export interface PlainFile {
  * as they are stored, since only `/ui` has the words: a band of numbers is its
  * lower bound, a structure is what `other` makes of it, and there is no
  * totals row.
+ * @experimental
  */
 export function plainFile(
   rows: readonly RecordData[],

@@ -16,7 +16,10 @@ import { ABANDONED, FAILED, TIMED_OUT, UNAVAILABLE } from './actions.js';
 import { isCalledOff } from './failure/failures.js';
 import { sourceFailure, type SourceFailure } from './failure/sourceReason.js';
 
-/** How one record's command came out, and why where it was not done. */
+/**
+ * How one record's command came out, and why where it was not done.
+ * @experimental
+ */
 export type SettledAction =
   { kind: 'done' } | { kind: 'failed' | 'refused' | 'unknown'; reason: string };
 
@@ -128,6 +131,7 @@ async function judged(
  * `signal` aborts, the caller no longer waiting; `send`'s own signal aborts
  * with either. `signal` is not aborted yet when this is called: nothing is
  * sent for a caller that has already gone.
+ * @experimental
  */
 export async function settleAction(
   send: (options: { signal: AbortSignal }) => Promise<unknown>,

@@ -90,7 +90,10 @@ const WALL_CLOCK =
 /** Epoch milliseconds, which is how Wow keeps a time, written as digits. */
 const EPOCH = /^-?\d+$/;
 
-/** The instant a value of this kind names, and what kind of value said it. */
+/**
+ * The instant a value of this kind names, and what kind of value said it.
+ * @experimental
+ */
 export interface DateInstant {
   /** Milliseconds since the epoch. */
   ms: number;
@@ -115,6 +118,7 @@ export interface DateInstant {
  * and a wall-clock day has to be read at UTC so the 18th is not the 17th in
  * Los Angeles. Anything the two agree on they agree on because they ask
  * here.
+ * @experimental
  */
 export function readInstant(
   value: unknown,

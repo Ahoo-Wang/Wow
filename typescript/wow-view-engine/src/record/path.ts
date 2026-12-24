@@ -56,6 +56,7 @@ export function readPath(row: unknown, path: string): unknown {
  * What a reader calls a row (`RecordCapability.rowName`): the value of
  * `field` where it is a string or a number with something in it, else the
  * row's key.
+ * @experimental
  */
 export function rowNameOf(
   row: { key: RecordKey; data: unknown },

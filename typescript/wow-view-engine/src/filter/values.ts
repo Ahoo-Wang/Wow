@@ -53,10 +53,14 @@ export interface ReferenceFilterValue {
   items: ReferenceItem[];
 }
 
+/** @experimental */
 export type DateTimeFilterValue =
   AbsoluteDateTimeValue | RelativeDateTimeValue | PresetDateTimeValue;
 
-/** ISO 8601 instants or dates; `to` is omitted for an open upper bound. */
+/**
+ * ISO 8601 instants or dates; `to` is omitted for an open upper bound.
+ * @experimental
+ */
 export interface AbsoluteDateTimeValue {
   type: 'absolute';
   from: string;
@@ -69,6 +73,7 @@ export interface AbsoluteDateTimeValue {
  * A window measured from the evaluation moment: "the last 7 days", or "the
  * next 7 days". Both are ordinary business questions — one asks what
  * happened, the other what is due — and only the direction differs.
+ * @experimental
  */
 export interface RelativeDateTimeValue {
   type: 'relative';
@@ -111,7 +116,10 @@ export const RELATIVE_DATE_UNITS: readonly RelativeDateUnit[] = [
   'year',
 ];
 
-/** A named calendar window, resolved against the evaluation moment. */
+/**
+ * A named calendar window, resolved against the evaluation moment.
+ * @experimental
+ */
 export interface PresetDateTimeValue {
   type: 'preset';
   preset: DateTimePreset;
@@ -272,6 +280,7 @@ export function isOrderedRange(range: NumberRange): boolean {
   return compareNumbers(range[0], range[1]) <= 0;
 }
 
+/** @experimental */
 export function isReferenceFilterValue(
   value: unknown,
 ): value is ReferenceFilterValue {
@@ -284,7 +293,10 @@ export function isReferenceFilterValue(
   );
 }
 
-/** Reports whether `value` is a structured date-time filter value. */
+/**
+ * Reports whether `value` is a structured date-time filter value.
+ * @experimental
+ */
 export function isDateTimeFilterValue(
   value: unknown,
 ): value is DateTimeFilterValue {

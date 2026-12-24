@@ -23,6 +23,7 @@ import type { SurfaceToolBinding, ViewToolRegistry } from '../view/types.js';
  * Registers a mounted view surface (`record`, `analysis`, or `dashboard`) into
  * the active {@link ViewToolRegistry}. StrictMode-safe and zero-cost when no
  * registry is active.
+ * @experimental
  */
 export function useRegisterSurface(
   binding: SurfaceToolBinding | null,
@@ -34,7 +35,10 @@ export function useRegisterSurface(
   useRegisterMountedSurface(activeRegistry ? binding : null, activeRegistry);
 }
 
-/** Options configuring {@link useRegisterPendingActionForm}. */
+/**
+ * Options configuring {@link useRegisterPendingActionForm}.
+ * @experimental
+ */
 export interface PendingActionFormOptions {
   /** Optional explicit form ID overriding the default `action:<id>:<place>`. */
   readonly formId?: string;
@@ -47,6 +51,7 @@ export interface PendingActionFormOptions {
  * into the {@link ViewToolRegistry}. Bridges dynamic `optionsFor` (`PendingAction.fieldOptions`),
  * `fillInput` prefill (never over a field the reader edited), sync `void` `controller.confirm()`, `controller.stop()` on abort,
  * and `ActionInputError` (`pending.returned`) / `controller.outcome` results.
+ * @experimental
  */
 export function useRegisterPendingActionForm(
   controller: RecordActionsController | null,

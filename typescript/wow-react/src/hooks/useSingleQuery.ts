@@ -23,6 +23,7 @@ import type { QueryHookOptions, QueryHookReturn } from '../types.js';
  * @template R - The item the query returns
  * @template FIELDS - The field names the query may use
  * @template Q - The query type: `SingleQuery` by default
+ * @experimental
  */
 export interface UseSingleQueryOptions<
   R,
@@ -38,6 +39,7 @@ export interface UseSingleQueryOptions<
  * @template R - The item the query returns
  * @template FIELDS - The field names the query may use
  * @template Q - The query type: `SingleQuery` by default
+ * @experimental
  */
 export interface UseSingleQueryReturn<
   R,
@@ -82,6 +84,7 @@ export interface UseSingleQueryReturn<
  *   return <p>{result.state.status}</p>;
  * }
  * ```
+ * @experimental
  */
 export function useSingleQuery<R, FIELDS extends string = string>(
   options: UseSingleQueryOptions<R, FIELDS, SingleQuery<FIELDS>>,

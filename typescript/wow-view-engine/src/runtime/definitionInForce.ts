@@ -37,6 +37,8 @@ export function readsInForce(
 /**
  * The definition registered under `id`, narrowed to what its source is held
  * to admit and mark; as declared while its source has not described itself.
+ *
+ * @experimental
  */
 export function definitionInForce(
   engine: { readonly definitions: ReadonlyMap<string, ViewDefinition> },
@@ -52,6 +54,8 @@ export function definitionInForce(
 /**
  * {@link definitionInForce} once its source has described itself, which is
  * asked for as an opening view asks: waited for no longer than one waits.
+ *
+ * @experimental
  */
 export async function definitionOnceDescribed(
   engine: { readonly definitions: ReadonlyMap<string, ViewDefinition> },
@@ -76,6 +80,8 @@ export function readBy(board: object, definition: DataViewDefinition): void {
  * The definitions a board and its panels have been read by since it was opened:
  * they name fields as these do, also where a source has described itself anew
  * since then and {@link definitionInForce} answers another.
+ *
+ * @experimental
  */
 export function definitionsReadBy(
   board: object,

@@ -77,9 +77,11 @@ export interface DrillContext {
  * Why a group of this result, which can be named, cannot be followed to the
  * records behind it: its counting unit is an element of an element, and a
  * condition over root documents reaches one level of an array only.
+ * @experimental
  */
 export type DrillGap = 'nested-elements';
 
+/** @experimental */
 export function drillGap(
   config: Pick<AnalysisViewConfig, 'elements'>,
 ): DrillGap | undefined {
@@ -100,6 +102,7 @@ export function drillGap(
  * over an array the definition does not let a condition match into, and where
  * a field takes its condition in no way (`asTaken`): a view opened under it
  * would be refused, so the follow-up is not one to offer (#10512).
+ * @experimental
  */
 export function drillRecordConditions(
   config: AnalysisViewConfig,
@@ -190,7 +193,10 @@ export function drilledFields(
   return named;
 }
 
-/** One dimension of a pressed row, and the conditions that select it. */
+/**
+ * One dimension of a pressed row, and the conditions that select it.
+ * @experimental
+ */
 export interface DrilledGroup {
   group: AnalysisGroup;
   /** The row's value under the group's alias: a key, a bucket's start. */
@@ -206,6 +212,7 @@ export interface DrilledGroup {
  * innermost element's fields (`drilledFields`), at any depth: the group can
  * be named even where it cannot be followed to records
  * (`drillRecordConditions`).
+ * @experimental
  */
 export function drillGroups(
   config: AnalysisViewConfig,
@@ -247,7 +254,10 @@ export function drillGroups(
  * spans time: without a date dimension the two are two groups, not a
  * stretch, and a menu over them would ask a question nobody pressed.
  */
-/** Resolves the time span covered by a drilled analysis bucket. */
+/**
+ * Resolves the time span covered by a drilled analysis bucket.
+ * @experimental
+ */
 export function drillSpan(
   config: AnalysisViewConfig,
   fields: readonly FieldDefinition[],
@@ -435,6 +445,7 @@ function conditionsOf(
  * same question by another dimension. Each is a patch over the config that
  * ran; the workbench opens the patched config as a view of its own beside
  * the one pressed, which it leaves as it was.
+ * @experimental
  */
 export function focusOn(
   config: AnalysisViewConfig,
@@ -449,7 +460,10 @@ export function focusOn(
   };
 }
 
-/** Splits an analysis query by `field` for breakdown exploration. */
+/**
+ * Splits an analysis query by `field` for breakdown exploration.
+ * @experimental
+ */
 export function splitBy(
   config: AnalysisViewConfig,
   conditions: readonly FilterNode[],
@@ -622,7 +636,10 @@ export function crossDatasetDrillConditions(
   return conditions.length > 0 ? { conditions, matched, unmatched } : null;
 }
 
-/** Builds a default analysis group specification for `field`. */
+/**
+ * Builds a default analysis group specification for `field`.
+ * @experimental
+ */
 export function groupFor(
   field: FieldDefinition,
   offered: {

@@ -464,6 +464,7 @@ export function kanbanShapeIssues(config: RecordViewConfig): Issue[] {
  * shows are no more than `MAX_KANBAN_LANES`. Under another layout the half
  * stored waits, like the card's does under a table, and is judged when the
  * view switches back.
+ * @experimental
  */
 export function validateKanban(
   definition: DataViewDefinition,

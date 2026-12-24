@@ -20,6 +20,8 @@
  * When a renamed parent and a renamed child inside it are recorded separately
  * (`lines` → `items` and `items.code` → `items.sku`), resolves each step
  * without reusing an alias key.
+ *
+ * @experimental
  */
 export function canonicalFieldPath(
   field: string,

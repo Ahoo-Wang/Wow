@@ -36,6 +36,7 @@ import {
  * One condition, on the root: a search box is one box, and a search nested
  * in a group is a condition somebody composed in the editor — the box
  * neither reads it as its own nor overwrites it. `''` when there is none.
+ * @experimental
  */
 export function rootSearch(tree: FilterTree, field: string): string {
   if (tree.op !== FilterOperators.AND) return '';
@@ -86,7 +87,10 @@ export function rootSearch(tree: FilterTree, field: string): string {
  * (`shedOnApply`), so both shed the wrapper together or neither does, and a
  * view saved as `{ and: [or] }` keeps it.
  */
-/** Returns a copy of `filter` with its root text-search condition updated. */
+/**
+ * Returns a copy of `filter` with its root text-search condition updated.
+ * @experimental
+ */
 export function withRootSearch(
   tree: FilterTree,
   field: string,
@@ -299,6 +303,7 @@ export function besideRootSearch(tree: FilterTree, field: string): FilterTree {
  * The definition's search field — the first, where it declares several —
  * that still searches: one narrowed to no operator (its source offers no
  * search it can use, capabilities.md 4.2, G15) draws no search box.
+ * @experimental
  */
 export function searchFieldOf(
   fields: readonly FieldDefinition[],

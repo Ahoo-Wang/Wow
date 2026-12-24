@@ -26,6 +26,7 @@
  * - `output`: the output directory cannot be written as asked: its manifest
  *   (`.wow-generator.json`) is corrupt, a path resolves outside it, or writing
  *   or deleting a file fails.
+ * @experimental
  */
 export type GeneratorErrorKind =
   'input' | 'configuration' | 'specification' | 'output';
@@ -33,6 +34,7 @@ export type GeneratorErrorKind =
 /**
  * Exit codes of the `wow-generator` CLI. Anything the generator did not
  * anticipate exits with {@link EXIT_CODES.internal}.
+ * @experimental
  */
 export const EXIT_CODES = {
   success: 0,
@@ -52,6 +54,7 @@ export const EXIT_CODES = {
 /**
  * A failure the user can act on. Its message is written as one line that
  * names what went wrong and where; the CLI prints it without a stack trace.
+ * @experimental
  */
 export class GeneratorError extends Error {
   constructor(

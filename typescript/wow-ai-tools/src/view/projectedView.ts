@@ -132,7 +132,10 @@ export interface ProjectedDashboardView {
 export type ProjectedViewSnapshot =
   ProjectedRecordView | ProjectedAnalysisView | ProjectedDashboardView;
 
-/** Options controlling {@link projectRecordView}, {@link projectAnalysisView}, and {@link projectForAssistant}. */
+/**
+ * Options controlling {@link projectRecordView}, {@link projectAnalysisView}, and {@link projectForAssistant}.
+ * @experimental
+ */
 export interface ProjectViewOptions {
   /** Engine used for title and dashboard filter safety resolution. */
   readonly engine?: ViewEngine;
@@ -140,7 +143,10 @@ export interface ProjectViewOptions {
   readonly withheldScope?: ReadonlySet<string>;
 }
 
-/** Projects a `RecordViewRuntime` into a {@link ProjectedRecordView}. */
+/**
+ * Projects a `RecordViewRuntime` into a {@link ProjectedRecordView}.
+ * @experimental
+ */
 export function projectRecordView(
   runtime: RecordViewRuntime,
   options: ProjectViewOptions = {},
@@ -208,7 +214,10 @@ export function withheldInAnswer(runtime: AnalysisViewRuntime): {
   };
 }
 
-/** Projects an `AnalysisViewRuntime` into a {@link ProjectedAnalysisView}. */
+/**
+ * Projects an `AnalysisViewRuntime` into a {@link ProjectedAnalysisView}.
+ * @experimental
+ */
 export function projectAnalysisView(
   runtime: AnalysisViewRuntime,
   options: ProjectViewOptions = {},
@@ -263,7 +272,10 @@ export function projectAnalysisView(
 const DESCRIBED_ANEW =
   'is on a dashboard whose data has described itself anew since it was opened';
 
-/** Projects a `DashboardRuntime` into a {@link ProjectedDashboardView}. */
+/**
+ * Projects a `DashboardRuntime` into a {@link ProjectedDashboardView}.
+ * @experimental
+ */
 export function projectDashboardView(
   runtime: DashboardRuntime,
   engine: ViewEngine,

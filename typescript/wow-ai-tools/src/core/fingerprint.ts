@@ -45,6 +45,7 @@ function canonicalize(value: unknown, ancestors: Set<object>): unknown {
 /**
  * Produces a deterministic, key-order-independent canonical JSON string for
  * anti-TOCTOU payload comparison.
+ * @experimental
  */
 export function stableFingerprint(value: unknown): string {
   return JSON.stringify(canonicalize(value, new Set()));
@@ -53,6 +54,7 @@ export function stableFingerprint(value: unknown): string {
 /**
  * Computes a compact, deterministic FNV-1a fingerprint from the canonical
  * key-order-independent JSON representation of `value`.
+ * @experimental
  */
 export function computeStableFingerprint(value: unknown): string {
   const canonical = stableFingerprint(value) ?? '';

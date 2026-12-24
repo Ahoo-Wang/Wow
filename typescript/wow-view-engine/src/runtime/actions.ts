@@ -322,7 +322,10 @@ export function moveInput(
   return action.moves === undefined ? {} : { [action.moves]: value };
 }
 
-/** The actions offered at `place`, in the order declared. */
+/**
+ * The actions offered at `place`, in the order declared.
+ * @experimental
+ */
 export function offeredAt(
   list: RecordActions | undefined,
   place: ActionPlace,
@@ -345,7 +348,10 @@ export const TIMED_OUT = text('label.action.timed-out');
 /** Why a record's outcome is unknown: the reader stopped waiting for it. */
 export const ABANDONED = text('label.action.abandoned');
 
-/** One action on one record: hidden, or available, or refused and why. */
+/**
+ * One action on one record: hidden, or available, or refused and why.
+ * @experimental
+ */
 export interface ActionState {
   hidden: boolean;
   available: boolean;
@@ -356,6 +362,7 @@ export interface ActionState {
 /**
  * What one action says about one record now. A rule that throws is the
  * host's bug, and it refuses rather than offering a command nobody checked.
+ * @experimental
  */
 export function actionState(
   action: RecordAction,
@@ -377,14 +384,20 @@ export function actionState(
   }
 }
 
-/** A form that is one field of options: offered as its options. */
+/**
+ * A form that is one field of options: offered as its options.
+ * @experimental
+ */
 export interface ActionChoice {
   name: string;
   field: ActionFormField;
   options: readonly FieldOption[];
 }
 
-/** The choice an action's form is, or `null` for a form to fill (or none). */
+/**
+ * The choice an action's form is, or `null` for a form to fill (or none).
+ * @experimental
+ */
 export function choiceOf(action: RecordAction): ActionChoice | null {
   const entries = Object.entries(action.form ?? {});
   if (entries.length !== 1) return null;
@@ -394,7 +407,10 @@ export function choiceOf(action: RecordAction): ActionChoice | null {
   return options && options.length > 0 ? { name, field, options } : null;
 }
 
-/** What a form opens with: each field's `initial`, where it has one. */
+/**
+ * What a form opens with: each field's `initial`, where it has one.
+ * @experimental
+ */
 export function initialInput(action: RecordAction): ActionInput {
   const input: Record<string, unknown> = {};
   for (const [name, field] of Object.entries(action.form ?? {}))
@@ -470,6 +486,7 @@ function worded(asked: ActionConfirm): ActionConfirm {
  * The question an action asks with this input over these records, or `null`.
  * A question the host computes and that throws is the host's bug: the action
  * is asked by its name rather than sent unasked or taking the surface down.
+ * @experimental
  */
 export function confirmOf(
   action: RecordAction,
@@ -498,6 +515,7 @@ export function confirmOf(
  * sent: a selection always does (how many, and which will not take it), a
  * form to fill does, and a record's own press does where the action asks
  * first. A choice's option is its input, so a choice alone asks nothing.
+ * @experimental
  */
 export function asksFirst(
   action: RecordAction,
@@ -517,7 +535,10 @@ export interface ActionRefusal {
   reason: string;
 }
 
-/** A selection split by what one action says of each record. */
+/**
+ * A selection split by what one action says of each record.
+ * @experimental
+ */
 export interface ActionSplit {
   /** The records that take it, in the order given. */
   able: RecordKey[];
@@ -549,6 +570,7 @@ function pressedState(
  * `run` is handed the record. Where `rowOf` gives the records as they were
  * pressed, `newestOf` gives what the view has read of them since, and a
  * record either of the two refuses is refused.
+ * @experimental
  */
 export function splitFor(
   action: RecordAction,
@@ -591,6 +613,7 @@ export interface RefusalGroup {
   keys: RecordKey[];
 }
 
+/** @experimental */
 export function refusalsByReason(
   refused: readonly ActionRefusal[],
 ): RefusalGroup[] {
@@ -640,6 +663,7 @@ export function nextChange(
  * refused with the reason rather than sent where it no longer takes it. `row`
  * is the record as it was pressed, the one `run` is handed; `newest` is what
  * the view has read of it since, asked as well but never sent in its place.
+ * @experimental
  */
 export async function runOne(
   action: RecordAction,

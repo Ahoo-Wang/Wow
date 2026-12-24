@@ -45,13 +45,15 @@ fun classNameOf(key: String, defs: Map<String, Any?>): String? =
 fun schemaClassName(ref: String, defs: Map<String, Any?>): String? =
     if (Manifest.isSchemaRef(ref)) classNameOf(Manifest.schemaKey(ref), defs) else null
 
-/** This Manifest without [CLASS_KEYWORD] in any schema of its `$defs`: what the public port serves. */
+private val OF_CLASSES = SchemaDialect.keywords(SchemaDialect.Role.WOW_CLASS).toSet()
+
+/** This Manifest without what the schemas of its `$defs` say of the JVM classes: what the public port serves. */
 @InternalWowApi
 fun Manifest.withoutClassNames(): Manifest =
     copyWith(defs = defs.mapValues { (_, schema) -> withoutClassNames(schema) })
 
 private fun withoutClassNames(node: Any?): Any? = when (node) {
-    is Map<*, *> -> node.filterKeys { it != CLASS_KEYWORD }.mapValues { (_, value) -> withoutClassNames(value) }
+    is Map<*, *> -> node.filterKeys { it !in OF_CLASSES }.mapValues { (_, value) -> withoutClassNames(value) }
     is List<*> -> node.map(::withoutClassNames)
     else -> node
 }

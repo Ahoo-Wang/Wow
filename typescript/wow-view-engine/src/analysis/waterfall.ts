@@ -91,6 +91,7 @@ export interface WaterfallData {
  * one way the package reads a step's value, so the placeholder a step with
  * no number carries is never read as one (#7900). A test holds every
  * reader to it (`test/measuredAccess.test.ts`).
+ * @experimental
  */
 export function stepValue(step: WaterfallStep): number | null {
   return step.unmeasured === true ? null : step.value;

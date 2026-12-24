@@ -214,7 +214,7 @@ class SchemaDialectTest {
             "\$comment", "title", "description", "x-wow-enum-descriptions", "default", "examples", "deprecated", "readOnly",
             "minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum",
             "maxLength", "maxItems", "maxProperties", "maximum", "exclusiveMaximum",
-            "multipleOf", "x-wow-text", "x-wow-index",
+            "multipleOf", "x-wow-json-alias", "x-wow-json-reader", "x-wow-text", "x-wow-index",
         )
 
         /** The keywords a schema carries, at any depth; the names of its properties are no keywords. */

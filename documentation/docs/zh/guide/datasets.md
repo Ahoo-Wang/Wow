@@ -10,7 +10,7 @@ outline: deep
 
 ## 声明数据集 {#declare-a-dataset}
 
-数据集是一个名为 `<context>.<dataset>.json` 的 JSON 文件，位于类路径的 `META-INF/wow/dataset/` 下。eShop 的 ordering 服务基于它订单的 ClickHouse 视图声明它的销售数据：
+数据集是一个名为 `<context>.<dataset>.json` 的 JSON 文件，位于类路径的 `META-INF/wow/dataset/` 下。数据集文件格式在 10.0 中为实验性：10.x 的次版本可能改动其键或结构。eShop 的 ordering 服务基于它订单的 ClickHouse 视图声明它的销售数据：
 
 <!-- sample: examples/eshop/ordering/ordering-server/src/main/resources/META-INF/wow/dataset/eshop-ordering.sales.json -->
 

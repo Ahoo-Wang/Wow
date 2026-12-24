@@ -74,10 +74,16 @@ export function isWithheldToken(value: unknown): value is WithheldToken {
   return isRecordObject(value) && value.withheld === true;
 }
 
-/** Predicate deciding whether a field's values are withheld from the assistant. */
+/**
+ * Predicate deciding whether a field's values are withheld from the assistant.
+ * @experimental
+ */
 export type Withholds = (field: FieldDefinition) => boolean;
 
-/** Predicate deciding whether a qualified field path is withheld. */
+/**
+ * Predicate deciding whether a qualified field path is withheld.
+ * @experimental
+ */
 export type WithholdsPath = (path: string) => boolean;
 
 /** Whether a filter value carries no concrete operand. */

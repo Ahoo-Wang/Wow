@@ -121,6 +121,8 @@ export function numberFormatOf(
  * included: a field formatted by its author reads as the author said.
  * `path` is where the field is named from, when that is not its own name —
  * an element's field as an analysis spells it from the root.
+ *
+ * @experimental
  */
 export function currencyPathOf(
   field: Pick<FieldDefinition, 'name' | 'numberFormat' | 'numeric'>,

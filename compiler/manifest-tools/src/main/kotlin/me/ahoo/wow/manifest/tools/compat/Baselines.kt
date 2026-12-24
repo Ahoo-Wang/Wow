@@ -56,6 +56,10 @@ internal data class Baseline(
         require(generatorRevision >= 1) { "A schema generator revision starts at 1, got $generatorRevision." }
     }
 
+    /** Whether its schemas are compared with this generator's: its own, or those of one that only says less. */
+    val isCompared: Boolean
+        get() = generatorRevision in SchemaIntrospector.COMPARED_SINCE..SchemaIntrospector.REVISION
+
     companion object {
         /** The baseline's property of its line, beside the Manifest's own. */
         const val LINE = "line"
