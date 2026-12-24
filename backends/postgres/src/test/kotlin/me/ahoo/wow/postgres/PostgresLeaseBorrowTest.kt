@@ -49,7 +49,7 @@ class PostgresLeaseBorrowTest {
     /** A connection that was not in autocommit, at `REPEATABLE READ`, as a pool may lend one. */
     private fun connection(): Connection = mockk(relaxed = true) {
         every { autoCommit } returns false
-        every { transactionIsolation } returns Connection.TRANSACTION_REPEATABLE_READ
+        answersSession(isolation = "repeatable read")
     }
 
     /** A pool that lends [connection] once [lend] is counted down, counting each time it is asked in [asked]. */
@@ -108,7 +108,7 @@ class PostgresLeaseBorrowTest {
             verify { connection.autoCommit = false }
             verify { connection.transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ }
             verify(exactly = 0) { connection.prepareStatement(any<String>()) }
-            assertThrows<IllegalStateException> { store.owners(group) }
+            assertThrows<IllegalStateException> { store.owners(group) }.message.assert().contains("closed")
         }
 
     @Test

@@ -282,6 +282,7 @@ class ReservationBatchOpsTest {
                 every { executeBatch() } answers { batchCounts }
             }
             val connection = mockk<Connection>(relaxed = true) {
+                answersSession()
                 every { createArrayOf(any(), any()) } returns mockk<SqlArray>(relaxed = true)
                 every { prepareStatement(any<String>()) } returns statement
             }

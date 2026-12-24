@@ -54,6 +54,7 @@ class PostgresServerVersionTest {
             every { getString(1) } returns version
         }
         val statement = mockk<Statement>(relaxed = true) {
+            answersSession()
             every { executeQuery(PostgresServerVersion.VERSION_QUERY) } returns rs
         }
         val connection = mockk<Connection>(relaxed = true) {

@@ -38,7 +38,7 @@
 
 ## 第一条　事实
 
-- 〔不得丢失〕写入落盘或到达多数副本，才答“已提交”；说不准就答“结果不明”。内存存储只供开发与测试，不在此列。守 `MongoWriteConcernTest` `MongoFailoverTest`（每晚）`KernelBatchSettlementTest` `KernelFailedRetryTest`。缺▲ PostgreSQL 日志的追加不得用异步提交；写入途中把同步备库升为主库；MongoDB 上只撞了请求键、多数副本里还查不到的重试，答“结果不明”。
+- 〔不得丢失〕写入落盘或到达多数副本，才答“已提交”；说不准就答“结果不明”。内存存储只供开发与测试，不在此列。守 `MongoWriteConcernTest` `MongoFailoverTest`（每晚）`KernelBatchSettlementTest` `KernelFailedRetryTest` `PostgresSynchronousCommitTest`。缺▲ 写入途中把同步备库升为主库；MongoDB 上只撞了请求键、多数副本里还查不到的重试，答“结果不明”。
 - 〔只能追加〕没有代码改写或删除日志行，只有“现在谁能看”一栏除外。守 `EventLogAccessCases`。缺▲ 改写这一栏后其余不变；扫描后端的写语句。
   解：这一栏由事实算出，供授权用；提交时记下的归属才是事实。
 - 〔谁、何时、因何〕命令不论从哪来，提交里都有这三样，操作人是认定的那个。守 `KernelTest` `CommandGatewayTest`。缺▲ 每种来路与匿名各一例。

@@ -63,6 +63,7 @@ class PostgresLeaseCallBoundTest {
             }
         }
         return mockk(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { prepareStatement(any<String>()) } returns statement
         }
@@ -131,6 +132,7 @@ class PostgresLeaseCallBoundTest {
     fun `a call that gives no ttl waits for its reply at most the shortest ttl the store was given`(call: String) =
         runBlocking {
             val connection = mockk<Connection>(relaxed = true) {
+                answersSession()
                 every { autoCommit } returns true
                 every { networkTimeout } returns 0
             }
@@ -179,6 +181,7 @@ class PostgresLeaseCallBoundTest {
     @Test
     fun `a call with a long ttl holds the connection for its reply at most the shortest ttl`(): Unit = runBlocking {
         val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { networkTimeout } returns 0
         }
@@ -201,6 +204,7 @@ class PostgresLeaseCallBoundTest {
                 }
             }
             val connection = mockk<Connection>(relaxed = true) {
+                answersSession()
                 every { autoCommit } returns true
                 every { networkTimeout } returns 0
                 every { prepareStatement(any<String>()) } returns statement
