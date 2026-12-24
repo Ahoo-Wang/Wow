@@ -37,7 +37,7 @@ import {
 } from './insights.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { projectAnalysisView } from './projectedView.js';
-import type { WithholdsPath } from './withheldConditions.js';
+import { questionsOf, type WithholdsPath } from './withheldConditions.js';
 import { REDACTED_VALUE, redactRecordCells } from './redact.js';
 import { resolveAnalysisConfigLabels } from './resolveLabels.js';
 import {
@@ -242,6 +242,7 @@ export function buildAnalysisInspect({
     snap.result?.data.kind === 'analysis' ? snap.result.data.view : null;
 
   const projected = projectAnalysisView(runtime, { withheldScope });
+  const [asked] = questionsOf(snap);
   const unavailable = runtime.unavailable();
 
   const question = toToolJsonObject({
@@ -332,7 +333,7 @@ export function buildAnalysisInspect({
     include.has('insights') && resultView?.chart
       ? chartInsightsShown(
           resultView.chart,
-          snap.applied,
+          asked,
           projected.withholdsAlias,
           answer,
         )
@@ -437,7 +438,7 @@ export async function attachAnalysisResolvedLabels(params: {
 
   const resolved = await resolveAnalysisConfigLabels(
     runtime.definition,
-    snap.applied,
+    questionsOf(snap)[0],
     rows,
     { engine, runtime, resolver, signal },
   );

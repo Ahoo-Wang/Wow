@@ -28,7 +28,7 @@ import {
   withRootSearch,
 } from '@ahoo-wang/wow-view-engine/spi';
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
-import { isSensitiveKanban } from './inspectRecord.js';
+import { isClosedKanban, isSensitiveKanban } from './inspectRecord.js';
 import type { RecordSurfaceBinding } from './types.js';
 import {
   buildNextFilterWithWarnings,
@@ -83,12 +83,12 @@ function applySelectionPatch(
 
 /**
  * Refuses a call that would leave the view a kanban over a sensitive lane
- * field (the default lane included), or load more of one, as applied: its
+ * field (the default lane included), or load more of one it is, `closed`: its
  * lanes, one query each, would tell which lane each record is in.
  */
 function sensitiveKanbanRefusal(
   next: RecordViewConfig,
-  applied: RecordViewConfig,
+  closed: boolean,
   changed: boolean,
   loadsMore: boolean,
   withholds: WithholdsPath,
@@ -96,10 +96,12 @@ function sensitiveKanbanRefusal(
   // A view that is such a kanban, and stays one, takes no call at all: a
   // selection or a detail would tell which rows its lanes hold.
   const refused =
-    (isSensitiveKanban(next, withholds) &&
-      (changed || isSensitiveKanban(applied, withholds))) ||
-    (loadsMore && isSensitiveKanban(applied, withholds));
-  if (!refused) return undefined;
+    (isSensitiveKanban(next, withholds) && (changed || closed)) ||
+    (loadsMore && closed);
+  return refused ? closedKanbanError() : undefined;
+}
+
+function closedKanbanError(): ToolJsonObject {
   return toolError(
     'forbidden',
     'This record view is, or would be, a kanban over a sensitive lane field; the tools neither lay one out nor read its lanes.',
@@ -438,7 +440,7 @@ export async function handleRecordQuery(
 
   const kanbanRefused = sensitiveKanbanRefusal(
     nextConfig,
-    runtime.getSnapshot().applied,
+    isClosedKanban(runtime),
     configChanged,
     loadMoreLaneId !== null,
     withholds,
@@ -520,6 +522,10 @@ export async function handleRecordQuery(
     if (failure) return failure;
   }
 
+  // Its cards stay on hand where the question that left it did not answer.
+  if ((recordArg?.selection || recordArg?.detail) && isClosedKanban(runtime))
+    return closedKanbanError();
+
   if (recordArg && isRecordObject(recordArg.selection)) {
     const mode = recordArg.selection.mode;
     if (
@@ -554,8 +560,7 @@ export async function handleRecordQuery(
   const finalState = runtime.getSnapshot();
   // A kanban over a sensitive lane field counts none of its rows.
   const rowCount =
-    finalState.result?.data.kind === 'record' &&
-    !isSensitiveKanban(finalState.applied, withholds)
+    finalState.result?.data.kind === 'record' && !isClosedKanban(runtime)
       ? finalState.result.data.view.rows.length
       : 0;
   return toToolJsonObject({

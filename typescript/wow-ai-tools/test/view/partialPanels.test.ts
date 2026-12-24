@@ -721,6 +721,29 @@ describe('an answer whose board moved on', () => {
     },
   );
 
+  // Of an older range nothing says any more which filter set it: one wired
+  // since would pass a withheld one's off as its own.
+  it('holds back the range of a filter that moved on, and says that it only may be withheld', async () => {
+    let aggregate = answers(MONTHS).aggregate!;
+    const { engine, runtime } = await boardUnder(
+      byMonth('createdAt', trend),
+      { aggregate: ((...asked) => aggregate(...asked)) as typeof aggregate },
+      ['sinceApril', 'createdAt'],
+    );
+    aggregate = down;
+    runtime.setFilterValue('sinceApril', FILTERS[1]!.default as never);
+    runtime.apply();
+    await expect
+      .poll(() => runtime.panelRuntime('p0')!.getSnapshot().query.status)
+      .toBe('error');
+    const { panelDetail } = await inspected(engine, runtime, { panelId: 'p0' });
+    const { insights, warnings } = panelDetail as ToolJsonObject;
+    expect(insights).not.toHaveProperty('period');
+    expect(warnings).toContainEqual(
+      expect.stringContaining('withheld, or may be now that the board'),
+    );
+  });
+
   it('is judged as the question it answers, not as the next one', async () => {
     const { detail, cleared, child } = await answered();
     const { insights } = await detail();
@@ -798,6 +821,37 @@ describe('the export of a panel', () => {
     expect(withheld.warnings).toContain(PERIODS_WITHHELD);
     // One of the two ranges ends before now, the other after it.
     expect(await exported('sinceApril', 'createdAt', 'born')).toEqual(withheld);
+  });
+
+  it('marks it in the user’s file all the same, and tells the assistant nothing of it', async () => {
+    const { engine, runtime } = await boardUnder(
+      byMonth('createdAt'),
+      answers(MONTHS),
+      ['sinceJuly', 'createdAt', 'born'],
+    );
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'it',
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+    });
+    const files: string[] = [];
+    const tool = createViewEngineTools({
+      registry,
+      onExportCsv: ({ csv }) => void files.push(csv),
+    }).find(({ name }) => name === 'view_export')!;
+    const ctx = { signal: new AbortController().signal, callId: 'c1' };
+    await tool.confirmation!({ panelId: 'p0' }, ctx);
+    const out = await tool.execute({ panelId: 'p0' }, ctx);
+    expect(files).toEqual([
+      expect.stringMatching(
+        /August 2026,300\r\n"?September 2026 \(in progress\)"?,90/,
+      ),
+    ]);
+    expect(out).toMatchObject({ ok: true, rowCount: 2 });
+    expect(JSON.stringify(out)).not.toMatch(/2026|in progress/);
   });
 });
 

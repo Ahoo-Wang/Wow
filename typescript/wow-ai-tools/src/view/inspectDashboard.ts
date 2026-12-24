@@ -12,15 +12,12 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
-import {
-  analysisScope,
-  boardWidth,
-  filterTypeOf,
-} from '@ahoo-wang/wow-view-engine/spi';
+import { boardWidth, filterTypeOf } from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisViewConfig,
   AnalysisViewRuntime,
   DataViewConfig,
+  RecordViewRuntime,
   TextResolver,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
@@ -30,15 +27,12 @@ import type {
   ViewInspectBase,
 } from './inspectTypes.js';
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
-import { projectDashboardView } from './projectedView.js';
-import {
-  withheldAnalysisAliases,
-  withheldPaths,
-} from './withheldConditions.js';
+import { projectDashboardView, withheldInAnswer } from './projectedView.js';
+import { withheldPaths } from './withheldConditions.js';
 import { safePanelTitle, safeViewTitle } from './withheldTitles.js';
 import { answerOnPanel } from './withheldBoard.js';
 import { analysisMarks } from './inspectAnalysis.js';
-import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
+import { isClosedKanban, LANES_WITHHELD } from './inspectRecord.js';
 import {
   chartInsightsShown,
   chartShowsSensitive,
@@ -121,20 +115,8 @@ function summarizeLoadedPanel(
   if (childSnap.result.data.kind === 'analysis') {
     const view = childSnap.result.data.view;
     const draft = childSnap.draft as AnalysisViewConfig;
-    const applied = childSnap.applied as AnalysisViewConfig;
-    const appliedScope = childRuntime.definition.analysis
-      ? analysisScope(
-          childRuntime.definition,
-          childRuntime.definition.analysis,
-          applied,
-        )
-      : null;
-    // The rows are the applied question's: masked by its aliases.
-    const withholdsAlias = withheldAnalysisAliases(
-      childRuntime.definition,
-      applied,
-      appliedScope?.reachable,
-    );
+    const analysis = childRuntime as AnalysisViewRuntime;
+    const { config, withholdsAlias } = withheldInAnswer(analysis);
     const chart = view.chart;
     const totals = view.totals
       ? redactRecordCells(view.totals, withholdsAlias)
@@ -142,11 +124,7 @@ function summarizeLoadedPanel(
     const overall = view.overall
       ? redactRecordCells(view.overall, withholdsAlias)
       : undefined;
-    const answer = answerOnPanel(
-      binding,
-      panelId,
-      childRuntime as AnalysisViewRuntime,
-    );
+    const answer = answerOnPanel(binding, panelId, analysis);
     const marks = analysisMarks(view, withholdsAlias, answer);
 
     // A drawn chart's figures name its categories and values whole: none
@@ -154,7 +132,7 @@ function summarizeLoadedPanel(
     if (
       chart !== undefined &&
       chart.type !== 'cartesian' &&
-      chartShowsSensitive(applied, withholdsAlias)
+      chartShowsSensitive(config, withholdsAlias)
     ) {
       return toToolJsonObject({
         kind: 'analysis',
@@ -171,7 +149,7 @@ function summarizeLoadedPanel(
         kind: 'analysis',
         chartType: chart.type,
         ...insightsOfPanel(
-          chartInsightsShown(chart, applied, withholdsAlias, answer),
+          chartInsightsShown(chart, config, withholdsAlias, answer),
         ),
         ...marks,
       });
@@ -211,7 +189,7 @@ function summarizeLoadedPanel(
     }
   }
 
-  const sensitiveLane = isSensitiveKanban(childSnap.applied, withholdsPath);
+  const sensitiveLane = isClosedKanban(childRuntime as RecordViewRuntime);
   const total = sensitiveLane ? null : (paging?.total ?? null);
   const folded = rec.issues.find(
     found => found.code === 'runtime.kanban.lanes-folded',

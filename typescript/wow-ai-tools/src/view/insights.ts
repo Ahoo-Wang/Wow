@@ -376,9 +376,13 @@ export function withholdsPeriods(answer: BoardAnswer | undefined): boolean {
   return answer !== undefined && withheldDates(answer).length > 0;
 }
 
-/** What is said in place of the periods {@link withholdsPeriods} holds back. */
+/**
+ * What is said in place of the periods {@link withholdsPeriods} holds back:
+ * also those under a condition the board no longer sets, as nothing says any
+ * more whether the filter that set it is a shown one.
+ */
 export const PERIODS_WITHHELD =
-  'The dates this answer ran under are withheld: a headline and what it is compared with may be one period, not the whole, a period may be cut short or under way, and what a chart reads along the dates is left out.';
+  'The dates this answer ran under are withheld, or may be now that the board has moved on: a headline and what it is compared with may be one period, not the whole, a period may be cut short or under way, and what a chart reads along the dates is left out.';
 
 /** Why a chart's figures are not shown. */
 export const WITHHELD =
