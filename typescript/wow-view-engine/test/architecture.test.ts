@@ -225,6 +225,7 @@ const UI_ROOT: readonly string[] = [
   'EmbeddedDashboard.tsx',
   'EmbeddedView.tsx',
   'QuickAnalysis.tsx',
+  'QuickDataset.tsx',
   'QuickTable.tsx',
   'ViewHost.tsx',
   'colorMode.tsx',

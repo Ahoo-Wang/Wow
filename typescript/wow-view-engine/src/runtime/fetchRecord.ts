@@ -24,7 +24,6 @@ import {
 import { FIRST_PAGE, compileRecord } from '../record/index.js';
 import type { KernelContext } from './execute.js';
 import { withScopeFilter } from './scope.js';
-import { abortWith } from './abort.js';
 
 /**
  * One record, whole, by its row key — what a detail panel reads.
@@ -90,15 +89,10 @@ export async function fetchRecord(
       page: cursored ? FIRST_PAGE.cursor : FIRST_PAGE.paged,
     }),
   );
-  const { controller, unlink } = abortWith(signal);
-  try {
-    const page = cursored
-      ? await source.cursor(query, { signal: controller.signal })
-      : await source.paged(query, { signal: controller.signal });
-    return page.list[0] ?? null;
-  } finally {
-    unlink();
-  }
+  const page = cursored
+    ? await source.cursor(query, { signal })
+    : await source.paged(query, { signal });
+  return page.list[0] ?? null;
 }
 
 /**
