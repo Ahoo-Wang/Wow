@@ -151,7 +151,7 @@ function shapeFacts(shape: ChartShape): ShapeFacts {
     only && rows.length > 0
       ? stageValues(rows, only.alias).length
       : only && shape.chart
-        ? namedStages(shape.chart)
+        ? namedStages(shape.chart, only.alias)
         : undefined;
   const byAlias = new Map(shape.metrics.map(metric => [metric.alias, metric]));
   const metricOf = (alias: string) => byAlias.get(alias);
@@ -188,18 +188,21 @@ function shapeFacts(shape: ChartShape): ShapeFacts {
 
 /**
  * The stages a funnel over one dimension has before any row arrives: the
- * values its spec already orders, once each — kept by `fitChartSlots`
- * whichever type the chart is now, since a family's settings survive a
- * switch away and back — and none when it orders nothing.
+ * values its spec already orders for that dimension, once each — kept by
+ * `fitChartSlots` whichever type the chart is now, since a family's settings
+ * survive a switch away and back — and none when it orders nothing or was
+ * ordered for a different dimension.
  */
-function namedStages(chart: ChartSpec): number {
+function namedStages(chart: ChartSpec, category: string): number {
   const funnel =
     isPlainObject(chart) && isPlainObject(chart.funnel)
       ? chart.funnel
       : undefined;
   const stages =
     funnel && isPlainObject(funnel.stages) ? funnel.stages : undefined;
-  return stages?.from === 'group' && Array.isArray(stages.order)
+  return stages?.from === 'group' &&
+    stages.category === category &&
+    Array.isArray(stages.order)
     ? new Set(stages.order).size
     : 0;
 }

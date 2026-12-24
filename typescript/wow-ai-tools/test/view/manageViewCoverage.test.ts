@@ -177,22 +177,33 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
       {
         action: 'add_to_dashboard',
         instanceId: 'view-42',
-        boardId: 'board-99',
+        dashboardId: 'board-99',
       },
       callCtx(),
     );
     expect(boardPrompt?.title).toBe('View action unavailable');
     expect(boardPrompt?.lines[0]?.value).toContain('"board-99"');
 
-    // Empty boardId: the prompt says what is missing
+    // Empty dashboardId or removed boardId alias: the prompt says what is missing
     const emptyBoardPrompt = await manage.confirmation?.(
       {
         action: 'add_to_dashboard',
-        boardId: '',
+        dashboardId: '',
       },
       callCtx(),
     );
     expect(emptyBoardPrompt?.lines).toEqual([
+      { value: 'add_to_dashboard requires dashboardId and instanceId.' },
+    ]);
+    const aliasBoardPrompt = await manage.confirmation?.(
+      {
+        action: 'add_to_dashboard',
+        instanceId: 'view-42',
+        boardId: 'board-99',
+      },
+      callCtx(),
+    );
+    expect(aliasBoardPrompt?.lines).toEqual([
       { value: 'add_to_dashboard requires dashboardId and instanceId.' },
     ]);
   });
@@ -512,7 +523,7 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
 });
 
 describe('executeManageAction branch coverage (manageViewExec)', () => {
-  it('covers dashboard panel copy, save_owned_view, boardId alias, default copy title, and surface fallbacks', async () => {
+  it('covers dashboard panel copy, save_owned_view, add_to_dashboard dashboardId validation, default copy title, and surface fallbacks', async () => {
     const dashEngine = createFixtureEngine();
     const dashRec = await dashEngine.open('system:orders:all');
     if (dashRec.kind !== 'record') throw new Error('expected record');
@@ -714,15 +725,15 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
       }),
     );
 
-    // 5. add_to_dashboard using boardId alias (and empty boardId rejection)
-    const addedByBoardId = await executeManageAction(
+    // 5. add_to_dashboard using dashboardId (empty dashboardId and removed boardId alias are rejected)
+    const addedByDashboardId = await executeManageAction(
       'add_to_dashboard',
-      { boardId: savedDash.id, instanceId: savedOnDashEngine.id },
+      { dashboardId: savedDash.id, instanceId: savedOnDashEngine.id },
       undefined,
       dashEngine,
       signal,
     );
-    expect(addedByBoardId).toEqual({
+    expect(addedByDashboardId).toEqual({
       ok: true,
       action: 'add_to_dashboard',
       dashboardId: savedDash.id,
@@ -731,7 +742,18 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
     expect(
       await executeManageAction(
         'add_to_dashboard',
-        { boardId: '', instanceId: savedOnDashEngine.id },
+        { dashboardId: '', instanceId: savedOnDashEngine.id },
+        undefined,
+        dashEngine,
+        signal,
+      ),
+    ).toEqual(
+      expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
+    );
+    expect(
+      await executeManageAction(
+        'add_to_dashboard',
+        { boardId: savedDash.id, instanceId: savedOnDashEngine.id },
         undefined,
         dashEngine,
         signal,

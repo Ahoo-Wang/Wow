@@ -11,22 +11,13 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef, useState } from 'react';
-import type { RecordActionsController } from '@ahoo-wang/wow-view-engine/react';
-import { useToolRegistry } from './context.js';
-import type {
-  AnalysisSurfaceBinding,
-  DashboardSurfaceBinding,
-  RecordSurfaceBinding,
-  SurfaceToolBinding,
-  ViewToolRegistry,
-} from '../view/types.js';
+import { useEffect, useId } from 'react';
 import {
-  createPendingActionHandle,
-  abandonSubmitWaiter,
-  settlePendingSubmitWaiter,
-  type PendingSubmitWaiter,
-} from './pendingActionForm.js';
+  useRegisterMountedSurface,
+  type RecordActionsController,
+} from '@ahoo-wang/wow-view-engine/react';
+import { useToolRegistry } from './context.js';
+import type { SurfaceToolBinding, ViewToolRegistry } from '../view/types.js';
 
 export {
   ToolRegistryContext,
@@ -59,40 +50,9 @@ export function useRegisterSurface(
   registry?: ViewToolRegistry | null,
 ): void {
   const activeRegistry = useToolRegistry(registry);
-  const targetId = binding?.targetId ?? null;
-  const latestRef = useRef<SurfaceToolBinding | null>(binding);
-
-  useEffect(() => {
-    latestRef.current = binding;
-  }, [binding]);
-
-  useEffect(() => {
-    if (!activeRegistry || targetId === null) return;
-    const current = latestRef.current;
-    if (!current || current.targetId !== targetId) return;
-    return activeRegistry.registerSurface(current);
-  }, [activeRegistry, targetId]);
-
-  useEffect(() => {
-    if (!activeRegistry || !binding) return;
-    activeRegistry.updateSurface(binding);
-  }, [activeRegistry, binding]);
-}
-
-/** Registers a record or analysis workbench surface into the active {@link ViewToolRegistry}. */
-export function useRegisterWorkbench(
-  binding: RecordSurfaceBinding | AnalysisSurfaceBinding | null,
-  registry?: ViewToolRegistry | null,
-): void {
-  useRegisterSurface(binding, registry);
-}
-
-/** Registers a dashboard surface into the active {@link ViewToolRegistry}. */
-export function useRegisterDashboard(
-  binding: DashboardSurfaceBinding | null,
-  registry?: ViewToolRegistry | null,
-): void {
-  useRegisterSurface(binding, registry);
+  // Without an active tool registry, pass `null` as the binding too so the
+  // engine's hook does not fall back to an inherited non-registry surface host.
+  useRegisterMountedSurface(activeRegistry ? binding : null, activeRegistry);
 }
 
 /** Options configuring {@link useRegisterPendingActionForm}. */
@@ -114,62 +74,18 @@ export function useRegisterPendingActionForm(
   options?: PendingActionFormOptions,
 ): void {
   const activeRegistry = useToolRegistry(options?.registry);
-  const pending = controller?.pending ?? null;
-  const hasOpenForm = pending !== null && pending.form;
-  const openSignature = hasOpenForm
-    ? `${pending.action.id}:${pending.place}:${pending.keys.map(String).join(',')}`
-    : null;
-  const resolvedFormId = hasOpenForm
-    ? (options?.formId ?? `action:${pending.action.id}:${pending.place}`)
-    : null;
-
-  const [sessionState, setSessionState] = useState<{
-    readonly signature: string | null;
-    readonly seq: number;
-  }>({ signature: openSignature, seq: openSignature ? 1 : 0 });
-
-  if (sessionState.signature !== openSignature) {
-    setSessionState({
-      signature: openSignature,
-      seq: openSignature ? sessionState.seq + 1 : sessionState.seq,
-    });
-  }
-
-  const sessionId = `action-session-${sessionState.seq}`;
-
-  const controllerRef = useRef(controller);
-  const waiterRef = useRef<PendingSubmitWaiter | null>(null);
-  const sessionIdRef = useRef(sessionId);
+  const controllerId = useId();
+  const formId = options?.formId;
 
   useEffect(() => {
-    controllerRef.current = controller;
-  }, [controller]);
+    if (!activeRegistry?.syncActionController) return;
+    activeRegistry.syncActionController(controllerId, controller, formId);
+  }, [activeRegistry, controllerId, controller, formId]);
 
   useEffect(() => {
-    sessionIdRef.current = sessionId;
-  }, [sessionId]);
-
-  const running = controller?.running ?? null;
-  const outcome = controller?.outcome ?? null;
-  const returned = pending?.returned;
-
-  useEffect(() => {
-    settlePendingSubmitWaiter(waiterRef, controllerRef.current, hasOpenForm);
-  }, [running, outcome, returned, hasOpenForm, pending]);
-
-  useEffect(() => {
+    if (!activeRegistry?.syncActionController) return;
     return () => {
-      abandonSubmitWaiter(waiterRef, 'The form was closed');
+      activeRegistry.syncActionController?.(controllerId, null);
     };
-  }, []);
-
-  useEffect(() => {
-    if (!activeRegistry || !resolvedFormId || !hasOpenForm) return;
-    const handle = createPendingActionHandle(resolvedFormId, {
-      controllerRef,
-      waiterRef,
-      sessionIdRef,
-    });
-    return activeRegistry.registerForm(handle);
-  }, [activeRegistry, resolvedFormId, hasOpenForm]);
+  }, [activeRegistry, controllerId]);
 }

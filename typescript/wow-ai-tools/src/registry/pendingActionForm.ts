@@ -471,8 +471,7 @@ function resultOf(
 /**
  * Settles an active {@link PendingSubmitWaiter} when a
  * {@link RecordActionsController}'s `running`, `outcome`, or `pending.returned`
- * state transitions. Shared by `useRegisterPendingActionForm` and
- * `ViewToolRegistry.syncActionController`.
+ * state transitions. Used by `ViewToolRegistry.syncActionController`.
  */
 export function settlePendingSubmitWaiter(
   waiterRef: { current: PendingSubmitWaiter | null },

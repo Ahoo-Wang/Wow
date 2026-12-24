@@ -174,13 +174,22 @@ describe('view_explore', () => {
     const query = tools.find(t => t.name === 'view_query')!;
     await query.execute({ targetId: 'ana-explore', refresh: true }, callCtx());
 
-    // drill_to_records
+    // drill_records (and removed drill_to_records / to_board aliases are refused)
     const drilled = (await explore.execute(
-      { action: 'drill_to_records', row: { warehouse: 'CN' } },
+      { action: 'drill_records', row: { warehouse: 'CN' } },
       callCtx(),
     )) as ToolJsonObject;
     expect(drilled.ok).toBe(true);
     expect(drillSpy).toHaveBeenCalledTimes(1);
+    expect(
+      await explore.execute(
+        { action: 'drill_to_records', row: { warehouse: 'CN' } },
+        callCtx(),
+      ),
+    ).toMatchObject({ ok: false, code: 'invalid_arguments' });
+    expect(
+      await explore.execute({ action: 'to_board' }, callCtx()),
+    ).toMatchObject({ ok: false, code: 'invalid_arguments' });
 
     // focus_group
     const focused = (await explore.execute(

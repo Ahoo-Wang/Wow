@@ -485,19 +485,18 @@ export async function resolveManageEffect(
       });
     }
     case 'add_to_dashboard': {
-      const boardId =
-        stringArg(args, 'dashboardId') ?? stringArg(args, 'boardId');
+      const dashboardId = stringArg(args, 'dashboardId');
       const given = idArg(args, 'instanceId');
       if (!given.ok) return given;
       const id = given.value ?? entry?.binding.runtime.getSnapshot().saved?.id;
-      if (boardId === undefined || id === undefined) {
+      if (dashboardId === undefined || id === undefined) {
         return refusal(
           'invalid_arguments',
           'add_to_dashboard requires dashboardId and instanceId.',
           'Pass both dashboardId (target dashboard ID) and instanceId (saved view ID from view_inspect).',
         );
       }
-      const board = await readView(engine, boardId, signal);
+      const board = await readView(engine, dashboardId, signal);
       if (!board.ok) return board;
       const view = await readView(engine, id, signal);
       if (!view.ok) return view;

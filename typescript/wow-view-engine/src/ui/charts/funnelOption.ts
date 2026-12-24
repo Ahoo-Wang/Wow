@@ -12,6 +12,7 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
+import { funnelCurrencyAt } from '../../analysis/chartCurrencies.js';
 import { stageValue } from '../../analysis/funnel.js';
 import { groupKeyText, type FunnelData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
@@ -115,6 +116,7 @@ export function drawnStages(
   let width = 0;
   return data.stages.map((stage, index) => {
     const metric = measured(index);
+    const currency = funnelCurrencyAt(data, index);
     const value = stageValue(stage);
     width = value ?? width;
     const drop: DrawnDrop | undefined =
@@ -122,7 +124,10 @@ export function drawnStages(
         ? undefined
         : {
             value: stage.drop,
-            text: signed(stage.drop, label(metric, Math.abs(stage.drop))),
+            text: signed(
+              stage.drop,
+              label(metric, Math.abs(stage.drop), undefined, currency),
+            ),
             ...(stage.conversion === undefined
               ? {}
               : {
@@ -137,7 +142,7 @@ export function drawnStages(
       name: stageName(stages, index, stage.label, label, column),
       value,
       width,
-      text: value === null ? NONE : label(metric, value),
+      text: value === null ? NONE : label(metric, value, undefined, currency),
       ...(stage.conversion === undefined
         ? {}
         : { conversion: formatShare(stage.conversion, locale) }),

@@ -30,6 +30,7 @@ import {
   type FilterLeaf,
 } from '../src/index.js';
 import { autoBindings, bindPanel } from '../src/dashboard/wiring.js';
+import { mapFilterAcross, targetFieldOf } from '../src/spi.js';
 import { bindEntity } from '../src/ui/index.js';
 
 describe('bindEntity (D623/D624)', () => {
@@ -260,6 +261,238 @@ describe('cross-entity dashboard wiring and cross-dataset analysis drill (D623/D
       expect(drilled?.unmatched).toEqual(taken ? [] : ['region']);
     },
   );
+
+  describe('multiple target fields sharing the same entity reference (#10773)', () => {
+    const customerRef = { contextName: 'crm', aggregateName: 'customer' };
+    const sourceSeller: FieldDefinition[] = [
+      {
+        name: 'seller_id',
+        label: 'Seller',
+        kind: 'string',
+        reference: customerRef,
+      },
+      { name: 'region', label: 'Region', kind: 'string' },
+    ];
+    const targetTwoRoles: FieldDefinition[] = [
+      {
+        name: 'buyer_id',
+        label: 'Buyer',
+        kind: 'string',
+        reference: customerRef,
+      },
+      {
+        name: 'seller_id',
+        label: 'Seller',
+        kind: 'string',
+        reference: customerRef,
+      },
+      { name: 'region', label: 'Region', kind: 'string' },
+    ];
+    const bySeller: AnalysisViewConfig = {
+      ...byRegion,
+      groups: [
+        {
+          type: AggregationGroupType.TERMS,
+          field: 'seller_id',
+          alias: 'seller_id',
+        },
+      ],
+    };
+
+    it('picks the target field with the matching name among fields sharing a reference', () => {
+      const drilled = crossDatasetDrillConditions(
+        bySeller,
+        sourceSeller,
+        targetTwoRoles,
+        builtinFieldKindRegistry,
+        { seller_id: 'c-9', count: 1 },
+        { timeZone: 'UTC' },
+      );
+      expect(drilled).toEqual({
+        conditions: [
+          { field: 'seller_id', operator: FilterOperator.EQ, value: 'c-9' },
+        ],
+        matched: [
+          {
+            sourceField: 'seller_id',
+            targetField: 'seller_id',
+            by: 'reference',
+          },
+        ],
+        unmatched: [],
+      });
+
+      const leaf: FilterLeaf = {
+        field: 'seller_id',
+        operator: FilterOperator.EQ,
+        value: 'c-9',
+      };
+      expect(targetFieldOf(sourceSeller[0]!, targetTwoRoles)?.name).toBe(
+        'seller_id',
+      );
+      expect(
+        mapFilterAcross(
+          { op: 'and', children: [leaf] },
+          sourceSeller,
+          targetTwoRoles,
+        ),
+      ).toEqual({
+        filter: { op: 'and', children: [leaf] },
+        unmapped: [],
+      });
+
+      const board: DashboardViewConfig = {
+        kind: 'dashboard',
+        columns: 24,
+        fixed: { op: 'and', children: [] },
+        tabs: [],
+        refresh: { interval: null },
+        fields: [{ name: 'party', label: 'Party', kind: 'string' }],
+        panels: [
+          {
+            id: 'p-source',
+            kind: 'view',
+            instanceId: 'v-source',
+            bindings: [],
+            layout: { x: 0, y: 0, w: 12, h: 4 },
+          },
+          {
+            id: 'p-target',
+            kind: 'view',
+            instanceId: 'v-target',
+            bindings: [],
+            layout: { x: 12, y: 0, w: 12, h: 4 },
+          },
+        ],
+      };
+      const fieldsOf = (panel: { instanceId?: string }) =>
+        panel.instanceId === 'v-source' ? sourceSeller : targetTwoRoles;
+      const { config, connected } = bindPanel(
+        board,
+        'party',
+        'p-source',
+        'seller_id',
+        fieldsOf,
+      );
+      expect(connected).toEqual(['p-target']);
+      const targetPanel = config.panels.find(p => p.id === 'p-target');
+      expect(
+        targetPanel && 'bindings' in targetPanel ? targetPanel.bindings : [],
+      ).toEqual([
+        { dashboardField: 'party', panelField: 'seller_id', auto: true },
+      ]);
+      expect(autoBindings(config, targetTwoRoles, [], fieldsOf)).toEqual([
+        { dashboardField: 'party', panelField: 'seller_id', auto: true },
+      ]);
+    });
+
+    it('leaves ambiguous multi-reference fields unmatched instead of guessing the first', () => {
+      const drilled = crossDatasetDrillConditions(
+        byRegion,
+        orderWideFields,
+        targetTwoRoles,
+        builtinFieldKindRegistry,
+        { customer_id: 'c-9', region: 'East' },
+        { timeZone: 'UTC' },
+      );
+      expect(drilled).toEqual({
+        conditions: [
+          { field: 'region', operator: FilterOperator.EQ, value: 'East' },
+        ],
+        matched: [{ sourceField: 'region', targetField: 'region', by: 'name' }],
+        unmatched: ['customer_id'],
+      });
+
+      expect(
+        crossDatasetDrillConditions(
+          { ...byRegion, groups: [byRegion.groups[0]!] },
+          orderWideFields,
+          targetTwoRoles,
+          builtinFieldKindRegistry,
+          { customer_id: 'c-9' },
+          { timeZone: 'UTC' },
+        ),
+      ).toBeNull();
+
+      expect(
+        targetFieldOf(orderWideFields[1]!, targetTwoRoles),
+      ).toBeUndefined();
+      // Even if a same-named field carries a different reference, ambiguity wins.
+      expect(
+        targetFieldOf(orderWideFields[1]!, [
+          ...targetTwoRoles,
+          {
+            name: 'customer_id',
+            label: 'Other customer',
+            kind: 'string',
+            reference: { contextName: 'billing', aggregateName: 'account' },
+          },
+        ]),
+      ).toBeUndefined();
+
+      expect(
+        mapFilterAcross(
+          {
+            op: 'and',
+            children: [
+              {
+                field: 'customer_id',
+                operator: FilterOperator.EQ,
+                value: 'c-9',
+              },
+              { field: 'region', operator: FilterOperator.EQ, value: 'East' },
+            ],
+          },
+          orderWideFields,
+          targetTwoRoles,
+        ),
+      ).toEqual({
+        filter: {
+          op: 'and',
+          children: [
+            { field: 'region', operator: FilterOperator.EQ, value: 'East' },
+          ],
+        },
+        unmapped: ['customer_id'],
+      });
+
+      const board: DashboardViewConfig = {
+        kind: 'dashboard',
+        columns: 24,
+        fixed: { op: 'and', children: [] },
+        tabs: [],
+        refresh: { interval: null },
+        fields: [{ name: 'customer', label: 'Customer', kind: 'string' }],
+        panels: [
+          {
+            id: 'p-orders',
+            kind: 'view',
+            instanceId: 'v-orders',
+            bindings: [],
+            layout: { x: 0, y: 0, w: 12, h: 4 },
+          },
+          {
+            id: 'p-two-roles',
+            kind: 'view',
+            instanceId: 'v-two-roles',
+            bindings: [],
+            layout: { x: 12, y: 0, w: 12, h: 4 },
+          },
+        ],
+      };
+      const fieldsOf = (panel: { instanceId?: string }) =>
+        panel.instanceId === 'v-orders' ? orderWideFields : targetTwoRoles;
+      const { config, connected } = bindPanel(
+        board,
+        'customer',
+        'p-orders',
+        'customer_id',
+        fieldsOf,
+      );
+      expect(connected).toEqual([]);
+      expect(autoBindings(config, targetTwoRoles, [], fieldsOf)).toEqual([]);
+    });
+  });
 
   it('validates bindEntity keys and caches / invalidates / recovers dataset directory entries per fetcher', async () => {
     expect(() => bindEntity('invalid')).toThrow(/context\.aggregate/);

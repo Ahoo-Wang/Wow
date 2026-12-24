@@ -14,7 +14,6 @@
 import type { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
 import {
   exactDecimalSum,
-  sameFilterType,
   sameJson,
   type AggregationDateUnitName,
   type AnalysisGroup,
@@ -29,6 +28,7 @@ import {
   AggregationGroupTypes,
   FilterOperators,
 } from '../model/index.js';
+import { matchTargetField } from '../model/fieldMatch.js';
 import {
   isFilterLeaf,
   isSimpleTree,
@@ -570,8 +570,12 @@ export interface CrossDatasetDrillResult {
  *
  * 1. First matches by shared `FieldDefinition.reference` (`contextName` +
  *    `aggregateName`), enabling cross-dataset entity drill even when column
- *    names differ (e.g. `customer_id` → `buyer_id`).
- * 2. Falls back to matching by identical field name and compatible filter type.
+ *    names differ (e.g. `customer_id` → `buyer_id`). When several target
+ *    fields share the reference, only the one with the same name as the source
+ *    field matches; when none shares the name, the group is left `unmatched`
+ *    rather than guessing.
+ * 2. When no target field shares the reference, falls back to matching by
+ *    identical field name and compatible filter type.
  *
  * Each condition goes as the target field takes it: a text asked by `EQ` as
  * the `IN` of that one value where the field offers `IN` alone. A group whose
@@ -629,28 +633,6 @@ export function crossDatasetDrillConditions(
   }
 
   return conditions.length > 0 ? { conditions, matched, unmatched } : null;
-}
-
-function matchTargetField(
-  source: FieldDefinition,
-  targetFields: readonly FieldDefinition[],
-): { field: FieldDefinition; by: 'reference' | 'name' } | null {
-  if (source.reference) {
-    const byRef = targetFields.find(
-      candidate =>
-        candidate.reference !== undefined &&
-        candidate.reference.contextName === source.reference!.contextName &&
-        candidate.reference.aggregateName === source.reference!.aggregateName &&
-        sameFilterType(source.kind, candidate.kind),
-    );
-    if (byRef) return { field: byRef, by: 'reference' };
-  }
-  const byName = targetFields.find(
-    candidate =>
-      candidate.name === source.name &&
-      sameFilterType(source.kind, candidate.kind),
-  );
-  return byName ? { field: byName, by: 'name' } : null;
 }
 
 /** Builds a default analysis group specification for `field`. */

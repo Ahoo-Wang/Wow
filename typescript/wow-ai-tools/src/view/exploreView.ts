@@ -57,7 +57,6 @@ import { resolveSurfaceOrError } from './wait.js';
 
 const VIEW_EXPLORE_ACTIONS = [
   'drill_records',
-  'drill_to_records',
   'focus_group',
   'split_by',
   'cross_dataset_drill',
@@ -66,7 +65,6 @@ const VIEW_EXPLORE_ACTIONS = [
   'navigate',
   'back',
   'to_dashboard',
-  'to_board',
   'export_csv',
 ] as const;
 
@@ -81,7 +79,7 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
       type: 'string',
       enum: [...VIEW_EXPLORE_ACTIONS],
       description:
-        'Explore action: drill_records/drill_to_records/focus_group (requires row), split_by (requires row + splitField), cross_dataset_drill (requires row + targetDefinitionId), open_ad_hoc (requires adHoc { kind, config }), open_view/navigate (requires navigation), back, to_dashboard/to_board, or export_csv (a preview of the CSV only: it never hands a file to the user; view_export does, after asking).',
+        'Explore action: drill_records/focus_group (requires row), split_by (requires row + splitField), cross_dataset_drill (requires row + targetDefinitionId), open_ad_hoc (requires adHoc { kind, config }), open_view/navigate (requires navigation), back, to_dashboard, or export_csv (a preview of the CSV only: it never hands a file to the user; view_export does, after asking).',
     },
     targetId: { type: 'string' },
     panelId: {
@@ -441,7 +439,7 @@ export function createViewExploreTool(deps: ExploreViewDeps): WowTool {
         return toToolJsonObject({ ok: true, action: 'back' });
       }
 
-      if (action === 'to_dashboard' || action === 'to_board') {
+      if (action === 'to_dashboard') {
         if (
           !entry.binding.explore?.canReturnToDashboard ||
           !entry.binding.explore.toDashboard
