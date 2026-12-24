@@ -309,6 +309,75 @@ test('Sink codecs that cost the insert more than the bar say so', () => {
   );
 });
 
+test('missing measurements never read as "not crossed" or "within the bar" (#9981)', () => {
+  const missingBound = renderSink(
+    {
+      name: 'ch-insert',
+      program: 'clickhouse-insert',
+      runner: { cpu: 'a stand-in', cores: 1 },
+      runs: [
+        {
+          name: 'insert',
+          status: 'ok',
+          measure: {
+            server: '24.8',
+            rows: 1000,
+            block: 100,
+            repeats: 1,
+            arms: [
+              // Only none + per-column present for table; tuple missing; view missing all.
+              {
+                mode: 'none',
+                columns: 20,
+                target: 'table',
+                userMicrosPerRow: 1,
+              },
+              {
+                mode: 'per-column',
+                columns: 20,
+                target: 'table',
+                userMicrosPerRow: 10,
+              },
+            ],
+            skip: null,
+            codecs: [
+              {
+                arm: 'lz4',
+                userMicrosPerRow: 1,
+                rowsPerSecond: NaN,
+                merge: null,
+              },
+              {
+                arm: 'wow',
+                userMicrosPerRow: 1.2,
+                rowsPerSecond: 100,
+                merge: null,
+              },
+            ],
+          },
+        },
+      ],
+      failures: 0,
+    },
+    {},
+  );
+  assert.doesNotMatch(missingBound, /not crossed/);
+  assert.doesNotMatch(missingBound, /within the 10% bar/);
+  assert.doesNotMatch(missingBound, /NaN/);
+  assert.match(
+    missingBound,
+    /20 columns into the table: not measured; no verdict\./,
+  );
+  assert.match(
+    missingBound,
+    /20 columns into the view: not measured; no verdict\./,
+  );
+  assert.match(
+    missingBound,
+    /The Sink's codecs: insert rate not measured; no verdict; bytes not measured\./,
+  );
+});
+
 test('a plain FINAL that miscounts is an anomaly of the insert experiment', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bench-'));
   const suite = runSuite(

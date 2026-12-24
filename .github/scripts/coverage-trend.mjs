@@ -51,6 +51,11 @@ export const OVERALL_DROP = 0.5;
 export const FLAG_DROP = 1;
 export const WEEK_MS = 7 * 24 * 60 * 60_000;
 
+// Round percentage subtraction so IEEE-754 noise (e.g. 82.34 - 82.84 = -0.5000000000000071)
+// never fails a drop of exactly the limit.
+const roundedDelta = (current, previous) =>
+  Number((current - previous).toFixed(6));
+
 /**
  * Whether an `integration` flag dip reflects denominator dilution rather than
  * lost integration coverage: `overall` and `jvm-unit` both stayed within their
@@ -59,11 +64,11 @@ export const WEEK_MS = 7 * 24 * 60 * 60_000;
  */
 function isIntegrationDilution({ now, then, overallDrop, flagDrop }) {
   if (now.overall == null || then.overall == null) return false;
-  if (-(now.overall - then.overall) > overallDrop) return false;
+  if (-roundedDelta(now.overall, then.overall) > overallDrop) return false;
   const unitNow = now.flags?.['jvm-unit'];
   const unitThen = then.flags?.['jvm-unit'];
   if (unitNow == null || unitThen == null) return false;
-  if (-(unitNow - unitThen) > flagDrop) return false;
+  if (-roundedDelta(unitNow, unitThen) > flagDrop) return false;
   const nowCounts = now.counts?.integration;
   const thenCounts = then.counts?.integration;
   if (
@@ -97,7 +102,7 @@ export function compareTotals({
       rows.push({ name, current, previous, change: null });
       return;
     }
-    const change = current - previous;
+    const change = roundedDelta(current, previous);
     rows.push({ name, current, previous, change });
     if (-change > limit) {
       if (
