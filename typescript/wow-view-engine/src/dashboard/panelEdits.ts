@@ -28,7 +28,10 @@ import { compactLayout, type PlacedPanel, withLayouts } from './compact.js';
 import { fitsGrid } from './grid.js';
 import { isViewPanel, panelTab } from './panels.js';
 
-/** The board without one panel, its tab compacted where the panel stood. */
+/**
+ * The board without one panel, its tab compacted where the panel stood.
+ * @experimental
+ */
 export function removePanel(
   config: DashboardViewConfig,
   id: string,
@@ -50,6 +53,7 @@ export function removePanel(
  * admission. The override goes: it said how to look at the view replaced;
  * so does `opens`.
  * An owned view is let go with it.
+ * @experimental
  */
 export function replacePanelView(
   config: DashboardViewConfig,

@@ -83,6 +83,7 @@ export function splitFoldable(config: AnalysisViewConfig): boolean {
 /**
  * Whether a config's chart folds its split over these rows: it may
  * (`splitFoldable`), and the rows hold more split values than colours.
+ * @experimental
  */
 export function foldsSplit(
   config: AnalysisViewConfig,

@@ -19,7 +19,10 @@ import type {
   WorkbenchActionDescriptor,
 } from './types.js';
 
-/** Paging metadata returned in `view_inspect` for record views. */
+/**
+ * Paging metadata returned in `view_inspect` for record views.
+ * @experimental
+ */
 export type RecordInspectPaging =
   | {
       readonly mode: 'paged';
@@ -38,7 +41,10 @@ export type RecordInspectPaging =
       readonly hasNext: boolean;
     };
 
-/** Target summary item included in `view_inspect` responses. */
+/**
+ * Target summary item included in `view_inspect` responses.
+ * @experimental
+ */
 export interface ViewInspectTargetSummary {
   readonly targetId: string;
   readonly kind: SurfaceKind;
@@ -48,7 +54,10 @@ export interface ViewInspectTargetSummary {
   readonly active: boolean;
 }
 
-/** Saved or system view summary entry included in `view_inspect` responses. */
+/**
+ * Saved or system view summary entry included in `view_inspect` responses.
+ * @experimental
+ */
 export interface ViewInspectViewEntry {
   readonly id: string;
   readonly title: string;
@@ -62,7 +71,10 @@ export interface ViewInspectViewEntry {
   readonly isCurrent: boolean;
 }
 
-/** Shared base fields of polymorphic `view_inspect` outputs. */
+/**
+ * Shared base fields of polymorphic `view_inspect` outputs.
+ * @experimental
+ */
 export interface ViewInspectBase {
   readonly ok: true;
   readonly hasActiveSurface?: true;
@@ -84,7 +96,10 @@ export interface ViewInspectBase {
   readonly outputTruncated: boolean;
 }
 
-/** Record surface output returned by `view_inspect`. */
+/**
+ * Record surface output returned by `view_inspect`.
+ * @experimental
+ */
 export interface RecordInspectOutput extends ViewInspectBase {
   readonly kind: 'record';
   readonly layout: 'table' | 'card' | 'kanban';
@@ -152,7 +167,10 @@ export interface RecordInspectOutput extends ViewInspectBase {
   };
 }
 
-/** Analysis surface output returned by `view_inspect`. */
+/**
+ * Analysis surface output returned by `view_inspect`.
+ * @experimental
+ */
 export interface AnalysisInspectOutput extends ViewInspectBase {
   readonly kind: 'analysis';
   readonly layout: 'table' | 'chart';
@@ -183,7 +201,10 @@ export interface AnalysisInspectOutput extends ViewInspectBase {
   };
 }
 
-/** Dashboard surface output returned by `view_inspect`. */
+/**
+ * Dashboard surface output returned by `view_inspect`.
+ * @experimental
+ */
 export interface DashboardInspectOutput extends ViewInspectBase {
   readonly kind: 'dashboard';
   readonly editable: boolean;
@@ -210,6 +231,9 @@ export interface DashboardInspectOutput extends ViewInspectBase {
   readonly panelDetail?: ToolJsonObject;
 }
 
-/** Union of polymorphic `view_inspect` success outputs. */
+/**
+ * Union of polymorphic `view_inspect` success outputs.
+ * @experimental
+ */
 export type ViewInspectOutput =
   RecordInspectOutput | AnalysisInspectOutput | DashboardInspectOutput;

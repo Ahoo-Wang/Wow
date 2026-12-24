@@ -39,7 +39,10 @@ export type Text = string & { readonly __text: unique symbol };
 /** How a host says a key in the language in force; `undefined` for none. */
 export type TextResolver = (key: string) => string | undefined;
 
-/** The words keys are said in: a resolver, or a catalogue by key. */
+/**
+ * The words keys are said in: a resolver, or a catalogue by key.
+ * @experimental
+ */
 export type TextWords =
   TextResolver | Readonly<Record<string, string | undefined>>;
 
@@ -92,6 +95,7 @@ export function sayKeys(
  * where it is shown or leaves the engine. A key `words` lack reads as the
  * key itself — visible, never a marker. The same string where it holds no
  * key.
+ * @experimental
  */
 export function say(value: string, words: TextWords): string {
   // Only a string holds a key; anything else a caller let through is shown

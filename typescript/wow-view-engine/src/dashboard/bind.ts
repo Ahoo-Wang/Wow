@@ -40,6 +40,7 @@ import { isDateFilter } from './timeBindings.js';
  * What of a data panel says which view it shows: the saved one it points
  * at, or the one it owns — all a panel being added has yet, before it has
  * an id or a place, and all that finding its fields reads.
+ * @experimental
  */
 export interface DataPanelSource {
   instanceId?: string;
@@ -51,6 +52,7 @@ export interface DataPanelSource {
  * The fields of the view a data panel shows that a board filter can be
  * wired to (`boardFieldsOf` in `boardFields.ts`), once it is known; `null` for a panel whose
  * view has not loaded, or cannot be — nothing is said about it.
+ * @experimental
  */
 export type PanelFields = (
   panel: DataPanelSource,
@@ -90,6 +92,7 @@ export function wireableFields(
  * An id filter with no candidate source of its own takes the one the field
  * wired by hand names. The same board when the filter or the panel is not
  * the board's, or the panel's view has no such field of that type.
+ * @experimental
  */
 export function bindPanel(
   config: DashboardViewConfig,
@@ -156,6 +159,7 @@ export function bindPanel(
  * once the board is down to that one date filter (D1). A change the author
  * did not make by hand — a filter retyped (`retypeFilter`) — says `byHand:
  * false`, and leaves that alone.
+ * @experimental
  */
 export function unbindPanels(
   config: DashboardViewConfig,

@@ -71,6 +71,7 @@ function toPublicForm(entry: InternalFormEntry): FormRegistrationEntry {
  * Creates a headless {@link ViewToolRegistry} that tracks mounted view
  * surfaces (`record`, `analysis`, `dashboard`) and open forms with
  * React StrictMode-safe token-guarded unregistration.
+ * @experimental
  */
 export function createViewToolRegistry(
   options: CreateViewToolRegistryOptions = {},

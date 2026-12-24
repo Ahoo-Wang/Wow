@@ -26,6 +26,7 @@ export interface UnshownWrite {
 /**
  * The default bound, in UTF-8 bytes, of a body a write tool's confirmation
  * shows (16 KiB): a body is shown whole or not sent.
+ * @experimental
  */
 export const DEFAULT_MAX_CONFIRMATION_BODY_BYTES = 16_384;
 
@@ -33,6 +34,7 @@ export const DEFAULT_MAX_CONFIRMATION_BODY_BYTES = 16_384;
  * The bound a policy sets, or {@link DEFAULT_MAX_CONFIRMATION_BODY_BYTES}.
  *
  * @throws RangeError when the policy sets one that is not a positive integer
+ * @experimental
  */
 export function confirmationBodyBound(configured: number | undefined): number {
   if (configured === undefined) return DEFAULT_MAX_CONFIRMATION_BODY_BYTES;

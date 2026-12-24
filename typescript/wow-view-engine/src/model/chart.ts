@@ -101,6 +101,7 @@ export type ChartType =
  * after the area, whose stack it lets flow; the candlestick after the
  * boxplot, the other chart that draws several numbers of one field as one
  * mark.
+ * @experimental
  */
 export const CHART_TYPES: readonly ChartType[] = [
   'bar',
@@ -131,6 +132,7 @@ export const CHART_TYPES: readonly ChartType[] = [
  * The families a chart type belongs to, each the name of the sub-object of
  * `ChartSpec` its types share: four cartesian types draw one kind of spec,
  * every other type is a family of its own.
+ * @experimental
  */
 export type ChartFamily = Extract<
   keyof ChartSpec,
@@ -170,7 +172,10 @@ export type ChartFamily = Extract<
  */
 export const CHART_COLOR_SLOTS = 8;
 
-/** Which sub-object each chart type requires. */
+/**
+ * Which sub-object each chart type requires.
+ * @experimental
+ */
 export const CHART_FAMILY: Readonly<Record<ChartType, ChartFamily>> =
   Object.freeze({
     bar: 'cartesian',

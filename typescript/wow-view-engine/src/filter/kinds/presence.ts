@@ -28,6 +28,7 @@ export const PRESENCE_OPERATORS: readonly FilterOperatorName[] = [
   FilterOperators.NOT_EXISTS,
 ];
 
+/** @experimental */
 export function isPresenceOperator(operator: FilterOperatorName): boolean {
   return PRESENCE_OPERATORS.includes(operator);
 }

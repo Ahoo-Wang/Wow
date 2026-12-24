@@ -164,6 +164,7 @@ export function isViewStoreError(error: unknown): error is ViewStoreError {
  * Whether `error` is an error of this `name` — the rule every guard of the
  * engine's errors keeps, rather than `instanceof`, which a second install of
  * the package (or a bundle that inlined one) fails.
+ * @experimental
  */
 export function isNamedError(error: unknown, name: string): boolean {
   return (

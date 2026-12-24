@@ -31,6 +31,7 @@ import type {
  * @template R - One row of a page
  * @template FIELDS - The field names the query may use
  * @template Q - The query type: `CursorQuery` without `cursor` by default
+ * @experimental
  */
 export interface UseCursorQueryOptions<
   R,
@@ -64,6 +65,7 @@ export interface UseCursorQueryOptions<
  *   cursor belongs to the query whose page answered it: once the query or
  *   the request options have changed and not run yet (`autoExecute: false`),
  *   `fetchNext()` reads the first page of the query as it now is.
+ * @experimental
  */
 export interface UseCursorQueryReturn<
   R,
@@ -128,6 +130,7 @@ interface Pages<R> {
  *   );
  * }
  * ```
+ * @experimental
  */
 export function useCursorQuery<R, FIELDS extends string = string>(
   options: UseCursorQueryOptions<

@@ -47,6 +47,7 @@ import {
  * status among the statuses asked about — or on the field another of the
  * added conditions is on: a month beside a day of it, a board's filter
  * beside the group pressed. All of them hold (`joined`).
+ * @experimental
  */
 export function drillFilter(
   applied: FilterTree,

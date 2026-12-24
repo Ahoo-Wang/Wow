@@ -36,7 +36,10 @@ const PROTOTYPE_POLLUTION_KEYS = new Set([
   'prototype',
 ]);
 
-/** Replacement marker written in place of redacted sensitive values. */
+/**
+ * Replacement marker written in place of redacted sensitive values.
+ * @experimental
+ */
 export const REDACTED_VALUE = '[REDACTED]';
 
 /**
@@ -72,7 +75,10 @@ export interface CompiledSensitivePaths {
   readonly fieldPatterns: readonly (readonly string[])[];
 }
 
-/** Options for {@link redactSensitiveValues}. */
+/**
+ * Options for {@link redactSensitiveValues}.
+ * @experimental
+ */
 export interface RedactSensitiveValuesOptions {
   /** Additional dot/bracket/wildcard paths (e.g. `'connection.apiKey'`, `'items.*.secret'`) to redact. */
   readonly sensitivePaths?: readonly string[];
@@ -151,7 +157,10 @@ export function isNestedPathDeclaredSensitive(
   return false;
 }
 
-/** Returns `true` when a field name or path matches sensitive secret or credential naming heuristics. */
+/**
+ * Returns `true` when a field name or path matches sensitive secret or credential naming heuristics.
+ * @experimental
+ */
 export function isSensitiveFieldName(name: string): boolean {
   return splitPathSegments(name).some(isSensitiveSegmentName);
 }
@@ -303,6 +312,7 @@ export function redactValueTree(
  * Recursively converts a value into `ToolJsonValue` while redacting keys
  * matching sensitive naming heuristics or optional `sensitivePaths`. Guards
  * against circular references, excessive depth, and prototype-pollution keys.
+ * @experimental
  */
 export function redactSensitiveValues(
   value: unknown,

@@ -20,11 +20,13 @@ import type { Logger } from './logger';
  * - `summary`: title, description, schema key, the required properties of an
  *   object, format, default, example and constraints.
  * - `full`: the summary plus the complete JSON schema.
+ * @experimental
  */
 export type SchemaDocs = 'summary' | 'full';
 
 /**
  * Options of a `CodeGenerator` run.
+ * @experimental
  */
 export interface GeneratorOptions {
   /** Path or http(s) URL of the Wow Manifest or OpenAPI 3 document. */
@@ -54,6 +56,7 @@ export interface GeneratorOptions {
 
 /**
  * What a generation produced.
+ * @experimental
  */
 export interface GenerationResult {
   /** Absolute paths of the files written, sorted. */

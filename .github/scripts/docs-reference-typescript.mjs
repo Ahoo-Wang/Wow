@@ -1,31 +1,42 @@
 /*
  * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
  * Licensed under the Apache License, Version 2.0 (the "License");
- * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 // The experimental declarations of the published TypeScript packages, read
 // from their sources as docs-reference-kotlin.mjs reads the Kotlin ones
-// (D486 ②): a declaration whose TSDoc carries `@experimental`. Kotlin marks
-// the dataset queries, the aggregation queries and their expressions, and the
-// query schema types `@ExperimentalWowApi`; the TypeScript declarations of the
-// same name carry `@experimental` (`unmarkedCounterparts`), and any exported
-// declaration or member that depends on an imported `@experimental` symbol
-// from another package carries `@experimental` too
-// (`unmarkedExperimentalDependencies`). The compatibility page lists them
-// between `<!-- experimental:begin -->` and `<!-- experimental:end -->`.
+// (D486 ②, D658 ⑤): a declaration whose TSDoc carries `@experimental`.
+// Each entry's public names come from `test/surface/*.txt`. Every public name
+// must be either `@experimental` or listed in `typescript-frozen-api.json`
+// (`unclassifiedExports`), and no frozen declaration or member may reference
+// an `@experimental` declaration — across entries or within its own entry
+// (`unmarkedExperimentalDependencies`). The compatibility page lists all
+// `@experimental` declarations between `<!-- experimental:begin -->` and
+// `<!-- experimental:end -->`.
 
-/** The packages whose sources are read, each with its source directory and API reports. */
+/** The published TypeScript packages checked for API level classification. */
 export const TYPESCRIPT_PACKAGES = [
   { name: '@ahoo-wang/wow-client', dir: 'typescript/wow-client' },
+  { name: '@ahoo-wang/wow-generator', dir: 'typescript/wow-generator' },
   { name: '@ahoo-wang/wow-react', dir: 'typescript/wow-react' },
   { name: '@ahoo-wang/wow-view-store', dir: 'typescript/wow-view-store' },
   { name: '@ahoo-wang/wow-view-engine', dir: 'typescript/wow-view-engine' },
   { name: '@ahoo-wang/wow-ai-tools', dir: 'typescript/wow-ai-tools' },
 ];
+
+/** Checked-in list of frozen TypeScript packages and per-entry symbol names. */
+export const FROZEN_API_PATH = '.github/scripts/typescript-frozen-api.json';
 
 /**
  * A module's object of builders that an entry spreads into a public one, by
@@ -41,7 +52,7 @@ export const BEGIN = '<!-- experimental:begin -->';
 export const END = '<!-- experimental:end -->';
 
 const TOP_LEVEL =
-  /^export\s+(?:declare\s+)?(?:abstract\s+)?(interface|type|const|let|function|class|enum|namespace)\s+([A-Za-z_$][\w$]*)/;
+  /^export\s+(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(interface|type|const|let|function|class|enum|namespace)\s+([A-Za-z_$][\w$]*)/;
 const MEMBER =
   /^ {2}(?:(?:public|static|readonly|async|abstract|declare|get|set)\s+)*([A-Za-z_$][\w$]*)\??\s*([<(:=,])/;
 const OWNERS = new Set(['interface', 'class', 'enum', 'const']);
@@ -127,44 +138,76 @@ const sourceFiles = (root, dir) => {
   }
 };
 
-/** The names an entry's API report exports: `export interface X`, `export const y`. */
-const reportedNames = report =>
-  new Set(
-    [
-      ...report.matchAll(
-        /^export (?:declare )?(?:abstract )?(?:interface|type|const|let|function|class|enum|namespace) ([A-Za-z_$][\w$]*)/gm,
-      ),
-    ].map(match => match[1]),
-  );
+const SURFACE_ENTRY_HEADER = /^#\s+(@ahoo-wang\/[^\s—]+)/;
+const SURFACE_DECLARATION = /^(?:type|value)\s+([A-Za-z_$][\w$]*)$/;
 
-const packageApiReports = (root, read, pkg, dir) =>
-  readdirSync(join(root, dir, 'test/api'))
-    .filter(file => file.endsWith('.api.md'))
-    .sort((a, b) => {
-      if (a === 'root.api.md') return -1;
-      if (b === 'root.api.md') return 1;
-      const aStem = a.slice(0, -'.api.md'.length);
-      const bStem = b.slice(0, -'.api.md'.length);
-      if (bStem.startsWith(`${aStem}-`)) return -1;
-      if (aStem.startsWith(`${bStem}-`)) return 1;
-      return a.localeCompare(b, 'en');
-    })
-    .map(file => {
-      const report = file.slice(0, -'.api.md'.length);
-      const text = read(`${dir}/test/api/${file}`);
-      return {
-        entry: report === 'root' ? pkg : `${pkg}/${report}`,
-        text,
-        names: reportedNames(text),
-      };
+/** Parses exported symbol names from one `test/surface/<entry>.txt` file. */
+export function parseSurfaceNames(text) {
+  const names = new Set();
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    const match = SURFACE_DECLARATION.exec(line);
+    if (match) names.add(match[1]);
+  }
+  return names;
+}
+
+const compareEntryStem = (a, b) => {
+  if (a === 'root') return -1;
+  if (b === 'root') return 1;
+  if (b.startsWith(`${a}-`)) return -1;
+  if (a.startsWith(`${b}-`)) return 1;
+  return a.localeCompare(b, 'en');
+};
+
+/**
+ * Code entries of one package read from `test/surface/*.txt` (skipping
+ * non-code surfaces such as `bin.txt`, `issues.txt`, and `messages.txt`).
+ */
+export function packageSurfaceEntries(root, read, pkg, dir) {
+  const surfaceDir = join(root, dir, 'test/surface');
+  if (!existsSync(surfaceDir)) return [];
+  return readdirSync(surfaceDir)
+    .filter(file => file.endsWith('.txt'))
+    .map(file => file.slice(0, -'.txt'.length))
+    .sort(compareEntryStem)
+    .flatMap(stem => {
+      const text = read(`${dir}/test/surface/${stem}.txt`);
+      const names = parseSurfaceNames(text);
+      if (names.size === 0) return [];
+      const firstLine = text.split('\n')[0] ?? '';
+      const header = SURFACE_ENTRY_HEADER.exec(firstLine);
+      const entry = header
+        ? header[1]
+        : stem === 'root'
+          ? pkg
+          : `${pkg}/${stem}`;
+      return [{ stem, entry, names }];
     });
+}
+
+const packageApiReports = (root, read, pkg, dir, surfaceByStem) => {
+  const apiDir = join(root, dir, 'test/api');
+  if (!existsSync(apiDir)) return [];
+  return readdirSync(apiDir)
+    .filter(file => file.endsWith('.api.md'))
+    .map(file => file.slice(0, -'.api.md'.length))
+    .sort(compareEntryStem)
+    .map(stem => {
+      const text = read(`${dir}/test/api/${stem}.api.md`);
+      const surface = surfaceByStem.get(stem);
+      const entry =
+        surface?.entry ?? (stem === 'root' ? pkg : `${pkg}/${stem}`);
+      return { stem, entry, text };
+    });
+};
 
 /**
  * The declarations of each package in `packages`, `{ name, kind, marked,
- * entry }`, with the entry that exports each (`@ahoo-wang/wow-client/dsl`),
- * read from the entry's API report (`test/api/<entry>.api.md`, `root` the
- * package itself). A declaration no entry exports is left out: an internal
- * one, which no host imports.
+ * entry, entries }`, read from `src/` and matched against each entry's
+ * `test/surface/*.txt`. `entry` is the primary entry that owns the symbol on
+ * the compatibility page; `entries` lists every entry of the package that
+ * exports it. A declaration no entry exports is left out.
  */
 export function typescriptPackageDeclarations(
   root,
@@ -172,17 +215,25 @@ export function typescriptPackageDeclarations(
   packages = TYPESCRIPT_PACKAGES,
 ) {
   return packages.flatMap(({ name: pkg, dir }) => {
-    const reports = packageApiReports(root, read, pkg, dir);
+    const surfaces = packageSurfaceEntries(root, read, pkg, dir);
     const declarations = new Map();
     for (const file of sourceFiles(root, `${dir}/src`))
       for (const declaration of typescriptDeclarations(read(file))) {
         const owner = declaration.name.split('.')[0];
-        const entry = reports.find(({ names }) => names.has(owner))?.entry;
-        if (!entry) continue;
-        const key = `${entry} ${declaration.name}`;
+        const matching = surfaces
+          .filter(({ names }) => names.has(owner))
+          .map(({ entry }) => entry);
+        if (matching.length === 0) continue;
+        const primary = matching[0];
+        const key = `${primary} ${declaration.name}`;
         const known = declarations.get(key);
         if (known) known.marked ||= declaration.marked;
-        else declarations.set(key, { ...declaration, entry });
+        else
+          declarations.set(key, {
+            ...declaration,
+            entry: primary,
+            entries: matching,
+          });
       }
     return [...declarations.values()];
   });
@@ -197,6 +248,81 @@ export function experimentalOf(declarations) {
         a.entry.localeCompare(b.entry, 'en') ||
         a.name.localeCompare(b.name, 'en'),
     );
+}
+
+/**
+ * Checks every public surface export of `packages` against `frozen`
+ * (`{ packages, entries, pendingEntries? }`):
+ * - fails on any export neither marked `@experimental` nor listed frozen
+ *   (`reason: 'unclassified'`);
+ * - fails on any listed frozen name that is also marked `@experimental`
+ *   (`reason: 'marked-but-frozen'`);
+ * - fails on any listed frozen name no longer exported by that entry
+ *   (`reason: 'unknown-frozen'`).
+ */
+export function unclassifiedExports(
+  root,
+  read,
+  declarations,
+  frozen,
+  packages = TYPESCRIPT_PACKAGES,
+) {
+  const frozenPackages = new Set(frozen.packages ?? []);
+  const pendingEntries = new Set(frozen.pendingEntries ?? []);
+  const frozenEntries = frozen.entries ?? {};
+  const markedByEntry = markedNamesByEntry(declarations);
+  const problems = [];
+  const seenEntries = new Set();
+
+  for (const { name: pkg, dir } of packages) {
+    const surfaces = packageSurfaceEntries(root, read, pkg, dir);
+    const pkgFrozen = frozenPackages.has(pkg);
+    for (const { entry, names } of surfaces) {
+      seenEntries.add(entry);
+      if (pkgFrozen || pendingEntries.has(entry)) continue;
+      const marked = markedByEntry.get(entry) ?? new Set();
+      const listed = new Set(frozenEntries[entry] ?? []);
+      for (const name of names) {
+        const isMarked = marked.has(name);
+        const isFrozen = listed.has(name);
+        if (!isMarked && !isFrozen)
+          problems.push({ entry, name, reason: 'unclassified' });
+        else if (isMarked && isFrozen)
+          problems.push({ entry, name, reason: 'marked-but-frozen' });
+      }
+      for (const name of listed) {
+        if (!names.has(name))
+          problems.push({ entry, name, reason: 'unknown-frozen' });
+      }
+    }
+  }
+  for (const [entry, listed] of Object.entries(frozenEntries)) {
+    if (seenEntries.has(entry)) continue;
+    for (const name of listed)
+      problems.push({ entry, name, reason: 'unknown-frozen' });
+  }
+  return problems.sort(
+    (a, b) =>
+      a.entry.localeCompare(b.entry, 'en') ||
+      a.name.localeCompare(b.name, 'en'),
+  );
+}
+
+function markedNamesByEntry(declarations) {
+  const markedByEntry = new Map();
+  for (const declaration of declarations) {
+    if (!declaration.marked) continue;
+    const targets = declaration.entries ?? [declaration.entry];
+    for (const entry of targets) {
+      let names = markedByEntry.get(entry);
+      if (!names) {
+        names = new Set();
+        markedByEntry.set(entry, names);
+      }
+      names.add(declaration.name);
+    }
+  }
+  return markedByEntry;
 }
 
 /**
@@ -222,10 +348,11 @@ export function unmarkedCounterparts(kotlin, declarations) {
 const REPORT_CODE = /```ts\n([\s\S]*?)\n```/;
 const REPORT_IMPORT =
   /^import\s+(?:type\s+)?\{([\s\S]*?)\}\s+from\s+'([^']+)';/gm;
+const REPORT_EXPORT_ALIAS = /^export\s+\{([\s\S]*?)\}\s*;?\s*$/gm;
 const REPORT_MEMBER =
   /^ {4}(?:(?:public|static|readonly|async|abstract|declare|get|set)\s+)*([A-Za-z_$][\w$]*)\??\s*([<(:])/;
 const REPORT_NON_EXPORT =
-  /^(?:declare\s+)?(?:abstract\s+)?(?:interface|type|const|let|function|class|enum|namespace)\s/;
+  /^(?:declare\s+)?(?:abstract\s+)?(interface|type|const|let|function|class|enum|namespace)\s+([A-Za-z_$][\w$]*)/;
 
 const stripNonReferences = text =>
   text
@@ -238,14 +365,17 @@ const stripNonReferences = text =>
       '$1$2:',
     );
 
-function referencedExperimental(text, importedExperimental) {
+function referencedExperimental(text, experimentalRefs) {
   const clean = stripNonReferences(text);
   const refs = [];
-  for (const [local, source] of importedExperimental) {
+  for (const [local, sources] of experimentalRefs) {
     const pattern = new RegExp(`(?<![.\\w$])${local}(?![\\w$])`);
-    if (pattern.test(clean)) refs.push(source);
+    if (pattern.test(clean)) {
+      if (typeof sources === 'string') refs.push(sources);
+      else refs.push(...sources);
+    }
   }
-  return refs.sort();
+  return [...new Set(refs)].sort();
 }
 
 function recordDependent(found, name, entry, references) {
@@ -258,39 +388,15 @@ function recordDependent(found, name, entry, references) {
   }
 }
 
-/**
- * Unmarked exported declarations (or members of exported interfaces/classes)
- * in one API `report` for `entry` whose signature references an `@experimental`
- * declaration imported from another entry in `markedByEntry`.
- */
-export function unmarkedReportDependencies(report, entry, markedByEntry) {
-  const match = REPORT_CODE.exec(report);
-  if (!match) return [];
-  const code = match[1];
-  const importedExperimental = new Map();
-  for (const imp of code.matchAll(REPORT_IMPORT)) {
-    const target = markedByEntry.get(imp[2]);
-    if (!target) continue;
-    for (const part of imp[1].split(',')) {
-      const cleaned = part.trim().replace(/^type\s+/, '');
-      if (!cleaned) continue;
-      const alias = /^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/.exec(
-        cleaned,
-      );
-      const imported = alias ? alias[1] : cleaned;
-      const local = alias ? alias[2] : cleaned;
-      if (target.has(imported))
-        importedExperimental.set(local, `${imp[2]} ${imported}`);
-    }
-  }
-  if (importedExperimental.size === 0) return [];
-  const localMarked = markedByEntry.get(entry) ?? new Set();
-  const lines = code.split('\n');
-  const found = new Map();
+function parseReportBlocks(lines) {
+  const blocks = [];
   for (let i = 0; i < lines.length; i++) {
-    const top = TOP_LEVEL.exec(lines[i]);
-    if (!top) continue;
-    const [, kind, name] = top;
+    const exported = TOP_LEVEL.exec(lines[i]);
+    const local = exported ? null : REPORT_NON_EXPORT.exec(lines[i]);
+    if (!exported && !local) continue;
+    const isExported = Boolean(exported);
+    const match = exported ?? local;
+    const [, kind, name] = match;
     const block = [lines[i]];
     let j = i + 1;
     while (j < lines.length) {
@@ -310,14 +416,87 @@ export function unmarkedReportDependencies(report, entry, markedByEntry) {
       j++;
     }
     i = j - 1;
-    if (localMarked.has(name)) continue;
+    blocks.push({ isExported, kind, name, prefixLen: match[0].length, block });
+  }
+  return blocks;
+}
+
+/**
+ * Unmarked exported declarations (or members of exported interfaces/classes)
+ * in one API `report` for `entry` whose signature references an `@experimental`
+ * declaration — either imported from another entry or defined in `entry`
+ * itself.
+ */
+export function unmarkedReportDependencies(report, entry, markedByEntry) {
+  const match = REPORT_CODE.exec(report);
+  if (!match) return [];
+  const code = match[1];
+  const experimentalRefs = new Map();
+  for (const imp of code.matchAll(REPORT_IMPORT)) {
+    const target = markedByEntry.get(imp[2]);
+    if (!target) continue;
+    for (const part of imp[1].split(',')) {
+      const cleaned = part.trim().replace(/^type\s+/, '');
+      if (!cleaned) continue;
+      const alias = /^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/.exec(
+        cleaned,
+      );
+      const imported = alias ? alias[1] : cleaned;
+      const local = alias ? alias[2] : cleaned;
+      if (target.has(imported))
+        experimentalRefs.set(local, `${imp[2]} ${imported}`);
+    }
+  }
+  const localMarked = markedByEntry.get(entry) ?? new Set();
+  const aliasToPublic = new Map();
+  for (const exp of code.matchAll(REPORT_EXPORT_ALIAS)) {
+    for (const part of exp[1].split(',')) {
+      const cleaned = part.trim().replace(/^type\s+/, '');
+      const alias = /^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/.exec(
+        cleaned,
+      );
+      if (alias) aliasToPublic.set(alias[1], alias[2]);
+    }
+  }
+  for (const name of localMarked) {
+    if (!name.includes('.') && !experimentalRefs.has(name))
+      experimentalRefs.set(name, `${entry} ${name}`);
+  }
+  for (const [localName, publicName] of aliasToPublic) {
+    if (localMarked.has(publicName) && !experimentalRefs.has(localName))
+      experimentalRefs.set(localName, `${entry} ${publicName}`);
+  }
+  if (experimentalRefs.size === 0) return [];
+
+  const blocks = parseReportBlocks(code.split('\n'));
+  // Propagate references through unexported helper declarations in the same report.
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const { isExported, name, prefixLen, block } of blocks) {
+      if (isExported || aliasToPublic.has(name) || experimentalRefs.has(name))
+        continue;
+      const body = block.join('\n').slice(prefixLen);
+      const refs = referencedExperimental(body, experimentalRefs);
+      if (refs.length > 0) {
+        experimentalRefs.set(name, refs);
+        grew = true;
+      }
+    }
+  }
+
+  const found = new Map();
+  for (const { isExported, kind, name: rawName, prefixLen, block } of blocks) {
+    const publicName = isExported ? rawName : aliasToPublic.get(rawName);
+    if (!publicName) continue;
+    if (localMarked.has(publicName)) continue;
     if ((kind === 'interface' || kind === 'class') && block[0].includes('{')) {
       const header = block[0].slice(0, block[0].indexOf('{'));
       recordDependent(
         found,
-        name,
+        publicName,
         entry,
-        referencedExperimental(header, importedExperimental),
+        referencedExperimental(header, experimentalRefs),
       );
       for (let k = 1; k < block.length; k++) {
         const member = REPORT_MEMBER.exec(block[k]);
@@ -335,7 +514,9 @@ export function unmarkedReportDependencies(report, entry, markedByEntry) {
         }
         k = p - 1;
         const fullName =
-          memberName === 'constructor' ? name : `${name}.${memberName}`;
+          memberName === 'constructor'
+            ? publicName
+            : `${publicName}.${memberName}`;
         if (localMarked.has(fullName)) continue;
         const signature = memberLines
           .join('\n')
@@ -344,16 +525,16 @@ export function unmarkedReportDependencies(report, entry, markedByEntry) {
           found,
           fullName,
           entry,
-          referencedExperimental(signature, importedExperimental),
+          referencedExperimental(signature, experimentalRefs),
         );
       }
     } else {
-      const body = block.join('\n').slice(top[0].length);
+      const body = block.join('\n').slice(prefixLen);
       recordDependent(
         found,
-        name,
+        publicName,
         entry,
-        referencedExperimental(body, importedExperimental),
+        referencedExperimental(body, experimentalRefs),
       );
     }
   }
@@ -369,7 +550,7 @@ export function unmarkedReportDependencies(report, entry, markedByEntry) {
 /**
  * Exported declarations (or members of exported interfaces/classes) in
  * `packages` that are not `@experimental` even though their public API report
- * references an `@experimental` declaration imported from another entry.
+ * references an `@experimental` declaration (cross-entry or same-entry).
  */
 export function unmarkedExperimentalDependencies(
   root,
@@ -377,31 +558,17 @@ export function unmarkedExperimentalDependencies(
   declarations,
   packages = TYPESCRIPT_PACKAGES,
 ) {
-  const markedByEntry = new Map();
-  for (const { entry, name, marked } of declarations) {
-    if (!marked) continue;
-    let names = markedByEntry.get(entry);
-    if (!names) {
-      names = new Set();
-      markedByEntry.set(entry, names);
-    }
-    names.add(name);
-  }
+  const markedByEntry = markedNamesByEntry(declarations);
   return packages
     .flatMap(({ name: pkg, dir }) => {
-      const reports = packageApiReports(root, read, pkg, dir);
-      const entrySet = new Set(reports.map(report => report.entry));
-      return reports.flatMap(({ entry, text }) => {
-        const sub = entry.startsWith(`${pkg}/`)
-          ? entry.slice(pkg.length + 1)
-          : '';
-        const dash = sub.indexOf('-');
-        const parentEntry =
-          dash > 0 ? `${pkg}/${sub.slice(0, dash)}` : undefined;
-        const effectiveEntry =
-          parentEntry && entrySet.has(parentEntry) ? parentEntry : entry;
-        return unmarkedReportDependencies(text, effectiveEntry, markedByEntry);
-      });
+      const surfaces = packageSurfaceEntries(root, read, pkg, dir);
+      const surfaceByStem = new Map(
+        surfaces.map(surface => [surface.stem, surface]),
+      );
+      const reports = packageApiReports(root, read, pkg, dir, surfaceByStem);
+      return reports.flatMap(({ entry, text }) =>
+        unmarkedReportDependencies(text, entry, markedByEntry),
+      );
     })
     .sort(
       (a, b) =>

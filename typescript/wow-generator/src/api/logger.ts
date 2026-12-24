@@ -22,6 +22,7 @@
  * - `warn` for something it carried on past, but that the user probably did
  *   not intend; `GenerationResult.warnings` counts these calls;
  * - `error` for a failure.
+ * @experimental
  */
 export interface Logger {
   debug(message: string, ...params: unknown[]): void;
@@ -36,9 +37,11 @@ export interface Logger {
  * - `quiet`: warnings and errors only.
  * - `normal`: also `info`, the outcome of the run.
  * - `verbose`: also `debug`, every detail, with timestamps.
+ * @experimental
  */
 export type LogLevel = 'quiet' | 'normal' | 'verbose';
 
+/** @experimental */
 export interface ConsoleLoggerOptions {
   /** Defaults to `normal`. */
   readonly level?: LogLevel;
@@ -59,6 +62,7 @@ function defaultDecorate(): boolean {
  * Details go to `debug`, which only `verbose` prints; the default prints the
  * outcome, warnings and errors, so a warning is not lost among hundreds of
  * detail lines.
+ * @experimental
  */
 export class ConsoleLogger implements Logger {
   private readonly level: LogLevel;
@@ -99,6 +103,7 @@ export class ConsoleLogger implements Logger {
 
 /**
  * Logger that prints nothing.
+ * @experimental
  */
 export class SilentLogger implements Logger {
   debug(): void {}

@@ -1,0 +1,16 @@
+{
+  "packages": ["@ahoo-wang/wow-client", "@ahoo-wang/wow-view-store"],
+  "entries": {
+    "@ahoo-wang/wow-view-engine/spi": ["MetricFunction", "NewFilter"]
+  },
+  "pendingEntries": [
+    "@ahoo-wang/wow-view-engine",
+    "@ahoo-wang/wow-view-engine/react",
+    "@ahoo-wang/wow-view-engine/react-router",
+    "@ahoo-wang/wow-view-engine/testing",
+    "@ahoo-wang/wow-view-engine/ui",
+    "@ahoo-wang/wow-view-engine/ui/dashboard",
+    "@ahoo-wang/wow-view-engine/ui/embed",
+    "@ahoo-wang/wow-view-engine/ui/workbench"
+  ]
+}

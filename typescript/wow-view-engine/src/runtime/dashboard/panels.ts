@@ -149,6 +149,7 @@ export function blocksBoard(issues: readonly Issue[]): boolean {
  * a save would write it unseen. A panel's own findings stay the panel's to
  * say, each in its own frame. One reading, so the workbench, an embed that
  * builds and a host drawing its own board say the same.
+ * @experimental
  */
 export function boardFindings(state: {
   issues: readonly Issue[];
