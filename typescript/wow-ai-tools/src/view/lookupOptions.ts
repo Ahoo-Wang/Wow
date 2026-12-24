@@ -210,6 +210,91 @@ async function resolveDataFieldIds(
   });
 }
 
+/** Builds a `mode: "static_options"` lookup payload with case-insensitive query filtering. */
+export function buildStaticOptionsResponse<
+  T extends {
+    readonly value: string | number | boolean;
+    readonly label: string;
+  },
+>(params: {
+  readonly meta: Readonly<Record<string, unknown>>;
+  readonly field: string;
+  readonly options: readonly T[];
+  readonly query: string;
+  readonly limit: number;
+  readonly labelOf?: (option: T) => string;
+  readonly formatItem?: (option: T, label: string) => unknown;
+}): ToolJsonObject {
+  const needle = params.query.trim().toLowerCase();
+  const items = params.options
+    .map(option => ({
+      option,
+      label: params.labelOf ? params.labelOf(option) : option.label,
+    }))
+    .filter(
+      ({ option, label }) =>
+        needle === '' ||
+        label.toLowerCase().includes(needle) ||
+        String(option.value).toLowerCase().includes(needle),
+    )
+    .slice(0, params.limit)
+    .map(({ option, label }) =>
+      params.formatItem
+        ? params.formatItem(option, label)
+        : { value: option.value, label },
+    );
+  return toToolJsonObject({
+    ok: true,
+    ...params.meta,
+    field: params.field,
+    mode: 'static_options',
+    items,
+    nextCursor: null,
+  });
+}
+
+/** Searches a `valueCandidates` source and formats its `mode: "value_candidates"` response. */
+export async function buildValueCandidatesResponse(params: {
+  readonly meta: Readonly<Record<string, unknown>>;
+  readonly field: string;
+  readonly search: () => Promise<{
+    readonly complete: boolean;
+    readonly values: readonly {
+      readonly value: unknown;
+      readonly count: number;
+    }[];
+  }>;
+  readonly scope: Parameters<typeof withheldSafeError>[1];
+  readonly limit: number;
+  readonly signal: AbortSignal;
+}): Promise<ToolJsonObject> {
+  const read = await withheldSafeError(
+    params.search,
+    params.scope,
+    params.signal,
+  );
+  if ('error' in read) return read.error;
+  const found = read.value;
+  return toToolJsonObject({
+    ok: true,
+    ...params.meta,
+    field: params.field,
+    mode: 'value_candidates',
+    complete: found.complete,
+    values: found.values.slice(0, params.limit).map(item => ({
+      value: item.value,
+      count: item.count,
+    })),
+    ...(!found.complete
+      ? {
+          warnings: [
+            'Value candidates are incomplete (complete: false); pass a narrower query string to search for specific values.',
+          ],
+        }
+      : {}),
+  });
+}
+
 function buildStaticOptionsPayload(
   target: DataFieldLookupTarget,
   fieldDef: FieldDefinition,
@@ -218,28 +303,13 @@ function buildStaticOptionsPayload(
   limit: number,
 ): ToolJsonObject {
   const { engine, words, hostWords } = target;
-  const needle = query.trim().toLowerCase();
-  const items = (fieldDef.options ?? [])
-    .filter(
-      option =>
-        needle === '' ||
-        resolveText(option.label, words, hostWords, engine)
-          .toLowerCase()
-          .includes(needle) ||
-        String(option.value).toLowerCase().includes(needle),
-    )
-    .slice(0, limit)
-    .map(option => ({
-      value: option.value,
-      label: resolveText(option.label, words, hostWords, engine),
-    }));
-  return toToolJsonObject({
-    ok: true,
-    ...lookupSourceMeta(target),
+  return buildStaticOptionsResponse({
+    meta: lookupSourceMeta(target),
     field: fieldName,
-    mode: 'static_options',
-    items,
-    nextCursor: null,
+    options: fieldDef.options ?? [],
+    query,
+    limit,
+    labelOf: option => resolveText(option.label, words, hostWords, engine),
   });
 }
 
@@ -371,32 +441,15 @@ export async function lookupFromDataField(
 
   const candidateSource = runtime?.valueCandidates(fieldName) ?? null;
   if (runtime && candidateSource) {
-    const read = await withheldSafeError(
-      () => candidateSource.search(query, { signal }),
-      target.board
+    return buildValueCandidatesResponse({
+      meta,
+      field: fieldName,
+      search: () => candidateSource.search(query, { signal }),
+      scope: target.board
         ? { boardOf: engine, board: target.board, panel: runtime }
         : { view: runtime },
+      limit,
       signal,
-    );
-    if ('error' in read) return read.error;
-    const found = read.value;
-    return toToolJsonObject({
-      ok: true,
-      ...meta,
-      field: fieldName,
-      mode: 'value_candidates',
-      complete: found.complete,
-      values: found.values.slice(0, limit).map(item => ({
-        value: item.value,
-        count: item.count,
-      })),
-      ...(!found.complete
-        ? {
-            warnings: [
-              'Value candidates are incomplete (complete: false); pass a narrower query string to search for specific values.',
-            ],
-          }
-        : {}),
     });
   }
 
