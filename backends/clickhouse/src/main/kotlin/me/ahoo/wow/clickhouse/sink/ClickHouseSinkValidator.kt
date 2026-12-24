@@ -14,6 +14,8 @@
 package me.ahoo.wow.clickhouse.sink
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.spi.sink.SinkCheckpoints
+import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 
 /**
  * Validates a [ClickHouseSink]'s tables, views, formats, engines, TTLs and flat-view lineage against [schema].
@@ -35,6 +37,34 @@ internal class ClickHouseSinkValidator(
     private var flatViewIssue: Map<String, Any?>? = null
 
     fun healthIssues(): Map<String, Any?> = flatViewIssue?.let { mapOf(ClickHouseSink.FLAT_VIEW_ISSUE to it) } ?: emptyMap()
+
+    /**
+     * Refuses preparation when any table or materialized view holding log rows (everything in
+     * [ClickHouseSinkSchema.expected] except `_state_flat`, which holds no rows of its own) is missing while a
+     * checkpoint of this sink generation ([processor]) has already advanced past `0`: the destination was removed under
+     * the sink and must not be recreated empty.
+     */
+    suspend fun checkNotRemoved(
+        processor: String,
+        sinkCheckpoints: SinkCheckpoints?,
+        cause: Throwable? = null,
+    ) {
+        if (sinkCheckpoints == null) return
+        val missing = schema.expected
+            .filter { it.name != schema.stateFlat }
+            .map { it.name }
+            .filter { statements.comment(schema.database, it) == null }
+        if (missing.isEmpty()) return
+        if (sinkCheckpoints.hasAdvanced(schema.type, processor)) {
+            throw SinkDestinationRemovedException(
+                "The ClickHouse sink destination(s) of ${schema.type} in ${schema.database} were removed " +
+                    "(${missing.joinToString(", ")}) after checkpoints of $processor advanced past 0, and are not " +
+                    "recreated empty. Raise the sink generation (wow.clickhouse.sink.generation) and restart the " +
+                    "nodes to fill the warehouse again from the log.",
+                cause,
+            )
+        }
+    }
 
     /** Refuses any expected table or view whose comment declares a format other than [ClickHouseSinkSchema.FORMAT]. */
     suspend fun checkFormats() {

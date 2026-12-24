@@ -24,6 +24,7 @@ import me.ahoo.wow.api.subscribe.UnrecoverableHandlingException
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.transport.TransportRefusedException
@@ -130,7 +131,8 @@ class FailureClassification(
  *
  * - [FailureClass.SYSTEMIC], a downstream that is down: a store a port could not reach ([StorageUnavailableException],
  *   or a command or call answered `wow.storage.unavailable`), a peer a client reached no node of
- *   (`wow.peer.unavailable`), and a transport it could not reach ([TransportUnavailableException]).
+ *   (`wow.peer.unavailable`), a transport it could not reach ([TransportUnavailableException]), and a sink whose
+ *   destination table, view or index was removed under an advanced checkpoint ([SinkDestinationRemovedException]).
  * - [FailureClass.BACKPRESSURE], a downstream that is up but overloaded: a store that did not admit the call
  *   ([StorageBusyException], a query store's bulkhead or a server at its capacity; checked before the
  *   [StorageUnavailableException] it is a kind of), and a command or call answered `wow.command.busy`,
@@ -165,7 +167,10 @@ internal object BuiltInFailures : FailureClassifier {
         is TransportRefusedException,
         is UnrecoverableHandlingException,
         -> FailureClass.UNRECOVERABLE
-        is StorageUnavailableException, is TransportUnavailableException -> FailureClass.SYSTEMIC
+        is StorageUnavailableException,
+        is TransportUnavailableException,
+        is SinkDestinationRemovedException,
+        -> FailureClass.SYSTEMIC
         else -> null
     }
 }

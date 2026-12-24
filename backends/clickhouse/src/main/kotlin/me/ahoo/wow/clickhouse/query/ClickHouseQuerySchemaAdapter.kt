@@ -18,6 +18,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.schema.AbsentValues
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
@@ -73,6 +74,8 @@ internal class ClickHouseQuerySchemaAdapter(
     } catch (error: CancellationException) {
         throw error
     } catch (error: QuerySchemaException) {
+        throw error
+    } catch (error: QueryDatasetUnavailableException) {
         throw error
     } catch (error: Exception) {
         throw QuerySchemaUnavailableException("Failed to resolve ClickHouse dataset [${dataset.name}].", error)

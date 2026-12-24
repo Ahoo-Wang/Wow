@@ -86,6 +86,16 @@ class ClickHouseDatasetSources(
         .filterValues { it.size == 1 }
         .mapValues { it.value.single() }
 
+    /**
+     * For each unambiguous Sink table or view of [manifest] in [database], its owning aggregate type and the backing
+     * tables or materialized views that feed it.
+     */
+    private val lineages: Map<String, SinkTableLineage> = sinkTables.types
+        .flatMap { lineageOf(sinkTables.schemaOf(it)) }
+        .groupBy({ it.first }, { it.second })
+        .filterValues { it.size == 1 }
+        .mapValues { it.value.single() }
+
     override fun sourceOf(dataset: QueryDataset): QueryDatasetSource? {
         val storage = ClickHouseDatasetStorage.of(dataset, database)
         return if (storage.database == database) tables[storage.table] else null
@@ -97,6 +107,45 @@ class ClickHouseDatasetSources(
      */
     internal fun provisionalTable(storage: ClickHouseDatasetStorage): ProvisionalSinkTable? =
         if (storage.database == database) provisionalTables[storage.table] else null
+
+    /**
+     * The owning aggregate type and backing Sink objects of [storage], or `null` when [storage] is not a Sink table of
+     * [manifest] in [database].
+     */
+    internal fun lineage(storage: ClickHouseDatasetStorage): SinkTableLineage? =
+        if (storage.database == database) lineages[storage.table] else null
+
+    private fun lineageOf(schema: ClickHouseSinkSchema): List<Pair<String, SinkTableLineage>> {
+        val type = schema.type
+        return listOf(
+            schema.stateFlat to SinkTableLineage(
+                type,
+                alwaysBacking = listOf(schema.state),
+                historyBacking = listOf(schema.stateEvents, schema.stateView),
+            ),
+            schema.state to SinkTableLineage(
+                type,
+                alwaysBacking = emptyList(),
+                historyBacking = listOf(schema.stateEvents, schema.stateView),
+            ),
+            schema.stateEvents to SinkTableLineage(type, alwaysBacking = emptyList(), historyBacking = emptyList()),
+            schema.events to SinkTableLineage(
+                type,
+                alwaysBacking = listOf(schema.stateEvents, schema.eventsView),
+                historyBacking = emptyList(),
+            ),
+            schema.stateView to SinkTableLineage(
+                type,
+                alwaysBacking = listOf(schema.stateEvents, schema.state),
+                historyBacking = emptyList(),
+            ),
+            schema.eventsView to SinkTableLineage(
+                type,
+                alwaysBacking = listOf(schema.stateEvents, schema.events),
+                historyBacking = emptyList(),
+            ),
+        )
+    }
 
     private fun provisionalTablesOf(schema: ClickHouseSinkSchema): List<Pair<String, ClickHouseTable>> {
         val stateColumns =
@@ -198,6 +247,12 @@ class ClickHouseDatasetSources(
     }
 
     override fun toString(): String = "ClickHouseDatasetSources($database, ${tables.keys})"
+
+    internal data class SinkTableLineage(
+        val type: AggregateType,
+        val alwaysBacking: List<String>,
+        val historyBacking: List<String>,
+    )
 
     internal companion object {
         const val STATE = "state"

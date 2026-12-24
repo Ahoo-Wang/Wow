@@ -30,6 +30,7 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.policy.GovernedAccessPolicy
 import me.ahoo.wow.query.policy.GovernedAggregates
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
@@ -54,6 +55,10 @@ class ClickHouseSinks internal constructor(
     private val governed: GovernedAggregates? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val catalogRefreshEvery: Duration = ClickHouseSink.DEFAULT_CATALOG_REFRESH,
+    /** The subscription processor name of this sink's generation. */
+    private val processor: String = processorOf(ClickHouseSinkProvider.DEFAULT_GENERATION),
+    /** Host checkpoint lookup, used to refuse recreating tables or views removed under an advanced checkpoint. */
+    private val sinkCheckpoints: SinkCheckpoints? = null,
 ) : AutoCloseable {
     private val tables = SinkTables(manifest, options)
     private val versionChecked = AtomicBoolean(false)
@@ -91,6 +96,8 @@ class ClickHouseSinks internal constructor(
                 checkServerVersion = { ClickHouseServerVersion.checkOnce(versionChecked, statements::serverVersion) },
                 includeClientFacts = options.includeClientFacts,
                 catalogRefreshEvery = catalogRefreshEvery,
+                processor = processor,
+                sinkCheckpoints = sinkCheckpoints,
             )
         }
     }

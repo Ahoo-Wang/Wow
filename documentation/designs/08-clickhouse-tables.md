@@ -17,6 +17,7 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 - **数字另存一份原文**：ClickHouse 的 JSON 函数把数字读成 `Float64`，多的位数就丢了。状态顶层的数字以文本存进 `state_numbers`，精确数的列从那里取。
 - **列名只由属性自己决定**，分析师的 SQL 与数据集都按列名引用，加一个属性或访问属性不能让别的列改名。属性名（或去掉开头的 `state_` 之后）是 Wow 的列名，或以 `access_`、`wow_` 开头的，前面加 `state_`；Wow 以后给 `_state` 加列，一律以 `wow_` 开头。守 `FlatColumnsTest` `FlatColumnSpellingsTest`。
 - **格式号写在每张表与视图的注释里**（`wow-sink-format:1`），对不上就拒写；`ddl: none` 下也在首次写入前核对一次，遇到其他格式同样拒写，但不检查缺少注释或其余结构。同一格式里只加有默认值的列，`ddl: auto` 就地补上。
+- **已推进检查点下被删的表与物化视图不重建为空**：表先于检查点存在，本代任一分区检查点大于 0 时，`_state_events`、`_state`、`_events`、`_state_mv`、`_events_mv` 缺一即以 `SinkDestinationRemovedException` 暂停分区，依赖它的数据集答 409（以 `EXISTS TABLE` 区分缺失与无权限，无权限视为存在）；`_state_flat` 与 `wow_catalog` 不存日志行，`auto` 仍重建。守 `ClickHouseRemovedTableIntegrationTest` `RemovedSinkDestinationTest`。
 
 ### Sink 只写一张基表，其余由物化视图生成
 

@@ -110,4 +110,4 @@ A sink is a subscription that copies commits out of the service:
 | ClickHouse | The warehouse: every commit of every aggregate, from which the current state and one row per event are derived. Datasets are built on it. |
 | Elasticsearch | Copies of snapshots and event streams, for full-text search. |
 
-Sinks follow the same rules as every subscription: checkpoints, at least once with idempotent writes, parking.
+Sinks follow the same rules as every subscription: checkpoints, at least once with idempotent writes, parking. Sinks that prepare destination tables or indices (ClickHouse, Elasticsearch) save no checkpoint above 0 until preparation succeeds, and refuse to recreate a destination removed under an advanced checkpoint (`SinkDestinationRemovedException`, pausing the partition while queries answer `409` `wow.query.dataset-unavailable` until `sink.generation` is raised).

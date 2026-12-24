@@ -110,4 +110,4 @@ Sink 是把提交复制到服务之外的订阅：
 | ClickHouse | 数仓：每个聚合的每次提交，由它推出当前状态和每个事件一行。数据集建立在它上面。 |
 | Elasticsearch | 快照和事件流的副本，用于全文检索。 |
 
-Sink 遵守和所有订阅一样的规则：检查点、至少一次加幂等写入、停放。
+Sink 遵守和所有订阅一样的规则：检查点、至少一次加幂等写入、停放。需要准备目标表或索引的 Sink（ClickHouse、Elasticsearch）在准备成功前不保存大于 0 的检查点，并且拒绝在已推进的检查点下把被删目标重建为空（以 `SinkDestinationRemovedException` 暂停分区，查询应答 `409` `wow.query.dataset-unavailable`，直到调高 `sink.generation`）。

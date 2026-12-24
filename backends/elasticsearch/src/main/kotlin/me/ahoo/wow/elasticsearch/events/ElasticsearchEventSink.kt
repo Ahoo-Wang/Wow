@@ -42,6 +42,8 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.SinkCheckpoints
+import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.state.StateEventRecord
 import tools.jackson.databind.node.ObjectNode
 import java.util.IdentityHashMap
@@ -107,6 +109,10 @@ class ElasticsearchEventSink internal constructor(
     override val maxBatch: Int = DEFAULT_MAX_BATCH,
     /** One-shot advisory server version check run on first preparation. */
     private val checkServerVersion: suspend () -> Unit = {},
+    /** The subscription processor name of this sink's generation, used to check saved checkpoints. */
+    private val processor: String = ElasticsearchEventSinks.PROCESSOR,
+    /** Host checkpoint lookup, used to refuse recreating an index removed under an advanced checkpoint. */
+    private val sinkCheckpoints: SinkCheckpoints? = null,
 ) : Sink,
     AccessStamps,
     PreparableSink {
@@ -476,11 +482,15 @@ class ElasticsearchEventSink internal constructor(
 
     /**
      * The failure of a request that met no alias (deleted under a running node, or never created under `none`). Forgets
-     * that the events index was made sure of: the next write makes sure of it again, which under `auto` creates the pair
-     * afresh.
+     * that the events index was made sure of: under a host checkpoint above `0`, fails as
+     * [SinkDestinationRemovedException] (systemic) so the partition pauses instead of recreating the index empty;
+     * standalone sinks without checkpoints keep the legacy `auto` recreation warning.
      */
-    private fun missingAlias(): IllegalStateException {
+    private suspend fun missingAlias(): IllegalStateException {
         ensured = false
+        if (ddl.checks && sinkCheckpoints?.hasAdvanced(type, processor) == true) {
+            return destinationRemoved()
+        }
         if (ddl.creates) {
             logger.warn {
                 "The Elasticsearch alias [$index] is missing, its index deleted under a running node: ddl auto " +
@@ -491,22 +501,32 @@ class ElasticsearchEventSink internal constructor(
         return IllegalStateException(ElasticsearchIndices.missingAlias(index))
     }
 
+    private fun destinationRemoved(): SinkDestinationRemovedException = SinkDestinationRemovedException(
+        "The Elasticsearch events index [$index] of $type was removed after checkpoints of $processor advanced past " +
+            "0, and is not recreated empty. Raise the store's sink generation (sink.generation) and restart the nodes " +
+            "to fill it again from the log.",
+    )
+
     /**
-     * Makes sure of the events index, once, as the DDL mode says; under `none` again while it does not exist, as a later
-     * version of Wow may make it in another layout.
+     * Makes sure of the events index, once, as the DDL mode says; under `none` again while it does not exist, as a
+     * later version of Wow may make it in another layout; refuses recreating one removed under an advanced checkpoint.
      */
     override suspend fun prepare() {
         checkServerVersion()
         if (ensured) return
         preparation.withLock {
             if (ensured) return
-            ensured = indices.ensure(
+            val result = indices.ensure(
                 index,
                 ElasticsearchEventIndex.KIND,
                 ElasticsearchEventIndex.FORMAT,
                 ElasticsearchEventIndex.DEFINITION,
                 ddl,
-            ) == ElasticsearchIndices.Ensured.PRESENT
+            ) { sinkCheckpoints?.hasAdvanced(type, processor) == true }
+            if (result == ElasticsearchIndices.Ensured.REMOVED) {
+                throw destinationRemoved()
+            }
+            ensured = result == ElasticsearchIndices.Ensured.PRESENT
         }
     }
 

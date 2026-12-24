@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkConfig
 import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.sink.StreamSinks
@@ -78,8 +79,17 @@ class ClickHouseSinkProvider : SinkProvider {
             // Which aggregates an access policy governs, as the host's query engine says: recorded in wow_catalog.
             val governed = GovernedAggregates::class.java.takeIf(config.resources::has)
                 ?.let { config.resources.resource(it, null, config.key) }
+            val sinkCheckpoints = SinkCheckpoints::class.java.takeIf(config.resources::has)
+                ?.let { config.resources.resource(it, null, config.key) }
             val processor = processorOf(config)
-            val sinks = ClickHouseSinks(ClientStatements(client.client), manifest, options(config), governed)
+            val sinks = ClickHouseSinks(
+                ClientStatements(client.client),
+                manifest,
+                options(config),
+                governed,
+                processor = processor,
+                sinkCheckpoints = sinkCheckpoints,
+            )
             sinks.startCatalogRefresh()
             object : StreamSinks {
                 override val processor: String = processor

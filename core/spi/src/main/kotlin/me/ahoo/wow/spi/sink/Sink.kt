@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spi.sink
 
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -110,4 +111,42 @@ interface PreparableSink {
      * and column names only; never raw failure messages or SQL statements). Empty when healthy.
      */
     fun healthIssues(): Map<String, Any?> = emptyMap()
+}
+
+/**
+ * Thrown by a [Sink] when a destination table, materialized view or index it writes into is missing while a checkpoint
+ * of this sink's generation has already advanced past `0`: the destination was removed under the sink and is not
+ * recreated empty. The runtime classifies this as systemic, pausing the partition without parking aggregates, and
+ * reports this class name in health; raise `sink.generation` and restart to rebuild from the log.
+ */
+@InternalWowApi
+class SinkDestinationRemovedException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+/**
+ * Reads the host's sink checkpoints and per-aggregate sink configuration on behalf of a sink or query backend, so each
+ * can tell whether a missing destination table, view or index was removed under an already-advanced checkpoint of the
+ * current generation.
+ */
+@InternalWowApi
+interface SinkCheckpoints {
+    /**
+     * Whether any partition of [type]'s log group holds a saved checkpoint strictly above `0` for the sink subscription
+     * `"$processor.${type.name}"`.
+     */
+    suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean
+
+    /**
+     * The running processor name of the sink of [sinkType] (for example `"clickhouse"` or `"elasticsearch"`) writing
+     * [type] on this node, or `null` when this node does not run that sink for [type].
+     */
+    fun processorOf(type: AggregateType, sinkType: String): String? = null
+
+    /**
+     * Explicit value of the ClickHouse sink's `history.enabled` setting for [type] on this node, or `null` when the
+     * setting is not configured on this node.
+     */
+    fun clickHouseHistory(type: AggregateType): Boolean? = null
 }

@@ -309,8 +309,8 @@ object FrameworkErrors {
             FrameworkCodes.QUERY_DATASET_UNAVAILABLE,
             409,
             "The dataset or model is served but cannot be queried now, for the reason the problem names: it needs " +
-                "revision, its snapshots were removed from their store, or the store's query-data-source does not " +
-                "see its table.",
+                "revision, its snapshots, events index or sink tables were removed from their store, or the store's " +
+                "query-data-source does not see its table.",
         ),
         ErrorManifest(
             FrameworkCodes.QUERY_INDEXES_UNSETTLED,
