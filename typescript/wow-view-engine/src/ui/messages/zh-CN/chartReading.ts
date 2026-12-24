@@ -91,6 +91,8 @@ export const chartReadingZhCN = {
     '共 1 组，最高 {high} {highValue}，最低 {low} {lowValue}。',
   'label.chart.sentence.time':
     '共 {count} 期，从 {first} 到 {last}，{trend}；最高 {high} {highValue}，最低 {low} {lowValue}。',
+  'label.chart.sentence.time-one':
+    '共 1 期，从 {first} 到 {last}，{trend}；最高 {high} {highValue}，最低 {low} {lowValue}。',
   'label.chart.sentence.up': '总体上升',
   'label.chart.sentence.down': '总体下降',
   'label.chart.sentence.flat': '总体持平',
@@ -118,10 +120,14 @@ export const chartReadingZhCN = {
   'label.chart.sentence.gauge': '{value}，刻度从 {min} 到 {max}。',
   'label.chart.sentence.funnel':
     '共 {count} 段，从 {first} {firstValue} 到 {last} {lastValue}，总转化 {overall}。',
+  'label.chart.sentence.funnel-one':
+    '共 1 段，从 {first} {firstValue} 到 {last} {lastValue}，总转化 {overall}。',
   'label.chart.sentence.funnel-drop':
     '流失最多在 {from} → {to}：{drop}（{rate}）。',
   'label.chart.sentence.candlestick':
     '共 {count} 期，{first} 至 {last}：开 {open}，收 {close}；最高 {high}，最低 {low}。',
+  'label.chart.sentence.candlestick-one':
+    '共 1 期，{first} 至 {last}：开 {open}，收 {close}；最高 {high}，最低 {low}。',
   'label.chart.sentence.gauge-target':
     '{value}，达成目标 {target} 的 {share}。',
   'label.chart.sentence.profile-metric':
@@ -129,10 +135,13 @@ export const chartReadingZhCN = {
   'label.chart.sentence.profile-join': '；',
   'label.chart.sentence.profile-readings': '{readings}。',
   'label.chart.sentence.profiles': '共 {count} 组，{metrics} 个指标。',
+  'label.chart.sentence.profiles-one': '共 1 组，{metrics} 个指标。',
   'label.chart.sentence.sankey': '共 {count} 条流向，最大 {high} {highValue}。',
   'label.chart.sentence.sankey-one': '共 1 条流向，最大 {high} {highValue}。',
   'label.chart.sentence.themeRiver':
     '{streams} 条河流，共 {count} 期，从 {first} 到 {last}，{trend}。',
+  'label.chart.sentence.themeRiver-one':
+    '{streams} 条河流，共 1 期，从 {first} 到 {last}，{trend}。',
   'label.chart.column.category': '类别',
   'label.chart.column.value': '数值',
   'label.chart.column.direction': '涨跌',

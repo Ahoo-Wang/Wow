@@ -121,6 +121,8 @@ export const chartReadingMessages = {
     '1 group; highest {high}, {highValue}; lowest {low}, {lowValue}.',
   'label.chart.sentence.time':
     '{count} periods from {first} to {last}, {trend}; highest {high}, {highValue}; lowest {low}, {lowValue}.',
+  'label.chart.sentence.time-one':
+    '1 period from {first} to {last}, {trend}; highest {high}, {highValue}; lowest {low}, {lowValue}.',
   'label.chart.sentence.up': 'rising overall',
   'label.chart.sentence.down': 'falling overall',
   'label.chart.sentence.flat': 'about level overall',
@@ -160,11 +162,15 @@ export const chartReadingMessages = {
   'label.chart.sentence.gauge': '{value} on a scale from {min} to {max}.',
   'label.chart.sentence.funnel':
     '{count} stages from {first}, {firstValue}, to {last}, {lastValue}; {overall} overall.',
+  'label.chart.sentence.funnel-one':
+    '1 stage from {first}, {firstValue}, to {last}, {lastValue}; {overall} overall.',
   // Run on after the sentence above, so it carries the space between.
   'label.chart.sentence.funnel-drop':
     ' The largest drop is from {from} to {to}: {drop} ({rate}).',
   'label.chart.sentence.candlestick':
     '{count} periods, from {first} to {last}; opened at {open}, closed at {close}; highest {high}, lowest {low}.',
+  'label.chart.sentence.candlestick-one':
+    '1 period, from {first} to {last}; opened at {open}, closed at {close}; highest {high}, lowest {low}.',
   'label.chart.sentence.gauge-target':
     '{value}, {share} of the target {target}.',
   'label.chart.sentence.profile-metric':
@@ -172,11 +178,14 @@ export const chartReadingMessages = {
   'label.chart.sentence.profile-join': '. ',
   'label.chart.sentence.profile-readings': ' {readings}.',
   'label.chart.sentence.profiles': '{count} groups across {metrics} metrics.',
+  'label.chart.sentence.profiles-one': '1 group across {metrics} metrics.',
   'label.chart.sentence.sankey':
     '{count} flows; the largest {high}, {highValue}.',
   'label.chart.sentence.sankey-one': '1 flow; the largest {high}, {highValue}.',
   'label.chart.sentence.themeRiver':
     '{streams} streams over {count} periods from {first} to {last}, {trend}.',
+  'label.chart.sentence.themeRiver-one':
+    '{streams} streams over 1 period from {first} to {last}, {trend}.',
   'label.chart.column.category': 'Category',
   'label.chart.column.value': 'Value',
   'label.chart.column.direction': 'Direction',

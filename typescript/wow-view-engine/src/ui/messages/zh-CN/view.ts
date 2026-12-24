@@ -187,8 +187,12 @@ export const viewZhCN = {
   'runtime.query.queue-full': '同时查询太多，过一会儿再试。',
   'runtime.query.too-many-nodes':
     '这些条件组成的查询有 {count} 个节点，数据源最多收 {max} 个。请删掉一些条件。',
+  'runtime.query.too-many-nodes-one':
+    '这些条件组成的查询有 1 个节点，数据源最多收 {max} 个。请删掉一些条件。',
   'runtime.query.too-many-values':
     '有一个条件列了 {count} 个值，数据源一个条件最多收 {max} 个。',
+  'runtime.query.too-many-values-one':
+    '有一个条件列了 1 个值，数据源一个条件最多收 {max} 个。',
   'runtime.summary.page-only': '合计查询失败，表尾只汇总了本页的行。',
   'runtime.kanban.counts-unavailable':
     '各栏的条数没取到，栏头只写已载入的张数。',

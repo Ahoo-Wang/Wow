@@ -97,7 +97,7 @@ describe('RecordKanban in the workbench', () => {
     const lead = await lane('Lead, 3 records');
     expect(within(lead).getByText('3')).toBeTruthy();
     expect(cardTitles(lead)).toEqual(['d-1', 'd-2']);
-    const won = await lane('Won, 1 records');
+    const won = await lane('Won, 1 record');
     expect(within(won).getByText('Won').closest('[data-tone]')).toHaveProperty(
       'dataset.tone',
       'success',
@@ -158,7 +158,7 @@ describe('RecordKanban in the workbench', () => {
       within(lead).queryByRole('button', { name: /^Load more/ }),
     ).toBeNull();
     // The other lanes never moved.
-    expect(cardTitles(await lane('Won, 1 records'))).toEqual(['d-4']);
+    expect(cardTitles(await lane('Won, 1 record'))).toEqual(['d-4']);
   });
 
   it('loads the next cards when a lane is scrolled to its end', async () => {
@@ -215,13 +215,13 @@ describe('RecordKanban in the workbench', () => {
         name: 'Lost',
       }),
     );
-    expect(cardTitles(await lane('Lost, 1 records'))).toEqual(['d-1']);
+    expect(cardTitles(await lane('Lost, 1 record'))).toEqual(['d-1']);
     expect(await lane('Lead, 2 records')).toBeTruthy();
   });
 
   it('folds a lane away from the kanban settings, and asks again', async () => {
     open();
-    await lane('Won, 1 records');
+    await lane('Won, 1 record');
     fireEvent.click(screen.getByRole('button', { name: 'Kanban settings' }));
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Won' }));
     await waitFor(() =>
@@ -469,7 +469,7 @@ describe('the kanban settings', () => {
       ],
     });
     open(dealsKanban, DEALS, undefined, definition);
-    await lane('Won, 1 records');
+    await lane('Won, 1 record');
     await userEvent.click(
       screen.getByRole('button', { name: 'Kanban settings' }),
     );
@@ -479,7 +479,7 @@ describe('the kanban settings', () => {
       expect(screen.queryByRole('region', { name: /^Won/ })).toBeNull(),
     );
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Won' }));
-    expect(await lane('Won, 1 records')).toBeTruthy();
+    expect(await lane('Won, 1 record')).toBeTruthy();
 
     await userEvent.click(
       await screen.findByRole('combobox', { name: 'Lanes by' }),

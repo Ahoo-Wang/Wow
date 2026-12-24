@@ -59,8 +59,12 @@ export const datasetMessages = {
   'label.dataset.access.scoped': 'Showing data within your access scope.',
   'label.dataset.access.masked':
     'Some sensitive fields are masked for your account ({count}).',
+  'label.dataset.access.masked-one':
+    '1 sensitive field is masked for your account.',
   'label.dataset.access.scoped-and-masked':
-    'Showing data within your access scope; {count} sensitive field(s) are masked.',
+    'Showing data within your access scope; {count} sensitive fields are masked.',
+  'label.dataset.access.scoped-and-masked-one':
+    'Showing data within your access scope; 1 sensitive field is masked.',
   'label.dataset.access.masked-column': 'Masked column: {column}',
   'label.dataset.access.join-mask':
     'Related {source} columns masked when outside your scope: {columns}',
