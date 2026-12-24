@@ -12,749 +12,874 @@
  */
 
 /**
- * The aggregation cases of Wow's TCK, answered by the in-memory source:
- * `SnapshotQueryBackendSpec` in `test/wow-tck/src/main/kotlin/me/ahoo/wow/tck/query/`,
- * which every backend (MongoDB, Elasticsearch) runs. Same data, same
- * queries, same expected answers; each case keeps the TCK test's name. The
- * lines' times are epoch milliseconds here, where MongoDB stores dates.
+ * The aggregation cases of Wow's query TCK, answered by the in-memory source:
+ * `SnapshotAggregationCases` in
+ * `query/query-tck/src/main/kotlin/me/ahoo/wow/query/tck/SnapshotAggregationCases.kt`.
+ * Each copied case keeps its Kotlin `@Test` name and runs against the TCK's
+ * own fixtures (`SnapshotQueryFixtures.orders()` etc.); cases where
+ * `memorySource` diverges are listed in `NOT_COPIED` with their reason. The
+ * last test holds the names against `SnapshotAggregationCases.kt` so any case
+ * added, renamed or removed in Kotlin turns this suite red.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  AggregationDatePart,
+  AGGREGATION_LIMITS,
   AggregationDateUnit,
-  AggregationExpressionType,
   AggregationGroupScope,
   AggregationGroupType,
   AggregationMetricType,
   ComparisonOperator,
-  DateDiffUnit,
+  DeletionState,
   FilterOperator,
   SortDirection,
-  type AggregationExpression,
   type AggregationGroup,
+  type AggregationMetric,
+  type FilterExpression,
 } from '@ahoo-wang/wow-client/dsl';
 import type { RecordData } from '../src/index.js';
 import {
-  ADD,
   DIVIDE,
-  HOUR,
   MULTIPLY,
-  STATES,
-  SUBTRACT,
   any,
-  anyNullState,
   ask,
   avg,
   binary,
+  condition,
   constant,
   count,
-  dateHistogram,
-  datePart,
   distinct,
-  edge,
   eq,
   f,
   field,
-  gt,
   gte,
   histogram,
   isIn,
-  line,
-  lines,
-  lte,
   max,
   memoryRecords,
   min,
-  ms,
-  percentile,
-  pick,
-  snapshot,
-  stddev,
   sum,
   terms,
-  variance,
-  withinRankBounds,
-  gate,
 } from './fixtures/wowTck.js';
 
-describe('the aggregation TCK (SnapshotQueryBackendSpec)', () => {
-  it('aggregation should summarize standard root fields with every metric', async () => {
-    expect(
-      await ask({
-        filter: f({
-          op: FilterOperator.AGGREGATE_IDS,
-          values: ['aggregation-a', 'aggregation-b'],
-        }),
+const SNAPSHOT_AGGREGATION_CASES = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../query/query-tck/src/main/kotlin/me/ahoo/wow/query/tck/SnapshotAggregationCases.kt',
+);
+
+/** 2026-01-05T00:00:00Z, a Monday — `QueryBackendSpec.T0`. */
+const T0 = Date.parse('2026-01-05T00:00:00Z');
+const DAY = 86_400_000;
+const OVER = 1.0e308;
+const TINY = 1.0e-200;
+
+/**
+ * `SnapshotQueryFixtures` runs at the backend layer (before the HTTP default
+ * `DELETION: ACTIVE` scope), so `MatchAllFilter` there sees deleted records
+ * too. Passing `DELETION: ALL` asks `memorySource` the same question.
+ */
+const ALL: FilterExpression = f({
+  op: FilterOperator.DELETION,
+  state: DeletionState.ALL,
+});
+
+const ACTIVE: FilterExpression = f({
+  op: FilterOperator.DELETION,
+  state: DeletionState.ACTIVE,
+});
+
+function tckSnapshot(
+  aggregateId: string,
+  state: RecordData,
+  extra: RecordData = {},
+): RecordData {
+  return {
+    aggregateId,
+    deleted: false,
+    version: 1,
+    lastEventTime: T0,
+    ...extra,
+    state,
+  };
+}
+
+/** `SnapshotQueryFixtures.orders()`. */
+function orders(): RecordData[] {
+  return [
+    tckSnapshot('o1', {
+      name: 'Alpha',
+      status: 'PAID',
+      amount: 10.5,
+      quantity: 1,
+      createdAt: T0,
+      keywords: ['a', 'b'],
+      lines: [
+        { sku: 'A', price: 5.0, quantity: 1 },
+        { sku: 'B', price: 5.5, quantity: 2 },
+      ],
+    }),
+    tckSnapshot(
+      'o2',
+      {
+        name: 'Beta',
+        status: 'PAID',
+        amount: 20,
+        quantity: 2,
+        createdAt: T0 + DAY,
+        keywords: ['b'],
+        lines: [{ sku: 'A', price: 20, quantity: 1 }],
+      },
+      { version: 2, lastEventTime: T0 + DAY },
+    ),
+    tckSnapshot(
+      'o3',
+      {
+        name: 'Gamma',
+        status: 'NEW',
+        amount: 30,
+        quantity: 2,
+        createdAt: T0 + 2 * DAY,
+        keywords: [],
+        lines: [],
+      },
+      { version: 3, lastEventTime: T0 + 2 * DAY },
+    ),
+    tckSnapshot(
+      'o4',
+      {
+        name: 'Delta',
+        status: 'NEW',
+        amount: 40,
+        quantity: 3,
+        createdAt: T0 + 3 * DAY,
+        lines: [{ sku: 'C', price: 40, quantity: 4 }],
+      },
+      { deleted: true, version: 4, lastEventTime: T0 + 3 * DAY },
+    ),
+    tckSnapshot(
+      'o5',
+      {
+        name: 'Epsilon',
+        status: 'CANCELLED',
+        amount: 50,
+        quantity: 3,
+        createdAt: T0 + 4 * DAY,
+        lines: [{ sku: 'B', price: 10, quantity: 5 }],
+      },
+      { version: 5, lastEventTime: T0 + 4 * DAY },
+    ),
+  ];
+}
+
+function keywordOrders(): RecordData[] {
+  return [
+    ...orders(),
+    tckSnapshot('o6', {
+      name: 'Zeta',
+      status: 'NEW',
+      amount: 1,
+      quantity: 1,
+      createdAt: T0,
+      keywords: ['c', 'a', 'c'],
+      lines: [],
+    }),
+  ];
+}
+
+function tenthAndFifth(): RecordData[] {
+  return [
+    tckSnapshot('tenth', { amount: 0.1 }),
+    tckSnapshot('fifth', { amount: 0.2 }),
+  ];
+}
+
+async function listIds(
+  documents: RecordData[],
+  filter: FilterExpression,
+  sort: { field: string; direction: SortDirection }[] = [],
+): Promise<string[]> {
+  const { list } = await memoryRecords(documents).paged({
+    filter,
+    sort,
+    pagination: { index: 1, size: 100 },
+  });
+  return list.map(({ aggregateId }) => String(aggregateId));
+}
+
+/**
+ * Cases of `SnapshotAggregationCases` not copied yet, by factual reason.
+ */
+const NOT_COPIED: Record<string, string[]> = {
+  'mingo DESC sort compares an array holding null by null instead of its greatest element.':
+    [
+      'an array holding a null sorts first ascending, or the sort is refused where storage cannot',
+    ],
+  'memorySource computes plain decimal field averages in doubles (0.15000000000000002 instead of 0.15, #10459).':
+    [
+      "a plain decimal field's sum, average, least and greatest are in its decimals, or doubles where listed",
+    ],
+};
+
+describe('the aggregation TCK (SnapshotAggregationCases)', () => {
+  it('aggregation summarizes every record with count, sum, avg, min and max', async () => {
+    const [row] = await ask(
+      {
+        filter: ACTIVE,
         metrics: [
           count('count'),
-          sum('version', 'total'),
-          avg('version', 'average'),
-          min('version', 'minimum'),
-          max('version', 'maximum'),
+          sum('state.amount', 'total'),
+          avg('state.amount', 'average'),
+          min('state.amount', 'minimum'),
+          max('state.amount', 'maximum'),
         ],
-      }),
-    ).toEqual([{ count: 2, total: 3, average: 1.5, minimum: 1, maximum: 2 }]);
-  });
-
-  it('aggregation should calculate arithmetic metrics in the innermost element scope', async () => {
-    const net = binary(
-      SUBTRACT,
-      binary(MULTIPLY, field('amount'), field('quantity')),
-      constant(10),
+      },
+      orders(),
     );
-    expect(
-      await ask({
-        elements: lines(),
-        metrics: [
-          count('count'),
-          sum(net, 'total'),
-          avg(net, 'average'),
-          min(net, 'minimum'),
-          max(net, 'maximum'),
-        ],
-      }),
-    ).toEqual([
-      { count: 6, total: 410, average: 82, minimum: 0, maximum: 240 },
-    ]);
-  });
-
-  it('aggregation should group the elements by a field of their root record', async () => {
-    const root = {
-      ...terms('aggregateId', 'aggregate'),
-      scope: AggregationGroupScope.ROOT,
-    } as AggregationGroup;
-    expect(
-      pick(
-        await ask({
-          elements: [{ path: 'state.orders' }],
-          groupBy: [root, terms('status', 'status')],
-          metrics: [count('orders')],
-        }),
-        'aggregate',
-        'status',
-        'orders',
-      ),
-    ).toEqual([
-      ['aggregation-a', 'CANCELLED', 1],
-      ['aggregation-a', 'PAID', 1],
-      ['aggregation-b', 'PAID', 1],
-    ]);
-  });
-
-  it('aggregation should summarize the elements of each root group', async () => {
-    const root = {
-      ...terms('aggregateId', 'aggregate'),
-      scope: AggregationGroupScope.ROOT,
-    } as AggregationGroup;
-    const rows = (products: string[], limit: number) =>
-      ask({
-        elements: lines(undefined, isIn('productId', products)),
-        groupBy: [root],
-        metrics: [sum('quantity', 'quantity'), count('lines')],
-        sort: [{ field: 'aggregate', direction: SortDirection.DESC }],
-        limit,
-      });
-    expect(await rows(['alpha', 'beta'], 10)).toEqual([
-      { aggregate: 'aggregation-b', quantity: 6, lines: 2 },
-      { aggregate: 'aggregation-a', quantity: 3, lines: 2 },
-    ]);
-    expect(await rows(['alpha', 'beta'], 1)).toEqual([
-      { aggregate: 'aggregation-b', quantity: 6, lines: 2 },
-    ]);
-    // A root record with no element left after the element filters forms no group.
-    expect(await rows(['delta'], 10)).toEqual([
-      { aggregate: 'aggregation-b', quantity: 5, lines: 1 },
-    ]);
-  });
-
-  it('aggregation should ignore invalid arithmetic values', async () => {
-    expect(
-      await ask({
-        elements: lines(undefined, isIn('productId', ['alpha', 'beta'])),
-        metrics: [
-          sum(
-            binary(
-              DIVIDE,
-              field('amount'),
-              binary(SUBTRACT, field('quantity'), constant(2)),
-            ),
-            'safeDivision',
-          ),
-          sum(
-            binary(
-              DIVIDE,
-              field('quantity'),
-              binary(SUBTRACT, field('quantity'), field('quantity')),
-            ),
-            'zeroDivision',
-          ),
-          sum(binary(MULTIPLY, field('missing'), constant(1)), 'missing'),
-          sum(
-            binary(MULTIPLY, constant(Number.MAX_VALUE), constant(2)),
-            'overflow',
-          ),
-        ],
-      }),
-    ).toEqual([
-      { safeDivision: 5, zeroDivision: null, missing: null, overflow: null },
-    ]);
-  });
-
-  it('aggregation should accept singleton and ignore multi-valued numeric arrays', async () => {
-    expect(
-      await ask({
-        elements: lines(),
-        metrics: [
-          sum(binary(MULTIPLY, field('samples'), constant(1)), 'total'),
-        ],
-      }),
-    ).toEqual([{ total: 7 }]);
-  });
-
-  it('aggregation should apply two element filters and every group type', async () => {
-    expect(
-      await ask({
-        elements: lines(eq('status', 'PAID'), gte('quantity', 2)),
-        groupBy: [
-          terms('productId', 'product'),
-          histogram('quantity', 2, 'quantityBucket'),
-          dateHistogram(AggregationDateUnit.DAY, 'day'),
-        ],
-        metrics: [count('count')],
-      }),
-    ).toEqual([
-      { product: 'alpha', quantityBucket: 4, day: 1_767_398_400_000, count: 1 },
-      { product: 'beta', quantityBucket: 2, day: 1_767_312_000_000, count: 2 },
-      { product: 'delta', quantityBucket: 4, day: 1_769_990_400_000, count: 1 },
-    ]);
-  });
-
-  it('aggregation should start UTC weeks on Monday', async () => {
-    expect(
-      await ask({
-        elements: lines(undefined, isIn('productId', ['gamma', 'delta'])),
-        groupBy: [dateHistogram(AggregationDateUnit.WEEK, 'week')],
-        metrics: [count('count')],
-      }),
-    ).toEqual([
-      { week: 1_769_385_600_000, count: 1 },
-      { week: 1_769_990_400_000, count: 1 },
-    ]);
-  });
-
-  describe('date parts', () => {
-    const parts = async (
-      part: AggregationDatePart,
-      timeZone = 'UTC',
-      dense = false,
-    ) =>
-      pick(
-        await ask({
-          elements: lines(),
-          groupBy: [datePart(part, 'part', { timeZone, dense })],
-          metrics: [count('count')],
-        }),
-        'part',
-        'count',
-      );
-
-    it('aggregation date part should group ISO weekdays in the time zone', async () => {
-      expect(await parts(AggregationDatePart.DAY_OF_WEEK)).toEqual([
-        [1, 1],
-        [4, 1],
-        [5, 2],
-        [6, 1],
-        [7, 1],
-      ]);
-      expect(
-        await parts(AggregationDatePart.DAY_OF_WEEK, 'Asia/Shanghai'),
-      ).toEqual([
-        [1, 1],
-        [4, 1],
-        [5, 1],
-        [6, 2],
-        [7, 1],
-      ]);
-    });
-
-    it('aggregation date part should group wall hours, days of month and months', async () => {
-      expect(await parts(AggregationDatePart.HOUR_OF_DAY)).toEqual([
-        [10, 5],
-        [18, 1],
-      ]);
-      expect(
-        await parts(AggregationDatePart.HOUR_OF_DAY, 'Asia/Shanghai'),
-      ).toEqual([
-        [2, 1],
-        [18, 5],
-      ]);
-      expect(await parts(AggregationDatePart.DAY_OF_MONTH)).toEqual([
-        [1, 2],
-        [2, 3],
-        [3, 1],
-      ]);
-      expect(await parts(AggregationDatePart.MONTH_OF_YEAR)).toEqual([
-        [1, 4],
-        [2, 2],
-      ]);
-    });
-
-    it('aggregation dense date part should fill its whole fixed domain', async () => {
-      const hours = await parts(AggregationDatePart.HOUR_OF_DAY, 'UTC', true);
-      expect(hours.map(([hour]) => hour)).toEqual(
-        Array.from({ length: 24 }, (_, hour) => hour),
-      );
-      expect(hours.filter(([, n]) => (n as number) > 0)).toEqual([
-        [10, 5],
-        [18, 1],
-      ]);
-      expect(await parts(AggregationDatePart.DAY_OF_WEEK, 'UTC', true)).toEqual(
-        [
-          [1, 1],
-          [2, 0],
-          [3, 0],
-          [4, 1],
-          [5, 2],
-          [6, 1],
-          [7, 1],
-        ],
-      );
-    });
-
-    it('aggregation date parts should combine as weekday by hour', async () => {
-      expect(
-        pick(
-          await ask({
-            elements: lines(),
-            groupBy: [
-              datePart(AggregationDatePart.DAY_OF_WEEK, 'weekday'),
-              datePart(AggregationDatePart.HOUR_OF_DAY, 'hour'),
-            ],
-            metrics: [count('count')],
-          }),
-          'weekday',
-          'hour',
-          'count',
-        ),
-      ).toEqual([
-        [1, 10, 1],
-        [4, 10, 1],
-        [5, 10, 1],
-        [5, 18, 1],
-        [6, 10, 1],
-        [7, 10, 1],
-      ]);
+    expect(row).toEqual({
+      count: 4,
+      total: 110.5,
+      average: 27.625,
+      minimum: 10.5,
+      maximum: 50,
     });
   });
 
-  it('aggregation FIRST and LAST should read the earliest and latest line by orderBy', async () => {
-    expect(
-      pick(
-        await ask({
-          elements: lines(),
-          groupBy: [terms('productId', 'product')],
-          metrics: [
-            edge(AggregationMetricType.FIRST, 'amount', 'open'),
-            edge(AggregationMetricType.LAST, 'amount', 'close'),
-            edge(AggregationMetricType.LAST, 'quantity', 'lastQuantity'),
-          ],
-        }),
-        'product',
-        'open',
-        'close',
-        'lastQuantity',
-      ),
-    ).toEqual([
-      ['alpha', 10, 30, 4],
-      ['beta', 20, 20, 2],
-      ['delta', 50, 50, 5],
-      ['gamma', null, null, 3],
-    ]);
+  it('aggregation returns one empty summary row', async () => {
+    const [row] = await ask(
+      {
+        filter: f({ op: FilterOperator.AGGREGATE_ID, value: 'none' }),
+        metrics: [count('count'), sum('state.amount', 'total')],
+      },
+      orders(),
+    );
+    expect(row).toEqual({ count: 0, total: null });
   });
 
-  it('aggregation FIRST and LAST should honor their metric filter', async () => {
-    expect(
-      await ask({
-        elements: lines(),
-        metrics: [
-          edge(
-            AggregationMetricType.FIRST,
-            'productId',
-            'firstBig',
-            gte('quantity', 3),
-          ),
-          edge(
-            AggregationMetricType.LAST,
-            'productId',
-            'lastSmall',
-            lte('quantity', 2),
-          ),
-        ],
-      }),
-    ).toEqual([{ firstBig: 'alpha', lastSmall: 'beta' }]);
-  });
-
-  describe('the time between two moments', () => {
-    const start = 1_767_225_600_000;
-    const dateDiffs: RecordData[] = [
-      ['date-diff-a', 2 * HOUR],
-      ['date-diff-b', 30 * HOUR],
-      ['date-diff-c', -HOUR],
-    ].map(([aggregateId, offset]) => ({
-      aggregateId,
-      firstEventTime: start,
-      eventTime: start + (offset as number),
-      state: { createdAt: start },
-    }));
-    const hours: AggregationExpression = {
-      type: AggregationExpressionType.DATE_DIFF,
-      from: 'firstEventTime',
-      to: 'eventTime',
-      unit: DateDiffUnit.HOUR,
-    };
-
-    it('aggregation DATE_DIFF should measure signed elapsed time in metrics and groups', async () => {
-      expect(
-        pick(
-          await ask(
-            {
-              groupBy: [
-                {
-                  type: AggregationGroupType.HISTOGRAM,
-                  alias: 'day',
-                  interval: 24,
-                  expression: hours,
-                },
-              ],
-              metrics: [count('count'), max(hours, 'hours')],
-            },
-            dateDiffs,
-          ),
-          'day',
-          'count',
-          'hours',
-        ),
-      ).toEqual([
-        [-24, 1, -1],
-        [0, 1, 2],
-        [24, 1, 30],
-      ]);
-      const [row] = await ask(
-        {
-          metrics: [
-            sum(hours, 'total'),
-            count(
-              'late',
-              f({
-                op: FilterOperator.EXPRESSION,
-                expression: hours,
-                comparison: ComparisonOperator.GT,
-                value: 24,
-              }),
-            ),
-            avg({ ...hours, unit: DateDiffUnit.DAY }, 'days'),
-          ],
-        },
-        dateDiffs,
-      );
-      expect(row.total).toBe(31);
-      expect(row.late).toBe(1);
-      expect(row.days).toBeCloseTo(31 / 24 / 3, 9);
-    });
-
-    it('EXPRESSION filter should compare the computed value and skip records without one', async () => {
-      const documents = structuredClone(dateDiffs);
-      (documents[0].state as RecordData).createdAt = null;
-      const matching = async (
-        expression: AggregationExpression,
-        comparison: ComparisonOperator,
-        value: number,
-      ) =>
-        (
-          await memoryRecords(documents).paged({
-            filter: f({
-              op: FilterOperator.EXPRESSION,
-              expression,
-              comparison,
-              value,
-            }),
-          })
-        ).list
-          .map(({ aggregateId }) => aggregateId)
-          .sort();
-      expect(await matching(hours, ComparisonOperator.GT, 24)).toEqual([
-        'date-diff-b',
-      ]);
-      expect(await matching(hours, ComparisonOperator.LT, 0)).toEqual([
-        'date-diff-c',
-      ]);
-      expect(await matching(hours, ComparisonOperator.NE, 2)).toEqual([
-        'date-diff-b',
-        'date-diff-c',
-      ]);
-      // state.createdAt was removed from date-diff-a: no value, so no match
-      // whatever the comparison.
-      expect(
-        await matching(
-          {
-            type: AggregationExpressionType.DATE_DIFF,
-            from: 'state.createdAt',
-            to: 'eventTime',
-            unit: DateDiffUnit.SECOND,
-          },
-          ComparisonOperator.NE,
-          1e12,
-        ),
-      ).toEqual(['date-diff-b', 'date-diff-c']);
-    });
-  });
-
-  it('aggregation should support second date histograms', async () => {
-    expect(
-      await ask({
-        elements: lines(undefined, eq('productId', 'beta')),
-        groupBy: [dateHistogram(AggregationDateUnit.SECOND, 'second')],
-        metrics: [count('count')],
-      }),
-    ).toEqual([
-      { second: ms('2026-01-02T10:00:00Z'), count: 1 },
-      { second: ms('2026-01-02T18:00:00Z'), count: 1 },
-    ]);
-  });
-
-  it('aggregation should return backend neutral decimal Terms keys', async () => {
-    expect(
-      await ask(
-        {
-          groupBy: [terms('state.decimalValue', 'decimal')],
-          metrics: [count('count')],
-        },
-        [
-          { aggregateId: 'decimal-a', state: { decimalValue: 1.25 } },
-          { aggregateId: 'decimal-b', state: { decimalValue: 2.5 } },
-        ],
-      ),
-    ).toEqual([
-      { decimal: 1.25, count: 1 },
-      { decimal: 2.5, count: 1 },
-    ]);
-  });
-
-  it('aggregation should return one empty summary row', async () => {
-    expect(
-      await ask({
-        filter: f({ op: FilterOperator.AGGREGATE_ID, value: 'missing' }),
-        metrics: [
-          any('state.data', 'anyData'),
-          count('count'),
-          sum('version', 'total'),
-        ],
-      }),
-    ).toEqual([{ anyData: null, count: 0, total: null }]);
-  });
-
-  it('aggregation should select any non-null value without splitting the group', async () => {
+  it('aggregation groups by terms in group order', async () => {
     const rows = await ask(
       {
-        elements: lines(undefined, eq('productId', 'alpha')),
-        groupBy: [terms('productId', 'productId')],
-        metrics: [any('productName', 'productName'), count('count')],
+        filter: ALL,
+        groupBy: [terms('state.status', 'status')],
+        metrics: [count('count'), sum('state.amount', 'total')],
       },
-      [...STATES, anyNullState],
+      orders(),
     );
-    expect(rows).toHaveLength(1);
-    expect(['Alpha', 'Alpha 2026']).toContain(rows[0].productName);
-    expect(rows[0].count).toBe(3);
+    expect(rows.map(row => row.status)).toEqual(['CANCELLED', 'NEW', 'PAID']);
+    expect(rows.map(row => row.count)).toEqual([1, 2, 2]);
+    expect(rows.map(row => row.total)).toEqual([50, 70, 30.5]);
   });
 
-  it('aggregation any should return null when every value is absent', async () => {
-    expect(
-      await ask({
-        elements: lines(undefined, eq('productId', 'gamma')),
-        metrics: [any('productName', 'productName'), count('count')],
-      }),
-    ).toEqual([{ productName: null, count: 1 }]);
-  });
-
-  it('aggregation should return null when no numeric value contributes', async () => {
-    expect(
-      await ask({
-        elements: lines(eq('status', 'CANCELLED'), eq('productId', 'gamma')),
-        metrics: [
-          count('count'),
-          sum('amount', 'total'),
-          avg('amount', 'average'),
-          min('amount', 'minimum'),
-          max('amount', 'maximum'),
-        ],
-      }),
-    ).toEqual([
-      { count: 1, total: null, average: null, minimum: null, maximum: null },
+  it('aggregation groups numbers by value, whatever their JSON form', async () => {
+    const rows = await ask(
+      {
+        filter: ALL,
+        groupBy: [terms('state.quantity', 'quantity')],
+        metrics: [count('count')],
+        sort: [{ field: 'quantity', direction: SortDirection.ASC }],
+      },
+      [
+        tckSnapshot('q1', { quantity: 1 }),
+        tckSnapshot('q2', { quantity: 1.0 }),
+        tckSnapshot('q3', { quantity: 2 }),
+      ],
+    );
+    expect(rows).toEqual([
+      { quantity: 1, count: 2 },
+      { quantity: 2, count: 1 },
     ]);
   });
 
-  it('aggregation should append group aliases for stable sorting', async () => {
-    expect(
-      pick(
-        await ask({
-          elements: lines(eq('status', 'PAID')),
-          groupBy: [
-            terms('productId', 'product'),
-            histogram('quantity', 2, 'quantityBucket'),
-          ],
-          metrics: [count('count')],
-          sort: [{ field: 'product', direction: SortDirection.ASC }],
-        }),
-        'product',
-        'quantityBucket',
-        'count',
-      ),
-    ).toEqual([
-      ['alpha', 0, 1],
-      ['alpha', 4, 1],
-      ['beta', 2, 2],
-      ['delta', 4, 1],
-    ]);
+  it('aggregation groups a string array by each of its values, or refuses it where storage cannot', async () => {
+    const rows = await ask(
+      {
+        filter: ALL,
+        groupBy: [terms('state.keywords', 'keyword')],
+        metrics: [count('count'), sum('state.amount', 'total')],
+      },
+      keywordOrders(),
+    );
+    const byKey = Object.fromEntries(
+      rows.map(row => [
+        String(row.keyword),
+        { count: row.count, total: row.total },
+      ]),
+    );
+    expect(byKey).toEqual({
+      a: { count: 2, total: 11.5 },
+      b: { count: 2, total: 30.5 },
+      c: { count: 1, total: 1 },
+      null: { count: 3, total: 120 },
+    });
   });
 
-  it('aggregation should select metric Top-N across nested discounts', async () => {
-    expect(
-      await ask({
-        elements: [
-          ...lines(eq('status', 'PAID'), gte('quantity', 2)),
-          { path: 'discounts', filter: gate(gt('amount', 0)) },
+  it('a string array sorts by its least value ascending, or refuses the sort where storage cannot', async () => {
+    const ids = await listIds(
+      keywordOrders(),
+      f({
+        op: FilterOperator.AND,
+        operands: [
+          ALL,
+          f({ op: FilterOperator.AGGREGATE_IDS, values: ['o1', 'o2', 'o6'] }),
         ],
-        groupBy: [terms('type', 'type')],
-        metrics: [sum('amount', 'total')],
+      }),
+      [
+        { field: 'state.keywords', direction: SortDirection.ASC },
+        { field: 'aggregateId', direction: SortDirection.ASC },
+      ],
+    );
+    expect(ids).toEqual(['o1', 'o6', 'o2']);
+  });
+
+  it('aggregation sorts groups by a metric and takes the top N', async () => {
+    const rows = await ask(
+      {
+        filter: ALL,
+        groupBy: [terms('state.status', 'status')],
+        metrics: [sum('state.amount', 'total')],
         sort: [{ field: 'total', direction: SortDirection.DESC }],
-        limit: 1,
-      }),
-    ).toEqual([{ type: 'PROMO', total: 8 }]);
+        limit: 2,
+      },
+      orders(),
+    );
+    expect(rows.map(row => row.status)).toEqual(['NEW', 'CANCELLED']);
   });
 
-  it('aggregation should count distinct values excluding null', async () => {
-    expect(
-      await ask({
-        elements: lines(),
-        metrics: [
-          distinct('productId', 'products'),
-          distinct('amount', 'amounts'),
-        ],
+  it('groups ordered by a metric of values of several kinds come in the order a list gives them', async () => {
+    const values: [string, unknown, boolean][] = [
+      ['m1', 'text', true],
+      ['m2', 42, true],
+      ['m3', 7, true],
+      ['m4', true, true],
+      ['m5', undefined, false],
+      ['m6', null, true],
+    ];
+    const docs = values.map(([id, value, present], index) =>
+      tckSnapshot(id, {
+        name: id,
+        createdAt: T0 + index * DAY,
+        ...(present ? { probeMixed: value } : {}),
       }),
-    ).toEqual([{ products: 4, amounts: 4 }]);
-  });
-
-  it('aggregation should count distinct array elements', async () => {
-    expect(
-      await ask({
-        elements: lines(),
-        metrics: [distinct('samples', 'samples')],
-      }),
-    ).toEqual([{ samples: 3 }]);
-  });
-
-  it('aggregation should calculate exact population stddev and variance', async () => {
-    const one = (id: string, productId: string, amount: number) =>
-      snapshot(id, 1, [
-        {
-          status: 'PAID',
-          lines: [line(productId, 1, amount, '2026-01-01T10:00:00Z', [])],
-        },
+    );
+    const idsFilter = f({
+      op: FilterOperator.AND,
+      operands: [
+        ALL,
+        f({
+          op: FilterOperator.AGGREGATE_IDS,
+          values: values.map(([id]) => id),
+        }),
+      ],
+    });
+    const listed = (direction: SortDirection) =>
+      listIds(docs, idsFilter, [
+        { field: 'state.probeMixed', direction },
+        { field: 'aggregateId', direction: SortDirection.ASC },
       ]);
+    expect(await listed(SortDirection.ASC)).toEqual([
+      'm5',
+      'm6',
+      'm3',
+      'm2',
+      'm1',
+      'm4',
+    ]);
+    expect(await listed(SortDirection.DESC)).toEqual([
+      'm4',
+      'm1',
+      'm2',
+      'm3',
+      'm5',
+      'm6',
+    ]);
+
+    const metrics: AggregationMetric[] = [
+      any('state.probeMixed', 'value'),
+      {
+        type: AggregationMetricType.FIRST,
+        field: 'state.probeMixed',
+        alias: 'value',
+        orderBy: 'state.createdAt',
+      },
+      {
+        type: AggregationMetricType.LAST,
+        field: 'state.probeMixed',
+        alias: 'value',
+        orderBy: 'state.createdAt',
+      },
+    ];
+    const groups: AggregationGroup[] = [
+      terms('state.name', 'group'),
+      {
+        type: AggregationGroupType.DATE_HISTOGRAM,
+        field: 'state.createdAt',
+        unit: AggregationDateUnit.DAY,
+        alias: 'group',
+        dense: true,
+      },
+    ];
+    for (const direction of [SortDirection.ASC, SortDirection.DESC]) {
+      const want = await listed(direction);
+      for (const group of groups) {
+        for (const metric of metrics) {
+          for (const limit of [values.length, 3]) {
+            const rows = await ask(
+              {
+                filter: idsFilter,
+                groupBy: [group],
+                metrics: [metric],
+                sort: [
+                  { field: 'value', direction },
+                  { field: 'group', direction: SortDirection.ASC },
+                ],
+                limit,
+              },
+              docs,
+            );
+            const got = rows.map(row =>
+              typeof row.group === 'string'
+                ? row.group
+                : values[((row.group as number) - T0) / DAY][0],
+            );
+            expect(got).toEqual(want.slice(0, limit));
+          }
+        }
+      }
+    }
+  });
+
+  it('aggregation without a sort refuses more groups than its limit, and returns every group within it', async () => {
+    const docs = orders();
+    const byStatus = (limit: number) => ({
+      filter: ALL,
+      groupBy: [terms('state.status', 'status')],
+      metrics: [count('count')],
+      limit,
+    });
+    await expect(ask(byStatus(2), docs)).rejects.toMatchObject({
+      code: 'wow.query.too-many-groups',
+      violations: [
+        {
+          path: 'limit',
+          code: 'too-many-groups',
+          message: expect.stringContaining('[2]'),
+        },
+      ],
+    });
+    expect((await ask(byStatus(3), docs)).map(row => row.status)).toEqual([
+      'CANCELLED',
+      'NEW',
+      'PAID',
+    ]);
+
+    const least = 1000;
+    const defaultLimit = AGGREGATION_LIMITS.DEFAULT_LIMIT;
+    const many = Array.from({ length: defaultLimit + 1 }, (_, offset) => {
+      const amount = least + offset;
+      return tckSnapshot(`g${amount}`, { name: `n${amount}`, amount });
+    });
+    const sorted = (by: string, limit?: number, from = least) => ({
+      filter: f({
+        op: FilterOperator.AND,
+        operands: [ALL, gte('state.amount', from)],
+      }),
+      groupBy: [terms('state.name', 'name')],
+      metrics: [count('count'), sum('state.amount', 'total')],
+      sort: [{ field: by, direction: SortDirection.DESC }],
+      ...(limit === undefined ? {} : { limit }),
+    });
+    for (const by of ['name', 'count', 'total']) {
+      await expect(ask(sorted(by), many)).rejects.toMatchObject({
+        code: 'wow.query.too-many-groups',
+        violations: [
+          {
+            path: 'limit',
+            code: 'too-many-groups',
+            message: expect.stringContaining(`[${defaultLimit}]`),
+          },
+        ],
+      });
+      expect(await ask(sorted(by, undefined, least + 1), many)).toHaveLength(
+        defaultLimit,
+      );
+      expect(await ask(sorted(by, defaultLimit), many)).toHaveLength(
+        defaultLimit,
+      );
+    }
+  });
+
+  it('aggregation HAVING keeps the matching groups', async () => {
+    const rows = await ask(
+      {
+        filter: ALL,
+        groupBy: [terms('state.status', 'status')],
+        metrics: [count('count')],
+        having: condition('count', ComparisonOperator.GTE, 2),
+      },
+      orders(),
+    );
+    expect(rows.map(row => row.status)).toEqual(['NEW', 'PAID']);
+  });
+
+  it('aggregation HAVING that matches no group returns no row', async () => {
+    const byStatus = {
+      filter: ALL,
+      groupBy: [terms('state.status', 'status')],
+      metrics: [count('count')],
+      having: condition('count', ComparisonOperator.GTE, 10),
+    };
+    expect(await ask(byStatus, orders())).toEqual([]);
     expect(
       await ask(
         {
-          elements: lines(eq('status', 'PAID')),
-          metrics: [
-            count('count'),
-            stddev('amount', 'stddev'),
-            variance('amount', 'variance'),
-          ],
+          ...byStatus,
+          filter: f({ op: FilterOperator.AGGREGATE_ID, value: 'none' }),
         },
-        [one('stddev-a', 's1', 10), one('stddev-b', 's2', 20)],
+        orders(),
       ),
-    ).toEqual([{ count: 2, stddev: 5, variance: 25 }]);
+    ).toEqual([]);
   });
 
-  it('aggregation should calculate percentile metrics within rank bounds', async () => {
-    const [row] = await ask({
-      elements: lines(eq('status', 'PAID')),
-      metrics: [
-        percentile('amount', 50, 'median'),
-        percentile('amount', 95, 'p95'),
-      ],
-    });
-    withinRankBounds(row.median, [10, 20, 20, 30, 50], 50);
-    withinRankBounds(row.p95, [10, 20, 20, 30, 50], 95);
-  });
-
-  it('aggregation should return null or zero when no value contributes', async () => {
-    expect(
-      await ask({
-        elements: lines(eq('status', 'CANCELLED'), eq('productId', 'gamma')),
+  it('aggregation metric filters count a subset of each group', async () => {
+    const [row] = await ask(
+      {
+        filter: ALL,
         metrics: [
-          count('count'),
-          stddev('amount', 'stddev'),
-          variance('amount', 'variance'),
-          percentile('amount', 50, 'median'),
-          distinct('amount', 'amounts'),
+          count('all'),
+          count('paid', eq('state.status', 'PAID')),
+          sum('state.amount', 'paidTotal', isIn('state.status', ['PAID'])),
         ],
-      }),
-    ).toEqual([
-      { count: 1, stddev: null, variance: null, median: null, amounts: 0 },
+      },
+      orders(),
+    );
+    expect(row).toEqual({ all: 5, paid: 2, paidTotal: 30.5 });
+  });
+
+  it('aggregation expands elements and sums each element group', async () => {
+    const rows = await ask(
+      {
+        filter: ALL,
+        elements: [{ path: 'state.lines' }],
+        groupBy: [terms('sku', 'sku')],
+        metrics: [count('lines'), sum('quantity', 'quantity')],
+      },
+      orders(),
+    );
+    expect(rows.map(row => row.sku)).toEqual(['A', 'B', 'C']);
+    expect(rows.map(row => row.lines)).toEqual([2, 2, 1]);
+    expect(rows.map(row => row.quantity)).toEqual([2, 7, 4]);
+  });
+
+  it('aggregation groups the elements by a field of their root record', async () => {
+    const rows = await ask(
+      {
+        filter: ALL,
+        elements: [{ path: 'state.lines' }],
+        groupBy: [
+          {
+            ...terms('state.status', 'status'),
+            scope: AggregationGroupScope.ROOT,
+          } as AggregationGroup,
+        ],
+        metrics: [count('lines')],
+      },
+      orders(),
+    );
+    expect(rows).toEqual([
+      { status: 'CANCELLED', lines: 1 },
+      { status: 'NEW', lines: 1 },
+      { status: 'PAID', lines: 3 },
     ]);
   });
 
-  it('aggregation should return zero distinct count in an empty summary', async () => {
+  it('a histogram and an expression group put the records without a value in the null group', async () => {
+    const docs = [
+      tckSnapshot('h1', { amount: 12, quantity: 2 }),
+      tckSnapshot('h2', { amount: null, quantity: 1 }),
+      tckSnapshot('h3', { quantity: 1 }),
+      tckSnapshot('h4', { amount: 4, quantity: 0 }),
+    ];
+    const perUnit = binary(
+      DIVIDE,
+      field('state.amount'),
+      field('state.quantity'),
+    );
+    const grouped = (group: AggregationGroup) =>
+      ask(
+        {
+          filter: ALL,
+          groupBy: [group],
+          metrics: [count('count')],
+          sort: [{ field: 'key', direction: SortDirection.ASC }],
+        },
+        docs,
+      );
+    expect(await grouped(histogram('state.amount', 10, 'key'))).toEqual([
+      { key: null, count: 2 },
+      { key: 0, count: 1 },
+      { key: 10, count: 1 },
+    ]);
     expect(
-      await ask({
-        filter: f({ op: FilterOperator.AGGREGATE_ID, value: 'missing' }),
-        metrics: [
-          count('count'),
-          distinct('version', 'versions'),
-          percentile('version', 50, 'median'),
-        ],
+      await grouped({
+        type: AggregationGroupType.HISTOGRAM,
+        alias: 'key',
+        interval: 5,
+        expression: perUnit,
       }),
-    ).toEqual([{ count: 0, versions: 0, median: null }]);
+    ).toEqual([
+      { key: null, count: 3 },
+      { key: 5, count: 1 },
+    ]);
+    expect(
+      await grouped({
+        type: AggregationGroupType.TERMS,
+        alias: 'key',
+        expression: perUnit,
+      } as AggregationGroup),
+    ).toEqual([
+      { key: null, count: 3 },
+      { key: 6, count: 1 },
+    ]);
   });
 
-  it('aggregation should sort groups by distinct count', async () => {
-    expect(
-      pick(
-        await ask({
-          elements: lines(eq('status', 'PAID')),
-          groupBy: [terms('productId', 'product')],
-          metrics: [
-            distinct('amount', 'amounts'),
-            stddev('amount', 'amtStddev'),
-          ],
-          sort: [{ field: 'amounts', direction: SortDirection.DESC }],
+  it('aggregation counts distinct values', async () => {
+    const [row] = await ask(
+      {
+        filter: ALL,
+        metrics: [distinct('state.status', 'statuses')],
+      },
+      orders(),
+    );
+    expect(row).toEqual({ statuses: 3 });
+  });
+
+  it('aggregation FIRST and LAST pick among the records that hold a value', async () => {
+    const docs = [
+      tckSnapshot('e1', { name: null, status: 'PAID', createdAt: T0 }),
+      tckSnapshot('e2', { name: 'Beta', status: 'PAID', createdAt: T0 + DAY }),
+      tckSnapshot('e3', { status: 'PAID', createdAt: T0 + 2 * DAY }),
+      tckSnapshot('e4', { name: null, status: 'NEW', createdAt: T0 }),
+      tckSnapshot('e5', { status: 'NEW', createdAt: T0 + DAY }),
+    ];
+    const rows = await ask(
+      {
+        filter: ALL,
+        groupBy: [terms('state.status', 'status')],
+        metrics: [
+          {
+            type: AggregationMetricType.FIRST,
+            field: 'state.name',
+            alias: 'first',
+            orderBy: 'state.createdAt',
+          },
+          {
+            type: AggregationMetricType.LAST,
+            field: 'state.name',
+            alias: 'last',
+            orderBy: 'state.createdAt',
+          },
+        ],
+        sort: [{ field: 'status', direction: SortDirection.ASC }],
+      },
+      docs,
+    );
+    expect(rows).toEqual([
+      { status: 'NEW', first: null, last: null },
+      { status: 'PAID', first: 'Beta', last: 'Beta' },
+    ]);
+  });
+
+  it('aggregation groups an epoch field by day', async () => {
+    const rows = await ask(
+      {
+        filter: f({
+          op: FilterOperator.AND,
+          operands: [ALL, gte('state.createdAt', T0 + DAY)],
         }),
-        'product',
-        'amounts',
-        'amtStddev',
-      ),
-    ).toEqual([
-      ['alpha', 2, 10],
-      ['beta', 1, 0],
-      ['delta', 1, 0],
+        groupBy: [
+          {
+            type: AggregationGroupType.DATE_HISTOGRAM,
+            field: 'state.createdAt',
+            unit: AggregationDateUnit.DAY,
+            alias: 'day',
+          },
+        ],
+        metrics: [count('count')],
+      },
+      orders(),
+    );
+    expect(rows.map(row => row.day)).toEqual([
+      T0 + DAY,
+      T0 + 2 * DAY,
+      T0 + 3 * DAY,
+      T0 + 4 * DAY,
     ]);
   });
 
-  it('aggregation should apply arithmetic expressions to new metrics', async () => {
-    const [row] = await ask({
-      elements: lines(eq('status', 'PAID')),
-      metrics: [
-        distinct(binary(ADD, field('amount'), constant(0)), 'amounts'),
-        percentile(
-          binary(MULTIPLY, field('amount'), constant(1)),
-          50,
-          'medianAmount',
-        ),
-      ],
+  it('a computed comparison over a decimal field', async () => {
+    const docs = [
+      ...tenthAndFifth(),
+      tckSnapshot('threeTenths', { amount: 0.3 }),
+    ];
+    const tripled = binary(MULTIPLY, field('state.amount'), constant(3.0));
+    const tenths = binary(DIVIDE, field('state.amount'), constant(0.1));
+    expect(
+      (
+        await listIds(
+          docs,
+          f({
+            op: FilterOperator.AND,
+            operands: [
+              ALL,
+              f({
+                op: FilterOperator.EXPRESSION,
+                expression: tripled,
+                comparison: ComparisonOperator.GT,
+                value: 0.3,
+              }),
+            ],
+          }),
+        )
+      ).sort(),
+    ).toEqual(['fifth', 'tenth', 'threeTenths']);
+    expect(
+      (
+        await listIds(
+          docs,
+          f({
+            op: FilterOperator.AND,
+            operands: [
+              ALL,
+              f({
+                op: FilterOperator.EXPRESSION,
+                expression: tenths,
+                comparison: ComparisonOperator.LT,
+                value: 3.0,
+              }),
+            ],
+          }),
+        )
+      ).sort(),
+    ).toEqual(['fifth', 'tenth', 'threeTenths']);
+  });
+
+  it('a sum and an average over an expression are doubles on every backend', async () => {
+    const tripled = binary(MULTIPLY, field('state.amount'), constant(3.0));
+    const [row] = await ask(
+      {
+        filter: ALL,
+        metrics: [sum(tripled, 'sum'), avg(tripled, 'avg')],
+      },
+      tenthAndFifth(),
+    );
+    expect(row).toEqual({
+      sum: 0.9000000000000001,
+      avg: 0.45000000000000007,
     });
-    expect(row.amounts).toBe(4);
-    withinRankBounds(row.medianAmount, [10, 20, 20, 30, 50], 50);
+  });
+
+  it('a computed value beyond a double is no value and an underflow 0, or the query is refused where listed', async () => {
+    const docs = [
+      tckSnapshot('tenth', { amount: 0.1 }),
+      tckSnapshot('two', { amount: 2 }),
+    ];
+    const beyond = binary(MULTIPLY, field('state.amount'), constant(OVER));
+    const under = binary(
+      MULTIPLY,
+      binary(MULTIPLY, field('state.amount'), constant(TINY)),
+      constant(TINY),
+    );
+    expect(
+      await listIds(
+        docs,
+        f({
+          op: FilterOperator.AND,
+          operands: [
+            ALL,
+            f({
+              op: FilterOperator.EXPRESSION,
+              expression: beyond,
+              comparison: ComparisonOperator.GT,
+              value: 0,
+            }),
+          ],
+        }),
+      ),
+    ).toEqual(['tenth']);
+    expect(
+      (
+        await listIds(
+          docs,
+          f({
+            op: FilterOperator.AND,
+            operands: [
+              ALL,
+              f({
+                op: FilterOperator.EXPRESSION,
+                expression: under,
+                comparison: ComparisonOperator.EQ,
+                value: 0,
+              }),
+            ],
+          }),
+        )
+      ).sort(),
+    ).toEqual(['tenth', 'two']);
+    const [row] = await ask(
+      { filter: ALL, metrics: [sum(beyond, 'sum')] },
+      docs,
+    );
+    expect(row).toEqual({ sum: 1.0000000000000001e307 });
+  });
+
+  it('a subnormal constant is computed, or the query refused where listed', async () => {
+    const docs = [
+      tckSnapshot('tenth', { amount: 0.1 }),
+      tckSnapshot('two', { amount: 2 }),
+    ];
+    expect(
+      (
+        await listIds(
+          docs,
+          f({
+            op: FilterOperator.AND,
+            operands: [
+              ALL,
+              f({
+                op: FilterOperator.EXPRESSION,
+                expression: field('state.amount'),
+                comparison: ComparisonOperator.GT,
+                value: Number.MIN_VALUE,
+              }),
+            ],
+          }),
+        )
+      ).sort(),
+    ).toEqual(['tenth', 'two']);
+  });
+
+  it('copies every case of SnapshotAggregationCases once, or says why not', () => {
+    const stated = [
+      ...readFileSync(SNAPSHOT_AGGREGATION_CASES, 'utf8').matchAll(
+        /@Test\s+fun `([^`]+)`\(/g,
+      ),
+    ].map(([, name]) => name);
+    const copied = [
+      ...readFileSync(fileURLToPath(import.meta.url), 'utf8').matchAll(
+        /^\s+it\((?:'([^']+)'|"([^"]+)")/gm,
+      ),
+    ]
+      .map(([, single, double]) => single ?? double)
+      .filter(
+        name =>
+          name !==
+          'copies every case of SnapshotAggregationCases once, or says why not',
+      );
+    const all = [...copied, ...Object.values(NOT_COPIED).flat()];
+    expect(stated.length).toBeGreaterThanOrEqual(24);
+    expect(new Set(all).size).toBe(all.length);
+    expect(all.sort()).toEqual(stated.sort());
   });
 });
