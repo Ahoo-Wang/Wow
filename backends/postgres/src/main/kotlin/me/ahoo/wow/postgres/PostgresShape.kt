@@ -42,12 +42,16 @@ import java.sql.SQLException
  * - **Unique keys** are checked by [PostgresKeys] as sets of key columns (in any order, under whatever name they were
  *   restored, with no predicate or expression), because uniqueness enforcement and `ON CONFLICT` index inference depend
  *   only on the set of key columns.
+ * - **Whether a table is `UNLOGGED`** is not compared, the reference being temporary: the one store whose table must be
+ *   checks it ([me.ahoo.wow.postgres.subscription.PostgresDatabaseLife]).
  * - **`wow_format` itself** is included by [PostgresFormat.schema], so its primary key and columns are checked beside
  *   the store's own tables.
  */
 internal object PostgresShape {
-    private val CREATE_TABLE =
-        Regex("""^(\s*)CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)""", RegexOption.IGNORE_CASE)
+    private val CREATE_TABLE = Regex(
+        """^(\s*)CREATE\s+(?:UNLOGGED\s+)?TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)""",
+        RegexOption.IGNORE_CASE,
+    )
     private val CONCURRENTLY = Regex("""\bINDEX\s+CONCURRENTLY\b""", RegexOption.IGNORE_CASE)
 
     /**

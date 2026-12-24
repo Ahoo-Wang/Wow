@@ -20,6 +20,7 @@ import me.ahoo.wow.postgres.query.PostgresQueries
 import me.ahoo.wow.postgres.reservation.PostgresReservationStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
+import me.ahoo.wow.postgres.subscription.PostgresDatabaseLife
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.postgres.timer.PostgresTimerStore
 import me.ahoo.wow.query.store.StoreQueries
@@ -31,11 +32,14 @@ import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.CoveredSnapshots
+import me.ahoo.wow.spi.store.CoveringCheckpoints
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StorePool
 import me.ahoo.wow.spi.store.StoreProvider
+import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.TimerStore
@@ -185,6 +189,18 @@ internal class PostgresStore(
     private val covering = CoveredSnapshots { context ->
         covered += context
         snapshotStores[context]?.covered = true
+        coveringCheckpoints
+    }
+
+    private val checkpointStore = PostgresCheckpointStore(timed, ddl = ddl)
+    private val databaseLife = PostgresDatabaseLife(timed, ddl = ddl)
+
+    /** The covering checkpoints: the store's own, each batch saved in the crash-life it names alone. */
+    private val coveringCheckpoints = object : CoveringCheckpoints {
+        override suspend fun life(): String = databaseLife.life()
+
+        override suspend fun saveAll(life: String, group: CheckpointGroup, checkpoints: List<Checkpoint>): Boolean =
+            checkpointStore.saveAllWhile(group, checkpoints) { databaseLife.isCurrent(it, life) }
     }
 
     private val versionChecked = AtomicBoolean(false)
@@ -205,7 +221,7 @@ internal class PostgresStore(
     }
 
     override fun openCheckpoints(): Opened<CheckpointStore> =
-        PostgresCheckpointStore(timed, ddl = ddl).let { facts(it, it::createSchema) }
+        facts(checkpointStore, checkpointStore::createSchema)
 
     override fun openLeases(): Opened<LeaseStore> =
         PostgresLeaseStore(timed, clock = config.clock, ddl = ddl, operationTimeout = operationTimeout)
@@ -237,11 +253,17 @@ internal class PostgresStore(
         PostgresEventLog(timed, context, partitions, options = logOptions)
             .also { logs[context] = it }.let { facts(it, it::createSchema) }
 
+    /** The table that tells a crash is made with the snapshots a crash may lose: a store that covers none has none. */
     override fun openSnapshots(context: String): Opened<SnapshotStore> =
         PostgresSnapshotStore(timed, context, ddl = ddl, store = name).also {
             it.covered = context in covered
             snapshotStores[context] = it
-        }.let { opened(it, it::createSchema) }
+        }.let { store ->
+            opened(store) {
+                store.createSchema()
+                if (store.covered) databaseLife.createSchema()
+            }
+        }
 
     override fun openTimers(context: String, partitions: Int): Opened<TimerStore> =
         PostgresTimerStore(timed, context, ddl = ddl).let { facts(it, it::createSchema) }

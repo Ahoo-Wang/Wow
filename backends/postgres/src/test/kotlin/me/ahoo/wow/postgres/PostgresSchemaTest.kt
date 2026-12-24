@@ -23,6 +23,7 @@ import me.ahoo.wow.postgres.ledger.PostgresFailureLedgerTables
 import me.ahoo.wow.postgres.reservation.PostgresReservationTables
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
+import me.ahoo.wow.postgres.subscription.PostgresDatabaseLife
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.postgres.timer.PostgresTimerTables
 import org.junit.jupiter.api.Test
@@ -42,7 +43,7 @@ class PostgresSchemaTest {
         return log.ddl() + order.ddl() + snapshots.ddl() +
             timers.ddl() + timers.aggregate("order").ddl() +
             PostgresReservationTables("sales", "order").ddl + PostgresFailureLedgerTables("wow_failure").ddls +
-            PostgresCheckpointStore.DDL + PostgresLeaseStore.DDL
+            PostgresCheckpointStore.DDL + PostgresLeaseStore.DDL + PostgresDatabaseLife.DDL
     }
 
     @Test
@@ -58,6 +59,8 @@ class PostgresSchemaTest {
     @Test
     fun `a table and an index should be read from their statements`() {
         PostgresSchema.target("CREATE TABLE IF NOT EXISTS \"wow_x\" (id text)")
+            .assert().isEqualTo(Target("\"wow_x\"", "\"wow_x\""))
+        PostgresSchema.target("CREATE UNLOGGED TABLE IF NOT EXISTS \"wow_x\" (id text)")
             .assert().isEqualTo(Target("\"wow_x\"", "\"wow_x\""))
         PostgresSchema.target("CREATE INDEX IF NOT EXISTS \"x_ix\" ON \"wow_x\" (id)")
             .assert().isEqualTo(Target("\"x_ix\"", "\"wow_x\""))
@@ -139,7 +142,7 @@ class PostgresSchemaTest {
     @Test
     fun `every store CREATE TABLE explicitly names its primary key with __pkey`() {
         val createTable = Regex(
-            """^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)""",
+            """^\s*CREATE\s+(?:UNLOGGED\s+)?TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)""",
             RegexOption.IGNORE_CASE,
         )
         everyStatement().filter { createTable.containsMatchIn(it) }.forEach { statement ->

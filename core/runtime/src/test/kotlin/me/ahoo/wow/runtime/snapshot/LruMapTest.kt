@@ -64,6 +64,46 @@ class LruMapTest {
     }
 
     @Test
+    fun `a clear removes every entry, and keeps out what is put by a generation read before it`() {
+        listOf(2, 256).forEach { capacity ->
+            val map = LruMap<String, Int>(capacity)
+            map["a"] = 1
+            val before = map.generation
+            map.putIn(before, "b", 2).assert().isTrue()
+            map["b"].assert().isEqualTo(2)
+
+            map.clear()
+            map.size.assert().isZero()
+            map.putIn(before, "a", 3).assert().isFalse()
+            map["a"].assert().isNull()
+            map.putIn(map.generation, "a", 4).assert().isTrue()
+            map["a"].assert().isEqualTo(4)
+        }
+    }
+
+    @Test
+    fun `a put by a generation read before a clear never outlives the clear, whichever takes the lock first`() {
+        val map = LruMap<Int, Int>(512)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            repeat(2_000) { round ->
+                // Certain in either order, the generation being read before both start: the put is in its stripe before
+                // the clear empties it, or finds the generation raised.
+                val before = map.generation
+                val start = CountDownLatch(1)
+                val put = pool.submit { start.await().also { map.putIn(before, round, round) } }
+                val clear = pool.submit { start.await().also { map.clear() } }
+                start.countDown()
+                put.get()
+                clear.get()
+                map[round].assert().isNull()
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun `concurrent striped reads, writes, and removals remain bounded and thread-safe`() {
         val capacity = 512
         val map = LruMap<Int, Int>(capacity)

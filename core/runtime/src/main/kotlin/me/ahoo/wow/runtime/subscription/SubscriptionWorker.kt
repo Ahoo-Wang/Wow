@@ -39,8 +39,7 @@ import kotlin.random.Random
 
 /**
  * One subscription in one partition: takes the partition's entries in sequence order, runs them one at a time per
- * aggregate and in parallel across aggregates, and keeps the checkpoint as the contiguous low watermark of what it
- * completed (§2).
+ * aggregate and in parallel across aggregates, and keeps as checkpoint the contiguous low watermark of the completed.
  *
  * Entries are fed by one reader at a time (the shared tail or this worker's catch-up read, never both), so
  * [cursor] only moves forward and an entry at or below it is a duplicate and dropped. Every taken entry holds a slot
@@ -52,11 +51,10 @@ import kotlin.random.Random
  *
  * State touched from several coroutines is guarded by this object's monitor; the sections under it never suspend.
  *
- * When an entry carries a wait context whose next hop is this subscription, the worker signals the waiting node
- * once the entry is done with: handled, or passed over by the filter, SUCCEEDED; parked, FAILED; a
- * rejection the handler met ([HandledEntry.rejection], [HandlingRejectedException]), REJECTED with its
- * error, whether it handled it or parked. The signal is a side path: it never fails the entry nor holds the
- * checkpoint.
+ * When an entry carries a wait context whose next hop is this subscription, the worker signals the waiting node once
+ * the entry is done with: handled, or passed over by the filter, SUCCEEDED; parked, FAILED; a rejection the handler
+ * met ([HandledEntry.rejection], [HandlingRejectedException]), REJECTED with its error, whether it handled it or
+ * parked. The signal is a side path: it never fails the entry nor holds the checkpoint.
  *
  * A handler that fails is retried, then parks its aggregate; one that fails with a [HandlingRejectedException], a
  * business outcome, or with an unrecoverable failure, parks it at once (the latter marked
@@ -123,6 +121,8 @@ internal class SubscriptionWorker(
     leaderEpoch: Int? = null,
     /** The runtime's marks of the parkings its workers resolve while a ledger read is open (#9781). */
     internal val marks: ResolutionMarks = ResolutionMarks(),
+    /** The store's crash-life its partition started in ([PartitionRun.life]): its checkpoints are saved in it alone. */
+    val life: String? = null,
 ) {
     private val permits = Semaphore(options.maxInFlight)
 

@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.StoreCallMarks
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -53,8 +54,11 @@ import java.util.concurrent.ConcurrentHashMap
  *   save returns only once written, so two versions of one aggregate are never in two writes at once from it. Two
  *   writers of one store (a backfill beside the store's subscription, two owners during a hand-over) can still meet:
  *   the version guard then ends the earlier version `Refused` whichever lands first.
- * - **Durable before it returns**: a save returns, or fails, only once the write that covers it did, so the handler
+ * - **Written before it returns**: a save returns, or fails, only once the write that covers it did, so the handler
  *   returns, and its entry is signalled and checkpointed, only after its snapshot is in the store.
+ * - **Alone when nothing covers it**: a batch may be durable only with the checkpoint saved after it
+ *   ([me.ahoo.wow.spi.store.CoveredSnapshots]). A save no checkpoint comes after, a parked aggregate's retry's, asks to
+ *   be saved alone: with [SnapshotStore.save], which waits for its own durability, and never in a batch's call.
  * - **Failures stay each lane's**: a snapshot the store failed alone ([SnapshotSaveOutcome.Failed]) fails its own save.
  *   A batch whose call failed fails every save of it when the store is unavailable
  *   ([StorageUnavailableException]: systemic) or with an error; otherwise its snapshots are saved again one by one,
@@ -113,9 +117,10 @@ internal class SnapshotWrites(
     /**
      * Saves [snapshot], of [partition], with the saves waiting with it; whether it was written, as [SnapshotStore.save]
      * says. A save of a partition stopping fails with [SnapshotSaveAbandoned]; one of no partition (null: an entry
-     * made by hand, with no log position) never stops.
+     * made by hand, with no log position) never stops. One [alone] is saved by itself, with [SnapshotStore.save].
      */
-    suspend fun save(snapshot: SnapshotRecord, partition: Int? = null): Boolean = submit(Write(snapshot, partition))
+    suspend fun save(snapshot: SnapshotRecord, partition: Int? = null, alone: Boolean = false): Boolean =
+        submit(Write(snapshot, partition, alone))
 
     /**
      * Fails the saves of [partitions] that wait and lead nothing with [SnapshotSaveAbandoned], and every save of them
@@ -164,7 +169,7 @@ internal class SnapshotWrites(
         val counts = if (counting) counted else null
         val call = counts?.start(batch.size, writes.size)
         try {
-            val savedOutcomes = saved(writes, call?.marks)
+            val savedOutcomes = savedEach(writes, call?.marks)
             call?.marks?.returned()
             val outcomes = markRebuildingForRefused(writes, savedOutcomes)
             for (index in writes.indices) {
@@ -184,6 +189,20 @@ internal class SnapshotWrites(
         } finally {
             counts?.ended()
         }
+    }
+
+    /**
+     * The outcomes of [writes]: those to be saved [Write.alone] each with a [SnapshotStore.save] of its own, after the
+     * others together ([saved]).
+     */
+    private suspend fun savedEach(writes: List<Write>, marks: StoreCallMarks?): List<SnapshotSaveOutcome> {
+        if (writes.none { it.alone }) return saved(writes, marks)
+        val (single, together) = writes.partition { it.alone }
+        val batched = if (together.isEmpty()) emptyList() else saved(together, marks)
+        val outcomes = IdentityHashMap<Write, SnapshotSaveOutcome>(writes.size)
+        together.forEachIndexed { index, write -> outcomes[write] = batched[index] }
+        alone(single).forEachIndexed { index, outcome -> outcomes[single[index]] = outcome }
+        return writes.map(outcomes::getValue)
     }
 
     /**
@@ -247,7 +266,7 @@ internal class SnapshotWrites(
         }
     }
 
-    /** Each of [writes] saved alone, after the batch's call failed: the failure is then the snapshot's own. */
+    /** Each of [writes] saved alone, as it asks or after the batch's call failed: a failure is then the snapshot's own. */
     @Suppress("TooGenericExceptionCaught") // Any failure of one save is that snapshot's.
     private suspend fun alone(writes: List<Write>): List<SnapshotSaveOutcome> = writes.map { write ->
         try {
@@ -258,7 +277,9 @@ internal class SnapshotWrites(
         }
     }
 
-    class Write(val snapshot: SnapshotRecord, val partition: Int?) : LeaderBatches.Request<Boolean>() {
+    /** A save of [snapshot], of [partition]; one [alone] is in no batch's call, whatever batch takes it. */
+    class Write(val snapshot: SnapshotRecord, val partition: Int?, val alone: Boolean = false) :
+        LeaderBatches.Request<Boolean>() {
         fun end(outcome: SnapshotSaveOutcome) {
             if (outcome is SnapshotSaveOutcome.Failed) {
                 // A cancellation the store met is its failure, not the waiting lane's own cancellation.

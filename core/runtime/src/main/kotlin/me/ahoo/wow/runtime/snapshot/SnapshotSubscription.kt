@@ -69,6 +69,13 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  *   version or a later one, as this subscription last wrote or loaded it, nothing is rebuilt or saved, from a view
  *   or without one, and the subscription passes the aggregate's views up to that version: a view recorded after its
  *   entry was written without it never costs a second write.
+ * - **What it remembers of the store ends with a partition**: a snapshot this subscription wrote may be lost with a
+ *   crash of the store ([me.ahoo.wow.spi.store.CoveredSnapshots]), and the partition then starts again from a
+ *   checkpoint before it. So whenever the runtime stops a partition, for whatever reason, everything remembered is
+ *   forgotten, and a write or a load under way then, of any partition, does not bring its own back ([LruMap.putIn]).
+ * - **A parked aggregate's retry** ([SubscribedEntry.retried]) is behind the checkpoint, which covers its snapshot no
+ *   more: the entry is always written, whatever this subscription or the store holds, by itself and durably
+ *   ([SnapshotWrites]), before the retry takes the parking off the ledger.
  *
  * - **Snapshot targets**: the subscription writes one [store], the target it is [name]d after
  *   ([SnapshotTargets.subscriptionOf]); a context with several targets runs one per store, each with its own
@@ -171,12 +178,17 @@ class SnapshotSubscription(
         stops = object : SubscriptionStops {
             override fun stopping(partitions: Set<Int>) = writes.abandon(partitions)
 
-            override fun stopped(partitions: Set<Int>) = writes.resume(partitions)
+            override fun stopped(partitions: Set<Int>) {
+                written.clear()
+                writes.resume(partitions)
+            }
         },
         handler = ::write,
     )
 
     private suspend fun write(entry: SubscribedEntry) {
+        // Before anything is read of the store: what this write learns is kept only while no partition stops.
+        val generation = written.generation
         // An entry made by hand has no position: its save is of no partition, which no stop gives up.
         val partition = entry.position?.partition
         val stream = entry.stream
@@ -187,7 +199,7 @@ class SnapshotSubscription(
             reader.pass(ref, version)
             return
         }
-        val held = written[ref]
+        val held = heldFor(entry)
         if (held != null && held.version >= version) {
             // A view recorded after this subscription wrote its version, without one, is never written again.
             reader.pass(ref, held.version)
@@ -197,31 +209,20 @@ class SnapshotSubscription(
         // The view knows the first stream when the kernel loaded the aggregate: no store read.
         val known = if (version == 1) FirstCommit.of(stream) else held?.first ?: view?.first
         if (view != null && known != null) {
-            save(snapshotOf(model, stream, view, known), partition)
+            save(snapshotOf(model, stream, view, known), partition, entry.retried, generation)
             return
         }
         val stored = loads.load(ref)
-        if (stored != null && stored.version >= version) {
-            val first = if (stored.version == version) {
-                if (kernel.snapshotMatches(stored, stream)) {
-                    FirstCommit.of(stored)
-                } else {
-                    logger.warn {
-                        "The snapshot of $ref at version $version does not match its log; skipping stale snapshot."
-                    }
-                    known
-                }
-            } else {
-                // Save is version-guarded (no-op while stored.version >= version); remember stored.version to skip
-                // reloading on later entries up to it, while keeping known (never unverified FirstCommit.of(stored)).
-                known
-            }
-            remember(ref, first, stored.version)
+        // A retried entry is saved even then: the row it reads may not be durable, and nothing covers it.
+        if (stored != null && stored.version >= version && !entry.retried) {
+            // Save is version-guarded (no-op while stored.version >= version); remember stored.version to skip
+            // reloading on later entries up to it.
+            remember(ref, firstOf(stored, stream) ?: known, stored.version, generation)
             return
         }
         val state = entry.state(stored)
         val first = known ?: state.first ?: firstOf(ref)
-        save(snapshotOf(model, stream, state, first), partition)
+        save(snapshotOf(model, stream, state, first), partition, entry.retried, generation)
     }
 
     /**
@@ -250,22 +251,42 @@ class SnapshotSubscription(
     )
 
     /**
-     * Saves [snapshot] with the saves waiting, of any partition: written or not, the store then holds its version or a
-     * later one (a version-guarded save).
+     * Saves [snapshot] with the saves waiting, of any partition, or [alone] and durably: written or not, the store then
+     * holds its version or a later one (a version-guarded save).
      */
-    private suspend fun save(snapshot: SnapshotRecord, partition: Int?) {
-        writes.save(snapshot, partition)
-        remember(snapshot.ref, FirstCommit.of(snapshot), snapshot.version)
+    private suspend fun save(snapshot: SnapshotRecord, partition: Int?, alone: Boolean, generation: Long) {
+        writes.save(snapshot, partition, alone)
+        remember(snapshot.ref, FirstCommit.of(snapshot), snapshot.version, generation)
     }
 
-    /** The store holds [ref] at [version] or later: this subscription is done with its views up to [version]. */
-    private fun remember(ref: AggregateRef, first: FirstCommit?, version: Int) {
-        written[ref] = Written(first, version)
+    /**
+     * The store holds [ref] at [version] or later: this subscription is done with its views up to [version], and
+     * remembers it unless a partition stopped since the [generation] its write began in.
+     */
+    private fun remember(ref: AggregateRef, first: FirstCommit?, version: Int, generation: Long) {
+        written.putIn(generation, ref, Written(first, version))
         reader.pass(ref, version)
     }
 
     /** What this subscription knows the store holds of an aggregate: a lower bound of the stored version. */
     private class Written(val first: FirstCommit?, val version: Int)
+
+    /** What this subscription remembers for [entry]: nothing for a retried one, which is written whatever was. */
+    private fun heldFor(entry: SubscribedEntry): Written? = if (entry.retried) null else written[entry.ref]
+
+    /** What [stored] keeps of the first stream, when it is [stream]'s own state; null when not, never unverified. */
+    private fun firstOf(stored: SnapshotRecord, stream: EventStreamRecord): FirstCommit? {
+        if (stored.version != stream.version) {
+            return null
+        }
+        if (kernel.snapshotMatches(stored, stream)) {
+            return FirstCommit.of(stored)
+        }
+        logger.warn {
+            "The snapshot of ${stream.ref} at version ${stream.version} does not match its log; skipping stale snapshot."
+        }
+        return null
+    }
 
     /** What the snapshot keeps of [ref]'s first stream, read from the log. */
     private suspend fun firstOf(ref: AggregateRef): FirstCommit {

@@ -60,19 +60,16 @@ import me.ahoo.wow.runtime.timer.TimersSubscription
 import me.ahoo.wow.runtime.wait.ReceiptHops
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.access.AccessStamps
-import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.subscription.CheckpointGroup
-import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.ImportCutover
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.Timer
-import me.ahoo.wow.spi.timer.TimerStore
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work.ACCESS_WALK as WALK
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work.SNAPSHOT_REWRITE as REWRITE
 
@@ -360,6 +357,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             cutover = CheckpointGroup.of(ImportCutover.groupOf(context)),
             catchUps = catchUps,
             fatals = fatals,
+            covering = part.covering,
         )
         return LogGroupNode(part.store, part.types, part.log, runtime, timers)
     }
@@ -389,6 +387,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             backends.ledger,
             backends.timers,
             backends.reservations,
+            backends.covering,
         )
         return listOf(default) + backends.groups.map {
             GroupParts(it.store, it.types, it.log, it.checkpoints, it.ledger, it.timers, it.reservations)
@@ -465,19 +464,6 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             val runner = TimerRunner(context, store, group.ledger, firer, timerLoop, classification)
             ContextTimers(TimersSubscription(context, store, group.log.partitions, runner::offer), runner)
         }
-
-    /** The stores of one log group of a context, as [logGroupsOf] finds them. */
-    private class GroupParts(
-        val store: String,
-        val types: Set<AggregateType>,
-        val log: EventLog,
-        val checkpoints: CheckpointStore,
-        val ledger: FailureLedger,
-        val timers: TimerStore?,
-        val reservations: ReservationStore?,
-    ) {
-        fun withLog(log: EventLog) = GroupParts(store, types, log, checkpoints, ledger, timers, reservations)
-    }
 
     /**
      * The state consumers of [context]: the subscription of each snapshot target, of the types it
