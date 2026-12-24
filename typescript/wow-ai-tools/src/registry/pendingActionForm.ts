@@ -224,6 +224,16 @@ function editedOf(pending: PendingAction | null | undefined): string[] {
   return [...(pending?.edited ?? [])];
 }
 
+function isBlankActionValue(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === 'string' && value.trim() === '') ||
+    (typeof value === 'number' && !Number.isFinite(value)) ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
 function prefillPendingAction(
   current: RecordActionsController | null,
   patch: FormPrefillPatch,
@@ -249,6 +259,8 @@ function prefillPendingAction(
   const skipped: { path: string; reason: 'user_dirty' | 'unchanged' }[] = [];
   const rejected: FormPrefillResult['rejected'][number][] = [];
   const edited = editedOf(activePending);
+  const nextInput: Record<string, unknown> = { ...activePending.input };
+  const appliedPaths = new Set<string>();
 
   for (const [path, value] of Object.entries(patch.values)) {
     if (!ownField(activePending.action.form, path)) {
@@ -271,17 +283,50 @@ function prefillPendingAction(
     // A fill never lands on a field the reader edits before it applies.
     (current.fillInput ?? current.setInput)(path, value);
     applied.push({ path, value });
+    nextInput[path] = value;
+    appliedPaths.add(path);
   }
+
+  const fieldErrors: Record<string, string> = {};
+  for (const [name, field] of Object.entries(activePending.action.form)) {
+    if (!appliedPaths.has(name) && name in activePending.invalid) {
+      fieldErrors[name] = activePending.invalid[name];
+    }
+    const value = nextInput[name];
+    if (field.check && !isBlankActionValue(value)) {
+      try {
+        const checked = field.check(value);
+        if (checked !== true) fieldErrors[name] = checked;
+      } catch {
+        // The host's check threw; keep prior state and let submission decide.
+      }
+    }
+    if (
+      field.required !== false &&
+      isBlankActionValue(value) &&
+      !(name in fieldErrors)
+    ) {
+      fieldErrors[name] = 'Required';
+    }
+    const dynamicState = activePending.fieldOptions?.[name];
+    if (dynamicState?.status === 'error' && !(name in fieldErrors)) {
+      fieldErrors[name] = dynamicState.reason ?? 'Failed to load options.';
+    }
+  }
+  const loadingOptions = Object.values(activePending.fieldOptions ?? {}).some(
+    entry => entry.status === 'loading',
+  );
 
   return {
     applied,
     skipped,
     rejected,
     valid:
-      activePending.missing.length === 0 &&
-      Object.keys(activePending.invalid).length === 0,
+      Object.keys(fieldErrors).length === 0 &&
+      !loadingOptions &&
+      activePending.able.length > 0,
     dirtyFields: edited,
-    fieldErrors: activePending.invalid,
+    fieldErrors,
     formErrors: activePending.returned?.reason
       ? [activePending.returned.reason]
       : [],
