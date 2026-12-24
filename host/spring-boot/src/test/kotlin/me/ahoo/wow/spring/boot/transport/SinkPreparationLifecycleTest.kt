@@ -300,6 +300,52 @@ class SinkPreparationLifecycleTest {
             }
     }
 
+    @Test
+    fun `health should stay UP for healthy and non-preparable sinks and report DEGRADED for healthIssues without affecting readiness`(): Unit =
+        runBlocking {
+            val degradedHealth = AtomicBoolean(false)
+            val lifecycle = SinkPreparationLifecycle(
+                listOf(
+                    SinkPreparationTarget("wow.plain-sink.order") {
+                        object : Sink {
+                            override suspend fun write(records: List<StateEventRecord>) = Unit
+                        }
+                    },
+                    SinkPreparationTarget("wow.clickhouse-sink.healthy") {
+                        object : Sink, PreparableSink {
+                            override suspend fun write(records: List<StateEventRecord>) = Unit
+                            override suspend fun prepare() = Unit
+                        }
+                    },
+                    SinkPreparationTarget("wow.clickhouse-sink.flat") {
+                        object : Sink, PreparableSink {
+                            override suspend fun write(records: List<StateEventRecord>) = Unit
+                            override suspend fun prepare() = Unit
+                            override fun healthIssues(): Map<String, Any?> = if (degradedHealth.get()) {
+                                mapOf("flatView" to mapOf("view" to "default.shop__order__state_flat"))
+                            } else {
+                                emptyMap()
+                            }
+                        }
+                    },
+                ),
+            )
+
+            lifecycle.start()
+            lifecycle.awaitPrepared()
+            lifecycle.readiness().status.assert().isEqualTo(HealthStatus.UP)
+            lifecycle.health().status.assert().isEqualTo(HealthStatus.UP)
+            lifecycle.health().components.assert().isEmpty()
+
+            degradedHealth.set(true)
+            lifecycle.readiness().status.assert().isEqualTo(HealthStatus.UP)
+            val health = lifecycle.health()
+            health.status.assert().isEqualTo(HealthStatus.DEGRADED)
+            health.components.single().name.assert().isEqualTo("wow.clickhouse-sink.flat")
+            health.components.single().details["flatView"].assert().isNotNull()
+            lifecycle.stop()
+        }
+
     private fun recordingPreparableSink(name: String, prepared: MutableList<String>): Sink =
         object : Sink, PreparableSink {
             override suspend fun write(records: List<StateEventRecord>) = Unit

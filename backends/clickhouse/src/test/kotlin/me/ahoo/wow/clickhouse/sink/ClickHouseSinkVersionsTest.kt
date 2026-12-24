@@ -324,6 +324,10 @@ class ClickHouseSinkVersionsTest {
                     .contains("Once no node of the other version runs")
                     .contains(expectedRepair)
                     .doesNotContain("DROP VIEW")
+                if (ddl == Ddl.AUTO) {
+                    now += 1.minutes.inWholeMilliseconds
+                    captureWarnings { rolledBack.write(listOf(recordOf(version = 6))) }.assert().isEmpty()
+                }
             }
 
             // 4. Operator runs the repair SQL: next check clears healthIssues.
@@ -331,7 +335,7 @@ class ClickHouseSinkVersionsTest {
             statements.tables["default.shop__order__state_flat"] =
                 v1.schema.expected.single { it.name == v1.schema.stateFlat }.columns.orEmpty()
             now += 1.minutes.inWholeMilliseconds
-            v1.write(listOf(recordOf(version = 6)))
+            v1.write(listOf(recordOf(version = 7)))
             v1.healthIssues().assert().isEmpty()
         }
 
