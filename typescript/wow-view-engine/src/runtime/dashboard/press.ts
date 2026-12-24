@@ -125,6 +125,7 @@ interface PressHost {
   panel(panelId: string): DashboardPanelState | null;
   /** A saved view, loaded: what a destination carries its group into. */
   reference(instanceId: string): Promise<PanelReference | null>;
+  unregistered(instanceId: string): boolean;
   /** What the panel's view would take off the board (`handOver`). */
   handOver(panelId: string): HandOver | null;
 }
@@ -314,9 +315,9 @@ export class PanelPresses {
     if (click.kind === 'dashboard') return this.toDashboard(click, pressed, at);
     const reference = await this.host.reference(click.instanceId);
     if (!reference)
-      return {
-        refused: issue('dashboard.click.destination-unavailable', at),
-      };
+      return this.host.unregistered(click.instanceId)
+        ? { fallback: issue('dashboard.click.view-unknown', at) }
+        : { refused: issue('dashboard.click.destination-unavailable', at) };
     if (reference.instance.config.kind === 'dashboard')
       return {
         refused: issue('dashboard.click.destination-unsupported', at),

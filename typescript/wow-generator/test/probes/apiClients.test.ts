@@ -446,4 +446,174 @@ describe('what the generator leaves out', () => {
       /has 1 \$ref\(s\) that point at nothing: #\/components\/schemas\/DoesNotExist \(at \/paths\/~1a\/get\/responses\/200\/content\/application~1json\/schema\)$/,
     );
   });
+
+  it('compiles HEAD and OPTIONS operations and skips TRACE with a warning', async () => {
+    const { dir, logger } = await generateCompiling(
+      document({
+        '/items/{id}': {
+          head: {
+            tags: ['Items'],
+            operationId: 'existsItem',
+            parameters: [
+              {
+                name: 'id',
+                in: 'path',
+                required: true,
+                schema: { type: 'string' },
+              },
+            ],
+            responses: { '200': { description: 'OK' } },
+          },
+          options: {
+            tags: ['Items'],
+            operationId: 'optionsItem',
+            parameters: [
+              {
+                name: 'id',
+                in: 'path',
+                required: true,
+                schema: { type: 'string' },
+              },
+            ],
+            responses: { '200': { description: 'OK' } },
+          },
+          trace: {
+            tags: ['Items'],
+            operationId: 'traceItem',
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+      }),
+    );
+    expect(logger.warnings).toEqual([
+      expect.stringMatching(/TRACE \/items\/\{id\}/),
+    ]);
+    const output = runGenerated(
+      dir,
+      `const { ItemsApiClient } = await import('./out/index.js');
+const client = new ItemsApiClient({ fetcher: new Fetcher({ baseURL: 'http://api.test' }) });
+await client.existsItem('42');
+await client.optionsItem('42');
+console.log(JSON.stringify(requests.map(({ method, url }) => [method, url])));`,
+    );
+    expect(JSON.parse(output)).toEqual([
+      ['HEAD', 'http://api.test/items/42'],
+      ['OPTIONS', 'http://api.test/items/42'],
+    ]);
+  });
+
+  it('sends the declared Content-Type for non-default bodies, alongside stream Accept, and lets a call header win', async () => {
+    const { dir } = await generateCompiling(
+      document(
+        {
+          '/merge': {
+            patch: {
+              tags: ['Items'],
+              operationId: 'mergeItem',
+              requestBody: {
+                required: true,
+                content: {
+                  'application/merge-patch+json': {
+                    schema: { $ref: '#/components/schemas/Item' },
+                  },
+                },
+              },
+              responses: { '204': { description: 'OK' } },
+            },
+          },
+          '/csv': {
+            post: {
+              tags: ['Items'],
+              operationId: 'importCsv',
+              requestBody: {
+                required: true,
+                content: {
+                  'text/csv': { schema: { type: 'string' } },
+                },
+              },
+              responses: {
+                '200': {
+                  description: 'OK',
+                  content: {
+                    'text/plain': { schema: { type: 'string' } },
+                  },
+                },
+              },
+            },
+          },
+          '/xml': {
+            post: {
+              tags: ['Items'],
+              operationId: 'importXml',
+              requestBody: {
+                required: true,
+                content: {
+                  'application/xml': { schema: { type: 'string' } },
+                },
+              },
+              responses: {
+                '200': {
+                  description: 'OK',
+                  content: {
+                    'application/json': {
+                      schema: { $ref: '#/components/schemas/Item' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '/stream': {
+            post: {
+              tags: ['Items'],
+              operationId: 'streamMerge',
+              requestBody: {
+                required: true,
+                content: {
+                  'application/merge-patch+json': {
+                    schema: { $ref: '#/components/schemas/Item' },
+                  },
+                },
+              },
+              responses: {
+                '200': {
+                  description: 'Stream',
+                  content: {
+                    'text/event-stream': {
+                      schema: { type: 'string' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          Item: {
+            type: 'object',
+            properties: { name: { type: 'string' } },
+            required: ['name'],
+          },
+        },
+      ),
+    );
+    const output = runGenerated(
+      dir,
+      `const { ItemsApiClient } = await import('./out/index.js');
+const client = new ItemsApiClient({ fetcher: new Fetcher({ baseURL: 'http://api.test' }) });
+await client.mergeItem({ name: 'a' }).catch(() => {});
+await client.importCsv('a,b').catch(() => {});
+await client.importXml('<x/>').catch(() => {});
+await client.streamMerge({ name: 'a' }).catch(() => {});
+await client.importCsv('a,b', { headers: { 'Content-Type': 'text/tab-separated-values' } }).catch(() => {});
+console.log(JSON.stringify(requests.map(({ url, headers }) => [new URL(url).pathname, headers['content-type'] ?? null, headers['accept'] ?? null])));`,
+    );
+    expect(JSON.parse(output)).toEqual([
+      ['/merge', 'application/merge-patch+json', null],
+      ['/csv', 'text/csv', null],
+      ['/xml', 'application/xml', null],
+      ['/stream', 'application/merge-patch+json', 'text/event-stream'],
+      ['/csv', 'text/tab-separated-values', null],
+    ]);
+  });
 });

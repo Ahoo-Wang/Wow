@@ -232,9 +232,10 @@ export function useDashboardExtensions({
     return true;
   };
 
-  // Refused while a save dialog holds an `unknown` it would strand (#8104).
+  // Refused while a save dialog holds an `unknown` it would strand (#8104),
+  // or while its write is still out (#10674).
   const close = (next: boolean) => {
-    if (!next && !holding) clear();
+    if (!next && !holding && !saving.pending) clear();
   };
   const looked = active?.kind === 'look' ? panelOf(active.panelId) : null;
   const promoted = active?.kind === 'promote' ? panelOf(active.panelId) : null;

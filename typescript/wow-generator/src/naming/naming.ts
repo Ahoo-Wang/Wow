@@ -296,14 +296,26 @@ export function resolvePropertyName(name: string): string {
 }
 
 /**
+ * Tells whether TypeScript refuses `name` as a numeric enum member name
+ * (TS2452): finite numbers whose canonical string form equals `name` (such as
+ * `'0'`, `'1'`, `'-1'`, `'1.5'`).
+ */
+export function isNumericEnumMemberName(name: string): boolean {
+  const numeric = Number(name);
+  return Number.isFinite(numeric) && String(numeric) === name;
+}
+
+/**
  * The member key an enum value prefers, before quoting: its UPPER_SNAKE_CASE
- * form, `NUM_` and the digits for a number.
+ * form, prefixed with `NUM_` when it is digits or a name TypeScript reads as
+ * a number.
  */
 export function enumMemberKey(name: string): string {
   if (/^\d+$/.test(name)) {
     return `NUM_${name}`;
   }
-  return upperSnakeCase(name) || name;
+  const preferred = upperSnakeCase(name) || name;
+  return isNumericEnumMemberName(preferred) ? `NUM_${preferred}` : preferred;
 }
 
 /**

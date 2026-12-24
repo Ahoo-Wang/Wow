@@ -34,12 +34,15 @@ import {
   projectAnalysis,
   type AggregationFunctionName,
   type AnalysisMetric,
+  type RecordData,
 } from '../src/index.js';
 import {
   metricFormat,
   metricFunctionOf,
 } from '../src/analysis/metricFormat.js';
+import { valueOrderOf } from '../src/analysis/project.js';
 import { metricReferenceText } from '../src/analysis/formula.js';
+import { memorySource } from '../src/testing/index.js';
 import {
   analysisCapability as capability,
   analysisContext as context,
@@ -501,6 +504,201 @@ describe('projectAnalysis', () => {
       style: 'currency',
       currency: 'CNY',
     });
+  });
+
+  it('resolves root dimension metadata and enum order while a list is expanded, keeping metrics on element fields only (#10779)', async () => {
+    const statuses = [
+      { value: 'NEW', label: 'New' },
+      { value: 'PAID', label: 'Paid' },
+    ];
+    const withRootGroups = definition({
+      fields: [
+        ...definition().fields,
+        {
+          name: 'status',
+          label: 'Status',
+          kind: 'enum',
+          options: statuses,
+        },
+        {
+          name: 'customerId',
+          label: 'Customer',
+          kind: 'reference',
+          remote: 'customers',
+        },
+        {
+          name: 'totalAmount',
+          label: 'Order Total',
+          kind: 'number',
+          numberFormat: { style: 'currency', currency: 'USD' },
+        },
+        {
+          name: 'items',
+          label: 'Items',
+          kind: 'array',
+          elements: [
+            { name: 'sku', label: 'SKU', kind: 'string' },
+            {
+              name: 'amount',
+              label: 'Line Amount',
+              kind: 'number',
+              numberFormat: { style: 'currency', currency: 'CNY' },
+            },
+          ],
+        },
+      ],
+      analysis: {
+        ...capability,
+        rootGroups: true,
+        fields: [
+          ...capability.fields,
+          {
+            field: 'status',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+          {
+            field: 'customerId',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+          {
+            field: 'totalAmount',
+            groups: [AggregationGroupType.HISTOGRAM],
+            functions: [],
+          },
+        ],
+        elements: [
+          {
+            path: 'items',
+            aggregations: [
+              {
+                field: 'sku',
+                groups: [AggregationGroupType.TERMS],
+                functions: [],
+              },
+              {
+                field: 'amount',
+                groups: [],
+                functions: [AggregationFunction.SUM],
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    // End-to-end compileAnalysis -> memorySource -> projectAnalysis over root enum `status`.
+    const enumConfig = config({
+      layout: 'chart',
+      elements: [{ path: 'items' }],
+      groups: [
+        {
+          type: AggregationGroupType.TERMS,
+          field: 'status',
+          alias: 'status',
+        },
+        {
+          type: AggregationGroupType.TERMS,
+          field: 'items.sku',
+          alias: 'sku',
+        },
+      ],
+      metrics: [{ type: AggregationMetricType.COUNT, alias: 'count' }],
+      sort: [],
+      chart: {
+        type: 'heatmap',
+        heatmap: { x: 'sku', y: 'status', value: 'count' },
+      },
+    });
+    const source = memorySource([
+      { id: '1', status: 'PAID', items: [{ sku: 'A' }, { sku: 'B' }] },
+      { id: '2', status: 'NEW', items: [{ sku: 'A' }] },
+    ]);
+    const compiled = compileAnalysis(withRootGroups, enumConfig, {
+      kinds: builtinFieldKindRegistry,
+      context,
+    });
+    const { rows } = await source.aggregate(compiled);
+    const projected = projectAnalysis(
+      withRootGroups,
+      enumConfig,
+      rows as readonly RecordData[],
+    );
+    expect(projected.columns[0]).toMatchObject({
+      alias: 'status',
+      label: 'Status',
+      kind: 'enum',
+      options: statuses,
+    });
+    expect(projected.schema?.[0]).toMatchObject({
+      alias: 'status',
+      label: 'Status',
+      kind: 'enum',
+      options: statuses,
+    });
+    expect(valueOrderOf(withRootGroups, enumConfig)).toEqual({
+      status: ['NEW', 'PAID'],
+    });
+    expect(projected.chart).toMatchObject({
+      type: 'heatmap',
+      ys: ['NEW', 'PAID'],
+    });
+
+    // Reference remote and number-band format on root dimensions, while metrics
+    // still read only the expanded list's fields (never root `status`).
+    const richConfig = config({
+      layout: 'table',
+      elements: [{ path: 'items' }],
+      groups: [
+        {
+          type: AggregationGroupType.TERMS,
+          field: 'customerId',
+          alias: 'customer',
+        },
+        {
+          type: AggregationGroupType.HISTOGRAM,
+          field: 'totalAmount',
+          alias: 'band',
+          interval: 100,
+        },
+      ],
+      metrics: [
+        {
+          type: AggregationMetricType.NUMERIC,
+          alias: 'lineSum',
+          function: AggregationFunction.SUM,
+          expression: {
+            type: AggregationExpressionType.FIELD,
+            field: 'items.amount',
+          },
+        },
+        {
+          type: AggregationMetricType.ANY,
+          alias: 'rootMetric',
+          field: 'status',
+        },
+      ],
+      sort: [],
+    });
+    const rich = projectAnalysis(withRootGroups, richConfig, []);
+    expect(rich.columns.find(c => c.alias === 'customer')).toMatchObject({
+      label: 'Customer',
+      kind: 'reference',
+      remote: 'customers',
+    });
+    expect(rich.columns.find(c => c.alias === 'band')).toMatchObject({
+      label: 'Order Total',
+      numberFormat: { style: 'currency', currency: 'USD' },
+    });
+    expect(rich.columns.find(c => c.alias === 'lineSum')).toMatchObject({
+      label: 'Line Amount',
+      numberFormat: { style: 'currency', currency: 'CNY' },
+    });
+    const rootMetric = rich.columns.find(c => c.alias === 'rootMetric')!;
+    expect(rootMetric.label).toBe('status');
+    expect(rootMetric.kind).toBeUndefined();
+    expect(rootMetric.options).toBeUndefined();
   });
 });
 

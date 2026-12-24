@@ -15,12 +15,15 @@
  * A listing that misses an upstream (#10374) says so to the program and to
  * the reader, all the way from the BFF's answer: what is held of it stays,
  * the pages over the listing name it, and what shows its data, a panel, a
- * view on its own or a widget, does not say that it is gone. Not held here:
- * the view a press on a panel opens (#10821), and a widget that finds the
- * name with another upstream (#10822).
+ * view on its own or a widget, does not say that it is gone — nor does the
+ * view a press on a panel opens (#10821). Not held here: a widget that finds
+ * the name with another upstream (#10822).
  */
 
-import { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationGroupType,
+  AggregationMetricType,
+} from '@ahoo-wang/wow-client/dsl';
 import {
   act,
   cleanup,
@@ -32,6 +35,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  type DashboardRuntime,
   type DashboardPanel,
   type DataViewDefinition,
   defaultRecordConfig,
@@ -51,8 +55,10 @@ import {
   DatasetWorkbench,
   EmbeddedDashboard,
   EmbeddedView,
+  zhCN,
   type WowViewApp,
 } from '../src/ui/index.js';
+import { defaultMessages } from '../src/ui/kit/messages.js';
 import {
   analysisConfig,
   dashboardConfig,
@@ -420,6 +426,129 @@ describe('the directory shared by the widgets of a page', () => {
     );
     await vi.waitFor(() =>
       expect(bff.requests).toContain(`POST ${at('ordering')}`),
+    );
+  });
+});
+
+describe('a press on a panel whose view reads a dataset of an upstream that is down (#10821)', () => {
+  const membersGrouped = analysisConfig({
+    groups: [{ type: AggregationGroupType.TERMS, field: 'id', alias: 'id' }],
+    metrics: [{ alias: 'members', type: AggregationMetricType.COUNT }],
+  });
+
+  const targets: readonly [string, string][] = [
+    ['a saved view', 'saved'],
+    ['a declared view', `system:${ID}:detail`],
+  ];
+
+  it.each(targets)(
+    'says %s is not served now while down, and opens it after refreshDatasets()',
+    async (_what, instanceId) => {
+      const bff = datasetBff({ ordering: [ID], catalog: ['crm.members'] });
+      bff.down.add('ordering');
+      const board = savedInstance({
+        id: 'board',
+        definitionId: 'overview',
+        config: dashboardConfig({
+          panels: [
+            {
+              id: 'members',
+              kind: 'view',
+              owned: { definitionId: 'crm.members', config: membersGrouped },
+              bindings: [],
+              layout: { x: 0, y: 0, w: 12, h: 4 },
+              click: { kind: 'view', instanceId },
+            } as DashboardPanel,
+          ],
+        }),
+      });
+      const app = createWowViewApp({
+        fetcher: bff.fetcher,
+        datasets: true,
+        resources: [{ definition: overviewDefinition() }],
+        store: { kind: 'ephemeral', seed: [board, saved] },
+      });
+      await app.ready();
+      const runtime = (await app.engine.open('board')) as DashboardRuntime;
+      runtime.apply();
+      await nextTask();
+      await waitFor(() =>
+        expect(
+          runtime.panelRuntime('members')?.getSnapshot().result,
+        ).toBeTruthy(),
+      );
+
+      // While ordering is down: neither "was deleted" nor "cannot be found in this application".
+      const whileDown = await runtime.destination('members', {
+        id: 'm1',
+        members: 1,
+      });
+      expect(whileDown).toEqual({
+        fallback: expect.objectContaining({
+          code: 'dashboard.click.view-unknown',
+        }),
+      });
+      expect(defaultMessages['dashboard.click.view-unknown']).toContain(
+        'not served here now',
+      );
+      expect(zhCN['dashboard.click.view-unknown']).toContain('现在没有提供');
+      expect(defaultMessages['dashboard.panel.opens-unknown']).toContain(
+        'not served here now',
+      );
+      expect(zhCN['dashboard.panel.opens-unknown']).toContain('现在没有提供');
+
+      // Once ordering is back and the datasets refresh, pressing opens the view.
+      bff.down.clear();
+      await app.refreshDatasets();
+      const afterRefresh = await runtime.destination('members', {
+        id: 'm1',
+        members: 1,
+      });
+      expect(afterRefresh).toEqual({
+        to: expect.objectContaining({
+          kind: 'view',
+          definitionId: ID,
+          instanceId,
+        }),
+      });
+    },
+  );
+
+  it('clears dashboard.panel.opens-unknown after refreshDatasets() registers the dataset', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: ['crm.members'] });
+    bff.down.add('ordering');
+    const board = savedInstance({
+      id: 'board',
+      definitionId: 'overview',
+      config: dashboardConfig({
+        panels: [
+          {
+            id: 'members',
+            kind: 'view',
+            owned: { definitionId: 'crm.members', config: membersGrouped },
+            opens: `system:${ID}:detail`,
+            bindings: [],
+            layout: { x: 0, y: 0, w: 12, h: 4 },
+          } as DashboardPanel,
+        ],
+      }),
+    });
+    const app = createWowViewApp({
+      fetcher: bff.fetcher,
+      datasets: true,
+      resources: [{ definition: overviewDefinition() }],
+      store: { kind: 'ephemeral', seed: [board] },
+    });
+    await app.ready();
+    const runtime = (await app.engine.open('board')) as DashboardRuntime;
+    expect(runtime.getSnapshot().issues.map(found => found.code)).toContain(
+      'dashboard.panel.opens-unknown',
+    );
+
+    bff.down.clear();
+    await app.refreshDatasets();
+    expect(runtime.getSnapshot().issues.map(found => found.code)).not.toContain(
+      'dashboard.panel.opens-unknown',
     );
   });
 });

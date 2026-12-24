@@ -24,12 +24,16 @@
  * `recordColumns.ts` holds the same kind of function for a column list.
  */
 
+import { isPlainObject } from '../filter/index.js';
 import { nearestPageSize, SortDirections } from '../model/index.js';
 import type {
+  RecordColumn,
   RecordSort,
   RecordSummary,
+  RecordTableSpec,
   RecordViewConfig,
   SortDirectionName,
+  SummaryFunction,
   ViewInstance,
 } from '../model/index.js';
 import type { ViewRuntimeState } from '../runtime/index.js';
@@ -66,11 +70,13 @@ export function cycledSort(
   if (exclusive)
     // This column alone: a plain click says "order the rows by this", not
     // "also by this".
-    return turned === null ? [] : [{ field, direction: turned }];
+    return turned === null
+      ? []
+      : [{ ...(at >= 0 ? current[at] : undefined), field, direction: turned }];
   if (at < 0) return [...current, { field, direction: SortDirections.ASC }];
   if (turned === null) return current.filter((_entry, index) => index !== at);
   return current.map((entry, index) =>
-    index === at ? { field, direction: turned } : entry,
+    index === at ? { ...entry, field, direction: turned } : entry,
   );
 }
 
@@ -138,6 +144,30 @@ export function summariesOf(
     : undefined;
 }
 
+/** Updates `columns` on `table`, preserving any unknown members on `table`. */
+export function withTableColumns(
+  table: unknown,
+  columns: RecordColumn[],
+): RecordTableSpec {
+  return { ...(isPlainObject(table) ? table : {}), columns };
+}
+
+/** Replaces the summary for `field` (or removes it), keeping unknown members. */
+export function withSummary(
+  raw: unknown,
+  field: string,
+  fn: SummaryFunction | null,
+  saved: ViewInstance | null,
+): RecordSummary[] | undefined {
+  const current = recordSummaries(raw);
+  const existing = current.find(entry => entry.field === field);
+  const rest = current.filter(entry => entry.field !== field);
+  return summariesOf(
+    fn === null ? rest : [...rest, { ...existing, field, function: fn }],
+    saved,
+  );
+}
+
 /**
  * The patch, plus the sound form of any list the draft could not be read
  * from and this patch does not already replace.
@@ -171,7 +201,7 @@ export function repairing(
 
   const columns = recordColumns(draft.table?.columns);
   if (patch.table === undefined && !wasSound(draft.table?.columns, columns))
-    repairs.table = { columns };
+    repairs.table = withTableColumns(draft.table, columns);
 
   return { ...repairs, ...patch };
 }

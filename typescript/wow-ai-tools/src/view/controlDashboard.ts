@@ -281,7 +281,31 @@ async function handleReadAction(
 ): Promise<ReturnType<typeof toToolJsonObject>> {
   const runtime = binding.runtime;
   if (action === 'show_tab') {
-    runtime.showTab(typeof args.tabId === 'string' ? args.tabId : null);
+    if (args.tabId === undefined || args.tabId === null) {
+      runtime.showTab(null);
+    } else if (typeof args.tabId !== 'string' || args.tabId.trim() === '') {
+      return toolError(
+        'invalid_arguments',
+        'action="show_tab" requires tabId to be a non-empty string or null.',
+      );
+    } else {
+      const tabs = runtime.getSnapshot().draft.tabs;
+      if (!tabs.some(tab => tab.id === args.tabId)) {
+        const tabIds = tabs.map(tab => tab.id);
+        return toolError(
+          'not_found',
+          `Tab "${args.tabId}" was not found on dashboard "${binding.targetId}".`,
+          {
+            ...(tabIds.length > 0 ? { availableTabIds: tabIds } : {}),
+            hint:
+              tabIds.length > 0
+                ? `Pass tabId set to one of: ${formatBoundedList(tabIds)}, or null to show the default tab.`
+                : 'This dashboard has no tabs; pass tabId: null or omit it.',
+          },
+        );
+      }
+      runtime.showTab(args.tabId);
+    }
     return toToolJsonObject({
       ok: true,
       action,
@@ -372,6 +396,18 @@ async function handleReadAction(
         runtime,
         'invalid_arguments',
         'action="refresh_panel" requires panelId.',
+        list =>
+          `Pass panelId set to one of: ${list}, or use action="refresh" to refresh all panels.`,
+        'Call view_inspect(include: ["panels"]) to list panel IDs, or use action="refresh" to refresh the dashboard.',
+      );
+    }
+    if (
+      !runtime.getSnapshot().draft.panels.some(panel => panel.id === panelId)
+    ) {
+      return panelIdError(
+        runtime,
+        'not_found',
+        `Panel "${panelId}" was not found on dashboard "${binding.targetId}".`,
         list =>
           `Pass panelId set to one of: ${list}, or use action="refresh" to refresh all panels.`,
         'Call view_inspect(include: ["panels"]) to list panel IDs, or use action="refresh" to refresh the dashboard.',

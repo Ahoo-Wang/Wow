@@ -47,6 +47,8 @@ describe('decorators', () => {
         'put',
         'patch',
         'del',
+        'head',
+        'options',
         'request',
         'attribute',
         'path',
