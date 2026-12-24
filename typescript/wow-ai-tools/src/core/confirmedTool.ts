@@ -27,6 +27,7 @@ import {
   optionalSnapshotKeyOf,
   stableFingerprint,
 } from './snapshots.js';
+import { buildToolError } from './textUtils.js';
 
 /** Outcome returned by a confirmed tool's planning stage. */
 export type ConfirmedPlanOutcome<Plan> =
@@ -154,20 +155,7 @@ function errorResult(
   message: string,
   extra?: Readonly<Record<string, unknown>>,
 ): ToolJsonObject {
-  const merged: Record<string, unknown> = {
-    ok: false,
-    code,
-    message,
-    ...extra,
-  };
-  const hint =
-    typeof extra?.hint === 'string' && extra.hint.trim() !== ''
-      ? extra.hint
-      : undefined;
-  if (hint !== undefined && merged.hints === undefined) {
-    merged.hints = [hint];
-  }
-  return merged as ToolJsonObject;
+  return buildToolError(code, message, extra) as ToolJsonObject;
 }
 
 function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {

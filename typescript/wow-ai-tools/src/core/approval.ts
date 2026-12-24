@@ -139,7 +139,7 @@ export type ToolApprovalRunResult =
       readonly reason: string;
     };
 
-function normalizeConfirmDecision(decision: ToolConfirmDecision): {
+export function normalizeConfirmDecision(decision: ToolConfirmDecision): {
   readonly allowed: boolean;
   readonly reason?: string;
 } {
@@ -198,7 +198,10 @@ async function discardConfirmation<Args extends ToolJsonObject>(
   }
 }
 
-function extractThrownErrorCode(error: unknown, aborted: boolean): string {
+export function extractThrownErrorCode(
+  error: unknown,
+  aborted: boolean,
+): string {
   if (aborted) return 'aborted';
   if (error !== null && typeof error === 'object' && 'code' in error) {
     const code = (error as { readonly code?: unknown }).code;
@@ -210,7 +213,7 @@ function extractThrownErrorCode(error: unknown, aborted: boolean): string {
   return 'execution_failed';
 }
 
-function safeObserve(
+export function safeObserve(
   observer: WowToolObserver | undefined,
   now: () => number,
   startedAt: number,
@@ -220,9 +223,13 @@ function safeObserve(
   const elapsed = now() - startedAt;
   const durationMs = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0;
   try {
-    observer({
-      ...event,
-      durationMs,
+    void Promise.resolve(
+      observer({
+        ...event,
+        durationMs,
+      }),
+    ).catch(() => {
+      // Ignore async observer rejections so telemetry never breaks tool execution.
     });
   } catch {
     // Ignore observer failures so telemetry never breaks tool execution.

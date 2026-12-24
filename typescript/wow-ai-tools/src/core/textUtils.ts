@@ -11,13 +11,93 @@
  * limitations under the License.
  */
 
+import type { WowTool } from './contract.js';
+
 const DEFAULT_MAX_SUGGESTIONS = 10;
+
+/** Supported built-in localization locales for Wow tools. */
+export type ToolLocale = 'zh-CN' | 'en';
+
+/** Resolves a tool's display title with custom override > built-in locale > default precedence. */
+export function resolveToolTitle(
+  toolName: string,
+  defaultTitle: string,
+  locale: ToolLocale,
+  zhCnTitles: Readonly<Record<string, string>>,
+  toolTitles?: Readonly<Partial<Record<string, string>>>,
+): string {
+  if (
+    toolTitles &&
+    Object.prototype.hasOwnProperty.call(toolTitles, toolName)
+  ) {
+    const custom = toolTitles[toolName];
+    if (typeof custom === 'string') {
+      const trimmed = custom.trim();
+      if (trimmed !== '') return trimmed;
+    }
+  }
+  if (locale === 'zh-CN') {
+    return zhCnTitles[toolName] ?? defaultTitle;
+  }
+  return defaultTitle;
+}
+
+/** Applies locale and per-tool custom title overrides to a tool list. */
+export function localizeTools(
+  tools: readonly WowTool[],
+  locale: ToolLocale,
+  zhCnTitles: Readonly<Record<string, string>>,
+  toolTitles?: Readonly<Partial<Record<string, string>>>,
+): readonly WowTool[] {
+  if (locale === 'en' && !toolTitles) return tools;
+  return tools.map(tool => {
+    const title = resolveToolTitle(
+      tool.name,
+      tool.title,
+      locale,
+      zhCnTitles,
+      toolTitles,
+    );
+    return title === tool.title ? tool : { ...tool, title };
+  });
+}
 
 /** Checks whether an unknown value is a non-null plain JSON object record. */
 export function isPlainObject(
   value: unknown,
 ): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Builds a structured tool error record, merging any non-blank `hint` into `hints`. */
+export function buildToolError(
+  code: string,
+  message: string,
+  extra?: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = {
+    ok: false,
+    code,
+    message,
+    ...extra,
+  };
+  const hint =
+    typeof extra?.hint === 'string' && extra.hint.trim() !== ''
+      ? extra.hint
+      : undefined;
+  if (hint !== undefined) {
+    const existingHints = extra?.hints;
+    if (existingHints === undefined) {
+      merged.hints = [hint];
+    } else if (Array.isArray(existingHints)) {
+      merged.hints = existingHints.includes(hint)
+        ? existingHints
+        : [...existingHints, hint];
+    } else if (isPlainObject(existingHints) && !('guidance' in existingHints)) {
+      merged.hints = { ...existingHints, guidance: hint };
+    }
+  }
+  return merged;
 }
 
 /** Formats up to `max` unique string items for concise self-correcting error hints. */

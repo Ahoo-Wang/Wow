@@ -17,9 +17,13 @@ import type {
   ToolConfirmationPrompt,
   WowTool,
 } from '../core/contract.js';
+import {
+  localizeTools,
+  resolveToolTitle,
+  type ToolLocale,
+} from '../core/textUtils.js';
 
-/** Supported built-in localization locales for Wow tools. */
-export type ToolLocale = 'zh-CN' | 'en';
+export type { ToolLocale };
 
 /** Built-in Simplified Chinese titles for `@ahoo-wang/wow-ai-tools/client`. */
 export const ZH_CN_CLIENT_TOOL_TITLES: Readonly<Record<string, string>> = {
@@ -37,20 +41,13 @@ export function resolveClientToolTitle(
   locale: ToolLocale,
   toolTitles?: Readonly<Partial<Record<string, string>>>,
 ): string {
-  if (
-    toolTitles &&
-    Object.prototype.hasOwnProperty.call(toolTitles, toolName)
-  ) {
-    const custom = toolTitles[toolName];
-    if (typeof custom === 'string') {
-      const trimmed = custom.trim();
-      if (trimmed !== '') return trimmed;
-    }
-  }
-  if (locale === 'zh-CN') {
-    return ZH_CN_CLIENT_TOOL_TITLES[toolName] ?? defaultTitle;
-  }
-  return defaultTitle;
+  return resolveToolTitle(
+    toolName,
+    defaultTitle,
+    locale,
+    ZH_CN_CLIENT_TOOL_TITLES,
+    toolTitles,
+  );
 }
 
 /** Applies locale and per-tool custom title overrides to a client tool list. */
@@ -59,16 +56,7 @@ export function localizeClientTools(
   locale: ToolLocale,
   toolTitles?: Readonly<Partial<Record<string, string>>>,
 ): readonly WowTool[] {
-  if (locale === 'en' && !toolTitles) return tools;
-  return tools.map(tool => {
-    const title = resolveClientToolTitle(
-      tool.name,
-      tool.title,
-      locale,
-      toolTitles,
-    );
-    return title === tool.title ? tool : { ...tool, title };
-  });
+  return localizeTools(tools, locale, ZH_CN_CLIENT_TOOL_TITLES, toolTitles);
 }
 
 /** Builds the localized error confirmation prompt when a command cannot be executed. */

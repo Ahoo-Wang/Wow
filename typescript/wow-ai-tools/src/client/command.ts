@@ -12,6 +12,7 @@
  */
 
 import { CommandClient } from '@ahoo-wang/wow-client';
+import { normalizeConfirmDecision } from '../core/approval.js';
 import { toToolJsonValue } from '../core/budget.js';
 import { confirmationBodyBound } from '../core/confirmationContent.js';
 import {
@@ -28,7 +29,6 @@ import {
   type CommandConfirmationSnapshot,
   type CommandResolvedMode,
   commandSnapshotKey,
-  normalizeConfirmDecision,
   resolveWaitPlan,
   WOW_COMMAND_PARAMETERS,
 } from './commandSchema.js';
