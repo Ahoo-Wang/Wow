@@ -80,7 +80,7 @@ internal class PartitionRunner(
     /** Whether the partition reads: no longer held back, nor waiting for a catch-up permit. */
     val reading: Boolean get() = opened.isCompleted
 
-    /** The failing reads of the shared tail, and before it of the head the partition opens at. */
+    /** The failing reads of the shared tail, and before it of where the partition starts and the head it opens at. */
     private val tailFailures = ReadFailures()
 
     /** The failing reads of each worker that catches up. */
@@ -96,11 +96,32 @@ internal class PartitionRunner(
     private var head = 0L
 
     /**
+     * Starts reading for [workers]: at once, or, with [place], which moves those there that were not told where they
+     * start, once that succeeds. It is made again until it does, and the partition is [failing] from its first failure
+     * on, read for none of them: a source that cannot tell where one starts can hardly be read for the others.
+     */
+    fun start(workers: List<SubscriptionWorker>, place: (suspend () -> Unit)?) {
+        this.workers += workers
+        if (place == null) {
+            read(workers)
+            return
+        }
+        readers.launchWorker("start of partition $partition") {
+            retryForever(options.readRetry, { "find where partition $partition starts" }, tailFailures::failed) {
+                place()
+            }
+            tailFailures.succeeded()
+            read(workers)
+            // Placed once: the partition is read from here on.
+            false
+        }
+    }
+
+    /**
      * Starts the shared tail where the most advanced of [workers] is; the others, and those whose sink is not checked
      * yet, catch up from their own cursors.
      */
-    fun start(workers: List<SubscriptionWorker>) {
-        this.workers += workers
+    private fun read(workers: List<SubscriptionWorker>) {
         head = workers.maxOfOrNull { it.cursor } ?: 0L
         val (current, behind) = workers.partition { it.cursor >= head && uncheckedHistoryOf(it) == null }
         joined += current
