@@ -211,7 +211,8 @@ export function derivedOperands(
 ): string[] {
   if (metric.type !== AggregationMetricTypes.DERIVED) return [metric.alias];
   const refs: string[] = [];
-  const walk = (node: AnalysisDerivedExpression): void => {
+  const walk = (node: AnalysisDerivedExpression | undefined): void => {
+    if (!node || typeof node !== 'object') return;
     if (node.type === DerivedExpressionTypes.METRIC_REF) refs.push(node.metric);
     else if (node.type === DerivedExpressionTypes.BINARY) {
       walk(node.left);

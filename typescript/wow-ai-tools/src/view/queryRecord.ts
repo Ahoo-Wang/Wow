@@ -25,14 +25,15 @@ import {
   isSimpleTree,
   operatorsOf,
   searchFieldOf,
+  validateDataConfig,
   withRootSearch,
 } from '@ahoo-wang/wow-view-engine/spi';
-import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import {
+  closedKanbanError,
   isClosedKanban,
   isSensitiveKanban,
-  LEFT_KANBAN_HINT,
 } from './inspectRecord.js';
+import { kanbanPageRefusal } from './readArguments.js';
 import type { RecordSurfaceBinding } from './types.js';
 import {
   buildNextFilterWithWarnings,
@@ -105,21 +106,12 @@ function sensitiveKanbanRefusal(
   return refused ? closedKanbanError() : undefined;
 }
 
-function closedKanbanError(): ToolJsonObject {
-  return toolError(
-    'forbidden',
-    'This record view is, or would be, a kanban over a sensitive lane field; the tools neither lay one out nor read its lanes.',
-    {
-      hint: `Use a table or card layout, or a lane field that is not sensitive; or ask the user to use the kanban in the interface. ${LEFT_KANBAN_HINT}`,
-    },
-  );
-}
-
 function applyRecordArgPatch(
   current: RecordViewConfig,
   recordArg: Record<string, unknown>,
   validFields: ReadonlySet<string>,
   savedSummaries: boolean,
+  appliedLayout: RecordLayout,
 ): {
   readonly config: RecordViewConfig;
   readonly configChanged: boolean;
@@ -166,7 +158,12 @@ function applyRecordArgPatch(
     const nextLayout = recordArg.layout as RecordLayout;
     nextConfig = { ...nextConfig, layout: nextLayout };
     configChanged = true;
-    if (nextLayout === 'kanban' || prevLayout === 'kanban') needsApply = true;
+    if (
+      nextLayout === 'kanban' ||
+      prevLayout === 'kanban' ||
+      appliedLayout === 'kanban'
+    )
+      needsApply = true;
   }
 
   if (isRecordObject(recordArg.columns)) {
@@ -434,6 +431,7 @@ export async function handleRecordQuery(
       recordArg,
       validFields,
       saved?.kind === 'record' && saved.summaries !== undefined,
+      snap.applied.layout,
     );
     nextConfig = patched.config;
     configChanged = configChanged || patched.configChanged;
@@ -450,6 +448,15 @@ export async function handleRecordQuery(
     withholds,
   );
   if (kanbanRefused) return kanbanRefused;
+
+  // A kanban has no pages (`loadLane` pages each lane); never wait on
+  // `runtime.page()` under the effective layout (#10505).
+  const effectiveLayout = needsApply ? nextConfig.layout : snap.applied.layout;
+  if (pageTarget && effectiveLayout === 'kanban') {
+    if (!('index' in pageTarget && pageTarget.index === 1))
+      return kanbanPageRefusal(args);
+    pageTarget = null;
+  }
 
   if (configChanged) {
     const issues = validateDataConfig(

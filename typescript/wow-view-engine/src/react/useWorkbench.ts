@@ -14,7 +14,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   parseSystemInstanceId,
-  sameJson,
   type FilterNode,
   type Issue,
   type ViewConfig,
@@ -31,7 +30,6 @@ import type {
   ViewRuntimeState,
   WriteAction,
 } from '../runtime/index.js';
-import { lookedOnly, untouchedSince } from '../runtime/navigation.js';
 import { kindMismatch } from './issues.js';
 import { useAutoRefresh, type RefreshController } from './useAutoRefresh.js';
 import {
@@ -52,12 +50,16 @@ import {
 } from './useViewManager.js';
 import { useInstanceSync } from './workbench/instanceSync.js';
 import { useSwitching } from './workbench/switching.js';
-import { useLeaveGuard, type LeaveGuard } from './workbench/leaveGuard.js';
+import type { LeaveGuard } from './workbench/leaveGuard.js';
+import { useWorkbenchLeave } from './workbench/chainLeave.js';
 import type { NewViewOptions } from './workbench/newView.js';
-import { useReleaseDeleted } from './workbench/releaseDeleted.js';
-import { abandonOwn, useLettingGo } from './workbench/ownOutcomes.js';
+import {
+  useOpenedDefault,
+  useReleaseDeleted,
+} from './workbench/releaseDeleted.js';
 import { useAutoRun } from './workbench/autoRun.js';
 import {
+  hasIdOrigin,
   namedState,
   useFirstSaveNamed,
   useHeldCommands,
@@ -374,8 +376,13 @@ export function useWorkbench(
   // Only the views this page can open: the sidebar offers no view the body
   // cannot render, and the effective default is resolved among those alone.
   const list = useViewList(engine, definitionId, { viewKinds: kinds });
-  const [chosen, setChosen] = useState<string | null>(instanceId ?? null);
-  const openId = chosen ?? list.defaultInstanceId;
+  const { chosen, openId, select } = useOpenedDefault(
+    engine,
+    definitionId,
+    kindsKey,
+    instanceId ?? null,
+    list.defaultInstanceId,
+  );
 
   // A view the workbench holds rather than opens by id; see `useHold`.
   const { held, heldRef, hold } = useHold(engine);
@@ -390,15 +397,15 @@ export function useWorkbench(
     handed.definitionId === definitionId
       ? handed
       : null;
-  // A view made from nothing releases the one opened by id; a drilled view
-  // keeps it, because it is the origin.
+  // A view made from nothing releases the one opened by id; a drilled chain
+  // rooted at one keeps it open underneath, because it is the origin.
   // Only this definition's views: an id of another's — an address two
   // workbenches share, a host's slip — is refused before it runs.
   const opensHere = useCallback(
     (id: string) => ({ ...opening?.(id), definitionId }),
     [opening, definitionId],
   );
-  const byId = useOpenView(engine, held && !held.origin ? null : openId, {
+  const byId = useOpenView(engine, held && !hasIdOrigin(held) ? null : openId, {
     scopeFilter: handedHere?.scopeFilter ?? null,
     opening: opensHere,
   });
@@ -445,54 +452,24 @@ export function useWorkbench(
   const commands = useOwnSaveCommands(engine, runtime, sent);
   const named = useFirstSaveNamed(commands, held, runtime?.definition);
   const manager = useViewManager(engine, definitionId, { list });
-  const leave = useLeaveGuard(
-    state
-      ? {
-          // A held view counts as dirty from the start — losing it loses
-          // everything — but one nobody has touched yet holds nothing worth
-          // a question: the draft is the config it opened with.
-          // A saved view handed over is the same: what the board added is
-          // its only change until the reader makes another, and the way
-          // back puts that on the board again (D26 Q33). Compared as it
-          // is, keys and all: shaped and shaped back is untouched.
-          // A search, a sort or a page size on a view this reader cannot
-          // save in place is a look-up, not work (R2-39).
-          dirty: held
-            ? !sameJson(state.draft, held.draft)
-            : state.dirty &&
-              !untouchedSince(state.draft, handedDraft) &&
-              (commands.can.save || !lookedOnly(state, runtime?.definition)),
-          write: state.write,
-        }
-      : null,
-    // Leaving settles the outcome first, because the runtime it belongs to
-    // is about to go — one the view's own commands left (`sent`), as the
-    // switch does: one the manager sent through the view stays the manager
-    // row's to answer (#8104).
-    {
-      onLeave: () => abandonOwn(runtime, sent, commands),
+  const { leave, request, requestOff, requestTop, requestUnderneath } =
+    useWorkbenchLeave({
+      engine,
+      runtime,
+      state,
+      held,
+      byIdRuntime: wrongKind ? null : byId.runtime,
+      handedDraft,
+      commands,
+      sent,
       guardUnload,
-      // Saved in place, then left (R2-100): a personal view saved before,
-      // that may be saved in place and has nothing in the way of a new
-      // write. A shared one is not: its save asks first, since it changes
-      // what everyone sees, and a way around that question is no answer.
-      ...(state?.saved &&
-        !held &&
-        commands.can.save &&
-        commands.state.audience === 'personal' &&
-        !commands.state.hasErrors &&
-        state.write === null && { save: commands.save }),
-    },
-  );
-  useReleaseDeleted({ openId, chosen, opened: byId, setChosen });
+    });
+  useReleaseDeleted({ openId, opened: byId, select });
 
-  // Read off the guard rather than the guard itself: `request` and `cancel`
-  // are its stable parts, and the object is new on every render.
-  const { request: requestOff, cancel: withdraw } = leave;
-  const request = useLettingGo({ requestOff, engine, state, commands, sent });
+  const { cancel: withdraw } = leave;
   const { choose, openHanded } = useSwitching({
     chosen,
-    setChosen,
+    setChosen: select,
     held,
     hold,
     handed,
@@ -537,20 +514,37 @@ export function useWorkbench(
     hold,
     request,
     requestOff,
+    requestTop,
     handedHere,
   });
 
   const reload = list.refresh;
   const open = useCallback(
     (instance: ViewInstance) => {
-      // What the store took is what the screen shows from here, opened by
-      // its id like any other view; a held view that was just saved is let
-      // go for the instance it became.
       hold(null);
-      setChosen(instance.id);
+      select(instance.id);
       reload();
     },
-    [reload, hold],
+    [reload, hold, select],
+  );
+  const onSaved = useCallback(
+    (instance: ViewInstance) => {
+      // The saved copy is already in the store, so the list refreshes at once.
+      // Replacing a held chain over an edited origin asks first; declined, the
+      // held view stays over its origin with `back()`.
+      reload();
+      if (heldRef.current) {
+        requestUnderneath(() => {
+          hold(null);
+          setHanded(null);
+          select(instance.id);
+        });
+        return;
+      }
+      hold(null);
+      select(instance.id);
+    },
+    [reload, heldRef, requestUnderneath, hold, select],
   );
 
   return {
@@ -574,13 +568,13 @@ export function useWorkbench(
     filter,
     refresh,
     leave,
-    onSaved: open,
+    onSaved,
     onRenamed: open,
     // No reload from here: the engine's notification is already out, carrying
     // the id that went, and a plain reload would take that id back out of the
     // request — listing the row, and naming it as the default, until the
     // store answers.
-    onDeleted: useCallback(() => setChosen(null), []),
+    onDeleted: useCallback(() => select(null), [select]),
     onRecovered: useCallback(() => reload(), [reload]),
   };
 }

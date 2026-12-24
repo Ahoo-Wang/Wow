@@ -37,6 +37,10 @@ import { StartingWords, useViewMessages } from './kit/MessagesProvider.js';
 import { ViewSurface } from './kit/ViewSurface.js';
 import { DatasetFieldGuide } from './workbench/DatasetFieldGuide.js';
 import {
+  DatasetLeaveContext,
+  useDatasetLeaveGate,
+} from './workbench/datasetLeave.js';
+import {
   DatasetReadAlerts,
   missingServices,
 } from './workbench/DatasetReadAlerts.js';
@@ -182,7 +186,9 @@ function DatasetWorkbenchSurface({
     ? (datasets.find(item => item.id === open) ?? null)
     : null;
 
-  const pick = (id: string) => {
+  const leaveGate = useDatasetLeaveGate();
+
+  const commitPick = (id: string) => {
     if (!controlled) setOwn(id);
     setInPlaza(false);
     setDismissedId(null);
@@ -190,15 +196,25 @@ function DatasetWorkbenchSurface({
     onDatasetChange?.(id);
   };
 
-  const backToPlaza = () => {
-    setGuideOpen(false);
-    if (!controlled) {
-      setOwn(null);
-      setInPlaza(true);
-    } else if (matched) {
-      setDismissedId(matched.id);
+  const pick = (id: string) => {
+    if (showPlaza || id === open) {
+      commitPick(id);
+      return;
     }
-    onBackToPlaza?.();
+    leaveGate.request(() => commitPick(id));
+  };
+
+  const backToPlaza = () => {
+    leaveGate.request(() => {
+      setGuideOpen(false);
+      if (!controlled) {
+        setOwn(null);
+        setInPlaza(true);
+      } else if (matched) {
+        setDismissedId(matched.id);
+      }
+      onBackToPlaza?.();
+    });
   };
 
   if (showPlaza) {
@@ -320,32 +336,46 @@ function DatasetWorkbenchSurface({
       {open === null ? (
         // Nothing read yet is not "none served": the failure above says why.
         loading || error ? null : (
-          <ViewSurface
-            engine={workbench.engine}
-            colorMode={workbench.colorMode}
-            preset={workbench.preset}
-            messages={workbench.messages}
-            locale={workbench.locale}
-          >
-            <Empty data-slot="dataset-empty">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <DatabaseIcon aria-hidden="true" />
-                </EmptyMedia>
-                <EmptyTitle>{messages.label('label.dataset.none')}</EmptyTitle>
-                <EmptyDescription>
-                  {messages.label('label.dataset.none-hint')}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          </ViewSurface>
+          <DatasetEmptySurface workbench={workbench} messages={messages} />
         )
       ) : (
         // Another dataset is another workbench: its views, its sidebar.
         <div className="fve:flex fve:min-h-0 fve:flex-1 fve:flex-col">
-          <DataWorkbench key={open} {...workbench} definitionId={open} />
+          <DatasetLeaveContext.Provider value={leaveGate.register}>
+            <DataWorkbench key={open} {...workbench} definitionId={open} />
+          </DatasetLeaveContext.Provider>
         </div>
       )}
     </div>
+  );
+}
+
+function DatasetEmptySurface({
+  workbench,
+  messages,
+}: {
+  workbench: Omit<DataWorkbenchProps, 'definitionId'>;
+  messages: ReturnType<typeof useViewMessages>;
+}) {
+  return (
+    <ViewSurface
+      engine={workbench.engine}
+      colorMode={workbench.colorMode}
+      preset={workbench.preset}
+      messages={workbench.messages}
+      locale={workbench.locale}
+    >
+      <Empty data-slot="dataset-empty">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <DatabaseIcon aria-hidden="true" />
+          </EmptyMedia>
+          <EmptyTitle>{messages.label('label.dataset.none')}</EmptyTitle>
+          <EmptyDescription>
+            {messages.label('label.dataset.none-hint')}
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    </ViewSurface>
   );
 }

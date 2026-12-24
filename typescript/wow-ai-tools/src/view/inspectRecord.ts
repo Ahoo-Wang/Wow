@@ -157,12 +157,23 @@ function closingQuestion(
 }
 
 /** What helps where only the answer on hand is still that kanban's. */
-export const LEFT_KANBAN_HINT =
+const LEFT_KANBAN_HINT =
   'A view that has left the kanban already shows its records until its next query answers: call view_query(refresh: true) and try again.';
 
 /** Whether a record view asks for, or still shows, a kanban over a withheld lane field. */
 export function isClosedKanban(runtime: RecordViewRuntime): boolean {
   return closingQuestion(runtime) !== undefined;
+}
+
+/** `view_query`'s refusal of a call that would lay such a kanban out, or read its lanes. */
+export function closedKanbanError(): ToolJsonObject {
+  return toolError(
+    'forbidden',
+    'This record view is, or would be, a kanban over a sensitive lane field; the tools neither lay one out nor read its lanes.',
+    {
+      hint: `Use a table or card layout, or a lane field that is not sensitive; or ask the user to use the kanban in the interface. ${LEFT_KANBAN_HINT}`,
+    },
+  );
 }
 
 /**

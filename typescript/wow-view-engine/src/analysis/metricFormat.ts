@@ -147,10 +147,11 @@ type FormatUnit =
  * operand metric's own format by alias.
  */
 export function derivedOperandFormat(
-  expression: AnalysisDerivedExpression,
+  expression: AnalysisDerivedExpression | undefined,
   formatOf: (alias: string) => NumberFormat | undefined,
 ): NumberFormat | undefined {
-  const walk = (node: AnalysisDerivedExpression): FormatUnit => {
+  const walk = (node: AnalysisDerivedExpression | undefined): FormatUnit => {
+    if (!node || typeof node !== 'object') return { kind: 'pure' };
     if (node.type === DerivedExpressionTypes.METRIC_REF) {
       const format = formatOf(node.metric);
       return format?.style === 'currency' && format.currency
@@ -273,9 +274,10 @@ type Reading = typeof SCALAR | { format: NumberFormat | undefined };
 const NO_FORMAT: Reading = { format: undefined };
 
 function reading(
-  expression: AnalysisExpression,
+  expression: AnalysisExpression | undefined,
   formatOf: (field: string) => NumberFormat | undefined,
 ): Reading {
+  if (!expression || typeof expression !== 'object') return NO_FORMAT;
   switch (expression.type) {
     case AggregationExpressionTypes.FIELD:
       return { format: formatOf(expression.field) };
@@ -301,6 +303,11 @@ function reading(
         expression.operator === AggregationExpressionOperators.SUBTRACT
       )
         return sameFormat(left.format, right.format) ? left : NO_FORMAT;
+      return NO_FORMAT;
+    }
+    default: {
+      const exhaustive: never = expression;
+      void exhaustive;
       return NO_FORMAT;
     }
   }

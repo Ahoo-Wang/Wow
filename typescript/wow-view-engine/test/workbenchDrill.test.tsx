@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
+  ViewStoreError,
   type DataViewConfig,
   type FilterNode,
   type FilterTree,
@@ -728,5 +729,214 @@ describe('the name a view opened from a group goes by', () => {
       result.current.filter.submit();
     });
     expect(result.current.state?.title).toBe(TITLE);
+  });
+});
+
+describe('whole-chain leave guard and disposal (#10665)', () => {
+  it('asks on choose, create, save and beforeunload when the origin has unsaved edits, while back stays unasked', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.runtime?.kind).toBe('analysis'));
+    const origin = result.current.runtime!;
+    act(() => {
+      origin.edit({ limit: 7 });
+    });
+    const edited = origin.getSnapshot().draft;
+
+    act(() => {
+      result.current.drill(ROW, TITLE);
+    });
+    expect(result.current.held?.origin?.runtime).toBe(origin);
+    expect(result.current.leave.blocking).toBe(true);
+
+    // Closing the tab is held while the origin underneath has unsaved edits.
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+
+    // Switching to a third view asks; declining stays on the drilled view.
+    act(() => {
+      result.current.choose('orders-1');
+    });
+    expect(result.current.leave.asking).toBe(true);
+    act(() => {
+      result.current.leave.cancel();
+    });
+    expect(result.current.leave.asking).toBe(false);
+    expect(result.current.held?.origin?.runtime).toBe(origin);
+
+    // Creating a new view asks too.
+    act(() => {
+      result.current.create('record');
+    });
+    expect(result.current.leave.asking).toBe(true);
+    act(() => {
+      result.current.leave.cancel();
+    });
+    expect(result.current.held?.origin?.runtime).toBe(origin);
+
+    // Saving the opened view asks when the origin underneath would be lost;
+    // declined, the held view stays over its origin with the way back intact.
+    let saved: ViewInstance | null = null;
+    await act(async () => {
+      saved = await result.current.commands.saveAs({
+        title: 'Saved drill',
+        scope: 'personal',
+      });
+    });
+    expect(saved).not.toBeNull();
+    act(() => {
+      result.current.onSaved(saved!);
+    });
+    expect(result.current.leave.asking).toBe(true);
+    act(() => {
+      result.current.leave.cancel();
+    });
+    expect(result.current.leave.asking).toBe(false);
+    expect(result.current.held?.origin?.runtime).toBe(origin);
+
+    // Going back only judges the untouched top view, so it returns unasked
+    // with the origin's edits intact.
+    act(() => {
+      result.current.back();
+    });
+    expect(result.current.leave.asking).toBe(false);
+    expect(result.current.runtime).toBe(origin);
+    expect(origin.getSnapshot().draft).toBe(edited);
+  });
+
+  it('asks on an unknown write on the origin and settles all own writes on confirm, while back leaves it alone', async () => {
+    const store = new MemoryViewStore({ instances: [mine, chart] });
+    const source = testSource();
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => source),
+      store,
+    });
+    const { result } = renderHook(() =>
+      useWorkbench(engine, 'orders', {
+        viewKinds: ['record', 'analysis'],
+        instanceId: 'orders-chart',
+        newView: { title: 'Untitled view' },
+      }),
+    );
+    await waitFor(() => expect(result.current.runtime?.kind).toBe('analysis'));
+    const origin = result.current.runtime!;
+    act(() => {
+      origin.edit({ limit: 9 });
+    });
+    vi.spyOn(store, 'save').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'timeout'),
+    );
+    await act(async () => {
+      await result.current.commands.save();
+    });
+    expect(origin.getSnapshot().write?.kind).toBe('unknown');
+    // Revert the draft so ONLY the unknown write remains on the origin.
+    act(() => {
+      result.current.commands.revert();
+    });
+    expect(origin.getSnapshot().dirty).toBe(false);
+    expect(engine.pendingWrites().size).toBe(1);
+
+    act(() => {
+      result.current.drill(ROW, TITLE);
+    });
+    expect(result.current.leave.blocking).toBe(true);
+
+    // Back asks nothing about the origin's write and keeps it unsettled.
+    act(() => {
+      result.current.back();
+    });
+    expect(result.current.runtime).toBe(origin);
+    expect(engine.pendingWrites().size).toBe(1);
+
+    // Re-drill, then leave for a third view: asks, and confirming settles
+    // the origin's unknown write before switching.
+    act(() => {
+      result.current.drill(ROW, TITLE);
+    });
+    act(() => {
+      result.current.choose('orders-1');
+    });
+    expect(result.current.leave.asking).toBe(true);
+    act(() => {
+      result.current.leave.confirm();
+    });
+    expect(engine.pendingWrites().size).toBe(0);
+    await waitFor(() => expect(result.current.openId).toBe('orders-1'));
+  });
+
+  it('disposes every held view in a multi-level chain when leaving for another view', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.runtime?.kind).toBe('analysis'));
+    act(() => {
+      result.current.follow(
+        {
+          ...chart.config,
+          filter: {
+            op: 'and',
+            children: [
+              {
+                field: 'status',
+                operator: FilterOperator.EQ,
+                value: 'PENDING',
+              },
+              ...ROW,
+            ],
+          },
+        },
+        'Orders · Warehouse is CN',
+        ROW,
+      );
+    });
+    const first = result.current.runtime!;
+    act(() => {
+      result.current.drill(ROW, TITLE);
+    });
+    const second = result.current.runtime!;
+
+    act(() => {
+      result.current.choose('orders-1');
+    });
+    expect(result.current.leave.asking).toBe(false);
+    expect(second.disposed).toBe(true);
+    expect(first.disposed).toBe(true);
+  });
+
+  it('asks when a middle held view in a chain was edited, while back only judges the top', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.runtime?.kind).toBe('analysis'));
+    act(() => {
+      result.current.follow(
+        { ...chart.config, limit: 10 },
+        'By warehouse · CN',
+        ROW,
+      );
+    });
+    const middle = result.current.runtime!;
+    act(() => {
+      middle.edit({ limit: 3 });
+    });
+    act(() => {
+      result.current.drill(ROW, TITLE);
+    });
+    const top = result.current.runtime!;
+
+    act(() => {
+      result.current.choose('orders-1');
+    });
+    expect(result.current.leave.asking).toBe(true);
+    act(() => {
+      result.current.leave.cancel();
+    });
+    expect(result.current.runtime).toBe(top);
+
+    // Back only judges the untouched top view and returns to the edited middle.
+    act(() => {
+      result.current.back();
+    });
+    expect(result.current.leave.asking).toBe(false);
+    expect(result.current.runtime).toBe(middle);
+    expect(top.disposed).toBe(true);
+    expect(middle.disposed).toBe(false);
   });
 });

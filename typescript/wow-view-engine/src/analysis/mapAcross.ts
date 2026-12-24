@@ -25,7 +25,11 @@ import { isFilterLeaf } from '../filter/index.js';
 export interface MappedFilter {
   /** The filter in the target's fields; `null` where nothing was carried. */
   readonly filter: FilterTree | null;
-  /** The source fields of the parts left behind. */
+  /**
+   * The source fields of the parts left behind. Conditions joined to them by
+   * `or` or `nor` were left behind with them so carrying the filter never
+   * narrows the answer.
+   */
   readonly unmapped: readonly string[];
 }
 

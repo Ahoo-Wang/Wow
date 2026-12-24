@@ -60,7 +60,9 @@ export function assembleEngine(
   });
   const limits = capabilities.fallback;
   const runner = new RequestRunner(limits);
-  const resources = new Resources(options, kinds, limits);
+  const resources = new Resources(options, kinds, limits, source =>
+    capabilities.dropSource(source),
+  );
   refs.resources = resources;
   const registry = resources.registry;
   const changes = new ViewChanges(found => resources.report(found));

@@ -21,6 +21,7 @@ import type {
   ViewToolRegistry,
 } from './types.js';
 import { filterRefusal } from './filterShape.js';
+import { readFilterArg } from './normalizeConfig.js';
 import { handleAnalysisQuery } from './queryAnalysis.js';
 import { handleRecordQuery } from './queryRecord.js';
 import { unreadViewArguments } from './readArguments.js';
@@ -44,7 +45,9 @@ import {
   viewListingFields,
   viewListingWarnings,
 } from './viewListing.js';
+import { withheldPaths } from './withheldConditions.js';
 import { switchedTitle } from './withheldTitles.js';
+import { shownMaskRefusal } from './withheldToken.js';
 
 const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
   type: 'object',
@@ -340,6 +343,22 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
           }),
           resolver,
         );
+      }
+
+      // Judge only what depends on the definition alone (members, shape,
+      // blank values, withheld masks), synchronously with no await, before
+      // reset / removeUnavailable / refresh can mutate or query the view (#10527).
+      if (isRecordObject(args.filter)) {
+        const def = binding.runtime.definition;
+        const mask = shownMaskRefusal(withheldPaths(def), args.filter);
+        if (mask) return resolveJsonText(mask, resolver);
+        const parsed = readFilterArg(
+          args.filter,
+          def.fields,
+          binding.runtime.kinds,
+        );
+        if (!parsed.ok)
+          return resolveJsonText(filterRefusal(parsed.refused), resolver);
       }
 
       if (args.reset === true) {

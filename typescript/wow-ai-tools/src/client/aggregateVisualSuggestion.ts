@@ -12,6 +12,7 @@
  */
 
 import {
+  type AggregationExpression,
   type AggregationGroup,
   AggregationGroupType,
   type AggregationMetric,
@@ -20,7 +21,11 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import { toToolJsonValue } from '../core/budget.js';
 import type { ToolJsonObject } from '../core/contract.js';
-import { isSimpleFilterTree, toFilterTree } from './aggregateVisualFilter.js';
+import {
+  isSimpleFilterTree,
+  qualifyField,
+  toFilterTree,
+} from './aggregateVisualFilter.js';
 import type { FieldLookup } from './descriptorValidation.js';
 import type { WowModelTarget, WowVisualSuggestion } from './types.js';
 
@@ -80,6 +85,85 @@ function buildSuggestedChart(
   };
 }
 
+function qualifyExpression(
+  expr: AggregationExpression,
+  scope: string | undefined,
+): AggregationExpression {
+  if (!scope) return expr;
+  if (expr.type === 'field') {
+    return { ...expr, field: qualifyField(expr.field, scope) };
+  }
+  if (expr.type === 'date-diff') {
+    return {
+      ...expr,
+      from: qualifyField(expr.from, scope),
+      to: qualifyField(expr.to, scope),
+    };
+  }
+  if (expr.type === 'binary') {
+    return {
+      ...expr,
+      left: qualifyExpression(expr.left, scope),
+      right: qualifyExpression(expr.right, scope),
+    };
+  }
+  return expr;
+}
+
+function qualifyFields(
+  target: Record<string, unknown>,
+  scope: string | undefined,
+): void {
+  if (!scope) return;
+  if (typeof target.field === 'string') {
+    target.field = qualifyField(target.field, scope);
+  }
+  if (typeof target.orderBy === 'string') {
+    target.orderBy = qualifyField(target.orderBy, scope);
+  }
+  if (target.expression !== undefined) {
+    target.expression = qualifyExpression(
+      target.expression as AggregationExpression,
+      scope,
+    );
+  }
+}
+
+function suggestGroup(
+  group: AggregationGroup,
+  innerScope: string | undefined,
+  defaultTimeZone: string,
+): Record<string, unknown> {
+  const { scope: declaredScope, ...next } = group as Record<string, unknown>;
+  qualifyFields(next, declaredScope === 'root' ? undefined : innerScope);
+  if (
+    (group.type === AggregationGroupType.DATE_HISTOGRAM ||
+      group.type === AggregationGroupType.DATE_PART) &&
+    group.timeZone === undefined
+  ) {
+    next.timeZone = defaultTimeZone;
+  }
+  return next;
+}
+
+function suggestMetric(
+  metric: AggregationMetric,
+  lookup: FieldLookup,
+  descriptor: QueryModelDescriptor,
+  innerScope: string | undefined,
+): Record<string, unknown> {
+  // Derived metrics reference aliases (`metric`, `order.field`), never fields.
+  if (metric.type === 'derived') {
+    return metric as unknown as Record<string, unknown>;
+  }
+  const next: Record<string, unknown> = { ...metric };
+  qualifyFields(next, innerScope);
+  if (metric.filter !== undefined) {
+    next.filter = toFilterTree(metric.filter, lookup, descriptor, innerScope);
+  }
+  return next;
+}
+
 export function buildVisualSuggestion(
   target: WowModelTarget,
   admitted: AggregationQuery,
@@ -88,39 +172,37 @@ export function buildVisualSuggestion(
   rowCount: number,
   resolveDefinitionId?: (target: WowModelTarget) => string | null,
 ): WowVisualSuggestion | undefined {
-  const groups = admitted.groupBy ?? [];
+  const rawGroups = admitted.groupBy ?? [];
   const recommendedChartType = recommendChartType(
-    groups,
+    rawGroups,
     admitted.metrics,
     rowCount,
   );
   const definitionId = resolveDefinitionId ? resolveDefinitionId(target) : null;
   const filterTree = toFilterTree(admitted.filter, lookup, descriptor);
-  const innerScope =
-    admitted.elements && admitted.elements.length > 0
-      ? admitted.elements[admitted.elements.length - 1].path
-      : undefined;
-  const elements = admitted.elements?.map(elem =>
-    elem.filter !== undefined
+  let currentScope: string | undefined;
+  const elements = admitted.elements?.map(elem => {
+    currentScope = qualifyField(elem.path, currentScope);
+    return elem.filter !== undefined
       ? {
           ...elem,
-          filter: toFilterTree(elem.filter, lookup, descriptor, elem.path),
+          filter: toFilterTree(elem.filter, lookup, descriptor, currentScope),
         }
-      : elem,
+      : elem;
+  });
+  const innerScope = currentScope;
+  const defaultTimeZone = descriptor.timeZone || 'UTC';
+  const groups = rawGroups.map(group =>
+    suggestGroup(group, innerScope, defaultTimeZone),
   );
   const metrics = admitted.metrics.map(metric =>
-    'filter' in metric && metric.filter !== undefined
-      ? {
-          ...metric,
-          filter: toFilterTree(metric.filter, lookup, descriptor, innerScope),
-        }
-      : metric,
+    suggestMetric(metric, lookup, descriptor, innerScope),
   );
   // A filter a view cannot hold to the same meaning gives no suggestion.
   if (
     filterTree === null ||
     elements?.some(elem => elem.filter === null) === true ||
-    metrics.some(metric => 'filter' in metric && metric.filter === null)
+    metrics.some(metric => metric.filter === null)
   ) {
     return undefined;
   }
@@ -142,7 +224,11 @@ export function buildVisualSuggestion(
     ...(admitted.limit !== undefined ? { limit: admitted.limit } : {}),
     layout: 'chart',
     table: { columns: [] },
-    chart: buildSuggestedChart(recommendedChartType, groups, admitted.metrics),
+    chart: buildSuggestedChart(
+      recommendedChartType,
+      rawGroups,
+      admitted.metrics,
+    ),
   }) as ToolJsonObject;
 
   return {

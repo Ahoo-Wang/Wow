@@ -197,7 +197,7 @@ export function fieldOfMetric(metric: AnalysisMetric): string {
   )
     return '';
   if (isValueMetric(metric)) return metric.field;
-  return metric.expression.type === AggregationExpressionTypes.FIELD
+  return metric.expression?.type === AggregationExpressionTypes.FIELD
     ? metric.expression.field
     : '';
 }

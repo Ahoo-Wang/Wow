@@ -86,6 +86,14 @@ export class DescriptorCache {
   }
 
   /**
+   * Forgets the source at `key`, along with any read in flight for it: the
+   * next `load` asks the current source from scratch.
+   */
+  drop(key: string): void {
+    this.entries.delete(key);
+  }
+
+  /**
    * The source's descriptor. The first time, it is read and waited for, so
    * the first query already goes out narrowed; after that the one held is
    * answered at once, and checked again in the background once it is older

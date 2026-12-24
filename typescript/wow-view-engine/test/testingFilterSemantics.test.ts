@@ -29,7 +29,7 @@ import { memoryRecords } from './fixtures/wowTck.js';
  * TCK's `QueryBackendSpec` runs against every backend with one stored record
  * per probe. The expected matches are MongoDB's, the canonical backend, but
  * where `FilterSemantics` says otherwise. A change there is copied here; the
- * last test holds which cases there are.
+ * last test holds both the case ids and each case's expected probe set.
  */
 const FILTER_SEMANTICS = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -40,6 +40,21 @@ const FILTER_SEMANTICS = resolve(
 const MISSING = Symbol('missing');
 
 type Shape = 'string' | 'number' | 'array' | 'epochs';
+
+/** The text of `SemanticProbe.METACHARACTERS`. */
+const METACHARACTERS_TEXT = '(.*)[+?]{|}^$\\-/#@&~<>%"';
+
+/** The probes of letter case and of regex operators, matched by every negation/presence case. */
+const UNICODE = [
+  'nonAscii',
+  'dottedCapitalI',
+  'finalSigma',
+  'longS',
+  'sigmaPositions',
+  'microSign',
+  'titlecase',
+  'metacharacters',
+] as const;
 
 /** `SemanticProbe.ALL`, and the state field each shape is stored in. */
 const PROBES: Record<
@@ -55,6 +70,15 @@ const PROBES: Record<
       value: 'Wow',
       caseVariant: 'wow',
       other: 'Other',
+      trailingNewline: 'Wow\n',
+      nonAscii: 'Ärger',
+      dottedCapitalI: 'İstanbul',
+      finalSigma: 'ΟΔΟΣ',
+      longS: 'Maſſe',
+      sigmaPositions: 'Σίσυφος',
+      microSign: '5µm',
+      titlecase: 'ǅemil',
+      metacharacters: METACHARACTERS_TEXT,
     },
   },
   number: {
@@ -70,6 +94,7 @@ const PROBES: Record<
       value: ['Wow'],
       valueAndOther: ['Wow', 'Other'],
       other: ['Other'],
+      nullElement: [null, 'Wow'],
     },
   },
   epochs: {
@@ -133,13 +158,21 @@ const CASES: Case[] = [
   [
     'string.ne',
     'string',
-    ['missing', 'null', 'empty', 'caseVariant', 'other'],
+    [
+      'missing',
+      'null',
+      'empty',
+      'caseVariant',
+      'other',
+      'trailingNewline',
+      ...UNICODE,
+    ],
     valued(FilterOperator.NE, 'Wow'),
   ],
   [
     'string.ne-null',
     'string',
-    ['empty', 'value', 'caseVariant', 'other'],
+    ['empty', 'value', 'caseVariant', 'other', 'trailingNewline', ...UNICODE],
     valued(FilterOperator.NE, null),
   ],
   [
@@ -151,32 +184,32 @@ const CASES: Case[] = [
   [
     'string.not-in',
     'string',
-    ['missing', 'null', 'empty', 'caseVariant'],
+    ['missing', 'null', 'empty', 'caseVariant', 'trailingNewline', ...UNICODE],
     listed(FilterOperator.NOT_IN, ['Wow', 'Other']),
   ],
   // Literal matches: case-sensitive unless asked otherwise; never match a missing or null field.
   [
     'string.contains',
     'string',
-    ['value', 'caseVariant'],
+    ['value', 'caseVariant', 'trailingNewline'],
     text(FilterOperator.CONTAINS, 'o'),
   ],
   [
     'string.contains-ignore-case',
     'string',
-    ['value', 'caseVariant', 'other'],
+    ['value', 'caseVariant', 'other', 'trailingNewline'],
     text(FilterOperator.CONTAINS, 'o', true),
   ],
   [
     'string.starts-with',
     'string',
-    ['value'],
+    ['value', 'trailingNewline'],
     text(FilterOperator.STARTS_WITH, 'W'),
   ],
   [
     'string.starts-with-ignore-case',
     'string',
-    ['value', 'caseVariant'],
+    ['value', 'caseVariant', 'trailingNewline'],
     text(FilterOperator.STARTS_WITH, 'W', true),
   ],
   ['string.ends-with', 'string', [], text(FilterOperator.ENDS_WITH, 'OW')],
@@ -192,6 +225,139 @@ const CASES: Case[] = [
     ['value', 'caseVariant'],
     text(FilterOperator.ENDS_WITH, 'OW', true),
   ],
+  // Letter case outside ASCII: ignored by Unicode's simple case folding, letter by letter.
+  [
+    'string.starts-with-non-ascii',
+    'string',
+    ['nonAscii'],
+    text(FilterOperator.STARTS_WITH, 'Är'),
+  ],
+  [
+    'string.starts-with-non-ascii-exact-case',
+    'string',
+    [],
+    text(FilterOperator.STARTS_WITH, 'är'),
+  ],
+  [
+    'string.contains-ignore-case-non-ascii',
+    'string',
+    ['nonAscii'],
+    text(FilterOperator.CONTAINS, 'äR', true),
+  ],
+  [
+    'string.starts-with-ignore-case-non-ascii',
+    'string',
+    ['nonAscii'],
+    text(FilterOperator.STARTS_WITH, 'äR', true),
+  ],
+  [
+    'string.ends-with-ignore-case-non-ascii',
+    'string',
+    ['nonAscii'],
+    text(FilterOperator.ENDS_WITH, 'äRGER', true),
+  ],
+  // `İ` folds with no other character: `İstanbul` does not start with `is`, but it does with `İS`.
+  [
+    'string.starts-with-ignore-case-dotted-i',
+    'string',
+    [],
+    text(FilterOperator.STARTS_WITH, 'is', true),
+  ],
+  [
+    'string.starts-with-ignore-case-dotted-capital-i',
+    'string',
+    ['dottedCapitalI'],
+    text(FilterOperator.STARTS_WITH, 'İS', true),
+  ],
+  // The dotless `ı` folds with no other letter either, and `İ` meets only itself.
+  [
+    'string.contains-ignore-case-dotless-i',
+    'string',
+    [],
+    text(FilterOperator.CONTAINS, 'ı', true),
+  ],
+  [
+    'string.contains-ignore-case-dotted-capital-i',
+    'string',
+    ['dottedCapitalI'],
+    text(FilterOperator.CONTAINS, 'İ', true),
+  ],
+  // `Σ`, `σ` and `ς` fold together wherever they stand in the word.
+  [
+    'string.ends-with-ignore-case-final-sigma',
+    'string',
+    ['finalSigma', 'sigmaPositions'],
+    text(FilterOperator.ENDS_WITH, 'ος', true),
+  ],
+  [
+    'string.starts-with-ignore-case-final-sigma-form',
+    'string',
+    ['sigmaPositions'],
+    text(FilterOperator.STARTS_WITH, 'ς', true),
+  ],
+  [
+    'string.contains-ignore-case-capital-sigma',
+    'string',
+    ['finalSigma', 'sigmaPositions'],
+    text(FilterOperator.CONTAINS, 'Σ', true),
+  ],
+  [
+    'string.contains-ignore-case-medial-sigma',
+    'string',
+    ['sigmaPositions'],
+    text(FilterOperator.CONTAINS, 'ΣΥ', true),
+  ],
+  // The letters a lowercase mapping leaves apart and the folding joins: `ſ` and `s`, `µ` and `μ`.
+  [
+    'string.contains-ignore-case-long-s',
+    'string',
+    ['longS'],
+    text(FilterOperator.CONTAINS, 'SS', true),
+  ],
+  [
+    'string.contains-ignore-case-micro-sign',
+    'string',
+    ['microSign'],
+    text(FilterOperator.CONTAINS, 'μ', true),
+  ],
+  // A letter of three cases meets each of the others.
+  [
+    'string.starts-with-ignore-case-titlecase-upper',
+    'string',
+    ['titlecase'],
+    text(FilterOperator.STARTS_WITH, 'Ǆ', true),
+  ],
+  [
+    'string.starts-with-ignore-case-titlecase-lower',
+    'string',
+    ['titlecase'],
+    text(FilterOperator.STARTS_WITH, 'ǆ', true),
+  ],
+  // An operand's punctuation is literal, never an operator of the store's regular expressions.
+  [
+    'string.contains-ignore-case-metacharacters',
+    'string',
+    ['metacharacters'],
+    text(FilterOperator.CONTAINS, METACHARACTERS_TEXT, true),
+  ],
+  [
+    'string.contains-ignore-case-dot',
+    'string',
+    [],
+    text(FilterOperator.CONTAINS, 'W.W', true),
+  ],
+  [
+    'string.starts-with-ignore-case-star',
+    'string',
+    [],
+    text(FilterOperator.STARTS_WITH, 'Q*', true),
+  ],
+  [
+    'string.ends-with-ignore-case-dollar',
+    'string',
+    ['metacharacters'],
+    text(FilterOperator.ENDS_WITH, '$\\-/#@&~<>%"', true),
+  ],
   // Presence: null and missing are both "null"; only a missing field does not exist.
   [
     'string.is-null',
@@ -202,13 +368,21 @@ const CASES: Case[] = [
   [
     'string.is-not-null',
     'string',
-    ['empty', 'value', 'caseVariant', 'other'],
+    ['empty', 'value', 'caseVariant', 'other', 'trailingNewline', ...UNICODE],
     bare(FilterOperator.IS_NOT_NULL),
   ],
   [
     'string.exists',
     'string',
-    ['null', 'empty', 'value', 'caseVariant', 'other'],
+    [
+      'null',
+      'empty',
+      'value',
+      'caseVariant',
+      'other',
+      'trailingNewline',
+      ...UNICODE,
+    ],
     bare(FilterOperator.EXISTS),
   ],
   ['string.not-exists', 'string', ['missing'], bare(FilterOperator.NOT_EXISTS)],
@@ -221,7 +395,7 @@ const CASES: Case[] = [
   [
     'string.is-not-empty-string',
     'string',
-    ['value', 'caseVariant', 'other'],
+    ['value', 'caseVariant', 'other', 'trailingNewline', ...UNICODE],
     bare(FilterOperator.IS_NOT_EMPTY_STRING),
   ],
   // Ranges never match a missing or null field.
@@ -242,7 +416,7 @@ const CASES: Case[] = [
   [
     'array.eq',
     'array',
-    ['value', 'valueAndOther'],
+    ['value', 'valueAndOther', 'nullElement'],
     valued(FilterOperator.EQ, 'Wow'),
   ],
   [
@@ -266,7 +440,7 @@ const CASES: Case[] = [
   [
     'array.not-in',
     'array',
-    ['missing', 'null', 'empty', 'value'],
+    ['missing', 'null', 'empty', 'value', 'nullElement'],
     listed(FilterOperator.NOT_IN, ['Other']),
   ],
   [
@@ -278,32 +452,46 @@ const CASES: Case[] = [
   [
     'array.contains-all-single',
     'array',
-    ['value', 'valueAndOther'],
+    ['value', 'valueAndOther', 'nullElement'],
     listed(FilterOperator.CONTAINS_ALL, ['Wow']),
   ],
-  // An empty array is present, not null, and the only empty collection.
+  // An empty array is present, not null, and the only empty collection. An array holding a null element is
+  // present and not null too: presence asks about the field's value, not its elements (#7321, #10518).
   ['array.is-empty', 'array', ['empty'], bare(FilterOperator.IS_EMPTY)],
   ['array.is-null', 'array', ['missing', 'null'], bare(FilterOperator.IS_NULL)],
   [
     'array.is-not-null',
     'array',
-    ['empty', 'value', 'valueAndOther', 'other'],
+    ['empty', 'value', 'valueAndOther', 'other', 'nullElement'],
     bare(FilterOperator.IS_NOT_NULL),
   ],
   [
     'array.exists',
     'array',
-    ['null', 'empty', 'value', 'valueAndOther', 'other'],
+    ['null', 'empty', 'value', 'valueAndOther', 'other', 'nullElement'],
     bare(FilterOperator.EXISTS),
   ],
   ['array.not-exists', 'array', ['missing'], bare(FilterOperator.NOT_EXISTS)],
   // A range asks one element for both its bounds: one element below it and one above are none within it.
-  ['array.between', 'array', ['value', 'valueAndOther'], between('V', 'X')],
+  [
+    'array.between',
+    'array',
+    ['value', 'valueAndOther', 'nullElement'],
+    between('V', 'X'),
+  ],
   ['array.between-elements', 'array', [], between('P', 'V')],
   [
     'array.not-between-elements',
     'array',
-    ['missing', 'null', 'empty', 'value', 'valueAndOther', 'other'],
+    [
+      'missing',
+      'null',
+      'empty',
+      'value',
+      'valueAndOther',
+      'other',
+      'nullElement',
+    ],
     not(between('P', 'V')),
   ],
   [
@@ -336,39 +524,46 @@ const CASES: Case[] = [
 
 /** The cases of the matrix that are not copied yet, by the reason. */
 const NOT_COPIED: Record<string, string[]> = {
-  'PROBES has no value with a letter outside ASCII. The source answers these as the TCK does: tried on 2026-12-22.':
-    [
-      'string.starts-with-non-ascii',
-      'string.starts-with-non-ascii-exact-case',
-      'string.contains-ignore-case-non-ascii',
-      'string.starts-with-ignore-case-non-ascii',
-      'string.ends-with-ignore-case-non-ascii',
-      'string.starts-with-ignore-case-dotted-i',
-      'string.starts-with-ignore-case-dotted-capital-i',
-      'string.contains-ignore-case-dotless-i',
-      'string.contains-ignore-case-dotted-capital-i',
-      'string.ends-with-ignore-case-final-sigma',
-      'string.starts-with-ignore-case-final-sigma-form',
-      'string.contains-ignore-case-capital-sigma',
-      'string.contains-ignore-case-medial-sigma',
-      'string.contains-ignore-case-micro-sign',
-      'string.starts-with-ignore-case-titlecase-upper',
-      'string.starts-with-ignore-case-titlecase-lower',
-    ],
-  'PROBES has no value of punctuation. The source answers these as the TCK does: tried on 2026-12-22.':
-    [
-      'string.contains-ignore-case-metacharacters',
-      'string.contains-ignore-case-dot',
-      'string.starts-with-ignore-case-star',
-      'string.ends-with-ignore-case-dollar',
-    ],
   'The source refuses a calendar filter, which the engine never sends.': [
     'epochs.recent-days',
     'epochs.not-recent-days',
   ],
-  'The source is wrong (#10518): `SS` does not find `Maſſe`, as it does on every backend.':
-    ['string.contains-ignore-case-long-s'],
 };
+
+/** Parses every case id and its expected probe set from `FilterSemantics.kt`. */
+function parseKotlinCases(source: string): Map<string, string[]> {
+  const constants = new Map<string, string>();
+  for (const [, name, value] of source.matchAll(
+    /const val ([A-Z0-9_]+) = "([^"]+)"/g,
+  )) {
+    constants.set(name, value);
+  }
+  const unicodeMatch = /private val UNICODE = arrayOf\(([\s\S]*?)\)/m.exec(
+    source,
+  );
+  const unicodeNames = (unicodeMatch?.[1] ?? '')
+    .split(',')
+    .map(token => token.trim())
+    .filter(Boolean)
+    .map(token => constants.get(token) ?? token);
+
+  const cases = new Map<string, string[]>();
+  const start = source.indexOf('val CASES: List<SemanticCase> = listOf(');
+  const body = source.slice(start);
+  for (const [, shape, id, rawArgs] of body.matchAll(
+    /^ +(string|number|array|epochs)\("([\w-]+)"([^)]*)\)\s*\{/gm,
+  )) {
+    const probes = rawArgs
+      .split(',')
+      .map(token => token.trim())
+      .filter(Boolean)
+      .flatMap(token =>
+        token === '*UNICODE' ? unicodeNames : [constants.get(token) ?? token],
+      );
+    cases.set(`${shape}.${id}`, probes.sort());
+  }
+  return cases;
+}
 
 /** One record per probe of a shape, as the TCK seeds them. */
 function records(shape: Shape): RecordData[] {
@@ -399,15 +594,16 @@ describe('the semantics matrix (FilterSemantics)', () => {
     ).toEqual(new Set(expected));
   });
 
-  it('copies every case of the matrix once, or says why not', () => {
-    const stated = [
-      ...readFileSync(FILTER_SEMANTICS, 'utf8').matchAll(
-        /^ +(string|number|array|epochs)\("([\w-]+)"/gm,
-      ),
-    ].map(([, shape, id]) => `${shape}.${id}`);
-    expect(stated.length).toBeGreaterThanOrEqual(68);
+  it('copies every case of the matrix once with matching expectations, or says why not', () => {
+    const stated = parseKotlinCases(readFileSync(FILTER_SEMANTICS, 'utf8'));
+    expect(stated.size).toBeGreaterThanOrEqual(68);
     expect(
       [...CASES.map(([id]) => id), ...Object.values(NOT_COPIED).flat()].sort(),
-    ).toEqual(stated.sort());
+    ).toEqual([...stated.keys()].sort());
+    for (const [id, , expected] of CASES) {
+      expect([...expected].sort(), `expectation for ${id}`).toEqual(
+        stated.get(id),
+      );
+    }
   });
 });

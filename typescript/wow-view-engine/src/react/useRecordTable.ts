@@ -725,13 +725,13 @@ export function useRecordTable(
       [runtime],
     ),
 
-    // Page numbers only mean something to a paged source.
+    // Page numbers only mean something to a paged source, never a kanban (#10505).
     goTo: useCallback(
       (index: number) => {
-        if (paging?.mode !== 'paged') return;
+        if (paging?.mode !== 'paged' || view?.lanes) return;
         runtime?.page({ index: clampPage(paging, index) });
       },
-      [runtime, paging],
+      [runtime, paging, view?.lanes],
     ),
     hasNext,
     next: useCallback(() => {
@@ -745,9 +745,10 @@ export function useRecordTable(
       runtime.page({ index: paging.index + 1 });
     }, [runtime, paging, hasNext, view?.lanes]),
     previous: useCallback(() => {
-      if (!runtime || paging?.mode !== 'paged' || paging.index <= 1) return;
+      if (!runtime || view?.lanes) return;
+      if (paging?.mode !== 'paged' || paging.index <= 1) return;
       runtime.page({ index: paging.index - 1 });
-    }, [runtime, paging]),
+    }, [runtime, paging, view?.lanes]),
     refresh: useCallback(() => runtime?.refresh(), [runtime]),
   };
 }

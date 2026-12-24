@@ -394,7 +394,7 @@ export function DerivedControls({
       disabled={disabled}
     />
   );
-  if (metric.expression.type !== DerivedExpressionTypes.BINARY)
+  if (metric.expression?.type !== DerivedExpressionTypes.BINARY)
     return formatControls;
   const earlier = analysis.metrics
     .slice(0, index)
@@ -416,9 +416,9 @@ export function DerivedControls({
         disabled={disabled}
         operand={derivedOperand}
         read={operand =>
-          operand.type === DerivedExpressionTypes.METRIC_REF
+          operand?.type === DerivedExpressionTypes.METRIC_REF
             ? operand.metric
-            : operand.type === DerivedExpressionTypes.CONSTANT
+            : operand?.type === DerivedExpressionTypes.CONSTANT
               ? operand.value
               : null
         }
