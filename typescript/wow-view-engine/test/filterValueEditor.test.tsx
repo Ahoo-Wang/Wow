@@ -1222,11 +1222,59 @@ describe('a date that names its own zone, edited from another', () => {
       to: '2026-09-10T15:59:59.999Z',
     });
 
-    // One day is said once, though the end nobody touched is an instant yet.
     await paid.user.click(screen.getByRole('button', { name: /September 1,/ }));
     expect(paid.asked().to).toBe('2026-09-01T15:59:59.999Z');
     expect(paid.trigger.textContent).toBe('Sep 1, 2026 China Time');
   });
+
+  /**
+   * A field without a time shows days alone: a time of day left on the end
+   * nobody touched cut hours off the first or the last of them, and nothing
+   * on the control said so.
+   */
+  it.each([
+    {
+      // Hours brushed in a chart.
+      held: 'its zone named',
+      from: '2026-09-01T01:00:00.000Z',
+      to: '2026-09-03T03:59:59.999Z',
+      timeZone: 'Asia/Shanghai',
+      picks: [/September 10/, /September 1,/],
+      days: { from: '2026-09-01', to: '2026-09-01' },
+      asked: {
+        from: '2026-08-31T16:00:00.000Z',
+        to: '2026-09-01T15:59:59.999Z',
+      },
+      shown: 'Sep 1, 2026',
+    },
+    {
+      held: 'no zone named',
+      from: '2026-09-02T00:00:00.000Z',
+      to: '2026-09-03T00:00:00.000Z',
+      picks: [/September 1,/],
+      days: { from: '2026-09-01', to: '2026-09-03' },
+      asked: {
+        from: '2026-08-31T16:00:00.000Z',
+        to: '2026-09-03T15:59:59.999Z',
+      },
+      shown: 'Sep 1, 2026 – Sep 3, 2026',
+    },
+  ])(
+    'asks for the whole days it shows on a field without a time, $held',
+    async ({ from, to, timeZone, picks, days, asked, shown }) => {
+      const paid = onSurface(
+        'Asia/Shanghai',
+        { input: 'dateRange', range: true, withTime: false },
+        { type: 'absolute', from, to, timeZone },
+      );
+      await paid.user.click(paid.trigger);
+      for (const name of picks)
+        await paid.user.click(await screen.findByRole('button', { name }));
+      expect(paid.written()).toEqual({ type: 'absolute', ...days, timeZone });
+      expect(paid.asked()).toEqual(asked);
+      expect(paid.trigger.textContent).toBe(shown);
+    },
+  );
 
   /**
    * The boxes hold hours and minutes, and a chart's period ends on its last
@@ -1376,6 +1424,31 @@ describe('a date that names its own zone, edited from another', () => {
         });
     },
   );
+
+  /**
+   * A range whose operator is changed to 「at least」 still holds both ends.
+   * One bound edited is one bound written: with the other kept, a range again
+   * was a time on each reader's own clock beside an instant, and no zone.
+   */
+  it('writes one date alone, over a range that named no zone', async () => {
+    const paid = onSurface(
+      'Asia/Shanghai',
+      { input: 'date', withTime: true },
+      {
+        type: 'absolute',
+        from: '2026-09-01T00:00:00.000Z',
+        to: '2026-09-01T03:59:59.999Z',
+      },
+    );
+    await paid.user.click(paid.trigger);
+    const hour = await box('Time hour');
+    await paid.user.clear(hour);
+    await paid.user.type(hour, '09');
+    expect(paid.written()).toEqual({
+      type: 'absolute',
+      from: '2026-09-01T09:00',
+    });
+  });
 
   it('is on the host’s clock where the surface names no zone, and does not name it', async () => {
     const paid = onSurface(

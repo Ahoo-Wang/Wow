@@ -92,7 +92,8 @@ export function AbsoluteDate({
    * written back from the boxes it moved by that hour, and the button read
    * the same. A bound with no day is no bound — a calendar with nothing left
    * on it blanks the leaf rather than leaving the pill asking something the
-   * user has just taken back.
+   * user has just taken back. One bound is written alone: the other end of
+   * the range it was, kept, would be one nobody sees here.
    */
   const put = (next: { from?: DayTime; to?: DayTime }) => {
     const start = next.from ?? from;
@@ -114,7 +115,11 @@ export function AbsoluteDate({
             )
           : oneDay
             ? { ...value, from: storeBound(start), to: storeBound(start) }
-            : { ...value, from: storeBound(start, from, value.from) },
+            : {
+                ...value,
+                from: storeBound(start, from, value.from),
+                to: undefined,
+              },
       ),
     );
   };
@@ -160,14 +165,12 @@ export function AbsoluteDate({
   // picked the library opens on today.
   const opensOn = range ? (days.from ?? days.to) : day;
   // What the trigger shows. A range of one day is that day: 「9月21日 –
-  // 9月21日」 said it twice, and read as a span. A field without a time shows
-  // days, so there they are compared as shown: an end nobody touched may be
-  // an instant of that day.
-  const starts = formatDate(value.from, withTime, blank, display);
-  const ends = formatDate(value.to, withTime, blank, display);
-  const one = withTime ? value.to === value.from : ends === starts;
+  // 9月21日」 said it twice, and read as a span.
   const shown = onItsClock(
-    range && !(value.from !== '' && one) ? `${starts} – ${ends}` : starts,
+    formatDate(value.from, withTime, blank, display) +
+      (range && !(value.from !== '' && value.to === value.from)
+        ? ` – ${formatDate(value.to, withTime, blank, display)}`
+        : ''),
     value.from,
     display.timeZone,
     surface,
@@ -277,8 +280,8 @@ const WALL_CLOCK =
  *
  * A field that carries no time of day has none whatever its stored string
  * says: there is no control for it, so keeping one would write it back
- * invisibly with another day, and a plain date field would come out of this
- * editor asking for midnight instead of for the day.
+ * invisibly, and a plain date field would come out of this editor asking for
+ * midnight instead of for the day.
  */
 export function readBound(
   text: string | undefined,
@@ -321,17 +324,19 @@ function instantAt(text: string, zone = hostTimeZone()): DayTime {
  * A bound as stored: the day the user pointed at, and the time beside it
  * when one was given, both from the local calendar fields and with no
  * offset. It names a time on a clock rather than a moment, which is what
- * lets the kernel resolve it in the runtime's or the condition's zone. One
- * still on the day and the time `read` from `stored` is `stored` itself.
+ * lets the kernel resolve it in the runtime's or the condition's zone. A time
+ * still the one `read` from `stored`, on the same day, is `stored` itself; a
+ * bound that shows no time is its day, whatever time is stored.
  *
  * `toISOString()` pinned local midnight to UTC with a `Z`, which the kernel
  * rightly takes as one fixed moment — no zone ever applied, no interval
  * reading for an empty time, and a range's last day fell off the end.
  */
 function storeBound(bound: DayTime, read?: DayTime, stored?: string): string {
-  if (stored && bound.day === read?.day && bound.time === read.time)
-    return stored;
-  return bound.time === '' ? bound.day : `${bound.day}T${bound.time}`;
+  if (bound.time === '') return bound.day;
+  return stored && bound.day === read?.day && bound.time === read.time
+    ? stored
+    : `${bound.day}T${bound.time}`;
 }
 
 /**
