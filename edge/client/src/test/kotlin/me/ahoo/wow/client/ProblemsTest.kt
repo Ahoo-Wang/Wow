@@ -389,7 +389,10 @@ class ProblemsTest {
             status.assert().isEqualTo(503)
             retry.assert().isEqualTo(RetryAdvice.NEW_REQUEST)
             retryAfter.assert().isEqualTo(1.seconds)
-            (exception("The query") as me.ahoo.wow.api.problem.WowProblemException).cause.assert().isSameAs(failure)
+            val exception = exception("The query")
+            exception.cause.assert().isSameAs(failure)
+            // No peer answered it, so its message names no HTTP status to look for in a peer's log.
+            exception.message.assert().isEqualTo("The query ended as wow.peer.unavailable: No node.")
         }
     }
 

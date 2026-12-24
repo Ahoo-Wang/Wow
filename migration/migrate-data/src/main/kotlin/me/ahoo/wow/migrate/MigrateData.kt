@@ -139,7 +139,13 @@ internal class MigrateData(
                 connect(config, emptyList()).use { draftMap(config, manifest, it, options) }
             } else {
                 val map = MigrationMap.read(Path.of(config.map))
-                val plan = MigrationPlan(map, manifestOf(config, map), config.tenants, config.target.keepsNul)
+                val plan = MigrationPlan(
+                    map,
+                    manifestOf(config, map),
+                    config.tenants,
+                    config.target.keepsNul,
+                    config.compensation?.service.orEmpty(),
+                )
                 val line = (listOf(command) + options.filter { it.startsWith("--") && it != CONFIG }).joinToString(" ")
                 connect(config, plan.aggregates.values.map { it.target }.distinct()).use { connections ->
                     runBlocking {

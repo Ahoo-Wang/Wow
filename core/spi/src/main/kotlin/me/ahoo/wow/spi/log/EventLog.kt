@@ -202,7 +202,8 @@ interface EventLog {
      * What holds [requestId]'s key within [tenantId] in aggregate type [type], if anything: the stream committed for it,
      * or [RequestLookup.Voided] ([voidRequest]). It reads that type's storage alone, every partition of it. Admission
      * calls it for a creation command that names no aggregate, one its validators refuse too, when the type's generator
-     * cannot aim at a partition; a caller that knows the aggregate or its aimed partition calls the overload taking its [AggregateRef].
+     * cannot aim at a partition, and for a request a transformer takes, whose earlier attempt it may have sent to any
+     * aggregate; a caller that knows the aggregate or its aimed partition calls the overload taking its [AggregateRef].
      */
     suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup?
 

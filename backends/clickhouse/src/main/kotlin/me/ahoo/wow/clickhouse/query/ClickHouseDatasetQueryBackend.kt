@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.clickhouse.query
 
-import com.clickhouse.client.api.Client
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -21,7 +20,6 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CountQuery
@@ -32,144 +30,23 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.clickhouse.ClickHouseFailures
-import me.ahoo.wow.clickhouse.ClickHouseServerVersion
-import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
-import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
-import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.RebuildingAware
 import me.ahoo.wow.query.backend.RebuildingTracker
-import me.ahoo.wow.query.dataset.AggregateLogPresence
 import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
-import me.ahoo.wow.spi.sink.SinkCheckpoints
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
-import java.util.concurrent.atomic.AtomicBoolean
-
-/**
- * Tracks whether a cold-start Sink [table] is still missing while the [aggregate]'s event log already holds commits.
- *
- * Once the log reports at least one commit, that fact is remembered (logs are append-only) so the log is not queried
- * repeatedly while the Sink catches up; [markPresent] clears [rebuilding] as soon as ClickHouse reports the table.
- */
-internal class ColdStartStatus(
-    val table: ClickHouseTable,
-    val aggregate: AggregateType,
-    private val logs: AggregateLogPresence,
-) {
-    private val committed = AtomicBoolean(false)
-
-    @Volatile
-    var rebuilding: Boolean = false
-        private set
-
-    fun markPresent() {
-        rebuilding = false
-    }
-
-    suspend fun checkMissing(): Boolean {
-        val has = committed.get() || logs.hasCommits(aggregate).also { if (it) committed.set(true) }
-        rebuilding = has
-        return has
-    }
-}
-
-/**
- * The ClickHouse dataset backend: binds each declared dataset to the table
- * or view its storage binding names ([ClickHouseDatasetStorage]), with the facts [ClickHouseQuerySchemaAdapter] reads
- * from `system.columns`. A host builds one over the client-v2 [client] the Sink writes with.
- */
-class ClickHouseDatasetBindings @InternalWowApi constructor(
-    private val client: Client,
-    private val options: ClickHouseDatasetOptions,
-    /** What the tables of its datasets hold: the Sink's tables of the node's Manifest; none known by default. */
-    private val sources: QueryDatasetSources,
-    /** Tells whether an aggregate's log already holds commits when a cold-start Sink table is missing. */
-    private val logs: AggregateLogPresence = AggregateLogPresence.NONE,
-    /** Host checkpoint lookup, used to refuse queries when a Sink table or backing object was removed. */
-    private val sinkCheckpoints: SinkCheckpoints? = null,
-) : CachedQueryBindings<QueryDataset>(QueryDataset::name), QueryDatasetSources by sources {
-    @JvmOverloads
-    constructor(
-        client: Client,
-        options: ClickHouseDatasetOptions = ClickHouseDatasetOptions(),
-        sources: QueryDatasetSources = QueryDatasetSources.NONE,
-    ) : this(client, options, sources, AggregateLogPresence.NONE, sinkCheckpoints = null)
-
-    private val executor = ClickHouseExecutor(
-        client,
-        options.settings,
-        killTimeoutMillis = ClickHouseExecutor.killTimeoutMillis(client),
-    )
-    private val guard = ClickHouseSinkTableGuard(executor, sinkCheckpoints)
-    private val versionChecked = AtomicBoolean(false)
-
-    private suspend fun checkServerVersionOnce() {
-        ClickHouseServerVersion.checkOnce(versionChecked, executor::serverVersion)
-    }
-
-    override fun createBinding(key: QueryDataset): QueryBackendBinding<QueryBackend> {
-        val storage = ClickHouseDatasetStorage.of(key, options.database)
-        val chSources = sources as? ClickHouseDatasetSources
-        val coldStart = chSources?.provisionalTable(storage)
-            ?.let { ColdStartStatus(it.table, it.aggregate, logs) }
-        val lineage = chSources?.lineage(storage)
-        val metadata = ClickHouseTableMetadata(options.metadataTtl) {
-            checkServerVersionOnce()
-            val table = try {
-                executor.table(storage.database, storage.table)
-            } catch (missing: ClickHouseTableMissingException) {
-                if (lineage != null) {
-                    guard.checkMissingSinkTable(key.name, storage.database, storage.table, lineage.type)
-                }
-                throw missing
-            }
-            if (lineage != null) {
-                guard.checkBackingTables(
-                    key.name,
-                    storage.database,
-                    lineage.type,
-                    lineage.alwaysBacking,
-                    lineage.historyBacking,
-                )
-            }
-            table
-        }
-        val access = key.scope.access?.let { bound ->
-            val state = ClickHouseSinkSchema.stateOf(bound.aggregate)
-            val columns = ClickHouseTableMetadata(options.metadataTtl) {
-                val table = try {
-                    executor.table(options.database, state)
-                } catch (missing: ClickHouseTableMissingException) {
-                    guard.checkMissingSinkTable(key.name, options.database, state, bound.aggregate)
-                    throw missing
-                }
-                val historyBacking = listOf(
-                    ClickHouseSinkSchema.stateEventsOf(bound.aggregate),
-                    ClickHouseSinkSchema.stateViewOf(bound.aggregate),
-                )
-                guard.checkBackingTables(key.name, options.database, bound.aggregate, emptyList(), historyBacking)
-                table
-            }
-            ClickHouseDatasetAccess(key, options.database, columns, storage)
-        }
-        return QueryBackendBinding(
-            ClickHouseDatasetQueryBackend(key, storage, executor, metadata, access, options.maxOffsetWindow, coldStart),
-            ClickHouseQuerySchemaAdapter(key, storage, metadata, options.maxOffsetWindow, coldStart),
-        )
-    }
-}
 
 /**
  * The four query primitives over one dataset's table, compiled to parameterized SQL ([ClickHouseFilterCompiler],
@@ -195,6 +72,8 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     private val maxOffsetWindow: Int? = ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
     /** Cold-start status shared with [ClickHouseQuerySchemaAdapter] for known Sink tables; null for other tables. */
     private val coldStart: ColdStartStatus? = null,
+    /** Backing `_state` metadata in [storage.database] when [storage.table] is a `__state_flat` view. */
+    private val backingState: ClickHouseTableMetadata? = null,
 ) : QueryBackend, RebuildingAware {
     override val aggregateType: AggregateType = dataset.name
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
@@ -214,14 +93,31 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
         }
     }
 
-    /** The dataset's table, `_state`'s columns read too when the dataset may need a semi-join access check. */
+    /** The dataset's table, verifying backing `_state` `FINAL` support for `__state_flat` views and access semi-joins. */
     private suspend fun table(): ClickHouseTable {
         val resolved = metadata.table()
-        if (access != null && (!access.hasInlinedAccess(resolved) || hasMaskedSources)) {
+        if (backingState != null && resolved.engine == ClickHouseQuerySchemaAdapter.VIEW_ENGINE) {
+            val stateName = resolved.name.removeSuffix(ClickHouseQuerySchemaAdapter.STATE_FLAT_SUFFIX) +
+                ClickHouseQuerySchemaAdapter.STATE_SUFFIX
+            val stateTable = try {
+                backingState.table()
+            } catch (missing: ClickHouseTableMissingException) {
+                if (executor.isAccessDenied(storage.database, stateName)) null else throw missing
+            }
+            stateTable?.finalProblem()?.let { reason ->
+                throw QuerySchemaValidationException(
+                    "Dataset [${dataset.name}] reads view [${resolved.name}] whose backing $reason.",
+                )
+            }
+        }
+        if (access != null && needsAccessLoad(access, resolved)) {
             access.load()
         }
         return resolved
     }
+
+    private fun needsAccessLoad(access: ClickHouseDatasetAccess, resolved: ClickHouseTable): Boolean =
+        !access.hasInlinedAccess(resolved) || hasMaskedSources || access.readsStateFlat()
 
     /** The dataset's table, or `null` when a provisional query finds the cold-start Sink table not created yet. */
     private suspend fun tableOrMissing(query: AdmittedQuery<*>): ClickHouseTable? = try {
@@ -250,6 +146,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     private suspend fun recheckAfterUnknownTable(error: Exception): Nothing {
         val failure: Throwable = if (ClickHouseFailures.codeOf(error) == ClickHouseFailures.UNKNOWN_TABLE_CODE) {
             metadata.invalidate()
+            backingState?.invalidate()
             access?.invalidate()
             try {
                 table()

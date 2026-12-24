@@ -36,6 +36,27 @@ enum class SourceStatus {
     ADOPTED,
 }
 
+/**
+ * How a dataset view reads a source table's rows, decided from its engine and, for a `Distributed` table, its local
+ * table's engine, sorting key, and sharding key.
+ */
+enum class TableReadMode {
+    /** Non-merging table or view read directly without `FINAL`. */
+    DIRECT,
+
+    /**
+     * Merging `MergeTree` table, or a `Distributed` table whose local engine merges and whose sharding key names
+     * columns of the local sorting key only; read through `FINAL`.
+     */
+    FINAL,
+
+    /**
+     * `Distributed` table whose local table cannot be inspected or whose merging local engine has a missing,
+     * disallowed, or misaligned sharding key; refused for dataset reads.
+     */
+    UNSUPPORTED,
+}
+
 /** A column of a table, as `system.columns` reads it: its [name] and its warehouse [type]. */
 data class SourceColumn(val name: String, val type: String)
 

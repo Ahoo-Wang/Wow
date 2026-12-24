@@ -24,6 +24,8 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.runtime.cluster.TopicRouter
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.traceContext
@@ -126,4 +128,11 @@ internal class RelayedSends(
         /** The coordinator's, whose lines these were. */
         val logger = KotlinLogging.logger(WaitCoordinator::class.java.name)
     }
+}
+
+/** This router's relay of [model]'s commands. */
+internal fun TopicRouter.relayOf(model: AggregateModel<*>): CommandRelay = object : CommandRelay {
+    override val topic: String get() = this@relayOf.topic
+
+    override suspend fun send(command: Command<*>, wait: WaitContext?) = this@relayOf.send(model, command, wait)
 }

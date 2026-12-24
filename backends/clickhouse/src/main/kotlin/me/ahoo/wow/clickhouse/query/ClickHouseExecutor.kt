@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
+import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
@@ -160,6 +161,25 @@ internal class ClickHouseExecutor(
         }
     }
 
+    /**
+     * Whether `EXISTS TABLE` on [database].[name] is refused with `ACCESS_DENIED` (497), indicating a restricted reader
+     * account that has no metadata visibility on that backing table (for example, granted only a `DEFINER` flat view).
+     */
+    suspend fun isAccessDenied(database: String, name: String): Boolean {
+        val sql = "EXISTS TABLE ${quoteIdentifier(database)}.${quoteIdentifier(name)}"
+        return try {
+            all(ClickHouseStatement(sql))
+            false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Only ACCESS_DENIED (497) indicates restricted table visibility.
+            error: Exception,
+        ) {
+            if (ClickHouseFailures.codeOf(error) == ClickHouseFailures.ACCESS_DENIED_CODE) true else throw error
+        }
+    }
+
     /** Reads the engine, full engine definition, and columns of a table or view; one that does not exist is unavailable. */
     suspend fun table(database: String, name: String): ClickHouseTable {
         val parameters = mapOf<String, Any>("database" to database, "table" to name)
@@ -172,7 +192,7 @@ internal class ClickHouseExecutor(
             ?: throw ClickHouseTableMissingException(database, name)
         val engine = tableRow.get("engine").stringValue()
         val engineFull = tableRow.get("engine_full")?.stringValue().orEmpty()
-        val localEngine = localEngineOf(database, engine, engineFull)
+        val localTarget = localTargetOf(database, engine, engineFull)
         val columns = all(
             ClickHouseStatement(
                 "SELECT name, type FROM system.columns WHERE database = {database:String} AND table = {table:String} " +
@@ -180,22 +200,23 @@ internal class ClickHouseExecutor(
                 parameters,
             ),
         ).map { ClickHouseColumn(it.get("name").stringValue(), it.get("type").stringValue()) }
-        return ClickHouseTable(database, name, engine, columns, engineFull, localEngine)
+        return ClickHouseTable(database, name, engine, columns, engineFull, localTarget?.first, localTarget?.second)
     }
 
     /**
-     * When [engine] is `Distributed` and its local target table exists on this node, reads that local table's engine;
-     * returns null on coordinator-only nodes where local tables reside only on remote shards.
+     * When [engine] is `Distributed` and its local target table exists on this node, reads that local table's
+     * `(engine, sorting_key)`; returns null when the local table is absent or its definition cannot be resolved.
      */
-    private suspend fun localEngineOf(database: String, engine: String, engineFull: String): String? {
-        if (engine != ClickHouseTable.DISTRIBUTED) return null
-        val (localDb, localTable) = DistributedEngine.localTarget(database, engineFull) ?: return null
-        return all(
+    private suspend fun localTargetOf(database: String, engine: String, engineFull: String): Pair<String, String>? {
+        if (engine != DistributedFinal.DISTRIBUTED) return null
+        val (localDb, localTable) = DistributedFinal.localTarget(database, engineFull) ?: return null
+        val row = all(
             ClickHouseStatement(
-                "SELECT engine FROM system.tables WHERE database = {database:String} AND name = {table:String}",
+                "SELECT engine, sorting_key FROM system.tables WHERE database = {database:String} AND name = {table:String}",
                 mapOf<String, Any>("database" to localDb, "table" to localTable),
             ),
-        ).firstOrNull()?.get("engine")?.stringValue()
+        ).firstOrNull() ?: return null
+        return row.get("engine").stringValue() to row.get("sorting_key")?.stringValue().orEmpty()
     }
 
     @Suppress("TooGenericExceptionCaught") // Best-effort server kill: never mask cancellation or leak out of watcher.

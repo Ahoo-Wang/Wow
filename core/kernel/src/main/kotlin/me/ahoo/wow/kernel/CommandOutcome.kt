@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kernel
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.schedule.ScheduleRule
@@ -64,7 +65,8 @@ sealed interface CommandOutcome {
      * The command was refused and nothing was written: [version] is the aggregate's version the decision saw, null
      * for a creation, whose aggregate does not exist, or a refusal before any decision. [duplicate]: a retry of a
      * command whose rejection was committed with its events, answered with that rejection and the version they
-     * reached. [droppedEvents]: the events a creation's rejection carried, which were dropped, since its aggregate
+     * reached; [ref] is then the aggregate that rejection was committed on, which is another than the retry's when its
+     * transformer, or admission for a creation without an id, chose another. [droppedEvents]: the events a creation's rejection carried, which were dropped, since its aggregate
      * does not exist; 0 otherwise. The node warns about them, and the test DSL fails the command's specification.
      */
     @InternalWowApi
@@ -73,6 +75,7 @@ sealed interface CommandOutcome {
         val version: Int? = null,
         val duplicate: Boolean = false,
         val droppedEvents: Int = 0,
+        val ref: AggregateRef? = null,
     ) : CommandOutcome
 
     /** Concurrent writers kept winning the version slot for [attempts] attempts. */

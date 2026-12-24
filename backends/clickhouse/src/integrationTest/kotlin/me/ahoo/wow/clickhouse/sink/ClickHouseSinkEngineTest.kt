@@ -134,7 +134,7 @@ class ClickHouseSinkEngineTest {
             )
             execute(
                 "CREATE TABLE $database.history AS $database.history_local " +
-                    "ENGINE = Distributed('default', $database, history_local, rand())",
+                    "ENGINE = Distributed('default', $database, history_local, sipHash64(tenant_id))",
             )
             val engine = ClientStatements(client).engine(database, "history")
             engine.assert().isEqualTo(
@@ -146,6 +146,7 @@ class ClickHouseSinkEngineTest {
                     null,
                     "`$database`.`history_local`",
                     "'default'",
+                    "sipHash64(tenant_id)",
                 ),
             )
             val expected = checkNotNull(engine).copy(ttl = "toDateTime(commit_time) + toIntervalSecond(60)")
@@ -157,7 +158,70 @@ class ClickHouseSinkEngineTest {
                 "CREATE TABLE $database.elsewhere AS $database.history_local " +
                     "ENGINE = Distributed('default', $database, gone)",
             )
-            ClientStatements(client).engine(database, "elsewhere").assert().isNull()
+            val missingLocalEngine = ClickHouseEngine("Distributed", null, "", "", null, null, null, null)
+            ClientStatements(client).engine(database, "elsewhere").assert().isEqualTo(missingLocalEngine)
+
+            val snap = ClientStatements(client).snapshot(database, listOf("history", "elsewhere"))
+            snap.engine("history").assert().isEqualTo(engine)
+            snap.engine("elsewhere").assert().isEqualTo(missingLocalEngine)
+
+            val otherDb = "wow_sink_engine_other_${databases.incrementAndGet()}"
+            execute("CREATE DATABASE IF NOT EXISTS $otherDb")
+            try {
+                execute("CREATE TABLE $otherDb.remote_local (id String) ENGINE = ReplacingMergeTree() ORDER BY id")
+                execute(
+                    "CREATE TABLE $database.cross_db (id String) " +
+                        "ENGINE = Distributed('default', $otherDb, remote_local, sipHash64(id))",
+                )
+                val crossSnap = ClientStatements(client).snapshot(database, listOf("cross_db"))
+                crossSnap.engine("cross_db").assert().isEqualTo(ClientStatements(client).engine(database, "cross_db"))
+                crossSnap.engine("cross_db")!!.shardingKey.assert().isEqualTo("sipHash64(id)")
+            } finally {
+                execute("DROP DATABASE IF EXISTS $otherDb")
+            }
+        }
+
+    @Test
+    fun `a Distributed Sink table with a sharding key outside the sorting key should be refused by auto and validate`(): Unit =
+        runTest {
+            val schema = sinks().schemaOf(ORDER)
+            val localStateEvents = schema.ddl[0].replace("`${schema.stateEvents}`", "`${schema.stateEvents}_local`")
+            val localState = schema.ddl[1].replace("`${schema.state}`", "`${schema.state}_local`")
+            val localEvents = schema.ddl[2].replace("`${schema.events}`", "`${schema.events}_local`")
+            execute(localStateEvents)
+            execute(localState)
+            execute(localEvents)
+            listOf(schema.stateEvents, schema.events).forEach { table ->
+                execute(
+                    "CREATE TABLE `$database`.`$table` AS `$database`.`${table}_local` " +
+                        "ENGINE = Distributed('default', `$database`, `${table}_local`, sipHash64(tenant_id, aggregate_id)) " +
+                        "COMMENT '${ClickHouseSinkSchema.FORMAT_COMMENT}'",
+                )
+            }
+            execute(
+                "CREATE TABLE `$database`.`${schema.state}` AS `$database`.`${schema.state}_local` " +
+                    "ENGINE = Distributed('default', `$database`, `${schema.state}_local`, sipHash64(id)) " +
+                    "COMMENT '${ClickHouseSinkSchema.FORMAT_COMMENT}'",
+            )
+            execute(
+                schema.ddl[3]
+                    .replace("`${schema.state}`", "`${schema.state}_local`")
+                    .replace("`${schema.stateEvents}`", "`${schema.stateEvents}_local`"),
+            )
+            execute(
+                schema.ddl[4]
+                    .replace("`${schema.events}`", "`${schema.events}_local`")
+                    .replace("`${schema.stateEvents}`", "`${schema.stateEvents}_local`"),
+            )
+            execute(schema.flatView(FlatLineage.EMPTY.then(schema.flatFingerprint)))
+
+            listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
+                refusal(ddl).assert().contains(
+                    "are not the Sink's",
+                    "${schema.state} has sharding key (sipHash64(id)) referencing columns [id] " +
+                        "outside the local sorting key (tenant_id, aggregate_id)",
+                )
+            }
         }
 
     private companion object {

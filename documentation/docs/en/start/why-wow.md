@@ -24,9 +24,9 @@ Every Wow system does three things, and every mechanism in it follows from one o
 | 3 | Decide, then evolve | A decision produces events; evolving applies them to the state, without I/O. The state can be an ordinary mutable object: the kernel keeps every version's view stable |
 | 4 | Bound at build time | The compiler generates the models: no reflection or scanning at run time |
 | 5 | Coroutines first | `suspend` and `Flow` throughout; Reactor code still works through an adapter |
-| 6 | Identity is one value | An aggregate's context, type, tenant and id are decided once, at admission. Every unique key includes the tenant |
+| 6 | Identity is one value | An aggregate's context, type, tenant and id are decided once, at admission. Every unique key includes the tenant, unless it is reserved across tenants |
 | 7 | Read models replay | Every read model can be rebuilt from the log |
-| 8 | Failures are data | A failure is recorded in a ledger and parks the one aggregate that failed. Nothing is skipped |
+| 8 | Failures are data | A failure is recorded in a ledger and parks the one aggregate that failed. Nothing is skipped in silence |
 | 9 | One contract | The Manifest the compiler writes is the source of routes, OpenAPI, clients, views and compatibility checks |
 | 10 | No host lock-in | The runtime and the domain depend on no Spring type, which keeps other hosts possible. In 10.0 the supported host is Spring Boot: composing a node outside it is still internal API ([Host without Spring](../guide/without-spring)) |
 | 11 | State is a read model | Every aggregate's latest state can be queried, with no projection written |

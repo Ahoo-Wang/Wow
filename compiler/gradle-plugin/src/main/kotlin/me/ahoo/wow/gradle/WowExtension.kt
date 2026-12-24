@@ -219,13 +219,14 @@ abstract class WowServiceExtension : WowExtension() {
     abstract val manifestBaseline: RegularFileProperty
 
     /**
-     * Whether `checkWowManifest` automatically writes the initial [manifestBaseline] on the first build when no
-     * baseline file exists yet (`true` by default).
+     * Whether `checkWowManifest` writes the initial [manifestBaseline] when no baseline file exists yet (`true` by
+     * default).
      *
      * Auto-initialization applies only in non-CI environments (when the `CI` environment variable is unset, blank, or
-     * `"false"`). In CI environments a missing baseline always fails the gate so the Manifest compatibility check is
-     * never silently bypassed. An existing baseline file is never overwritten by `checkWowManifest`. Set to `false` to
-     * fail on a missing baseline in local builds as well.
+     * `"false"`). The build that writes the missing file still fails, naming the file's full path and telling the
+     * author to review it, commit it, and run again; a second run in the same workspace finds the file and passes. An
+     * existing baseline file is never overwritten by `checkWowManifest`. In CI environments, or when set to `false`,
+     * a missing baseline fails without writing the file.
      */
     abstract val autoInitializeBaseline: Property<Boolean>
 

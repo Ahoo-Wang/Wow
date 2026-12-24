@@ -90,7 +90,7 @@ The plugin is published to Maven Central with its marker, so `pluginManagement` 
 
 The plugin also registers an `integrationTest` test suite for the tests that run on real stores in containers: their sources go under `src/integrationTest/kotlin`, and `./gradlew integrationTest` runs them, apart from `check` ([Run it on real stores](../guide/testing-services#run-it-on-real-stores)). The bank needs none: its tests run in memory.
 
-`./gradlew build` also checks the service's Manifest, the contract its clients see, against a baseline committed beside the build file, `manifest/baseline.json`, and fails while there is none. Once the code below is written, record it once and commit it with the code:
+`./gradlew build` also checks the service's Manifest, the contract its clients see, against a baseline committed beside the build file, `manifest/baseline.json`, and fails while there is none (in a local build without `CI` set it writes the missing file first and still fails so you review and commit it before running again). Once the code below is written, you can also record it directly and commit it with the code:
 
 ```bash
 ./gradlew updateWowManifestBaseline
