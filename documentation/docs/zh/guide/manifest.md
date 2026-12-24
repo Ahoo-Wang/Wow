@@ -135,7 +135,7 @@ Polymorphic types no schema can describe: com.example.ledger.Ledger.payments[] (
 
 ## 兼容检查 {#the-compatibility-check}
 
-每个服务把合并后的 Manifest 作为基线 `manifest/baseline.json` 提交。基线记录服务的兼容线（即其版本的主版本号 `"line": 10`）以及生成它的 schema 生成器修订号（`"generatorRevision": 2`），而不是随每次发布变化的服务版本。`checkWowManifest`（`check` 的一部分）先检查生成器修订号：若升级 Wow 改变了 schema 的生成方式，`checkWowManifest` 会直接报告生成器修订号不匹配并指明运行 `updateWowManifestBaseline`，而不是误报一串破坏性变更；`updateWowManifestBaseline` 用新的修订号重新记录基线时，按名称比较（上下文、聚合、事件及其修订号和别名、命令、定时命令、订阅以及 Manifest 的其余部分），不比较旧生成器写出的 `$defs` schema：同一修订号下会拒绝的变更，同样需要相应的标志（审阅 diff 以确认只有生成器带来的变更）。对修订号 1 的基线，schema 也照样比较，因为修订号 2 只多写了 Jackson 怎样读取每个类（见下文）；修订号 1 没有写明的，即属性还能从曾用名读取（`@JsonAlias`），视为本来如此，任务对这样认定的每个存储名称告警一次：如果别名是这次构建新加的，应改为提高事件的修订号。修订号 1 也分不出类是接收任何字段（`@JsonAnySetter`），还是只多写出一些字段（`@JsonAppend`），所以这次构建把前者改成后者时，也要提高事件的修订号：这时没有任何提示。在同一生成器修订号下，`checkWowManifest` 把每次构建合并出的 Manifest 与基线比较，并为每处差异归类：
+每个服务把合并后的 Manifest 作为基线 `manifest/baseline.json` 提交。基线记录服务的兼容线（即其版本的主版本号 `"line": 10`）以及生成它的 schema 生成器修订号（`"generatorRevision": 2`），而不是随每次发布变化的服务版本。`checkWowManifest`（`check` 的一部分）先检查生成器修订号：若升级 Wow 改变了 schema 的生成方式，`checkWowManifest` 会直接报告生成器修订号不匹配并指明运行 `updateWowManifestBaseline`，而不是误报一串破坏性变更；`updateWowManifestBaseline` 用新的修订号重新记录基线时，按名称比较（上下文、聚合、事件及其修订号和别名、命令、定时命令、订阅以及 Manifest 的其余部分），不比较旧生成器写出的 `$defs` schema：同一修订号下会拒绝的变更，同样需要相应的标志（审阅 diff 以确认只有生成器带来的变更）。会提高生成器修订号的 Wow 升级应单独记录，先于任何模型改动，以免模型变更藏在生成器带来的 diff 背后。对修订号 1 的基线，schema 也照样比较，因为修订号 2 只多写了 Jackson 怎样读取每个类（见下文）；修订号 1 没有写明的，即属性还能从曾用名读取（`@JsonAlias`），视为本来如此，任务对这样认定的每个存储名称告警一次：如果别名是这次构建新加的，应改为提高事件的修订号。修订号 1 也分不出类是接收任何字段（`@JsonAnySetter`），还是只多写出一些字段（`@JsonAppend`），所以这次构建把前者改成后者时，也要提高事件的修订号：这时没有任何提示。在同一生成器修订号下，`checkWowManifest` 把每次构建合并出的 Manifest 与基线比较，并为每处差异归类：
 
 | 类别 | 例子 | 在 `check` 中 |
 | --- | --- | --- |

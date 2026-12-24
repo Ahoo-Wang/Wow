@@ -44,6 +44,7 @@ springdoc 的文档（`/v3/api-docs`、`/v3/api-docs/wow`）声明调用方怎�
 - **请求事实：** `wow.http.request-facts` 列出的请求头，每个都是每条命令的请求头参数，命令会把它拷进自己的头部。
 - **请求 id 头：** 集成在 `Wow-Request-Id` 之外读取的请求头，是每条命令的参数；开着 CoSec 时是 `CoSec-Request-Id`。
 - **过滤器在路由之前的回答：** 开着 CoSec 时，它的 429 `wow.request.rate-limited` 和 503 `wow.auth.unavailable`，列在每个操作上。
+- **空间请求头、错误状态码与 Wow 自身路由：** 宿主读取的空间请求头（构建生成的文档列出 `Wow-Space`，而启用 CoSec 的宿主读取 `CoSec-Space-Id`，并对 `Wow-Space` 回答 400）、`wow.http.errors` 配置的 HTTP 状态码，以及宿主提供哪些 Wow 自身路由（`GET /wow/manifest`、数据集路由和运维路由）。
 
 ## 基于文档的客户端 {#clients-from-the-document}
 
