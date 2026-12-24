@@ -32,6 +32,7 @@ import { storedSummaries, SummaryCache, toListedSummary } from './summaries.js';
 import { TabMemory } from './tabMemory.js';
 import { RuntimeFactory } from './runtimeFactory.js';
 import { SourceCapabilities } from './capabilities.js';
+import { readsInForce } from './definitionInForce.js';
 import { Resources } from './resources.js';
 import { reportingStore } from './failure/failures.js';
 import { requireTitle, savableState, storable } from './commandChecks.js';
@@ -65,6 +66,7 @@ export function assembleEngine(
   );
   refs.resources = resources;
   const registry = resources.registry;
+  readsInForce(registry.definitions, capabilities);
   const changes = new ViewChanges(found => resources.report(found));
   const labels = engineLabels({
     optionSource: key => resources.optionSource(key),

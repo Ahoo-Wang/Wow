@@ -98,6 +98,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `ProjectedViewSnapshot` | type | `@ahoo-wang/wow-ai-tools/view` |
 | `projectForAssistant` | function | `@ahoo-wang/wow-ai-tools/view` |
 | `WithheldToken` | interface | `@ahoo-wang/wow-ai-tools/view` |
+| `DefinitionNarrowing.withheld` | property | `@ahoo-wang/wow-view-engine` |
 
 <!-- experimental:end -->
 

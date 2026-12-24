@@ -168,7 +168,7 @@ export interface ViewSource {
 **裁定**（技术细节，自定）：
 
 - **一个源一份**：`ViewEngine` 持有一份描述缓存（`src/capabilities/cache.ts`），按源键缓存 `{ descriptor, version, checkedAt }`。一个看板上十个面板读同一个源，只取一次。同一时刻的多次请求合并为一个在途的 Promise。
-- **首次**：打开第一个用到该源的视图时，先取描述，再准入并发出第一条查询。多一次很小的 GET（同一主机，一个源一次），换来的是不发注定被拒的查询，分页条也从一开始就停在对的窗口里。取描述失败时不挡视图，见下文「取不到时」。
+- **首次**：打开第一个用到该源的视图时，先取描述，再准入并发出第一条查询。多一次很小的 GET（同一主机，一个源一次），换来的是不发注定被拒的查询，分页条也从一开始就停在对的窗口里。取描述失败时不挡视图，见下文「取不到时」。助手的工具判一个没人打开过的视图时也照此先取（`definitionOnceDescribed`，`/spi`）。
 - **重新验证**：带着持有的版本发 `If-None-Match`，没变就是 304、没有正文，所以重新验证很便宜。时机：
   1. 打开视图、切回标签页（`visibilitychange`）、用户点刷新时，距上次检查超过 **5 分钟**（与服务端的缺省重新校验间隔相同）就在后台重新验证，不挡当前的查询；
   2. 查询被拒且违规码指向能力（第 7 节）时，立即重新验证一次；
@@ -315,6 +315,7 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 第 13 节的线索按条落地；别名与变体各起一个 PR（第 18、19 节）。
 
 - **不可比较的字段**（`sensitivity.comparable: false`）：描述本来就不列算子、不给分页排序，收窄随之去掉；另报一条 warning `capability.field.protected`，代替逐条的「不能筛选」「不能排序」。`PROTECTED_COMPARISON` 已在 C5 的表里，拒绝时重新验证描述。
+- **定义没点名的敏感字段**：描述标为隐去（`isWithheldField`）、定义里没有的字段，连同别名记进 `narrowing.withheld`。它可能就在定义点了名的字段里（定义写 `place`，描述标 `place.phone`），助手的工具据此隐去。
 - **弃用**（`deprecated.message`；wow-client 的 `QueryDeprecation.message` 按 #3522 收窄为 `message?: string`）：收窄把它写进 `FieldDefinition.deprecated`（定义也可以自己写），报 warning `capability.field.deprecated`／`deprecated-because`；已保存视图的查询用到它时，准入报 warning `view.field.deprecated`／`deprecated-because`，不挡查询；条件拾取在字段旁标「已弃用」，原因放在徽标的 `title`。
 - **`NULL_OR_EMPTY_AS_MISSING`**（#3515）：约束里的字段收窄为 `FieldDefinition.emptyIsMissing`；在这些字段上写判空（`IS_NULL`、`IS_NOT_NULL`、`EXISTS`、`NOT_EXISTS`、`IS_EMPTY`）时，筛选准入报 note `filter.presence.empty-is-missing`——判空问的是「有没有非空的值」，说出来免得读成「有没有这个键」。
 - **`PARALLEL_ARRAY_SORT`**（#3504）：收窄写进 `RecordCapability.parallelArrays`；排序同时点名同一组里两个数组时，准入在第二个上报 `record.sort.parallel-arrays`。

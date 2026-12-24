@@ -25,6 +25,10 @@ import {
   type ViewSource,
 } from '../src/index.js';
 import { SourceCapabilities } from '../src/runtime/capabilities.js';
+import {
+  definitionInForce,
+  definitionOnceDescribed,
+} from '../src/runtime/definitionInForce.js';
 import { recordSource } from '../src/runtime/source.js';
 import { searchFieldOf } from '../src/filter/search.js';
 import {
@@ -417,6 +421,50 @@ describe('a source with a descriptor', () => {
     // narrowed.
     expect(searchFieldOf(cold.fields)).toBeNull();
     expect(searchFieldOf(warm.fields)).toBeNull();
+  });
+});
+
+describe('a registered definition, read for a view nobody opened', () => {
+  it('is as declared until its source has described itself, then as a view runs on it', async () => {
+    const declared = searchable();
+    const { engine, describe } = harness({ definitions: [declared] });
+
+    expect(definitionInForce(engine, 'orders')).toBe(declared);
+    expect(describe).not.toHaveBeenCalled();
+
+    const read = await definitionOnceDescribed(engine, 'orders');
+    const runtime = await engine.open('system:orders:all');
+    expect(describe).toHaveBeenCalledTimes(1);
+    expect(runtime.definition).not.toBe(declared);
+    expect(read).toBe(runtime.definition);
+    expect(definitionInForce(engine, 'orders')).toBe(read);
+  });
+
+  it('is narrowed where its source contradicts it, which opens no view', async () => {
+    const base = ordersDescriptor();
+    const { engine } = harness({
+      descriptor: {
+        ...base,
+        record: { ...base.record, paging: [PagingMode.CURSOR] as never },
+      },
+    });
+    expect(await definitionOnceDescribed(engine, 'orders')).toHaveProperty(
+      'narrowing',
+    );
+    await expect(engine.open('system:orders:all')).rejects.toThrow();
+  });
+
+  it('is as declared where nothing narrows it', async () => {
+    const declared = ordersDefinition();
+    const { engine } = harness({ definitions: [declared], describe: null });
+    expect(await definitionOnceDescribed(engine, 'orders')).toBe(declared);
+    expect(await definitionOnceDescribed(engine, 'overview')).toBe(
+      engine.definitions.get('overview'),
+    );
+    expect(await definitionOnceDescribed(engine, 'gone')).toBeUndefined();
+    // Of an object that only holds definitions, as a host's test may give.
+    const definitions = new Map([['orders', declared]]);
+    expect(definitionInForce({ definitions }, 'orders')).toBe(declared);
   });
 });
 

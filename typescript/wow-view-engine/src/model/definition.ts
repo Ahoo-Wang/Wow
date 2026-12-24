@@ -199,6 +199,14 @@ export interface DefinitionNarrowing {
    * under the path (`withCanonicalNames`), and saved under it next time.
    */
   renamed?: Readonly<Record<string, string>>;
+  /**
+   * The names of each field the source marks as withheld
+   * (`isWithheldField`) and the definition does not name: a record may hold
+   * it inside a field the definition does name.
+   *
+   * @experimental
+   */
+  withheld?: readonly string[];
 }
 
 /** One group of a field picker: a stable id, a label, and its fields in order. */

@@ -15,8 +15,10 @@ import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import {
   canonicalFieldPath,
   without,
+  isWithheldField,
   QueryConstraintTypes,
   type DataViewDefinition,
+  type FieldDefinition,
   type Issue,
 } from '../model/index.js';
 import type { FieldKindRegistry } from '../filter/index.js';
@@ -176,6 +178,28 @@ function maskedOnEitherSide(
   };
 }
 
+/** The path of every field in `fields`, an entry's under its array's. */
+function pathsOf(fields: readonly FieldDefinition[], under = ''): string[] {
+  return fields.flatMap(({ name, elements = [] }) => [
+    `${under}${name}`,
+    ...pathsOf(elements, `${under}${name}.`),
+  ]);
+}
+
+/**
+ * Every name of each field the descriptor marks as withheld and `fields` do
+ * not name: a record holds it all the same, inside a field they do name.
+ */
+function withheldUnnamed(
+  descriptor: QueryModelDescriptor,
+  fields: readonly FieldDefinition[],
+): string[] {
+  const named = new Set(pathsOf(fields));
+  return descriptor.fields
+    .filter(field => isWithheldField(field) && !named.has(field.path))
+    .flatMap(field => [field.path, ...(field.aliases ?? [])]);
+}
+
 /** A definition as one deployment admits it, and what was taken away. */
 export interface NarrowedDefinition {
   definition: DataViewDefinition;
@@ -243,10 +267,12 @@ export function narrowDefinition(
   }
   const access = maskedOnEitherSide(declared.access, descriptor.access);
   if (access) next.access = access;
+  const withheld = withheldUnnamed(descriptor, fields);
   next.narrowing = {
     version: descriptor.version,
     findings,
     ...(Object.keys(renamed).length > 0 ? { renamed } : {}),
+    ...(withheld.length > 0 ? { withheld } : {}),
   };
   return { definition: next, findings };
 }

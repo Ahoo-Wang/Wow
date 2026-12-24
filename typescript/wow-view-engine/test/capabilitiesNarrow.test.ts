@@ -104,6 +104,45 @@ describe('narrowing a definition to a descriptor', () => {
   });
 });
 
+describe('what the source marks as withheld and the definition does not name', () => {
+  it('is carried by each of its names, whatever the field it lies in', () => {
+    const pii = { sensitivity: { level: 'pii', comparable: true } } as const;
+    const base = ordersDescriptor();
+    const { definition } = narrow(
+      ordersDefinition({
+        fields: [
+          ...ordersDefinition().fields,
+          { name: 'buyer', label: 'Buyer', kind: 'string' },
+          {
+            name: 'lines',
+            label: 'Lines',
+            kind: 'array',
+            elements: [{ name: 'serial', label: 'Serial', kind: 'string' }],
+          },
+        ],
+      }),
+      {
+        ...base,
+        fields: [
+          ...base.fields,
+          describedField('customer', { ...pii, aliases: ['buyer'] }),
+          describedField('lines'),
+          describedField('lines.serial', { ...pii, scope: 'lines' }),
+          describedField('place.hall'),
+          describedField('place.phone', { ...pii, aliases: ['place.tel'] }),
+        ],
+      },
+    );
+    expect(definition.narrowing?.withheld).toEqual([
+      'place.phone',
+      'place.tel',
+    ]);
+    expect(
+      narrow(ordersDefinition(), base).definition.narrowing,
+    ).not.toHaveProperty('withheld');
+  });
+});
+
 describe('4.1 fields', () => {
   it('keeps a field the descriptor does not list on screen, without a query capability', () => {
     const descriptor = ordersDescriptor();
