@@ -92,8 +92,7 @@ export function AbsoluteDate({
    * written back from the boxes it moved by that hour, and the button read
    * the same. A bound with no day is no bound — a calendar with nothing left
    * on it blanks the leaf rather than leaving the pill asking something the
-   * user has just taken back. One bound is written alone: the other end of
-   * the range it was, kept, would be one nobody sees here.
+   * user has just taken back.
    */
   const put = (next: { from?: DayTime; to?: DayTime }) => {
     const start = next.from ?? from;
@@ -115,11 +114,7 @@ export function AbsoluteDate({
             )
           : oneDay
             ? { ...value, from: storeBound(start), to: storeBound(start) }
-            : {
-                ...value,
-                from: storeBound(start, from, value.from),
-                to: undefined,
-              },
+            : { ...value, from: storeBound(start, from, value.from) },
       ),
     );
   };

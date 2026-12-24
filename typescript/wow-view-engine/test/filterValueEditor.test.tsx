@@ -1425,31 +1425,6 @@ describe('a date that names its own zone, edited from another', () => {
     },
   );
 
-  /**
-   * A range whose operator is changed to 「at least」 still holds both ends.
-   * One bound edited is one bound written: with the other kept, a range again
-   * was a time on each reader's own clock beside an instant, and no zone.
-   */
-  it('writes one date alone, over a range that named no zone', async () => {
-    const paid = onSurface(
-      'Asia/Shanghai',
-      { input: 'date', withTime: true },
-      {
-        type: 'absolute',
-        from: '2026-09-01T00:00:00.000Z',
-        to: '2026-09-01T03:59:59.999Z',
-      },
-    );
-    await paid.user.click(paid.trigger);
-    const hour = await box('Time hour');
-    await paid.user.clear(hour);
-    await paid.user.type(hour, '09');
-    expect(paid.written()).toEqual({
-      type: 'absolute',
-      from: '2026-09-01T09:00',
-    });
-  });
-
   it('is on the host’s clock where the surface names no zone, and does not name it', async () => {
     const paid = onSurface(
       undefined,
