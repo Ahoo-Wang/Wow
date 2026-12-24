@@ -393,4 +393,47 @@ class ClickHouseSinkTest {
             .write(listOf(r1, r2))
         statements.inserts.map { it.second.trimEnd().lines().size }.assert().containsExactly(1, 1)
     }
+
+    @Test
+    fun `multi-record write should encode each row once and match bodyOf byte-for-byte across splits`(): Unit = runTest {
+        val headerReads = IntArray(4)
+        fun countedRecord(index: Int, state: String): me.ahoo.wow.spi.state.StateEventRecord {
+            val delegate = linkedMapOf("app" to "web")
+            val countedHeaders = object : AbstractMap<String, String>() {
+                override val entries: MutableSet<MutableMap.MutableEntry<String, String>>
+                    get() {
+                        headerReads[index]++
+                        return delegate.entries
+                    }
+            }
+            return recordOf(version = index + 1, state = state, headers = countedHeaders)
+        }
+        val small = """{"status":"CREATED","note":"ok","quantity":1}"""
+        val big = """{"status":"CREATED","note":"${"x".repeat(400)}","quantity":2}"""
+        val records = listOf(
+            countedRecord(0, small),
+            countedRecord(1, small),
+            countedRecord(2, big),
+            countedRecord(3, small),
+        )
+        val limit = (ClickHouseRows.rowBytes(records[0]) + ClickHouseRows.rowBytes(records[1])).toInt()
+        headerReads.fill(0)
+        val sink = sinks(ClickHouseSinkOptions(ddl = Ddl.NONE, batchSize = 10, maxBatchBytes = limit))
+            .sinkOf("shop", "order")
+        sink.write(records)
+
+        // Each record in the multi-record batch is serialized exactly once.
+        headerReads.toList().assert().containsExactly(1, 1, 1, 1)
+        // Byte-bounded chunks flush [0, 1], then oversized [2] alone, then [3].
+        statements.inserts.size.assert().isEqualTo(3)
+        statements.inserts[0].second.assert()
+            .isEqualTo(ClickHouseRows.bodyOf(records.subList(0, 2)).toString(Charsets.UTF_8))
+        statements.inserts[1].second.assert()
+            .isEqualTo(ClickHouseRows.bodyOf(listOf(records[2])).toString(Charsets.UTF_8))
+        statements.inserts[2].second.assert()
+            .isEqualTo(ClickHouseRows.bodyOf(listOf(records[3])).toString(Charsets.UTF_8))
+        statements.inserts[0].third.assert().isEqualTo(ClickHouseSink.tokenOf(records.subList(0, 2)))
+        statements.inserts[1].third.assert().isEqualTo(records[2].id)
+        statements.inserts[2].third.assert().isEqualTo(records[3].id)
+    }
 }

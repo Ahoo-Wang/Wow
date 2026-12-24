@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.spi.json.WowJson
@@ -20,6 +21,7 @@ import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.core.JacksonException
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -183,6 +185,9 @@ class ClickHouseRowsTest {
             ClickHouseRows.writeBody(listOf(SinkFixtures.recordOf()), failing)
         }
         failure.message.assert().isEqualTo("broken pipe")
+        assertThrows<IOException> {
+            ClickHouseRows.writeRow(SinkFixtures.recordOf(), failing)
+        }.message.assert().isEqualTo("broken pipe")
     }
 
     @Test
@@ -216,4 +221,63 @@ class ClickHouseRowsTest {
         val stateRow = ClickHouseRows.rowOf(record, history = false, includeClientFacts = true)
         stateRow.has("headers").assert().isFalse()
     }
+
+    @Test
+    fun `forEachBatch handles empty input, batchSize 1, single-record streaming, and non-IO Jackson failures`() =
+        runTest {
+            val r1 = SinkFixtures.recordOf(version = 1)
+            val r2 = SinkFixtures.recordOf(version = 2)
+            val r3 = SinkFixtures.recordOf(version = 3)
+
+            // Empty records invoke action zero times.
+            var emptyCalls = 0
+            ClickHouseRows.forEachBatch(emptyList(), batchSize = 4, maxBatchBytes = 1024) { _, _ ->
+                emptyCalls++
+            }
+            emptyCalls.assert().isEqualTo(0)
+
+            // Single-record batch streams directly using default history/includeClientFacts arguments.
+            val singleBodies = mutableListOf<ByteArray>()
+            ClickHouseRows.forEachBatch(listOf(r1), batchSize = 4, maxBatchBytes = 1024 * 1024) { chunk, write ->
+                chunk.assert().containsExactly(r1)
+                singleBodies += ByteArrayOutputStream().also(write).toByteArray()
+            }
+            singleBodies.single().assert().isEqualTo(ClickHouseRows.bodyOf(listOf(r1)))
+
+            // Multi-record input with batchSize = 1 streams each record individually.
+            val records = listOf(r1, r2, r3)
+            val oneByOne = mutableListOf<Pair<List<Int>, ByteArray>>()
+            ClickHouseRows.forEachBatch(
+                records = records,
+                batchSize = 1,
+                maxBatchBytes = 1024 * 1024,
+            ) { chunk, write ->
+                oneByOne += chunk.map { it.version } to ByteArrayOutputStream().also(write).toByteArray()
+            }
+            oneByOne.map { it.first }.assert().containsExactly(listOf(1), listOf(2), listOf(3))
+            oneByOne.forEachIndexed { idx, (_, bytes) ->
+                bytes.assert().isEqualTo(ClickHouseRows.bodyOf(listOf(records[idx])))
+            }
+
+            // Multi-record input splitting by batchSize with default flags matches bodyOf byte-for-byte.
+            val byCount = mutableListOf<Pair<List<Int>, ByteArray>>()
+            ClickHouseRows.forEachBatch(
+                records = records,
+                batchSize = 2,
+                maxBatchBytes = 1024 * 1024,
+            ) { chunk, write ->
+                byCount += chunk.map { it.version } to ByteArrayOutputStream().also(write).toByteArray()
+            }
+            byCount.map { it.first }.assert().containsExactly(listOf(1, 2), listOf(3))
+            byCount[0].second.assert().isEqualTo(ClickHouseRows.bodyOf(listOf(r1, r2)))
+            byCount[1].second.assert().isEqualTo(ClickHouseRows.bodyOf(listOf(r3)))
+
+            // Non-IOException JacksonException is rethrown directly by writeRow.
+            val malformed = SinkFixtures.recordOf(version = 1, state = null).copyWith(
+                state = PublishedState.ofText(1, "fingerprint-1", "{not-json"),
+            )
+            assertThrows<JacksonException> {
+                ClickHouseRows.writeRow(malformed, ByteArrayOutputStream())
+            }
+        }
 }
