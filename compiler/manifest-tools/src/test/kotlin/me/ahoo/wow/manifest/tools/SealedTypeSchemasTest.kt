@@ -137,11 +137,11 @@ class SealedTypeSchemasTest {
 
     @Test
     fun `a type whose schema the module declares should not be refused`() {
-        val schema = """{"type":"object","properties":{"amount":{"type":"integer"}}}"""
+        val schema = """{"type":"object","properties":{"amount":{"type":"integer","format":"int64"}}}"""
         val defs = complete(Ledger::class.java, mapOf(Payment::class.java.name to schema)).defs
         // The declared schema, with the discriminator the Jackson module gives a class of a type id, as before.
         mapper.writeValueAsString(Polymorphs.property(defs, Ledger::class.java, "payments")).assert()
-            .contains("\"amount\":{\"type\":\"integer\"}")
+            .contains("\"amount\":{\"type\":\"integer\",\"format\":\"int64\"}")
         val declared = mapOf("${Ledger::class.java.name}#payments" to """{"type":"array"}""")
         val ledger = SchemaIntrospectorFixtures.defOf(complete(Ledger::class.java, declared), Ledger::class.java)
         (ledger["properties"] as Map<*, *>)["payments"].assert().isEqualTo(mapOf("type" to "array"))

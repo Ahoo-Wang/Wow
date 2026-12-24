@@ -220,7 +220,7 @@ class WriteOnlyShapesTest {
             "an array's items" to """{"type":"array","items":$string}""",
             "a map's values" to """{"type":"object","additionalProperties":$string}""",
             "a tuple's position" to """{"type":"array","prefixItems":[{"type":"string"},$string]}""",
-            "an alternative" to """{"oneOf":[$string,{"type":"integer"}]}""",
+            "an alternative" to """{"oneOf":[$string,{"type":"integer","format":"int32"}]}""",
         ).forEach { (shape, schema) ->
             refusal(Purse::class.java, mapOf("${Purse::class.java.name}#cards" to schema)).assert().describedAs(shape)
                 .contains("shop.plan state", "write-only", "cards")
