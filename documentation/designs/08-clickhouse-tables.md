@@ -52,7 +52,7 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 
 ### Wow 对表的说明写进 `wow_catalog`，不写在注释里
 
-分析目录以数仓自己的元数据为准，一张物理表只有一个来源。表属于哪个聚合、哪些列是作用域、哪些路径敏感，元数据里没有，由 Sink 追加一行，带着表的 uuid 与列的哈希；目录采纳哪一行，哪句话谁写的都听，见[宽表的来源](11-datasets-and-platform.md#宽表从定义到页面)。写入者由 ClickHouse 填，也在排序键里，一个账号的行顶替不了另一个的；真正的边界是谁有这张表的 `INSERT` 权限。写失败不挡提交的数据，记一次告警、后台按退避重试，并在健康检查的 `sinks` 组件里报 `DEGRADED`（从不 `DOWN`，没有 `wow_catalog` 表的数据库保持 `UP`）。
+分析目录以数仓元数据为准，每张表只有一个来源。聚合归属、作用域列与敏感路径由 Sink 追加一行并带表 uuid 与列哈希；采纳规则见[宽表的来源](11-datasets-and-platform.md#宽表从定义到页面)。写入者由 ClickHouse 填并在排序键里，边界在 `INSERT` 权限。写失败不挡提交，告警一次、后台退避重试并在 `sinks` 报 `DEGRADED`（无此表仍 `UP`）。
 
 - 没取：写在表与列的注释里，别的账号能改、看不出谁写的、重建视图就没了、`ddl: none` 时写不了；由各服务发命令登记，同一张表多一个入口，能绕过 `@Sensitive`，还是得读元数据来核对
 - 守住：`CatalogTrustTest` `ClickHouseCatalogIntegrationTest`
