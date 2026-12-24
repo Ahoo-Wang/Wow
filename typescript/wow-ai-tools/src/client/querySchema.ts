@@ -126,6 +126,35 @@ export const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
   },
 };
 
+export function wowQueryParameters(
+  maxSize: number = DEFAULT_MAX_PAGE_SIZE,
+  maxTraceCommits: number = DEFAULT_MAX_TRACE_COMMITS,
+): ToolSchemaObject {
+  const props = WOW_QUERY_PARAMETERS.properties as Record<
+    string,
+    ToolSchemaObject
+  >;
+  const withLimit = (
+    section: ToolSchemaObject,
+    key: string,
+    maximum: number,
+  ): ToolSchemaObject => ({
+    ...section,
+    properties: {
+      ...(section.properties as Record<string, ToolSchemaObject>),
+      [key]: { type: 'integer', minimum: 1, maximum },
+    },
+  });
+  return {
+    ...WOW_QUERY_PARAMETERS,
+    properties: {
+      ...props,
+      stateOptions: withLimit(props.stateOptions, 'limit', maxTraceCommits),
+      pagination: withLimit(props.pagination, 'size', maxSize),
+    },
+  };
+}
+
 export const STATE_OPTIONS_HINT =
   'stateOptions keys: version, at, minVersion, fromVersion, toVersion, limit (integers >= 1).';
 export const PAGINATION_HINT =

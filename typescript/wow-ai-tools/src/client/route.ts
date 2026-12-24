@@ -48,7 +48,7 @@ import {
 import { enrichClientError, suggestClosestNames } from './errorHints.js';
 import { readOptions } from './readOptions.js';
 import { redactToolValue } from './redact.js';
-import { findManifestRoute } from './registryPolicies.js';
+import { findManifestRoute, routeAccessSubject } from './registryPolicies.js';
 import {
   failRoute,
   normalizeRouteName,
@@ -227,14 +227,14 @@ export function createWowServiceRouteTool(
       );
     }
     if (
-      !isAccessAllowed(options?.canAccess, {
-        kind: 'route',
-        service: serviceResolved.name,
-        context: found.context.name,
-        name: found.route.name,
-        id: found.key,
-        method: found.route.route.method,
-      })
+      !isAccessAllowed(
+        options?.canAccess,
+        routeAccessSubject(
+          serviceResolved.name,
+          found.context.name,
+          found.route,
+        ),
+      )
     ) {
       return failRoute(
         'forbidden',
