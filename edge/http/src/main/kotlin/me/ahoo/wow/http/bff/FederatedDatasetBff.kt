@@ -224,9 +224,7 @@ internal fun defaultBffWebClient(options: FederatedDatasetBffOptions): WebClient
     val httpClient = HttpClient.create()
         .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, options.connectTimeout.inWholeMilliseconds.toInt())
         .responseTimeout(options.timeout.toJavaDuration())
-    return WebClient.builder()
-        .clientConnector(ReactorClientHttpConnector(httpClient))
-        .build()
+    return WebClient.builder().clientConnector(ReactorClientHttpConnector(httpClient)).build()
 }
 
 @OptIn(InternalWowApi::class)
@@ -277,8 +275,7 @@ private class FederatedDatasetBffHandler(
             "Invalid dataset proxy path.",
         ).respond()
         val method = request.method()
-        val requestSpec = webClient.method(method)
-            .uri(targetUri)
+        val requestSpec = webClient.method(method).uri(targetUri)
             .headers { target -> copyRequestHeaders(request.headers().asHttpHeaders(), target, withheldHeaders) }
         val finalSpec = if (hasBody(method)) {
             requestSpec.body(BodyInserters.fromDataBuffers(request.exchange().request.body))
@@ -291,10 +288,7 @@ private class FederatedDatasetBffHandler(
     @Suppress("TooGenericExceptionCaught")
     private suspend fun relay(upstream: String, spec: WebClient.RequestHeadersSpec<*>): ServerResponse {
         val head = CompletableDeferred<ProxyHead>()
-        val chunks = Channel<DataBuffer>(
-            capacity = STREAM_BUFFER_CHUNKS,
-            onUndeliveredElement = DataBufferUtils::release
-        )
+        val chunks = Channel<DataBuffer>(STREAM_BUFFER_CHUNKS, onUndeliveredElement = DataBufferUtils::release)
         val job = scope.launch(requestContext()) {
             try {
                 spec.exchangeToFlux { response ->
@@ -516,9 +510,7 @@ private class FederatedDatasetBffHandler(
     /** What one upstream's directory call came to. */
     private sealed interface Listing {
         class Listed(val entries: List<BffDatasetEntry>) : Listing
-
         class Refused(val status: Int, val problem: ByteArray?, val authenticate: List<String> = emptyList()) : Listing
-
         data object Degraded : Listing
     }
 
@@ -557,8 +549,13 @@ private class WebClientDatasetDirectoryFetcher(private val webClient: WebClient)
             .onStatus({ it.is3xxRedirection }) { it.createException() }
             .bodyToMono(ByteArray::class.java)
             .awaitSingleOrNull()
-        val items = bytes?.let { WowJson.mapper.readTree(it) }?.get("datasets") as? ArrayNode
+        val tree = bytes?.let { WowJson.mapper.readTree(it) }
+        val items = tree?.get("datasets") as? ArrayNode
         checkNotNull(items) { "The answer holds no JSON array 'datasets'." }
+        val missing = tree["missing"]
+        check(missing == null || missing.isNull || (missing is ArrayNode && missing.isEmpty)) {
+            "Upstream '$upstream' listing is incomplete."
+        }
         return items.values().map { parseEntry(it) ?: error("An entry lacks its name, context, dataset or path.") }
     }
 

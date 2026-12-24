@@ -257,6 +257,7 @@ class DatasetBffAutoConfigurationTest {
             "live" to """{"datasets":[$entry]}""",
             "down" to "",
             "unreadable" to """{"datasets":[$entry,{"context":"shop","dataset":"x","path":"/p"}]}""",
+            "incomplete" to """{"datasets":[$entry],"missing":["catalog"]}""",
             "slow" to """{"datasets":[]}""",
         )
         val executor = Executors.newVirtualThreadPerTaskExecutor()
@@ -311,16 +312,17 @@ class DatasetBffAutoConfigurationTest {
                 listing(base, "live", ifNoneMatch = tag).status.value().assert().isEqualTo(304)
             }
             // Some fail beside one that lists.
-            listing(base, "down", "live", "unreadable", "slow").let { incomplete ->
+            listing(base, "down", "live", "unreadable", "incomplete", "slow").let { incomplete ->
                 incomplete.status.value().assert().isEqualTo(200)
                 incomplete.responseHeaders.eTag.assert().isNull()
                 val body = WowJson.mapper.readTree(incomplete.responseBody!!)
                 body["datasets"].toList().map { it["path"].asString() }.assert()
                     .containsExactly("/api/datasets/live/wow/dataset/shop/orders/query")
-                body["missing"].toList().map { it.asString() }.assert().containsExactly("down", "unreadable", "slow")
+                body["missing"].toList().map { it.asString() }.assert()
+                    .containsExactly("down", "unreadable", "incomplete", "slow")
             }
             // None lists, one or all of several.
-            listOf("down", "unreadable", "slow", "down,unreadable").forEach { names ->
+            listOf("down", "unreadable", "incomplete", "slow", "down,unreadable").forEach { names ->
                 val answer = listing(base, *names.split(',').toTypedArray())
                 answer.status.value().assert().describedAs(names).isEqualTo(503)
                 WowJson.mapper.readTree(answer.responseBody!!)["code"].asString()
