@@ -323,15 +323,21 @@ internal class ParkStates(
         return false
     }
 
-    /** [ref]'s retry answering [result] failed or stopped: it is parked again, by [entry], from [ordinal]. */
+    /**
+     * [ref]'s retry answering [result] failed or stopped: it is parked again, by [entry], from [ordinal]. When the retry
+     * changed nothing of the parking it was [queued] from, that one goes on as it was: put back and not replayed yet,
+     * or a skip of it not answered yet (#10877).
+     */
     fun parkedAgain(
         ref: AggregateRef,
         result: CompletableDeferred<RetryOutcome>,
         ordinal: Long,
         entry: ParkedAggregate,
+        queued: Held? = null,
     ) {
         if ((states[ref] as? State.Retrying)?.result === result) {
-            states[ref] = State.Parked(ordinal, entry)
+            val before = queued?.takeIf { it.entry.failedAt == entry.failedAt }
+            states[ref] = State.Parked(ordinal, entry, before?.putBack == true, before?.skippedThrough)
         }
     }
 

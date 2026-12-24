@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.timer
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
@@ -23,8 +24,10 @@ import me.ahoo.wow.runtime.node.CommandOutcomeStatus
 import me.ahoo.wow.runtime.node.TimerTriggerResult
 import me.ahoo.wow.runtime.node.TriggerStatus
 import me.ahoo.wow.runtime.node.TriggeredCommand
+import me.ahoo.wow.runtime.subscription.retryForever
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -311,11 +314,10 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         }
 
     /**
-     * Settles the PARKED timers of [target] with [transition] and resolves its ledger entry. When [failedAt] is named,
-     * reads the PARKED timers before checking the ledger so a timer parked anew after the check is never loaded into
-     * the cancel/retry batch, relies on [me.ahoo.wow.spi.timer.TimerStore.settle]'s conditional match (with parking
-     * setting `dueAt = now` on PARKED rows) to reject rows replaced after the read, and conditionally resolves
-     * [failedAt] in the ledger (#8949, #8996).
+     * Settles the PARKED timers of [target] with [transition] and [release]s its ledger entry. Reads the PARKED timers
+     * before the ledger entry so a timer parked anew after a named [failedAt] is checked is never loaded into the
+     * cancel/retry batch, and relies on [me.ahoo.wow.spi.timer.TimerStore.settle]'s conditional match (with parking
+     * setting `dueAt = now` on PARKED rows) to reject rows replaced after the read (#8949, #8996).
      */
     private suspend fun actOnParked(
         target: AggregateRef,
@@ -323,49 +325,50 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         now: Long,
         transition: (Timer) -> Timer,
     ): Int? {
-        if (failedAt == null) {
-            val changes = runner.store.parked(target).map { TimerChange(it, transition(it)) }
-            val settled = runner.store.settle(changes).count { it }
-            resolve(target, now, null)
-            return settled
-        }
         val parked = runner.store.parked(target)
-        if (runner.ledger.parked(runner.parkedSubscription, target)?.failedAt != failedAt) {
+        val entry = runner.ledger.parked(runner.parkedSubscription, target)
+        if (failedAt != null && entry?.failedAt != failedAt) {
             return null
         }
         val settled = runner.store.settle(parked.map { TimerChange(it, transition(it)) }).count { it }
-        val removed = resolve(target, now, failedAt)
-        return if (removed != null || settled > 0) settled else null
+        val released = entry != null && release(entry, now)
+        return if (released || settled > 0 || failedAt == null) settled else null
     }
 
     /**
-     * Resolves [target]'s ledger entry once an operator's retry or skip settled the PARKED timers it read, then records
-     * it again for a timer of [target] still PARKED: one parked meanwhile, on any node, that the operator's call never
-     * read. A parking writes its timer PARKED and then records its entry again; this resolves the entry and then reads
-     * the PARKED timers. Whichever of the two comes last finds the other's write, so a PARKED timer keeps its entry,
-     * with no lock across the nodes. A resolve that threw may have been applied, so it reads them as well, and the
-     * caller gone cuts none of it (#10898).
+     * Ends the parking [entry] of a target once an operator's retry or skip settled the PARKED timers it read: takes it
+     * off the ledger, or, while a timer of the target is still PARKED, one parked meanwhile, on any node, that the
+     * operator's call never read, hands it over to that one. False when the ledger holds that parking no more.
+     *
+     * A parking writes its timer PARKED and then gives the entry its next revision ([keepEntry]); this reads the entry,
+     * then the PARKED timers, and takes the entry off only at the revision read. Whichever of the two comes last finds
+     * the other's write, so a PARKED timer keeps its entry, with no lock across the nodes. Nothing is left to do after
+     * the write: its answer lost, the ledger or the caller gone, no timer is without its entry (#10898).
      */
-    private suspend fun resolve(target: AggregateRef, now: Long, parking: Long?): ParkedAggregate? =
-        withContext(NonCancellable) {
-            val removed = runCatching { runner.ledger.resolveAnywhere(runner.parkedSubscription, target, parking) }
-            if (removed.isFailure || removed.getOrNull() != null || parking == null) {
-                runner.store.parked(target).firstOrNull()?.let {
-                    runner.ledger.park(entryOf(it, it.outcome.orEmpty(), now))
-                }
+    private suspend fun release(entry: ParkedAggregate, now: Long): Boolean {
+        val (id, target) = entry.subscription to entry.ref
+        var standing = entry
+        while (standing.failedAt == entry.failedAt) {
+            val left = runner.store.parked(target).firstOrNull()
+            val released = if (left == null) {
+                runner.ledger.resolve(id, target, standing.partition, standing.failedAt, standing.revision) != null
+            } else {
+                val anew = entryOf(left, left.outcome.orEmpty(), maxOf(now, standing.failedAt + 1))
+                runner.ledger.repark(anew, standing.partition, standing.failedAt)
             }
-            removed.getOrThrow()
+            if (released) return true
+            standing = runner.ledger.parked(id, target) ?: return false
         }
+        return false
+    }
 
     /**
      * Parks [timer], claimed, its [attempts] spent: its target is recorded in the failure ledger, then the timer is
-     * written PARKED, then the target recorded again. The ledger entry comes first, so a parked timer always has the
-     * entry an operator retries or skips it by. A parking cut short leaves at most an entry whose timers are not
-     * parked, which a retry or a skip resolves finding none; the timer, still claimed, is attempted again once the
-     * claim lapses, and parked then. The entry is recorded again once the timer may be PARKED, unless the store
-     * answered that the write did not take: an operator's retry or skip of the target may have resolved it meanwhile,
-     * having read its PARKED timers before this one was ([resolve]). A write whose answer was lost may have taken, so
-     * it records too.
+     * written PARKED. The ledger entry comes first, so a parked timer always has the entry an operator retries or skips
+     * it by. A parking cut short before that write leaves at most an entry whose timers are not parked, which a retry or
+     * a skip resolves finding none; the timer, still claimed, is attempted again once the claim lapses, and parked then.
+     * After it, unless the store answered that it did not take (one whose answer was lost may have), [keepEntry] sees to
+     * it that the entry stands, though the partition is handed off meanwhile.
      */
     suspend fun park(part: TimerRunner.Part, timer: Timer, attempts: Int, reason: String, now: Long) {
         val entry = entryOf(timer, reason, now)
@@ -388,10 +391,32 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
             timer,
             timer.copyWith(status = TimerStatus.PARKED, attempts = attempts, outcome = reason, dueAt = now),
         )
-        if (runner.quietly("park the timer ${timer.id}") { runner.store.settle(listOf(parked)).single() } != false) {
-            runner.quietly("record the parked target of the timer ${timer.id} again") { runner.ledger.park(entry) }
+        withContext(NonCancellable) {
+            val written = runner.quietly("park the timer ${timer.id}") { runner.store.settle(listOf(parked)).single() }
+            if (written != false) keepEntry(entry, unanswered = written == null)
         }
         part.sending.remove(timer.id)
+    }
+
+    /**
+     * Gives [entry]'s parking its next revision, a timer of the target just written PARKED: an operator's retry or skip
+     * that read the PARKED timers before takes the entry off only at the revision it read ([release]). One that took it
+     * off already left the timer without: the entry is recorded again, while a timer of the target is PARKED, or may be,
+     * the write [unanswered]. A ledger that fails is tried until it answers, on the loop's scope, whoever owns the
+     * partition by then (#10898); only a node that stops before it does leaves it undone.
+     */
+    private suspend fun keepEntry(entry: ParkedAggregate, unanswered: Boolean) {
+        val action = "keep the ledger entry of the parked timers of ${entry.ref}"
+        val keep: suspend () -> Unit = {
+            while (
+                runner.ledger.amend(entry.subscription, entry.ref, ParkedAmendment.Hold) == null &&
+                (unanswered || runner.store.parked(entry.ref).isNotEmpty())
+            ) {
+                runner.ledger.park(entry)
+            }
+        }
+        runner.quietly(action, keep)
+            ?: runner.scope.launch { retryForever(runner.options.retry, { action }, block = keep) }
     }
 
     /** The ledger entry of [timer]'s target, parked with [reason] at [now]. */

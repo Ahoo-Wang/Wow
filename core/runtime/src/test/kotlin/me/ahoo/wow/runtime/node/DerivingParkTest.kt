@@ -345,32 +345,51 @@ class DerivingParkTest {
         }
 
     @Test
-    fun `#10879 DerivingPark should tell of its parking, and count it, though the answer of the park was lost`(): Unit =
+    fun `#10879 DerivingPark should tell of its parking, and count it, though an outage hid the answer of the park`(): Unit =
         runBlocking {
             val memory = InMemoryBackends(partitions = 4)
             val ledger = RacingLedger(memory.backends(SALES).ledger)
             val node = startedSalesNode { context -> memory.backends(context).copyWith(ledger = ledger) }
             val notices = CopyOnWriteArrayList<ParkedNotice>()
+            val clock = TestClock()
             val parker = DerivingPark(
                 node.context(SALES),
                 ParkedRetryOptions(ParkedRetrySpec(maxRetries = 1, initialBackoff = 1.hours)),
                 RuntimeFailures.DEFAULT,
-                TestClock(),
+                clock,
                 ParkedNotifier { notices += it },
             )
             val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
             val first = rejected()
             val ref = first.executionId.ref
+            val at = clock.millis()
             ledger.afterPark = { error("The connection broke before the answer.") }
-            parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
+            // Down for the read that tells whose entry stands, and for the one after its park, once each.
+            var reads = 0
+            fun readsFail() {
+                ledger.beforeRead = {
+                    readsFail()
+                    if (reads++ in setOf(0, 2)) error("The ledger is down.")
+                }
+            }
+            readsFail()
+            // The receipt is handled again, later each time, until the ledger answers.
+            var failures = 0
+            while (runCatching { parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT) }.isFailure) {
+                (++failures).assert().isLessThan(5)
+                clock.advance(1.seconds)
+            }
+            ledger.beforeRead = null
             notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED)
+            ledger.parked(subId, ref)!!.failedAt.assert().isEqualTo(at)
+            failures.assert().isEqualTo(3)
 
             // Resolved by its retry, whose command is rejected again: the one retry the spec allows is spent.
             ledger.resolveAnywhere(subId, ref)
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 2)).assert().isTrue()
             ledger.parked(subId, ref)!!.retries.assert().isEqualTo(1)
 
-            // A park that was not applied fails.
+            // A park that was not applied is made as the receipt is handled again.
             val other = rejected(source = ORDER.ref(TENANT, "o-2"), commandId = "c-2")
             ledger.afterPark = {
                 ledger.inner.resolveAnywhere(subId, other.executionId.ref)
@@ -379,6 +398,9 @@ class DerivingParkTest {
             assertThrows<IllegalStateException> {
                 parker.park(other, UnhandledReceiptRejectionException(SALES, other), LogPosition(0, 3))
             }
+            notices.clear()
+            parker.park(other, UnhandledReceiptRejectionException(SALES, other), LogPosition(0, 3)).assert().isTrue()
+            notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED)
         }
 
     @Test

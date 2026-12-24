@@ -336,10 +336,10 @@ internal class ParkWrites(
  * aggregate by [entry] all the same, the attempt's answer lost: then it changed, too.
  */
 @Suppress("TooGenericExceptionCaught") // Whatever the write threw, the ledger says whether it was applied.
-internal suspend fun FailureLedger.parkOnce(entry: ParkedAggregate): Boolean = try {
+private suspend fun FailureLedger.parkOnce(entry: ParkedAggregate): Boolean = try {
     park(entry)
 } catch (failure: Exception) {
-    if (parkedBy(entry)) true else throw failure
+    if (runCatching { parkedBy(entry) }.getOrDefault(false)) true else throw failure
 }
 
 private suspend fun FailureLedger.parkedBy(entry: ParkedAggregate): Boolean =
@@ -349,7 +349,7 @@ private suspend fun FailureLedger.parkedBy(entry: ParkedAggregate): Boolean =
  * Whether this, read from the ledger, is [entry] as its writer wrote it: of its failure time, which tells parkings
  * apart, its version and its reason.
  */
-private fun ParkedAggregate.isOf(entry: ParkedAggregate): Boolean =
+internal fun ParkedAggregate.isOf(entry: ParkedAggregate): Boolean =
     failedAt == entry.failedAt && fromVersion == entry.fromVersion && reason == entry.reason
 
 /** The worker's: the park's warning is logged as it was. */

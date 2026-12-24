@@ -29,8 +29,8 @@ import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
+import me.ahoo.wow.runtime.subscription.isOf
 import me.ahoo.wow.runtime.subscription.notifyQuietly
-import me.ahoo.wow.runtime.subscription.parkOnce
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
@@ -74,17 +74,24 @@ internal class DerivingPark(
     private val channel: ClusterChannel = NO_CHANNEL,
     private val notifyTimeout: Duration = DEFAULT_NOTIFY_TIMEOUT,
 ) {
-    private val attempts = object : LinkedHashMap<Key, Int>(REMEMBERED, LOAD_FACTOR, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Int>?): Boolean = size > REMEMBERED
-    }
+    private val attempts = Remembered<Key, Int>()
 
     /** The receipts' positions answered, per execution: a rejection read again at one of them is a copy. */
-    private val answered = object : LinkedHashMap<Pair<Key, LogPosition>, Unit>(REMEMBERED, LOAD_FACTOR, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Key, LogPosition>, Unit>?): Boolean =
-            size > REMEMBERED
-    }
+    private val answered = Remembered<Pair<Key, LogPosition?>, Unit>()
+
+    /**
+     * The failure time of each park made for a receipt not answered yet, by the same key: the ledger may have applied it
+     * and not said so. The receipt, handled again until the ledger answers, parks at the same time, and so tells its own
+     * entry from another writer's (#10879). A restart forgets it, as it does [answered].
+     */
+    private val unanswered = Remembered<Pair<Key, LogPosition?>, Long>()
 
     private data class Key(val subscription: SubscriptionId, val ref: AggregateRef, val version: Int)
+
+    /** The last [REMEMBERED] entries used. */
+    private class Remembered<K, V> : LinkedHashMap<K, V>(REMEMBERED, LOAD_FACTOR, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean = size > REMEMBERED
+    }
 
     /**
      * Parks [rejected]'s source aggregate under its deriving saga subscription for [failure], the receipt read at
@@ -113,8 +120,9 @@ internal class DerivingPark(
         val partition = Partitioner.partitionOf(source, group.log.partitions)
         // Wait for an active retry on this node to settle before writing, so its resolve cannot erase this park.
         runtime.awaitRetry(targetSubscription, partition, source)
-        val now = clock.millis()
         val key = Key(subscription, source, execution.version)
+        val receipt = key to position
+        val now = synchronized(unanswered) { unanswered[receipt] } ?: clock.millis()
         val retries = synchronized(attempts) { attempts[key] ?: 0 }
         val entry = ParkedAggregate(
             subscription = subscription,
@@ -131,63 +139,79 @@ internal class DerivingPark(
             "Subscription $subscription parks $source from version ${execution.version} after a rejection from " +
                 "${rejected.ref}."
         }
-        val placed = placed(runtime.ledger, entry, isCopy(key, position))
-        remember(key, position)
-        if (!placed) {
+        if (!placed(runtime.ledger, entry, receipt)) {
+            remember(receipt)
             return true
         }
         // Read and parked in this node's worker under the runtime's marks: a parking an operator resolved since it was
         // placed is not parked in memory again (#9781).
         val (read, elsewhere) = runtime.parkedStanding(subscription, source)
+        remember(receipt)
         val stored = read ?: entry
         if (elsewhere) {
             notifyOwner(stored)
         }
         synchronized(attempts) { attempts[key] = retries + 1 }
-        val spec = options.specOf(stored)
-        when {
-            retries == 0 -> notify(ParkedNotice.Kind.PARKED, runtime.shown(), stored, spec, stored.failedAt)
-            spec.maxRetries > 0 && retries == spec.maxRetries -> {
-                logger.warn {
-                    "Subscription $subscription spent the ${spec.maxRetries} retries of $source: it waits for " +
-                        "an operator."
-                }
-                notify(ParkedNotice.Kind.EXHAUSTED, runtime.shown(), stored, spec, now)
-            }
-        }
+        tell(runtime.shown(), stored, retries, now)
         return true
     }
 
-    /**
-     * Whether the rejection of [key]'s execution read at [position] is a copy of one answered here. A rejection of no
-     * known position is never taken for a copy.
-     */
-    private fun isCopy(key: Key, position: LogPosition?): Boolean =
-        position != null && synchronized(answered) { answered.containsKey(key to position) }
+    /** Tells of [stored], parked at [now] after [retries] retries: parked the first time, or its retries spent. */
+    private suspend fun tell(group: CheckpointGroup, stored: ParkedAggregate, retries: Int, now: Long) {
+        val spec = options.specOf(stored)
+        when {
+            retries == 0 -> notify(ParkedNotice.Kind.PARKED, group, stored, spec, stored.failedAt)
+            spec.maxRetries > 0 && retries == spec.maxRetries -> {
+                logger.warn {
+                    "Subscription ${stored.subscription} spent the ${spec.maxRetries} retries of ${stored.ref}: it " +
+                        "waits for an operator."
+                }
+                notify(ParkedNotice.Kind.EXHAUSTED, group, stored, spec, now)
+            }
+        }
+    }
 
-    /** Remembers the rejection of [key]'s execution read at [position] as answered, once the ledger holds its park. */
-    private fun remember(key: Key, position: LogPosition?) {
-        position ?: return
-        synchronized(answered) { answered[key to position] = Unit }
+    /** Whether [receipt] is a copy of one answered here. One of no known position is never taken for a copy. */
+    private fun isCopy(receipt: Pair<Key, LogPosition?>): Boolean =
+        receipt.second != null && synchronized(answered) { answered.containsKey(receipt) }
+
+    /** Remembers [receipt] as answered, once the ledger has said that it holds its park. */
+    private fun remember(receipt: Pair<Key, LogPosition?>) {
+        synchronized(unanswered) { unanswered -= receipt }
+        synchronized(answered) { answered[receipt] = Unit }
     }
 
     /**
      * Parks [entry]'s aggregate in [ledger]: true when the ledger took [entry] (the aggregate was not parked, or is now
-     * parked from [entry]'s earlier version). When the ledger kept the entry that parks it from [entry]'s version or an
-     * earlier one, a receipt that is no [copy] parks it anew in its place: the same version and position, at a failure
-     * time later than its own, written while the entry is still that parking ([FailureLedger.repark] naming it), so a
-     * retry's resolve or repark naming the parking it ran from leaves it standing (#8834). Its reason is [entry]'s at
-     * [entry]'s version, its own at an earlier one; its retry state stays, and an operator's request made for the
-     * parking it replaces is cleared, as for any parking of another failure time. It is read again when another
-     * writer changed it first. An entry that can only be skipped is left as it is.
+     * parked from [entry]'s earlier version), now or as [receipt] was handled before ([unanswered]). When the ledger
+     * kept the entry that parks it from [entry]'s version or an earlier one, a receipt that is no copy parks it anew in
+     * its place: the same version and position, at a failure time later than its own, written while the entry is still
+     * that parking ([FailureLedger.repark] naming it), so a retry's resolve or repark naming the parking it ran from
+     * leaves it standing (#8834). Its reason is [entry]'s at [entry]'s version, its own at an earlier one; its retry
+     * state stays, and an operator's request made for the parking it replaces is cleared, as for any parking of another
+     * failure time. It is read again when another writer changed it first. An entry that can only be skipped is left as
+     * it is.
      */
-    private suspend fun placed(ledger: FailureLedger, entry: ParkedAggregate, copy: Boolean): Boolean {
+    private suspend fun placed(
+        ledger: FailureLedger,
+        entry: ParkedAggregate,
+        receipt: Pair<Key, LogPosition?>,
+    ): Boolean {
         while (true) {
-            if (ledger.parkOnce(entry)) {
+            val again = synchronized(unanswered) { unanswered.put(receipt, entry.failedAt) } != null
+            if (ledger.park(entry)) {
                 return true
             }
-            val stored = ledger.parked(entry.subscription, entry.ref) ?: continue
-            if (copy || stored.skipOnly) {
+            val stored = ledger.parked(entry.subscription, entry.ref)
+            if (again && stored?.isOf(entry) == true) {
+                return true
+            }
+            // Another writer's, if any: what parks the aggregate anew in its place is not this park.
+            synchronized(unanswered) { unanswered -= receipt }
+            if (stored == null) {
+                continue
+            }
+            if (isCopy(receipt) || stored.skipOnly) {
                 return false
             }
             if (stored.fromVersion > entry.fromVersion) {

@@ -69,6 +69,12 @@ class LostLedgerAnswerTest {
     private var removed: ParkedAggregate? = null
     private val unseen = AtomicInteger()
 
+    /** Whether the next read that sees the ledger as it is fails. */
+    private val readFails = AtomicBoolean()
+
+    /** While set, the scans wait for it. */
+    private val scansWait = AtomicReference<CompletableDeferred<Unit>?>()
+
     /** How many reads miss the removal by the resolve whose answer is lost next. */
     private val unseenOnceLost = AtomicInteger()
 
@@ -85,11 +91,17 @@ class LostLedgerAnswerTest {
             now: Long,
             after: DueCursor?,
             limit: Int,
-        ): List<ParkedAggregate> =
-            inner.due(subscription, partitions, now, after, limit).also { scans.incrementAndGet() }
+        ): List<ParkedAggregate> {
+            scans.incrementAndGet()
+            scansWait.get()?.await()
+            return inner.due(subscription, partitions, now, after, limit)
+        }
 
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-            removed?.takeIf { unseen.getAndDecrement() > 0 } ?: inner.parked(subscription, ref)
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+            removed?.takeIf { unseen.getAndDecrement() > 0 }?.let { return it }
+            check(!readFails.getAndSet(false)) { "The ledger did not answer the read." }
+            return inner.parked(subscription, ref)
+        }
 
         override suspend fun park(entry: ParkedAggregate): Boolean = befalling(parkMeets) { inner.park(entry) }
 
@@ -257,8 +269,12 @@ class LostLedgerAnswerTest {
         handlesOnly(runtime, version = 3)
     }
 
-    /** What an operator's retry reads of the entry before it runs in the aggregate's lane: [reads] times that it stands. */
-    enum class RetryReads(val reads: Int) { GONE(0), GONE_AS_IT_RUNS(2) }
+    /** What an operator's retry reads of the entry: [reads] times that it stands, then that it is gone, or nothing. */
+    enum class RetryReads(val reads: Int, val fails: Boolean = false) {
+        GONE(0),
+        GONE_AS_IT_RUNS(2),
+        FAILED_AS_IT_RUNS(2, fails = true),
+    }
 
     @ParameterizedTest
     @EnumSource(RetryReads::class)
@@ -270,10 +286,36 @@ class LostLedgerAnswerTest {
 
             removed = parking
             unseen.set(reads.reads)
-            runtime.retry(NAME, X).assert().isEqualTo(RetryOutcome.NOT_PARKED)
+            readFails.set(reads.fails)
+            val retried = runCatching { runtime.retry(NAME, X) }
+            retried.isFailure.assert().isEqualTo(reads.fails)
+            retried.onSuccess { it.assert().isEqualTo(RetryOutcome.NOT_PARKED) }
 
             handlesOnly(runtime, version = 3)
         }
+
+    @Test
+    fun `a skip of a parking put back is remembered though its replay cannot read the ledger`(): Unit = runBlocking {
+        val runtime = runtime(scan = SCAN)
+        parked(runtime, held = 0)
+        val scanning = CompletableDeferred<Unit>()
+        scansWait.set(scanning)
+        val seen = scans.get()
+        eventually { scans.get() > seen }
+        // Gone behind the worker, which puts it back as the next event comes, to be replayed by the next scan.
+        inner.resolveAnywhere(ID, X)
+        appender.append("x")
+        passed(runtime)
+        runtime.skipLosesItsAnswer(checkNotNull(inner.parked(ID, X)))
+
+        readFails.set(true)
+        scansWait.set(null)
+        scanning.complete(Unit)
+        eventually { !readFails.get() }
+        afterScans()
+
+        handlesOnly(runtime, version = 3)
+    }
 
     @Test
     fun `a skip the ledger refused discards nothing, though the entry goes later`(): Unit = runBlocking {

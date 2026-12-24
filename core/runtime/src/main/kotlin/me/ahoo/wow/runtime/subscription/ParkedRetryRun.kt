@@ -88,13 +88,13 @@ internal class ParkedRetryRun(
             }
             return finishResolved(pass, retried)
         } catch (cancelled: CancellationException) {
-            restoreParked(ref, item, pass.parked)
+            restoreParked(ref, item, pass.parked, pass.queued())
             // The lane was cancelled by a stop: the retry answers as stopped here, the aggregate still parked, so its
             // caller leaves the request for the partition's next owner (#9783).
             item.result.complete(RetryOutcome.NOT_HERE)
             throw cancelled
         } catch (failure: Exception) {
-            restoreParked(ref, item, pass.parked)
+            restoreParked(ref, item, pass.parked, pass.queued())
             item.result.completeExceptionally(failure)
             return null
         }
@@ -123,6 +123,9 @@ internal class ParkedRetryRun(
 
         /** The last entry it read. */
         private var last: SourcedEntry? = null
+
+        /** What held the aggregate back as its item was queued, while it runs from that parking still. */
+        fun queued(): ParkStates.Held? = item.held.takeIf { parked === item.parked }
 
         /**
          * [parked], by the failure time the ledger holds it at: another once it went from there behind this worker,
@@ -316,9 +319,12 @@ internal class ParkedRetryRun(
         return null
     }
 
-    private fun restoreParked(ref: AggregateRef, item: LaneItem.Retry, parked: ParkedAggregate) = synchronized(lock) {
-        parking.parkedAgain(ref, item.result, source.ordinalOf(parked), parked)
-    }
+    private fun restoreParked(
+        ref: AggregateRef,
+        item: LaneItem.Retry,
+        parked: ParkedAggregate,
+        queued: ParkStates.Held? = null,
+    ) = synchronized(lock) { parking.parkedAgain(ref, item.result, source.ordinalOf(parked), parked, queued) }
 }
 
 private val logger = KotlinLogging.logger {}

@@ -305,6 +305,29 @@ class ParkStatesTest {
     }
 
     @Test
+    fun `a retry that changed nothing of its parking leaves it put back and skipped as it was queued (#10877)`() {
+        fun retried(entry: ParkedAggregate): ParkStates.Held {
+            val parking = parking(x to 2L)
+            parking.putBack(parking.heldOf(x)!!, entry(x, 2))
+            parking.skipping(x).assert().isTrue()
+            parking.skipped(x, resolved = false, unanswered = 7L)
+            val queued = parking.heldOf(x)!!
+            val result = CompletableDeferred<RetryOutcome>()
+            parking.retrying(x, result)
+            parking.parkedAgain(x, result, 2L, entry, queued)
+            return parking.heldOf(x)!!
+        }
+
+        val asItWas = retried(entry(x, 2))
+        asItWas.putBack.assert().isTrue()
+        asItWas.skippedThrough.assert().isEqualTo(7L)
+        // Another parking of the aggregate, which nobody skipped.
+        val another = retried(entry(x, 2).copyWith(failedAt = 1))
+        another.putBack.assert().isFalse()
+        another.skippedThrough.assert().isNull()
+    }
+
+    @Test
     fun `a skip that resolves nothing leaves the aggregate parked by the parking made while it ran`() {
         // Claimed with no parking held, as after a retry resolved it; the entry its lane ran before it then parked.
         val parking = parking()
