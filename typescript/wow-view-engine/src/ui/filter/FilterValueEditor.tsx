@@ -92,6 +92,12 @@ export interface FilterValueEditorProps {
    */
   times?: readonly { value: string; label: string }[];
   /**
+   * Which edge of an absolute date a single-bound control reads and edits:
+   * `'end'` for `LTE` so a stored two-bound value shows its `to`, `'start'`
+   * otherwise (#10842).
+   */
+  edge?: 'start' | 'end';
+  /**
    * A date held to one day (`DashboardField.oneDay`): one calendar day, or
    * one of the days by name that have come.
    */
@@ -163,6 +169,7 @@ function FilterValueControl({
   candidates,
   placeholder,
   times,
+  edge,
   oneDay,
   blank,
   onAwaiting,
@@ -254,6 +261,7 @@ function FilterValueControl({
           invalid={invalid}
           range={editor.input === 'dateRange' || editor.range === true}
           withTime={editor.withTime === true}
+          edge={edge}
           required={required}
           oneDay={oneDay}
           blank={blank}
