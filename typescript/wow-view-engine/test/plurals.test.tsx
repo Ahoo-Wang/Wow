@@ -146,9 +146,132 @@ describe('a count picks its form', () => {
       '1 point has no number and is drawn as 0; the result may be incomplete',
     ],
     ['label.relative.unit.day', {}, 'day'],
+    ['label.kanban.lane', { lane: 'Won' }, 'Won, 1 record'],
+    ['label.pagination.total-at-least', {}, 'At least 1 record'],
+    [
+      'label.pagination.window',
+      {},
+      'Only the first record can be paged through; narrow the conditions to see the rest',
+    ],
+    [
+      'record.kanban.too-many-lanes',
+      { max: 6 },
+      'The kanban shows 1 lane; it shows at most 6. Fold some away.',
+    ],
+    [
+      'runtime.query.too-many-nodes',
+      { max: 10 },
+      'These conditions make a query of 1 part; the source takes at most 10. Remove some conditions.',
+    ],
+    [
+      'runtime.query.too-many-values',
+      { max: 10 },
+      'One condition lists 1 value; the source takes at most 10 in one condition.',
+    ],
+    ['label.analysis.dropped.metrics', { names: 'Amount' }, '1 metric: Amount'],
+    [
+      'label.analysis.dropped.dimensions',
+      { names: 'Region' },
+      '1 dimension: Region',
+    ],
+    [
+      'label.chart.labels.auto.peaks',
+      {},
+      '1 bar: only the highest and the lowest are labelled',
+    ],
+    [
+      'label.chart.labels.auto.peaks.lines',
+      {},
+      '1 bar: only the highest and the lowest are labelled; lines and areas are not',
+    ],
+    [
+      'label.chart.labels.auto.totals',
+      {},
+      '1 stack: each part is labelled, and only the highest and the lowest total',
+    ],
+    [
+      'label.chart.labels.auto.totals.lines',
+      {},
+      '1 stack: each part is labelled, and only the highest and the lowest total; lines and areas are not',
+    ],
+    [
+      'label.chart.sentence.time',
+      {
+        first: 'Jan',
+        last: 'Jan',
+        trend: 'steady',
+        high: 'Jan',
+        highValue: '10',
+        low: 'Jan',
+        lowValue: '10',
+      },
+      '1 period from Jan to Jan, steady; highest Jan, 10; lowest Jan, 10.',
+    ],
+    [
+      'label.chart.sentence.funnel',
+      {
+        first: 'Visit',
+        firstValue: '100',
+        last: 'Visit',
+        lastValue: '100',
+        overall: '100%',
+      },
+      '1 stage from Visit, 100, to Visit, 100; 100% overall.',
+    ],
+    [
+      'label.chart.sentence.candlestick',
+      {
+        first: 'Jan',
+        last: 'Jan',
+        open: '1',
+        close: '2',
+        high: '3',
+        low: '1',
+      },
+      '1 period, from Jan to Jan; opened at 1, closed at 2; highest 3, lowest 1.',
+    ],
+    [
+      'label.chart.sentence.profiles',
+      { metrics: 3 },
+      '1 group across 3 metrics.',
+    ],
+    [
+      'label.chart.sentence.themeRiver',
+      { streams: 2, first: 'Jan', last: 'Jan', trend: 'steady' },
+      '2 streams over 1 period from Jan to Jan, steady.',
+    ],
+    [
+      'label.dataset.access.masked',
+      {},
+      '1 sensitive field is masked for your account.',
+    ],
+    [
+      'label.dataset.access.scoped-and-masked',
+      {},
+      'Showing data within your access scope; 1 sensitive field is masked.',
+    ],
+    [
+      'label.action.confirm',
+      { action: 'Archive' },
+      'Run “Archive” on 1 record?',
+    ],
   ])('%s says one as one', (key, params, one) => {
     expect(say(key, { ...params, count: 1 })).toBe(one);
+    expect(say(key, { ...params, count: 0 })).not.toBe(one);
     expect(say(key, { ...params, count: 2 })).not.toBe(one);
+  });
+
+  it('gives every English {count} sentence with a plural noun a -one form', () => {
+    const missing = Object.entries(en)
+      .filter(
+        ([key, value]) =>
+          !key.endsWith('-one') &&
+          value.includes('{count}') &&
+          !(`${key}-one` in en) &&
+          /\{count\}\s+[a-z]+(?:s|\(s\))\b/i.test(value),
+      )
+      .map(([key]) => key);
+    expect(missing).toEqual([]);
   });
 });
 

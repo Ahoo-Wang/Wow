@@ -154,16 +154,24 @@ export const chartMessages = {
   'label.chart.labels.value-share': 'Value and share',
   'label.chart.labels.auto.peaks':
     '{count} bars: only the highest and the lowest are labelled',
+  'label.chart.labels.auto.peaks-one':
+    '1 bar: only the highest and the lowest are labelled',
   'label.chart.labels.auto.peaks.lines':
     '{count} bars: only the highest and the lowest are labelled; lines and areas are not',
+  'label.chart.labels.auto.peaks.lines-one':
+    '1 bar: only the highest and the lowest are labelled; lines and areas are not',
   'label.chart.labels.auto.bars':
     'Under {from} bars, every bar is labelled; from {from} on, only the highest and the lowest',
   'label.chart.labels.auto.bars.lines':
     'Under {from} bars, every bar is labelled; from {from} on, only the highest and the lowest; lines and areas are not',
   'label.chart.labels.auto.totals':
     '{count} stacks: each part is labelled, and only the highest and the lowest total',
+  'label.chart.labels.auto.totals-one':
+    '1 stack: each part is labelled, and only the highest and the lowest total',
   'label.chart.labels.auto.totals.lines':
     '{count} stacks: each part is labelled, and only the highest and the lowest total; lines and areas are not',
+  'label.chart.labels.auto.totals.lines-one':
+    '1 stack: each part is labelled, and only the highest and the lowest total; lines and areas are not',
   'label.chart.labels.auto.stacks':
     'Each part is labelled; under {from} stacks every total, from {from} on only the highest and the lowest',
   'label.chart.labels.auto.stacks.lines':
