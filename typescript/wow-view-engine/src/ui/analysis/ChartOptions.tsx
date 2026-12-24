@@ -77,6 +77,8 @@ interface ChartOptionsProps {
   yearAgoGapOf?: OptionsPageProps['yearAgoGapOf'];
   /** The chart as drawn over the rows on screen, where there are rows. */
   data?: ChartData;
+  /** Tab requested by an outside action (e.g. status strip opening axes on an axis refusal). */
+  requestedTab?: { tab: OptionsTab; token: number };
 }
 
 /**
@@ -102,6 +104,7 @@ export function ChartOptions({
   defaultWindow,
   yearAgoGapOf,
   data,
+  requestedTab,
 }: ChartOptionsProps) {
   const messages = useViewMessages();
   // Every slot's choices are named as the result's columns are titled —
@@ -172,7 +175,16 @@ export function ChartOptions({
     data,
   };
   const tabs = optionTabs(picked);
-  const [tab, setTab] = useState<OptionsTab>(tabs[0] ?? 'data');
+  const [tab, setTab] = useState<OptionsTab>(() =>
+    requestedTab && tabs.includes(requestedTab.tab)
+      ? requestedTab.tab
+      : (tabs[0] ?? 'data'),
+  );
+  const [seenToken, setSeenToken] = useState(requestedTab?.token);
+  if (requestedTab && requestedTab.token !== seenToken) {
+    setSeenToken(requestedTab.token);
+    if (tabs.includes(requestedTab.tab)) setTab(requestedTab.tab);
+  }
   const current = tabs.includes(tab) ? tab : (tabs[0] ?? 'data');
   const name = messages.label(
     picked === 'table' ? 'label.layout.table' : `label.chart.type.${picked}`,

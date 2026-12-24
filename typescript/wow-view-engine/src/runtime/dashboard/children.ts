@@ -32,6 +32,7 @@ import { hasError } from '../runtimeStore.js';
 import { kanbanQuestion } from '../restyle.js';
 import { isViewCommandError } from '../write.js';
 import { atPanel, notOwned, panelIssues } from './panels.js';
+import { isChartSettingOnly } from './presentation.js';
 
 /**
  * What one data panel runs: the view it shows — a saved one, or one the
@@ -187,17 +188,27 @@ export class PanelChildren {
       existing.view = view;
       const rescoped = !dequal(existing.runtime.scopeFilter, scope ?? null);
       const refused = changed ? [...existing.runtime.getSnapshot().issues] : [];
-      if (!hasError(refused))
-        refused.push(...existing.runtime.setScopeFilter(scope));
-      if (!hasError(refused)) {
-        if (asks) existing.runtime.apply();
-        else if (existing.missed && !rescoped) existing.runtime.refresh();
+      const chartSettingRefused = !asks && isChartSettingOnly(refused);
+      const scopeRefused =
+        !hasError(refused) || chartSettingRefused
+          ? existing.runtime.setScopeFilter(scope)
+          : [];
+      if (
+        (!hasError(refused) || chartSettingRefused) &&
+        !hasError(scopeRefused)
+      ) {
+        if (!chartSettingRefused) {
+          if (asks || !existing.runtime.getSnapshot().result)
+            existing.runtime.apply();
+          else if (existing.missed && !rescoped) existing.runtime.refresh();
+        }
         existing.missed = false;
         return {
           runtime: existing.runtime,
           issues: panelIssues(index, own, existing.runtime),
         };
       }
+      if (hasError(scopeRefused)) refused.push(...scopeRefused);
       this.drop(panelId);
       return {
         runtime: null,
@@ -237,11 +248,12 @@ export class PanelChildren {
     // issues: the child is held, asking nothing. A board draws the reason in
     // the panel's place and keeps no child for it: the dashboard's condition
     // is the question the panel was put there to answer.
-    const refused = [
-      ...runtime.refusedScopeFilter,
-      ...runtime.getSnapshot().issues,
-    ];
-    if (hasError(refused)) {
+    const scopeRefused = runtime.refusedScopeFilter;
+    const configIssues = runtime.getSnapshot().issues;
+    const refused = [...scopeRefused, ...configIssues];
+    const keepChartSetting =
+      !hasError(scopeRefused) && isChartSettingOnly(configIssues);
+    if (hasError(refused) && !keepChartSetting) {
       runtime.dispose();
       return {
         runtime: null,
@@ -263,7 +275,7 @@ export class PanelChildren {
       own,
       missed: false,
     });
-    runtime.apply();
+    if (!keepChartSetting) runtime.apply();
     return { runtime, issues: panelIssues(index, own, runtime) };
   }
 

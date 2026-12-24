@@ -28,7 +28,7 @@ import {
   UNMEASURED,
   type Measured,
 } from './chartRows.js';
-import { zonedDay } from './buckets.js';
+import { canReadTimeZone, zonedDay } from './buckets.js';
 import { forwardInTime, timeGroup, withoutHoles } from './timeAxis.js';
 import {
   hasAnyCurrency,
@@ -89,6 +89,7 @@ export function shapeCalendar(
     const instant = readInstant(row[spec.date]);
     if (value === UNMEASURED || !instant) continue;
     const zone = instant.wallClock ? 'UTC' : (group?.timeZone ?? timeZone);
+    if (!canReadTimeZone(zone)) continue;
     days.push({ at: row[spec.date], date: zonedDay(instant.ms, zone), value });
     currencies.push(amountCurrency(spec.value, config, row));
   }
