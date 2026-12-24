@@ -44,6 +44,8 @@ internal class AccessWalkClaims(
      * the walk it replaces, such as the barrier its writers had passed ([AccessWalkWriters]), is for that one alone.
      */
     private val onClaimed: (AggregateType) -> Unit = {},
+    /** The types whose model declares attributes, beside the owner and the space every stream has. */
+    private val declaring: Set<AggregateType> = emptySet(),
     /** How long after its first run this node reads a completed walk again: another node may claim it anew ([unsettled]). */
     private val settling: Duration = Duration.ZERO,
     private val time: TimeSource = TimeSource.Monotonic,
@@ -95,12 +97,15 @@ internal class AccessWalkClaims(
     fun pending(type: AggregateType): Boolean = ownWalk(type)?.completed != true || crossed.containsKey(type)
 
     /**
-     * Whether a walk of [type] may stamp its streams without this node knowing of it, as well as while its own is
-     * [pending]: what it remembers of a stream's attributes may then not be what the log holds. So it is until
-     * [settling] after its first run: a node that starts once the last node of another schema left reads the walk
-     * completed, and one that saw the other schema claims it again at its next run ([reclaim]).
+     * Whether what this node remembers of the attributes of [type]'s streams may not be what their store holds: its
+     * walk is [pending], or, when the type declares attributes, one may stamp them without this node knowing of it. So
+     * it is until [settling] after its first run: a node that starts once the last node of another schema left reads
+     * the walk completed, and one that saw the other schema claims it again at its next run ([reclaim]).
+     *
+     * A type that declares none has the owner and the space alone, which are each stream's own scope whatever model
+     * reads it: what this node remembers of them stays right while another one walks, so a commit costs no read.
      */
-    fun unsettled(type: AggregateType): Boolean = !settled || pending(type)
+    fun unsettled(type: AggregateType): Boolean = pending(type) || !settled && type in declaring
 
     /** Updates the cached walk of [type] after advancing or observing a walk claimed elsewhere. */
     fun recorded(type: AggregateType, walk: AccessWalk) {
@@ -171,7 +176,7 @@ internal class AccessWalkClaims(
             failures.attempt(type) {
                 if (ownWalk(type)?.completed != true) {
                     claim(type, schema)
-                } else if (unsettled(type)) {
+                } else if (!settled || pending(type)) {
                     walksOf(type)?.walk(type)?.let { recorded(type, it) }
                 }
             }

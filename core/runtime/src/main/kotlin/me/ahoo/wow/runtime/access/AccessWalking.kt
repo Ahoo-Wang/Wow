@@ -138,12 +138,13 @@ class AccessWalking(
         membership,
         onChanged = ::walkChanged,
         onClaimed = { writers.forget(it) },
+        declaring = this.models.filterValues { it.accessNames.isNotEmpty() }.keys,
         settling = options.memberTtl,
         time,
     )
 
     /** The other stores of each type's history ([target]): the indices of its streams. */
-    private val targets = AccessWalkTargets(options.stampBatch, isolates = skips != null, ::attemptPart)
+    private val targets = AccessWalkTargets(options.stampBatch, skips)
 
     /** Listeners notified when a type's walk state changes or an aggregate's history is stamped. */
     private val onTypeChanged = CopyOnWriteArrayList<(AggregateType) -> Unit>()
@@ -175,16 +176,10 @@ class AccessWalking(
     fun pending(type: AggregateType): Boolean = claims.pending(type)
 
     /**
-     * Whether what a follower remembers of the attributes of [type]'s streams may not be what its store holds, so it
-     * compares a commit with the stream before it as the store holds it: a walk of [type] is [pending], or, when the
-     * type declares attributes, this node started less than [AccessStampOptions.memberTtl] ago, and another may claim
-     * the walk again without this one knowing yet.
-     *
-     * A type that declares none has the owner and the space alone, which are each stream's own scope whatever model
-     * reads it: what a follower remembers of them stays right while another node walks, so a commit costs no read.
+     * Whether what a follower remembers of the attributes of [type]'s streams may not be what its store holds
+     * ([AccessWalkClaims.unsettled]): it then compares a commit with the stream before it as its store holds it.
      */
-    fun unsettled(type: AggregateType): Boolean =
-        pending(type) || models[type]?.accessNames.orEmpty().isNotEmpty() && claims.unsettled(type)
+    fun unsettled(type: AggregateType): Boolean = claims.unsettled(type)
 
     /** The share of the time the walk of [type] takes now on this node ([WalkPace.share]); null before it walked here. */
     fun share(type: AggregateType): Double? = paces[type]?.share
@@ -341,7 +336,6 @@ class AccessWalking(
         val stamps = log as? AccessStamps ?: return null
         val started = time.markNow()
         val fold: (() -> CachedState) -> CachedState = if (skipped) ({ replaying(ref, it) }) else ({ it() })
-        // What the log's streams hold, when it is the copy of a retry.
         val held = if (copy === log) HashSet<Map<String, Any?>?>() else null
         val streams = log.read(ref).onEach { held?.add(it.access) }
         val replayed = gate.replay(ref) { kernel.replay(model, ref, streams, fold) } ?: return null
@@ -381,7 +375,7 @@ class AccessWalking(
             stampCurrent(model, ref, Cause.CATCH_UP, skipped = true, AccessSnapshots.NONE, copy = copy)
             Unit
         }
-        attemptPart(ref, stamp)
+        skips?.attemptPart(ref, stamp) ?: stamp()
     }
 
     /**
@@ -564,13 +558,6 @@ class AccessWalking(
     /** Runs [work] on [ref], skipped as [skips] says; true when it ran. */
     private suspend fun attempt(ref: AggregateRef, work: suspend () -> Unit): Boolean =
         skips?.attempt(ref, work = work) ?: run {
-            work()
-            true
-        }
-
-    /** Runs [work] on [ref], one part of its stamps, as [attempt] does, save that an entry parking [ref] stays. */
-    private suspend fun attemptPart(ref: AggregateRef, work: suspend () -> Unit): Boolean =
-        skips?.attemptPart(ref, work) ?: run {
             work()
             true
         }

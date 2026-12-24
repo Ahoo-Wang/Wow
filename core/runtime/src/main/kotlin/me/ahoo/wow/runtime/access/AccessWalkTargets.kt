@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.access
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
@@ -29,13 +30,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 internal class AccessWalkTargets(
     private val batch: Int,
-    /** Whether an aggregate whose stamps a store refuses is skipped, not the run stopped. */
-    private val isolates: Boolean,
-    /**
-     * Runs the stamps of an aggregate in one store, skipped when they fail in a way no retry changes; an entry that
-     * parks it stays, another store's among them.
-     */
-    private val attempt: suspend (AggregateRef, suspend () -> Unit) -> Boolean,
+    /** Where an aggregate whose stamps a store refuses is parked; none: its failure stops the run. */
+    private val skips: MaintenanceSkips?,
 ) {
     private val stores = ConcurrentHashMap<AggregateType, MutableList<AccessStamps>>()
 
@@ -75,6 +71,11 @@ internal class AccessWalkTargets(
         }
     }
 
-    private fun isolatable(failure: Exception): Boolean = isolates && !PacedWalk.refused(failure) &&
+    /** Runs [work], the stamps of [ref] in one store; an entry that parks [ref] stays: it may be another store's. */
+    private suspend fun attempt(ref: AggregateRef, work: suspend () -> Unit) {
+        skips?.attemptPart(ref, work) ?: work()
+    }
+
+    private fun isolatable(failure: Exception): Boolean = skips != null && !PacedWalk.refused(failure) &&
         failure !is StorageUnavailableException && failure !is StorageTimeoutException
 }
