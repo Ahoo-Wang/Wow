@@ -64,12 +64,30 @@ export function writeTime({ hour, minute }: TimeSegments): string {
 }
 
 /**
- * Whether the text typed in the hour box is a whole hour already, so the
- * keyboard moves on to the minutes: two digits, or one no hour starts with
- * a second digit after (3–9).
+ * Whether typed text in a time segment is a number past its range (00–23 or
+ * 00–59), so the box refuses it with a message rather than clamping silently
+ * (#9962).
+ */
+export function segmentOutOfRange(
+  text: string,
+  segment: keyof typeof SEGMENT_MAX,
+): boolean {
+  const trimmed = text.trim();
+  if (trimmed === '') return false;
+  const parsed = Number(trimmed);
+  return !Number.isNaN(parsed) && (parsed < 0 || parsed > SEGMENT_MAX[segment]);
+}
+
+/**
+ * Whether the text typed in the hour box is a whole, valid hour already, so
+ * the keyboard moves on to the minutes: two digits in 00–23, or one no hour
+ * starts with a second digit after (3–9).
  */
 export function hourIsComplete(text: string): boolean {
-  return /^\d{2}$/.test(text) || /^[3-9]$/.test(text);
+  return (
+    (/^\d{2}$/.test(text) && Number(text) <= SEGMENT_MAX.hour) ||
+    /^[3-9]$/.test(text)
+  );
 }
 
 function pad(part: number): string {
