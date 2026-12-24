@@ -22,7 +22,7 @@ description: '程序化 API — @ahoo-wang/wow-generator'
 | `inputPath`             | 必填                           | Wow Manifest 或 OpenAPI 3.x 文档的路径或 HTTP/HTTPS URL      |
 | `outputDir`             | 必填                           | 生成文件的写入目录                                           |
 | `configPath`            | 存在时为 `DEFAULT_CONFIG_PATH` | [配置](./configuration)的路径或 URL；显式指定的必须存在      |
-| `logger`                | `new ConsoleLogger()`          | 接收进度、警告和错误                                         |
+| `logger`                | `new ConsoleLogger()`          | 接收进度（`debug`）和警告（`warn`）                          |
 | `headers`               | 无                             | `inputPath` 或 `configPath` 为 HTTP/HTTPS URL 时发送的请求头 |
 | `timeoutMs`             | `30000`                        | 获取 HTTP/HTTPS 文档的超时毫秒数                             |
 | `schemaDocs`            | `'summary'`                    | `'full'` 时在每个模型的文档注释中嵌入其 JSON schema          |
@@ -40,7 +40,7 @@ description: '程序化 API — @ahoo-wang/wow-generator'
 
 <span id="logger"></span>
 
-`Logger` 实现四个方法，签名都是 `(message: string, ...params: unknown[]) => void`：`debug` 记录每个步骤和细节，`info` 记录本次运行的结果，`warn` 记录运行继续了、但多半不是用户本意的情况，`error` 记录失败。生成器统计 `warn` 的调用次数，作为 `GenerationResult.warnings`。
+`Logger` 实现四个方法，签名都是 `(message: string, ...params: unknown[]) => void`。`CodeGenerator.generate()` 只调用 `debug`（每个步骤和细节）和 `warn`（运行继续了、但多半不是用户本意的情况），并通过返回 `GenerationResult` 或抛出异常来报告结果与失败；生成器统计 `warn` 的调用次数，作为 `GenerationResult.warnings`。`info`（本次运行的结果）和 `error`（失败）由命令行（`src/cli/runGenerate.ts`）调用。
 
 <span id="consolelogger"></span>
 

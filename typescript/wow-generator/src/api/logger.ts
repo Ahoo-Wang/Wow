@@ -15,13 +15,15 @@
  * Where a generation reports what it does.
  *
  * Each method takes a message and, optionally, values to print after it, as
- * `console.log` does. A run calls:
+ * `console.log` does. `CodeGenerator.generate()` calls `debug` and `warn` alone
+ * and answers with its `GenerationResult` or throws; the CLI calls `info` and
+ * `error`:
  *
  * - `debug` for every step and detail;
- * - `info` for the outcome of the run;
+ * - `info` for the CLI's outcome of the run;
  * - `warn` for something it carried on past, but that the user probably did
  *   not intend; `GenerationResult.warnings` counts these calls;
- * - `error` for a failure.
+ * - `error` for a CLI failure.
  * @experimental
  */
 export interface Logger {
