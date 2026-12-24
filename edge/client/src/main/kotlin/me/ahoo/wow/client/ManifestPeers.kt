@@ -64,8 +64,8 @@ internal class ManifestPeers(
     /**
      * The command [command] is, in the Manifest of the context of [type], the aggregate type it is sent to, read as
      * [caller] asserting [call] in service mode; an [IllegalArgumentException] when the Manifest does not declare it.
-     * The exception of a Manifest that cannot be read names [requestId], the one the command's request gave: nothing
-     * was sent, but an attempt before may have been, under it (#10682).
+     * The exception of a Manifest its peer answers with a problem names [requestId], the one the command's request gave:
+     * nothing was sent, but an attempt before may have been, under it (#10682).
      */
     suspend fun commandOf(
         command: NamedCommand,

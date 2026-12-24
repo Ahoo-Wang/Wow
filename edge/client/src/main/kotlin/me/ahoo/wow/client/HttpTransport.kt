@@ -555,7 +555,9 @@ internal class HttpTransport(
                 request.caller
             ).forEach { (name, value) -> builder.header(name, value) }
         }
-        request.headers.forEach { (name, value) -> builder.header(name, value) }
+        // What the request says itself goes out once, over what the credential forwards: of two request ids the service
+        // takes the first, and an exception names the request's own (#10682).
+        request.headers.forEach { (name, value) -> builder.setHeader(name, value) }
         currentCoroutineContext().trace.forEach { (name, value) -> builder.header(name, value) }
         val body = request.body
         return if (body == null) {
