@@ -27,7 +27,9 @@ import {
   filterTypeOf,
   without,
   sameFilterType,
+  AggregationDateUnits,
   AggregationGroupTypes,
+  type AggregationDateUnitName,
   type AggregationGroupTypeName,
   type DashboardField,
   type DashboardFilterType,
@@ -98,6 +100,8 @@ export function fillUrl(
 export interface PressableGroup {
   field: string;
   type: AggregationGroupTypeName;
+  unit?: AggregationDateUnitName;
+  timeZone?: string;
 }
 
 /**
@@ -119,15 +123,35 @@ export function takesGroup(
 }
 
 /**
+ * Whether `filter` can take its value from a press on `group`: its type
+ * accepts the group's bucketing (`takesGroup`), and a one-day filter
+ * (`oneDay: true`) takes only a day bucket in the board's zone (#10620).
+ */
+export function filterTakesGroup(
+  filter: DashboardField,
+  group: PressableGroup,
+  timeZone?: string,
+): boolean {
+  if (!takesGroup(filterTypeOf(filter.kind), group.type)) return false;
+  if (filter.oneDay !== true) return true;
+  return (
+    group.type === AggregationGroupTypes.DATE_HISTOGRAM &&
+    group.unit === AggregationDateUnits.DAY &&
+    (group.timeZone === undefined || group.timeZone === timeZone)
+  );
+}
+
+/**
  * The board filters a press on this panel can set (「更新仪表盘筛选」):
  * each wired to it through a field one of `groups` buckets in a way the
- * filter takes (`takesGroup`), with the field it is wired through. What a
- * panel groups by is its view's, so `groups` are the view's dimensions.
+ * filter takes (`filterTakesGroup`), with the field it is wired through.
+ * What a panel groups by is its view's, so `groups` are the view's dimensions.
  */
 export function crossFilterChoices(
   filters: readonly DashboardField[],
   panel: DashboardViewPanel,
   groups: readonly PressableGroup[],
+  timeZone?: string,
 ): { filter: DashboardField; field: string }[] {
   const bound = new Map(
     bindingsOf(panel).map(binding => [binding.dashboardField, binding]),
@@ -135,10 +159,10 @@ export function crossFilterChoices(
   return filters.flatMap(filter => {
     const binding = bound.get(filter.name);
     if (!binding) return [];
-    const type = filterTypeOf(filter.kind);
     const grouped = groups.some(
       group =>
-        group.field === binding.panelField && takesGroup(type, group.type),
+        group.field === binding.panelField &&
+        filterTakesGroup(filter, group, timeZone),
     );
     return grouped ? [{ filter, field: binding.panelField }] : [];
   });
@@ -185,6 +209,7 @@ export function validatePanelClick(
   view: { config: ViewConfig; fields?: readonly FieldDefinition[] } | null,
   refs: PanelReferences = new Map(),
   lookup?: DefinitionLookup,
+  timeZone?: string,
 ): Issue[] {
   const stored: unknown = panel.click;
   if (stored === undefined) return [];
@@ -216,9 +241,12 @@ export function validatePanelClick(
       // the field it is wired through, in a way the filter takes.
       const grouped =
         !read ||
-        crossFilterChoices(filtersOf(config), panel, read.groups).some(
-          choice => choice.filter.name === filter.name,
-        );
+        crossFilterChoices(
+          filtersOf(config),
+          panel,
+          read.groups,
+          timeZone,
+        ).some(choice => choice.filter.name === filter.name);
       if (!grouped)
         return [
           warn('dashboard.click.filter-ungrouped', {
@@ -268,6 +296,7 @@ export function validatePanelClick(
           declared && 'missing' in declared
             ? null
             : (refs.get(click.instanceId) ?? declared?.reference),
+        timeZone,
       });
     }
   }
@@ -297,10 +326,12 @@ export function validateBoardClick(
     fields,
     own,
     target,
+    timeZone,
   }: {
     fields: readonly FieldDefinition[] | null;
     own: readonly DashboardField[];
     target: { instance: { config: ViewConfig } } | null | undefined;
+    timeZone?: string;
   },
 ): Issue[] {
   const warn = (code: string, params: Record<string, string> = {}) =>
@@ -340,7 +371,7 @@ export function validateBoardClick(
     const mismatch =
       'dimension' in source
         ? (grouped?.has(source.dimension) ?? false) &&
-          boardValueChoices(filter, groups ?? [], fields).every(
+          boardValueChoices(filter, groups ?? [], fields, timeZone).every(
             group => group.field !== source.dimension,
           )
         : ours.has(source.filter) &&
@@ -386,11 +417,12 @@ export function boardValueChoices(
   filter: DashboardField,
   groups: readonly PressableGroup[],
   fields: readonly FieldDefinition[] | null,
+  timeZone?: string,
 ): PressableGroup[] {
-  const type = filterTypeOf(filter.kind);
   const seen = new Set<string>();
   return groups.filter(group => {
-    if (seen.has(group.field) || !takesGroup(type, group.type)) return false;
+    if (seen.has(group.field) || !filterTakesGroup(filter, group, timeZone))
+      return false;
     const field = fields?.find(entry => entry.name === group.field);
     if (fields && !(field && sameFilterType(filter.kind, field.kind)))
       return false;

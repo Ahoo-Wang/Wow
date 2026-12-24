@@ -20,12 +20,26 @@
  */
 
 import {
+  AggregationDateUnits,
+  AggregationGroupTypes,
+  FilterOperators,
+  filterTypeOf,
   sameFilterType,
+  type DashboardField,
   type FieldDefinition,
   type FilterNode,
   type FilterTree,
+  type FilterValue,
 } from '../../model/index.js';
-import { filterFields } from '../../filter/index.js';
+import {
+  filterFields,
+  isDateTimeFilterValue,
+  isReferenceFilterValue,
+  resolveDateTimeRange,
+} from '../../filter/index.js';
+import { dayIn } from '../../filter/time.js';
+import type { DrilledGroup } from '../../analysis/index.js';
+import { bucketOf } from '../../analysis/drill.js';
 
 /**
  * Whether a condition on a field of the panel's view can be carried onto
@@ -81,4 +95,112 @@ export function labelsOf(
   const label = (name: string) =>
     fields.find(field => field.name === name)?.label ?? name;
   return names.map(label).join(', ');
+}
+
+/**
+ * One dimension's value as the filter holds it (D22 I): a one-day filter gets
+ * a day bucket cut in the board's zone as that calendar day (`#10620`); other
+ * date filters take the bucket window, yes-or-no as itself, id as a reference
+ * item, text/number as a list of one. Missing values yield `null`.
+ */
+export function filterValueOf(
+  filter: DashboardField,
+  drilled: DrilledGroup,
+  timeZone: string,
+): FilterValue | null {
+  const [condition] = drilled.conditions;
+  if (!condition || condition.operator === FilterOperators.IS_NULL) return null;
+  const value = drilled.value;
+  switch (filterTypeOf(filter.kind)) {
+    case 'date': {
+      const { group } = drilled;
+      if (
+        filter.oneDay === true &&
+        group.type === AggregationGroupTypes.DATE_HISTOGRAM &&
+        group.unit === AggregationDateUnits.DAY &&
+        (group.timeZone === undefined || group.timeZone === timeZone) &&
+        isDateTimeFilterValue(condition.value) &&
+        condition.value.type === 'absolute' &&
+        typeof condition.value.from === 'string'
+      ) {
+        const day = dayIn(condition.value.from, timeZone);
+        return { type: 'absolute', from: day, to: day };
+      }
+      return condition.value;
+    }
+    case 'boolean':
+      return typeof value === 'boolean' ? value : null;
+    case 'id':
+      return isReferenceFilterValue(condition.value)
+        ? condition.value
+        : { items: [{ id: value as string | number, label: String(value) }] };
+    default:
+      return typeof value === 'string' || typeof value === 'number'
+        ? [value]
+        : null;
+  }
+}
+
+/** Whether an absolute date filter value lies inside another in `timeZone` (#7987). */
+export function within(
+  inner: FilterValue,
+  outer: FilterValue | undefined,
+  timeZone: string,
+  asDays = false,
+): boolean {
+  const a = absoluteWindow(inner, timeZone);
+  const b = absoluteWindow(outer, timeZone);
+  if (a === null || b === null) return false;
+  if (asDays)
+    return (
+      dayIn(a.iso.from, a.zone) >= dayIn(b.iso.from, b.zone) &&
+      dayIn(a.iso.to, a.zone) <= dayIn(b.iso.to, b.zone)
+    );
+  return a.from >= b.from && a.to <= b.to;
+}
+
+function absoluteWindow(
+  value: FilterValue | undefined,
+  timeZone: string,
+): {
+  from: number;
+  to: number;
+  iso: { from: string; to: string };
+  zone: string;
+} | null {
+  if (!isDateTimeFilterValue(value) || value.type !== 'absolute') return null;
+  const range = resolveDateTimeRange(value, new Date(0), timeZone);
+  const from = Date.parse(range.from);
+  const to = range.to === undefined ? NaN : Date.parse(range.to);
+  if (Number.isNaN(from) || Number.isNaN(to) || range.to === undefined)
+    return null;
+  return {
+    from,
+    to,
+    iso: { from: range.from, to: range.to },
+    zone: value.timeZone ?? timeZone,
+  };
+}
+
+/**
+ * What a URL template's `{{field}}` takes from the group pressed, by the
+ * field each dimension buckets: a date bucket as the instant it starts (in
+ * the panel's time zone via `bucketOf`), a value as itself; the records with
+ * no value as nothing.
+ */
+export function groupTexts(
+  groups: readonly DrilledGroup[],
+  timeZone: string,
+): Record<string, string> {
+  const texts: Record<string, string> = {};
+  for (const { group, value, conditions } of groups) {
+    if (group.field === undefined || conditions[0]?.value === null) continue;
+    const instant =
+      group.type === AggregationGroupTypes.DATE_HISTOGRAM
+        ? bucketOf(group, value, { timeZone })?.from
+        : undefined;
+    texts[group.field] =
+      instant === undefined ? String(value) : new Date(instant).toISOString();
+  }
+  return texts;
 }

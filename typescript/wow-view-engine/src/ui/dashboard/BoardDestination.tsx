@@ -141,6 +141,7 @@ export function BoardDestination({
 }) {
   const messages = useViewMessages();
   const fields = panel.runtime?.fields ?? null;
+  const timeZone = panel.runtime?.environment.timeZone;
   const picked = read.status !== 'none';
   return (
     <FieldGroup className="fve:gap-3" data-slot="click-board">
@@ -194,7 +195,7 @@ export function BoardDestination({
       {read.status === 'ready' && (
         <BoardFilters
           board={read.board}
-          sources={{ groups, fields, own }}
+          sources={{ groups, fields, own, timeZone }}
           values={values}
           onValues={onValues}
           ids={ids}

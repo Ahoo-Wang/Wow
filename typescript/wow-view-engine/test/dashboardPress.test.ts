@@ -73,7 +73,7 @@ function orders(): DataViewDefinition {
           field: 'createdAt',
           groups: [AggregationGroupType.DATE_HISTOGRAM],
           functions: [],
-          dateUnits: [AggregationDateUnit.DAY],
+          dateUnits: [AggregationDateUnit.DAY, AggregationDateUnit.MONTH],
         },
         {
           field: 'tags',
@@ -116,6 +116,54 @@ const views: ViewInstance[] = [
     }),
   },
   {
+    id: 'by-month',
+    definitionId: 'orders',
+    title: 'By month',
+    scope: 'shared',
+    revision: '1',
+    config: analysisConfig({
+      groups: [
+        {
+          alias: 'createdAt',
+          field: 'createdAt',
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          unit: AggregationDateUnit.MONTH,
+        },
+      ],
+      chart: {
+        type: 'bar',
+        cartesian: { x: 'createdAt', series: [{ metric: 'orders' }] },
+      },
+    }),
+  },
+  {
+    id: 'by-month-and-day',
+    definitionId: 'orders',
+    title: 'By month and day',
+    scope: 'shared',
+    revision: '1',
+    config: analysisConfig({
+      groups: [
+        {
+          alias: 'createdMonth',
+          field: 'createdAt',
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          unit: AggregationDateUnit.MONTH,
+        },
+        {
+          alias: 'createdDay',
+          field: 'createdAt',
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          unit: AggregationDateUnit.DAY,
+        },
+      ],
+      chart: {
+        type: 'bar',
+        cartesian: { x: 'createdDay', series: [{ metric: 'orders' }] },
+      },
+    }),
+  },
+  {
     id: 'by-tag',
     definitionId: 'orders',
     title: 'By tag',
@@ -151,6 +199,7 @@ const views: ViewInstance[] = [
       fields: [
         { name: 'area', label: 'Area', kind: 'string' },
         { name: 'period', label: 'Period', kind: 'datetime' },
+        { name: 'day', label: 'Day', kind: 'datetime', oneDay: true },
         { name: 'stage', label: 'Stage', kind: 'string', default: ['OPEN'] },
         {
           name: 'depot',
@@ -1022,6 +1071,160 @@ describe('a mapping from one of this board’s filters (D23 Q17, 2026-09-23)', (
     expect(went && 'to' in went && went.to).toEqual({
       kind: 'url',
       url: 'https://example.com/day?at=2026-01-09T16%3A00%3A00.000Z',
+    });
+  });
+
+  it('hands a day bucket to another board’s one-day filter as that calendar day, and refuses a month bucket (#10620)', async () => {
+    const store = new MemoryViewStore({ instances: views });
+    const engine = new ViewEngine({
+      resources: resourcesOf([orders(), overviewDefinition()], () =>
+        testSource({
+          aggregate: async () => ({
+            rows: [{ createdAt: '2026-09-22', orders: 5 }],
+          }),
+        }),
+      ),
+      store,
+      environment: {
+        ...testEnvironment().environment,
+        timeZone: 'Asia/Shanghai',
+      },
+    });
+    const toDay = {
+      kind: 'dashboard' as const,
+      instanceId: 'regional',
+      values: { day: { dimension: 'createdAt' } },
+    };
+    const saved = await store.create(
+      {
+        definitionId: 'overview',
+        title: 'One-day mapping',
+        scope: 'shared',
+        config: board(
+          view('by-day-panel', 'by-day', { click: toDay }),
+          view('by-month-panel', 'by-month', { click: toDay }, 8),
+        ),
+      },
+      { requestId: 'one-day-mapping' },
+    );
+    const runtime = await engine.open(saved.id);
+    await nextTask();
+    if (!(runtime instanceof DashboardViewRuntime))
+      throw new Error('expected a dashboard');
+    await runtime.ready();
+    runtime.apply();
+    await nextTask();
+    // A day bucket in the board's zone opens that calendar day (no timeZone).
+    expect(
+      await runtime.destination('by-day-panel', {
+        createdAt: Date.parse('2026-09-21T16:00:00.000Z'),
+      }),
+    ).toEqual({
+      to: {
+        kind: 'dashboard',
+        definitionId: 'overview',
+        instanceId: 'regional',
+        filters: {
+          values: {
+            stage: ['OPEN'],
+            day: { type: 'absolute', from: '2026-09-22', to: '2026-09-22' },
+          },
+        },
+      },
+    });
+    // A month bucket mapped to a one-day filter warns and falls back to the menu.
+    expect(
+      await runtime.destination('by-month-panel', { createdAt: '2026-09-01' }),
+    ).toEqual({
+      fallback: expect.objectContaining({
+        code: 'dashboard.click.board-filter-mismatch',
+      }),
+    });
+  });
+
+  it('cross-filters a one-day filter on the same board from a day bucket (#10620)', async () => {
+    const base = board(
+      view('trend', 'by-day', { click: { kind: 'filter', filter: 'created' } }),
+    );
+    const { runtime } = await harness({
+      ...base,
+      fields: base.fields.map(field =>
+        field.name === 'created' ? { ...field, oneDay: true } : field,
+      ),
+    });
+    expect(runtime.crossFilter('trend', { createdAt: DAY }).kind).toBe('set');
+    expect(runtime.getSnapshot().filters.values.created).toEqual({
+      type: 'absolute',
+      from: '2026-09-22',
+      to: '2026-09-22',
+    });
+    expect(runtime.pressed('trend', { createdAt: DAY })).toBe(true);
+    expect(runtime.crossFilter('trend', { createdAt: DAY }).kind).toBe(
+      'cleared',
+    );
+    // Brushing a span never offers a one-day filter.
+    expect(runtime.spanFilters('trend')).toEqual([]);
+  });
+
+  it('refuses a press when board time grouping widens a day panel to months over a one-day filter (#10620)', async () => {
+    const base = board(
+      view('trend', 'by-day', {
+        click: {
+          kind: 'dashboard',
+          instanceId: 'regional',
+          values: { day: { dimension: 'createdAt' } },
+        },
+      }),
+    );
+    const { runtime, clock } = await harness({
+      ...base,
+      timeGrouping: {
+        units: [AggregationDateUnit.DAY, AggregationDateUnit.MONTH],
+        default: AggregationDateUnit.DAY,
+      },
+    });
+    runtime.setFilters({ values: {}, unit: AggregationDateUnit.MONTH });
+    clock.advance(AUTO_APPLY_DELAY_MS);
+    await nextTask();
+    expect(
+      await runtime.destination('trend', { createdAt: '2026-09-01' }),
+    ).toEqual({
+      refused: expect.objectContaining({
+        code: 'dashboard.click.scope-not-carried',
+        params: { fields: 'Created' },
+      }),
+    });
+  });
+
+  it('picks the day bucket over an earlier month bucket on the same field for a one-day filter (#10620)', async () => {
+    const { runtime } = await harness(
+      board(
+        view('trend', 'by-month-and-day', {
+          click: {
+            kind: 'dashboard',
+            instanceId: 'regional',
+            values: { day: { dimension: 'createdAt' } },
+          },
+        }),
+      ),
+    );
+    expect(
+      await runtime.destination('trend', {
+        createdMonth: '2026-09-01',
+        createdDay: DAY,
+      }),
+    ).toEqual({
+      to: {
+        kind: 'dashboard',
+        definitionId: 'overview',
+        instanceId: 'regional',
+        filters: {
+          values: {
+            stage: ['OPEN'],
+            day: { type: 'absolute', from: '2026-09-22', to: '2026-09-22' },
+          },
+        },
+      },
     });
   });
 });
