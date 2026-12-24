@@ -36,7 +36,6 @@ import {
 } from '../src/index.js';
 import { booleanFieldKind } from '../src/filter/kinds/boolean.js';
 import {
-  clearFilter,
   countLeaves,
   emptyFilter,
   filterFields,
@@ -53,7 +52,6 @@ import {
   dateTimeFieldKind,
 } from '../src/filter/kinds/dateTime.js';
 import { enumFieldKind } from '../src/filter/kinds/enum.js';
-import { isExecutableFilter } from '../src/filter/validate.js';
 import { isNumberRange, isReferenceFilterValue } from '../src/filter/values.js';
 import { numberFieldKind } from '../src/filter/kinds/number.js';
 import { operatorsOf, readValue } from '../src/filter/fieldKind.js';
@@ -716,9 +714,6 @@ describe('date kinds', () => {
       ],
     };
     expect(validateFilter(fields, tree, builtinFieldKindRegistry)).toEqual([]);
-    expect(isExecutableFilter(fields, tree, builtinFieldKindRegistry)).toBe(
-      true,
-    );
     expect(
       compileFilter(fields, tree, builtinFieldKindRegistry, { now, timeZone }),
     ).toEqual(
@@ -815,7 +810,6 @@ describe('tree helpers', () => {
     expect(isFilterLeaf(tree.children[0])).toBe(true);
     expect(isEmptyFilter(tree)).toBe(false);
     expect(isEmptyFilter(emptyFilter())).toBe(true);
-    expect(clearFilter()).toEqual(emptyFilter());
   });
 });
 
@@ -869,10 +863,10 @@ describe('registry helpers', () => {
     ).toEqual(['filter.group.unknown-operator']);
   });
 
-  it('answers whether a tree is executable as it stands', () => {
+  it('reports errors only when a leaf is unusable as it stands', () => {
     const fields = [field()];
     expect(
-      isExecutableFilter(
+      validateFilter(
         fields,
         {
           op: 'and',
@@ -881,10 +875,10 @@ describe('registry helpers', () => {
           ],
         },
         builtinFieldKindRegistry,
-      ),
-    ).toBe(true);
+      ).some(found => found.severity === 'error'),
+    ).toBe(false);
     expect(
-      isExecutableFilter(
+      validateFilter(
         fields,
         {
           op: 'and',
@@ -893,8 +887,8 @@ describe('registry helpers', () => {
           ],
         },
         builtinFieldKindRegistry,
-      ),
-    ).toBe(false);
+      ).some(found => found.severity === 'error'),
+    ).toBe(true);
   });
 });
 

@@ -64,11 +64,6 @@ export function emptyFilter(): FilterTree {
   return { op: 'and', children: [] };
 }
 
-/** Drops every condition while keeping the tree's shape valid. */
-export function clearFilter(): FilterTree {
-  return emptyFilter();
-}
-
 /**
  * Child indexes of an engine-composed top-level `and` root whose operands are
  * independently rooted trees (search, scope, kanban lane, drill, dashboard

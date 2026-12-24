@@ -40,8 +40,8 @@ export * from './defaults.js';
 // By name: `drillSpan` is the follow-up hook's and the board's, read from
 // `drill.js` itself, and no part of the root entry.
 export {
-  drillConditions,
   drillGroups,
+  drillRecordConditions,
   focusOn,
   groupFor,
   splitBy,

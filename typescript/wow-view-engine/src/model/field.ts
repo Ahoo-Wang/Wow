@@ -143,29 +143,6 @@ export function isSingleStringField(
   );
 }
 
-export const METADATA_FIELD_KIND_IDS: readonly MetadataFieldKindId[] = [
-  'documentId',
-  'aggregateId',
-  'tenantId',
-  'ownerId',
-  'spaceId',
-  'deletion',
-];
-
-export const BUILTIN_FIELD_KIND_IDS: readonly BuiltinFieldKindId[] = [
-  'string',
-  'number',
-  'boolean',
-  'date',
-  'datetime',
-  'enum',
-  'reference',
-  'array',
-  'elementMatch',
-  'search',
-  ...METADATA_FIELD_KIND_IDS,
-];
-
 /**
  * Wow's query field syntax: segments separated by dots, each an identifier
  * optionally prefixed with `@`, or an array index.

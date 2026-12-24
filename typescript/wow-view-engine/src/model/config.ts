@@ -77,9 +77,6 @@ export const VIEW_KINDS: readonly ViewKind[] = [
   'dashboard',
 ];
 
-/** Narrows a config union member by its kind. */
-export type ConfigOfKind<K extends ViewKind> = Extract<ViewConfig, { kind: K }>;
-
 /**
  * The presentation-only members every kind shares.
  *

@@ -19,7 +19,7 @@ import {
 import {
   isBlankFilter,
   isBlankLeafValue,
-  isExecutableFilter,
+  validateFilter,
   type FieldKindRegistry,
 } from '../filter/index.js';
 import type { DrillContext, DrilledGroup } from './drill.js';
@@ -141,7 +141,9 @@ export function asTaken(
       const tree = { op: FilterOperators.AND, children: [leaf] };
       return (
         !isBlankFilter(fields, tree, kinds) &&
-        isExecutableFilter(fields, tree, kinds)
+        !validateFilter(fields, tree, kinds).some(
+          found => found.severity === 'error',
+        )
       );
     }) ?? null
   );
