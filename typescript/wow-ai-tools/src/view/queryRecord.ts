@@ -445,6 +445,22 @@ export async function handleRecordQuery(
   );
   if (kanbanRefused) return kanbanRefused;
 
+  // A kanban's lanes page on their own (`loadLane`), so `runtime.page()` is a
+  // no-op under a kanban (#10505). Refuse any non-first page target (e.g. when
+  // `reset` restored a kanban layout) and never wait on `runtime.page()` here.
+  if (pageTarget && nextConfig.layout === 'kanban') {
+    if (!('index' in pageTarget && pageTarget.index === 1)) {
+      return toolError(
+        'invalid_arguments',
+        'record.page cannot page a kanban view; a kanban has no pages, so load more cards of one lane by record.kanban.loadMoreLaneId. Nothing was changed.',
+        {
+          hint: 'Use record.kanban.loadMoreLaneId to load more cards of one lane, or switch record.layout to "table" or "card".',
+        },
+      );
+    }
+    pageTarget = null;
+  }
+
   if (configChanged) {
     const issues = validateDataConfig(
       { definition: def, kinds: runtime.kinds, limits: runtime.limits },
