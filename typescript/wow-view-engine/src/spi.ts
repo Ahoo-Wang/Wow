@@ -60,7 +60,7 @@ export {
   addFilter,
   removeFilter,
   retypeFilter,
-} from './dashboard/filterEdit.js';
+} from './dashboard/filterCore.js';
 export { filtersOf } from './dashboard/filters.js';
 export {
   bindingsOf,
@@ -81,7 +81,7 @@ export {
   type PanelFields,
   bindPanel,
   unbindPanels,
-} from './dashboard/wiring.js';
+} from './dashboard/bind.js';
 export { scopeHandedOn } from './runtime/scopeHold.js';
 export {
   type DescribeFilterOptions,
