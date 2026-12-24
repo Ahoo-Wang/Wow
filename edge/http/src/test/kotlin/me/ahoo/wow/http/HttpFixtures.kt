@@ -365,6 +365,10 @@ class HttpNode(
     @Volatile
     var appendGate: CompletableDeferred<Unit>? = null
 
+    /** While set, every append answers [AppendOutcome.Unwritable] with it before touching [log]. */
+    @Volatile
+    var unwritable: Throwable? = null
+
     /** While set, completed once the next append is in [log]. */
     @Volatile
     var appended: CompletableDeferred<Unit>? = null
@@ -398,6 +402,7 @@ class HttpNode(
             ensureAvailable().let { log.heads(partitions) }
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+            unwritable?.let { return AppendOutcome.Unwritable(it) }
             appendGate?.await()
             return log.append(stream, transport).also { appended?.complete(Unit) }
         }
