@@ -74,6 +74,21 @@ export function shouldRunAfterRenarrow(
 }
 
 /**
+ * State patch applied when a new scope filter takes effect: drops any stale
+ * result and request while the applied config is unadmitted (#10671).
+ */
+export function scopeQueryPatch(
+  admitted: boolean,
+  held: boolean,
+): { result?: null; query?: ViewQueryState } {
+  return !admitted
+    ? { result: null, query: IDLE }
+    : held
+      ? { query: IDLE }
+      : {};
+}
+
+/**
  * The scope a view was opened on and cannot take, until the host gives one it
  * can: nothing is asked of the source meanwhile, for the answer would be wider
  * than the page says (D17-5 as amended, #9902). It is asked again on every

@@ -32,13 +32,21 @@ import {
   type ViewRuntime,
   type ViewSource,
 } from '../src/index.js';
-import { DataWorkbench, EmbeddedView, RecordTable } from '../src/ui/index.js';
+import {
+  DashboardWorkbench,
+  DataWorkbench,
+  EmbeddedView,
+  RecordTable,
+} from '../src/ui/index.js';
+import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
 import { withoutFirstUnavailable } from '../src/runtime/failure/unavailable.js';
 import {
   analysisConfig,
+  dashboardConfig,
   deferred,
   nextTask,
   ordersDefinition,
+  overviewDefinition,
   recordConfig,
   requireRecordConfig,
   testEnvironment,
@@ -964,5 +972,117 @@ describe('an embedded view using what the source no longer admits (Q2)', () => {
       screen.queryByRole('button', { name: 'Remove unavailable conditions' }),
     ).toBeNull();
     expect(source.paged).not.toHaveBeenCalled();
+  });
+
+  it('draws the refusal on a board panel when a descriptor narrows and drops stale rows when a filter changes (#10671)', async () => {
+    const describe = vi.fn();
+    describe.mockResolvedValueOnce(read(ordersDescriptor()));
+    describe.mockImplementation((version?: string) =>
+      Promise.resolve(notModified(version ?? '')),
+    );
+    const paged = vi.fn(({ filter }: { filter?: unknown }) => {
+      const text = JSON.stringify(filter ?? {});
+      const isEu = text.includes('"EU"');
+      return Promise.resolve({
+        list: [
+          {
+            id: isEu ? 'ord-eu' : 'ord-cn',
+            status: 'PENDING',
+            warehouse: isEu ? 'EU' : 'CN',
+            amount: isEu ? 202 : 101,
+          },
+        ],
+        total: 1,
+        exact: true,
+      });
+    });
+    const source = testSource({ describe, paged });
+    const clock = testEnvironment();
+    const boardView: ViewInstance = {
+      id: 'ops-board',
+      definitionId: 'overview',
+      title: 'Operations',
+      scope: 'personal',
+      revision: '1',
+      config: dashboardConfig({
+        fields: [{ name: 'region', label: 'Region', kind: 'string' }],
+        panels: [
+          {
+            id: 'p1',
+            kind: 'view',
+            instanceId: 'pending',
+            bindings: [{ dashboardField: 'region', panelField: 'warehouse' }],
+            layout: { x: 0, y: 0, w: 12, h: 4 },
+          },
+        ],
+      }),
+    };
+    const engine = new ViewEngine({
+      resources: resourcesOf(
+        [ordersDefinition(), overviewDefinition()],
+        () => source,
+      ),
+      store: new MemoryViewStore({ instances: [pending, boardView] }),
+      environment: clock.environment,
+    });
+
+    render(
+      <DashboardWorkbench
+        engine={engine}
+        definitionId="overview"
+        instanceId="ops-board"
+      />,
+    );
+
+    await screen.findByText('101');
+    const boardRuntime = engine
+      .openRuntimes()
+      .find(
+        (open): open is DashboardViewRuntime =>
+          open instanceof DashboardViewRuntime,
+      )!;
+    const panelRuntime = boardRuntime.panelRuntime('p1')!;
+    const sibling = await openData(engine, 'system:orders:all');
+    await nextTask();
+
+    // A narrower descriptor refuses `pending`'s status filter and amount sort.
+    describe.mockResolvedValueOnce(read(narrower()));
+    clock.advance(5 * 60 * 1000);
+    await act(async () => {
+      sibling.refresh();
+      await nextTask();
+      await nextTask();
+    });
+
+    // Panel hands on the child's errors so the card draws the reason in place of old rows.
+    await waitFor(() => {
+      const issues = boardRuntime.getSnapshot().panels[0]?.issues ?? [];
+      expect(issues.some(found => found.severity === 'error')).toBe(true);
+      expect(screen.queryByText('101')).toBeNull();
+    });
+
+    // Changing a board filter drops the stale result & request while unadmitted.
+    act(() => {
+      boardRuntime.setFilterValue('region', ['EU']);
+      boardRuntime.apply();
+    });
+    await waitFor(() => {
+      expect(panelRuntime.getSnapshot().result).toBeNull();
+      expect(panelRuntime.getSnapshot().query.status).toBe('idle');
+    });
+
+    // A later descriptor that admits the panel again runs with the new filter, not old rows.
+    describe.mockResolvedValueOnce(
+      read({ ...ordersDescriptor(), version: 'sha256:orders-restored' }),
+    );
+    clock.advance(5 * 60 * 1000);
+    await act(async () => {
+      sibling.refresh();
+      await nextTask();
+      await nextTask();
+    });
+
+    await screen.findByText('202');
+    expect(screen.queryByText('101')).toBeNull();
   });
 });

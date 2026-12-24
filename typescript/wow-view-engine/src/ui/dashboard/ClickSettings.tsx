@@ -391,9 +391,9 @@ function GoFields({
         />
       ) : goKind === 'view' ? (
         <Field data-invalid={gaps.view || undefined}>
-          {view && (
+          {view && viewTitle !== undefined && (
             <span data-slot="click-view" className="fve:text-sm">
-              {viewTitle === undefined ? view : messages.say(viewTitle)}
+              {messages.say(viewTitle)}
             </span>
           )}
           <Button
