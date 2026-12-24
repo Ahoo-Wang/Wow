@@ -113,14 +113,82 @@ internal object ClickHouseRows {
         }
     }
 
+    /**
+     * Streams a single `JSONEachRow` line (including its trailing `\n`) for [record] into [output].
+     * Leaves [output] open for the caller.
+     */
+    fun writeRow(
+        record: StateEventRecord,
+        output: OutputStream,
+        history: Boolean = true,
+        includeClientFacts: Boolean = false,
+    ) {
+        try {
+            STREAMING_FACTORY.createGenerator(ObjectWriteContext.empty(), output).use { generator ->
+                writeRow(generator, record, history, includeClientFacts)
+                generator.writeRaw('\n')
+                generator.flush()
+            }
+        } catch (failure: JacksonException) {
+            val cause = failure.cause
+            if (cause is IOException) {
+                throw cause
+            }
+            throw failure
+        }
+    }
+
+    /**
+     * Splits [records] into non-empty batches bounded by both [batchSize] rows and [maxBatchBytes] UTF-8 payload
+     * bytes, encoding each record at most once. Single-record inserts stream directly without buffering; a single
+     * record larger than [maxBatchBytes] flushes any buffered rows first and runs in a one-record batch of its own.
+     */
+    suspend fun forEachBatch(
+        records: List<StateEventRecord>,
+        batchSize: Int,
+        maxBatchBytes: Int,
+        history: Boolean = true,
+        includeClientFacts: Boolean = false,
+        action: suspend (chunk: List<StateEventRecord>, write: (OutputStream) -> Unit) -> Unit,
+    ) {
+        if (records.size == 1) {
+            val record = records[0]
+            action(records) { writeRow(record, it, history, includeClientFacts) }
+            return
+        }
+        if (batchSize == 1) {
+            for (record in records) {
+                action(listOf(record)) { writeRow(record, it, history, includeClientFacts) }
+            }
+            return
+        }
+        val limit = maxBatchBytes.toLong()
+        val rowBuffer = ByteArrayOutputStream()
+        val chunkBuffer = ByteArrayOutputStream()
+        val chunkRecords = ArrayList<StateEventRecord>()
+        for (record in records) {
+            rowBuffer.reset()
+            writeRow(record, rowBuffer, history, includeClientFacts)
+            val rowBytes = rowBuffer.size().toLong()
+            if (chunkRecords.isNotEmpty() &&
+                (chunkRecords.size >= batchSize || chunkBuffer.size().toLong() + rowBytes > limit)
+            ) {
+                action(chunkRecords) { chunkBuffer.writeTo(it) }
+                chunkRecords.clear()
+                chunkBuffer.reset()
+            }
+            chunkRecords.add(record)
+            rowBuffer.writeTo(chunkBuffer)
+        }
+        if (chunkRecords.isNotEmpty()) {
+            action(chunkRecords) { chunkBuffer.writeTo(it) }
+        }
+    }
+
     /** The exact UTF-8 byte length of [record]'s `JSONEachRow` line (including its trailing `\n`). */
     fun rowBytes(record: StateEventRecord, history: Boolean = true, includeClientFacts: Boolean = false): Long {
         val counter = CountingOutputStream()
-        STREAMING_FACTORY.createGenerator(ObjectWriteContext.empty(), counter).use { generator ->
-            writeRow(generator, record, history, includeClientFacts)
-            generator.writeRaw('\n')
-            generator.flush()
-        }
+        writeRow(record, counter, history, includeClientFacts)
         return counter.count
     }
 

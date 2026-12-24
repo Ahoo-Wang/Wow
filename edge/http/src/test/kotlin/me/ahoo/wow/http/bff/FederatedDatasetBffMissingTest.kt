@@ -142,4 +142,58 @@ class FederatedDatasetBffMissingTest {
                 }
             }
         }
+
+    @Test
+    fun `an upstream whose listing carries missing should count as failed, never as whole`() {
+        val whole = mapOf(
+            "emptyMissing" to """{"datasets":[${entry("a")}],"missing":[]}""",
+            "nullMissing" to """{"datasets":[${entry("b")}],"missing":null}""",
+        )
+        answering(whole) { upstreams ->
+            val ok = listed(upstreams)
+            ok.missing.assert().isNull()
+            ok.responseHeaders.eTag.assert().isNotNull()
+            ok.paths.assert().containsExactly(
+                "/api/datasets/emptyMissing/wow/dataset/shop/a/query",
+                "/api/datasets/nullMissing/wow/dataset/shop/b/query",
+            )
+        }
+
+        val bad = mapOf(
+            "partial" to """{"datasets":[${entry("partial")}],"missing":["catalog"]}""",
+            "malformedMissing" to """{"datasets":[${entry("bad")}],"missing":"catalog"}""",
+        )
+        answering(bad + ("live" to listing(entry("live")))) { upstreams ->
+            val incomplete = listed(upstreams)
+            incomplete.missing.assert().containsExactly("partial", "malformedMissing")
+            incomplete.paths.assert().containsExactly("/api/datasets/live/wow/dataset/shop/live/query")
+            incomplete.responseHeaders.eTag.assert().isNull()
+            listed(upstreams, ifNoneMatch = "*").json.assert().isEqualTo(incomplete.json)
+        }
+
+        // Two BFFs in a row over one live and one dead upstream (#10616): the outer names the inner, never lists whole.
+        answering(mapOf("ordering" to listing(entry("orders")), "direct" to listing(entry("direct")))) { services ->
+            withRefusingPort { deadPort ->
+                val innerUpstreams = mapOf(
+                    "ordering" to services.getValue("ordering"),
+                    "catalog" to URI.create("http://127.0.0.1:$deadPort"),
+                )
+                InternalServer(federatedDatasetBffRoutes(optionsOf(innerUpstreams))).use { inner ->
+                    val innerUri = URI.create("http://${inner.address}")
+                    val outer = listed(mapOf("inner" to innerUri, "direct" to services.getValue("direct")))
+                    outer.missing.assert().containsExactly("inner")
+                    outer.paths.assert().containsExactly("/api/datasets/direct/wow/dataset/shop/direct/query")
+                    outer.responseHeaders.eTag.assert().isNull()
+
+                    // When the incomplete inner BFF is the sole upstream, the outer answers 503.
+                    WebTestClient.bindToRouterFunction(
+                        federatedDatasetBffRoutes(optionsOf(mapOf("inner" to innerUri))),
+                    ).build()
+                        .get().uri("/wow/dataset")
+                        .exchange()
+                        .expectStatus().isEqualTo(503)
+                }
+            }
+        }
+    }
 }

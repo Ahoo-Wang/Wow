@@ -48,6 +48,7 @@ import { ViewStoreRoutes } from './generated/view-store/routes.js';
 import type { ViewEntry, ViewState } from './generated/view-store/types.js';
 import {
   advanceCursor,
+  cursorKey,
   listCursor,
   readListCursor,
   type ListAt,
@@ -262,8 +263,8 @@ export class WowViewStore implements ViewStore {
     return guard(async () => {
       const { signal } = options;
       const items: ViewInstanceSummary[] = [];
-      const seenCursors = new Set<string>();
       let at: ListAt | null = readListCursor(options.cursor);
+      const seenCursors = new Set<string>([cursorKey(at)]);
       while (at !== null && items.length < this.pageSize) {
         const room = this.pageSize - items.length;
         const read = await this.listAudience(definitionId, at, room, signal);
@@ -271,7 +272,7 @@ export class WowViewStore implements ViewStore {
         if (read.next !== null && read.next.audience === at.audience)
           advanceCursor(
             seenCursors,
-            `${read.next.audience}:${read.next.cursor ?? ''}`,
+            cursorKey(read.next),
             'View list cursor did not advance.',
           );
         at = read.next;
@@ -293,14 +294,19 @@ export class WowViewStore implements ViewStore {
         this.routes.systemViews({ definitionId }, { signal }),
       );
       for (const view of system) this.rememberSystem(view);
-      // Answered whole, paged here by an offset: a page holds `pageSize`.
-      const offset = at.cursor === null ? 0 : Number(at.cursor);
-      const end = offset + size;
+      // Answered whole, paged here after the id of the last view listed so an
+      // unpublish between pages hides none; if that id is gone, start again
+      // (`storedSummaries` drops ids it has seen; #10789).
+      const start =
+        at.after === null
+          ? 0
+          : system.findIndex(view => view.id === at.after) + 1;
+      const slice = system.slice(start, start + size);
       return {
-        items: system.slice(offset, end).map(systemSummary),
+        items: slice.map(systemSummary),
         next:
-          end < system.length
-            ? { audience: 'system', cursor: String(end) }
+          start + slice.length < system.length
+            ? { audience: 'system', after: slice[slice.length - 1]!.id }
             : { audience: 'shared', cursor: null },
       };
     }

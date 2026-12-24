@@ -40,7 +40,7 @@ class PostgresSnapshotQueryStorage @JvmOverloads constructor(
     private val ddlDataSource: DataSource = dataSource,
     /**
      * Asked when a query finds an aggregate type's table missing: it throws the refusal of one that was removed under
-     * its record, and returns for one that does not exist yet, which is answered as empty.
+     * its record or that the store holds, and returns for one that does not exist yet, which is answered as empty.
      */
     private val missed: (AggregateType) -> Unit = {},
 ) : CachedQueryBindings<AggregateType>({ it }) {

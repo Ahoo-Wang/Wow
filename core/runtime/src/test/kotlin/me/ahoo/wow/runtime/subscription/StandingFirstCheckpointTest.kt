@@ -162,7 +162,7 @@ class StandingFirstCheckpointTest {
 
     /** Another owner started the partition, handled a, parked p at its first version, and passed b. */
     private suspend fun anotherOwnerRead() {
-        store.save(group, BOARD, 0, 3L, leaderEpoch = 5)
+        store.saveAll(group, listOf(Checkpoint.of(BOARD, 0, 3L, leaderEpoch = 5)))
         ledger.park(
             ParkedAggregate.of(BOARD_ID, cart("p"), 0, 1, "failed", System.currentTimeMillis(), fromPosition = 1L)
                 .copyWith(recoverable = Recoverable.UNRECOVERABLE),
@@ -180,7 +180,7 @@ class StandingFirstCheckpointTest {
         before = ::anotherOwnerRead
         start(placed)
 
-        eventually { store.load(group, BOARD, 0) == 5L }
+        eventually { store.loadCheckpoint(group, BOARD, 0)?.position == 5L }
         // Not a, p1 and b again, and not p2 past p1, which waits.
         handled.assert().containsExactly(5L)
         ledger.parked(BOARD_ID, cart("p")).assert().isNotNull()
@@ -212,7 +212,7 @@ class StandingFirstCheckpointTest {
         }
         start(placed = true, from = StartFrom.END)
 
-        eventually { store.load(group, BOARD, 0) == 4L }
+        eventually { store.loadCheckpoint(group, BOARD, 0)?.position == 4L }
         // The try after it asked for the end anew, 4 by then, and was answered the 3 that stands.
         begun.map { it.single().position }.assert().containsExactly(3L, 4L)
         handled.assert().containsExactly(4L)
@@ -225,7 +225,7 @@ class StandingFirstCheckpointTest {
         // asked is also (3, null), so checkpoint == asked yet takeParked must still load the parked aggregate.
         feed += read
         before = {
-            store.save(group, BOARD, 0, 3L)
+            store.saveAll(group, listOf(Checkpoint.of(BOARD, 0, 3L)))
             ledger.park(
                 ParkedAggregate.of(BOARD_ID, cart("p"), 0, 1, "failed", System.currentTimeMillis(), fromPosition = 1L)
                     .copyWith(recoverable = Recoverable.UNRECOVERABLE),
@@ -236,7 +236,7 @@ class StandingFirstCheckpointTest {
         }
         start(placed = true, from = StartFrom.END)
 
-        eventually { store.load(group, BOARD, 0) == 5L }
+        eventually { store.loadCheckpoint(group, BOARD, 0)?.position == 5L }
         handled.assert().containsExactly(5L)
         ledger.parked(BOARD_ID, cart("p")).assert().isNotNull()
         begun.single().assert().containsExactly(Checkpoint.of(BOARD, 0, 3L))
@@ -252,7 +252,7 @@ class StandingFirstCheckpointTest {
         before = ::anotherOwnerRead
         runtime.add(board())
 
-        eventually { store.load(group, BOARD, 0) == 5L }
+        eventually { store.loadCheckpoint(group, BOARD, 0)?.position == 5L }
         handled.assert().containsExactly(5L)
         begun.single().assert().containsExactlyInAnyOrder(Checkpoint.of(BOARD, 0, 0L), Checkpoint.of(BOARD, 1, 0L))
     }
@@ -271,7 +271,7 @@ class StandingFirstCheckpointTest {
         runtime.positions().map { it.subscription }.assert().containsOnly("other")
 
         runtime.add(board())
-        eventually { store.load(group, BOARD, 0) == 3L }
+        eventually { store.loadCheckpoint(group, BOARD, 0)?.position == 3L }
         handled.assert().containsExactlyInAnyOrder(1L, 2L, 3L)
     }
 

@@ -121,7 +121,7 @@ A snapshot or event query reads one aggregate type of one service. An analysis t
 
 Every query runs under the budget of the service that serves it:
 
-- A filter holds at most 128 nodes and 1,000 values over HTTP, and an aggregation at most as many groups as its `limit`, 100 when it names none. One with more is refused rather than cut, unless it names both a `sort` and a `limit`.
+- A filter holds at most 128 nodes and 1,000 values in each over HTTP, and an aggregation at most as many groups as its `limit`, 100 when it names none. One with more is refused rather than cut, unless it names both a `sort` and a `limit`.
 - Some operators cannot use an index, such as `ne`, `not-in`, `contains` and `expression`. A service can refuse them (`wow.query.budgets.http.allow-expensive-operators: false`).
 - A query that runs longer than its budget is answered 504 `wow.query.timeout`, and one beyond the store's concurrent queries 429 `wow.query.busy`, with a `Retry-After`. Dataset queries have a bulkhead of their own (`wow.query.dataset.max-concurrent`, 8), so analyses never crowd out the service's own reads.
 

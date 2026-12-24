@@ -250,4 +250,14 @@ test('noiseEntries records the suite measurement mode and noiseFromHistory carri
   assert.equal(replaced['e1-pg-uniform@100k'].pool.entries, 1);
   assert.equal(replaced['e1-pg-uniform@100k'].p50, 0.02);
   assert.deepEqual(thresholdModeLines([suite], replaced), []);
+
+  // A newer diagnostic run after clean entries must not switch the pool back to diagnostic (#9981).
+  const newerDiag = {
+    ...entry('2026-12-20', 0.5, 1.5, { mode: 'diagnostic' }),
+    suite: 'e1-pg-uniform@100k',
+  };
+  const keptClean = noiseFromHistory([olderDiag, cleanEntry, newerDiag]);
+  assert.equal(keptClean['e1-pg-uniform@100k'].mode, 'clean');
+  assert.equal(keptClean['e1-pg-uniform@100k'].pool.entries, 1);
+  assert.equal(keptClean['e1-pg-uniform@100k'].p50, 0.02);
 });

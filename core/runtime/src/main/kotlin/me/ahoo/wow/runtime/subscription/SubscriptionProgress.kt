@@ -57,7 +57,7 @@ internal class SubscriptionProgress(
             ?: return StreamHandling.UNKNOWN
         val position = source.positionOf(ref, version) ?: return StreamHandling.UNKNOWN
         val progress = workers()?.get(target to position.partition)?.watermark
-            ?: checkpoints.load(group, target, position.partition)
+            ?: checkpoints.loadCheckpoint(group, target, position.partition)?.position
             ?: 0L
         return when {
             progress < position.sequence -> StreamHandling.PENDING
@@ -107,10 +107,16 @@ internal class SubscriptionProgress(
 
     /**
      * The partitions the runtime's subscriptions cannot read, each a subscription in a partition this node runs whose
-     * reads fail, the last one included ([ReadFailures]); empty while the runtime is stopped.
+     * reads fail, the last one included ([ReadFailures]), or whose restart does ([PartitionRestarts]), for every
+     * subscription; empty while the runtime is stopped.
      */
-    fun failing(now: Long = System.nanoTime()): List<FailingPartition> =
-        running()?.partitions?.values?.flatMap { it.runner.failing(now) }.orEmpty()
+    fun failing(now: Long = System.nanoTime()): List<FailingPartition> {
+        val run = running() ?: return emptyList()
+        return run.partitions.values.flatMap { it.runner.failing(now) } +
+            run.restarting.flatMap { (partition, restart) ->
+                directory.keys.mapNotNull { restart.failures.of(it, partition, now) }
+            }
+    }
 }
 
 /** Where a subscription stands with one stream ([SubscriptionProgress.handlingOf]). */

@@ -14,11 +14,14 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.VirtualThreads
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
@@ -48,14 +51,16 @@ object BlockingDispatcher {
      *
      * Whatever the interrupt made the call throw, an `InterruptedException` or a socket's "closed by interrupt", the
      * caller's cancellation is thrown in its place: a timeout is the attempt's timeout, never a failure of the network.
-     * Any other failure leaves as [block] threw it, not as the copy coroutines' stack-trace recovery (on with
-     * assertions) makes of it as it leaves the thread, the original its cause.
+     * Only a fatal error ([Fatals.isFatal]) comes before it: that one stops the caller, timed out or not.
+     * Any other failure leaves as [block], or a coroutine it launched on its context (#10761), threw it ([failureOf]),
+     * not as the copy coroutines' stack-trace recovery (on with assertions) makes of it as it leaves the thread, the
+     * original its cause.
      *
      * [block] runs in the caller's coroutine context but for its dispatcher, plus [context] (the command being decided,
      * kept on the thread), a child of the caller's job: the context's elements (a trace's, say) reach the thread, and
      * the caller's cancellation reaches what [block] checks or suspends.
      */
-    // Any failure of a cancelled call is the cancellation's; any other leaves as it was thrown.
+    // Any failure of a cancelled call but a fatal one is the cancellation's; any other leaves as it was thrown.
     @Suppress("TooGenericExceptionCaught")
     suspend fun <T> interruptible(
         on: CoroutineContext = dispatcher,
@@ -67,18 +72,25 @@ object BlockingDispatcher {
         var thrown: Throwable? = null
         return try {
             runInterruptible(on) {
-                runBlocking(caller) {
-                    try {
+                var call: Job? = null
+                try {
+                    runBlocking(caller) {
+                        call = coroutineContext.job
                         block()
-                    } catch (failure: Throwable) {
-                        thrown = failure
-                        throw failure
                     }
+                } catch (failure: Throwable) {
+                    // What the call ended with, not what [block] threw: a mere cancellation when a child failed. Read
+                    // here, before an InterruptedException of the call's own leaves the thread as a cancellation.
+                    thrown = call?.let { failureOf(it, failure) } ?: failure
+                    throw failure
                 }
             }
         } catch (failure: Throwable) {
-            currentCoroutineContext().ensureActive()
-            throw thrown ?: failure
+            val ended = thrown ?: failure
+            if (!Fatals.isFatal(ended)) {
+                currentCoroutineContext().ensureActive()
+            }
+            throw ended
         }
     }
 }

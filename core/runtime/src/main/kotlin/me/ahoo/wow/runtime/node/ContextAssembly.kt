@@ -45,6 +45,7 @@ import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.snapshot.SnapshotAssembly
 import me.ahoo.wow.runtime.snapshot.SnapshotHops
 import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
+import me.ahoo.wow.runtime.snapshot.SnapshotRefreshes
 import me.ahoo.wow.runtime.snapshot.SnapshotSubscription
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.runtime.subscription.LogGroupDirectory
@@ -60,19 +61,16 @@ import me.ahoo.wow.runtime.timer.TimersSubscription
 import me.ahoo.wow.runtime.wait.ReceiptHops
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.access.AccessStamps
-import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.subscription.CheckpointGroup
-import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.ImportCutover
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.Timer
-import me.ahoo.wow.spi.timer.TimerStore
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work.ACCESS_WALK as WALK
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work.SNAPSHOT_REWRITE as REWRITE
 
@@ -183,8 +181,9 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         )
         val names = ContextCommandTypes(models, contracts)
         val reserved = reservationsOf(backends, groups)
-        val kernel = kernelOf(log, backends, reserved, codec, names, states)
-        val snaps = nodeSnapshots.assembly(context, models, backends, kernel, routed, codec)
+        val refreshes = SnapshotRefreshes(context)
+        val kernel = kernelOf(log, backends, reserved, codec, names, states, refreshes)
+        val snaps = nodeSnapshots.assembly(context, models, backends, kernel, routed, codec, refreshes)
         val readers = stateReaders(context, models, snaps.readers, application)
         val views = SharedStates(codec, readers, options.sharedStates, gate = wiring.replayGate, observer = observer)
         val snapshots = snaps.subscriptions(views, options.snapshots, options.sharedStates.capacity)
@@ -200,7 +199,6 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val logGroups = groups.mapIndexed { index, part ->
             logGroupOf(context, progress[index].group, part, builtIns, timersOf(context, part, firing))
         }
-        val subscriptions = logGroups.first().subscriptions
         val intake = intakeOf(context, group, backends)
         val partitionJobs = jobsOf(context, models, backends.log.partitions, jobs)
         val ownership = ownershipOf(group, backends, logGroups, intake, states, partitionJobs)
@@ -215,7 +213,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             snapshots,
             maintenance,
             reservations,
-            subscriptions,
+            logGroups.first().subscriptions,
             ownership,
             backends,
             codec,
@@ -360,6 +358,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             cutover = CheckpointGroup.of(ImportCutover.groupOf(context)),
             catchUps = catchUps,
             fatals = fatals,
+            covering = part.covering,
         )
         return LogGroupNode(part.store, part.types, part.log, runtime, timers)
     }
@@ -389,6 +388,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             backends.ledger,
             backends.timers,
             backends.reservations,
+            backends.covering,
         )
         return listOf(default) + backends.groups.map {
             GroupParts(it.store, it.types, it.log, it.checkpoints, it.ledger, it.timers, it.reservations)
@@ -427,7 +427,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             )
         }
 
-    /** The kernel of a context over its [log], with its state cache, snapshot and reservation stores. */
+    /** The kernel of a context over its [log], with its state cache, snapshot and reservation stores and [refreshes]. */
     private fun kernelOf(
         log: PartitionAppendQueue,
         backends: ContextBackends,
@@ -435,6 +435,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         codec: EventCodec,
         names: CommandTypes,
         states: StateCache,
+        refreshes: SnapshotRefreshes,
     ) =
         Kernel(
             log,
@@ -453,6 +454,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             ),
             snapshotTailReaders = backends.snapshotTails::of,
             policies = admission.policies,
+            discarded = refreshes::offer,
         )
 
     /**
@@ -465,19 +467,6 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             val runner = TimerRunner(context, store, group.ledger, firer, timerLoop, classification)
             ContextTimers(TimersSubscription(context, store, group.log.partitions, runner::offer), runner)
         }
-
-    /** The stores of one log group of a context, as [logGroupsOf] finds them. */
-    private class GroupParts(
-        val store: String,
-        val types: Set<AggregateType>,
-        val log: EventLog,
-        val checkpoints: CheckpointStore,
-        val ledger: FailureLedger,
-        val timers: TimerStore?,
-        val reservations: ReservationStore?,
-    ) {
-        fun withLog(log: EventLog) = GroupParts(store, types, log, checkpoints, ledger, timers, reservations)
-    }
 
     /**
      * The state consumers of [context]: the subscription of each snapshot target, of the types it

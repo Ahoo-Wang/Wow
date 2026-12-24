@@ -33,6 +33,7 @@ import me.ahoo.wow.postgres.snapshot.PostgresOperators
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
+import me.ahoo.wow.postgres.subscription.PostgresDatabaseLife
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.postgres.timer.PostgresTimerStore
 import me.ahoo.wow.postgres.timer.PostgresTimerTables
@@ -96,8 +97,9 @@ class PostgresFrozenShapeGuardTest {
             "timer_aggregate" to aggregateTimer.ddl(),
             "reservation_aggregate" to reservationTables.ddl,
             "failure_ledger" to ledgerTables.ddls,
-            "checkpoint_and_incarnation" to PostgresCheckpointStore.DDL,
+            "checkpoint" to PostgresCheckpointStore.DDL,
             "lease_and_member" to PostgresLeaseStore.DDL,
+            "database_life" to listOf(PostgresDatabaseLife.DDL),
         )
 
         val rendered = buildString {

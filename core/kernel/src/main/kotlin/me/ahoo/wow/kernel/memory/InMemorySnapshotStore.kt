@@ -35,17 +35,26 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
     private val snapshots = ConcurrentHashMap<AggregateRef, Stored>()
     private val tables = ConcurrentHashMap<AggregateType, SnapshotTable>()
 
-    /** A stored snapshot, and the version the log holds that it does not fold when it is marked stale. */
-    private data class Stored(val snapshot: SnapshotRecord, val staleVersion: Int? = null)
+    /** A stored snapshot, and the version up to which a rebuild has to rewrite it when it is marked stale. */
+    private data class Stored(val snapshot: SnapshotRecord, val staleVersion: Int? = null) {
+        /**
+         * [written] in place of this one: a stale mark above its version stays, else an incomplete one is marked at its
+         * own version, and a complete one is not marked.
+         */
+        fun replacedBy(written: SnapshotRecord) = Stored(
+            written,
+            staleVersion?.takeIf { it > written.version } ?: staleOf(written),
+        )
+    }
 
     override suspend fun save(snapshot: SnapshotRecord): Boolean {
         var written = false
         snapshots.compute(snapshot.ref) { _, stored ->
             when {
-                stored == null -> Stored(snapshot).also { written = true }
+                stored == null -> Stored(snapshot, staleOf(snapshot)).also { written = true }
                 snapshot.version <= stored.snapshot.version -> stored
                 snapshot.stateRevision >= stored.snapshot.stateRevision ->
-                    Stored(snapshot, stored.staleVersion?.takeIf { it > snapshot.version }).also { written = true }
+                    stored.replacedBy(snapshot).also { written = true }
 
                 else -> stored.copy(staleVersion = maxOf(stored.staleVersion ?: 0, snapshot.version))
             }
@@ -60,7 +69,7 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
         snapshots.compute(snapshot.ref) { _, stored ->
             if (stored == null || snapshot.version >= stored.snapshot.version) {
                 written = true
-                Stored(snapshot, stored?.staleVersion?.takeIf { it > snapshot.version })
+                stored?.replacedBy(snapshot) ?: Stored(snapshot, staleOf(snapshot))
             } else {
                 stored
             }
@@ -151,6 +160,9 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
         val KEY_ORDER: Comparator<AggregateRef> = Comparator { left, right ->
             compareCodePoints(left.tenantId, right.tenantId).takeIf { it != 0 } ?: compareCodePoints(left.id, right.id)
         }
+
+        /** The stale mark [snapshot] is written with: its own version when it is incomplete, else none. */
+        fun staleOf(snapshot: SnapshotRecord): Int? = snapshot.version.takeIf { snapshot.incomplete }
     }
 }
 

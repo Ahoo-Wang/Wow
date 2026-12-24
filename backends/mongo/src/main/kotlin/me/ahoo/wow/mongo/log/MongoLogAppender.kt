@@ -61,15 +61,43 @@ internal class MongoLogAppender(
 
     /**
      * [stream] alone; [exact] when its command runs without the partition's lease ([MongoSequencer.allocate]). Its
-     * round trips, the placeholders included, are within [deadline], the call's.
+     * round trips, the placeholders included, are within [deadline], the call's. A failure before its insert was sent
+     * (a lookup, a reservation, a closing), whatever it is, is [AppendOutcome.Unwritable] with it, as the store's own
+     * error when it is one ([MongoFailures.translate]); an insert that was sent ends in the outcome [insert] gives.
+     * Once one was sent and found its position taken, by the group's insert before this when [sentBefore], no failure
+     * after it is unwritable: it says nothing of that insert, so the stream is unknown.
      */
     fun appendNow(
         stream: EventStreamRecord,
         transport: ByteArray?,
         exact: Boolean,
         deadline: AppendDeadline,
+        sentBefore: Boolean = false,
     ): AppendOutcome {
         require(stream.ref.type.context == context) { "${stream.ref} is not in context $context." }
+        var sent = sentBefore
+        val outcome = try {
+            sequenced(stream, transport, exact, deadline) { sent = true }
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever failed, no insert that was sent has an outcome to lose.
+            failure: RuntimeException,
+        ) {
+            AppendOutcome.Unwritable(MongoFailures.translate(failure))
+        }
+        return if (sent && outcome is AppendOutcome.Unwritable) AppendOutcome.Unknown(outcome.cause) else outcome
+    }
+
+    /**
+     * [appendNow] of [stream], a failure before its insert was sent, or between two of them, thrown. [taken] is called
+     * as an insert that was sent finds its position taken.
+     */
+    private fun sequenced(
+        stream: EventStreamRecord,
+        transport: ByteArray?,
+        exact: Boolean,
+        deadline: AppendDeadline,
+        taken: () -> Unit,
+    ): AppendOutcome {
         val collection = collections.of(stream.ref.type)
         val partition = Partitioner.partitionOf(stream.ref, partitions)
         val document = encode(partition, stream, transport).getOrElse { return AppendOutcome.Rejected(it) }
@@ -88,7 +116,7 @@ internal class MongoLogAppender(
                 exact,
                 deadline,
             ) { collections.known().map { it.name } }
-            insert(collection, stream, document, allocation, deadline)?.let { return it }
+            insert(collection, stream, document, allocation, deadline, taken)?.let { return it }
         }
         error("The blocks of partition $partition of $context were sealed under $MAX_SEALED appends in a row.")
     }
@@ -121,8 +149,9 @@ internal class MongoLogAppender(
 
     /**
      * Inserts [document] at [allocation]'s sequence, after closing the block it replaced: the outcome, or null when the
-     * position was taken (the block was sealed). A sequence the stream did not take gets its placeholder, unless the
-     * outcome is unknown and the stream landed.
+     * position was taken (the block was sealed), which [taken] is told first. A sequence the stream did not take gets
+     * its placeholder, unless the outcome is unknown and the stream landed. Only the closing's failure is thrown,
+     * before the insert is sent.
      */
     private fun insert(
         collection: AggregateCollection,
@@ -130,6 +159,7 @@ internal class MongoLogAppender(
         document: Document,
         allocation: MongoSequencer.Allocation,
         deadline: AppendDeadline,
+        taken: () -> Unit,
     ): AppendOutcome? {
         val partition = allocation.partition
         val sequence = allocation.sequence
@@ -146,29 +176,21 @@ internal class MongoLogAppender(
             AppendOutcome.Rejected(tooLarge)
         } catch (failure: MongoException) {
             if (failure.isDuplicateKey() && isPositionTaken(failure.message.orEmpty())) {
+                taken()
                 sequencer.abandon(partition, sequence)
                 // Settled once a majority holds what took it, a seal's placeholder that may yet be rolled back (#6745).
                 placeholders.taken(collection, partition, sequence, deadline)
                 return null
             }
-            try {
-                outcomeOf(failure, collection, stream, deadline)
-            } catch (thrown: MongoException) {
-                placeholders.fill(collection, partition, sequence, GAP_FAILED, deadline)
-                throw thrown
-            }
+            outcomeOf(failure, collection, stream, deadline)
         } catch (
-            // Any other failure out of the insert call, or after it: thrown only when it surely sent nothing (#8079).
-            @Suppress("TooGenericExceptionCaught")
+            @Suppress("TooGenericExceptionCaught") // Any other failure out of the insert call, or after it (#8079).
             failure: RuntimeException,
         ) {
-            if (MongoFailures.wroteNothing(failure)) {
-                placeholders.fill(collection, partition, sequence, GAP_FAILED, deadline)
-                throw failure
-            }
-            unknown(collection, failure)
+            unwrittenOrUnknown(collection, failure)
         }
-        lastSequences.remove(stream.ref)
+        // A failure that wrote nothing says nothing against what this log saw last of the aggregate.
+        if (outcome !is AppendOutcome.Unwritable) lastSequences.remove(stream.ref)
         val reason = if (outcome is AppendOutcome.Unknown) GAP_UNKNOWN else GAP_FAILED
         placeholders.fill(collection, partition, sequence, reason, deadline)
         return outcome
@@ -196,10 +218,8 @@ internal class MongoLogAppender(
 
     /**
      * The outcome of [stream]'s insert that failed with [failure]. A duplicate key is a conflict, a duplicate request
-     * or unknown ([keyRefused]); a document beyond the size limit is refused; a failure that surely applied nothing
-     * ([MongoFailures.wroteNothing]) is thrown, so the command is answered with the storage error and compensated; any
-     * other is unknown, since a retry's refusal may hide an attempt that was applied (#8079): the kernel answers it by
-     * what the log holds at the stream's version.
+     * or unknown ([keyRefused]); a document beyond the size limit is refused; any other failure is
+     * [unwrittenOrUnknown]'s.
      */
     private fun outcomeOf(
         failure: MongoException,
@@ -209,9 +229,21 @@ internal class MongoLogAppender(
     ) =
         when {
             MongoFailures.isTooLarge(failure) -> AppendOutcome.Rejected(failure)
-            !failure.isDuplicateKey() ->
-                if (MongoFailures.wroteNothing(failure)) throw failure else unknown(collection, failure)
+            !failure.isDuplicateKey() -> unwrittenOrUnknown(collection, failure)
             else -> keyRefused(failure, collection, stream, deadline)
+        }
+
+    /**
+     * The outcome of an insert into [collection] that failed with [failure]: [AppendOutcome.Unwritable] when it surely
+     * applied nothing ([MongoFailures.wroteNothing]), so the command is answered with the storage error and
+     * compensated; else unknown, since a retry's refusal may hide an attempt that was applied (#8079): the kernel
+     * answers it by what the log holds at the stream's version.
+     */
+    private fun unwrittenOrUnknown(collection: AggregateCollection, failure: RuntimeException): AppendOutcome =
+        if (MongoFailures.wroteNothing(failure)) {
+            AppendOutcome.Unwritable(MongoFailures.translate(failure))
+        } else {
+            unknown(collection, failure)
         }
 
     /**

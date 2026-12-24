@@ -25,7 +25,6 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
-import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
@@ -45,21 +44,29 @@ abstract class CheckpointStoreSpec {
     /** A group of the same service apart from [group]. */
     private fun other(): CheckpointGroup = CheckpointGroup.of(LeaseGroup.of(service, "shop_other"))
 
+    /** Saves [checkpoint] alone in [group]. */
+    private suspend fun CheckpointStore.save(group: CheckpointGroup, checkpoint: Checkpoint) =
+        saveAll(group, listOf(checkpoint))
+
+    /** The position of [subscription]'s checkpoint in [group] for [partition], null when it has none. */
+    private suspend fun CheckpointStore.position(group: CheckpointGroup, subscription: String, partition: Int): Long? =
+        loadCheckpoint(group, subscription, partition)?.position
+
     @Test
-    fun `a subscription without a checkpoint loads null`(): Unit = runBlocking {
-        createStore().load(group, "projection", 0).assert().isNull()
+    fun `a subscription without a checkpoint has none`(): Unit = runBlocking {
+        createStore().loadCheckpoint(group, "projection", 0).assert().isNull()
     }
 
     @Test
     fun `a checkpoint saved at 0 is kept, and saved again changes nothing`(): Unit = runBlocking {
         // A subscription saves its start at once, 0 in an empty partition.
         val store = createStore()
-        store.save(group, "saga", 0, 0)
-        store.load(group, "saga", 0).assert().isEqualTo(0L)
-        store.save(group, "saga", 0, 0)
-        store.load(group, "saga", 0).assert().isEqualTo(0L)
-        store.save(group, "saga", 0, 3)
-        store.load(group, "saga", 0).assert().isEqualTo(3L)
+        store.save(group, Checkpoint.of("saga", 0, 0))
+        store.position(group, "saga", 0).assert().isEqualTo(0L)
+        store.save(group, Checkpoint.of("saga", 0, 0))
+        store.position(group, "saga", 0).assert().isEqualTo(0L)
+        store.save(group, Checkpoint.of("saga", 0, 3))
+        store.position(group, "saga", 0).assert().isEqualTo(3L)
     }
 
     @Test
@@ -67,10 +74,10 @@ abstract class CheckpointStoreSpec {
         runBlocking {
             val store = createStore()
             store.list(group).assert().isEmpty()
-            store.save(group, "saga", 0, 3)
-            store.save(group, "saga", 1, 5)
-            store.save(group, "reactor", 0, 7)
-            store.save(other(), "saga", 0, 9)
+            store.save(group, Checkpoint.of("saga", 0, 3))
+            store.save(group, Checkpoint.of("saga", 1, 5))
+            store.save(group, Checkpoint.of("reactor", 0, 7))
+            store.save(other(), Checkpoint.of("saga", 0, 9))
             store.list(group).assert().containsExactlyInAnyOrder(
                 Checkpoint.of("saga", 0, 3),
                 Checkpoint.of("saga", 1, 5),
@@ -85,25 +92,13 @@ abstract class CheckpointStoreSpec {
         val topic = LeaseGroup.of(service, "topic:wow.sales.order.state")
         val first = CheckpointGroup.of(topic, UUID.randomUUID().toString())
         val second = CheckpointGroup.of(topic, UUID.randomUUID().toString())
-        store.save(first, "Board.onOrder", 0, 7)
-        store.save(second, "Board.onOrder", 0, 2)
-        store.save(CheckpointGroup.of(topic), "Board.onOrder", 0, 1)
-        store.load(first, "Board.onOrder", 0).assert().isEqualTo(7L)
+        store.save(first, Checkpoint.of("Board.onOrder", 0, 7))
+        store.save(second, Checkpoint.of("Board.onOrder", 0, 2))
+        store.save(CheckpointGroup.of(topic), Checkpoint.of("Board.onOrder", 0, 1))
+        store.position(first, "Board.onOrder", 0).assert().isEqualTo(7L)
         store.list(second).assert().containsExactly(Checkpoint.of("Board.onOrder", 0, 2))
         store.list(CheckpointGroup.of(topic)).assert().containsExactly(Checkpoint.of("Board.onOrder", 0, 1))
         store.list(first, "Board.onOrder").assert().containsExactly(Checkpoint.of("Board.onOrder", 0, 7))
-    }
-
-    @Test
-    fun `the checkpoints of a group are checkpoints only, an incarnation recorded adding none`(): Unit = runBlocking {
-        val store = createStore()
-        store.recordIncarnation(base, "first", 1)
-        store.list(group).assert().isEmpty()
-        store.list(CheckpointGroup.of(base, "first")).assert().isEmpty()
-        store.load(group, "first", 0).assert().isNull()
-        store.save(group, "saga", 0, 3)
-        store.list(group).assert().containsExactly(Checkpoint.of("saga", 0, 3))
-        store.incarnations(base).assert().containsExactly(RecordedIncarnation.of("first", 1))
     }
 
     @Test
@@ -120,81 +115,117 @@ abstract class CheckpointStoreSpec {
             CheckpointGroup.of(LeaseGroup.of(service + "a/b", "c")),
             CheckpointGroup.of(LeaseGroup.of("", "$service/shop")),
         )
-        groups.forEachIndexed { index, each -> store.save(each, "saga", 0, index + 1L) }
+        groups.forEachIndexed { index, each -> store.save(each, Checkpoint.of("saga", 0, index + 1L)) }
         groups.forEachIndexed { index, each ->
-            store.load(each, "saga", 0).assert().isEqualTo(index + 1L)
+            store.position(each, "saga", 0).assert().isEqualTo(index + 1L)
             store.list(each).assert().containsExactly(Checkpoint.of("saga", 0, index + 1L))
             store.list(each, "saga").assert().containsExactly(Checkpoint.of("saga", 0, index + 1L))
         }
     }
 
     @Test
-    fun `an incarnation is recorded once, the first time standing, and listed in recording order with its group's only`():
+    fun `the checkpoints of a lease group are told by incarnation, those under none under the empty name alone`():
         Unit = runBlocking {
         val store = createStore()
-        store.incarnations(base).assert().isEmpty()
-        store.recordIncarnation(base, "z", 1)
-        store.recordIncarnation(base, "m", 3)
-        store.recordIncarnation(base, "a", 2)
-        store.recordIncarnation(base, "z", 9)
-        store.recordIncarnation(base, "y", 5)
-        store.recordIncarnation(base, "x", 5)
-        store.recordIncarnation(LeaseGroup.of(service, "shop_other"), "q", 1)
-        store.recordIncarnation(LeaseGroup.of(service + "_2", "shop"), "r", 1)
-        store.incarnations(base).assert().containsExactly(
-            RecordedIncarnation.of("z", 1),
-            RecordedIncarnation.of("a", 2),
-            RecordedIncarnation.of("m", 3),
-            RecordedIncarnation.of("x", 5),
-            RecordedIncarnation.of("y", 5),
+        store.listByIncarnation(base).assert().isEmpty()
+
+        // One under no incarnation alone is still told under its own key, no named one beside it.
+        store.save(group, Checkpoint.of("saga", 0, 3))
+        store.listByIncarnation(base).assert().isEqualTo(mapOf("" to listOf(Checkpoint.of("saga", 0, 3))))
+
+        val first = CheckpointGroup.of(base, "a")
+        val second = CheckpointGroup.of(base, "b")
+        val ofFirst = listOf(
+            // The same subscription and partition as under none: each incarnation's is its own.
+            Checkpoint.of("saga", 0, 7, leaderEpoch = 2),
+            Checkpoint.of("saga", 1, 0),
+            Checkpoint.of("reactor", 0, 5),
         )
-        store.incarnations(LeaseGroup.of(service, "shop_other")).assert()
-            .containsExactly(RecordedIncarnation.of("q", 1))
-        store.incarnations(LeaseGroup.of(service + "_3", "shop")).assert().isEmpty()
+        store.saveAll(first, ofFirst)
+        store.begin(second, listOf(Checkpoint.of("saga", 0, 0, leaderEpoch = 1)))
+        // An incarnation asked for, and one nothing was saved in, are none it has read.
+        store.list(CheckpointGroup.of(base, "c")).assert().isEmpty()
+        store.saveAll(CheckpointGroup.of(base, "d"), emptyList())
+
+        val kept = store.listByIncarnation(base)
+        kept.keys.assert().containsExactlyInAnyOrder("", "a", "b")
+        kept[""].assert().containsExactly(Checkpoint.of("saga", 0, 3))
+        kept.getValue("a").assert().containsExactlyInAnyOrderElementsOf(ofFirst)
+        kept["b"].assert().containsExactly(Checkpoint.of("saga", 0, 0, leaderEpoch = 1))
+
+        // As they stand now: a checkpoint moved is told where it is.
+        store.save(first, Checkpoint.of("reactor", 0, 9))
+        store.listByIncarnation(base).getValue("a").assert().contains(Checkpoint.of("reactor", 0, 9)).hasSize(3)
     }
 
     @Test
-    fun `an incarnation recorded concurrently is recorded once, at one of the times recorded, with no failure`(): Unit =
+    fun `the checkpoints of a lease group by incarnation are never another group's, nor another service's`(): Unit =
+        runBlocking {
+            // Each would be the same key as another if a store joined the parts into one string, or read them by a
+            // prefix of it, with a '/' or a '#' between them.
+            val store = createStore()
+            val groups = listOf(
+                base,
+                LeaseGroup.of(service + "_2", "shop"),
+                LeaseGroup.of(service, "shop_2"),
+                LeaseGroup.of(service, "shop#i"),
+                LeaseGroup.of(service + "a", "b/c"),
+                LeaseGroup.of(service + "a/b", "c"),
+                LeaseGroup.of("", "$service/shop"),
+            )
+            groups.forEachIndexed { index, each ->
+                store.save(CheckpointGroup.of(each), Checkpoint.of("saga", 0, index + 1L))
+                store.save(CheckpointGroup.of(each, "i"), Checkpoint.of("saga", 0, index + 10L))
+            }
+            groups.forEachIndexed { index, each ->
+                store.listByIncarnation(each).assert().describedAs(each.display).isEqualTo(
+                    mapOf(
+                        "" to listOf(Checkpoint.of("saga", 0, index + 1L)),
+                        "i" to listOf(Checkpoint.of("saga", 0, index + 10L)),
+                    ),
+                )
+            }
+            store.listByIncarnation(LeaseGroup.of(service + "_3", "shop")).assert().isEmpty()
+            store.listByIncarnation(LeaseGroup.of(service, "sho")).assert().isEmpty()
+        }
+
+    @Test
+    fun `the checkpoints saved concurrently in several incarnations are all told, each at its highest`(): Unit =
         runBlocking {
             val store = createStore()
-            val times = (1L..CONCURRENT_SAVES).shuffled()
+            val incarnations = listOf("", "a", "b", "c")
+            // Certain whatever the order: each key's highest position is saved, and a save only moves one forward.
             coroutineScope {
-                times.map { at -> async(Dispatchers.Default) { store.recordIncarnation(base, "c", at) } }.awaitAll()
+                incarnations.flatMap { incarnation ->
+                    (1L..CONCURRENT_BEGINS).map { position ->
+                        async(Dispatchers.Default) {
+                            val batch = (0 until BATCH_PARTITIONS).map { Checkpoint.of("saga", it, position) }
+                            store.saveAll(CheckpointGroup.of(base, incarnation), batch)
+                            // Beside the saves: this one's own is told, and each partition once, however it moves.
+                            val kept = store.listByIncarnation(base)
+                            kept.keys.assert().contains(incarnation)
+                            kept.values.forEach { it.map(Checkpoint::partition).assert().doesNotHaveDuplicates() }
+                        }
+                    }
+                }.awaitAll()
             }
-            val recorded = store.incarnations(base)
-            recorded.map { it.incarnation }.assert().containsExactly("c")
-            recorded.single().recordedAt.assert().isIn(times)
+            val highest = (0 until BATCH_PARTITIONS).map { Checkpoint.of("saga", it, CONCURRENT_BEGINS) }
+            val kept = store.listByIncarnation(base)
+            kept.keys.assert().containsExactlyInAnyOrderElementsOf(incarnations)
+            kept.values.forEach { it.assert().containsExactlyInAnyOrderElementsOf(highest) }
         }
-
-    @Test
-    fun `the incarnations of groups whose service and name would join into one string are each the group's own`():
-        Unit = runBlocking {
-        val store = createStore()
-        val pairs = listOf(
-            LeaseGroup.of(service + "a", "b/c") to LeaseGroup.of(service + "a/b", "c"),
-            LeaseGroup.of("", "$service/shop") to base,
-        )
-        pairs.forEachIndexed { index, (one, other) ->
-            store.recordIncarnation(one, "one-$index", 1)
-            store.recordIncarnation(other, "other-$index", 2)
-        }
-        pairs.forEachIndexed { index, (one, other) ->
-            store.incarnations(one).assert().containsExactly(RecordedIncarnation.of("one-$index", 1))
-            store.incarnations(other).assert().containsExactly(RecordedIncarnation.of("other-$index", 2))
-        }
-    }
 
     @Test
     fun `the checkpoints of a subscription list each of its partitions, and no other subscription's nor group's`():
         Unit = runBlocking {
         val store = createStore()
         store.list(group, "saga").assert().isEmpty()
-        store.save(group, "saga", 0, 3)
-        store.save(group, "saga", 1, 5)
-        store.save(group, "saga", 1, 4)
-        store.save(group, "saga_2", 0, 11)
-        store.save(group, "reactor", 0, 7)
-        store.save(other(), "saga", 0, 9)
+        store.save(group, Checkpoint.of("saga", 0, 3))
+        store.save(group, Checkpoint.of("saga", 1, 5))
+        store.save(group, Checkpoint.of("saga", 1, 4))
+        store.save(group, Checkpoint.of("saga_2", 0, 11))
+        store.save(group, Checkpoint.of("reactor", 0, 7))
+        store.save(other(), Checkpoint.of("saga", 0, 9))
         store.list(group, "saga").assert()
             .containsExactlyInAnyOrder(Checkpoint.of("saga", 0, 3), Checkpoint.of("saga", 1, 5))
         store.list(group, "reactor").assert().containsExactly(Checkpoint.of("reactor", 0, 7))
@@ -204,29 +235,29 @@ abstract class CheckpointStoreSpec {
     @Test
     fun `a checkpoint only moves forward`(): Unit = runBlocking {
         val store = createStore()
-        store.save(group, "projection", 0, 10)
-        store.load(group, "projection", 0).assert().isEqualTo(10L)
-        store.save(group, "projection", 0, 4)
-        store.load(group, "projection", 0).assert().isEqualTo(10L)
-        store.save(group, "projection", 0, 10)
-        store.load(group, "projection", 0).assert().isEqualTo(10L)
-        store.save(group, "projection", 0, 11)
-        store.load(group, "projection", 0).assert().isEqualTo(11L)
+        store.save(group, Checkpoint.of("projection", 0, 10))
+        store.position(group, "projection", 0).assert().isEqualTo(10L)
+        store.save(group, Checkpoint.of("projection", 0, 4))
+        store.position(group, "projection", 0).assert().isEqualTo(10L)
+        store.save(group, Checkpoint.of("projection", 0, 10))
+        store.position(group, "projection", 0).assert().isEqualTo(10L)
+        store.save(group, Checkpoint.of("projection", 0, 11))
+        store.position(group, "projection", 0).assert().isEqualTo(11L)
     }
 
     @Test
     fun `checkpoints are kept per group, subscription and partition`(): Unit = runBlocking {
         val store = createStore()
         val other = other()
-        store.save(group, "projection", 0, 1)
-        store.save(group, "projection", 1, 2)
-        store.save(group, "saga", 0, 3)
-        store.save(other, "projection", 0, 4)
-        store.load(group, "projection", 0).assert().isEqualTo(1L)
-        store.load(group, "projection", 1).assert().isEqualTo(2L)
-        store.load(group, "saga", 0).assert().isEqualTo(3L)
-        store.load(other, "projection", 0).assert().isEqualTo(4L)
-        store.load(other, "saga", 0).assert().isNull()
+        store.save(group, Checkpoint.of("projection", 0, 1))
+        store.save(group, Checkpoint.of("projection", 1, 2))
+        store.save(group, Checkpoint.of("saga", 0, 3))
+        store.save(other, Checkpoint.of("projection", 0, 4))
+        store.position(group, "projection", 0).assert().isEqualTo(1L)
+        store.position(group, "projection", 1).assert().isEqualTo(2L)
+        store.position(group, "saga", 0).assert().isEqualTo(3L)
+        store.position(other, "projection", 0).assert().isEqualTo(4L)
+        store.position(other, "saga", 0).assert().isNull()
     }
 
     @Test
@@ -235,19 +266,19 @@ abstract class CheckpointStoreSpec {
         val positions = (1L..CONCURRENT_SAVES).shuffled()
         coroutineScope {
             positions.map { position ->
-                async(Dispatchers.Default) { store.save(group, "projection", 0, position) }
+                async(Dispatchers.Default) { store.save(group, Checkpoint.of("projection", 0, position)) }
             }.awaitAll()
         }
-        store.load(group, "projection", 0).assert().isEqualTo(CONCURRENT_SAVES)
+        store.position(group, "projection", 0).assert().isEqualTo(CONCURRENT_SAVES)
     }
 
     @Test
-    fun `saving several checkpoints at once saves each as a save would`(): Unit = runBlocking {
+    fun `saving several checkpoints at once moves each on its own`(): Unit = runBlocking {
         val store = createStore()
         val other = other()
-        store.save(group, "projection", 0, 10)
-        store.save(group, "saga", 1, 5)
-        store.save(other, "projection", 0, 1)
+        store.save(group, Checkpoint.of("projection", 0, 10))
+        store.save(group, Checkpoint.of("saga", 1, 5))
+        store.save(other, Checkpoint.of("projection", 0, 1))
         store.saveAll(group, emptyList())
         store.saveAll(
             group,
@@ -259,44 +290,44 @@ abstract class CheckpointStoreSpec {
                 Checkpoint.of("projection", 1, 3), // new
             ),
         )
-        store.load(group, "projection", 0).assert().isEqualTo(10L)
-        store.load(group, "saga", 1).assert().isEqualTo(5L)
-        store.load(group, "saga", 0).assert().isEqualTo(0L)
-        store.load(group, "saga", 2).assert().isEqualTo(7L)
-        store.load(group, "projection", 1).assert().isEqualTo(3L)
-        store.load(other, "projection", 0).assert().isEqualTo(1L)
+        store.position(group, "projection", 0).assert().isEqualTo(10L)
+        store.position(group, "saga", 1).assert().isEqualTo(5L)
+        store.position(group, "saga", 0).assert().isEqualTo(0L)
+        store.position(group, "saga", 2).assert().isEqualTo(7L)
+        store.position(group, "projection", 1).assert().isEqualTo(3L)
+        store.position(other, "projection", 0).assert().isEqualTo(1L)
         store.saveAll(group, listOf(Checkpoint.of("projection", 0, 11), Checkpoint.of("saga", 2, 6)))
-        store.load(group, "projection", 0).assert().isEqualTo(11L)
-        store.load(group, "saga", 2).assert().isEqualTo(7L)
+        store.position(group, "projection", 0).assert().isEqualTo(11L)
+        store.position(group, "saga", 2).assert().isEqualTo(7L)
     }
 
     @Test
     fun `a checkpoint persists leader epoch, advances monotonically, and fences lower epochs`(): Unit = runBlocking {
         val store = createStore()
         // First saved without an epoch, then epoch 0 recorded at the same position.
-        store.save(group, "projection", 0, 10)
+        store.save(group, Checkpoint.of("projection", 0, 10))
         store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 10, null))
-        store.save(group, "projection", 0, 10, leaderEpoch = 0)
+        store.save(group, Checkpoint.of("projection", 0, 10, leaderEpoch = 0))
         store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 10, 0))
 
         // Higher epoch at same position advances; higher position with higher epoch advances.
-        store.save(group, "projection", 0, 10, leaderEpoch = 2)
+        store.save(group, Checkpoint.of("projection", 0, 10, leaderEpoch = 2))
         store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 10, 2))
-        store.save(group, "projection", 0, 15, leaderEpoch = 3)
+        store.save(group, Checkpoint.of("projection", 0, 15, leaderEpoch = 3))
         store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 15, 3))
 
         // Epoch fence: a lower leader epoch is ignored even at a higher or equal position.
-        store.save(group, "projection", 0, 99, leaderEpoch = 2)
+        store.save(group, Checkpoint.of("projection", 0, 99, leaderEpoch = 2))
         store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 15, 3))
-        store.save(group, "projection", 0, 15, leaderEpoch = 1)
+        store.save(group, Checkpoint.of("projection", 0, 15, leaderEpoch = 1))
         store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 15, 3))
 
         // Lower position with higher epoch is also ignored (position never regresses).
-        store.save(group, "projection", 0, 12, leaderEpoch = 5)
+        store.save(group, Checkpoint.of("projection", 0, 12, leaderEpoch = 5))
         store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 15, 3))
 
         // Advancing position with null epoch preserves the stored leader epoch.
-        store.save(group, "projection", 0, 20, leaderEpoch = null)
+        store.save(group, Checkpoint.of("projection", 0, 20, leaderEpoch = null))
         store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 20, 3))
         store.list(group).assert().containsExactly(Checkpoint.of("projection", 0, 20, 3))
         store.list(group, "projection").assert().containsExactly(Checkpoint.of("projection", 0, 20, 3))
@@ -350,7 +381,7 @@ abstract class CheckpointStoreSpec {
             }.awaitAll()
         }
         (0 until BATCH_PARTITIONS).forEach {
-            store.load(group, "projection", it).assert().isEqualTo(CONCURRENT_SAVES)
+            store.position(group, "projection", it).assert().isEqualTo(CONCURRENT_SAVES)
         }
     }
 
@@ -367,7 +398,7 @@ abstract class CheckpointStoreSpec {
         store.list(group).assert().containsExactlyInAnyOrderElementsOf(first)
         store.list(other()).assert().isEmpty()
         // Checkpoints as any other from then on.
-        store.save(group, "saga", 1, 4, leaderEpoch = 1)
+        store.save(group, Checkpoint.of("saga", 1, 4, leaderEpoch = 1))
         store.loadCheckpoint(group, "saga", 1).assert().isEqualTo(Checkpoint.of("saga", 1, 4, 1))
     }
 
@@ -380,9 +411,9 @@ abstract class CheckpointStoreSpec {
                 Checkpoint.of("behind", 0, 10, leaderEpoch = 4),
                 Checkpoint.of("same", 0, 10),
             )
-            standing.forEach { store.save(group, it.subscription, it.partition, it.position, it.leaderEpoch) }
+            store.saveAll(group, standing)
             // Another group's of the same names tells nothing here.
-            store.save(other(), "new", 0, 99)
+            store.save(other(), Checkpoint.of("new", 0, 99))
             store.begin(
                 group,
                 listOf(
@@ -394,7 +425,7 @@ abstract class CheckpointStoreSpec {
                 ),
             ).assert().containsExactlyInAnyOrderElementsOf(standing + Checkpoint.of("new", 0, 2))
             store.list(group).assert().containsExactlyInAnyOrderElementsOf(standing + Checkpoint.of("new", 0, 2))
-            store.load(other(), "new", 0).assert().isEqualTo(99L)
+            store.position(other(), "new", 0).assert().isEqualTo(99L)
             // Asked again, as after an answer lost: what stands, though every one asked is another.
             store.begin(group, listOf(Checkpoint.of("new", 0, 8), Checkpoint.of("same", 0, 0)))
                 .assert().containsExactlyInAnyOrder(Checkpoint.of("new", 0, 2), Checkpoint.of("same", 0, 10))
@@ -404,9 +435,9 @@ abstract class CheckpointStoreSpec {
     fun `only the checkpoints asked are answered, though others share their subscriptions and partitions`(): Unit =
         runBlocking {
             val store = createStore()
-            store.save(group, "saga", 0, 1)
-            store.save(group, "projection", 1, 2)
-            store.save(group, "reactor", 0, 3)
+            store.save(group, Checkpoint.of("saga", 0, 1))
+            store.save(group, Checkpoint.of("projection", 1, 2))
+            store.save(group, Checkpoint.of("reactor", 0, 3))
             val asked = listOf(Checkpoint.of("saga", 1, 0), Checkpoint.of("projection", 0, 0))
             store.begin(group, asked).assert().containsExactlyInAnyOrderElementsOf(asked)
         }
@@ -488,7 +519,7 @@ abstract class CheckpointStoreSpec {
         coroutineScope {
             (1L..CONCURRENT_BEGINS).flatMap { position ->
                 listOf(
-                    async(Dispatchers.Default) { store.save(group, "saga", 0, position) },
+                    async(Dispatchers.Default) { store.save(group, Checkpoint.of("saga", 0, position)) },
                     async(Dispatchers.Default) {
                         // What stood when it was answered: a position one of the saves, or this one, stored.
                         store.begin(group, listOf(Checkpoint.of("saga", 0, 0))).single().position
@@ -498,7 +529,7 @@ abstract class CheckpointStoreSpec {
                 )
             }.awaitAll()
         }
-        store.load(group, "saga", 0).assert().isEqualTo(CONCURRENT_BEGINS)
+        store.position(group, "saga", 0).assert().isEqualTo(CONCURRENT_BEGINS)
     }
 
     protected companion object {

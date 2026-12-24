@@ -443,7 +443,7 @@ class KernelLogReadTimeoutTest {
     @Test
     fun `snapshot loads observe SnapshotLoaded duration across hit, miss, timed-out, skipped and failed`() = runTest {
         val store = InMemorySnapshotStore().apply { save(snapshotOf(ref)) }
-        val tolerant = kernel(backing, snapshots = store).tolerant(store)
+        val tolerant = kernel(backing, snapshots = store).tolerant(store) { cartModel }
         tolerant.load(ref).assert().isNotNull()
         tolerant.load(ref2).assert().isNull()
         tolerant.loadAll(listOf(ref, ref2)).keys.assert().containsExactly(ref)
@@ -464,7 +464,8 @@ class KernelLogReadTimeoutTest {
                     else -> throw IllegalStateException("down")
                 }
         }
-        val faultTolerant = kernel(backing, snapshots = failing, snapshotTimeout = 1.seconds).tolerant(failing)
+        val faultTolerant =
+            kernel(backing, snapshots = failing, snapshotTimeout = 1.seconds).tolerant(failing) { cartModel }
         faultTolerant.load(ref).assert().isNull()
         faultTolerant.loadAll(listOf(ref)).assert().isEmpty()
         failing.mode = "skip"
@@ -501,15 +502,15 @@ class KernelLogReadTimeoutTest {
             }
         }
         val reads = SnapshotTailReads(backing, { reader }, observer, timeout = 1.seconds)
-        val tolerant = kernel(backing).tolerant(InMemorySnapshotStore())
-        reads.read(ref, tolerant, 0)?.snapshot.assert().isNotNull()
+        val tolerant = TolerantSnapshots(InMemorySnapshotStore(), observer)
+        reads.read(ref, tolerant, 0) { false }?.snapshot.assert().isNotNull()
         mode = "miss"
-        reads.read(ref, tolerant, 0)?.snapshot.assert().isNull()
+        reads.read(ref, tolerant, 0) { false }?.snapshot.assert().isNull()
         mode = "timeout"
-        reads.read(ref, tolerant, 0).assert().isNull()
+        reads.read(ref, tolerant, 0) { false }.assert().isNull()
         mode = "fail"
         // Falls back to apart (tolerant.load records MISS after the reader's FAILED).
-        reads.read(ref, tolerant, 0).assert().isNull()
+        reads.read(ref, tolerant, 0) { false }.assert().isNull()
 
         loadedEvents.map { it.outcome }.assert().containsExactly(
             Outcome.HIT,

@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.clickhouse.query
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -34,6 +38,7 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.clickhouse.sink.ClickHouseSink
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkIntegrationTest
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinks
@@ -61,6 +66,7 @@ import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import java.math.BigDecimal
 import java.time.Instant
 
@@ -263,5 +269,72 @@ class StateFlatDatasetTest {
             cursor = page.nextCursor
         } while (cursor != null && ids.size < 10)
         ids.assert().containsExactly("order-1", "order-2", "order-3")
+    }
+
+    @Test
+    fun `running the CREATE OR REPLACE VIEW statement from the superseded warning restores note reads and clears health`(): Unit =
+        runBlocking {
+            val rollbackDb = "wow_flat_rollback"
+            ClickHouseContainers.execute("DROP DATABASE IF EXISTS $rollbackDb")
+            ClickHouseContainers.execute("CREATE DATABASE $rollbackDb")
+            val statements = ClientStatements(ClickHouseSinkIntegrationTest.client)
+            val options = ClickHouseSinkOptions(database = rollbackDb)
+            val notedState = SinkFixtures.stateOf(1).replace(""""note":null""", """"note":"rush"""")
+            ClickHouseSinks(statements, SinkFixtures.MANIFEST, options)
+                .sinkOf("shop", "order")
+                .write(listOf(SinkFixtures.recordOf(version = 1, state = notedState)))
+
+            // v2 drops `note` from the state schema and replaces `_state_flat`.
+            @Suppress("UNCHECKED_CAST")
+            val properties = SinkFixtures.ORDER_STATE_SCHEMA["properties"] as Map<String, Any?>
+            val v2Manifest = SinkFixtures.MANIFEST.copyWith(
+                defs = mapOf("OrderState" to SinkFixtures.ORDER_STATE_SCHEMA + ("properties" to (properties - "note"))),
+            )
+            ClickHouseSinks(statements, v2Manifest, options).sinkOf("shop", "order").prepare()
+
+            // Roll back to v1: sink reports missing `note` in health and logs the exact CREATE OR REPLACE VIEW repair.
+            val rolledBack = ClickHouseSinks(statements, SinkFixtures.MANIFEST, options).sinkOf("shop", "order")
+            val warnings = captureSinkWarnings { rolledBack.prepare() }
+
+            @Suppress("UNCHECKED_CAST")
+            val flatView = rolledBack.healthIssues()[ClickHouseSink.FLAT_VIEW_ISSUE] as Map<String, Any?>
+            flatView["view"].assert().isEqualTo("$rollbackDb.shop__order__state_flat")
+            @Suppress("UNCHECKED_CAST")
+            (flatView["missingColumns"] as List<String>).assert().containsExactly("note")
+
+            val warning = warnings.first { "CREATE OR REPLACE VIEW" in it }
+            val repairSql = warning.substring(warning.indexOf("CREATE OR REPLACE VIEW"))
+            repairSql.assert().doesNotContain("DROP VIEW")
+
+            // Execute the exact statement from the warning log, verify `note` reads again, and recheck health.
+            ClickHouseContainers.execute(repairSql)
+            val repairedTarget = DatasetTarget(
+                dataset,
+                ClickHouseDatasetBindings(ClickHouseContainers.client, ClickHouseDatasetOptions(database = rollbackDb)),
+            )
+            val rows = repairedTarget.backend.list(
+                QueryAdmission.Trusted.list(
+                    ListQuery(MatchAllFilter, projection = Projection(include = listOf(QueryField("note")))),
+                    repairedTarget.schema(),
+                ),
+            ).toList()
+            rows.single().get("note").stringValue().assert().isEqualTo("rush")
+
+            val nextCheck = ClickHouseSinks(statements, SinkFixtures.MANIFEST, options).sinkOf("shop", "order")
+            nextCheck.prepare()
+            nextCheck.healthIssues().assert().isEmpty()
+            ClickHouseContainers.execute("DROP DATABASE IF EXISTS $rollbackDb")
+        }
+
+    private suspend fun captureSinkWarnings(block: suspend () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.clickhouse.sink") as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
     }
 }

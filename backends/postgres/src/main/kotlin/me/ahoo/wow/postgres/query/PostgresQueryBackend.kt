@@ -78,7 +78,7 @@ class PostgresQueryBackend internal constructor(
     private val layout: PostgresQueryLayout = PostgresQueryLayout.SNAPSHOT,
     /**
      * Asked when a read finds the table missing, before it is answered as empty: it throws the refusal of a table that
-     * was removed, and returns for one that does not exist yet.
+     * was removed, or that the store holds where the read did not see it, and returns for one that does not exist yet.
      */
     private val missed: () -> Unit = {},
 ) : QueryBackend {
@@ -242,16 +242,46 @@ class PostgresQueryBackend internal constructor(
         /** PostgreSQL's SQLSTATE of a value out of its type's range: a `float8` that overflows or underflows. */
         const val NUMERIC_VALUE_OUT_OF_RANGE = "22003"
 
+        /** PostgreSQL's SQLSTATE of invalid input syntax for a type (raised by our guarded non-finite check). */
+        const val INVALID_TEXT_REPRESENTATION = "22P02"
+
+        private const val NON_FINITE_PREFIX = "<<WOW_NON_FINITE:"
+        private const val NON_FINITE_SUFFIX = ":WOW_NON_FINITE>>"
+        private val NON_FINITE_MESSAGE = Regex(
+            "${Regex.escape(NON_FINITE_PREFIX)}(.+?)${Regex.escape(NON_FINITE_SUFFIX)}",
+        )
+
+        /** Whether [expression] (a float4/float8 SQL expression) holds `NaN`, `+Infinity`, or `-Infinity`. */
+        fun nonFiniteFloatSql(expression: String): String =
+            "(($expression)::float8 IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8))"
+
+        /**
+         * A SQL boolean expression that raises SQLSTATE `22P02` carrying [message] when evaluated; [runtimeToken] must
+         * be a non-constant SQL expression (such as a column or `count(*)`) so PostgreSQL never constant-folds the cast.
+         */
+        fun nonFiniteFailSql(message: String, runtimeToken: String): String {
+            val literal = "'${"$NON_FINITE_PREFIX$message$NON_FINITE_SUFFIX".replace("'", "''")}'"
+            return "(($literal || ($runtimeToken)::text)::integer = 0)"
+        }
+
+        /** Extracts the named non-finite refusal from a `22P02` failure, or null when [error] is another failure. */
+        fun nonFiniteMessageOf(error: SQLException): String? {
+            if (error.sqlState != INVALID_TEXT_REPRESENTATION) return null
+            return error.message?.let { NON_FINITE_MESSAGE.find(it)?.groupValues?.get(1) }
+        }
+
         /**
          * [error] of a query's statement as the query fails: cancelled at its [timeout], the core's
          * [StorageTimeoutException]; a computed value out of a double's range (a `float8` overflow or underflow, which
-         * PostgreSQL raises where the other backends answer no value, or 0), a [QueryOutOfRangeException]; anything else
-         * as every statement's ([PostgresFailures.translate]). A write's out-of-range value stays the store's refusal.
+         * PostgreSQL raises where the other backends answer no value, or 0), a [QueryOutOfRangeException]; a guarded
+         * non-finite float refusal, its named [QueryExecutionException]; anything else as every statement's
+         * ([PostgresFailures.translate]). A write's out-of-range value stays the store's refusal.
          */
         fun queryFailure(error: SQLException, timeout: Duration?): Exception = when {
             timeout != null && error.sqlState == QUERY_CANCELED -> StorageTimeoutException(timeout, error)
             error.sqlState == NUMERIC_VALUE_OUT_OF_RANGE -> QueryOutOfRangeException(error)
-            else -> PostgresFailures.translate(error)
+            else -> nonFiniteMessageOf(error)?.let { QueryExecutionException(it, error) }
+                ?: PostgresFailures.translate(error)
         }
         private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 

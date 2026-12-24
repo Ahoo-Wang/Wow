@@ -254,7 +254,7 @@
       "description" : "A data source of the warehouse: a Wow table or an analyst's table, its scope and its sensitivity",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.source",
-        "fingerprint" : "7a4a0a0b4bfe0847"
+        "fingerprint" : "a023539636a2bd99"
       },
       "snapshot" : {
         "enabled" : true
@@ -546,6 +546,22 @@
         "processor" : "DatasetPublicationNotifierReactor",
         "name" : "onRolledBack"
       },
+      "start" : "end"
+    }, {
+      "name" : "DatasetRecompilation.onDatasetPublished",
+      "kind" : "saga",
+      "source" : {
+        "context" : "analytics-catalog",
+        "aggregates" : [ "dataset" ],
+        "events" : [ "DatasetPublished" ]
+      },
+      "function" : {
+        "kind" : "saga",
+        "context" : "analytics-catalog",
+        "processor" : "DatasetRecompilation",
+        "name" : "onDatasetPublished"
+      },
+      "derives" : [ "analytics-catalog.dataset.RecompileDataset" ],
       "start" : "end"
     }, {
       "name" : "DatasetRecompilation.onSourceChanged",
@@ -917,7 +933,7 @@
   }, {
     "code" : "wow.query.dataset-unavailable",
     "status" : 409,
-    "description" : "The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store."
+    "description" : "The dataset or model is served but cannot be queried now, for the reason the problem names: it needs revision, its snapshots, events index or sink tables were removed from their store, or the store's query-data-source does not see its table."
   }, {
     "code" : "wow.query.indexes-unsettled",
     "status" : 409,
@@ -2221,6 +2237,12 @@
             "type" : "string"
           }
         },
+        "describedColumns" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.SourceColumn"
+          }
+        },
         "engine" : {
           "type" : "string"
         },
@@ -2293,6 +2315,12 @@
           "enum" : [ "DRAFT", "REVIEWED", "ADOPTED" ],
           "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceStatus"
         },
+        "supersededFingerprints" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
         "table" : {
           "type" : "string"
         },
@@ -2309,7 +2337,7 @@
           "type" : "boolean"
         }
       },
-      "required" : [ "approved", "claimed", "columns", "connection", "database", "declaredPaths", "engine", "enrichmentLost", "exists", "governedBy", "kind", "missing", "pending", "references", "refusals", "reviewedColumns", "sensitivity", "status", "table", "tableEngine", "tableUuid", "tenantless" ],
+      "required" : [ "approved", "claimed", "columns", "connection", "database", "declaredPaths", "describedColumns", "engine", "enrichmentLost", "exists", "governedBy", "kind", "missing", "pending", "references", "refusals", "reviewedColumns", "sensitivity", "status", "supersededFingerprints", "table", "tableEngine", "tableUuid", "tenantless" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.domain.source.SourceState"
     },
     "analytics-catalog.source.ApproveSensitivityChange" : {
@@ -2567,6 +2595,12 @@
             "type" : "string"
           }
         },
+        "describedColumns" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.SourceColumn"
+          }
+        },
         "engine" : {
           "type" : "string"
         },
@@ -2599,6 +2633,12 @@
         },
         "spaceColumn" : {
           "type" : [ "string", "null" ]
+        },
+        "supersededFingerprints" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
         },
         "table" : {
           "type" : "string"
@@ -2644,6 +2684,12 @@
           "type" : "array",
           "items" : {
             "type" : "string"
+          }
+        },
+        "tightened" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.FieldSensitivity"
           }
         }
       },

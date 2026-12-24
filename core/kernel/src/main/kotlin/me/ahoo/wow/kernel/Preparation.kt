@@ -147,7 +147,7 @@ internal class Preparation(
     ): Decision = if (bound == null) {
         decide()
     } else {
-        AttemptWatch.watched(bound) { decide() }
+        AttemptWatch.watched(bound, bound.nanos) { decide() }
             ?: throw DecideTimeoutException.bound(command.body.javaClass, bound.timeout)
     }
 

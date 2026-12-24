@@ -18,6 +18,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.dataset.AggregateLogPresence
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetConfig
 import me.ahoo.wow.query.dataset.QueryDatasetProvider
@@ -25,6 +26,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.toJavaDuration
 
@@ -72,7 +74,15 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
         val client = clientOf()
         return Closing.onFailure(listOf(client)) {
             val options = optionsOf(config)
-            val bindings = ClickHouseDatasetBindings(client.client, options, sourcesOf(config, options))
+            val sinkCheckpoints = SinkCheckpoints::class.java.takeIf(config.resources::has)
+                ?.let { config.resources.resource(it, null, config.key) }
+            val bindings = ClickHouseDatasetBindings(
+                client.client,
+                options,
+                sourcesOf(config, options),
+                logsOf(config),
+                sinkCheckpoints,
+            )
             if (client.owned) OwnedClientBindings(bindings, client) else bindings
         }
     }
@@ -92,6 +102,13 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
                     "its table, and any other is unavailable."
             }
             QueryDatasetSources.NONE
+        }
+
+    private fun logsOf(config: QueryDatasetConfig): AggregateLogPresence =
+        if (config.resources.has(AggregateLogPresence::class.java)) {
+            config.resources.resource(AggregateLogPresence::class.java, null, config.key)
+        } else {
+            AggregateLogPresence.NONE
         }
 
     /** The dataset options [config] gives: its database, metadata TTL, offset window bound and statements' settings. */

@@ -393,6 +393,33 @@ public abstract class me/ahoo/wow/query/tck/QueryIndexManagementSpec : me/ahoo/w
 	public final fun validate should answer what is missing, building and dropping nothing ()V
 }
 
+public abstract class me/ahoo/wow/query/tck/RemovedSnapshotTableSpec : me/ahoo/wow/query/tck/SnapshotQueryFixtures {
+	public fun <init> ()V
+	public final fun a query of a table never made should be answered as empty, recording none ()V
+	public final fun a query of a table that stands should be answered as empty when it finds nothing ()V
+	protected fun binding (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/query/backend/QueryBackendBinding;
+	protected final fun failed (Lme/ahoo/wow/query/tck/SnapshotQueryFixtures$Fixture;Ljava/lang/String;Lkotlin/jvm/functions/Function3;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected fun getRefusing ()Ljava/util/Set;
+	protected final fun laterFormat (Lme/ahoo/wow/query/tck/SnapshotQueryFixtures$Fixture;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected abstract fun open (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/spi/store/Store;
+	protected abstract fun openUnused ()Lme/ahoo/wow/spi/store/Store;
+	protected final fun queriesOf (Lme/ahoo/wow/spi/store/Store;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected abstract fun record (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected abstract fun recordLater (Lme/ahoo/wow/spi/store/Store;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected final fun refused (Lme/ahoo/wow/query/tck/SnapshotQueryFixtures$Fixture;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun refused$default (Lme/ahoo/wow/query/tck/RemovedSnapshotTableSpec;Lme/ahoo/wow/query/tck/SnapshotQueryFixtures$Fixture;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	protected abstract fun remove (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected fun store (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected abstract fun structures (Lme/ahoo/wow/spi/store/Store;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun the queries that refused a removed table should answer it once it is filled again ()V
+	public final fun under auto a query of a table removed under its record should be refused ()V
+	public final fun under none a query of a database no store used should be answered as empty, making nothing ()V
+	public final fun under none a query of a table another node recorded removed should be refused, the record unchanged ()V
+	public final fun under none a query of a table removed under its record should be refused, the record unchanged ()V
+	public final fun under none a query should be refused while the registry is of a later format, never answered as empty ()V
+	public final fun under validate a query of a table removed under its record should be refused ()V
+}
+
 public final class me/ahoo/wow/query/tck/SemanticCase {
 	public fun <init> (Ljava/lang/String;Lme/ahoo/wow/query/tck/SemanticShape;Ljava/util/Set;Lkotlin/jvm/functions/Function1;)V
 	public final fun filter (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;

@@ -43,6 +43,7 @@ import me.ahoo.wow.mongo.subscription.MongoCheckpointStore
 import me.ahoo.wow.mongo.subscription.MongoLeaseStore
 import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
@@ -51,7 +52,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Under `ddl: none` the unique keys are looked for before a write that may insert into a collection (#7545), and only
- * then: a node's start, a read, a cancel and a find check nothing, as on any other mode, so a type that never wrote
+ * then: a node's start, a read, a cancel and a find look for none, as on any other mode, so a type that never wrote
  * needs no collection; a write refused for its keys leaves no record in the registries; and the listing keeps to the
  * bound of the call that makes it.
  */
@@ -118,9 +119,7 @@ class MongoNoneWritesOnlyTest {
             val database = newDatabase()
             val context = MongoLogFixture.newContext("none")
             val log = log(database, context, Ddl.NONE)
-            assertThrownBy<IllegalStateException> {
-                runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
-            }
+            log.append(stream(AggregateType(context, ORDER).ref("t", "a"))).unwritten<IllegalStateException>()
             val timers = timers(database, context, Ddl.NONE)
             assertThrownBy<IllegalStateException> {
                 runBlocking { timers.put(timer(AggregateType(context, ORDER).ref("t", "o-1"))) }
@@ -145,7 +144,7 @@ class MongoNoneWritesOnlyTest {
             boundsOfListing(acquired).single().assert().isNotNull().isPositive()
                 .isLessThanOrEqualTo(TTL.inWholeMilliseconds)
             val saved = CountedMongo.begin()
-            checkpoints.save(CheckpointGroup.of(LeaseGroup.of("svc", "g")), "s", 0, 5)
+            checkpoints.saveAll(CheckpointGroup.of(LeaseGroup.of("svc", "g")), listOf(Checkpoint.of("s", 0, 5)))
             boundsOfListing(saved).single().assert().isNotNull().isGreaterThan(TTL.inWholeMilliseconds)
                 .isLessThanOrEqualTo(TIMEOUT.inWholeMilliseconds)
         }

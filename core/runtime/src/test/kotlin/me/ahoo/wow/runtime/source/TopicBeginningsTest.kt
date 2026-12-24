@@ -137,7 +137,7 @@ class TopicBeginningsTest {
         it.start(setOf(0))
     }
 
-    private suspend fun checkpoint(): Long? = checkpoints.load(GROUP, NAME, 0)
+    private suspend fun checkpoint(): Long? = checkpoints.loadCheckpoint(GROUP, NAME, 0)?.position
 
     @ParameterizedTest
     @EnumSource(Read::class)
@@ -250,7 +250,7 @@ class TopicBeginningsTest {
         eventually { source.asked.get() >= asked + 2 }
         source.gaps.assert().isEmpty()
         source.undescribed = null
-        eventually { checkpoints.load(GROUP, ADDED, 0) == 5L && source.gaps.size >= 3 }
+        eventually { checkpoints.loadCheckpoint(GROUP, ADDED, 0)?.position == 5L && source.gaps.size >= 3 }
 
         // What was deleted after the first one's checkpoint is its loss: it stays before it.
         source.gaps.toSet().assert().containsExactly(0L)
@@ -294,7 +294,7 @@ class TopicBeginningsTest {
 
         source.undescribed = null
         start(read, listOf(NAME, ADDED), from)
-        eventually { checkpoint() == 5L && checkpoints.load(GROUP, ADDED, 0) == 5L }
+        eventually { checkpoint() == 5L && checkpoints.loadCheckpoint(GROUP, ADDED, 0)?.position == 5L }
 
         handled.assert().containsExactlyInAnyOrder(0L, 1L, 2L, 3L, 4L)
     }
@@ -320,7 +320,7 @@ class TopicBeginningsTest {
         start(Read.STREAM, names)
 
         source.asked.get().assert().isEqualTo(1)
-        names.map { checkNotNull(checkpoints.load(GROUP, it, 0)) >= 3L }.assert().containsOnly(true)
+        names.map { checkNotNull(checkpoints.loadCheckpoint(GROUP, it, 0)?.position) >= 3L }.assert().containsOnly(true)
     }
 
     @ParameterizedTest

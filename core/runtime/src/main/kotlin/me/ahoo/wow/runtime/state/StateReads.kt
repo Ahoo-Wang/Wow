@@ -143,8 +143,8 @@ interface StateReads {
  *   ([me.ahoo.wow.spi.log.VersionPages.SIZE] streams). A rebuild of a page or less is one statement, as the executor's
  *   own load of a state on a cache miss, and does not run inside it.
  *
- * Background replays (the access walk's) also ask whether that store's writes are pressed ([pressed]), and give way
- * while they are.
+ * Background replays (the access walk's, and that of a single snapshot written again) run inside it too, and also ask
+ * whether that store's writes are pressed ([pressed]), to give way while they are.
  */
 @InternalWowApi
 interface ReplayGate {
@@ -226,7 +226,8 @@ data class EventView(val name: String, val revision: Int, val body: JsonNode) {
  *
  * A snapshot behind the log's head is the latest state as it is: the snapshot is the read model, which the default
  * wait (`SNAPSHOT`) has caught up before a command's answer. One that says it was computed without a field of its
- * events that this node reads ([lacksFields]) is taken as none. A read that asks for a minimum version
+ * events that this node reads ([lacksFields]) is given up as the [Kernel] gives it up, which has it written again,
+ * and the log replayed. A read that asks for a minimum version
  * ([latest] of a version) catches a lagging snapshot up with the log instead, under [gate] and
  * [maxReplay] too, and waits at most [minVersionWait] for a version not committed yet; [caughtUp] catches it up
  * once, and does not wait. An aggregate whose model [registry] does
@@ -253,7 +254,17 @@ class KernelStateReads(
     @InternalWowApi
     class ContextReads(val kernel: Kernel, val snapshots: SnapshotStore)
 
-    override suspend fun latest(ref: AggregateRef): Snapshot<JsonNode>? = latest(ref, gate, maxReplay)
+    /**
+     * The snapshot of [ref], unless an older node computed it without a field this node reads ([Kernel.lacksFields]);
+     * else its log replayed as [caughtUp] replays it.
+     */
+    override suspend fun latest(ref: AggregateRef): Snapshot<JsonNode>? {
+        val reads = contexts[ref.type.context] ?: return null
+        val model = registry.find(ref.type)?.erased() ?: return null
+        val snapshot = reads.snapshots.load(ref)
+        snapshot?.takeUnless { reads.kernel.lacksFields(model, it) }?.let { return it.view(reads.kernel, model) }
+        return caughtUp(reads, model, ref, snapshot)?.view(ref, reads.kernel, model)
+    }
 
     override suspend fun latest(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? {
         require(minVersion >= 1) { "A committed state has a version from 1." }
@@ -266,8 +277,9 @@ class KernelStateReads(
         // The state read last: each poll goes on from it, so a history that is replayed is replayed once.
         var last: CachedState? = null
         while (true) {
-            val candidate = snapshot?.takeIf { it != rejected && !reads.kernel.lacksFields(model, it) }
-            verifiedAt(reads, ref, candidate, minVersion)?.let { return it.view(reads.kernel, model) }
+            val candidate = snapshot?.takeIf { it != rejected }
+            val whole = candidate?.takeUnless { reads.kernel.lacksFields(model, it) }
+            verifiedAt(reads, ref, whole, minVersion)?.let { return it.view(reads.kernel, model) }
             last = last?.let { goneOn(reads, model, ref, it, minVersion) } ?: caughtUp(reads, model, ref, candidate)
             if (last != null && last.version >= minVersion || deadline.hasPassedNow()) {
                 return last?.view(ref, reads.kernel, model)
@@ -330,20 +342,6 @@ class KernelStateReads(
         snapshot: SnapshotRecord?,
     ): CachedState? = gate.replay(ref) {
         bounded { reads.kernel.stateAt(model, ref, Instant.MAX, snapshot, maxReplay) }
-    }
-
-    /**
-     * The snapshot of [ref], unless an older node computed it without a field this node reads
-     * ([Kernel.lacksFields]); else its log replayed under [gate], at most [maxReplay] streams of it.
-     */
-    private suspend fun latest(ref: AggregateRef, gate: ReplayGate, maxReplay: Int): Snapshot<JsonNode>? {
-        val reads = contexts[ref.type.context] ?: return null
-        val model = registry.find(ref.type)?.erased() ?: return null
-        reads.snapshots.load(ref)?.takeUnless { reads.kernel.lacksFields(model, it) }
-            ?.let { return it.view(reads.kernel, model) }
-        return gate.replay(ref) {
-            bounded { reads.kernel.stateAt(model, ref, Instant.MAX, maxReplay = maxReplay) }
-        }?.view(ref, reads.kernel, model)
     }
 
     override suspend fun at(ref: AggregateRef, version: Int): Snapshot<JsonNode>? {

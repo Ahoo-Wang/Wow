@@ -42,6 +42,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.Projection
@@ -554,24 +555,116 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
 
     @TestFactory
     fun `a float that is not finite fails the query that returns it`(): List<DynamicTest> {
+        val onlyId = Projection(include = listOf(QueryField(ID)))
+        val cases = nonFiniteRecordReadCases() + nonFiniteRecordFilterAndSortCases(onlyId)
+        return refusesNotFinite(*cases.toTypedArray()) + nonFiniteSiblingFloatPredicate(onlyId)
+    }
+
+    private fun nonFiniteRecordReadCases(): List<NonFiniteCase> {
         val byId = listOf(Sort(QueryField(ID), Sort.Direction.ASC))
-        return refusesNotFinite(
-            "a list" to { table, filter -> target(table).list(ListQuery(filter)) },
-            "a single record" to { table, filter ->
+        return listOf(
+            NonFiniteCase("a list", FIELD_FINITE_ERROR) { table, filter -> target(table).list(ListQuery(filter)) },
+            NonFiniteCase("a single record", FIELD_FINITE_ERROR) { table, filter ->
                 val target = target(table)
                 val query = SingleQuery(filter, sort = byId)
                 listOfNotNull(target.backend.single(QueryAdmission.Trusted.single(query, target.schema)))
             },
-            "a page" to { table, filter ->
+            NonFiniteCase("a page", FIELD_FINITE_ERROR) { table, filter ->
                 val target = target(table)
                 target.backend.paged(QueryAdmission.Trusted.paged(PagedQuery(filter, sort = byId), target.schema)).list
             },
-            "a cursor ascending" to { table, filter -> walkByScore(table, filter, Sort.Direction.ASC) },
-            "a cursor descending" to { table, filter -> walkByScore(table, filter, Sort.Direction.DESC) },
-            "a stream ascending" to { table, filter -> streamByScore(table, filter, Sort.Direction.ASC) },
-            "a stream descending" to { table, filter -> streamByScore(table, filter, Sort.Direction.DESC) },
+            NonFiniteCase("a cursor ascending", FIELD_FINITE_ERROR) { table, filter ->
+                walkByScore(table, filter, Sort.Direction.ASC)
+            },
+            NonFiniteCase("a cursor descending", FIELD_FINITE_ERROR) { table, filter ->
+                walkByScore(table, filter, Sort.Direction.DESC)
+            },
+            NonFiniteCase("a stream ascending", FIELD_FINITE_ERROR) { table, filter ->
+                streamByScore(table, filter, Sort.Direction.ASC)
+            },
+            NonFiniteCase("a stream descending", FIELD_FINITE_ERROR) { table, filter ->
+                streamByScore(table, filter, Sort.Direction.DESC)
+            },
         )
     }
+
+    private fun nonFiniteRecordFilterAndSortCases(onlyId: Projection): List<NonFiniteCase> {
+        val doubledScore = AggregationExpression.Binary(
+            AggregationExpressionOperator.MULTIPLY,
+            AggregationExpression.Field(SCORE),
+            AggregationExpression.Constant(2.0),
+        )
+        val expectEmpty: (Any?) -> Unit = { (it as List<*>).assert().isEmpty() }
+        return listOf(
+            NonFiniteCase("filter score > 100", FIELD_FINITE_ERROR, expectEmpty) { table, filter ->
+                target(table).list(ListQuery(AndFilter(listOf(filter, GreaterThanFilter(SCORE, 100.0))), onlyId))
+            },
+            NonFiniteCase("filter score < 100", FIELD_FINITE_ERROR) { table, filter ->
+                target(table).list(ListQuery(AndFilter(listOf(filter, LessThanFilter(SCORE, 100.0))), onlyId))
+            },
+            NonFiniteCase("filter score < 100 before non-float conjunct", FIELD_FINITE_ERROR) { table, filter ->
+                target(table).list(ListQuery(AndFilter(listOf(LessThanFilter(SCORE, 100.0), filter)), onlyId))
+            },
+            NonFiniteCase("filter score * 2 > 1", FIELD_FINITE_ERROR) { table, filter ->
+                val expr = ExpressionFilter(doubledScore, ComparisonOperator.GT, 1.0)
+                target(table).list(ListQuery(AndFilter(listOf(filter, expr)), onlyId))
+            },
+            NonFiniteCase(
+                "count where score > 100",
+                FIELD_FINITE_ERROR,
+                expectFinite = { it.assert().isEqualTo(0L) },
+            ) { table, filter ->
+                target(table).count(AndFilter(listOf(filter, GreaterThanFilter(SCORE, 100.0))))
+            },
+            NonFiniteCase("sort score desc limit 1", FIELD_FINITE_ERROR) { table, filter ->
+                target(table).list(ListQuery(filter, onlyId, listOf(Sort(SCORE, Sort.Direction.DESC)), limit = 1))
+            },
+            NonFiniteCase("sort score asc limit 1", FIELD_FINITE_ERROR) { table, filter ->
+                target(table).list(ListQuery(filter, onlyId, listOf(Sort(SCORE, Sort.Direction.ASC)), limit = 1))
+            },
+            NonFiniteCase("or (id = s1 or score > 100)", FIELD_FINITE_ERROR, expectEmpty) { table, filter ->
+                val or = OrFilter(listOf(EqualFilter(QueryField(ID), NOT_FINITE_ID), GreaterThanFilter(SCORE, 100.0)))
+                target(table).list(ListQuery(AndFilter(listOf(filter, or)), onlyId))
+            },
+            NonFiniteCase("or (score > 100 or id = s1)", FIELD_FINITE_ERROR, expectEmpty) { table, filter ->
+                val or = OrFilter(listOf(GreaterThanFilter(SCORE, 100.0), EqualFilter(QueryField(ID), NOT_FINITE_ID)))
+                target(table).list(ListQuery(AndFilter(listOf(filter, or)), onlyId))
+            },
+            NonFiniteCase("nor (id = s1, score > 100)", FIELD_FINITE_ERROR) { table, filter ->
+                val nor = NorFilter(listOf(EqualFilter(QueryField(ID), NOT_FINITE_ID), GreaterThanFilter(SCORE, 100.0)))
+                target(table).list(ListQuery(AndFilter(listOf(filter, nor)), onlyId))
+            },
+        )
+    }
+
+    /** A false float conjunct in `AND` must not hide a sibling float column's stored `NaN` (#10747). */
+    private fun nonFiniteSiblingFloatPredicate(onlyId: Projection): List<DynamicTest> = listOf(
+        DynamicTest.dynamicTest("sibling float AND refuses NaN even when first float predicate is false (#10747)") {
+            val ratio = QueryField("ratio")
+            val table = DatasetTable(
+                name = "sibling_float_nan",
+                columns = listOf(
+                    DatasetColumn(ID, DatasetColumn.Type.STRING),
+                    DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                    DatasetColumn(SCORE.path, DatasetColumn.Type.FLOAT),
+                    DatasetColumn(ratio.path, DatasetColumn.Type.FLOAT),
+                ),
+                rows = listOf(
+                    mapOf(ID to "r1", TENANT_COLUMN.path to "t1", SCORE.path to 200.0, ratio.path to Double.NaN),
+                    mapOf(ID to "r2", TENANT_COLUMN.path to "t1", SCORE.path to 50.0, ratio.path to 2.0),
+                ),
+            )
+            val bothFloats = AndFilter(listOf(LessThanFilter(SCORE, 100.0), GreaterThanFilter(ratio, 1.0)))
+            val excluded = AndFilter(listOf(bothFloats, NotEqualFilter(QueryField(ID), "r1")))
+            blocking { target(table).list(ListQuery(excluded, projection = onlyId)) }
+                .map { it.path(ID).stringValue() }.assert().containsExactly("r2")
+            val failure = runCatching {
+                blocking { target(table).list(ListQuery(bothFloats, projection = onlyId)) }
+            }.exceptionOrNull()
+            failure.assert().isInstanceOf(me.ahoo.wow.query.error.QueryExecutionException::class.java)
+            failure?.message.assert().isEqualTo("Query result [ratio] must be finite.")
+        },
+    )
 
     /** The pages of one row a cursor by `score` answers, the column itself read by the position alone. */
     private suspend fun walkByScore(
@@ -613,6 +706,7 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
     )
 
     private companion object {
+        const val FIELD_FINITE_ERROR = "Query result [score] must be finite."
         const val TEXT_COLUMN = "city"
 
         val FEATURES = DatasetTable(

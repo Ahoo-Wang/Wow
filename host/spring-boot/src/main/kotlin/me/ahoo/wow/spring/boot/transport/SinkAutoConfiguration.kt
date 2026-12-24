@@ -15,16 +15,20 @@ package me.ahoo.wow.spring.boot.transport
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
+import me.ahoo.wow.runtime.health.ComponentHealth
+import me.ahoo.wow.runtime.health.HealthStatus
 import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.Ddl
@@ -32,14 +36,19 @@ import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkConfig
 import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.sink.StreamSinks
 import me.ahoo.wow.spi.store.StoreResources
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
 import me.ahoo.wow.spring.boot.node.AggregateProperties
+import me.ahoo.wow.spring.boot.node.NodeIdentity
 import me.ahoo.wow.spring.boot.node.WowLifecycles
+import me.ahoo.wow.spring.boot.observability.NodeReadinessPart
 import me.ahoo.wow.spring.boot.query.HostEventStores
 import me.ahoo.wow.spring.boot.store.BeanStoreResources
 import me.ahoo.wow.spring.boot.store.HostBackends
@@ -50,6 +59,9 @@ import org.springframework.context.SmartLifecycle
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.core.env.Environment
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The Sinks of the streams the service publishes: those the [me.ahoo.wow.spi.sink]
@@ -89,6 +101,7 @@ class SinkAutoConfiguration {
         val opened = ArrayList<StreamSinks>()
         return Closing.onFailure(opened) {
             val targets = ArrayList<SinkPreparationTarget>()
+            val processors = HashMap<Pair<AggregateType, String>, String>()
             ProvidedSinks(
                 configs.map { (provider, config) ->
                     val streams = config.streams?.let(::streamsOf) ?: published
@@ -99,7 +112,8 @@ class SinkAutoConfiguration {
                     val sinks = PortProviders.configured(config.key) { provider.open(config) }.also(opened::add)
                     streams.forEach { (context, contextStreams) ->
                         contextStreams.forEach { stream ->
-                            targets += SinkPreparationTarget("${sinks.processor}.${stream.aggregate}") {
+                            processors[AggregateType(context, stream.aggregate) to provider.type] = sinks.processor
+                            targets += SinkPreparationTarget("${sinks.processor}.$context.${stream.aggregate}") {
                                 sinks.sinkOf(context, stream.aggregate)
                             }
                         }
@@ -110,13 +124,26 @@ class SinkAutoConfiguration {
                     }
                 },
                 targets,
+                processors,
             )
         }
     }
 
     @Bean
+    internal fun wowSinkCheckpoints(
+        backends: ObjectProvider<HostBackends>,
+        identity: ObjectProvider<NodeIdentity>,
+        providedSinks: ObjectProvider<ProvidedSinks>,
+        properties: ObjectProvider<WowProperties>,
+    ): SinkCheckpoints = HostSinkCheckpoints(backends, identity, providedSinks, properties)
+
+    @Bean
     internal fun wowSinkPreparationLifecycle(providedSinks: ProvidedSinks): SinkPreparationLifecycle =
         SinkPreparationLifecycle(providedSinks.targets)
+
+    @Bean
+    internal fun wowSinksReadiness(lifecycle: SinkPreparationLifecycle): NodeReadinessPart? =
+        lifecycle.takeIf { it.hasTargets }?.let { NodeReadinessPart(it::readiness) }
 
     internal companion object {
         private val logger = KotlinLogging.logger {}
@@ -235,9 +262,13 @@ class SinkAutoConfiguration {
 class ProvidedSinks internal constructor(
     private val opened: List<Pair<StreamSinks, PublishedSinks>>,
     internal val targets: List<SinkPreparationTarget> = emptyList(),
+    private val processors: Map<Pair<AggregateType, String>, String> = emptyMap(),
 ) : AutoCloseable {
     /** Each Sink's published streams, as the node takes them. */
     val sinks: List<PublishedSinks> get() = opened.map { it.second }
+
+    /** The processor name of the sink of [sinkType] writing [type] on this node, or `null` when none runs. */
+    internal fun processorOf(type: AggregateType, sinkType: String): String? = processors[type to sinkType]
 
     /** Closes the opened Sinks, each once, in reverse order of opening ([Closing.inReverse]). */
     override fun close() {
@@ -245,20 +276,68 @@ class ProvidedSinks internal constructor(
     }
 }
 
+/**
+ * Host [SinkCheckpoints] implementation resolved lazily via [ObjectProvider] so stores, sinks and dataset bindings can
+ * look up checkpoints and sink configuration without circular bean dependencies.
+ */
+internal class HostSinkCheckpoints(
+    private val backends: ObjectProvider<HostBackends>,
+    private val identity: ObjectProvider<NodeIdentity>,
+    private val providedSinks: ObjectProvider<ProvidedSinks>,
+    private val properties: ObjectProvider<WowProperties>,
+) : SinkCheckpoints {
+    override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean {
+        val hostBackends = checkNotNull(backends.ifAvailable) {
+            "HostBackends is required to inspect sink checkpoints for $type ($processor)."
+        }
+        val service = checkNotNull(identity.ifAvailable?.service) {
+            "NodeIdentity is required to inspect sink checkpoints for $type ($processor)."
+        }
+        val contextBackends = checkNotNull(hostBackends.contexts[type.context]) {
+            "No opened backends for context [${type.context}] to inspect sink checkpoints for $type ($processor)."
+        }
+        val logGroup = contextBackends.groups.firstOrNull { type in it.types }
+        val checkpoints = logGroup?.checkpoints ?: contextBackends.checkpoints
+        val leaseGroup = if (logGroup == null) {
+            LeaseGroup.of(service, type.context)
+        } else {
+            LeaseGroup.of(service, "${type.context}#${logGroup.store}")
+        }
+        val subscription = "$processor.${type.name}"
+        return checkpoints.list(CheckpointGroup.of(leaseGroup), subscription).any { it.position > 0L }
+    }
+
+    override fun processorOf(type: AggregateType, sinkType: String): String? =
+        providedSinks.ifAvailable?.processorOf(type, sinkType)
+
+    override fun clickHouseHistory(type: AggregateType): Boolean? {
+        val key = "${type.context}.${type.name}"
+        val raw = properties.ifAvailable?.aggregates?.get(key)?.sinks?.get("clickhouse")?.get("history.enabled")
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return !raw.equals("false", ignoreCase = true)
+    }
+}
+
 internal data class SinkPreparationTarget(val name: String, val sink: () -> Sink)
 
 /**
  * Eagerly prepares every [PreparableSink] opened by [SinkAutoConfiguration] when the host starts, so warehouse tables
- * and `wow_catalog` metadata are migrated and refreshed even for idle aggregates that receive no new events.
+ * and `wow_catalog` metadata are created/validated and recorded even for idle aggregates that receive no new events.
  *
- * Runs asynchronously in a supervised coroutine cancelled cleanly on [stop]: a failure (such as a temporarily
- * unreachable warehouse during boot) is logged as a warning without blocking or failing startup, leaving each sink's
- * lazy `prepare()` on write as the automatic fallback.
+ * Runs asynchronously in a supervised coroutine cancelled cleanly on [stop]: any target that fails resolution, fails
+ * preparation, or reports [PreparableSink.prepared] as `false` is retried with exponential backoff until settled
+ * (beside its subscription's preparation gate, which retries before taking entries or saving a checkpoint), and
+ * surfaced in node health as `DEGRADED` (never `DOWN`).
  */
 @InternalWowApi
 class SinkPreparationLifecycle internal constructor(
     private val targets: List<SinkPreparationTarget>,
+    private val initialBackoff: Duration = DEFAULT_INITIAL_BACKOFF,
+    private val maxBackoff: Duration = DEFAULT_MAX_BACKOFF,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : SmartLifecycle {
+    private val states: List<TargetState> = targets.map(::TargetState)
+
     @Volatile
     private var running = false
 
@@ -268,46 +347,120 @@ class SinkPreparationLifecycle internal constructor(
     @Volatile
     private var job: Job? = null
 
+    /** Whether the host configured any sinks for this node. */
+    val hasTargets: Boolean get() = targets.isNotEmpty()
+
     override fun start() {
         if (running) return
         running = true
-        if (targets.isEmpty()) return
-        val started = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        if (states.isEmpty()) return
+        val started = CoroutineScope(SupervisorJob() + dispatcher)
         scope = started
         job = started.launch {
-            prepareAll()
+            prepareWithBackoff()
         }
     }
 
-    internal suspend fun prepareAll() {
-        for (target in targets) {
-            val sink = try {
-                target.sink()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // Startup sink preparation degrades gracefully; writes retry.
-                failure: Exception,
-            ) {
-                logger.warn(failure) {
-                    "Startup resolution of sink ${target.name} failed; it will retry on the next write."
-                }
+    private suspend fun prepareWithBackoff() {
+        var backoff = initialBackoff
+        while (prepareAll()) {
+            delay(backoff)
+            backoff = minOf(backoff * 2, maxBackoff)
+        }
+    }
+
+    /**
+     * Runs one pass over every unsettled target, returning `true` when at least one target still requires another
+     * retry.
+     */
+    internal suspend fun prepareAll(): Boolean {
+        for (state in states) {
+            if (state.done) continue
+            val sink = resolve(state) ?: continue
+            if (sink !is PreparableSink) {
+                state.done = true
                 continue
             }
-            if (sink !is PreparableSink) continue
-            try {
+            prepare(state, sink)
+        }
+        return states.any { !it.done }
+    }
+
+    private fun resolve(state: TargetState): Sink? {
+        state.resolved?.let { return it }
+        return try {
+            state.target.sink().also {
+                state.resolved = it
+                state.failure = null
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Startup sink resolution degrades gracefully and retries.
+            failure: Exception,
+        ) {
+            recordFailure(state, failure, "Startup resolution")
+            null
+        }
+    }
+
+    private suspend fun prepare(state: TargetState, sink: PreparableSink) {
+        try {
+            if (!state.attempted) {
                 sink.prepare()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // Startup sink preparation degrades gracefully; writes retry.
-                failure: Exception,
-            ) {
-                logger.warn(failure) {
-                    "Startup preparation of sink ${target.name} failed; it will retry on the next write."
-                }
+                state.attempted = true
+            } else {
+                sink.retryPreparation()
+            }
+            state.failure = null
+            state.done = sink.prepared
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Startup sink preparation degrades gracefully and retries.
+            failure: Exception,
+        ) {
+            recordFailure(state, failure, "Startup preparation")
+            state.done = false
+        }
+    }
+
+    private fun recordFailure(state: TargetState, failure: Exception, phase: String) {
+        val failureClass = failure.javaClass.name
+        if (failureClass != state.failure) {
+            logger.warn(failure) {
+                "$phase of sink ${state.target.name} failed; " +
+                    "it will retry in the background and its subscription will retry preparation."
             }
         }
+        state.failure = failureClass
+    }
+
+    /**
+     * Preparation health of the node's sinks for [NodeReadinessPart]: `DEGRADED` (never `DOWN`) while any sink failed
+     * preparation or has unsettled catalog rows, `UP` otherwise. Reads only recorded state and never calls a store.
+     */
+    fun readiness(): ComponentHealth {
+        val degraded = states.mapNotNull { state ->
+            val details = state.preparationDetails()
+            details.takeIf { it.isNotEmpty() }?.let { ComponentHealth(state.target.name, HealthStatus.DEGRADED, it) }
+        }
+        val status = if (degraded.isEmpty()) HealthStatus.UP else HealthStatus.DEGRADED
+        return ComponentHealth(SINKS, status, components = degraded)
+    }
+
+    /**
+     * Overall health of the node's sinks for `/actuator/health/wow`: `DEGRADED` (never `DOWN`) while any sink has
+     * unsettled preparation or non-readiness health issues (such as a superseded flat view lacking columns), `UP`
+     * otherwise.
+     */
+    fun health(): ComponentHealth {
+        val degraded = states.mapNotNull { state ->
+            val details = state.healthDetails()
+            details.takeIf { it.isNotEmpty() }?.let { ComponentHealth(state.target.name, HealthStatus.DEGRADED, it) }
+        }
+        val status = if (degraded.isEmpty()) HealthStatus.UP else HealthStatus.DEGRADED
+        return ComponentHealth(SINKS, status, components = degraded)
     }
 
     internal suspend fun awaitPrepared() {
@@ -318,14 +471,49 @@ class SinkPreparationLifecycle internal constructor(
         running = false
         scope?.cancel("The node stopped.")
         scope = null
-        job = null
     }
 
     override fun isRunning(): Boolean = running
 
     override fun getPhase(): Int = WowLifecycles.SINK_PREPARATION_PHASE
 
-    private companion object {
+    private class TargetState(val target: SinkPreparationTarget) {
+        @Volatile
+        var resolved: Sink? = null
+
+        @Volatile
+        var attempted: Boolean = false
+
+        @Volatile
+        var done: Boolean = false
+
+        @Volatile
+        var failure: String? = null
+
+        fun preparationDetails(): Map<String, Any?> {
+            val sink = resolved
+            val details = LinkedHashMap<String, Any?>()
+            failure?.let { details["error"] = it }
+            if (sink is PreparableSink) {
+                details += sink.preparationIssues()
+            }
+            return details
+        }
+
+        fun healthDetails(): Map<String, Any?> {
+            val details = LinkedHashMap(preparationDetails())
+            val sink = resolved
+            if (sink is PreparableSink) {
+                details += sink.healthIssues()
+            }
+            return details
+        }
+    }
+
+    internal companion object {
+        const val SINKS: String = "sinks"
+        val DEFAULT_INITIAL_BACKOFF: Duration = 500.milliseconds
+        val DEFAULT_MAX_BACKOFF: Duration = 30.seconds
         val logger = KotlinLogging.logger {}
     }
 }

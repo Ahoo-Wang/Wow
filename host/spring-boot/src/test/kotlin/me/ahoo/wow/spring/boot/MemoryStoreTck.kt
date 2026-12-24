@@ -13,12 +13,15 @@
 
 package me.ahoo.wow.spring.boot
 
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.runtime.store.StoreTypes
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StoreProvider
 import me.ahoo.wow.spring.boot.store.MemoryStoreProvider
+import me.ahoo.wow.tck.LaterFormat
+import me.ahoo.wow.tck.StorePort
 import me.ahoo.wow.tck.StoreTck
 
 /** The host's store in memory, opened through its built-in provider, against every port's contract. */
@@ -32,4 +35,7 @@ class MemoryStoreTck : StoreTck() {
 
     /** Its logs keep the records as they are: every stream is stored. */
     override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
+
+    /** It stores nothing a later version could read, so it records no format. */
+    override fun laterFormat(port: StorePort, type: AggregateType): LaterFormat? = null
 }

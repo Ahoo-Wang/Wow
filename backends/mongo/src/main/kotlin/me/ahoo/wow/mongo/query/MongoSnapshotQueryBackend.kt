@@ -71,7 +71,8 @@ import java.util.concurrent.TimeUnit
  * [StorageTimeoutException]. A bounded count is `countDocuments` with `limit = n + 1`. Lists and offset pages end their
  * sort with the documents' tie-breakers (a snapshot's tenant and aggregate ID), so their order is total; a keyset page orders by the cursor's sort alone,
  * which admission ended with the identity. Driver calls run on [dispatcher], virtual threads by default.
- * A collection not created yet holds no documents, so every primitive answers as over an empty collection.
+ * A collection not created yet holds no documents, so every primitive answers as over an empty collection, once
+ * [before] let it.
  */
 @InternalWowApi
 class MongoSnapshotQueryBackend internal constructor(
@@ -80,6 +81,8 @@ class MongoSnapshotQueryBackend internal constructor(
     private val options: MongoQueryOptions,
     private val dispatcher: CoroutineDispatcher,
     private val documents: MongoQueryDocuments = MongoSnapshotDocuments,
+    /** Asked before each query reads: it throws the refusal of a collection that is not to be answered from. */
+    private val before: () -> Unit = {},
 ) : QueryBackend {
     override val cursorPositions: CursorPositionCodec = MongoCursorCodec
 
@@ -91,6 +94,7 @@ class MongoSnapshotQueryBackend internal constructor(
             .maxTime(query.timeout)
         val limited = query.query.limit?.let(find::limit) ?: find
         timed(query.timeout) {
+            before()
             limited.cursor().use { cursor ->
                 while (cursor.hasNext()) emit(row(query, cursor.next()))
             }
@@ -100,6 +104,7 @@ class MongoSnapshotQueryBackend internal constructor(
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage =
         withContext(dispatcher) {
             timed(query.timeout) {
+                before()
                 when (window) {
                     is PageWindow.Offset -> offset(query, window)
                     is PageWindow.Keyset -> keyset(query, window)
@@ -156,6 +161,7 @@ class MongoSnapshotQueryBackend internal constructor(
 
     override suspend fun count(query: AdmittedQuery<CountQuery>): Long = withContext(dispatcher) {
         timed(query.timeout) {
+            before()
             count(
                 match(query.query.filter, query),
                 query.query.limit?.let { it + 1L },
@@ -211,6 +217,7 @@ class MongoSnapshotQueryBackend internal constructor(
             .allowDiskUse(true)
             .maxTime(query.timeout)
         timed(query.timeout) {
+            before()
             pipeline.cursor().use { cursor ->
                 while (cursor.hasNext()) emit(group(query.query, cursor.next()))
             }

@@ -36,6 +36,7 @@ import me.ahoo.wow.query.schema.uniqueKey
 import me.ahoo.wow.query.spec.SystemField
 import java.time.Duration
 import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * A query that admission let through, with the entry it ran under, the execution [timeout] its budget gives and the
@@ -64,6 +65,8 @@ class AdmittedQuery<out Q : Any> internal constructor(
     internal val clientFilter: FilterExpression = MatchAllFilter,
     /** The trusted conjuncts admission appended, resolved as one filter and never shifted by client transforms. */
     private val trustedFilter: FilterExpression = MatchAllFilter,
+    /** Per-query override set by a backend: `true` if answered provisionally from a missing table, `false` if present. */
+    private val observedRebuilding: AtomicReference<Boolean?> = AtomicReference(null),
 ) {
     /** The query model the query was admitted against. */
     val model: QueryModel
@@ -76,6 +79,26 @@ class AdmittedQuery<out Q : Any> internal constructor(
      */
     val provisional: Boolean
         get() = schema.provisional
+
+    /**
+     * Whether the query was admitted against a cold-start provisional schema whose backing log already holds commits,
+     * or observed that condition during execution: counts are not exact and HTTP answers carry `Wow-Rebuilding: true`.
+     */
+    @InternalWowApi
+    val rebuilding: Boolean
+        get() = observedRebuilding.get() ?: schema.rebuilding
+
+    /** Records that this specific query execution answered provisionally while its backing table was missing. */
+    @InternalWowApi
+    fun markRebuilding() {
+        observedRebuilding.set(true)
+    }
+
+    /** Records that this specific query execution read the live table, overriding any stale provisional flag. */
+    @InternalWowApi
+    fun markPresent() {
+        observedRebuilding.set(false)
+    }
 
     /**
      * The one tenant every record [query] matches belongs to, or `null` when its filter does not pin one. Its filter
@@ -168,7 +191,8 @@ class AdmittedQuery<out Q : Any> internal constructor(
      */
     internal fun <D : Any> withQuery(
         derived: D
-    ): AdmittedQuery<D> = AdmittedQuery(derived, schema, entry, fields, timeout, clientFilter, trustedFilter)
+    ): AdmittedQuery<D> =
+        AdmittedQuery(derived, schema, entry, fields, timeout, clientFilter, trustedFilter, observedRebuilding)
 
     /**
      * The same admission with the client's filter replaced by [client] and the trusted admission conjuncts re-applied
@@ -179,7 +203,16 @@ class AdmittedQuery<out Q : Any> internal constructor(
         rebuild: (FilterExpression) -> D,
     ): AdmittedQuery<D> {
         val combined = QueryResolver.normalizer.simplifyAnd(listOf(client, trustedFilter))
-        return AdmittedQuery(rebuild(combined), schema, entry, fields, timeout, client, trustedFilter)
+        return AdmittedQuery(
+            rebuild(combined),
+            schema,
+            entry,
+            fields,
+            timeout,
+            client,
+            trustedFilter,
+            observedRebuilding,
+        )
     }
 
     /**
@@ -189,7 +222,7 @@ class AdmittedQuery<out Q : Any> internal constructor(
     fun withTimeout(timeout: Duration?): AdmittedQuery<Q> = if (timeout == this.timeout) {
         this
     } else {
-        AdmittedQuery(query, schema, entry, fields, timeout, clientFilter, trustedFilter)
+        AdmittedQuery(query, schema, entry, fields, timeout, clientFilter, trustedFilter, observedRebuilding)
     }
 
     override fun toString(): String = "AdmittedQuery(entry=$entry, model=$model, query=$query)"

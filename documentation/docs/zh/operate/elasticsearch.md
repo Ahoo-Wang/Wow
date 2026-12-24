@@ -54,9 +54,9 @@ wow:
 - `ddl: auto` 用一个请求同时建出这一对：索引和它的别名。
 - `ddl: validate` 在别名缺失时拒绝存储，指名这一对，并检查别名之后那个索引的布局。
 - 在 `auto` 和 `validate` 下，已存在的别名之后的索引必须持有 Wow 定义所声明的每一项设置（例如 `index.mapping.ignore_malformed`），并按定义映射它声明的每个参数：`dynamic`、`date_detection`、`numeric_detection`、动态模板，以及每个属性的类型和参数，逐层深入每个 object 和 nested 属性。否则存储被拒绝，并按设置键或路径逐一指出不同之处（`index.mapping.ignore_malformed is "false", where this version declares "true"`、`properties.tenant_id.type is "text", where this version maps "keyword"`）。定义之外的设置（例如 `refresh_interval`、`number_of_shards` 或 `number_of_replicas`）以及索引在定义之外映射的东西（例如动态对象新增的属性）不构成理由。索引里没有日志之外的数据：删除 `<name>--1` 并从日志重建，`ddl: auto` 会按声明创建它。
-- `ddl: none` 什么都不检查，写入一个缺失的别名会失败，并指名它。
+- `ddl: none` 什么都不创建，只检查一件事：已存在的索引必须在映射的 `_meta`（`wow_index`、`wow_format`）里记录着本版本读取的布局，记录着别的布局的，在第一次使用时被拒绝。还不存在的索引每次使用都会再查一次，所以更新的版本在节点运行期间以另一种布局建出的索引也会被拒绝。写入一个缺失的别名会失败，并指名它。
 - 指向多个索引的别名，或不是其索引写入别名的别名，会被拒绝并指名；Wow 不经由这样的别名写入。
-- **节点运行中被删除的索引**会让下一次写入失败，而不是以猜测的映射被重新建出。在 `wow_snapshot_table` 中有记录的快照索引不会被重新建出：它的表在记录之下被删除了，在提高它的代数之前不再对外服务（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。其他索引在 `ddl: auto` 下由再下一次写入重新建出（空的），并记录一条指名该别名的警告。
+- **节点运行中被删除的索引**会让下一次写入失败，而不是以猜测的映射被重新建出。在 `wow_snapshot_table` 中有记录的快照索引不会被重新建出：它的表在记录之下被删除了，在提高它的代数之前不再对外服务（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）；在每一种 `ddl` 下它的查询都被拒绝，包括 `none`。在当前一代大于 0 的 Sink 检查点之下缺失的事件索引同样不会被重新建出：写入与启动准备以公共故障（`SinkDestinationRemovedException`）失败，暂停该分区而不停放聚合，`events` 查询应答 `409` `wow.query.dataset-unavailable`（在 `ddl: none` 下或未运行 Sink 的节点上同样如此），直到提高 `wow.stores.<name>.sink.generation` 并重启节点（[重建](#rebuild)）。原地清空或手工重建的索引无法与完整索引区分：请改为提高代数。
 - **与别名同名的具体索引**（而非写入别名）会被存储拒绝并指名：删除它，再从日志重新填充（[重建](#rebuild)）。
 
 `--1` 为以后的版本在同一个别名之后重新索引留出余地；10.0 中没有任何东西会移动它。这样的重新索引需要在别名移到新索引之前，把每个文档都放进新索引，并让别名只指向它：事件检索 Sink 的盖章按 ID 读取每个文档，经由指向多个索引的别名时，Elasticsearch 会拒绝这种读取；索引不持有的版本会被略过（[事件检索](#event-search)）。`ddl: auto` 和 `validate` 拒绝指向多个索引的别名；在 `ddl: none` 下没有任何检查，经由这种别名的盖章会失败。若节点的账号不能建索引，就用能建索引的账号以 `ddl: auto` 建出这一对一次。或者手工建出：`<name>--1`，带上 `ddl: auto` 会给它的映射，以及 `"aliases": {"<name>": {"is_write_index": true}}`。
@@ -204,7 +204,7 @@ wow:
   - 它的状态读取应答那个快照，没有时应答重放的日志，列表显示那个快照或者没有它。
 
   修正状态或映射后，重试停放的条目。
-- **PostgreSQL 日志会失去它的快路径。** 只有类型的日志、快照和检查点都在同一个 PostgreSQL 存储上时，命令才能在一次往返中读出快照及其后的日志尾部。也只有这时，快照订阅的写入才不必等待自己的 WAL 刷盘就提交，因为其后保存的检查点覆盖了它们。一次往返只是分出去的那个类型失去；不必等待的写入则是上下文的每个类型都失去，只把查询副本放到 Elasticsearch 也一样（[被覆盖的快照](./postgresql#failover)）。MongoDB 日志两者都没有，所以什么也不失去。
+- **PostgreSQL 日志会失去它的快路径。** 只有类型的日志、快照和检查点都在同一个 PostgreSQL 存储上时，命令才能在一次往返中读出快照及其后的日志尾部。也只有这时，快照订阅的写入才不必等待自己的 WAL 刷盘就提交，因为其后保存的检查点覆盖了它们。一次往返只是分出去的那个类型失去；不必等待的写入则是上下文的每个类型都失去，只把查询副本放到 Elasticsearch 也一样（[被覆盖的快照](./postgresql#covered-snapshots)）。MongoDB 日志两者都没有，所以什么也不失去。
 ## 存储组合 {#store-combinations}
 
 每个聚合类型各自选择存储：日志在 PostgreSQL 或 MongoDB 上，快照在那里或在 Elasticsearch 上（`wow.log.store`、`wow.snapshot.store`，以及聚合的 `log.store` 和 `snapshot.store`），快照的副本和事件检索在 Elasticsearch 上，如上面的示例所设。由此有两点：
@@ -214,13 +214,13 @@ wow:
 
 ## 重建 {#rebuild}
 
-两种副本都来自日志。快照索引通过重建聚合的快照来重写（[重建与重放](./replay)）。被删除的快照索引是在记录之下被删除的表，任何重建都不向它写入：提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`）会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。事件索引由它的 Sink 的新一代重新填充，新一代从日志开头开始：
+两种副本都来自日志。快照索引通过重建聚合的快照来重写（[重建与重放](./replay)）。被删除的快照索引是在记录之下被删除的表，任何重建都不向它写入：提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`）会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）；`ddl: none` 下由你[按这个顺序](./replay#fill-it-again-under-ddl-none)建出它。事件索引由它的 Sink 的新一代重新填充，新一代从日志开头开始：
 
 1. 清空索引：删除它的具体索引 `<name>--1`，因为 Elasticsearch 不经由别名删除索引。若保留文档就重放，每次写入都可能重新读取聚合的整段历史。
 2. 把存储的 Sink 代数加一：`wow.stores.<name>.sink.generation`，默认 1。
 3. 滚动重启节点。
 
-Sink 随后作为新的订阅 `wow.elasticsearch-sink@<n>.<aggregate>` 运行，该存储的 Sink 写入的每个聚合一个，各自从日志开头写起；在 `ddl: auto` 下，它的第一次写入会重新建出这一对。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，这无害，因为一个提交的文档只有一个 id。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。 两者都不需要自己的备份（[备份与恢复](./backup)）。
+Sink 随后作为新的订阅 `wow.elasticsearch-sink@<n>.<aggregate>` 运行，该存储的 Sink 写入的每个聚合一个，各自从日志开头写起；在 `ddl: auto` 下，Sink 在启动时保存任何检查点之前重新建出这一对。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，这无害，因为一个提交的文档只有一个 id。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。 两者都不需要自己的备份（[备份与恢复](./backup)）。
 
 原地重建提高后的状态修订号时，用一次搜索找出要重写的快照，而搜索只看得到刷新之后可搜索的写入。所以它每一次从第一个快照起的扫描（其中包括把表标记为已重建之后的那次扫描）都会先刷新快照索引再读取，不论 `refresh` 怎么设置：它要看到的写入可能来自另一个节点、另一种 `refresh`（例如在提高修订号的同时设置 `wait-for` 的滚动升级）。它列出在它之前已返回的每一次写入，扫描的后续各页至少读到那次刷新使之可搜索的内容。这意味着表重建期间每次从头扫描刷新一次索引：一次运行没有游标而开始时、到达表的末尾时，以及标记之后。刷新需要快照索引上的索引权限 `maintenance`（或 `manage`），正如 `wait-for` 或 `immediate` 下的批量写入（`_bulk`）本来就需要它：把它授予存储所用的账号。刷新被拒绝时，重建的这次运行会失败，并写明索引和所需权限；在授予权限之前，这张表保持重建中。
 

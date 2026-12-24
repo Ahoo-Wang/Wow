@@ -64,10 +64,7 @@ test('a statement that writes to a table of Wow is found in a span, a block and 
       `words: ${write}`,
     );
   }
-  assert.equal(
-    writesOnPage(span('delete from wow_topic_incarnation')).length,
-    1,
-  );
+  assert.equal(writesOnPage(span('delete from wow_lease_member')).length, 1);
 });
 
 test('a statement is told whole, on its own line', () => {

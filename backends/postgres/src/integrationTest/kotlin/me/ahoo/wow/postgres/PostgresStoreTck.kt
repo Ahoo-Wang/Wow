@@ -13,12 +13,21 @@
 
 package me.ahoo.wow.postgres
 
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.ledger.PostgresFailureLedger
+import me.ahoo.wow.postgres.reservation.PostgresReservationTables
+import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
+import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
+import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
+import me.ahoo.wow.postgres.timer.PostgresTimerTables
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StorePool
 import me.ahoo.wow.spi.store.StoreResources
+import me.ahoo.wow.tck.LaterFormat
+import me.ahoo.wow.tck.StorePort
 import me.ahoo.wow.tck.StoreTck
 
 /** The whole PostgreSQL store, opened through its provider as the host opens it, against every port's contract. */
@@ -35,4 +44,24 @@ class PostgresStoreTck : StoreTck() {
     /** PostgreSQL's jsonb refuses a NUL character. */
     override fun refused(stream: EventStreamRecord): EventStreamRecord =
         stream.withEvents(listOf(EventRecord.of("x.aggregate.Named", 1, """{"name":"a\u0000b"}""")))
+
+    /**
+     * The table's record in `wow_format`. A partition's head and frontier are its counter's, in a table of the
+     * context's own, so they read no log table.
+     */
+    override fun laterFormat(port: StorePort, type: AggregateType): LaterFormat {
+        val structure = when (port) {
+            StorePort.LOG -> PostgresEventLogTables(type.context).aggregate(type.name).base
+            StorePort.SNAPSHOTS -> PostgresIdentifiers.of(PostgresSnapshotTables.PREFIX, type.context, type.name)
+            StorePort.TIMERS -> PostgresTimerTables(type.context).aggregate(type.name).base
+            StorePort.CHECKPOINTS -> PostgresCheckpointStore.TABLE
+            StorePort.LEASES -> PostgresLeaseStore.LEASES
+            StorePort.LEDGER -> PostgresFailureLedger.DEFAULT_TABLE
+            StorePort.RESERVATIONS -> PostgresReservationTables(type.context, type.name).name
+        }
+        PostgresFixture.bumpFormat(structure)
+        return LaterFormat.of(structure, positionsApart = port == StorePort.LOG) {
+            PostgresFixture.bumpFormat(structure, by = -1)
+        }
+    }
 }

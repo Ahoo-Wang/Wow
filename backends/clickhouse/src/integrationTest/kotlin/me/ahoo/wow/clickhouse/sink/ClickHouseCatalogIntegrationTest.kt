@@ -53,6 +53,7 @@ class ClickHouseCatalogIntegrationTest {
         sinks().sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
         val rows = client.queryAll(
             "SELECT `table`, toString(table_uuid) AS uuid, role, context, aggregate, writer, columns_hash, " +
+                "arrayStringConcat(arrayMap(c -> concat(c.name, ':', c.type), `columns`), ',') AS column_specs, " +
                 "currentUser() AS me FROM $database.wow_catalog FINAL ORDER BY `table`",
         )
         rows.map { it.getString("table") }.assert().containsExactly(
@@ -64,12 +65,15 @@ class ClickHouseCatalogIntegrationTest {
         val statements = ClientStatements(client)
         rows.forEach { row ->
             val table = row.getString("table")
+            val tableColumns = statements.columns(database, table)
             row.getString("uuid").assert().isEqualTo(statements.uuid(database, table))
             row.getString("writer").assert().isEqualTo(row.getString("me"))
             row.getString("context").assert().isEqualTo("crm")
             row.getString("aggregate").assert().isEqualTo("member")
             row.getString("columns_hash").assert().describedAs(table)
-                .isEqualTo(ClickHouseCatalog.columnsHash(statements.columns(database, table)))
+                .isEqualTo(ClickHouseCatalog.columnsHash(tableColumns))
+            row.getString("column_specs").assert().describedAs(table)
+                .isEqualTo(tableColumns.joinToString(",") { "${it.name}:${it.type}" })
         }
         val sensitive = client.queryAll(
             "SELECT s.path AS path, s.level AS level, s.mask AS mask FROM $database.wow_catalog FINAL " +
@@ -90,27 +94,13 @@ class ClickHouseCatalogIntegrationTest {
     }
 
     @Test
-    fun `a fresh wow_catalog should have the declared columns and a legacy table should be migrated additively (#9607)`(): Unit =
+    fun `a fresh wow_catalog should have the declared columns and record access policy metadata`(): Unit =
         runTest {
-            sinks(Ddl.AUTO).sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
             val statements = ClientStatements(client)
-            statements.columns(database, ClickHouseCatalog.TABLE).map { it.name }.assert()
-                .isEqualTo(ClickHouseCatalog.COLUMNS.map { it.name })
-
-            // Simulate a pre-rc.18 wow_catalog ending at declared_paths, written_at, writer plus a custom column.
-            execute("DROP TABLE $database.wow_catalog")
-            val legacyColumns = ClickHouseCatalog.COLUMNS.filterNot { it.name in ACCESS_MIGRATION_COLUMNS } +
-                ClickHouseColumn("operator_note", "String")
-            execute(
-                "CREATE TABLE $database.wow_catalog (" +
-                    legacyColumns.joinToString(", ") { "`${it.name}` ${it.type}" } +
-                    ") ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
-            )
-
             val manifest = governedMemberManifest()
             val governed = governedMemberPolicy(manifest)
 
-            // Eager prepare() alone (zero events written) migrates wow_catalog and records access metadata.
+            // Eager prepare() alone (zero events written) creates wow_catalog and records access metadata.
             ClickHouseSinks(
                 ClientStatements(client),
                 manifest,
@@ -118,13 +108,8 @@ class ClickHouseCatalogIntegrationTest {
                 governed,
             ).sinkOf("crm", "member").prepare()
 
-            statements.columns(database, ClickHouseCatalog.TABLE).map { it.name }.assert().contains(
-                ClickHouseCatalog.ACCESS_ATTRIBUTES,
-                ClickHouseCatalog.ACCESS_POLICY_MODE,
-                ClickHouseCatalog.ACCESS_POLICY_DIGEST,
-                ClickHouseCatalog.ACCESS_POLICY_RULE,
-                "operator_note",
-            )
+            statements.columns(database, ClickHouseCatalog.TABLE).map { it.name }.assert()
+                .isEqualTo(ClickHouseCatalog.COLUMNS.map { it.name })
 
             val stateRow = client.queryAll(
                 "SELECT `table`, access, access_policy_mode, access_policy_digest, access_policy_rule, " +
@@ -212,37 +197,59 @@ class ClickHouseCatalogIntegrationTest {
             .isEqualTo(mapOf(me() to 4L, "another" to 4L))
     }
 
-    @Test
-    fun `an existing wow_catalog is given the constraint in place, and warned of for its key`(): Unit = runTest {
-        val statements = ClientStatements(client)
-        val ddl = ClickHouseCatalog.ddl(database)
-        val bare = ddl.replace(Regex(",\n +CONSTRAINT .*"), "")
-        suspend fun definition() = statements.definition(database, ClickHouseCatalog.TABLE).orEmpty()
-        suspend fun keyWarning() =
-            ClickHouseCatalog.keyWarningOf(database, statements.engine(database, ClickHouseCatalog.TABLE)!!)
-        execute(bare.replace("fingerprint, writer)", "fingerprint)"))
-        ClickHouseCatalog.isCatalog(definition()).assert().isTrue()
-        ClickHouseCatalog.checksWriter(definition()).assert().isFalse()
-        sinks().sinkOf("crm", "member").prepare()
-        ClickHouseCatalog.checksWriter(definition()).assert().isTrue()
-        execute("ALTER TABLE $database.wow_catalog DROP CONSTRAINT ${ClickHouseCatalog.WRITER_CONSTRAINT}")
-        sinks(Ddl.VALIDATE).sinkOf("crm", "member").prepare()
-        ClickHouseCatalog.checksWriter(definition()).assert().isFalse()
-        keyWarning().assert().contains("is ordered by (database, `table`, fingerprint)")
-
-        statements.definition(database, "absent").assert().isNull()
-    }
-
     private fun me(): String = client.queryAll("SELECT currentUser() AS me").single().getString("me")
 
     @Test
-    fun `without wow_catalog the sink should write its records all the same`(): Unit = runTest {
+    fun `without wow_catalog the sink should write its records all the same and report no issue`(): Unit = runTest {
         sinks().sinkOf("crm", "member").prepare()
         execute("DROP TABLE $database.wow_catalog")
-        sinks(Ddl.VALIDATE).sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+        val sink = sinks(Ddl.VALIDATE).sinkOf("crm", "member")
+        sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
         client.queryAll("SELECT count() AS n FROM $database.crm__member__state_events").single().getLong("n")
             .assert().isEqualTo(1)
+        sink.prepared.assert().isTrue()
+        sink.preparationIssues().assert().isEmpty()
     }
+
+    @Test
+    fun `a wow_catalog missing a column under validate should write records, name the table and column, and recover without a commit`(): Unit =
+        runTest {
+            sinks().sinkOf("crm", "member").prepare()
+            execute("ALTER TABLE $database.wow_catalog DROP COLUMN ${ClickHouseCatalog.ACCESS_POLICY_RULE}")
+            execute("TRUNCATE TABLE $database.wow_catalog")
+
+            val sink = sinks(Ddl.VALIDATE).sinkOf("crm", "member")
+            sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+            client.queryAll("SELECT count() AS n FROM $database.crm__member__state_events").single().getLong("n")
+                .assert().isEqualTo(1)
+
+            sink.prepared.assert().isFalse()
+            @Suppress("UNCHECKED_CAST")
+            val detail = sink.preparationIssues()[ClickHouseCatalogWriter.CATALOG] as Map<String, Any?>
+            detail["database"].assert().isEqualTo(database)
+            @Suppress("UNCHECKED_CAST")
+            (detail["tables"] as List<String>).assert().contains(
+                "crm__member__state_events",
+                "crm__member__state",
+                "crm__member__events",
+                "crm__member__state_flat",
+            )
+            @Suppress("UNCHECKED_CAST")
+            (detail["missingColumns"] as List<String>).assert().containsExactly(ClickHouseCatalog.ACCESS_POLICY_RULE)
+            client.queryAll("SELECT count() AS n FROM $database.wow_catalog FINAL").single().getLong("n")
+                .assert().isEqualTo(0)
+
+            // Restore the missing column; retryPreparation records all rows without any new commit.
+            execute(
+                "ALTER TABLE $database.wow_catalog ADD COLUMN IF NOT EXISTS " +
+                    "`${ClickHouseCatalog.ACCESS_POLICY_RULE}` String",
+            )
+            sink.retryPreparation()
+            sink.prepared.assert().isTrue()
+            sink.preparationIssues().assert().isEmpty()
+            client.queryAll("SELECT count() AS n FROM $database.wow_catalog FINAL").single().getLong("n")
+                .assert().isEqualTo(4)
+        }
 
     private companion object {
         val databases = AtomicInteger()
@@ -250,12 +257,5 @@ class ClickHouseCatalogIntegrationTest {
         /** Every column an insert names, but the time of writing. */
         val COPIED = ClickHouseCatalog.COLUMNS.map { it.name }
             .filter { it != ClickHouseCatalog.WRITER && it != "written_at" }.joinToString(", ") { "`$it`" }
-
-        val ACCESS_MIGRATION_COLUMNS = setOf(
-            ClickHouseCatalog.ACCESS_ATTRIBUTES,
-            ClickHouseCatalog.ACCESS_POLICY_MODE,
-            ClickHouseCatalog.ACCESS_POLICY_DIGEST,
-            ClickHouseCatalog.ACCESS_POLICY_RULE,
-        )
     }
 }

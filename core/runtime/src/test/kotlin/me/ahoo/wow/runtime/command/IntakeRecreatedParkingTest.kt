@@ -222,7 +222,9 @@ class IntakeRecreatedParkingTest {
 
         val restarted = intake(b, B)
         send(b, "c-4")
-        eventually { (checkpoints.load(CheckpointGroup.of(testLeaseGroup("stock"), B), NAME, partition) ?: 0L) == 3L }
+        eventually {
+            (checkpoints.loadCheckpoint(CheckpointGroup.of(testLeaseGroup("stock"), B), NAME, partition)?.position ?: 0L) == 3L
+        }
         failing = emptySet()
         restarted.retry(NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
         handled.assert().containsExactly("c-2", "c-3", "c-4")
@@ -233,7 +235,9 @@ class IntakeRecreatedParkingTest {
         val (b, inB) = parkedAgainInB()
         // c-3 held back: passed over behind the parking, the checkpoint past it. Queued behind c-2 still, it would be
         // run after the skip, which goes first in the aggregate's lane, and be handled as any command after it (#7448).
-        eventually { (checkpoints.load(CheckpointGroup.of(testLeaseGroup("stock"), B), NAME, partition) ?: 0L) == 2L }
+        eventually {
+            (checkpoints.loadCheckpoint(CheckpointGroup.of(testLeaseGroup("stock"), B), NAME, partition)?.position ?: 0L) == 2L
+        }
         handled.assert().isEmpty()
 
         // What the operator sees, and skips, is the parking that failed in this topic, not the earlier topic's.
@@ -311,7 +315,7 @@ class IntakeRecreatedParkingTest {
             // nor parked, so the checkpoint is still before it.
             inB.stop()
             parked().assert().isNull()
-            (checkpoints.load(CheckpointGroup.of(testLeaseGroup("stock"), B), NAME, partition) ?: 0L).assert().isEqualTo(
+            (checkpoints.loadCheckpoint(CheckpointGroup.of(testLeaseGroup("stock"), B), NAME, partition)?.position ?: 0L).assert().isEqualTo(
                 0L
             )
 

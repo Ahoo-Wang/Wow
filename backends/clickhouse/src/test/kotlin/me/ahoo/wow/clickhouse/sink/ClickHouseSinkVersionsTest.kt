@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -28,6 +32,7 @@ import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import java.net.ConnectException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -140,7 +145,7 @@ class ClickHouseSinkVersionsTest {
     }
 
     @Test
-    fun `none should never check the tables`(): Unit = runTest {
+    fun `none should not create tables or recheck them after the format check`(): Unit = runTest {
         val sink = sinkOf(SinkFixtures.MANIFEST, Ddl.NONE)
         sink.write(listOf(recordOf()))
         now += 1.minutes.inWholeMilliseconds
@@ -266,4 +271,83 @@ class ClickHouseSinkVersionsTest {
             runCatching { validateSink.write(listOf(recordOf(version = 5))) }.exceptionOrNull()?.message.assert()
                 .contains("shop__order__events does not exist")
         }
+
+    @Test
+    fun `rolling back past a view that dropped a column should report degraded health and log CREATE OR REPLACE VIEW`(): Unit =
+        runTest {
+            @Suppress("UNCHECKED_CAST")
+            val properties = SinkFixtures.ORDER_STATE_SCHEMA["properties"] as Map<String, Any?>
+            val withoutNote = Manifest(
+                contexts = SinkFixtures.MANIFEST.contexts,
+                defs = mapOf(
+                    "OrderState" to SinkFixtures.ORDER_STATE_SCHEMA + ("properties" to (properties - "note")),
+                ),
+            )
+
+            // 1. v1 creates the flat view with `note`.
+            val v1 = sinkOf(SinkFixtures.MANIFEST)
+            statements.create(v1.schema)
+            v1.write(listOf(recordOf(version = 1)))
+            v1.healthIssues().assert().isEmpty()
+
+            // 2. v2 adds `weight` (still keeps `note`): v1 is superseded, but reports NO health issue.
+            val v2AddsWeight = sinkOf(newer)
+            statements.create(v2AddsWeight.schema)
+            v2AddsWeight.write(listOf(recordOf(version = 2)))
+            now += 1.minutes.inWholeMilliseconds
+            val benignWarnings = captureWarnings { v1.write(listOf(recordOf(version = 3))) }
+            v1.healthIssues().assert().isEmpty()
+            benignWarnings.single().assert().contains("left as it is").doesNotContain("CREATE OR REPLACE VIEW")
+
+            // 3. v3 drops `note`: v1 was ALREADY superseded, yet must emit a NEW warning with the repair SQL and report DEGRADED.
+            val v3DropsNote = sinkOf(withoutNote)
+            statements.tables["default.shop__order__state_flat"] =
+                v3DropsNote.schema.expected.single { it.name == v3DropsNote.schema.stateFlat }.columns.orEmpty()
+            v3DropsNote.write(listOf(recordOf(version = 4)))
+            val expectedRepair = v1.schema.flatView(lineage().then(v1.schema.flatFingerprint))
+
+            listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
+                now += 1.minutes.inWholeMilliseconds
+                val rolledBack = if (ddl == Ddl.AUTO) v1 else sinkOf(SinkFixtures.MANIFEST, Ddl.VALIDATE)
+                val warnings = captureWarnings { rolledBack.write(listOf(recordOf(version = 5))) }
+                rolledBack.prepared.assert().isTrue()
+                rolledBack.preparationIssues().assert().isEmpty()
+                @Suppress("UNCHECKED_CAST")
+                val flatView = rolledBack.healthIssues()[ClickHouseSink.FLAT_VIEW_ISSUE] as Map<String, Any?>
+                flatView["view"].assert().isEqualTo("default.shop__order__state_flat")
+                @Suppress("UNCHECKED_CAST")
+                (flatView["missingColumns"] as List<String>).assert().containsExactly("note")
+                // Health details hold no raw SQL statement.
+                flatView.values.toString().assert().doesNotContain("CREATE OR REPLACE VIEW")
+                warnings.single().assert()
+                    .contains("lacks note")
+                    .contains("Once no node of the other version runs")
+                    .contains(expectedRepair)
+                    .doesNotContain("DROP VIEW")
+                if (ddl == Ddl.AUTO) {
+                    now += 1.minutes.inWholeMilliseconds
+                    captureWarnings { rolledBack.write(listOf(recordOf(version = 6))) }.assert().isEmpty()
+                }
+            }
+
+            // 4. Operator runs the repair SQL: next check clears healthIssues.
+            statements.execute(expectedRepair)
+            statements.tables["default.shop__order__state_flat"] =
+                v1.schema.expected.single { it.name == v1.schema.stateFlat }.columns.orEmpty()
+            now += 1.minutes.inWholeMilliseconds
+            v1.write(listOf(recordOf(version = 7)))
+            v1.healthIssues().assert().isEmpty()
+        }
+
+    private suspend fun captureWarnings(block: suspend () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.clickhouse.sink") as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+    }
 }

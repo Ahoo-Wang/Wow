@@ -453,11 +453,11 @@ class OpenApiPathsTest {
         @Suppress("UNCHECKED_CAST")
         ((schema(responses(events)["200"]) as Map<String, Any?>)["anyOf"] as List<Any?>).assert().hasSize(6)
         paths().containsKey("/shop/cart/custom/query").assert().isFalse()
-        // 429 is the store's query bulkhead (review R3.4-2), `wow.query.busy`.
-        responses(events).keys.assert()
-            .containsExactly(
-                "200", "400", "401", "403", "404", "406", "408", "413", "414", "415", "429", "431", "500", "503", "504",
-            )
+        // 429 is the store's query bulkhead (review R3.4-2); 409 a removed events index (#10433) or unseen table (#10345).
+        responses(events).keys.assert().containsExactly(
+            "200", "400", "401", "403", "404", "406", "408", "409", "413", "414", "415", "429", "431", "500", "503",
+            "504",
+        )
     }
 
     @Test
@@ -566,7 +566,7 @@ class OpenApiPathsTest {
     }
 
     @Test
-    fun `a snapshot model's answers should declare Wow-Rebuilding, and no other model's`() {
+    fun `snapshot and dataset answers should declare Wow-Rebuilding, and event answers should not`() {
         val rebuilding = mapOf("Wow-Rebuilding" to ref("headers", "Wow-Rebuilding"))
 
         @Suppress("UNCHECKED_CAST")
@@ -583,8 +583,11 @@ class OpenApiPathsTest {
         headers(operation("get", "/shop/cart/{id}/state"), "304").keys.assert().containsExactlyElementsOf(tags)
         headers(operation("post", "/shop/order/events/query"), "200").assert().isEmpty()
         headers(operation("get", "/shop/order/events/query"), "200").keys.assert().containsExactlyElementsOf(tags)
-        headers(operation("get", "/wow/dataset/{context}/{dataset}/query"), "200").keys.assert()
-            .containsExactlyElementsOf(tags)
+        headers(operation("post", "/wow/dataset/{context}/{dataset}/query"), "200").assert().isEqualTo(rebuilding)
+        headers(operation("get", "/wow/dataset/{context}/{dataset}/query"), "200").assert()
+            .isEqualTo(tagged + rebuilding)
+        headers(operation("get", "/wow/dataset/{context}/{dataset}/query"), "304").assert()
+            .isEqualTo(tagged + rebuilding)
         (document.components("headers")["Wow-Rebuilding"] as Map<*, *>)["schema"].assert()
             .isEqualTo(mapOf("type" to "string", "enum" to listOf("true")))
     }

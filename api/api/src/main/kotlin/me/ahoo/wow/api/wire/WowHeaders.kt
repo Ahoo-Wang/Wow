@@ -75,8 +75,9 @@ object WowHeaders {
     const val ETAG: String = "ETag"
 
     /**
-     * On the answer of a snapshot query or its descriptor, `true` while the aggregate type's snapshots are being
-     * rebuilt or backfilled: the query answers from them as they are, some not yet rewritten.
+     * On the answer of a snapshot or dataset query or its descriptor, `true` while the aggregate type's snapshots are
+     * being rebuilt or backfilled, or while a cold-start dataset's warehouse table has not been created yet even
+     * though its backing aggregate's event log already holds commits: the query answers from what is there so far.
      */
     const val REBUILDING: String = "Wow-Rebuilding"
 }

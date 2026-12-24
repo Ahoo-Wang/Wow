@@ -63,7 +63,7 @@ sealed interface Outcome {
     /** The caller stopped waiting, or the node it waited on went down: it was told nothing. */
     data object Lost : Outcome
 
-    /** A failure the simulation injected (a store's), which says nothing either way. */
+    /** The execution failed with a failure the simulation injected (a store's): nothing written. */
     data class Failed(val cause: String) : Outcome
 
     /** A failure nothing injected: a defect, of the simulation or of what it runs. */

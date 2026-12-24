@@ -76,10 +76,11 @@ object CommandMessages {
 
     /**
      * The aggregate a command's message is keyed, partitioned and run by: its ref, unless the command
-     * is a creation that names no aggregate yet ([AggregateRef.isAssigned]), whose id the target's
-     * intake assigns. Such a command goes by a ref of its own request, `(none):<requestId>`, so the creations of one
-     * type and tenant spread over the partitions and lanes, and a park holds up only the request that failed: the
-     * copies of one request keep to one lane, and creations of different requests have no order to keep.
+     * names no aggregate yet ([AggregateRef.isAssigned]), whose id the target's intake assigns. Such a command goes
+     * by a ref of its own request, `(none):<requestId>`, so unassigned commands of one type and tenant spread over
+     * the partitions and lanes, and a park holds up only the request that failed: the copies of one request keep to
+     * one lane, and a command without an id is ordered with no other (a producer that wants the order of an
+     * owner-id aggregate writes the owner's id in `ref`).
      */
     internal fun laneOf(wire: CommandWire): AggregateRef = wire.ref.takeIf { it.isAssigned }
         ?: wire.ref.type.ref(wire.ref.tenantId, "${AggregateRef.UNASSIGNED}:${wire.requestId}")

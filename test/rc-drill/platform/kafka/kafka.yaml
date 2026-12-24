@@ -1,5 +1,6 @@
-# Kafka in KRaft mode, three brokers that are also the three controllers, one per zone: a command topic must survive
-# the loss of a broker, which holds with a replication factor and min.insync.replicas of at least 2 (Operate › Kafka).
+# Kafka in KRaft mode, three brokers that are also the three controllers, one per zone: a service's owned topics
+# (command, receipts, and published state) must survive the loss of a broker, which holds with a replication factor and
+# min.insync.replicas of at least 2 (Operate › Kafka).
 # The topics have 3 and 2: one broker down still takes writes, two down refuse them. The services reach the brokers at
 # kafka:9092 (deploy/'s values), and a client then talks to each broker by its own name (kafka-<n>.kafka-headless).
 # Topics are never created by a read: kafka-topics.yaml creates them, and the services validate them (WOW_KAFKA_DDL).

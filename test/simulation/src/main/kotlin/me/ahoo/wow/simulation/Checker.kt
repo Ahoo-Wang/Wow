@@ -34,13 +34,14 @@ data class Violation(val invariant: String, val message: String, val evidence: L
  *   incarnation) had been told before the take ([CacheChecks]).
  * - **I5** The answer a caller got matches the log:
  *   - a commit names the stream the log holds; a duplicate names the request's commit;
- *   - busy, not due, a refusal, an unchanged or a contended answer means nothing of that command committed;
+ *   - busy, not due, an injected failure, a refusal, an unchanged or a contended answer means nothing of that command
+ *     committed: an execution fails only where nothing was written, and is answered unknown where the log did not tell;
  *   - a refusal, an unchanged or a contended answer is not given for a request whose commit came before the caller
  *     sent it;
  *   - a refusal is not decided on a state the log had moved past by what its execution had seen of the state when it
  *     decided (its last read of the aggregate's entries, or its start; a lookup of a request says nothing of the
  *     state, #8521): a refusal decided again after a check is judged by its last decision;
- *   - unknown, lost and injected failures say nothing, and are allowed.
+ *   - unknown and lost say nothing, and are allowed.
  *
  * I0 (a failure nothing injected) is [SimRun]'s. I6 (checkpoints) and I7 (reserved keys) come with the simulation's
  * subscriptions and reservations.
@@ -101,7 +102,7 @@ object Checker {
                     "answered a duplicate at ${outcome.version}, the log holds ${request?.version ?: "nothing"} " +
                         "of the request",
                 )
-                Outcome.Busy, Outcome.NotDue -> (own != null).then(
+                Outcome.Busy, Outcome.NotDue, is Outcome.Failed -> (own != null).then(
                     "answered ${outcome::class.simpleName}, and it committed at ${own?.version}",
                 )
                 Outcome.Rejected, Outcome.Unchanged, Outcome.Contended -> notCommitted(answer, outcome, own, request)

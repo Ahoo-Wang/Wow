@@ -30,6 +30,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.CallHeader
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.RequestWire
@@ -48,6 +49,7 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CallRequest
+import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
@@ -56,6 +58,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.net.URI
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -207,6 +210,47 @@ class ServiceCallRoutesTest {
             // Another request is another cart.
             caller.call(call(ref = "", body = OpenCart("hi"), id = "call-2")).ref.assert().isNotEqualTo(first.ref)
         }
+
+    /**
+     * #10852: the first attempt committed, its answer was lost, and the target's validators refuse the saga's second
+     * call: it is answered by the commit, not as rejected, which the saga would compensate. While the target cannot
+     * look its request up, the call fails, for the saga to call again.
+     */
+    @Test
+    fun `a call that committed and is refused as invalid by now should answer its commit, or fail while that is unknown`():
+        Unit = runBlocking {
+        val checks = AtomicInteger()
+        val tightened = CommandValidator {
+            if (checks.getAndIncrement() == 0) emptyList() else listOf(Violation.of("sku", "Future", "It is past."))
+        }
+        val target = HttpNode(callers = headerCallers, validators = listOf(tightened))
+        val port = InternalServer(callRoutes(cartManifest(), target.gateway, services))
+        try {
+            val saga = HttpCommandCaller(
+                mapOf(CONTEXT to URI.create("http://${port.address}/")),
+                SERVICE,
+                timeout = 5.seconds,
+                contracts = listOf(callerContract()),
+            )
+            val first = saga.call(call())
+
+            val retried = saga.call(call())
+
+            retried.status.assert().describedAs(retried.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            retried.duplicate.assert().isTrue()
+            retried.version.assert().isEqualTo(first.version)
+            target.commands.assert().hasSize(1)
+            target.unavailable = true
+            assertThrownBy<WowProblemException> { runBlocking { saga.call(call()) } }
+            // A first call is refused as ever.
+            target.unavailable = false
+            val invalid = saga.call(call(id = "call-2"))
+            invalid.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            invalid.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        } finally {
+            port.close()
+        }
+    }
 
     @Test
     fun `a call the target rejects should answer its rejected result`(): Unit = runBlocking {

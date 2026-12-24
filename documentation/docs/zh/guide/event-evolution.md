@@ -37,15 +37,35 @@ outline: deep
 
 ### 旧节点怎样对待新字段 {#what-an-older-node-does-with-a-new-field}
 
-滚动升级期间，接管了聚合的旧节点读新节点的事件时，会略过新字段，按自己的代码计算状态。它写的快照会写明略过了哪个字段（[快照](../reference/protocols#snapshot)），新节点不从这样的快照开始：命令和 `GET .../state` 在新节点上都从日志计算状态。快照查询、发布的事件流和数仓里，这个聚合在下次提交之前仍是旧节点算出的状态。不能接受时，就提高事件的修订号，并写一个原样返回记录的升级函数：旧节点会停在这个事件上，新节点接管之前，这个聚合在旧节点上的命令会失败。
+滚动升级期间，接管了聚合的旧节点读新节点的事件时，会略过新字段，按自己的代码计算状态。它写的快照会写明略过了哪个字段（[快照](../reference/protocols#snapshot)），新节点不从这样的快照开始：命令和 `GET .../state` 在新节点上都从日志计算状态。
+
+**已存的快照会自行改正**，不需要新的提交，也不必提高 `stateRevision`。旧节点写下这样的快照时就把它标记为过时，类型自己的存储与查询副本都一样。新节点在接下来的几轮维护（每 5 秒一轮）里从日志重写它；在缓存之外加载了这个聚合时，还会更早地在后台重写。在那之前，这个类型的列表、计数与聚合读到的是旧节点的状态，并带上 `Wow-Rebuilding: true`；在此期间加载了它的 [CoCache](./extensions/cocache) `getAll`，之后最多再提供它十秒。
+
+**不认识该字段的节点把快照留给认识的节点。** 它改正不了这份快照；它的后台重建和加载之后的重写，也都不会拿自己的状态覆盖新节点写下的同一版本。由你在旧节点上请求的重建和访问遍历则会写入，之后新节点再把它改正过来。状态也新增了字段时，它同样不从新节点的那份快照开始：每次未命中缓存的加载都重放日志，全部回滚之后要到聚合下一次提交为止。全部回滚之后，只要还留着旧节点写的、缺少该字段的快照，这个类型就一直回答 `Wow-Rebuilding: true`。旧节点起初隔一分钟、最后每 15 分钟再试一次，直到又有新节点运行，或者某个版本在 `@JsonIgnoreProperties` 里点名放弃这个字段（[放弃或重命名的字段](#a-field-given-up-or-renamed)）。导入的事件带有没有任何类读取的字段时也一样：点名放弃它。
+
+**旧节点发布出去的会留下来**，直到聚合下一次提交；若该聚合此后不再提交，没有任何机制会自行重写它们：因为 Sink 的检查点已经越过那次提交，ClickHouse 当前状态行、状态主题上的记录，以及别的业务服务或应用自己的投影据此产出的结果不会再被写入。要从日志重填 ClickHouse，调高 Sink 的代数（[重建数仓](../operate/clickhouse#rebuild-the-warehouse)）。不能接受这一窗口时，就提高事件的修订号，并写一个原样返回记录的升级函数：旧节点会停在这个事件上，而不会在缺少该字段的情况下计算并发布状态，新节点接管之前，这个聚合在旧节点上的命令会失败。
+
+由于发布的 `schemaFingerprint` 同样带着 ` without ` 后缀（`<fingerprint> without <Event>:<class>.<field>, ...`，超过 128 个时为 ` without *`，见[快照](../reference/protocols#snapshot)），发布完成后在 ClickHouse 当前状态表上跑一条查询就能列出所有带略过字段的行（也包含导入时略过字段的行；状态主题上的 `state.schemaFingerprint` 带着相同的后缀）：
+
+```sql
+SELECT tenant_id, aggregate_id, version, schema_fingerprint
+FROM shop__order__state FINAL
+WHERE schema_fingerprint LIKE '% without %'
+-- 按单个字段筛选（同时保留超过 128 个而截断为 `without *` 的行）：
+-- AND (
+--   has(splitByString(', ', substring(schema_fingerprint, position(schema_fingerprint, ' without ') + 9)),
+--       'OrderPlaced:com.shop.OrderPlaced.discount')
+--   OR endsWith(schema_fingerprint, ' without *')
+-- )
+```
 
 节点对它略过的每个字段记一行 `WARN` 日志，写明事件、类和字段。出路有两条：完成升级；或者，当以后的版本都不再读这个字段时，在类上用 `@JsonIgnoreProperties("field")` 点名它。`@JsonIgnoreProperties(ignoreUnknown = true)` 没有点名任何字段，在这里不起作用。
 
-反过来也一样。新版本从事件的类里去掉了一个字段时，它的快照会写明这个字段；仍然读取它的旧节点就从日志计算状态。如果这时日志里已有旧节点不认识的事件，读取就会失败，这个聚合在旧节点上的命令也会失败。所以去掉字段时应提高修订号，或在 `@JsonIgnoreProperties` 里点名它。新的修订号和新的事件，都要先让每个节点能读取，再由节点提交：先部署读取的一方（[升级部署](../operate/upgrades#your-code-events)）。
+反过来也一样。新版本从事件的类里去掉了一个字段时，它的快照会写明这个字段；仍然读取它的旧节点就从日志计算状态。如果这时日志里已有旧节点不认识的事件，读取就会失败，这个聚合在旧节点上的命令也会失败。所以去掉字段时应提高修订号，或在 `@JsonIgnoreProperties` 里点名它。新的事件类型要先让每个节点能读取，再由节点提交；提高修订号则在能读取的同时就写入 `n + 1`，所以滚动升级结束之前，遇到它的旧节点会让这个聚合的命令失败，它的订阅会停放这个聚合（[升级部署](../operate/upgrades#your-code-events)）。
 
 能说明的只有字段。还有一些值，旧节点会读成别的而没有任何提示，所以依赖它们的改变也要提高修订号：
 
-- 旧的类会读成默认值的新枚举常量或新子类型（`@JsonEnumDefaultValue`、`defaultImpl`）；
+- 旧的类会读成默认值的新枚举常量或新子类型（`@JsonEnumDefaultValue`、`defaultImpl`）。不过，状态自己持有这个枚举或多态类型时，它的结构随之不同，较新的节点不会接着用旧节点的快照；
 - 给 Jackson 不是照常读取的类新增字段：带有 `@JsonUnwrapped` 成员的、列出要读哪些字段的（`@JsonIncludeProperties`）、接收任何字段的（`@JsonAnySetter`），以及由自己的读取器、转换器或构建器读取的，无论写在类上还是写在持有它的属性上；
 - 旧的类有同名属性、却不读取它的字段：计算属性，或标了 `@JsonIgnore`、`@JsonProperty(access = READ_ONLY)` 的属性。
 
@@ -152,7 +172,7 @@ internal fun withConfigKind(node: ObjectNode): ObjectNode {
 
 快照按状态被序列化时的样子保存它。当存储的快照不再能读成状态，或者不再包含状态现在要推出的东西（某个演化函数的含义变了、字段被重命名或改了类型、历史必须计算出的新字段）时，提高 `@AggregateRoot(stateRevision = n)`。服务随后在后台原地从日志重建存储的快照。
 
-给状态增加一个可选字段，不提高修订号服务也能运行，但存储的快照保持原样，直到各自的聚合再次提交。在那之前，这样的聚合每次未命中缓存的加载都从版本 1 重放它的日志，可空字段也一样，而对其历史状态的读取是[有上限的](./reading-state#replaying-is-bounded)：历史很长的类型也要提高修订号。查询在那些快照里把这个字段当作 null。对还没有人设置过的可空字段，这是对的；对从不为空的字段（`val urgent: Boolean = false`）和计算属性，这是错的：查询 `urgent = false` 会漏掉快照里没有这个字段的每个聚合。`checkWowManifest` 的报告会指出每个这样的字段，以及能让快照重写的状态修订号；`updateWowManifestBaseline` 记录这项改变时会就它告警。在类体中声明的（`var urgent: Boolean = false`）或由没有默认值的构造参数声明的从不为空的字段不是可选的，而是必填的：报告同样会为它指出修订号，并且无论修订号如何都把这项改变视为[破坏性的](./manifest#the-compatibility-check)。这两个任务都看不出本应有值的可空字段：默认值不是 null 的（`val level: Int? = 0`），或者历史必须计算出的。这样的字段要由你自己提高修订号。
+给状态增加一个可选字段，不提高修订号服务也能运行，但存储的快照保持原样，直到它的聚合再次提交，或者有一次加载未命中缓存。这样的加载或历史读取从版本 1 重放日志，可空字段也一样，并让这一份快照在后台重写，下一次就从它开始。状态读取是[有上限的](./reading-state#replaying-is-bounded)，所以历史很长时，第一次读取可能被拒绝：历史很长的类型也要提高修订号。没有人加载的聚合保留它的旧快照。另有存储的查询副本随类型自己的快照一并重写，所以只有副本是旧的，要等下次提交或重建。查询在还没有重写的快照里把这个字段当作 null。对还没有人设置过的可空字段，这是对的；对从不为空的字段（`val urgent: Boolean = false`）和计算属性，这是错的：查询 `urgent = false` 会漏掉快照里没有这个字段的每个聚合。`checkWowManifest` 的报告会指出每个这样的字段，以及能让快照重写的状态修订号；`updateWowManifestBaseline` 记录这项改变时会就它告警。在类体中声明的（`var urgent: Boolean = false`）或由没有默认值的构造参数声明的从不为空的字段不是可选的，而是必填的：报告同样会为它指出修订号，并且无论修订号如何都把这项改变视为[破坏性的](./manifest#the-compatibility-check)。这两个任务都看不出本应有值的可空字段：默认值不是 null 的（`val level: Int? = 0`），或者历史必须计算出的。这样的字段要由你自己提高修订号。
 
 ## 对端也看得到 {#peers-see-it-too}
 

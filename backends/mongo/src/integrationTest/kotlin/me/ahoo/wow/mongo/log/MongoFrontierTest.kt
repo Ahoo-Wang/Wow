@@ -27,6 +27,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoNames
+import me.ahoo.wow.mongo.unwritten
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -281,7 +282,7 @@ class MongoFrontierTest : MongoLogFixtures() {
         ).also { it.createSchema() }
         a.sequenceOf(stream("a-1", 1, aggregate = order))
         armed.set(true)
-        assertThrownBy<MongoException> { runBlocking { a.append(stream("x", 1, aggregate = order)) } }
+        a.append(stream("x", 1, aggregate = order)).unwritten<MongoException>()
         val after = a.sequenceOf(stream("a-3", 1, aggregate = order))
         val b = MongoLogFixture.log(1, context)
         withContext(ExecutionLease.NOT_HELD) { b.sequenceOf(stream("y", 1, aggregate = order)) }

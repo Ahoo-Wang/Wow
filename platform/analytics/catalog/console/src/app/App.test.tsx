@@ -206,8 +206,18 @@ describe("the console", () => {
     await userEvent.click(
       await screen.findByRole("menuitem", { name: "Approve lower protection" }),
     );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "phone@OrderCreated#1: confidential → none",
+    );
+    expect(dialog).toHaveTextContent(
+      "email@OrderCreated#1: confidential → display (keep first 1, last 2)",
+    );
+    expect(dialog).toHaveTextContent(
+      "token@OrderCreated#1: display (strategy maskToken) → display (keep first 0, last 4)",
+    );
     await userEvent.click(
-      within(await screen.findByRole("alertdialog")).getByRole("button", {
+      within(dialog).getByRole("button", {
         name: "Approve lower protection",
       }),
     );

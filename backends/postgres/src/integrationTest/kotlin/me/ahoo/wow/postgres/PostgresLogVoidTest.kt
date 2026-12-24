@@ -30,8 +30,8 @@ import org.postgresql.util.PSQLException
 /**
  * A void of PostgreSQL's log is its row alone (#8491): its position is the one after the table's last void's, read
  * from the rows, so the table is all a void needs. Voids that read the same last position at once are taken in turn,
- * a copy of the rows carries the voids whole, and `validate` and `none` check nothing beyond the table. A void refused
- * at every attempt fails as a busy store.
+ * a copy of the rows carries the voids whole, and no `ddl` checks more for them than the table and its format. A void
+ * refused at every attempt fails as a busy store.
  */
 class PostgresLogVoidTest : PostgresLogFixtures() {
     private val dataSource = PostgresFixture.dataSource

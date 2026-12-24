@@ -61,7 +61,7 @@ fun analyticsCatalogClickHouseClient(environment: Environment): Client {
 | `<ctx>__<agg>__events` | 每个事件一行，由物化视图填充 |
 | `<ctx>__<agg>__state_flat` | 当前状态的一个视图，带它的展平列：状态的每个顶层标量都是一个有类型的列，供分析工具使用 |
 
-`wow.aggregates.[<context>.<aggregate>].sinks.clickhouse.history.enabled: false` 只保留当前状态：Sink 随后直接写 `_state`，也就没有 `_state_events` 和 `_events`。`...history.ttl` 则让历史保留一段时间，而不是永久保留；它是一个时长，读法与每个存储选项相同：`7d`、`168h` 或 `P7D`。表已存在之后再设置、修改或取消它，下一次 `auto` 启动会应用它：`ALTER TABLE <db>.<table> MODIFY TTL …`（ClickHouse 随后以 mutation 把它应用到已存的行）或 `REMOVE TTL`；在此之前 `validate` 拒绝这些表，并给出这些语句。
+`wow.aggregates.[<context>.<aggregate>].sinks.clickhouse.history.enabled: false` 只保留当前状态：Sink 随后直接写 `_state`，也就没有 `_state_events` 和 `_events`。若 Sink 已保存大于 0 的检查点后再重新开启 `history.enabled`，必须调高 `sink.generation`（否则 Sink 拒绝在该代创建缺失的历史表和物化视图，该聚合的所有数据集都会应答 `409` `wow.query.dataset-unavailable`；在已有表上关闭再开启无法自动区分，同样须调高 `sink.generation`）。在不运行 Sink 的纯查询节点上，若未设置 `history.enabled`，仅缺失 `_state_events` 或 `_state_mv` 其一仍会应答 `409`，两者同时不存在才视为 `history.enabled: false`；仅当需要同时捕获两个历史对象一起被删除时才须在查询节点显式设置 `history.enabled: true`，或在之后关闭历史并手工删掉其一时设为 `false`。`...history.ttl` 则让历史保留一段时间，而不是永久保留；它是一个时长，读法与每个存储选项相同：`7d`、`168h` 或 `P7D`。表已存在之后再设置、修改或取消它，下一次 `auto` 启动会应用它：`ALTER TABLE <db>.<table> MODIFY TTL …`（ClickHouse 随后以 mutation 把它应用到已存的行）或 `REMOVE TTL`；在此之前 `validate` 拒绝这些表，并给出这些语句。
 
 这些表按写入时的样子保存每个状态和事件，其中的 [`@Sensitive`](../guide/queries#where-masking-stops) 值没有脱敏：经 Wow 的读取在返回时脱敏（数据集按[持有状态受保护值](../guide/datasets#protection)的列，以及其声明里标为 `sensitive` 的字段），但直接查询这些表的人读到的是原始值。数据库的授权就是边界。
 
@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `event_revisions` Map(String, UInt32),
     `fingerprint` String,
     `columns_hash` String,
+    `columns` Array(Tuple(name String, type String)),
     `access` LowCardinality(String),
     `declared_paths` Array(String),
     `access_attributes` Array(Tuple(name String, type String, multiple Bool)),
@@ -250,7 +251,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | `events` | 这次提交的事件，每个是 `(name, revision, body)`，body 即事件的数据，为 JSON 文本；仅 `_state_events` 有 |
 | `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和这段 JSON 的形状的指纹，指纹还会写明计算状态时略过的字段（[线上协议](../reference/protocols#snapshot)）；发布事件但不带状态的聚合（`publishState = false`）也有，因为数仓是服务自己的。大的状态每次提交都在 `_state_events` 占一份空间：`history.ttl` 让它只留一段时间，`history.enabled: false` 只留当前状态。它也占堆，每个等待插入的提交一份（[Sink 多久插入一次](#how-often-the-sink-inserts)） |
 | `state_numbers` | 状态每个顶层数字的原文，`_state_flat` 从中读取精确的数 |
-| `access_as_of` | 访问属性所属的聚合版本；没有访问属性的行为 0，`_state_events` 中加入此列之前写入的行也为 0 |
+| `access_as_of` | 访问属性所属的聚合版本；没有访问属性的行为 0 |
 | `access_is_stamp` | 该行的访问属性是否由之后的盖章（访问遍历）写入，覆盖了提交自己的属性；仅 `_state` 有 |
 
 **`_events`**，每个事件一行：`event_index`（事件在它所属提交中的位置，从 1 开始）、`event_name`、`event_revision` 和 `body`（事件的数据），以及这次提交的 `id`、`tenant_id`、`aggregate_id`、`version`、`command_id`、`request_id`、`command_type`、`commit_time`、`owner_id`、`space_id`、`correlation_id` 和 `causation_id`。
@@ -302,7 +303,7 @@ Sink 是一个订阅，所以一次提交可能不止一次到达它：重试、
 
 每次插入都会在它到达的每张表中、在它的提交涉及的每个月份里生成一个 part：基表 `_state_events`，以及两个视图写入的 `_state` 与 `_events`（不保留历史时只有 `_state` 一个 part）。ClickHouse 随后合并这些 part，所以它的开销取决于接收多少次插入，而不是这些插入携带多少行。
 
-- **每个节点上每个聚合类型一次只有一个插入**，携带所有聚合一同等待的提交，每个聚合的按版本顺序，最多 `wow.clickhouse.sink.batch-size`（1,000）条，且单次插入的 `JSONEachRow` 载荷不超过 `wow.clickhouse.sink.max-batch-bytes`（16 MiB）。宽状态会按字节上限提前刷写，每次插入的请求体流式写出到 ClickHouse，不在内存中拼装；单条超过 `max-batch-bytes` 的记录会先刷出已缓冲的行，再单独插入。
+- **每个节点上每个聚合类型一次只有一个插入**，携带所有聚合一同等待的提交，每个聚合的按版本顺序，最多 `wow.clickhouse.sink.batch-size`（1,000）条，且单次插入的 `JSONEachRow` 载荷不超过 `wow.clickhouse.sink.max-batch-bytes`（16 MiB）。宽状态会按字节上限提前刷写：单条写入直接流式写出到 ClickHouse，多条批写入将每行编码一次写入按聚合类型不超过 `max-batch-bytes` 的分块缓冲区；单条超过 `max-batch-bytes` 的记录会先刷出已缓冲的行，再单独插入。
 - **负载下每个 `wow.clickhouse.sink.insert-interval`（`PT1S`）最多插入一次**：一次插入不早于上一次开始之后这么久开始，除非已有满批在等待；其间到达的提交并入这次插入。一个提交到达 ClickHouse 的时间，最多比不限速时晚一个间隔。空闲的 Sink 立即插入；积压的提交以满批写入，按全速清空。
 - **因此负载下的上限**是节点数 × Sink 写入的聚合类型数 ÷ 间隔：三个节点写一个聚合类型，每秒最多插入三次，每秒九个 part。
 - **等待插入的提交连同状态留在堆中**，不论多大：`max-batch-bytes` 拆分的是插入，不是等待它的提交。每个聚合类型的 Sink 在节点运行的每个分区中至多持有 `wow.subscription.max-in-flight`（1,024）个提交，被搁置聚合的重试还可能再持有同样多。状态有几百 KB 时，按此[确定堆的大小](./kubernetes#memory)；或调低 `wow.subscription.max-in-flight`（它对服务的每个订阅都生效），并让 `batch-size` 不大于它，因为不满的批要等到间隔。只调低 `batch-size`，等待的不同聚合的提交仍一样多。
@@ -311,51 +312,26 @@ Sink 是一个订阅，所以一次提交可能不止一次到达它：重试、
 
 一次插入是订阅处理器超时之内的一次尝试，而它开始之前可能要等待最多一个间隔：间隔超过该超时的一半时，节点拒绝启动这个 Sink，并指出两个设置（`wow.subscription.retry.timeout`，或 `wow.subscriptions.[<context>.<name>].retry.timeout`）。超时默认 5 分钟，所以超过 `PT2M30S` 的间隔需要更长的超时。等待间隔的一次运行同样是一次在途的尝试：间隔达到 `wow.subscription.stalled-after`（1 分钟）及以上时，Sink 的分区每次运行都会被报告为停滞，所以要同时调高该 Sink 的 `wow.subscriptions.[<context>.<name>].stalled-after`。批大小也要让一次满批的插入能在超时之内完成。
 
-Sink 不使用 ClickHouse 的 `async_insert`，也不需要它：Sink 自己把插入成批。若为 Sink 的用户开启它，必须保持 `wait_for_async_insert = 1`，让插入在行进入 part 之后才得到应答；若在此之前应答，Sink 会把检查点移过那些在刷写失败时丢失的行。异步插入下，按令牌对重试的插入去重只在复制表上成立（`async_insert_deduplicate`）；除此之外，由 `ReplacingMergeTree` 的键把重放的行合并掉。
+Sink 不使用 ClickHouse 的 `async_insert`，也不需要它：Sink 自己把插入成批。若为 Sink 的用户开启了异步插入，每次插入都会自行带上 `wait_for_async_insert = 1`，让 ClickHouse 在行进入 part 之后才应答，避免检查点越过在刷写失败时丢失的行。异步插入下，按令牌对重试的插入去重只在复制表上成立（`async_insert_deduplicate`）；除此之外，由 `ReplacingMergeTree` 的键把重放的行合并掉。
 
 ## schema 管理 {#schema-management}
 
-`wow.clickhouse.ddl` 决定 Sink 在第一次写入之前以及之后不时怎样对待它的表：`auto`（默认）创建缺失的部分并校验其余部分；`validate` 只检查；`none` 两者都不做。被删除或被修改过的表会让写入失败，订阅会重试，直到它恢复成 Sink 期望的样子。
+`wow.clickhouse.ddl` 决定 Sink 在第一次写入之前以及之后不时怎样对待它的表：`auto`（默认）创建缺失的部分并校验其余部分；`validate` 只检查；`none` 不创建表，只在首次写入前核对一次没有表或视图写着其他格式。当前一代的检查点超过 0 后，存放日志行的表或物化视图（`_state_events`、`_state`、`_events`、`_state_mv`、`_events_mv`）若被删除，`auto` 绝不会把它重新建为空表（启动、定时复核、写入和访问盖章都不会）：Sink 以 `SinkDestinationRemovedException` 失败，仅暂停该分区而不停放聚合，并在健康检查中报出；读取或依赖缺失对象的所有数据集（包括 `_state_flat` 与绑定访问策略的数据集）都会应答 `409` `wow.query.dataset-unavailable`（`ddl: none` 下同样拒绝，不运行 Sink 的节点对缺失的 Sink 表也一律应答 `409`；纯查询节点未设置 `history.enabled` 时，仅缺失 `_state_events` 或 `_state_mv` 其一仍会应答 `409`，仅在需要捕获两者一起被删时才须显式设置 `history.enabled: true`，或事后关闭历史并手工删掉其一时设为 `false`），直到调高 `wow.clickhouse.sink.generation` 并重启节点（[重建数仓](#rebuild-the-warehouse)）。`_state_flat` 和 `wow_catalog` 不存放日志行：`auto` 仍会重建它们（`_state_flat` 在重建前应答 `409`；缺少 `wow_catalog` 不影响数据集查询）。只授予 `_state_flat` 权限的 ClickHouse 账号仍可正常查询：对无权查看的底层对象执行 `EXISTS TABLE` 返回 `ACCESS_DENIED` 时视为存在。原地清空或手工重建的表无法与完整表区分：请改为调高 `sink.generation`。被修改过的表会让准备或写入失败，直到恢复成 Sink 期望的样子。
 
-Sink 保有的每张表和每个视图都在注释里写明 Sink 表的格式：`wow-sink-format:1`。Sink 期望的表或视图存在、至少有上面的列且各列类型相同（顺序不限）、并写明这个格式，才算 Sink 的：其他列，无论是运维自己加的（普通、`MATERIALIZED` 或 `ALIAS`）还是更新版本在同一格式内加的，都不构成理由。否则 Sink 拒绝写入，逐一指出是哪一个、哪里不对（`<table> is not of format 1`、`<table> has no <column> <type>`、`<table> has <column> <type>, not <type>`）。表还必须以 Sink 的方式保存行，才算 Sink 的：它的引擎（`ReplacingMergeTree`，`_state` 带 `replacing_order`；`Replicated…` 或 `Shared…` 视为同一个引擎）、`ORDER BY` 和 `PARTITION BY`（`<table> is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)`），因为换了它们，`FINAL` 读取的计数就不同；`Distributed` 表按它指向的本地表检查，读的是 Sink 所连节点上的那张。物化视图（`_state_mv`、`_events_mv`）还必须满足引擎为 `MaterializedView`、`TO` 指向 `_state` 或 `_events`（分布式表下解析为其本地表），且 `SELECT` 与 Sink 的定义一致（`<view> is a View, where the Sink makes a MaterializedView`、`<view> writes to …, where the Sink writes to …`、`<view> selects (…), where the Sink selects (…)`）。`auto` 用这个注释创建缺失的部分；对已存在的表，只添加 Wow 在同一格式内新增的列（带默认值：`ALTER TABLE <db>.<table> ADD COLUMN IF NOT EXISTS <column> <type> DEFAULT <default>`；10.0 中是 `_state_events` 的 `access_as_of`）以及下面的计算列，`validate` 会给出这些语句。别的格式的表，或缺少格式中其他列、或列类型不同的表，在任何模式下都会被拒绝，并保持原样。这些表里没有日志之外的东西：删掉它们，Sink 的新一代即可从日志重新填充（[重建数仓](#rebuild-the-warehouse)）。`none` 在写入前什么也不检查，但任何写入都不会悄悄丢掉值：每次插入都设置 `input_format_skip_unknown_fields=0` 与 `input_format_json_ignore_unknown_keys_in_named_tuple=0`，所以表里没有对应列、或其具名元组里没有对应元素的字段会让插入被拒绝，并指出该字段；订阅会重试，最终搁置该聚合。搁置条目的原因写的是 ClickHouse 的错误码 `com.clickhouse.client.api.ServerException: clickhouse server error code 117`，不写字段，因为 ClickHouse 的消息还可能接着引用该行；字段见节点搁置时的警告日志 `Subscription wow.clickhouse-sink@2.<aggregate> parks <context>.<aggregate>/<tenant>/<id> from version <n> after <n> attempts.`，其异常即 ClickHouse 的消息。Sink 不写的列（运维自己的列）取其默认值。
-
-10.0 预发布版建的 `_state` 是 `ReplacingMergeTree(version)`，而 ClickHouse 不能修改已有表的引擎：Sink 拒绝写入它（`<ctx>__<agg>__state is a ReplacingMergeTree(version), where the Sink makes a ReplacingMergeTree(replacing_order)`），读取它的数据集在重建之前停留在原来的内容。请把重建与升级一起安排：停掉旧版本的所有节点，删掉该聚合的 `_state`、`_state_mv` 和 `_state_flat`，或删掉它的全部表和视图，再提高 Sink 的 generation，由它从日志重新填充（[重建数仓](#rebuild-the-warehouse)）。留在原处的展平视图保持各列原来的类型，会被拒绝。重放追上之前，读取 `_state` 的数据集，或由访问策略按它限制行的数据集，返回的行会偏少，绝不会偏多。在 `ddl: validate` 下以及集群上，Sink 什么也不建：在节点停止时删掉该聚合的全部表和视图，按[DDL](#the-columns-and-the-ddl)建好它们。在 `ddl: none` 下则是插入被拒绝，因为表没有 `access_as_of`。
-
-要一次处理一个数据库中的所有聚合，请在节点停止之后、新版本的第一个节点启动之前运行下面的语句，它写出要执行的语句，视图在前：
-
-```sql
-SELECT concat('DROP ', if(endsWith(engine, 'View'), 'VIEW', 'TABLE'), ' IF EXISTS `', database, '`.`', name, '`;')
-FROM system.tables
-WHERE database = '<db>' AND startsWith(comment, 'wow-sink-format:1')
-  AND (endsWith(name, '__state') OR endsWith(name, '__state_mv') OR endsWith(name, '__state_flat'))
-ORDER BY endsWith(engine, 'View') DESC, name
-FORMAT TSVRaw
-```
+Sink 保有的每张表和每个视图都在注释里写明 Sink 表的格式：`wow-sink-format:1`。Sink 期望的表或视图存在、至少有上面的列且各列类型相同（顺序不限）、并写明这个格式，才算 Sink 的：其他列，无论是运维自己加的（普通、`MATERIALIZED` 或 `ALIAS`）还是更新版本在同一格式内加的，都不构成理由。否则 Sink 拒绝写入，逐一指出是哪一个、哪里不对（`<table> is not of format 1`、`<table> has no <column> <type>`、`<table> has <column> <type>, not <type>`）。表还必须以 Sink 的方式保存行，才算 Sink 的：它的引擎（`ReplacingMergeTree`，`_state` 带 `replacing_order`；`Replicated…` 或 `Shared…` 视为同一个引擎）、`ORDER BY` 和 `PARTITION BY`（`<table> is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)`），因为换了它们，`FINAL` 读取的计数就不同；`Distributed` 表按它指向的本地表检查，读的是 Sink 所连节点上的那张。物化视图（`_state_mv`、`_events_mv`）还必须满足引擎为 `MaterializedView`、`TO` 指向 `_state` 或 `_events`（分布式表下解析为其本地表），且 `SELECT` 与 Sink 的定义一致（`<view> is a View, where the Sink makes a MaterializedView`、`<view> writes to …, where the Sink writes to …`、`<view> selects (…), where the Sink selects (…)`）。`auto` 用这个注释创建缺失的部分；对已存在的表，只添加 Wow 在同一格式内新增的列（带默认值：`ALTER TABLE <db>.<table> ADD COLUMN IF NOT EXISTS <column> <type> DEFAULT <default>`）以及下面的计算列，`validate` 会给出这些语句。别的格式的表在任何模式下（包括 `none`）都会被拒绝并保持原样；缺少格式中其他列、或列类型不同的表在 `auto` 和 `validate` 下会被拒绝。这些表里没有日志之外的东西：删掉它们，Sink 的新一代即可从日志重新填充（[重建数仓](#rebuild-the-warehouse)）——除非表属于更新的格式，此时应使用创建它们的 Wow 版本。`none` 只在首次写入前检查没有期望的表或视图声明了其他格式（注释中没有格式的表照常写入），不检查其余结构，但任何写入都不会悄悄丢掉值：每次插入都设置 `input_format_skip_unknown_fields=0` 与 `input_format_json_ignore_unknown_keys_in_named_tuple=0`，所以表里没有对应列、或其具名元组里没有对应元素的字段会让插入被拒绝，并指出该字段；订阅会重试，最终搁置该聚合。搁置条目的原因写的是 ClickHouse 的错误码 `com.clickhouse.client.api.ServerException: clickhouse server error code 117`，不写字段，因为 ClickHouse 的消息还可能接着引用该行；字段见节点搁置时的警告日志 `Subscription wow.clickhouse-sink@2.<aggregate> parks <context>.<aggregate>/<tenant>/<id> from version <n> after <n> attempts.`，其异常即 ClickHouse 的消息。Sink 不写的列（运维自己的列）取其默认值。
 
 提高 generation 是重新填充 `_state` 的唯一受支持的方式。不要用 `_state_events` 来填充：历史保留的是每次提交写入时的内容，而访问属性的遍历或之后的变更只标记当前状态，带 TTL 的历史也已失去最早的提交。重放读取的是日志，日志中的流带有标记后的属性。
-
-节点遇到旧引擎的 `_state` 时照常启动并提供服务：它记录一条告警，说明该 Sink 的准备失败并给出上面的拒绝原因，该聚合类型的 Sink 的每次写入也同样失败。订阅会重试这样的写入，最终逐个停放相应的聚合，所以不要停留在这种状态：历史也会落后，因为失败的正是对 `_state_events` 的写入。不会有永久的丢失：提高后的 generation 会重新写入每次提交，跳过先前 generation 停放的条目即可。
-
-10.0 预发布版建的、没有 `declared_paths` 的 `wow_catalog` 随升级重建：Sink 不会修改它，分析目录也拒绝读取它。删掉它，Sink 会重新建它。10.0 beta 写的表也用候选版的名字（[从候选版升级](#upgrade-from-a-release-candidate)），而且事件的数据在那里叫 `payload`，现在叫 `body`：重建它们，不要改名，因为改名后 Sink 会拒绝它们并指出列（`<ctx>__<agg>__events has no body String`，以及历史表 `events` 的类型不同）。在什么都不检查的 `ddl: none` 下，向它们的插入会被拒绝。
 
 Sink 既不检查也不更改列的编解码器，所以早先版本建的表保留建表时的编解码器。要让它用上面的编解码器，对每一列执行 `ALTER TABLE <db>.<table> MODIFY COLUMN <column> <type> CODEC(<codec>)`，此后写入与合并的部分会用它；或者删掉 Sink 的表并调高它的代数，让它重新填满（[重建数仓](#rebuild-the-warehouse)）。
 
 滚动升级期间，一个服务的两个版本可能同时写入两种状态 schema。展平视图在注释里、格式之后，记住创建它所用的定义的指纹（`wow-sink-format:1 wow-sink-flat:<指纹>,…`），写入者只会用更新的定义替换它，所以重启的旧节点不会撤销新节点的视图。
 
+当较新的写入者移除某个属性或访问属性并替换了 `_state_flat` 之后，服务回滚到较早的状态 schema（或之后的版本恢复了与较早版本相同的展平列），Sink 仍会让视图保持原样。若该视图缺少当前版本的展平视图所期望的列，`/actuator/health/wow` 的 `sinks` 组件会报告 `DEGRADED` 并写明视图和缺少的列（不影响就绪检查），节点日志则会发出一条告警，给出把当前版本指纹排在最后的 `CREATE OR REPLACE VIEW` 语句。待另一版本再无节点运行后执行该语句即可（集群上加上 `ON CLUSTER '{cluster}'`；不要改用删除视图）。Sink 下一次检查后健康恢复为 `UP`：重启时，或随写入最多每 15 分钟一次。
+
 ### 从候选版升级 {#upgrade-from-a-release-candidate}
 
-候选版的 Sink 把聚合的表命名为 `<ctx>_<agg>_<suffix>`，各部分只用一个 `_` 连接，所以其他存储都接受的两个声明可能共用一张表：上下文 `a-b` 的聚合 `c` 与上下文 `a` 的聚合 `b-c`，或者聚合 `order` 的 `_state_events` 与聚合 `order_state` 的 `_events`。10.0 像每个存储一样用 `__` 连接。它既不改名、不修改，也不写候选版的表：它以新名字建自己的表，旧表保持原样。它的订阅默认是第 2 代 `wow.clickhouse-sink@2.<aggregate>`，而候选版的订阅除非调高过，都是第 1 代 `wow.clickhouse-sink.<aggregate>`。按默认配置，升级就是一次无需先删表的[数仓重建](#rebuild-the-warehouse)：
-
-- **重放什么。** 服务发布的每个流，从日志开头写进新表：旧表里的每个提交都再写一遍，按 Sink 自己的速率（它的批大小与插入间隔，每个节点每个聚合类型一次一个插入），与调高代数时一样。重放追上之前，新表落后于日志，其间产生的提交排在它之前的所有提交之后到达。
-- **旧表**继续以原名应答，停在升级那一刻，在删掉之前一直占着磁盘。`storage.table` 指向旧表的数据集、或旧表的分析目录源，在改指新名字之前读的都是这些停住的行，旧表删掉后则会失败。滚动升级期间，候选版的节点继续写旧表，升级后的节点写新表，两组表互不收对方的行。
-- **旧一代的检查点**像任何一次调高代数之后一样，被列为遗留，并在每个节点首次启动时告警：跳过它停放的条目。
-- **显式设置的代数**（`wow.clickhouse.sink.generation`，或存储的 `sink.generation`）保持不变。如果它仍是写旧表的那一代，Sink 会把那一代的检查点续写进新的空表，新表就只有升级之后的提交：把它加一。
-- **Sink 订阅的设置**随订阅名而变：`wow.subscriptions.[<context>.wow.clickhouse-sink.<aggregate>]` 变为 `wow.subscriptions.[<context>.wow.clickhouse-sink@2.<aggregate>]`。留在旧名字下的键指向节点不再运行的订阅，会让节点拒绝启动。
-- **在 `ddl: validate` 或 `none` 下，以及集群上**，Sink 什么也不建：升级前按[DDL](#the-columns-and-the-ddl)用新名字建好新表和视图，否则 Sink 拒绝写入（`none` 下由 ClickHouse 拒绝插入），并一直重试到它们存在。集群上，新表填满后连同 `Distributed` 表一起删掉旧的 `_local` 表。
-
-`auto` 或 `validate` 下的 Sink 在第一次检查之前，会对它在本聚合旧名字下找到、注释写明 Sink 格式的表和视图告警一次，并给出处理办法：`The ClickHouse tables of <context>.<aggregate> in <db> are left under the names a release candidate's Sink gave them: …`。新表重新填满后再删掉旧表。在那之前，旧表上的数据集与新名字的表一样受它所存值的保护，读到的是升级那一刻的行。
-
-旧表不能靠改名保留：候选版的 `_state` 是 `ReplacingMergeTree(version)`，Sink 会拒绝它（[schema 管理](#schema-management)），所以新表都从日志填充。
+- 在 10.0.0 的第一个节点启动之前，删掉预发布版 Sink 创建的表和视图，包括 `wow_catalog`。对旧表使用 `"lineage": "none"` 的数据集不再因其受保护值而被拒绝，会直接原样返回它们。
+- 仍需要已下线服务的表时，保留旧数据库，给 10.0.0 一个新的数据库（`wow.clickhouse.database`）：没有运行中的 Sink 会再写它们在 `wow_catalog` 中的行，而只有那些行说明了某个访问策略决定着它们的行。
 
 ### 状态 schema 变化时 {#when-the-state-schema-changes}
 
@@ -524,7 +500,7 @@ FROM `default`.`shop__order__state` FINAL
 COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 ```
 
-- **设置 `wow.clickhouse.ddl: validate`。** 此时 Sink 不创建任何东西，期望的表或视图缺失、缺少格式中的列或列类型不同、以另一种引擎、排序或分区保存行、物化视图的引擎、目标或 `SELECT` 不符，或没有写明 Sink 的格式时拒绝写入，并指出是哪一个。`Distributed` 表按它的本地表检查，物化视图也按这些本地表检查；历史 TTL 不同时，给出的语句作用于本地表并带 `ON CLUSTER`。分布式表能通过，因为 ClickHouse 报告它们的列与本地表相同。Sink 从分布式表自己的注释读取格式，`AS` 不会复制注释，所以示例给每一张都写了 `COMMENT`。`auto` 会在端点所连的那一个节点上把缺失的表建成单机表；`none` 什么也不检查。
+- **设置 `wow.clickhouse.ddl: validate`。** 此时 Sink 不创建任何东西，期望的表或视图缺失、缺少格式中的列或列类型不同、以另一种引擎、排序或分区保存行、物化视图的引擎、目标或 `SELECT` 不符，或没有写明 Sink 的格式时拒绝写入，并指出是哪一个。`Distributed` 表按它的本地表检查，物化视图也按这些本地表检查；历史 TTL 不同时，给出的语句作用于本地表并带 `ON CLUSTER`。分布式表能通过，因为 ClickHouse 报告它们的列与本地表相同。Sink 从分布式表自己的注释读取格式，`AS` 不会复制注释，所以示例给每一张都写了 `COMMENT`。`auto` 会在端点所连的那一个节点上把缺失的表建成单机表；`none` 只检查没有表或视图写着其他格式。
 - **按聚合分片。** 分片键是 `sipHash64(tenant_id, aggregate_id)`，与 9.x 相同，所以一个聚合的所有提交都在同一个分片上：`_state` 保留同一个键版本最高的行，历史表按各自的键合并掉重放的行，两者都只在一个分片之内生效。
 - **每个分片一个副本接收写入。** 在集群的分片上设置 `<internal_replication>true</internal_replication>`，与任何复制表一样：分布式插入于是只写分片的一个副本，由副本互相复制。
 - **同步插入。** 默认情况下，ClickHouse 对分布式表的插入在行落到接收节点的磁盘后就应答，之后才把它们发往各分片。Sink 把应答当作提交已在数仓中，并推进它的检查点。让 Sink 的用户同步插入，这样应答就表示各分片已收到这些行：
@@ -557,13 +533,11 @@ Wow 9.x 的 BI 同步还会创建一张命令表 `<ctx>_<agg>_command`，由命�
 
 ## wow_catalog {#wow-catalog}
 
-Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，内容来自 Manifest 而不是表名：表及其角色（`state_events`、`state`、`events`、`state_flat`），它所属的服务、上下文和聚合，聚合的归属以及租户、所有者和空间所在的列，按路径列出的敏感值和引用（敏感值中包括调度的命令，整体列出：`_events` 的 `body.command`、`_state_events` 的 `events.body.command`，因为任何命令都可能被调度），它的事件的修订号，该聚合的访问策略是否决定它的行（`access`：按服务的访问策略为 `policy` 或 `default`；只有 `default` 读作不受策略约束，其他任何值都读作受策略约束），以及状态和事件的 schema 在它的 JSON 文档列内声明的子路径（`declared_paths`，类型化映射的值用 `{key}` 表示；开放对象不声明其下的子路径）。分析工具和分析目录读取它，以了解一张表保存什么、怎样限定范围和脱敏；聚合有策略的表，分析目录的数据集按该策略读取（[数据集](../data/datasets#define-a-dataset)）；它们不绑定 Wow 表文档列中 `declared_paths` 未声明的子路径。写入它失败只记日志，从不让 Sink 失败。
+Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，内容来自 Manifest 而不是表名：表及其角色（`state_events`、`state`、`events`、`state_flat`），它所属的服务、上下文和聚合，聚合的归属以及租户、所有者和空间所在的列，按路径列出的敏感值和引用（敏感值中包括调度的命令，整体列出：`_events` 的 `body.command`、`_state_events` 的 `events.body.command`，因为任何命令都可能被调度），它的事件的修订号，表期望的列及其 ClickHouse 类型（`columns`），该聚合的访问策略是否决定它的行（`access`：按服务的访问策略为 `policy` 或 `default`；只有 `default` 读作不受策略约束，其他任何值都读作受策略约束），以及状态和事件的 schema 在它的 JSON 文档列内声明的子路径（`declared_paths`，类型化映射的值用 `{key}` 表示；开放对象不声明其下的子路径）。分析工具和分析目录读取它，以了解一张表保存什么、怎样限定范围和脱敏；当受信任写入者的行所列的每一列都在表中以相同类型存在（顺序不限；未列出任何列的行会被拒绝）时，分析目录采纳这一行，数据集只绑定被采纳行所列的列以及文档列中 `declared_paths` 声明的子路径，聚合有策略的表按该策略读取（[数据集](../data/datasets#define-a-dataset)），已被取代的旧版本行迟写时不会恢复不同的访问规则，直到运行中的节点达成一致。运行中的 Sink 会定期刷新 `wow_catalog` 中的行，以保持活跃节点的 `written_at` 最新。写入它失败只记日志，从不让 Sink 失败；同时 Sink 在后台按退避重试直到每张表都登记完成，并将 `sinks` 健康组件报告为 `DEGRADED`（从不 `DOWN`），写明未登记的表以及 `wow_catalog` 缺少的列或失败的异常类名（[健康](./observability#health)）。在 `ddl: validate` 或 `none` 下若 `wow_catalog` 缺少列，警告日志会给出补列的 `ALTER TABLE` 语句；补齐后后台重试会立即写出登记行，无需等待新的提交。没有 `wow_catalog` 表的数据库（`UNKNOWN_TABLE`）保持 `UP`，不再重试。
 
 **其 Sink 为分析目录供数的节点要运行查询引擎。** 只有带查询引擎的节点才知道服务的访问策略：没有它的节点，其 Sink 会让 `access` 留空，读作受策略约束，因此只由这类节点写入的表，分析目录的任何数据集都不读取。有了查询引擎，这一行就会写明 `default` 或 `policy`。
 
 `writer` 是插入该行的账号。约束 `writer_is_the_account` 拒绝声明其他账号的插入，`writer` 又是表的键的一部分，因此一行只替换同一账号先前写入的行。**只把 `wow_catalog` 的 `INSERT` 授予各 Sink 的账号。** 这项授权才是边界：表并不保证写入者，持有它的账号与分析目录所信任的每个写入者同样可信。分析目录在能读取授权时，会对持有它的其他账号发出警告（[分析目录与控制台](./analytics-catalog-console)）。
-
-10.0.0 之前创建的 `wow_catalog` 两者都没有。在 `ddl: auto` 下，Sink 在服务启动时加上约束（`ALTER TABLE <db>.wow_catalog ADD CONSTRAINT IF NOT EXISTS writer_is_the_account CHECK writer = currentUser()`）；在 `validate` 下，或它的账号无权添加时，它在日志中给出要执行的语句；在 `none` 下它什么都不看，请自行执行。表中已有的行不受检查。ClickHouse 不能原地改变键：表照常工作，Sink 每个节点告警一次。写入者进入键之前，其他账号插入的行可能替换某个服务的行，因此只有上面的授权在守住它。预发布版存下的数据不带过来：要有这个键，请给这些服务一个新的数据库，由各个 Sink 在其中建表并写入自己的行，再[从日志填充其中的表](#rebuild-the-warehouse)。
 
 不要为了让它重新创建而删除该表：没有运行中的 Sink 保存的表（例如已下线的服务的表），它们的行不会再有人写入，其中关于访问策略的说明也随之丢失。
 

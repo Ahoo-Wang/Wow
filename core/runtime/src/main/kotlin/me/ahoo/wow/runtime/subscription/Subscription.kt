@@ -315,27 +315,16 @@ class Subscription private constructor(
             context: String = filter.context,
             retry: HandlerRetry? = null,
             takesEventless: Boolean = false,
+            externalSink: ExternalSink = ExternalSink(),
             runHandler: RunHandler,
             handler: suspend (SubscribedEntry) -> Unit,
         ): Subscription {
             require(maxRun >= 1) { "A run holds at least one entry, not $maxRun." }
             return Subscription(
-                name,
-                filter,
-                startFrom,
-                decoder,
-                models,
-                FunctionKind.SYSTEM,
-                handler = null,
-                unitHandler = handler,
-                maxRun = maxRun,
-                runHandler = runHandler,
-                minRunInterval = minRunInterval,
-                paced = paced,
-                context = context,
-                retry = retry,
-                takesEventless = takesEventless,
-                externalSink = ExternalSink(),
+                name, filter, startFrom, decoder, models, FunctionKind.SYSTEM,
+                handler = null, unitHandler = handler, maxRun = maxRun, runHandler = runHandler,
+                minRunInterval = minRunInterval, paced = paced, context = context, retry = retry,
+                takesEventless = takesEventless, externalSink = externalSink,
             )
         }
 
@@ -531,10 +520,9 @@ data class SubscriptionFilter(
  * asks for it: a handler that does not need it (the snapshot subscription, when the store already holds the version)
  * never rebuilds it.
  *
- * An entry read from another context's published topic carries the record it was read as,
- * [published]: the state after the stream (null when the upstream publishes without it) and the
- * events as published. [stream] holds the same facts; [position] is then the record's partition and its offset plus
- * one.
+ * An entry read from another context's published topic carries the record it was read as, [published]: the state after
+ * the stream (null when the upstream publishes without it) and the events as published. [stream] holds the same facts;
+ * [position] is then the record's partition and its offset plus one.
  *
  * An entry of a topic of commands or receipts carries the [message] it was read as: the command
  * the context's intake executes, or the receipt of a command another context rejected. Its [stream] only names the
@@ -542,6 +530,9 @@ data class SubscriptionFilter(
  *
  * [imported] marks history migrate-data imported from 9.x: a log entry at or before the context's cut-over
  * ([me.ahoo.wow.spi.subscription.ImportCutover]), or a record a peer published as imported. 9.x already acted on it.
+ *
+ * [replayed] marks an entry handled after the fact: imported history, one committed before the runtime started, or a
+ * parked aggregate's retry's, which [retried] marks alone: no checkpoint to come hands that one over again.
  */
 @InternalWowApi
 data class SubscribedEntry(
@@ -554,6 +545,7 @@ data class SubscribedEntry(
     val message: Any? = null,
     val imported: Boolean = false,
     val replayed: Boolean = false,
+    val retried: Boolean = false,
 ) {
     val ref: AggregateRef get() = stream.ref
     val version: Int get() = stream.version
@@ -570,7 +562,8 @@ data class SubscribedEntry(
     // The events named by their classes: they hold the domain's data.
     override fun toString(): String =
         "SubscribedEntry(stream=$stream, position=$position, events=${events.map { it.javaClass.name }}, " +
-            "transport=$transport, published=$published, message=$message, imported=$imported, replayed=$replayed)"
+            "transport=$transport, published=$published, message=$message, imported=$imported, " +
+            "replayed=$replayed, retried=$retried)"
 }
 
 /**
@@ -634,7 +627,7 @@ fun interface EntryDecoder {
  * What a subscription does as the runtime stops some of its partitions ([SubscriptionRuntime] halting them): told it
  * [stopping] once the work not started is abandoned, before the stop waits for the handlings running, so it can give
  * up what its handlers wait for that has not started either; told it [stopped] once they are stopped, so a partition
- * started here again works as before.
+ * started here again works as before; and again as one is started, since a stop cancelled midway told it nothing.
  */
 internal interface SubscriptionStops {
     fun stopping(partitions: Set<Int>)

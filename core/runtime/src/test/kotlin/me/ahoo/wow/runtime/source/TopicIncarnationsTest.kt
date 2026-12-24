@@ -174,12 +174,9 @@ class TopicIncarnationsTest {
         incarnations.groupOf(A).assert().isEqualTo(CheckpointGroup.of(BASE, A))
         incarnations.groupOf(null).assert().isEqualTo(CheckpointGroup.of(BASE))
         incarnations.earlier(null).assert().isEmpty()
-        incarnations.record(A)
-        incarnations.record(null)
-        checkpoints.save(incarnations.groupOf(A), "Board.onOrder", 0, 7)
+        checkpoints.saveAll(incarnations.groupOf(A), listOf(Checkpoint.of("Board.onOrder", 0, 7)))
         // Saved by a node of a pre-release, or of a source that told no incarnation.
-        checkpoints.save(CheckpointGroup.of(BASE), "Board.onOrder", 0, 3)
-        incarnations.record(B)
+        checkpoints.saveAll(CheckpointGroup.of(BASE), listOf(Checkpoint.of("Board.onOrder", 0, 3)))
 
         incarnations.earlier(A).assert().isEqualTo(mapOf("" to listOf(Checkpoint.of("Board.onOrder", 0, 3))))
         incarnations.earlier(B).assert().isEqualTo(
@@ -191,16 +188,13 @@ class TopicIncarnationsTest {
     }
 
     @Test
-    fun `a blank incarnation is none, with no group of its own, nothing recorded, nothing judged and no read guarded`(): Unit =
+    fun `a blank incarnation is none, with no group of its own, nothing judged and no read guarded`(): Unit =
         runBlocking {
             listOf("", " ").forEach { blank ->
                 incarnations.groupOf(blank).assert().isEqualTo(CheckpointGroup.of(BASE))
-                incarnations.record(blank)
                 incarnations.guarded(topics, blank).assert().isSameAs(topics)
             }
-            checkpoints.incarnations(BASE).assert().isEmpty()
-            checkpoints.save(CheckpointGroup.of(BASE), "Board.onOrder", 0, 3)
-            incarnations.record(A)
+            checkpoints.saveAll(CheckpointGroup.of(BASE), listOf(Checkpoint.of("Board.onOrder", 0, 3)))
             incarnations.earlier("").assert().isEmpty()
             incarnations.earlierReaders("").assert().isEmpty()
             incarnations.unadopted("").assert().isEmpty()
@@ -218,17 +212,19 @@ class TopicIncarnationsTest {
     fun `of a group other subscriptions share, only the readers' checkpoints are told, never the others'`(): Unit =
         runBlocking {
             val intake = TopicIncarnations(TOPIC, BASE, checkpoints, setOf(READER))
-            intake.record(A)
             // The log subscriptions' checkpoints, in the group under no incarnation.
-            checkpoints.save(CheckpointGroup.of(BASE), "Board.onOrder", 0, 3)
-            checkpoints.save(CheckpointGroup.of(BASE), "wow.snapshot", 0, 4)
+            checkpoints.saveAll(
+                CheckpointGroup.of(BASE),
+                listOf(Checkpoint.of("Board.onOrder", 0, 3), Checkpoint.of("wow.snapshot", 0, 4)),
+            )
             intake.earlier(A).assert().isEmpty()
 
-            checkpoints.save(intake.groupOf(A), READER, 0, 7)
-            checkpoints.save(intake.groupOf(A), "Board.onOrder", 0, 8)
+            checkpoints.saveAll(
+                intake.groupOf(A),
+                listOf(Checkpoint.of(READER, 0, 7), Checkpoint.of("Board.onOrder", 0, 8)),
+            )
             // Saved by an intake of a source that told no incarnation.
-            checkpoints.save(CheckpointGroup.of(BASE), READER, 1, 2)
-            intake.record(B)
+            checkpoints.saveAll(CheckpointGroup.of(BASE), listOf(Checkpoint.of(READER, 1, 2)))
             intake.earlier(B).assert().isEqualTo(
                 mapOf("" to listOf(Checkpoint.of(READER, 1, 2)), A to listOf(Checkpoint.of(READER, 0, 7))),
             )

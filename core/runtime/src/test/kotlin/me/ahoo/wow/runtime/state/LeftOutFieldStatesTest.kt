@@ -80,10 +80,13 @@ class LeftOutFieldStatesTest {
         }
     }
 
+    /** The aggregates whose snapshot is to be written again, as the kernel tells them. */
+    private val told = ArrayList<AggregateRef>()
+
     private fun reads(model: AggregateModel<Order>, maxReplay: Int = KernelStateReads.DEFAULT_MAX_REPLAY) =
         KernelStateReads(
             ModelRegistry(listOf(model)),
-            mapOf(TYPE.context to KernelStateReads.ContextReads(Kernel(log), snapshots)),
+            mapOf(TYPE.context to KernelStateReads.ContextReads(Kernel(log, discarded = told::add), snapshots)),
             gate,
             maxReplay,
         )
@@ -111,8 +114,12 @@ class LeftOutFieldStatesTest {
         (reads.caughtUp(ref) as StateReads.CatchUp.Head).state.total().assert().isEqualTo(7)
         // Each under the gate, and refused past the limit rather than answered wrong.
         replays.assert().isEqualTo(5)
+        // Each has the snapshot written again, the refused ones too: no later read would be answered otherwise (#10332).
+        told.assert().hasSize(5).containsOnly(ref)
         listOf<suspend (StateReads) -> Unit>({ it.latest(ref) }, { it.latest(ref, 2) }).forEach { read ->
+            told.clear()
             assertThrownBy<StateReplayLimitException> { runBlocking { read(reads(newer, maxReplay = 1)) } }
+            told.assert().containsExactly(ref)
         }
     }
 
@@ -126,6 +133,7 @@ class LeftOutFieldStatesTest {
         reads.at(ref, 2).total().assert().isEqualTo(10)
         // The version read alone replays, from the snapshot.
         replays.assert().isEqualTo(1)
+        told.assert().isEmpty()
     }
 
     @Test

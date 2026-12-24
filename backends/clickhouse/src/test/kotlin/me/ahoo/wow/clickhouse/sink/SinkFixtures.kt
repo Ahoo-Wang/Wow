@@ -129,9 +129,6 @@ internal class RecordingStatements : ClickHouseStatements {
     /** The materialized views [view] answers, by `database.name`. */
     val views = mutableMapOf<String, ClickHouseMaterializedView>()
 
-    /** The `wow_catalog` owners [catalogOwner] answers, by `database.name`. */
-    val catalogOwners = mutableMapOf<String, CatalogOwner>()
-
     /** In-memory `_state` rows keyed by `database.name` -> `(tenant_id, aggregate_id)`. */
     val stateTable = mutableMapOf<String, MutableMap<Pair<String, String>, ObjectNode>>()
 
@@ -150,9 +147,6 @@ internal class RecordingStatements : ClickHouseStatements {
 
     override suspend fun view(database: String, name: String): ClickHouseMaterializedView? =
         if ("$database.$name" in tables) views["$database.$name"] else null
-
-    override suspend fun catalogOwner(database: String, name: String): CatalogOwner? =
-        if ("$database.$name" in tables) catalogOwners["$database.$name"] else null
 
     override suspend fun execute(sql: String) {
         executed += sql

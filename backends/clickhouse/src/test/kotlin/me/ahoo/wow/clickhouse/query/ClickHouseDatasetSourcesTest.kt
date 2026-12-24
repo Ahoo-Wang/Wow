@@ -214,22 +214,6 @@ class ClickHouseDatasetSourcesTest {
     }
 
     @Test
-    fun `a table under a release candidate's name should be held as the table of the name it has now`() {
-        listOf("state_flat", "state", "state_events", "events", "state_mv", "events_mv").forEach { suffix ->
-            val now = checkNotNull(sources.sourceOf(over("crm__member__$suffix")))
-            val former = checkNotNull(sources.sourceOf(over("crm_member_$suffix")))
-            former.description.assert()
-                .isEqualTo("crm_db.crm_member_$suffix, the ClickHouse Sink's table of crm.member")
-            former.columns.assert().isEqualTo(now.columns)
-            former.aggregate.assert().isEqualTo(now.aggregate)
-            former.id.assert().isEqualTo(now.id)
-            former.tenant.assert().isEqualTo(now.tenant)
-            former.declaresAccess.assert().isEqualTo(now.declaresAccess)
-        }
-        columnsOf("crm_member_state_flat").assert().isEqualTo(mapOf("phone" to PHONE))
-    }
-
-    @Test
     fun `an engine over the Sink's tables should refuse a dataset file one of them contradicts`() {
         val tenantless = QueryDataset.of(AggregateType("crm", "rows")) {
             tenantless()
@@ -250,6 +234,7 @@ class ClickHouseDatasetSourcesTest {
     @Test
     fun `a table the Sink does not write, or of another database, should be unknown`() {
         sources.sourceOf(over("crm_member_orders")).assert().isNull()
+        sources.sourceOf(over("crm_member_state_flat")).assert().isNull()
         sources.sourceOf(over("other_db.crm__member__state_flat")).assert().isNull()
         assertThrows<IllegalArgumentException> { sources.sourceOf(over("a.b.c")) }
         sources.toString().assert().startsWith("ClickHouseDatasetSources(crm_db, [")
@@ -266,42 +251,6 @@ class ClickHouseDatasetSourcesTest {
             defs = mapOf("State" to mapOf("type" to "object", "properties" to emptyMap<String, Any>())),
         )
         ClickHouseDatasetSources(shared, DATABASE).sourceOf(over("shop_a__order__state_flat")).assert().isNull()
-    }
-
-    @Test
-    fun `a name an aggregate has now should win over the name another's table had before`() {
-        // Built in code: `_b_` is no aggregate name a Manifest read from a file holds. Its former `a__b__state_flat`
-        // is the name `a`.`b`'s live table has now.
-        val manifest = Manifest(
-            contexts = listOf(
-                ContextManifest(
-                    "a",
-                    aggregates = listOf(
-                        "b",
-                        "_b_"
-                    ).map { AggregateManifest(it, state = StateManifest("#/\$defs/State")) },
-                ),
-            ),
-            defs = mapOf("State" to mapOf("type" to "object", "properties" to emptyMap<String, Any>())),
-        )
-        val sources = ClickHouseDatasetSources(manifest, DATABASE)
-        ClickHouseSinkSchema.formerNamesOf(AggregateType("a", "_b_")).keys.assert().contains("a__b__state_flat")
-        checkNotNull(sources.sourceOf(over("a__b__state_flat"))).aggregate.assert().isEqualTo(AggregateType("a", "b"))
-        checkNotNull(
-            sources.sourceOf(over("a___b___state_flat"))
-        ).aggregate.assert().isEqualTo(AggregateType("a", "_b_"))
-        // Two former names that meet, the context and the aggregate split otherwise, are unknown, as on `main`.
-        val split = Manifest(
-            contexts = listOf("a-b" to "c", "a" to "b-c").map { (context, aggregate) ->
-                ContextManifest(
-                    context,
-                    aggregates = listOf(AggregateManifest(aggregate, state = StateManifest("#/\$defs/State")))
-                )
-            },
-            defs = mapOf("State" to mapOf("type" to "object", "properties" to emptyMap<String, Any>())),
-        )
-        ClickHouseDatasetSources(split, DATABASE).sourceOf(over("a_b_c_state_flat")).assert().isNull()
-        ClickHouseDatasetSources(split, DATABASE).sourceOf(over("a_b__c__state_flat")).assert().isNotNull()
     }
 
     @Test

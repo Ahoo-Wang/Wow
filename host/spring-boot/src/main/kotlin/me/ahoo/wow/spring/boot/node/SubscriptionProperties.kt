@@ -190,9 +190,9 @@ class BackpressureProperties {
  * When a subscription pauses its partition on a systemic failure: at once on a failure classified systemic, or
  * when enough different aggregates failed within a window with no handling succeeding since. While paused, one
  * attempt at a time probes until a handling succeeds, or until `max-inferred-pause` passes with no failure classified
- * systemic. A handler's failures are classified by its
- * `@Retry(recoverable, unrecoverable)`, then the `FailureClassifier` beans, then the modules' on the classpath,
- * then the runtime's own.
+ * systemic. Failures are classified by Wow's own rules first, then a handler's
+ * `@Retry(recoverable, unrecoverable, systemic)`, then the `FailureClassifier` beans, then the modules' on the
+ * classpath, then the built-in SPI rules.
  */
 @InternalWowApi
 class SystemicProperties {

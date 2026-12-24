@@ -40,11 +40,42 @@ test('a page has headings by level and code blocks by language, not counting a h
     '```',
     'plain',
     '```',
+    '- item with nested block:',
+    '',
+    '  ```yaml',
+    '  # nested comment is not a heading',
+    '  wow: true',
+    '  ```',
+    '  Inline ```not-a-fence``` stays prose.',
   ].join('\n');
   assert.deepEqual(structure(page), {
     headings: [1, 2, 3],
-    blocks: ['kotlin', 'md', 'text'],
+    blocks: ['kotlin', 'md', 'text', 'yaml'],
   });
+});
+
+test('missing sidebar or glossary files are reported as problems (#9981)', () => {
+  assert.deepEqual(glossaryProblems([]), [
+    `${en}reference/glossary.md: missing glossary file`,
+    `${zh}reference/glossary.md: missing glossary file`,
+  ]);
+  assert.deepEqual(glossaryProblems([[`${en}reference/glossary.md`, '']]), [
+    `${zh}reference/glossary.md: missing glossary file`,
+  ]);
+  assert.deepEqual(
+    sidebarSymbolProblems(
+      [`${en}reference/typescript/wow-client/symbols.md`],
+      [],
+    ),
+    ['missing VitePress sidebar files'],
+  );
+  assert.deepEqual(
+    sidebarSymbolProblems(
+      [`${en}reference/typescript/wow-client/symbols.md`],
+      [{ locale: 'en', file: 'sidebar.en.ts', text: null }],
+    ),
+    ['sidebar.en.ts: missing sidebar file'],
+  );
 });
 
 test('the locales are one structure', () => {

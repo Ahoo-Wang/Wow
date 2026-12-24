@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.store.CoveringCheckpoints
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -75,6 +76,12 @@ class ContextBackends @InternalWowApi constructor(
      * primary snapshots are on one store that reads them together ([Store.snapshotTails]).
      */
     val snapshotTails: SnapshotTailReaders = SnapshotTailReaders.NONE,
+    /**
+     * The crash-life guard of the default log group's checkpoints when this context's snapshots are covered by them
+     * ([me.ahoo.wow.spi.store.CoveredSnapshots]); null when snapshots wait for their own durability.
+     */
+    @InternalWowApi
+    val covering: CoveringCheckpoints? = null,
 ) {
     /** The snapshots the write side and the state readers read: each type's primary target. */
     val primarySnapshots: SnapshotStore? get() = snapshots?.primary
@@ -118,6 +125,7 @@ class ContextBackends @InternalWowApi constructor(
         groups: List<LogGroupBackends> = this.groups,
         stores: PlacedStores = this.stores,
         snapshotTails: SnapshotTailReaders = this.snapshotTails,
+        covering: CoveringCheckpoints? = this.covering,
     ): ContextBackends = ContextBackends(
         log,
         checkpoints,
@@ -130,6 +138,7 @@ class ContextBackends @InternalWowApi constructor(
         groups,
         stores,
         snapshotTails,
+        covering,
     )
 
     override fun toString(): String =

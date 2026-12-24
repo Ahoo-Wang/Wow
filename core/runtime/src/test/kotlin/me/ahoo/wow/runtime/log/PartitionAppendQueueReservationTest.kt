@@ -90,6 +90,44 @@ class PartitionAppendQueueReservationTest {
             queue.close()
         }
 
+    @Test
+    fun `a call that lands and throws leaves each command committed, its key kept`(): Unit = runBlocking {
+        val memory = InMemoryEventLog(partitions = 1)
+        val queue = PartitionAppendQueue(
+            object : EventLog by memory {
+                override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+                    memory.appendAll(streams)
+                    error("The connection was reset.")
+                }
+            },
+        )
+        val reservations = InMemoryReservationStore()
+        val kernel = Kernel(queue, reservations = reservations)
+        val scope = ReservationScope(model.type, "t", NAMES)
+        kernel.execute(model, command("u-1", "ahoo")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        reservations.find(scope, scope.digestOf("ahoo"))!!.confirmed.assert().isTrue()
+        // Another user finds the name taken.
+        kernel.execute(model, command("u-2", "ahoo")).assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+        queue.close()
+    }
+
+    @Test
+    fun `a command that meets a closed queue fails, and gives its key up`(): Unit = runBlocking {
+        val memory = InMemoryEventLog(partitions = 1)
+        val queue = PartitionAppendQueue(memory)
+        val reservations = InMemoryReservationStore()
+        queue.close()
+        val failure = runCatching {
+            Kernel(queue, reservations = reservations).execute(model, command("u-1", "ahoo"))
+        }.exceptionOrNull()
+        failure.assert().isInstanceOf(IllegalStateException::class.java).hasMessageContaining("closed")
+        val scope = ReservationScope(model.type, "t", NAMES)
+        reservations.find(scope, scope.digestOf("ahoo")).assert().isNull()
+        // Another node takes the partition over, and the name is free.
+        Kernel(memory, reservations = reservations).execute(model, command("u-2", "ahoo"))
+            .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+    }
+
     private fun command(user: String, name: String) =
         Command("c-$user", "r-$user", model.type.ref("t", user), Register(name))
 

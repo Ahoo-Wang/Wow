@@ -17,6 +17,8 @@ import {
   type RecordRow,
 } from "@ahoo-wang/wow-view-engine";
 import { ADMIN_ROLE, APPROVER_ROLE } from "@/services/caller.ts";
+import type { Locale } from "@/i18n.tsx";
+import { pendingLines, sourceOf } from "@/detail/sourceRecord.ts";
 import type { CatalogCommands } from "./catalogCommands.ts";
 import {
   decided,
@@ -122,6 +124,7 @@ function lowered(row: RecordRow): true | string {
 export function sourceActions(
   commands: CatalogCommands,
   roles: CallerRoles = UNKNOWN_ROLES,
+  locale: Locale = "en",
 ): RecordActions {
   const reviewer = () =>
     holds(roles, [APPROVER_ROLE, ADMIN_ROLE], t.reviewersOnly);
@@ -163,12 +166,18 @@ export function sourceActions(
           () => (stateOf(row).kind === "WOW" ? true : t.analystTable),
           () => lowered(row),
         ),
-      // It names the values approved: those the row shows, the only ones sent.
+      // It names the values approved with both protections; `run` still sends only the bare keys.
       confirm: (_input, rows) => ({
         title: t.approveLowerConfirm,
         body: t.approveLowerBody,
         tone: "danger",
-        values: { pending: saidBy(rows, pendingOf, ", ") },
+        values: {
+          pending: saidBy(
+            rows,
+            (row) => pendingLines(sourceOf(row.data), locale),
+            ", ",
+          ),
+        },
       }),
       run: (row) =>
         decided(row, (id, seen) =>

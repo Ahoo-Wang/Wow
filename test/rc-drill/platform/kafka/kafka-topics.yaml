@@ -1,5 +1,5 @@
 # The topics the eShop and ops own, created by the operator as Operate › Kafka says for WOW_KAFKA_DDL=validate: every
-# topic with a replication factor of 3 and min.insync.replicas 2, so a command accepted on one survives a broker's loss.
+# topic with a replication factor of 3 and min.insync.replicas 2, so what it acknowledges survives a broker's loss.
 # A command topic has exactly its context's log partitions (WOW_LOG_PARTITIONS, 64 in deploy/), and a state topic at
 # least as many, or its publishing nodes do not start (#6783); a receipts topic takes any count. The list is the GA
 # end-to-end run's (.github/ga-e2e/backends/kafka-topics.yaml), which starts every service with validate on it.

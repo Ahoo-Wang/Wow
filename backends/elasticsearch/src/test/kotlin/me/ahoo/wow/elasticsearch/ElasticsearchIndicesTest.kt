@@ -127,7 +127,7 @@ class ElasticsearchIndicesTest {
                 ElasticsearchSnapshotIndex.FORMAT,
                 ElasticsearchSnapshotIndex.DEFINITION,
                 Ddl.NONE,
-            ).assert().isTrue()
+            ).assert().isEqualTo(ElasticsearchIndices.Ensured.PRESENT)
 
             val notFound = ElasticsearchException(
                 "indices.get_mapping",
@@ -144,7 +144,7 @@ class ElasticsearchIndicesTest {
                 ElasticsearchSnapshotIndex.FORMAT,
                 ElasticsearchSnapshotIndex.DEFINITION,
                 Ddl.NONE,
-            ).assert().isTrue()
+            ).assert().isEqualTo(ElasticsearchIndices.Ensured.MISSING)
         }
 
     @Test

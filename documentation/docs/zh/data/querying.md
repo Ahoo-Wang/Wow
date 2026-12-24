@@ -121,7 +121,7 @@ description: 用 Wow 查询语言回答分析人员的问题：计数、按时�
 
 每个查询都在提供它的服务的预算之内运行：
 
-- 通过 HTTP，一个过滤至多 128 个节点、1,000 个值；一个聚合的分组至多 `limit` 个，不写时为 100。分组更多的聚合会被拒绝，而不是被截断，除非它同时写明 `sort` 与 `limit`。
+- 通过 HTTP，一个过滤至多 128 个节点、每个节点至多 1,000 个值；一个聚合的分组至多 `limit` 个，不写时为 100。分组更多的聚合会被拒绝，而不是被截断，除非它同时写明 `sort` 与 `limit`。
 - 有些操作符无法使用索引，例如 `ne`、`not-in`、`contains` 和 `expression`。服务可以拒绝它们（`wow.query.budgets.http.allow-expensive-operators: false`）。
 - 运行时间超出预算的查询以 504 `wow.query.timeout` 回答，超出存储并发查询数的查询以 429 `wow.query.busy` 回答，并带有 `Retry-After`。数据集查询有自己的舱壁（`wow.query.dataset.max-concurrent`，8），所以分析永远不会挤占服务自己的读取。
 

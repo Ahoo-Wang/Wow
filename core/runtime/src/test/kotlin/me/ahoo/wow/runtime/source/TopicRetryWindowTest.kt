@@ -152,7 +152,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
         val endOffset = topics.offsets(ORDER_TOPIC, partitionOf("o-1")).end
         eventually { ledger.parked(BOARD_ID, order("o-1"))?.fromVersion == 2 }
         eventually {
-            checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1")) == endOffset
+            checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1"))?.position == endOffset
         }
         first.stop()
         started.remove(first)
@@ -263,7 +263,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             val endOffset = topics.offsets(ORDER_TOPIC, partition).end
             eventually { ledger.parked(BOARD_ID, order("o-1"))?.fromVersion == 5 }
             eventually {
-                checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partition) == endOffset
+                checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partition)?.position == endOffset
             }
             first.stop()
             started.remove(first)
@@ -361,7 +361,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
         val endOffset = topics.offsets(ORDER_TOPIC, partitionOf("o-1")).end
         eventually { ledger.parked(BOARD_ID, order("o-1"))?.fromVersion == 2 }
         eventually {
-            checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1")) == endOffset
+            checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1"))?.position == endOffset
         }
         first.stop()
         started.remove(first)

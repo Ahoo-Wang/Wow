@@ -74,9 +74,13 @@ class DatasetReferenceActionsIntegrationTest {
                 `sensitive` Array(Tuple(path String, level String, mask String, event String, revision UInt32)),
                 `references` Array(Tuple(path String, context String, aggregate String)),
                 `event_revisions` Map(String, UInt32), `fingerprint` String, `columns_hash` String,
+                `columns` Array(Tuple(name String, type String)),
                 `access` LowCardinality(String), `declared_paths` Array(String),
+                `access_attributes` Array(Tuple(name String, type String, multiple Bool)),
+                `access_policy_mode` LowCardinality(String), `access_policy_digest` String,
+                `access_policy_rule` String,
                 `written_at` DateTime64(3, 'UTC') DEFAULT now64(3), `writer` String MATERIALIZED currentUser()
-            ) ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)
+            ) ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint, writer)
             """.trimIndent(),
         )
         execute(
@@ -112,12 +116,13 @@ class DatasetReferenceActionsIntegrationTest {
         val memberTable = ClickHouseWarehouseCatalog(client, "warehouse", listOf(DATABASE))
             .let { cat -> kotlinx.coroutines.runBlocking { checkNotNull(cat.table(DATABASE, "crm__member__state")) } }
         val hash = CatalogTrust.columnsHash(memberTable.columns)
+        val cols = memberTable.columns.joinToString(", ", "[", "]") { "('${it.name}', '${it.type}')" }
         execute(
             "INSERT INTO $DATABASE.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
                 "aggregate, ownership, tenant_column, owner_column, space_column, sensitive, `references`, " +
-                "event_revisions, fingerprint, columns_hash, access, declared_paths) VALUES " +
+                "event_revisions, fingerprint, columns_hash, `columns`, access, declared_paths) VALUES " +
                 "(1, '$DATABASE', 'crm__member__state', '${memberTable.uuid}', 'state', 'crm-service', 'crm', " +
-                "'member', 'OWNER', 'tenant_id', '', '', [], [], {}, 'fp-1', '$hash', 'default', [])",
+                "'member', 'OWNER', 'tenant_id', '', '', [], [], {}, 'fp-1', '$hash', $cols, 'default', [])",
         )
     }
 

@@ -51,6 +51,9 @@ internal class PostgresAppendDeadline(
     /** How many inserts this append sent with the server's bound. */
     private var inserts = 0
 
+    /** Whether the server answered an insert of this append with its result: that one stands, whatever fails after. */
+    private var answered = false
+
     /** What is left of [millis], in milliseconds; zero or less once it passed. */
     fun left(): Long = millis - TimeUnit.NANOSECONDS.toMillis(nanoTime() - started)
 
@@ -89,9 +92,11 @@ internal class PostgresAppendDeadline(
 
     /**
      * Whether [failure] is the server's cancel of this append's first insert at its bound: that statement rolled back,
-     * and no other of the append's inserts ran before it, so nothing of the append committed.
+     * and no other of the append's inserts ran before it, so nothing of the append committed. Not once the insert's
+     * result was read ([query]): it committed, and a later statement was cancelled, one that gives the connection back
+     * as it was lent among them.
      */
-    fun cancelledFirst(failure: SQLException): Boolean = inserts == 1 && isCancelled(failure)
+    fun cancelledFirst(failure: SQLException): Boolean = inserts == 1 && !answered && isCancelled(failure)
 
     /**
      * [cancel], the server's of the append at its bound, as the transient failure it is: nothing was appended, and the
@@ -102,6 +107,18 @@ internal class PostgresAppendDeadline(
         cancel.sqlState,
         cancel,
     )
+
+    /**
+     * The rows of [statement], prepared from [prefixed] SQL: its execution's results past the bound's, the insert's
+     * own result set. The insert ran in autocommit, so once it answers, it has committed.
+     */
+    fun query(statement: PreparedStatement): ResultSet {
+        var isResultSet = statement.execute()
+        answered = true
+        repeat(PREFIX_STATEMENTS) { isResultSet = statement.moreResults }
+        if (!isResultSet) throw SQLException("The append's insert returned no rows.")
+        return statement.resultSet
+    }
 
     internal companion object {
         /** How many statements [prefixed] puts before the insert: each answers a result of its own first. */
@@ -144,17 +161,6 @@ internal class PostgresAppendDeadline(
         /** `57014` (a statement cancelled, by `statement_timeout` among others) or `55P03` (a lock not available). */
         fun isCancelled(failure: SQLException): Boolean =
             failure.sqlState == QUERY_CANCELED || failure.sqlState == LOCK_NOT_AVAILABLE
-
-        /**
-         * The rows of [statement], prepared from [prefixed] SQL: its execution's results past the bound's, the insert's
-         * own result set.
-         */
-        fun query(statement: PreparedStatement): ResultSet {
-            var isResultSet = statement.execute()
-            repeat(PREFIX_STATEMENTS) { isResultSet = statement.moreResults }
-            if (!isResultSet) throw SQLException("The append's insert returned no rows.")
-            return statement.resultSet
-        }
 
         private const val QUERY_CANCELED = "57014"
         private const val LOCK_NOT_AVAILABLE = "55P03"

@@ -100,14 +100,17 @@ class SnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         val replay = runtime(InMemoryCheckpointStore())
         replay.start(setOf(0))
         eventually { replay.hasHandled(SystemSubscriptions.SNAPSHOT, third) }
-        store.saves.size.assert().isEqualTo(saved)
+        // The stop made the subscription forget what the store holds, which may have lost it (#10968). So the store is
+        // asked again: for what it holds, when the lane takes an entry without a view first, else to save version 3,
+        // whose view is still there, when the lane takes the three as one. It refuses that save.
+        offeredAtMostOnce(3, saved)
         store.load(ref("a"))!!.version.assert().isEqualTo(3)
         // No state was rebuilt from the log.
         log.reads.assert().isEmpty()
     }
 
     @Test
-    fun `a shared state recorded after its entry was written is never written again`(): Unit = runBlocking {
+    fun `a shared state recorded after its entry was written is never written twice by one run`(): Unit = runBlocking {
         runtime.start(setOf(0))
         repeat(2) { coordinator.execute(counter, add("a")) }
         // Version 3's append returns only once the subscription has written it without a view: the executor records
@@ -126,14 +129,21 @@ class SnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         runtime.stop()
         val saved = store.saves.size
 
-        // A replay finds the late view of a version the store already holds: passed, never saved again. It stays only
-        // as the base of the aggregate's next commit.
+        store.saves.assert().containsOnlyOnce(3)
+
+        // A replay after the stop finds the late view of a version the store already holds: passed, or offered to the
+        // store once more and refused, as the test above says. It stays only as the base of the aggregate's next commit.
         val replay = runtime(InMemoryCheckpointStore())
         replay.start(setOf(0))
         eventually { replay.hasHandled(SystemSubscriptions.SNAPSHOT, third.stream) }
-        store.saves.size.assert().isEqualTo(saved)
+        offeredAtMostOnce(3, saved)
         snapshots.views.size.assert().isEqualTo(1)
         store.load(ref("a"))!!.state.assert().isEqualTo("""{"total":3}""")
+    }
+
+    /** Past the first [saves] of the store, [version] was offered to it once, or nothing was. */
+    private fun offeredAtMostOnce(version: Int, saves: Int) {
+        (store.saves.drop(saves) in listOf(emptyList(), listOf(version))).assert().isTrue()
     }
 
     @Test

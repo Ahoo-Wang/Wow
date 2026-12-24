@@ -19,6 +19,7 @@ import co.elastic.clients.json.jackson.Jackson3JsonpMapper
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.elasticsearch.events.ElasticsearchEventSinks
 import me.ahoo.wow.elasticsearch.query.ElasticsearchPool
 import me.ahoo.wow.elasticsearch.query.ElasticsearchQueries
 import me.ahoo.wow.elasticsearch.query.ElasticsearchStateMappings
@@ -30,6 +31,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
@@ -119,6 +121,8 @@ internal class ElasticsearchStoreProvider : StoreProvider {
             generation,
             "Set it to 1, or raise it by one to write the store's events indices again from the log, once emptied.",
         ) { "The sink generation of the Elasticsearch store ${config.name} cannot be $generation." }
+        val sinkCheckpoints = SinkCheckpoints::class.java.takeIf(config.resources::has)
+            ?.let { config.resources.resource(it, null, config.key) }
         return ElasticsearchStore(
             config,
             restClient,
@@ -128,6 +132,8 @@ internal class ElasticsearchStoreProvider : StoreProvider {
             // 0 is Wow's "no bound", as every bound's; Elasticsearch's own is -1 (`requests_per_second`).
             rewriteRate = if (rewriteRate == 0) UNLIMITED_RATE else rewriteRate,
             operationTimeout = operationTimeout,
+            sinkProcessor = ElasticsearchEventSinks.processorOf(generation),
+            sinkCheckpoints = sinkCheckpoints,
         )
     }
 
@@ -235,6 +241,10 @@ internal class ElasticsearchStore(
     val rewriteRate: Int = ElasticsearchStateMappings.DEFAULT_REWRITE_RATE,
     /** How long each request may wait for an answer (`operation-timeout`, [ElasticsearchTimeouts]). */
     private val operationTimeout: Duration = ElasticsearchTimeouts.OPERATION,
+    /** The subscription processor name of this store's event search sink generation. */
+    val sinkProcessor: String = ElasticsearchEventSinks.processorOf(1),
+    /** Host checkpoint lookup, used to refuse recreating or answering empty for a removed events index. */
+    val sinkCheckpoints: SinkCheckpoints? = null,
 ) : Store(config) {
     /** The client of Wow's JSON: a state's numbers are read and written exactly; each request [operationTimeout]. */
     val client: ElasticsearchAsyncClient by lazy { client(restClient, operationTimeout) }

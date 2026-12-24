@@ -73,7 +73,7 @@ class SharedStateReader(
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
 
     /** [snapshots] as a cache-miss load reads them: a load that fails is none, counted ([Kernel.tolerant]). */
-    private val loading: SnapshotStore? = snapshots?.let(kernel::tolerant)
+    private val loading: SnapshotStore? = snapshots?.let { store -> kernel.tolerant(store) { this.models[it] } }
 
     /** The model of [type], whose events and state this reader decodes. */
     fun modelOf(type: AggregateType): AggregateModel<*> =

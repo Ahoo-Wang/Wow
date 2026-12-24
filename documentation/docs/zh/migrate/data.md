@@ -342,12 +342,13 @@ V10 停放的是聚合，不是事件：停放的聚合后续的事件在停放�
 
 在 V10 写入任何东西之前，回滚就是把流量切回 9.x。一旦 V10 处理过写入，9.x 就缺少 V10 在切换之后提交的内容，`export` 会把它们写回 9.x 存储，但只限于 9.x 原本就有的事件类型。
 
-**存在一个不可回头的时刻。** V10 以超出映射文件导入修订号的修订号写入的事件（V10 模型用 `@Upgrade` 演进过的事件），或者 9.x 从来没有的类型的事件，都没有 9.x 形式。V10 提交的第一个这样的事件，就关上了回滚的窗口。把这个时刻写进切换计划，并在那之前决定是否回滚。
+**存在一个不可回头的时刻。** V10 以超出映射文件导入修订号的修订号写入的事件（V10 模型用 `@Upgrade` 演进过的事件），或者 9.x 从来没有的类型的事件，都没有 9.x 形式。Manifest 不列出 Wow 自己的系统事件，而 `export` 会拒绝其中两类：聚合流中的 `wow.schedule.ScheduleSet` 与 `wow.schedule.ScheduleCancelled`（看每个聚合的 Manifest 条目是否含有 `schedules`；`@OnSchedule` 任务的 `<context>.schedule` 留在 V10），以及因为 9.x 未曾存过而映射里没有条目的删除或恢复（无论如何都在导入前映射 `default_aggregate_deleted` 与 `default_aggregate_recovered`；`check` 只发出警告）。V10 提交的第一个这样的事件，就关上了回滚的窗口。把这个时刻写进切换计划，并在那之前决定是否回滚。
 
 1. 停止 V10 的写入，并让 9.x 保持停止。`export` 开始之后 V10 提交的内容不会导出。
 2. 运行 `export --dry-run`。它扫描每个 V10 上下文的日志，按聚合类型打印 9.x 缺少多少条流。带有 V10 独有类型的流打印为 `REFUSED`，9.x 在同一版本上持有、但内容不同的流打印为 `CONFLICT`；任何一种都会在写入任何东西之前让导出停下。每个上下文以一行 `VERDICT` 结束：通过切回来回滚、通过导出回滚（以及有多少条流要写回），或者无法通过导出回滚，并给出窗口关闭的时间。
 3. 运行 `export`。它再扫描一次，写入 9.x 缺少的流，从检查点续做，并跳过 9.x 已经持有的流。然后它按聚合比较 9.x 和 V10 各持有多少条流，不一致时以 `4` 退出。
-4. 启动 9.x。在 9.x 再次写入这些聚合或重新生成快照之前，它的快照仍显示导出那些流之前的状态。
+4. 在启动 9.x 之前，先对账 `export` 不会写回的内容：把 V10 预留的键还给 9.x、移除 V10 已释放的键（[切换中的回退](./cutover#roll-back)），并在 9.x 补偿服务启动之前，在 9.x 中结清 V10 里已不再停放的每条导入的 Saga 或事件处理器执行，而保留投影的执行，因为 9.x 必须重跑它们（`export` 不会打印它们的清单）。
+5. 启动 9.x。在 9.x 再次写入这些聚合或重新生成快照之前，它的快照仍显示导出那些流之前的状态。
 
 只有事件流会写回去。V10 建立的预留键、它停放的聚合以及它的投影的视图都不会写回，9.x 也不会在它的事件总线上发布导出的流。V10 只保存预留键的摘要，所以键的原文只能来自事件或状态：在切换之前确认做得到（[切换](./cutover#roll-back)）。
 
@@ -366,7 +367,7 @@ V10 停放的是聚合，不是事件：停放的聚合后续的事件在停放�
   - 预留键按 `{tenant_id: 1, key_digest: "hashed"}`。
 
   检查点、租约和失败台账不分片。连接所用的用户需要分片的权限（除目标数据库上的 `readWrite` 之外）：`clusterManager`，或者该数据库上的 `enableSharding`（授权 `shardCollection`）、`splitChunk` 和 `moveChunk`，`config` 数据库（`config.collections` 和 `config.chunks`）上的 `find`，以及集群资源上的 `listShards`。
-- **与节点相同的选择。** 把节点的 `wow.mongo.sharding` 作为 `sharding`、把节点的 `wow.ddl` 作为 `ddl` 交给 `target`（[配置文件](../reference/migrate-data#configuration-file)）。`sharding: none` 时，工具不给它创建的集合分片。`ddl: validate` 时，它什么都不创建，目标缺少集合时拒绝运行。`ddl: none` 时，它启动时什么都不创建、不检查，对缺失或缺少 Wow 唯一键的集合的第一次写入会被拒绝，并写明它（[MongoDB](../operate/mongodb#the-collections)）。已经按其他键分片的集合会让导入停止，报错中会写出它的名字。
+- **与节点相同的选择。** 把节点的 `wow.mongo.sharding` 作为 `sharding`、把节点的 `wow.ddl` 作为 `ddl` 交给 `target`（[配置文件](../reference/migrate-data#configuration-file)）。`sharding: none` 时，工具不给它创建的集合分片。`ddl: validate` 时，它什么都不创建，目标缺少集合时拒绝运行。`ddl: none` 时，它什么都不创建，拒绝记录着它不写的格式的集合，对缺失或缺少 Wow 唯一键的集合的第一次写入会被拒绝，并写明它（[MongoDB](../operate/mongodb#the-collections)）。已经按其他键分片的集合会让导入停止，报错中会写出它的名字。
 
 ### 演练过什么 {#what-was-rehearsed}
 

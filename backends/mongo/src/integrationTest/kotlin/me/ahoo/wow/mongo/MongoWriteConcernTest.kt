@@ -119,7 +119,7 @@ class MongoWriteConcernTest {
                 )
             val group = CheckpointGroup.of(LeaseGroup.of("svc", context))
             MongoCheckpointStore(client, database).also { it.createSchema() }.run {
-                save(group, "s", 0, 1)
+                saveAll(group, listOf(Checkpoint.of("s", 0, 1)))
                 begin(group, listOf(Checkpoint.of("first", 0, 0)))
             }
             MongoLeaseStore(client, database).also { it.createSchema() }.run {

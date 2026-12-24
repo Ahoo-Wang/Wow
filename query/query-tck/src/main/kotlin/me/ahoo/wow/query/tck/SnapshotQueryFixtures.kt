@@ -121,7 +121,8 @@ abstract class SnapshotQueryFixtures internal constructor() {
     protected suspend fun indexPlan(vararg indexes: Pair<String, List<String>>): QueryIndexPlan =
         QueryIndexPlan.of(schemaOf(binding(type)), indexes.map { (name, keys) -> QueryIndexDeclaration(name, keys) })
 
-    private suspend fun schemaOf(binding: QueryBackendBinding<QueryBackend>): QueryModelSchema =
+    /** The schema of the spec's order model, compiled on the facts [binding] gives now. */
+    internal suspend fun schemaOf(binding: QueryBackendBinding<QueryBackend>): QueryModelSchema =
         DefaultQueryModelSchemaProvider(
             context,
             listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, DECLARATION)))),

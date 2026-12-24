@@ -598,7 +598,7 @@ class ScheduleOps internal constructor(
     private suspend fun latestJob(context: ContextNode, ref: AggregateRef): CachedState? {
         val model = context.models.firstOrNull { it.type == ref.type } as? AggregateModel<JobState> ?: return null
         val snapshot = context.backends.snapshotLoads?.let { store ->
-            runCatching { context.kernel.tolerant(store).load(ref) }.getOrNull()
+            runCatching { context.kernel.tolerant(store) { model }.load(ref) }.getOrNull()
         }
         return context.kernel.stateAt(model, ref, MAX_INSTANT, snapshot)
     }

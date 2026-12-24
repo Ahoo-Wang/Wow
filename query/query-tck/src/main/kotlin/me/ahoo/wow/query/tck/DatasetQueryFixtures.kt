@@ -165,19 +165,22 @@ abstract class DatasetQueryFixtures internal constructor() {
     }
 
     /**
-     * Each of [queries] over each table of [NOT_FINITE]: the query that returns the row whose `score` is no number
-     * fails, instead of answering a `null` that reads as no value; over the other rows it answers.
+     * Each of [queries] over each table of [NOT_FINITE]: the query that reads the row whose `score` is no number fails
+     * with [QueryExecutionException] naming the offending field, group, or metric, instead of answering a `null`, a
+     * silent drop, or a store-specific rank; over the finite rows it satisfies [NonFiniteCase.expectFinite] (non-empty
+     * list by default) (#10747).
      */
-    internal fun refusesNotFinite(
-        vararg queries: Pair<String, suspend (DatasetTable, FilterExpression) -> List<*>>,
-    ): List<DynamicTest> = NOT_FINITE.flatMap { table ->
-        queries.map { (name, query) ->
-            DynamicTest.dynamicTest("$name over ${table.name}") {
-                blocking { query(table, NotEqualFilter(QueryField(ID), NOT_FINITE_ID)) }.assert()
-                    .describedAs("the finite rows").isNotEmpty()
-                val answered = runCatching { blocking { query(table, MatchAllFilter) } }
-                answered.exceptionOrNull().assert().describedAs("$answered")
+    internal fun refusesNotFinite(vararg queries: NonFiniteCase): List<DynamicTest> = NOT_FINITE.flatMap { table ->
+        queries.map { case ->
+            DynamicTest.dynamicTest("${case.name} over ${table.name}") {
+                val finite = blocking { case.run(table, NotEqualFilter(QueryField(ID), NOT_FINITE_ID)) }
+                case.expectFinite(finite)
+                val answered = runCatching { blocking { case.run(table, MatchAllFilter) } }
+                val failure = answered.exceptionOrNull()
+                failure.assert().describedAs("${case.name} over ${table.name}: $answered")
                     .isInstanceOf(QueryExecutionException::class.java)
+                failure?.message.assert().describedAs("${case.name} over ${table.name}")
+                    .isEqualTo(case.expectedMessage)
             }
         }
     }
@@ -256,6 +259,17 @@ abstract class DatasetQueryFixtures internal constructor() {
         }
     }
 }
+
+/**
+ * One non-finite float refusal probe: [run] must satisfy [expectFinite] (non-empty list by default) when the bad row
+ * is excluded, and fail with [QueryExecutionException] carrying [expectedMessage] when the bad row is included.
+ */
+internal class NonFiniteCase(
+    val name: String,
+    val expectedMessage: String,
+    val expectFinite: (Any?) -> Unit = { (it as List<*>).assert().describedAs("finite rows of $name").isNotEmpty() },
+    val run: suspend (DatasetTable, FilterExpression) -> Any?,
+)
 
 /**
  * Whether this column can hold [value], a JSON value of its type: a TCK dataset declares an array column's items never

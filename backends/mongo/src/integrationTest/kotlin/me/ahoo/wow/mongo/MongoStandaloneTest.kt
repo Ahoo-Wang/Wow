@@ -36,7 +36,7 @@ class MongoStandaloneTest {
             MongoClients.create(standalone.connectionString).use { client ->
                 val store = MongoCheckpointStore(client, "standalone").also { it.createSchema() }
                 val group = CheckpointGroup.of(LeaseGroup.of("svc", "g"))
-                store.save(group, "standing", 0, 7, leaderEpoch = 2)
+                store.saveAll(group, listOf(Checkpoint.of("standing", 0, 7, leaderEpoch = 2)))
                 val new = listOf(Checkpoint.of("new", 0, 0), Checkpoint.of("new", 1, 3))
                 val expected = new + Checkpoint.of("standing", 0, 7, 2)
                 val asked = new + Checkpoint.of("standing", 0, 9)

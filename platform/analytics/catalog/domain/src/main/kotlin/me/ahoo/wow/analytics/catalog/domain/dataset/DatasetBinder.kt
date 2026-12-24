@@ -190,6 +190,11 @@ internal object DatasetBinder {
             checkDeclared: Boolean = true,
         ): DatasetExpression? {
             var resolved = true
+            fun check(src: SourceState, target: DatasetExpression.Ref, shown: DatasetExpression.Ref) {
+                if (DatasetLineage.recordProblem(problems, src, target, "$what reads $shown", checkDeclared)) {
+                    resolved = false
+                }
+            }
             expression.refs().forEach { ref ->
                 val unnest = unnests[ref.alias]
                 val rollup = rollups[ref.alias]
@@ -200,11 +205,7 @@ internal object DatasetBinder {
                             problems += "$what reads $ref before ${ref.alias} is joined."
                             resolved = false
                         } else {
-                            val root = aliases.getValue(unnest.rootSourceAlias)
-                            DatasetLineage.problem(root.state, unnest.expand(ref), checkDeclared)?.let {
-                                problems.absent("$what reads $ref: $it")
-                                resolved = false
-                            }
+                            check(aliases.getValue(unnest.rootSourceAlias).state, unnest.expand(ref), ref)
                         }
                     }
 
@@ -241,10 +242,7 @@ internal object DatasetBinder {
                         resolved = false
                     }
 
-                    else -> DatasetLineage.problem(source.state, ref, checkDeclared)?.let {
-                        problems.absent("$what reads $ref: $it")
-                        resolved = false
-                    }
+                    else -> check(source.state, ref, ref)
                 }
             }
             return expression.takeIf { resolved }
@@ -355,6 +353,9 @@ internal object DatasetBinder {
             .filter { it !in joined }
             .distinct()
             .forEach { problems += "The source $it is never joined." }
+
+        // Verify scope columns of a Wow subject are listed by its adopted wow_catalog row.
+        subject?.let { problems += DatasetLineage.scopeProblems(it.state) }
 
         // Check for hidden __access_<a>_<attr> column name collisions across governed sources.
         checkHiddenAccessCollisions(subject, joins, rollups.keys, problems)
@@ -556,9 +557,8 @@ internal object DatasetBinder {
         val enrichment = state.enrichment ?: return true
         if (enrichment.access != POLICY_RULE) return true
         if (enrichment.accessAttributes.isEmpty()) return true
-        val columnNames = state.columns.mapTo(HashSet()) { it.name }
-        if (ACCESS_COLUMN !in columnNames) return true
-        return enrichment.accessAttributes.any { "$ACCESS_ATTR_PREFIX${it.name}" !in columnNames }
+        val attrs = enrichment.accessAttributes.map { "$ACCESS_ATTR_PREFIX${it.name}" }
+        return !DatasetLineage.hasDescribedAccessColumns(state, attrs)
     }
 
     private fun checkHiddenAccessCollisions(
@@ -600,17 +600,8 @@ internal object DatasetBinder {
         if (enrichment?.access == POLICY_RULE) {
             val columnNames = state.columns.mapTo(HashSet()) { it.name }
             if (enrichment.accessAttributes.isNotEmpty()) {
-                val missing = buildList {
-                    if (ACCESS_COLUMN !in columnNames) add(ACCESS_COLUMN)
-                    enrichment.accessAttributes
-                        .map { "$ACCESS_ATTR_PREFIX${it.name}" }
-                        .filterTo(this) { it !in columnNames }
-                }
-                return "The source $id cannot be compiled into a catalog-hosted dataset yet: the access policy of " +
-                    "$aggregate requires physical columns ${missing.joinToString(", ")}, which are missing from " +
-                    "the ClickHouse table. Sync the owning service's ClickHouse Sink table schema and re-sync the " +
-                    "source in the catalog, or serve this dataset from that service with a dataset file bound to " +
-                    "$aggregate (scope.access)."
+                val attrs = enrichment.accessAttributes.map { "$ACCESS_ATTR_PREFIX${it.name}" }
+                return DatasetLineage.accessColumnProblem(id, state, aggregate, attrs)
             }
             val hasPhysicalAccess = ACCESS_COLUMN in columnNames ||
                 columnNames.any { it.startsWith(ACCESS_ATTR_PREFIX) }

@@ -159,7 +159,7 @@ class CheckpointLeaderEpochTest {
     @Test
     fun `restarting a subscription rejects a lower leader epoch than persisted without admitting the entry`(): Unit =
         runBlocking {
-            checkpoints.save(group, "board", 0, 5L, leaderEpoch = 4)
+            checkpoints.saveAll(group, listOf(Checkpoint.of("board", 0, 5L, leaderEpoch = 4)))
             val handled = CopyOnWriteArrayList<Long>()
             val regressed = AtomicReference<LeaderEpochRegressionException?>(null)
             val feed = AtomicReference(listOf(entry(6L, "diverged", leaderEpoch = 3)))
@@ -205,7 +205,7 @@ class CheckpointLeaderEpochTest {
             }
             val intake = IntakeIncarnation(told, INTAKE_TOPIC, log, checkpoints)
             val own = CheckpointGroup.of(LeaseGroup.of("shop-service", "intake:shop"), "inc-1")
-            checkpoints.save(own, "intake", 0, 5L, leaderEpoch = 4)
+            checkpoints.saveAll(own, listOf(Checkpoint.of("intake", 0, 5L, leaderEpoch = 4)))
             val handled = CopyOnWriteArrayList<Long>()
             val regressed = AtomicReference<LeaderEpochRegressionException?>(null)
             val runtime = SubscriptionRuntime(
@@ -234,8 +234,10 @@ class CheckpointLeaderEpochTest {
 
     @Test
     fun `catch-up read of an added subscription enforces persisted leader epoch`(): Unit = runBlocking {
-        checkpoints.save(group, "fast", 0, 10L, leaderEpoch = 5)
-        checkpoints.save(group, "late", 0, 5L, leaderEpoch = 4)
+        checkpoints.saveAll(
+            group,
+            listOf(Checkpoint.of("fast", 0, 10L, leaderEpoch = 5), Checkpoint.of("late", 0, 5L, leaderEpoch = 4)),
+        )
         val lateHandled = CopyOnWriteArrayList<Long>()
         val regressed = AtomicReference<LeaderEpochRegressionException?>(null)
         val feed = AtomicReference(listOf(entry(6L, "diverged", leaderEpoch = 2)))
@@ -264,8 +266,13 @@ class CheckpointLeaderEpochTest {
 
     @Test
     fun `shared ordered saga takeover inherits the lowest member's position and leader epoch`(): Unit = runBlocking {
-        checkpoints.save(group, "member-a", 0, 10L, leaderEpoch = 3)
-        checkpoints.save(group, "member-b", 0, 20L, leaderEpoch = 6)
+        checkpoints.saveAll(
+            group,
+            listOf(
+                Checkpoint.of("member-a", 0, 10L, leaderEpoch = 3),
+                Checkpoint.of("member-b", 0, 20L, leaderEpoch = 6),
+            ),
+        )
         val runtime = SubscriptionRuntime(
             group = group,
             source = sourceOf({ emptyList() }),

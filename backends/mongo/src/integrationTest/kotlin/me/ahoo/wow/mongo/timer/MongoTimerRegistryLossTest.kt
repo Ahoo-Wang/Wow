@@ -59,7 +59,7 @@ class MongoTimerRegistryLossTest {
                 }.message().contains(orderCollection, longCollection, MongoTimerStore.REGISTRY)
             }
 
-            // Under ddl none, startup checks nothing.
+            // Under ddl none, a start looks for no unrecorded collection.
             MongoTimerStore(client, database, context, PARTITIONS, ddl = Ddl.NONE).createSchema()
 
             // Restoring the registry documents lets startup pass again.

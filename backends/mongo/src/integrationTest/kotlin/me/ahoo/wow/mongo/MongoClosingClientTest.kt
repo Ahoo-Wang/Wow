@@ -42,7 +42,7 @@ class MongoClosingClientTest {
     private val cart = AggregateType(context, "cart")
 
     @Test
-    fun `a call while the closing client ends its sessions should throw the retryable error`() {
+    fun `a call while the closing client ends its sessions should fail with the retryable error`() {
         // A closing client shuts its server session pool first, ending its sessions with a round trip to the server,
         // and only then its cluster. A call in that window selects a server, then the pool refuses it its implicit
         // session, with the driver's other closed-client message.
@@ -67,7 +67,8 @@ class MongoClosingClientTest {
                 sharding = MongoSharding.NONE,
             )
             val calls: Map<String, suspend () -> Any?> = mapOf(
-                "an append" to { log.append(stream()) },
+                // An append answers the failure, since it surely wrote nothing.
+                "an append" to { throw log.append(stream()).unwritten<StorageUnavailableException>() },
                 "a snapshot load" to { snapshots.load(cart.ref("t", "c-1")) },
                 "a query" to {
                     MongoSnapshotQueryBackend.timed(null) {

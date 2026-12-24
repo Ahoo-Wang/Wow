@@ -46,6 +46,7 @@ import org.bson.BsonInt64
 import org.bson.BsonNull
 import org.bson.BsonString
 import org.bson.BsonValue
+import org.bson.conversions.Bson
 
 /**
  * The writes of a [MongoSnapshotStore]: a snapshot's guard and its update, one for a save alone and for a batch alike.
@@ -58,8 +59,12 @@ import org.bson.BsonValue
  * - **A batch's guard** ([unmarkedGuardOf]) adds that the document carries no stale mark, so that one update both
  *   writes the snapshot and leaves no mark behind. A marked document matches nothing either: its upsert meets the key,
  *   and the snapshot is saved alone ([MongoSnapshotStore]), whose write reads the mark and clears it when it is of a
- *   version up to its own. A mark exists only while a rebuild has an aggregate to rewrite, or after a save refused for
- *   a higher state revision; the aggregate's next save clears it.
+ *   version up to its own. A mark exists only while a rebuild has an aggregate to rewrite: after an operator's or an
+ *   access walk's mark, a save refused for a higher state revision, or a write of an incomplete snapshot; the
+ *   aggregate's next complete save clears it.
+ * - **An incomplete snapshot** ([SnapshotRecord.incomplete]) is marked stale by its own update, whose `$max` keeps a
+ *   mark of a higher version and needs no field of the document read. So its write clears nothing after it, and its
+ *   batch's guard asks for no unmarked document: one update does all of it, over a marked document too.
  */
 internal object MongoSnapshotWrites {
     /** The filter of [snapshot]'s save, as BSON. */
@@ -69,22 +74,49 @@ internal object MongoSnapshotWrites {
         .append(VERSION, BsonDocument("\$lt", BsonInt32(snapshot.version)))
         .append(STATE_REVISION, BsonDocument("\$lte", BsonInt32(snapshot.stateRevision)))
 
-    /** [guardOf] over a document that carries no stale mark: the filter of [snapshot]'s write in a batch. */
-    fun unmarkedGuardOf(snapshot: SnapshotRecord): BsonDocument =
-        guardOf(snapshot).append(STALE_VERSION, BsonDocument("\$exists", BsonBoolean.FALSE))
+    /**
+     * [guardOf] over a document that carries no stale mark, or over any for an incomplete [snapshot], whose write leaves
+     * none to clear: the filter of [snapshot]'s write in a batch.
+     */
+    fun unmarkedGuardOf(snapshot: SnapshotRecord): BsonDocument = guardOf(snapshot).also {
+        if (!snapshot.incomplete) it.append(STALE_VERSION, BsonDocument("\$exists", BsonBoolean.FALSE))
+    }
+
+    /**
+     * The filter of the write that clears the stale mark [marked] that [snapshot]'s write found, null when it leaves the
+     * mark: there was none, it is of a version above [snapshot]'s, or [snapshot] is incomplete and stays stale itself.
+     *
+     * It names [snapshot]'s own fingerprint, since another node may write between the two: an incomplete snapshot of the
+     * same version, written over this one, carries a mark of that version which this write must not take from it.
+     */
+    fun clearGuardOf(snapshot: SnapshotRecord, marked: Number?): Bson? =
+        if (marked == null || marked.toLong() > snapshot.version || snapshot.incomplete) {
+            null
+        } else {
+            BsonDocument(ID, keyOf(snapshot.ref))
+                .append(TENANT_ID, BsonString(snapshot.ref.tenantId))
+                .append(AGGREGATE_ID, BsonString(snapshot.ref.id))
+                .append(STALE_VERSION, BsonDocument("\$lte", BsonInt32(snapshot.version)))
+                .append(SCHEMA_FINGERPRINT, BsonString(snapshot.schemaFingerprint))
+        }
 
     /**
      * The update of [snapshot]'s save: every field set to its value, plus [ACCESS_NULL] naming the declared access
      * attributes held as explicit null ([nullsOf]), set when non-empty and unset otherwise so a save never leaves a
-     * stale marker behind (#7425).
+     * stale marker behind (#7425); an incomplete [snapshot] is also marked stale at its version, or left so at a higher.
      */
     fun updateOf(snapshot: SnapshotRecord): BsonDocument {
         val nulls = nullsOf(snapshot.access)
         val set = fieldsOf(snapshot)
-        if (nulls.isEmpty()) {
-            return BsonDocument("\$set", set).append("\$unset", BsonDocument(ACCESS_NULL, BsonString("")))
+        val update = if (nulls.isEmpty()) {
+            BsonDocument("\$set", set).append("\$unset", BsonDocument(ACCESS_NULL, BsonString("")))
+        } else {
+            BsonDocument("\$set", set.append(ACCESS_NULL, BsonArray(nulls.map(::BsonString))))
         }
-        return BsonDocument("\$set", set.append(ACCESS_NULL, BsonArray(nulls.map(::BsonString))))
+        if (snapshot.incomplete) {
+            update.append("\$max", BsonDocument(STALE_VERSION, BsonInt32(snapshot.version)))
+        }
+        return update
     }
 
     /**

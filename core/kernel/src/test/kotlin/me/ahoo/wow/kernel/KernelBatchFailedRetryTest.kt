@@ -105,7 +105,7 @@ class KernelBatchFailedRetryTest {
         /** What the kernel asked the log, and what the test's compensations did, in order. */
         val trail = mutableListOf<String>()
 
-        /** What an appendAll answers instead of appending (or throws); null appends. */
+        /** What an appendAll answers instead of appending; null appends. */
         var appending: ((List<Append>) -> List<AppendOutcome>)? = null
 
         override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
@@ -118,6 +118,10 @@ class KernelBatchFailedRetryTest {
         override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
             appending?.invoke(streams) ?: delegate.appendAll(streams)
     }
+
+    /** An append that wrote nothing of any stream, for [failure]. */
+    private fun unwritten(failure: Throwable): (List<Append>) -> List<AppendOutcome> =
+        { streams -> streams.map { AppendOutcome.Unwritable.of(failure) } }
 
     private class MapCache : StateCache {
         val states = HashMap<AggregateRef, CachedState>()
@@ -147,10 +151,10 @@ class KernelBatchFailedRetryTest {
     }
 
     @Test
-    fun `an append that throws answers a committed member's retry as its duplicate, and fails the others`() = runTest {
+    fun `an append that writes nothing answers a committed member's retry as its duplicate, and fails the others`() = runTest {
         val first = retried().single()
         val failure = IOException("unreachable")
-        log.appending = { throw failure }
+        log.appending = unwritten(failure)
         val outcomes = batch(queued(Add(1), "retry"), queued(Add(2)))
         val duplicate = outcomes[0].outcome() as CommandOutcome.AlreadyCommitted
         duplicate.assert().isEqualTo(CommandOutcome.AlreadyCommitted(first.stream))
@@ -190,13 +194,14 @@ class KernelBatchFailedRetryTest {
             retried()
             val failure = IOException("unreachable")
             val lookup = IOException("The store does not answer.")
-            log.appending = { throw failure }
+            log.appending = unwritten(failure)
             log.lookupFailure = lookup
             val outcomes = batch(queued(Add(1), "retry"), queued(Add(2)), queued(Add(3)), queued(Add(4)))
             outcomes.size.assert().isEqualTo(4)
             outcomes.forEach { (it.outcome() as CommandOutcome.Unknown).cause.assert().isSameAs(lookup) }
             log.lookups.assert().isEqualTo(1)
-            lookup.suppressed.toList().assert().containsExactly(failure)
+            // The members share the lookup's failure: the append's is not attached to it.
+            lookup.suppressed.toList().assert().isEmpty()
             states.states[ref].assert().isNull()
         }
 
@@ -254,12 +259,12 @@ class KernelBatchFailedRetryTest {
         retried()
         val failure = IOException("unreachable")
         val lookup = LinkageError("A class the lookup needs is missing.")
-        log.appending = { throw failure }
+        log.appending = unwritten(failure)
         log.lookupFailure = lookup
         val outcomes = batch(queued(Add(1), "retry"), queued(Add(2)))
         (outcomes[0].outcome() as CommandOutcome.Unknown).cause.assert().isSameAs(lookup)
         (outcomes[1].outcome() as CommandOutcome.Unknown).cause.assert().isSameAs(lookup)
-        lookup.suppressed.toList().assert().containsExactly(failure)
+        lookup.suppressed.toList().assert().isEmpty()
         log.lookups.assert().isEqualTo(1)
         undone.assert().containsExactly(1, 2)
     }
@@ -269,7 +274,7 @@ class KernelBatchFailedRetryTest {
         runTest {
             retried()
             val failure = IOException("unreachable")
-            log.appending = { throw failure }
+            log.appending = unwritten(failure)
             log.lookupFailure = CancellationException("The backend cancelled the lookup.")
             val outcomes = batch(queued(Add(1), "retry"), queued(Add(2)), queued(Add(3)))
             outcomes.size.assert().isEqualTo(3)
@@ -282,7 +287,7 @@ class KernelBatchFailedRetryTest {
     fun `a member of a failed batch is compensated before its request id is looked up`() = runTest {
         val first = retried().single()
         val failure = IOException("unreachable")
-        log.appending = { throw failure }
+        log.appending = unwritten(failure)
         log.trail.clear()
         val outcomes = batch(queued(Add(1), "retry"), queued(Add(2), "fresh"))
         outcomes[0].outcome().assert().isEqualTo(CommandOutcome.AlreadyCommitted(first.stream))
@@ -294,7 +299,7 @@ class KernelBatchFailedRetryTest {
     fun `a lookup that meets a fatal error ends the failed batch with it, and no more lookups are sent`() = runTest {
         retried()
         val fatal = OutOfMemoryError("not really")
-        log.appending = { throw IOException("unreachable") }
+        log.appending = unwritten(IOException("unreachable"))
         log.lookupFailure = fatal
         val thrown = runCatching { batch(queued(Add(1), "retry"), queued(Add(2)), queued(Add(3))) }.exceptionOrNull()
         thrown.assert().isInstanceOf(OutOfMemoryError::class.java)

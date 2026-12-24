@@ -402,6 +402,122 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
     }
 
     @Test
+    fun `an incomplete snapshot is pending from its save on, at its own state revision, until a complete one follows`():
+        Unit = runBlocking {
+        val store = createStore()
+        // The store keeps the fingerprint's text as it is, the fields it names included.
+        val lacking = snapshot("a", 3).lacking()
+        store.save(lacking).assert().isTrue()
+        store.load(lacking.ref).assertSameAs(lacking)
+        val complete = snapshot("b", 3)
+        store.save(complete).assert().isTrue()
+        store.rebuild.pending(type, 1, limit = 10).assert().containsExactly(lacking.ref)
+        store.save(snapshot("a", 4).lacking()).assert().isTrue()
+        store.rebuild.pending(type, 1, limit = 10).assert().containsExactly(lacking.ref)
+        store.save(snapshot("a", 5)).assert().isTrue()
+        store.rebuild.pending(type, 1, limit = 10).assert().isEmpty()
+        // One a complete snapshot of its version or above refuses says nothing of the stored one.
+        store.save(snapshot("b", 3).lacking()).assert().isFalse()
+        store.save(snapshot("b", 2).lacking()).assert().isFalse()
+        store.load(complete.ref).assertSameAs(complete)
+        store.rebuild.pending(type, 1, limit = 10).assert().isEmpty()
+    }
+
+    @Test
+    fun `an incomplete save marks its version stale, over a lower mark and never below a higher one`(): Unit =
+        runBlocking {
+            val store = createStore()
+            // Refused saves of versions 3 and 6 leave their marks over snapshots of version 2.
+            listOf("low" to 3, "high" to 6).forEach { (id, mark) ->
+                store.save(snapshot(id, 2).copyWith(stateRevision = 2)).assert().isTrue()
+                store.save(snapshot(id, mark)).assert().isFalse()
+                store.save(snapshot(id, 4).copyWith(stateRevision = 2).lacking()).assert().isTrue()
+            }
+            val high = type.ref("tenant", "high")
+            store.rebuild.pending(type, 2, limit = 10).assert().containsExactly(high, type.ref("tenant", "low"))
+            // The rebuild of version 4 is enough for the one, and not for the other, whose log is known to hold 6.
+            listOf("low", "high").forEach { id ->
+                store.rebuild.rewrite(snapshot(id, 4).copyWith(stateRevision = 2)).assert().isTrue()
+            }
+            store.rebuild.pending(type, 2, limit = 10).assert().containsExactly(high)
+            store.rebuild.rewrite(snapshot("high", 6).copyWith(stateRevision = 2)).assert().isTrue()
+            store.rebuild.pending(type, 2, limit = 10).assert().isEmpty()
+        }
+
+    @Test
+    fun `a batch leaves its incomplete snapshots pending, and only those`(): Unit = runBlocking {
+        val store = createStore()
+        // D holds a mark of version 6 over a snapshot of this batch's revision, version 3.
+        store.save(snapshot("d", 2).copyWith(stateRevision = 2)).assert().isTrue()
+        store.save(snapshot("d", 6)).assert().isFalse()
+        store.rebuild.rewrite(snapshot("d", 3)).assert().isTrue()
+        store.save(snapshot("e", 1)).assert().isTrue()
+        val batch = listOf(
+            snapshot("a", 1),
+            snapshot("b", 1).lacking(),
+            // In order: the last one of a ref says whether it is stale.
+            snapshot("c", 1),
+            snapshot("c", 2).lacking(),
+            snapshot("d", 4).lacking(),
+            snapshot("e", 2).lacking(),
+            snapshot("f", 1).lacking(),
+            snapshot("f", 2),
+        )
+        store.saveAll(batch).forEach { it.assert().isEqualTo(SnapshotSaveOutcome.Written) }
+        batch.associateBy { it.ref }.forEach { (ref, last) -> store.load(ref).assertSameAs(last) }
+        store.rebuild.pending(type, 1, limit = 10).map { it.id }.assert().containsExactly("b", "c", "d", "e")
+        // A batch of complete ones clears each mark up to its version: d's of version 6 stays over version 5.
+        store.saveAll(listOf(snapshot("b", 2), snapshot("c", 3), snapshot("d", 5), snapshot("e", 3)))
+            .forEach { it.assert().isEqualTo(SnapshotSaveOutcome.Written) }
+        store.rebuild.pending(type, 1, limit = 10).map { it.id }.assert().containsExactly("d")
+        store.saveAll(listOf(snapshot("d", 6))).assert().containsExactly(SnapshotSaveOutcome.Written)
+        store.rebuild.pending(type, 1, limit = 10).assert().isEmpty()
+    }
+
+    @Test
+    fun `an incomplete rewrite leaves its snapshot pending, and a complete one of its version clears it`(): Unit =
+        runBlocking {
+            val store = createStore()
+            // Over none, over a complete snapshot of its version, over a stale one, and under a mark of version 6.
+            store.save(snapshot("b", 4)).assert().isTrue()
+            store.save(snapshot("c", 4)).assert().isTrue()
+            store.rebuild.markStale(type.ref("tenant", "c")).assert().isTrue()
+            store.save(snapshot("d", 2).copyWith(stateRevision = 2)).assert().isTrue()
+            store.save(snapshot("d", 6)).assert().isFalse()
+            val ids = listOf("a", "b", "c", "d")
+            ids.forEach { id ->
+                val lacking = snapshot(id, 4).lacking()
+                store.rebuild.rewrite(lacking).assert().isTrue()
+                store.load(lacking.ref).assertSameAs(lacking)
+            }
+            store.rebuild.pending(type, 1, limit = 10).map { it.id }.assert().isEqualTo(ids)
+            ids.forEach { store.rebuild.rewrite(snapshot(it, 4)).assert().isTrue() }
+            store.rebuild.pending(type, 1, limit = 10).map { it.id }.assert().containsExactly("d")
+            store.rebuild.rewrite(snapshot("d", 6)).assert().isTrue()
+            store.rebuild.pending(type, 1, limit = 10).assert().isEmpty()
+            // Refused by a higher version, it marks nothing.
+            store.rebuild.rewrite(snapshot("d", 5).lacking()).assert().isFalse()
+            store.rebuild.pending(type, 1, limit = 10).assert().isEmpty()
+        }
+
+    @Test
+    fun `of two rewrites of a version at once, the stored one alone says whether the snapshot is pending`(): Unit =
+        runBlocking {
+            val store = createStore()
+            val ids = (1..CONCURRENT_VERSIONS).map { "a$it" }
+            ids.forEach { store.save(snapshot(it, 1)).assert().isTrue() }
+            // An older node's rewrite of a version meets a newer one's of the same version, whichever comes last.
+            coroutineScope {
+                ids.flatMap { listOf(snapshot(it, 1), snapshot(it, 1).lacking()) }.map { rewritten ->
+                    async(Dispatchers.Default) { store.rebuild.rewrite(rewritten).assert().isTrue() }
+                }.awaitAll()
+            }
+            val lacking = ids.map { type.ref("tenant", it) }
+                .filter { checkNotNull(store.load(it)).schemaFingerprint != snapshot(it.id, 1).schemaFingerprint }
+            store.rebuild.pending(type, 1, limit = ids.size).assert().containsExactlyInAnyOrderElementsOf(lacking)
+        }
+
+    @Test
     fun `a snapshot rewritten at one state revision is pending for another, though nothing marked it stale`(): Unit =
         runBlocking {
             val store = createStore()

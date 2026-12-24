@@ -83,6 +83,11 @@ internal class ClickHouseDatasetAccess(
         state.table()
     }
 
+    /** Discards cached `_state` metadata so the next [load] checks ClickHouse immediately. */
+    fun invalidate() {
+        state.invalidate()
+    }
+
     /**
      * Whether [table] is the bound aggregate's own current `_state` (`FINAL`) or `_state_flat` view carrying an
      * inlined `access` column and `access_*` columns directly (allowing direct pushdown without a semi-join).

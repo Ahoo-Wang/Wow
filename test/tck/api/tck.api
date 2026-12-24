@@ -5,6 +5,20 @@ public final class me/ahoo/wow/tck/ExactJson {
 	public final fun valueOf (Ljava/lang/String;)Ljava/lang/Object;
 }
 
+public final class me/ahoo/wow/tck/LaterFormat {
+	public static final field Companion Lme/ahoo/wow/tck/LaterFormat$Companion;
+	public final fun getPositionsApart ()Z
+	public final fun getRestore ()Lkotlin/jvm/functions/Function0;
+	public final fun getStructure ()Ljava/lang/String;
+	public static final fun of (Ljava/lang/String;ZLkotlin/jvm/functions/Function0;)Lme/ahoo/wow/tck/LaterFormat;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/tck/LaterFormat$Companion {
+	public final fun of (Ljava/lang/String;ZLkotlin/jvm/functions/Function0;)Lme/ahoo/wow/tck/LaterFormat;
+	public static synthetic fun of$default (Lme/ahoo/wow/tck/LaterFormat$Companion;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lme/ahoo/wow/tck/LaterFormat;
+}
+
 public final class me/ahoo/wow/tck/MutableClock : java/time/Clock {
 	public fun <init> ()V
 	public fun <init> (J)V
@@ -17,6 +31,19 @@ public final class me/ahoo/wow/tck/MutableClock : java/time/Clock {
 	public fun withZone (Ljava/time/ZoneId;)Ljava/time/Clock;
 }
 
+public final class me/ahoo/wow/tck/StorePort : java/lang/Enum {
+	public static final field CHECKPOINTS Lme/ahoo/wow/tck/StorePort;
+	public static final field LEASES Lme/ahoo/wow/tck/StorePort;
+	public static final field LEDGER Lme/ahoo/wow/tck/StorePort;
+	public static final field LOG Lme/ahoo/wow/tck/StorePort;
+	public static final field RESERVATIONS Lme/ahoo/wow/tck/StorePort;
+	public static final field SNAPSHOTS Lme/ahoo/wow/tck/StorePort;
+	public static final field TIMERS Lme/ahoo/wow/tck/StorePort;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/tck/StorePort;
+	public static fun values ()[Lme/ahoo/wow/tck/StorePort;
+}
+
 public abstract class me/ahoo/wow/tck/StoreTck {
 	public fun <init> ()V
 	public final fun a store that holds no log should refuse the log and the control plane, saying so ()V
@@ -24,8 +51,9 @@ public abstract class me/ahoo/wow/tck/StoreTck {
 	protected abstract fun config ()Lme/ahoo/wow/spi/store/StoreConfig;
 	protected fun getFacets ()Ljava/util/List;
 	protected fun getRequestKeySpansType ()Z
-	protected final fun openStore (Ljava/time/Clock;)Lme/ahoo/wow/spi/store/Store;
-	public static synthetic fun openStore$default (Lme/ahoo/wow/tck/StoreTck;Ljava/time/Clock;ILjava/lang/Object;)Lme/ahoo/wow/spi/store/Store;
+	protected abstract fun laterFormat (Lme/ahoo/wow/tck/StorePort;Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/tck/LaterFormat;
+	protected final fun openStore (Ljava/time/Clock;Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/spi/store/Store;
+	public static synthetic fun openStore$default (Lme/ahoo/wow/tck/StoreTck;Ljava/time/Clock;Lme/ahoo/wow/spi/Ddl;ILjava/lang/Object;)Lme/ahoo/wow/spi/store/Store;
 	protected fun provider (Ljava/lang/String;)Lme/ahoo/wow/spi/store/StoreProvider;
 	protected abstract fun refused (Lme/ahoo/wow/spi/log/EventStreamRecord;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public final fun the store should answer its probe, and close once however often it is closed ()V
@@ -40,6 +68,30 @@ public final class me/ahoo/wow/tck/StoreTck$Checkpoints : me/ahoo/wow/tck/subscr
 	public final fun holdsLogs ()V
 }
 
+public final class me/ahoo/wow/tck/StoreTck$Durability {
+	public fun <init> (Lme/ahoo/wow/tck/StoreTck;)V
+	public final fun a log keeps its streams, voids and creation claims for another store, its own open or closed ()V
+	public final fun checkpoints are kept for another store, their own open or closed ()V
+	public final fun leases are kept for another store, their own open or closed ()V
+	public final fun parked aggregates are kept for another store, their own open or closed ()V
+	public final fun reservations are kept for another store, their own open or closed ()V
+	public final fun snapshots are kept for another store, their own open or closed ()V
+	public final fun timers are kept for another store, their own open or closed ()V
+}
+
+public final class me/ahoo/wow/tck/StoreTck$Formats {
+	public fun <init> (Lme/ahoo/wow/tck/StoreTck;)V
+	public final fun a ledger in a later format is refused under every ddl ()V
+	public final fun a log in a later format is refused under every ddl ()V
+	public final fun a partition is not read on over a type's log another node made in a later format since the start ()V
+	public final fun checkpoints in a later format are refused under every ddl ()V
+	public final fun leases in a later format are refused under every ddl ()V
+	public final fun reservations in a later format are refused under every ddl ()V
+	public final fun snapshots in a later format are refused under every ddl ()V
+	public final fun the due and parked reads refuse a type's timers another node made in a later format since the start ()V
+	public final fun timers in a later format are refused under every ddl ()V
+}
+
 public final class me/ahoo/wow/tck/StoreTck$Leases : me/ahoo/wow/tck/subscription/LeaseStoreSpec {
 	public fun <init> (Lme/ahoo/wow/tck/StoreTck;)V
 	public final fun holdsLogs ()V
@@ -51,6 +103,11 @@ public final class me/ahoo/wow/tck/StoreTck$Ledger : me/ahoo/wow/tck/ledger/Fail
 }
 
 public final class me/ahoo/wow/tck/StoreTck$LedgerContexts : me/ahoo/wow/tck/ledger/FailureLedgerContextsSpec {
+	public fun <init> (Lme/ahoo/wow/tck/StoreTck;)V
+	public final fun holdsLogs ()V
+}
+
+public final class me/ahoo/wow/tck/StoreTck$LedgerParkings : me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
 	public fun <init> (Lme/ahoo/wow/tck/StoreTck;)V
 	public final fun holdsLogs ()V
 }
@@ -180,7 +237,8 @@ public abstract class me/ahoo/wow/tck/log/EventLogAccessCases : me/ahoo/wow/tck/
 public abstract class me/ahoo/wow/tck/log/EventLogBatchCases : me/ahoo/wow/tck/log/EventLogReadCases {
 	public final fun a read that fails after appendAll wrote keeps the outcomes the write gave ()V
 	public final fun a stream the backend refuses is rejected, and in appendAll fails alone ()V
-	public final fun a type the store cannot write is unwritable alone in appendAll and throws on append ()V
+	public final fun a stream whose write lost its answer stands, and is never answered as not written ()V
+	public final fun a type the store cannot write is unwritable, alone and in appendAll, and the other types commit ()V
 	public final fun appendAll across partitions sequences each partition on its own, and one's conflict stops none of the others ()V
 	public final fun appendAll appends none of an aggregate's streams after its first conflicts ()V
 	public final fun appendAll commits a request id repeated in a group once, the repeat is a duplicate ()V
@@ -224,6 +282,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogFixtures {
 	protected abstract fun getRequestKeySpansType ()Z
 	protected fun getTailTimeout-UwyO8pc ()J
 	protected abstract fun holdingLog (Ljava/lang/String;ILkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/log/EventLog;
+	protected abstract fun losingAnswer (Ljava/lang/String;ILkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/log/EventLog;
 	protected abstract fun refused (Lme/ahoo/wow/spi/log/EventStreamRecord;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	protected fun snapshotTailsOf (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/snapshot/SnapshotStore;)Lme/ahoo/wow/spi/log/SnapshotTailReader;
 	protected final fun stream (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/log/EventStreamRecord;
@@ -397,6 +456,7 @@ public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreSpec : me/ahoo/wow/t
 	public final fun a batch clears a stale mark up to each snapshot's version ()V
 	public final fun a batch fails a refused type's snapshots alone and writes the others ()V
 	public final fun a batch holding a ref more than once saves its snapshots in order ()V
+	public final fun a batch leaves its incomplete snapshots pending, and only those ()V
 	public final fun a batch saves each snapshot as save would ()V
 	public final fun a lower state revision never replaces a higher one but marks it stale ()V
 	public final fun a ref without a snapshot loads null ()V
@@ -410,9 +470,13 @@ public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreSpec : me/ahoo/wow/t
 	public final fun a state with a NUL character loads back as saved, or is refused as a value ()V
 	public final fun absent access facts and the deleted mark load back as saved ()V
 	public final fun an empty batch saves nothing ()V
+	public final fun an incomplete rewrite leaves its snapshot pending, and a complete one of its version clears it ()V
+	public final fun an incomplete save marks its version stale, over a lower mark and never below a higher one ()V
+	public final fun an incomplete snapshot is pending from its save on, at its own state revision, until a complete one follows ()V
 	public final fun concurrent batches and saves leave the highest version of each ref ()V
 	public final fun concurrent saves of different versions leave the highest ()V
 	public final fun no refs load nothing together ()V
+	public final fun of two rewrites of a version at once, the stored one alone says whether the snapshot is pending ()V
 	public final fun only a higher version replaces a snapshot ()V
 	public final fun pending snapshots come in key order, page by page, of one type ()V
 	public final fun several snapshots load back together as each loads alone, a key twice once, an absent one left out ()V
@@ -444,9 +508,7 @@ public abstract class me/ahoo/wow/tck/subscription/CheckpointStoreSpec {
 	public final fun a checkpoint saved at 0 is kept, and saved again changes nothing ()V
 	public final fun a checkpoint that stands is left as it is by a first one, behind or ahead, and is the one answered ()V
 	public final fun a first checkpoint beside saves of the same key never takes them back ()V
-	public final fun a subscription without a checkpoint loads null ()V
-	public final fun an incarnation is recorded once, the first time standing, and listed in recording order with its group's only ()V
-	public final fun an incarnation recorded concurrently is recorded once, at one of the times recorded, with no failure ()V
+	public final fun a subscription without a checkpoint has none ()V
 	public final fun an incarnation's checkpoints are kept apart from the base's and from the topic's other incarnations ()V
 	public final fun checkpoints are kept per group, subscription and partition ()V
 	public final fun concurrent batches leave the highest positions ()V
@@ -459,12 +521,13 @@ public abstract class me/ahoo/wow/tck/subscription/CheckpointStoreSpec {
 	public final fun no first checkpoint is answered with none, and one named twice is refused with nothing stored ()V
 	public final fun only the checkpoints asked are answered, though others share their subscriptions and partitions ()V
 	public final fun saveAll persists leader epochs, fences regressions, and coalesces duplicate keys ()V
-	public final fun saving several checkpoints at once saves each as a save would ()V
-	public final fun the checkpoints of a group are checkpoints only, an incarnation recorded adding none ()V
+	public final fun saving several checkpoints at once moves each on its own ()V
 	public final fun the checkpoints of a group list each of its subscriptions and partitions, and no other group's ()V
+	public final fun the checkpoints of a lease group are told by incarnation, those under none under the empty name alone ()V
+	public final fun the checkpoints of a lease group by incarnation are never another group's, nor another service's ()V
 	public final fun the checkpoints of a subscription list each of its partitions, and no other subscription's nor group's ()V
+	public final fun the checkpoints saved concurrently in several incarnations are all told, each at its highest ()V
 	public final fun the first checkpoints of many subscriptions over many partitions are stored at once ()V
-	public final fun the incarnations of groups whose service and name would join into one string are each the group's own ()V
 }
 
 protected final class me/ahoo/wow/tck/subscription/CheckpointStoreSpec$Companion {

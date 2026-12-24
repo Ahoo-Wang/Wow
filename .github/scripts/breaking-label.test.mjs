@@ -10,7 +10,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   LABEL,
+  PR_FILES_LIMIT,
   breakingSurfaceFiles,
+  collectPullRequestFiles,
   isBreakingBody,
   isBreakingTitle,
   isSurfaceFile,
@@ -636,4 +638,35 @@ test('the labeler workflow can read the pull request diff', () => {
     workflow,
     /ref: \$\{\{ github\.event\.pull_request\.head/,
   );
+});
+
+test('collectPullRequestFiles reports truncation when a PR exceeds the 3,000-file API cap (#9981)', () => {
+  const fullPage = page =>
+    Array.from({ length: 100 }, (_, i) => ({
+      filename: `file-${(page - 1) * 100 + i}.txt`,
+    }));
+
+  const exact = collectPullRequestFiles(fullPage, PR_FILES_LIMIT);
+  assert.equal(exact.files.length, PR_FILES_LIMIT);
+  assert.equal(exact.truncated, false);
+
+  const over = collectPullRequestFiles(fullPage, PR_FILES_LIMIT + 1);
+  assert.equal(over.files.length, PR_FILES_LIMIT);
+  assert.equal(over.truncated, true);
+  assert.equal(over.totalFiles, PR_FILES_LIMIT + 1);
+
+  // Unknown totalFiles with a full page 30 is conservatively treated as truncated.
+  const unknown = collectPullRequestFiles(fullPage);
+  assert.equal(unknown.files.length, PR_FILES_LIMIT);
+  assert.equal(unknown.truncated, true);
+
+  // Short PR (< 100 files) stops on page 1 and is not truncated.
+  let calls = 0;
+  const small = collectPullRequestFiles(page => {
+    calls++;
+    assert.equal(page, 1);
+    return [{ filename: 'a.txt' }];
+  }, 1);
+  assert.equal(calls, 1);
+  assert.equal(small.truncated, false);
 });

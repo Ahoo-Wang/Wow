@@ -42,33 +42,47 @@ import org.bson.Document
 @InternalWowApi
 object MongoFormat {
     /**
-     * Makes sure of [structure] as [ddl] says ([Ddl.ensure]): creating it [record]s it, validating it checks its
-     * record ([validate]). Under [Ddl.NONE], DDL is skipped, but any existing format record for [structure] is still
-     * checked ([checkRecorded]) so a structure recorded at another format version is refused.
+     * Makes sure of [structure] as [ddl] says ([ensure]): creating it [record]s it, validating it checks its record
+     * ([validate]). Under [Ddl.NONE], DDL is skipped, but any existing format record for [structure] is still
+     * checked ([checkRecorded]) so a structure recorded at another format version is refused. Answers whether the
+     * record was there and matched: always under a ddl that checks. A caller that remembers what it checked remembers
+     * only then ([MongoVerifiedFormats]).
      */
-    fun claim(database: MongoDatabase, structure: String, version: Int, ddl: Ddl) {
+    fun claim(database: MongoDatabase, structure: String, version: Int, ddl: Ddl): Boolean {
         val bounded = MongoTimeouts.ddl(database)
-        if (!ddl.checks) {
-            checkRecorded(bounded, structure, version)
-            return
-        }
-        ddl.ensure(structure, create = { record(bounded, structure, version) }) {
+        if (!ddl.checks) return checkRecorded(bounded, structure, version)
+        ensure(ddl, structure, create = { record(bounded, structure, version) }) {
             validate(bounded, structure, version)
+        }
+        return true
+    }
+
+    /**
+     * Makes sure of the structure [missing] names under a [ddl] that checks: [create]s it, which is idempotent, when
+     * the ddl creates, then [validate]s it, which answers whether it exists; one that does not is refused, naming it.
+     */
+    private fun ensure(ddl: Ddl, missing: String, create: () -> Unit, validate: () -> Boolean) {
+        if (ddl.creates) create()
+        check(validate()) {
+            if (ddl.creates) {
+                "$missing does not exist after its creation."
+            } else {
+                "$missing does not exist, and the store only validates its schema (ddl validate): create it first, " +
+                    "with ddl auto once or the migration tool."
+            }
         }
     }
 
     /**
      * Refuses [structure] when [COLLECTION] records it at another [version]: used under [Ddl.NONE] so skipping DDL
      * never lets this version read or write a structure recorded in an unsupported format, while still allowing a
-     * structure that does not yet exist or was created without a format record.
+     * structure that does not yet exist or was created without a format record. Answers whether it is recorded: one
+     * that is not may be made later, in another format, so its caller asks again.
      */
-    internal fun checkRecorded(database: MongoDatabase, structure: String, version: Int) {
-        val stored = database.getCollection(COLLECTION).find(Filters.eq(ID, structure)).first()?.getInteger(VERSION)
-            ?: return
-        check(stored == version) {
-            "$structure is stored in format $stored; this version of Wow reads format $version. " +
-                "Open it with the version of Wow that wrote it, or start from an empty store."
-        }
+    internal fun checkRecorded(database: MongoDatabase, structure: String, version: Int): Boolean {
+        val stored = recorded(database, structure) ?: return false
+        checkVersion(structure, stored, version)
+        return true
     }
 
     /**
@@ -77,30 +91,85 @@ object MongoFormat {
      * that does not exist.
      */
     fun validate(database: MongoDatabase, structure: String, version: Int): Boolean {
-        val stored = database.getCollection(COLLECTION).find(Filters.eq(ID, structure)).first()?.getInteger(VERSION)
+        val stored = recorded(database, structure)
         if (stored == null) {
-            check(database.listCollectionNames().filter(Filters.eq(NAME, structure)).first() == null) {
-                "$structure exists without a format record: Wow did not record its layout, so it is not read. " +
-                    "Drop it, or restore its record with it."
-            }
+            check(!exists(database, structure)) { unrecorded(structure) }
             return false
         }
-        check(stored == version) {
-            "$structure is stored in format $stored; this version of Wow reads format $version. " +
-                "Open it with the version of Wow that wrote it, or start from an empty store."
-        }
+        checkVersion(structure, stored, version)
         return true
     }
 
     /**
-     * Makes sure of the index [definition] on [collection] as [ddl] says ([Ddl.ensure]): creating it is idempotent;
-     * validating it checks that the collection has it as Wow creates it ([holds]). Under `ddl: auto`, an index of that
-     * name and another definition fails the creation; it is then named the same way.
+     * Checks collections before a store reads or writes them, those its registry lists among them, [structures] being
+     * the name and the format version it reads of each: one recorded at another version is refused under every [ddl],
+     * and one that exists without a record under a ddl that checks, as [validate] refuses it. Answers the names the
+     * caller need not check again: those whose record was there and matched, and under `none` those that exist without
+     * one ([recordedSince]). A collection that does not exist yet is not among them: it may be made in another format.
+     */
+    internal fun validateRegistered(
+        database: MongoDatabase,
+        ddl: Ddl,
+        structures: List<Pair<String, Int>>,
+    ): Set<String> {
+        if (structures.isEmpty()) return emptySet()
+        val stored = database.getCollection(COLLECTION).find(Filters.`in`(ID, structures.map { it.first }))
+            .mapClosing { it.getString(ID) to it.getInteger(VERSION) }.toMap()
+        return structures.mapNotNullTo(HashSet()) { (structure, version) ->
+            val actual = stored[structure] ?: recordedSince(database, ddl, structure, version)
+            actual?.let {
+                checkVersion(structure, it, version)
+                structure
+            }
+        }
+    }
+
+    /**
+     * The version of [structure], which had no record: null when it does not exist. A collection's record is written
+     * before the collection ([record]), so one that exists has its record by now, which another node may have just made.
+     * One that has none even then was not made by Wow, and gets no record later: it is refused under a [ddl] that
+     * checks, and under `none`, whose schema is someone else's, taken at the [version] this store reads.
+     */
+    private fun recordedSince(database: MongoDatabase, ddl: Ddl, structure: String, version: Int): Int? {
+        if (!seen(database, ddl, structure)) return null
+        return recorded(database, structure) ?: version.also { check(!ddl.checks) { unrecorded(structure) } }
+    }
+
+    /** [exists]; under `none`, an account that may not list the collections has not seen it. */
+    private fun seen(database: MongoDatabase, ddl: Ddl, structure: String): Boolean = try {
+        exists(database, structure)
+    } catch (denied: MongoCommandException) {
+        if (ddl.checks || denied.code != MongoFailures.UNAUTHORIZED) throw denied
+        false
+    }
+
+    /** The version [structure] is recorded at, null when it has no record. */
+    private fun recorded(database: MongoDatabase, structure: String): Int? =
+        database.getCollection(COLLECTION).find(Filters.eq(ID, structure)).first()?.getInteger(VERSION)
+
+    private fun exists(database: MongoDatabase, structure: String): Boolean =
+        database.listCollectionNames().filter(Filters.eq(NAME, structure)).first() != null
+
+    private fun checkVersion(structure: String, stored: Int, version: Int) = check(stored == version) {
+        "$structure is stored in format $stored; this version of Wow reads format $version. " +
+            "Open it with the version of Wow that wrote it, or start from an empty store."
+    }
+
+    private fun unrecorded(structure: String): String =
+        "$structure exists without a format record: Wow did not record its layout, so it is not read. " +
+            "Drop it, or restore its record with it."
+
+    /**
+     * Makes sure of the index [definition] on [collection] as [ddl] says ([ensure]), nothing under one that does not
+     * check: creating it is idempotent; validating it checks that the collection has it as Wow creates it ([holds]).
+     * Under `ddl: auto`, an index of that name and another definition fails the creation; it is then named the same
+     * way.
      */
     @InternalWowApi
     fun index(collection: MongoCollection<Document>, definition: MongoIndexDefinition, ddl: Ddl) {
+        if (!ddl.checks) return
         val bounded = MongoTimeouts.ddl(collection)
-        ddl.ensure(described(collection, definition), create = { createQuietly(bounded, definition) }) {
+        ensure(ddl, described(collection, definition), create = { createQuietly(bounded, definition) }) {
             holds(collection, bounded.listIndexes().into(ArrayList()), definition)
         }
     }
@@ -184,7 +253,7 @@ object MongoFormat {
 
     /** Whether the collection [name] already exists in [database], checked within the DDL timeout. */
     internal fun collectionExists(database: MongoDatabase, name: String): Boolean =
-        MongoTimeouts.ddl(database).listCollectionNames().filter(Filters.eq(NAME, name)).first() != null
+        exists(MongoTimeouts.ddl(database), name)
 
     /** The index [definition] of [collection], as a refusal names it. */
     internal fun described(collection: MongoCollection<Document>, definition: MongoIndexDefinition): String =
@@ -215,12 +284,8 @@ object MongoFormat {
             // The record is written before the collection is created, so one without a record is not of a layout Wow
             // recorded; a collection that appeared since the first read was created by a concurrent claim, whose
             // record now exists.
-            check(
-                database.listCollectionNames().filter(Filters.eq(NAME, structure)).first() == null ||
-                    formats.find(Filters.eq(ID, structure)).first() != null,
-            ) {
-                "$structure exists without a format record: Wow did not record its layout, so it is not read. " +
-                    "Drop it, or restore its record with it."
+            check(!exists(database, structure) || formats.find(Filters.eq(ID, structure)).first() != null) {
+                unrecorded(structure)
             }
         }
         try {

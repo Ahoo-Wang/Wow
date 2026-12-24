@@ -362,44 +362,44 @@ class KernelBatchObservationTest {
         }
 
     @Test
-    fun `an append that throws should fail each command's execution and append`(): Unit = runBlocking {
+    fun `an append that throws should end each command's execution and append unknown`(): Unit = runBlocking {
         create()
         log.failure = IOException("unreachable")
         val outcomes = kernel.executeBatch(cartModel, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
         log.failure = null
 
-        outcomes.assert().allMatch { it is BatchOutcome.Failed }
+        outcomes.assert().allMatch { (it as BatchOutcome.Done).outcome is CommandOutcome.Unknown }
         observer.ended.assert().containsExactlyInAnyOrder(
             "decide command-1 ok",
             "decide command-2 ok",
-            "append 2 failed IOException",
-            "append 3 failed IOException",
-            "execute command-1 failed IOException",
-            "execute command-2 failed IOException",
+            "append 2 unknown",
+            "append 3 unknown",
+            "execute command-1 unknown",
+            "execute command-2 unknown",
         )
     }
 
     @Test
-    fun `a stream the store cannot take should be observed as the same failure thrown, in a batch and alone`(): Unit =
+    fun `a stream the store cannot take should be observed as its failure, not named, in a batch and alone`(): Unit =
         runBlocking {
-            // #7622: each stream answered with what its append alone throws is observed as that failure, not named.
+            // #7622: what the store answered of the stream is a failure of the append, as one that did not reach it.
             create()
-            val observed = listOf<(Exception) -> Unit>(
-                { cause -> log.failure = cause },
-                { cause -> log.unwritable = cause },
-            ).map { refuse ->
-                refuse(IllegalStateException("The collection does not exist."))
-                val batch = kernel.executeBatch(cartModel, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
-                val alone = runCatching { kernel.execute(cartModel, queued(AddItem("c", 1)).command) }
-                log.failure = null
-                log.unwritable = null
-                batch.assert().allMatch { it is BatchOutcome.Failed }
-                alone.exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
-                observer.ended.map { it.replace(Regex("command-\\d+"), "command") }.also { observer.ended.clear() }
-            }
-            observed[1].assert().isEqualTo(observed[0])
-            observed[1].assert()
-                .contains("append 2 failed IllegalStateException", "execute command failed IllegalStateException")
+            log.unwritable = IllegalStateException("The collection does not exist.")
+            val batch = kernel.executeBatch(cartModel, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
+            val alone = runCatching { kernel.execute(cartModel, queued(AddItem("c", 1)).command) }
+            batch.assert().allMatch { it is BatchOutcome.Failed }
+            alone.exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
+            observer.ended.map { it.replace(Regex("command-\\d+"), "command") }.assert().containsExactlyInAnyOrder(
+                "decide command ok",
+                "decide command ok",
+                "append 2 failed IllegalStateException",
+                "append 3 failed IllegalStateException",
+                "execute command failed IllegalStateException",
+                "execute command failed IllegalStateException",
+                "decide command ok",
+                "append 2 failed IllegalStateException",
+                "execute command failed IllegalStateException",
+            )
         }
 
     @Test
@@ -455,36 +455,38 @@ class KernelBatchObservationTest {
     }
 
     @Test
-    fun `a non-fatal Error from appendAll or Unwritable ends all observations, compensates, and evicts cache (#8325)`():
+    fun `a non-fatal Error is as any failure - unknown when thrown, compensated when Unwritable (#8325)`():
         Unit = runBlocking {
         val undone = mutableListOf<String>()
         val model = compensatingCartModel(undone)
         kernel.execute(model, Command("create", "create", ref, CreateCart("alice")))
-        listOf<(Error) -> Unit>(
-            { cause -> log.failure = cause },
-            { cause -> log.unwritable = cause },
-        ).forEach { fail ->
-            undone.clear()
+        val err = AssertionError("boom")
+        suspend fun endsWith(name: String): List<BatchOutcome> {
             observer.ended.clear()
-            val err = AssertionError("boom")
-            fail(err)
-            assertThrows<AssertionError> {
-                kernel.executeBatch(model, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
-            }.message.assert().isEqualTo("boom")
-            log.failure = null
-            log.unwritable = null
-            undone.assert().containsExactly("a", "b")
+            val outcomes = kernel.executeBatch(model, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
             states.states.assert().doesNotContainKey(ref)
             observer.ended.filter { it.startsWith("append ") || it.startsWith("execute ") }
                 .map { it.replace(Regex("command-\\d+"), "command") }
                 .assert()
                 .containsExactlyInAnyOrder(
-                    "append 2 failed AssertionError",
-                    "append 3 failed AssertionError",
-                    "execute command failed AssertionError",
-                    "execute command failed AssertionError",
+                    "append 2 $name",
+                    "append 3 $name",
+                    "execute command $name",
+                    "execute command $name",
                 )
+            return outcomes
         }
+
+        log.failure = err
+        endsWith("unknown").forEach {
+            ((it as BatchOutcome.Done).outcome as CommandOutcome.Unknown).cause.assert().isSameAs(err)
+        }
+        undone.assert().isEmpty()
+
+        log.failure = null
+        log.unwritable = err
+        endsWith("failed AssertionError").forEach { (it as BatchOutcome.Failed).failure.assert().isSameAs(err) }
+        undone.assert().containsExactly("a", "b")
     }
 
     @Test

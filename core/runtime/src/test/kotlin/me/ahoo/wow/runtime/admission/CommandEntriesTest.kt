@@ -58,6 +58,6 @@ class CommandEntriesTest {
     private companion object {
         val ENTRY = Regex("""\b(coordinator|endpoint\?)\.(forward|execute|call)\(""")
         val GATEWAY = listOf("CallerAdmission.admit(")
-        val SERVICE = listOf("admission.refusalOf(", "admission.assign(")
+        val SERVICE = listOf("admission.admit(")
     }
 }

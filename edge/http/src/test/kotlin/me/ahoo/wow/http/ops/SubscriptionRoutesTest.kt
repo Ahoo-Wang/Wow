@@ -112,8 +112,10 @@ class SubscriptionRoutesTest {
     @Test
     fun `an operator reads each subscription where it stands`(): Unit =
         runBlocking {
-            checkpoints.save(CheckpointGroup.of(LEASE_GROUP), "wow.snapshot", 1, 3)
-            checkpoints.save(CheckpointGroup.of(LEASE_GROUP), "Old.onAdded", 0, 5)
+            checkpoints.saveAll(
+                CheckpointGroup.of(LEASE_GROUP),
+                listOf(Checkpoint.of("wow.snapshot", 1, 3), Checkpoint.of("Old.onAdded", 0, 5)),
+            )
 
             val answer = read()
 

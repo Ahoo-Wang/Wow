@@ -54,9 +54,8 @@ class MongoNoneFirstWriteTest {
             val database = newDatabase()
             val context = MongoLogFixture.newContext("none")
             val log = log(database, context, Ddl.NONE)
-            assertThrownBy<IllegalStateException> {
-                runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
-            }.hasMessageContaining("The collection ${logName(context)} does not exist")
+            log.append(stream(AggregateType(context, ORDER).ref("t", "a"))).unwritten<IllegalStateException>().assert()
+                .hasMessageContaining("The collection ${logName(context)} does not exist")
                 .hasMessageContaining("version_key")
                 .hasMessageContaining("request_key")
                 .hasMessageContaining("ddl none")
@@ -70,9 +69,8 @@ class MongoNoneFirstWriteTest {
             val context = MongoLogFixture.newContext("none")
             createByHand(database, logName(context))
             val log = log(database, context, Ddl.NONE)
-            assertThrownBy<IllegalStateException> {
-                runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
-            }.hasMessageContaining("The index version_key of ${logName(context)} is missing")
+            log.append(stream(AggregateType(context, ORDER).ref("t", "a"))).unwritten<IllegalStateException>().assert()
+                .hasMessageContaining("The index version_key of ${logName(context)} is missing")
                 .hasMessageContaining("ddl none")
             client.getDatabase(database).getCollection(logName(context)).countDocuments().assert().isZero()
         }
@@ -86,9 +84,8 @@ class MongoNoneFirstWriteTest {
             log(database, context, Ddl.AUTO, listOf(ORDER))
             client.getDatabase(database).getCollection(logName(context)).dropIndex("request_key")
             val log = log(database, context, Ddl.NONE)
-            assertThrownBy<IllegalStateException> {
-                runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
-            }.hasMessageContaining("The index request_key of ${logName(context)} is missing")
+            log.append(stream(AggregateType(context, ORDER).ref("t", "a"))).unwritten<IllegalStateException>().assert()
+                .hasMessageContaining("The index request_key of ${logName(context)} is missing")
                 .hasMessageContaining("ddl none")
         }
 
@@ -196,7 +193,14 @@ class MongoNoneFirstWriteTest {
             val database = newDatabase()
             val checkpoints = MongoCheckpointStore(client, database, ddl = Ddl.NONE).also { it.createSchema() }
             val group = CheckpointGroup.of(LeaseGroup.of("svc", "g"))
-            assertThrownBy<IllegalStateException> { runBlocking { checkpoints.save(group, "s", 0, 5) } }
+            assertThrownBy<IllegalStateException> {
+                runBlocking {
+                    checkpoints.saveAll(
+                        group,
+                        listOf(Checkpoint.of("s", 0, 5)),
+                    )
+                }
+            }
                 .hasMessageContaining("The collection wow_checkpoint does not exist")
                 .hasMessageContaining("checkpoint_key")
                 .hasMessageContaining("ddl none")
@@ -210,25 +214,6 @@ class MongoNoneFirstWriteTest {
             assertThrownBy<IllegalStateException> {
                 runBlocking { checkpoints.begin(group, listOf(Checkpoint.of("s", 0, 0))) }
             }.hasMessageContaining("The index checkpoint_key of wow_checkpoint is missing")
-                .hasMessageContaining("ddl none")
-        }
-
-    @Test
-    fun `a first incarnation record on a database without the collection, or without its key, is refused`(): Unit =
-        runBlocking {
-            val database = newDatabase()
-            val checkpoints = MongoCheckpointStore(client, database, ddl = Ddl.NONE).also { it.createSchema() }
-            val group = LeaseGroup.of("svc", "topic:t")
-            assertThrownBy<IllegalStateException> { runBlocking { checkpoints.recordIncarnation(group, "i-1", 1) } }
-                .hasMessageContaining("The collection wow_topic_incarnation does not exist")
-                .hasMessageContaining("topic_incarnation_key")
-                .hasMessageContaining("ddl none")
-            collectionExists(database, "wow_topic_incarnation").assert().isFalse()
-
-            createByHand(database, "wow_topic_incarnation")
-            assertThrownBy<IllegalStateException> {
-                runBlocking { checkpoints.recordIncarnation(group, "i-1", 1) }
-            }.hasMessageContaining("The index topic_incarnation_key of wow_topic_incarnation is missing")
                 .hasMessageContaining("ddl none")
         }
 

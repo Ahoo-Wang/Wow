@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.query
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.dataset.AggregateLogPresence
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetChange
 import me.ahoo.wow.query.dataset.QueryDatasetConfig
@@ -24,10 +25,13 @@ import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasetProvider
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.dataset.RoutingDatasetBindings
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.Closing
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.store.StoreResources
 import me.ahoo.wow.spring.boot.transport.ProviderSettingsSource
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 import java.nio.file.Path
 import java.util.ServiceLoader
@@ -97,6 +101,25 @@ internal object HostDatasets {
                 byType[provider.type] = bindings
             }
             RoutingDatasetBindings.of(byType)
+        }
+    }
+
+    /**
+     * Tells dataset backends whose cold-start Sink table does not exist yet whether the backing aggregate type's
+     * event log already holds commits, probing that aggregate type alone via [AccessWalks.aggregates] (never
+     * creating its store or scanning sibling aggregate types in the same log group).
+     */
+    fun logPresence(node: ObjectProvider<ServiceNode>): AggregateLogPresence = AggregateLogPresence.deferred {
+        val service = node.ifAvailable
+        AggregateLogPresence { type ->
+            val context = service?.contexts?.get(type.context) ?: return@AggregateLogPresence false
+            if (context.models.none { it.type == type }) return@AggregateLogPresence false
+            val log = context.backends.groups.firstOrNull { type in it.types }?.log ?: context.backends.log
+            if (log is AccessWalks) {
+                log.aggregates(type, after = null, limit = 1).refs.isNotEmpty()
+            } else {
+                log.heads((0 until log.partitions).toList()).values.any { it != null }
+            }
         }
     }
 

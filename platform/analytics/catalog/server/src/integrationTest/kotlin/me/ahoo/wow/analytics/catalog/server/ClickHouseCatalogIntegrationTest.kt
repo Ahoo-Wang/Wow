@@ -70,9 +70,13 @@ class ClickHouseCatalogIntegrationTest {
                 "`sensitive` Array(Tuple(path String, level String, mask String, event String, revision UInt32)), " +
                 "`references` Array(Tuple(path String, context String, aggregate String)), " +
                 "`event_revisions` Map(String, UInt32), `fingerprint` String, `columns_hash` String, " +
+                "`columns` Array(Tuple(name String, type String)), " +
                 "`access` LowCardinality(String), `declared_paths` Array(String), " +
+                "`access_attributes` Array(Tuple(name String, type String, multiple Bool)), " +
+                "`access_policy_mode` LowCardinality(String), `access_policy_digest` String, " +
+                "`access_policy_rule` String, " +
                 "`written_at` DateTime64(3, 'UTC') DEFAULT now64(3), `writer` String MATERIALIZED currentUser()) " +
-                "ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
+                "ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint, writer)",
         )
     }
 
@@ -85,18 +89,19 @@ class ClickHouseCatalogIntegrationTest {
         client.execute(sql).get(1, TimeUnit.MINUTES).close()
     }
 
-    /** Appends the Sink's row of `shop__order__state`, with the table's own uuid and column hash. */
+    /** Appends the Sink's row of `shop__order__state`, with the table's own uuid, column hash, and column list. */
     private fun appendRow(fingerprint: String) {
         val table = checkNotNull(runBlocking { catalog.table(DATABASE, STATE) })
         val hash = CatalogTrust.columnsHash(table.columns)
+        val cols = table.columns.joinToString(", ", "[", "]") { "('${it.name}', '${it.type}')" }
         execute(
             "INSERT INTO $DATABASE.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, aggregate, " +
                 "ownership, tenant_column, owner_column, space_column, sensitive, `references`, event_revisions, " +
-                "fingerprint, columns_hash, declared_paths) VALUES (1, '$DATABASE', '$STATE', '${table.uuid}', 'state', 'shop-service', " +
+                "fingerprint, columns_hash, `columns`, declared_paths) VALUES (1, '$DATABASE', '$STATE', '${table.uuid}', 'state', 'shop-service', " +
                 "'shop', 'order', 'owner', 'tenant_id', 'owner_id', '', " +
                 "[('state.phone', 'display', '{\"keepPrefix\":3,\"keepSuffix\":4}', '', 0), " +
                 "('body.card', 'SECRET', '', 'order_paid', 2)], [('state.memberId', 'crm', 'member')], " +
-                "{'order_paid': 2}, '$fingerprint', '$hash', ['state.memberId', 'state.phone'])",
+                "{'order_paid': 2}, '$fingerprint', '$hash', $cols, ['state.memberId', 'state.phone'])",
         )
     }
 
@@ -133,8 +138,56 @@ class ClickHouseCatalogIntegrationTest {
 
             append("part", "policy")
             execute("RENAME TABLE $db.part TO $db.renamed")
+            val renamed = checkNotNull(spread.table(db, "renamed"))
             spread.catalogRows(db, "renamed").single().table.assert().isEqualTo("part")
+            spread.catalogRows(db, "renamed", renamed.uuid).single().table.assert().isEqualTo("part")
             spread.catalogRows(db, "whole").map { it.table }.assert().containsExactly("whole")
+        }
+
+    @Test
+    fun `watchSnapshot batches multi-database metadata, detects same-second ALTERs, and propagates Distributed changes`(): Unit =
+        runBlocking {
+            val dbA = "watch_snap_a"
+            val dbB = "watch_snap_b"
+            execute("DROP DATABASE IF EXISTS $dbA")
+            execute("DROP DATABASE IF EXISTS $dbB")
+            execute("CREATE DATABASE $dbA")
+            execute("CREATE DATABASE $dbB")
+            try {
+                execute("CREATE TABLE $dbA.wow_catalog AS $DATABASE.wow_catalog")
+                execute("CREATE TABLE $dbA.part (id String) ENGINE = MergeTree ORDER BY id")
+                execute("CREATE TABLE $dbA.whole AS $dbA.part ENGINE = Distributed('default', '$dbA', 'part')")
+                execute(
+                    "CREATE MATERIALIZED VIEW $dbA.part_mv TO $dbA.part AS SELECT id FROM $dbA.part",
+                )
+                execute("CREATE TABLE $dbB.remote AS $dbA.part ENGINE = Distributed('default', '$dbA', 'part')")
+                execute("CREATE TABLE $dbB.plain (id String) ENGINE = MergeTree ORDER BY id")
+
+                val multi = ClickHouseWarehouseCatalog(client, "warehouse", listOf(dbA, dbB))
+                val initial = multi.watchSnapshot()
+                initial.getValue(dbA).tables.map { it.name }.assert().containsExactly("part", "whole")
+                initial.getValue(dbB).tables.map { it.name }.assert().containsExactly("plain", "remote")
+                initial.getValue(dbA).tables.assert().isEqualTo(multi.tables(dbA))
+                initial.getValue(dbB).tables.assert().isEqualTo(multi.tables(dbB))
+
+                val wholeUuid = checkNotNull(multi.table(dbA, "whole")).uuid
+                execute(
+                    "INSERT INTO $dbA.wow_catalog (format, `database`, `table`, table_uuid, fingerprint, access) " +
+                        "VALUES (1, '$dbA', 'whole', '$wholeUuid', 'whole', 'policy')",
+                )
+                val afterCatalog = multi.watchSnapshot()
+                afterCatalog.getValue(dbA).changes.assert().isEqualTo(multi.catalogChanges(dbA))
+                afterCatalog.getValue(dbA).changes.keys.assert().containsExactlyInAnyOrder("whole", "part")
+                afterCatalog.getValue(dbB).changes.keys.assert().containsExactly("remote")
+
+                val beforeColumns = afterCatalog.getValue(dbB).tables.single { it.name == "plain" }.columns
+                execute("ALTER TABLE $dbB.plain ADD COLUMN note String DEFAULT ''")
+                val afterAlter = multi.watchSnapshot().getValue(dbB).tables.single { it.name == "plain" }.columns
+                afterAlter.assert().isNotEqualTo(beforeColumns)
+            } finally {
+                execute("DROP DATABASE IF EXISTS $dbA")
+                execute("DROP DATABASE IF EXISTS $dbB")
+            }
         }
 
     @Test
@@ -254,6 +307,126 @@ class ClickHouseCatalogIntegrationTest {
         }
     }
 
+    @Suppress("LongParameterList")
+    private fun insertTrustRow(
+        db: String,
+        tbl: String,
+        uuid: String,
+        fingerprint: String,
+        cols: List<SourceColumn>,
+        sensitiveSql: String,
+        access: String,
+        writtenAt: String,
+        policyRule: String = "",
+    ) {
+        val colsSql = cols.joinToString(", ", "[", "]") { "('${it.name}', '${it.type}')" }
+        val mode = if (policyRule.isNotEmpty()) "declarative" else ""
+        val digest = if (policyRule.isNotEmpty()) "digest-r2" else ""
+        val attrs = if (policyRule.isNotEmpty()) "[('dept', 'string', false)]" else "[]"
+        execute(
+            "INSERT INTO $db.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
+                "aggregate, ownership, tenant_column, owner_column, space_column, sensitive, `references`, " +
+                "event_revisions, fingerprint, columns_hash, `columns`, access, declared_paths, " +
+                "access_attributes, access_policy_mode, access_policy_digest, access_policy_rule, written_at) " +
+                "VALUES (1, '$db', '$tbl', '$uuid', 'state', 'shop-service', 'shop', 'trust_order', 'owner', " +
+                "'tenant_id', 'owner_id', '', $sensitiveSql, [], {}, '$fingerprint', " +
+                "'${CatalogTrust.columnsHash(cols)}', $colsSql, '$access', ['state.phone'], " +
+                "$attrs, '$mode', '$digest', '$policyRule', '$writtenAt')",
+        )
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `removed columns, operator-added columns, rollback, and stale release writes should follow column-list trust and monotonic access rules`() {
+        val db = "wow_catalog_trust_it"
+        val tbl = "shop__trust_order__state"
+        execute("DROP DATABASE IF EXISTS $db")
+        execute("CREATE DATABASE $db")
+        try {
+            execute("CREATE TABLE $db.wow_catalog AS $DATABASE.wow_catalog")
+            execute(
+                "CREATE TABLE $db.$tbl (" +
+                    "id String, tenant_id String, owner_id String, state String, " +
+                    "note Nullable(String), phone String, access String, access_dept Nullable(String)" +
+                    ") ENGINE = ReplacingMergeTree ORDER BY (tenant_id, id)",
+            )
+            val trustCatalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(db))
+            val uuid = checkNotNull(runBlocking { trustCatalog.table(db, tbl) }).uuid
+            val base = listOf(
+                SourceColumn("id", "String"),
+                SourceColumn("tenant_id", "String"),
+                SourceColumn("owner_id", "String"),
+                SourceColumn("state", "String"),
+                SourceColumn("access", "String"),
+                SourceColumn("access_dept", "Nullable(String)"),
+            )
+            val r1Cols = base + listOf(SourceColumn("note", "Nullable(String)"), SourceColumn("phone", "String"))
+            val r2Cols = base + listOf(SourceColumn("phone", "String"), SourceColumn("card", "String"))
+            val r2Sensitive = "[('phone', 'display', '{\"keepPrefix\":3,\"keepSuffix\":4}', '', 0), " +
+                "('card', 'confidential', '', '', 0)]"
+
+            insertTrustRow(db, tbl, uuid, "fp-r1", r1Cols, "[]", "default", "2026-10-19 10:00:00.000")
+            startCatalog(
+                "wow.clickhouse.endpoint" to container.httpUrl,
+                "wow.clickhouse.username" to container.username,
+                "wow.clickhouse.password" to container.password,
+                "wow.analytics.catalog.databases" to db,
+                "wow.analytics.catalog.connection" to "warehouse",
+                "wow.analytics.catalog.trusted-writers.${container.username}" to "shop",
+                "wow.analytics.catalog.refresh-interval" to "200ms",
+            ).use { node ->
+                val id = AnalyticsCatalogContext.sourceIdOf("warehouse", db, tbl)
+                eventually("R1 adopted") {
+                    node.get("/analytics-catalog/source/$id/state", Who.VIEWER).status == OK &&
+                        node.state(id)["state"]["enrichment"]["fingerprint"].asString() == "fp-r1"
+                }
+
+                // Release 2 removes `note`, adds sensitive `card`, marks `phone`, and operator adds `extra_col`.
+                execute("ALTER TABLE $db.$tbl ADD COLUMN card String, ADD COLUMN extra_col UInt64")
+                insertTrustRow(db, tbl, uuid, "fp-r2", r2Cols, r2Sensitive, "policy", "2026-10-19 10:05:00.000", """{"op":"eq"}""")
+                eventually("R2 adopted despite retained note and operator extra_col, with live R1 conflict") {
+                    node.state(id)["state"]["enrichment"]["fingerprint"].asString() == "fp-r2" &&
+                        node.state(id)["state"]["governedBy"].values().isNotEmpty()
+                }
+                val r2State = node.state(id)["state"]
+                r2State["describedColumns"].values().map { it["name"].asString() }.assert()
+                    .contains("phone", "card")
+                    .doesNotContain("note", "extra_col")
+                r2State["sensitivity"].values().map { it["path"].asString() }.assert().contains("phone", "card")
+
+                // Stale Release 1 node refreshes at 10:10 -> R2 stays adopted and conflict stays active.
+                insertTrustRow(db, tbl, uuid, "fp-r1", r1Cols, "[]", "default", "2026-10-19 10:10:00.000")
+                // Running R2 refreshes at 11:00 (> 45m after R1's last write): R1 aged out, conflict clears!
+                insertTrustRow(db, tbl, uuid, "fp-r2", r2Cols, r2Sensitive, "policy", "2026-10-19 11:00:00.000", """{"op":"eq"}""")
+                eventually("R2 refresh after R1 ages out clears conflict") {
+                    node.state(id)["state"]["enrichment"]["fingerprint"].asString() == "fp-r2" &&
+                        node.state(id)["state"]["governedBy"].values().isEmpty()
+                }
+
+                // Same-rule rollback to R1-like schema (without `card`) adopts cleanly while keeping `card` protected.
+                val phoneMark = "[('phone', 'display', '{\"keepPrefix\":3,\"keepSuffix\":4}', '', 0)]"
+                insertTrustRow(db, tbl, uuid, "fp-r1-same-rule", r1Cols, phoneMark, "policy", "2026-10-19 11:05:00.000", """{"op":"eq"}""")
+                eventually("same-rule rollback adopted") {
+                    node.state(id)["state"]["enrichment"]["fingerprint"].asString() == "fp-r1-same-rule"
+                }
+                val rolledBack = node.state(id)["state"]
+                rolledBack["describedColumns"].values().map { it["name"].asString() }.assert()
+                    .contains("note", "phone")
+                    .doesNotContain("card", "extra_col")
+                rolledBack["pending"].values().map { it.asString() }.assert().contains("card")
+
+                // Completed rollback back to superseded fp-r1 (different rule) adopts cleanly once newer rows age out (> 45m).
+                insertTrustRow(db, tbl, uuid, "fp-r1", r1Cols, "[]", "default", "2026-10-19 12:00:00.000")
+                eventually("completed rollback to superseded fp-r1 adopts cleanly") {
+                    node.state(id)["state"]["enrichment"]["fingerprint"].asString() == "fp-r1" &&
+                        node.state(id)["state"]["governedBy"].values().isEmpty()
+                }
+            }
+        } finally {
+            execute("DROP DATABASE IF EXISTS $db")
+        }
+    }
+
     @Test
     fun `a pre-release wow_catalog without declared_paths should not be read around it`(): Unit = runBlocking {
         val legacyDb = "legacy_catalog_it"
@@ -271,6 +444,7 @@ class ClickHouseCatalogIntegrationTest {
                 "`sensitive` Array(Tuple(path String, level String, mask String, event String, revision UInt32)), " +
                 "`references` Array(Tuple(path String, context String, aggregate String)), " +
                 "`event_revisions` Map(String, UInt32), `fingerprint` String, `columns_hash` String, " +
+                "`columns` Array(Tuple(name String, type String)), " +
                 "`access` LowCardinality(String), `written_at` DateTime64(3, 'UTC') DEFAULT now64(3), " +
                 "`writer` String MATERIALIZED currentUser()) " +
                 "ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
@@ -291,55 +465,27 @@ class ClickHouseCatalogIntegrationTest {
     }
 
     @Test
-    fun `cached wow_catalog refreshes immediately after additive access column migration within TTL`(): Unit =
+    fun `a pre-release wow_catalog without the access columns should be refused, naming one`(): Unit =
         runBlocking {
-            val db = "migrated_catalog_it"
+            val db = "legacy_access_catalog_it"
             execute("DROP DATABASE IF EXISTS $db")
             execute("CREATE DATABASE $db")
             try {
                 createPreMigrationCatalog(db)
-                val migratedCatalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(db))
-                val table = checkNotNull(migratedCatalog.table(db, STATE))
+                val legacyCatalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(db))
+                val table = checkNotNull(legacyCatalog.table(db, STATE))
                 val hash = CatalogTrust.columnsHash(table.columns)
                 execute(
                     "INSERT INTO $db.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
                         "aggregate, ownership, tenant_column, owner_column, space_column, sensitive, `references`, " +
                         "event_revisions, fingerprint, columns_hash, access, declared_paths, written_at) VALUES " +
                         "(1, '$db', '$STATE', '${table.uuid}', 'state', 'shop-service', 'shop', 'order', 'tenant', " +
-                        "'tenant_id', '', '', [], [], {}, 'f-mig', '$hash', 'policy', ['state.owner'], " +
+                        "'tenant_id', '', '', [], [], {}, 'f-legacy', '$hash', 'policy', ['state.owner'], " +
                         "'2026-01-01 00:00:00.000')",
                 )
 
-                // Warm the 5-minute metadata cache before the additive migration runs.
-                migratedCatalog.catalogChanges(db).assert().containsKey(STATE)
-                migratedCatalog.catalogRows(db, STATE).single().accessAttributes.assert().isEmpty()
-
-                // Simulate a service upgrading and running ClickHouseCatalog additive migration + writing a new row.
-                execute(
-                    "ALTER TABLE $db.wow_catalog " +
-                        "ADD COLUMN IF NOT EXISTS `access_attributes` " +
-                        "Array(Tuple(name String, type String, multiple Bool)) DEFAULT [], " +
-                        "ADD COLUMN IF NOT EXISTS `access_policy_mode` LowCardinality(String) DEFAULT '', " +
-                        "ADD COLUMN IF NOT EXISTS `access_policy_digest` String DEFAULT '', " +
-                        "ADD COLUMN IF NOT EXISTS `access_policy_rule` String DEFAULT ''",
-                )
-                execute(
-                    "INSERT INTO $db.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
-                        "aggregate, ownership, tenant_column, owner_column, space_column, sensitive, `references`, " +
-                        "event_revisions, fingerprint, columns_hash, access, declared_paths, access_attributes, " +
-                        "access_policy_mode, access_policy_digest, access_policy_rule, written_at) VALUES " +
-                        "(1, '$db', '$STATE', '${table.uuid}', 'state', 'shop-service', 'shop', 'order', 'tenant', " +
-                        "'tenant_id', '', '', [], [], {}, 'f-mig', '$hash', 'policy', ['state.owner'], " +
-                        "[('owner', 'string', false), ('salesOwnerId', 'string', false)], " +
-                        "'delegated', 'dig-1', '', '2026-01-01 00:01:00.000')",
-                )
-
-                // Without restarting or waiting for the 5-minute TTL, catalogChanges + catalogRows observe the new columns.
-                migratedCatalog.catalogChanges(db).getValue(STATE).assert().startsWith("2026-01-01 00:01:00.000")
-                val row = migratedCatalog.catalogRows(db, STATE).single()
-                row.accessAttributes.map { it.name }.assert().containsExactly("owner", "salesOwnerId")
-                row.accessPolicyMode.assert().isEqualTo("delegated")
-                row.accessPolicyDigest.assert().isEqualTo("dig-1")
+                assertThrows<Exception> { runBlocking { legacyCatalog.catalogRows(db, STATE) } }
+                    .message.assert().contains("access_attributes")
             } finally {
                 execute("DROP DATABASE IF EXISTS $db")
             }
@@ -378,6 +524,7 @@ class ClickHouseCatalogIntegrationTest {
                 "`sensitive` Array(Tuple(path String, level String, mask String, event String, revision UInt32)), " +
                 "`references` Array(Tuple(path String, context String, aggregate String)), " +
                 "`event_revisions` Map(String, UInt32), `fingerprint` String, `columns_hash` String, " +
+                "`columns` Array(Tuple(name String, type String)), " +
                 "`access` LowCardinality(String), `declared_paths` Array(String), " +
                 "`written_at` DateTime64(3, 'UTC') DEFAULT now64(3), " +
                 "`writer` String MATERIALIZED currentUser()) " +

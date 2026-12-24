@@ -43,6 +43,7 @@ import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.aggregation.AggregationPlan
 import me.ahoo.wow.query.aggregation.EmptyAggregationValues
 import me.ahoo.wow.query.aggregation.PreviousStep
+import me.ahoo.wow.query.aggregation.groupLimit
 import me.ahoo.wow.query.aggregation.outputReadings
 import me.ahoo.wow.query.aggregation.withFilter
 import me.ahoo.wow.query.error.QueryError
@@ -131,7 +132,8 @@ internal fun <T> Flow<T>.executing(timeout: Duration?): Flow<T> {
 suspend fun QueryBackend.countBounded(query: AdmittedQuery<CountQuery>): CountResult {
     val count = executing(query.timeout) { count(query) }
     checkExecution(count >= 0) { "Backend count must be greater than or equal to 0." }
-    return bounded(count, query.query.limit)
+    val result = bounded(count, query.query.limit)
+    return if (query.rebuilding) CountResult(result.count, exact = false) else result
 }
 
 private fun bounded(count: Long, limit: Int?): CountResult =
@@ -182,7 +184,7 @@ internal suspend fun QueryBackend.paged(
     }
     val total = page.total ?: throw QueryExecutionException("Backend page must carry the total it was asked for.")
     val counted = bounded(total, bound)
-    return PagedList(counted.count, rows, counted.exact)
+    return PagedList(counted.count, rows, counted.exact && !query.rebuilding)
 }
 
 /**
@@ -228,7 +230,8 @@ fun QueryBackend.aggregate(
     query: AdmittedQuery<AggregationQuery>,
     budget: QueryBudget? = null,
 ): Flow<ObjectNode> = flow {
-    val plan = AggregationPlan.of(query.query, query.schema.storage.aggregation, query.outputReadings())
+    val limit = budget?.aggregationLimit(query.query) ?: query.query.groupLimit
+    val plan = AggregationPlan.of(query.query, query.schema.storage.aggregation, query.outputReadings(), limit)
     val aggregation = query.query
     var rows = groups(if (plan.adjusted) query.withQuery(plan.native) else query, plan, budget)
     if (aggregation.groupBy.isEmpty()) {

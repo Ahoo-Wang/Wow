@@ -44,7 +44,10 @@ enum class Ddl {
     /**
      * Skips DDL creation, migration and shape checks: the schema is someone else's, and a missing structure fails at
      * its first use. Skipping DDL does **not** skip `wow_format` compatibility checks: a store still refuses an
-     * existing structure recorded at a format version this version of Wow cannot read.
+     * existing structure recorded at a format version this version of Wow cannot read. Nor does it skip the check of
+     * PostgreSQL's `wow_database_life`: a store whose snapshots its checkpoints cover refuses the startup, naming the
+     * statement that mends it, where that table is missing, logged, or not the role's to read and write. Without it a
+     * crash that loses such snapshots would pass unseen, where any other missing structure fails its first use.
      */
     NONE,
     ;
@@ -54,52 +57,4 @@ enum class Ddl {
 
     /** Whether this mode checks what exists: [AUTO] and [VALIDATE]. */
     val checks: Boolean get() = this != NONE
-
-    /**
-     * Makes sure of the structure [describe] names as this mode says, with the backend's native checks: under [AUTO]
-     * [create]s it unless [exists] says it is there, and [validate]s it when it is; under [VALIDATE] refuses it,
-     * naming it, when it does not exist, and validates it when it does; under [NONE] does nothing. A backend whose
-     * [create] is idempotent and checks what it finds leaves [exists] out: it then always creates.
-     */
-    @WowSpi
-    inline fun apply(
-        describe: String,
-        exists: () -> Boolean = { false },
-        create: () -> Unit,
-        validate: () -> Unit,
-    ) {
-        when (this) {
-            AUTO -> if (exists()) validate() else create()
-            VALIDATE -> {
-                check(exists()) { "$describe does not exist, and the store only validates its schema (ddl validate)." }
-                validate()
-            }
-
-            NONE -> Unit
-        }
-    }
-
-    /**
-     * Makes sure of the structure [missing] names as this mode says, with no round trip to ask whether it exists:
-     * under [AUTO] [create]s it, which must be idempotent (`CREATE … IF NOT EXISTS`, an index creation, a format
-     * record claimed), then [validate]s it; under [VALIDATE] validates it alone; under [NONE] does nothing. [validate]
-     * checks the format of what it finds and answers whether the structure exists; one that does not refuses the
-     * startup, naming it.
-     */
-    @WowSpi
-    inline fun ensure(missing: String, create: () -> Unit, validate: () -> Boolean) {
-        when (this) {
-            AUTO -> {
-                create()
-                check(validate()) { "$missing does not exist after its creation." }
-            }
-
-            VALIDATE -> check(validate()) {
-                "$missing does not exist, and the store only validates its schema (ddl validate): create it first, " +
-                    "with ddl auto once or the migration tool."
-            }
-
-            NONE -> Unit
-        }
-    }
 }

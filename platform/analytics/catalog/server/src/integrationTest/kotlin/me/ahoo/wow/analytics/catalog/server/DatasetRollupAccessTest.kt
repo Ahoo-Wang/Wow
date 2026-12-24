@@ -255,6 +255,7 @@ class DatasetRollupAccessTest {
                 SourceAccessAttribute("region", "string"),
                 SourceAccessAttribute("teams", "integer", multiple = true),
             )
+            val allCols = listOf(SourceColumn("tenant_id", "String"), SourceColumn("aggregate_id", "String")) + columns
             return SourceState().apply {
                 onSourcing(
                     WowEnrichmentAdopted(
@@ -264,7 +265,7 @@ class DatasetRollupAccessTest {
                         table = table,
                         tableUuid = "u-$table",
                         tableEngine = "ReplacingMergeTree",
-                        columns = listOf(SourceColumn("tenant_id", "String"), SourceColumn("aggregate_id", "String")) + columns,
+                        columns = allCols,
                         enrichment = WowEnrichment(
                             service = "shop-service",
                             context = "shop",
@@ -281,6 +282,7 @@ class DatasetRollupAccessTest {
                         ),
                         tenantColumn = "tenant_id",
                         sensitivity = emptyList(),
+                        describedColumns = allCols,
                     ),
                 )
             }

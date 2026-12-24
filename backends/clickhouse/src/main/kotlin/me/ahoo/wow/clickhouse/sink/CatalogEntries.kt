@@ -109,6 +109,7 @@ internal object CatalogEntries {
             references = marked.mapNotNull { it.reference }.distinct(),
             eventRevisions = aggregate.events.associate { it.name to it.revision },
             columnsHash = ClickHouseCatalog.columnsHash(columns.getValue(table)),
+            columns = columns.getValue(table).map { CatalogColumn(it.name, it.type) },
             access = access,
             declaredPaths = declaredPaths.distinct().sorted(),
             accessAttributes = accessAttributes,

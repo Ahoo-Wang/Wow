@@ -73,10 +73,21 @@ class LeftOutFieldSnapshotTest {
     private val ref = ORDER.ref("t", "o-1")
     private var sequence = 0
 
-    /** A node of one release: it caches no state, so every command loads it. */
-    private inner class Node(val model: AggregateModel<Order>) {
+    /** Keeps every state it is given, as the cache of a node does the state of an aggregate that commits often. */
+    private class KeptStates : StateCache {
+        private val states = HashMap<AggregateRef, CachedState>()
+
+        override fun take(ref: AggregateRef): CachedState? = states.remove(ref)
+
+        override fun put(ref: AggregateRef, state: CachedState) {
+            states[ref] = state
+        }
+    }
+
+    /** A node of one release: it caches no state unless it is given [states], so every command loads it. */
+    private inner class Node(val model: AggregateModel<Order>, states: StateCache = StateCache.None) {
         private val codec = EventCodec()
-        private val kernel = Kernel(log, codec, snapshots = snapshots)
+        private val kernel = Kernel(log, codec, snapshots = snapshots, states = states)
 
         suspend fun execute(body: Any, ref: AggregateRef = this@LeftOutFieldSnapshotTest.ref): CommandOutcome.Committed =
             kernel.execute(model, Command("c-${++sequence}", "r-$sequence", ref, body)) as CommandOutcome.Committed
@@ -141,6 +152,9 @@ class LeftOutFieldSnapshotTest {
         },
     )
 
+    /** A release whose event gives the discount up by name, and which keeps the states it loads. */
+    private fun givingUp() = Node(model { evolve<GivingUp>(PLACED) { total += it.price.amount } }, KeptStates())
+
     private suspend fun fingerprint(): String = snapshots.load(ref)!!.schemaFingerprint
 
     /** Has the snapshot name [type] for [Placed]: one class of two releases, which are two classes here. */
@@ -179,6 +193,47 @@ class LeftOutFieldSnapshotTest {
         older().look().assert().isEqualTo(50 to 1)
         newer().look().assert().isEqualTo(50 to 1)
         older().look().assert().isEqualTo(50 to 1)
+    }
+
+    /** Else each commit of an aggregate in the cache would mark its table rebuilding again, whatever was rebuilt. */
+    @Test
+    fun `a release that gives the field up writes whole snapshots from one without it on, from its cache too`() =
+        runTest {
+            newer().execute(Place(10, 3))
+            older().look().assert().isEqualTo(10 to 1)
+            nameInstead(GivingUp::class.java)
+            val node = givingUp()
+            // From the snapshot: its own stream alone is read, and nothing once the state is cached.
+            node.look().assert().isEqualTo(10 to 1)
+            snapshots.load(ref)!!.incomplete.assert().isFalse()
+            node.look().assert().isEqualTo(10 to 0)
+            snapshots.load(ref)!!.incomplete.assert().isFalse()
+        }
+
+    @Test
+    fun `an older release, which gives nothing up, carries the field on into each snapshot, from its cache too`() =
+        runTest {
+            newer().execute(Place(10, 3))
+            older().look().assert().isEqualTo(10 to 1)
+            val marked = fingerprint()
+            marked.assert().endsWith(" without OrderPlaced:${Placed::class.java.name}.discount")
+            val node = Node(older().model, KeptStates())
+            node.look().assert().isEqualTo(10 to 1)
+            fingerprint().assert().isEqualTo(marked)
+            node.look().assert().isEqualTo(10 to 0)
+            fingerprint().assert().isEqualTo(marked)
+        }
+
+    @Test
+    fun `a release that gives one field up carries on the others the snapshot lacks`() = runTest {
+        newer().execute(Place(10, 3))
+        older().look().assert().isEqualTo(10 to 1)
+        nameInstead(GivingUp::class.java)
+        val others = "OrderPlaced:com.old.Placed.discount, OrderPlaced:${GivingUp::class.java.name}.legacy"
+        val row = snapshots.load(ref)!!
+        snapshots.rewrite(row.copyWith(schemaFingerprint = "${row.schemaFingerprint}, $others")).assert().isTrue()
+        givingUp().look().assert().isEqualTo(10 to 1)
+        fingerprint().assert().endsWith(" without $others")
     }
 
     /** A name the form would otherwise split: its own writer goes on from the snapshot all the same. */

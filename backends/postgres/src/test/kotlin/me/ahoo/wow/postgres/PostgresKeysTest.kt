@@ -18,6 +18,7 @@ import me.ahoo.wow.postgres.ledger.PostgresFailureLedgerTables
 import me.ahoo.wow.postgres.reservation.PostgresReservationTables
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
+import me.ahoo.wow.postgres.subscription.PostgresDatabaseLife
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.postgres.timer.PostgresTimerTables
 import org.junit.jupiter.api.Test
@@ -64,12 +65,12 @@ class PostgresKeysTest {
         columnsOf(PostgresReservationTables("shop", "order").ddl).assert()
             .containsExactly(setOf("tenant_id", "namespace", "key_digest"))
         columnsOf(PostgresFailureLedgerTables("wow_failure_ledger").ddls).assert().hasSize(1)
-        columnsOf(PostgresCheckpointStore.DDL).assert().containsExactly(
-            setOf("service", "lease_group", "incarnation", "subscription", "partition"),
-            setOf("service", "lease_group", "incarnation"),
-        )
+        columnsOf(PostgresCheckpointStore.DDL).assert()
+            .containsExactly(setOf("service", "lease_group", "incarnation", "subscription", "partition"))
         columnsOf(PostgresLeaseStore.DDL).assert()
             .containsExactly(setOf("service", "lease_group", "partition"), setOf("service", "membership", "node"))
+        columnsOf(listOf(PostgresDatabaseLife.DDL)).assert().containsExactly(setOf("id"))
+        PostgresKeys.indexes(listOf(PostgresDatabaseLife.DDL)).assert().isEmpty()
     }
 
     /**
@@ -86,8 +87,9 @@ class PostgresKeysTest {
             "timers" to PostgresTimerTables("shop").aggregate("order").ddl(),
             "reservations" to PostgresReservationTables("shop", "order").ddl,
             "failure ledger" to PostgresFailureLedgerTables("wow_failure_ledger").ddls,
-            "checkpoints and incarnations" to PostgresCheckpointStore.DDL,
+            "checkpoints" to PostgresCheckpointStore.DDL,
             "leases and members" to PostgresLeaseStore.DDL,
+            "database life" to listOf(PostgresDatabaseLife.DDL),
         )
         stores.mapValues { (_, ddl) -> columnsOf(ddl) }.assert().isEqualTo(
             mapOf(
@@ -116,14 +118,12 @@ class PostgresKeysTest {
                         "aggregate_id",
                     ),
                 ),
-                "checkpoints and incarnations" to listOf(
-                    setOf("service", "lease_group", "incarnation", "subscription", "partition"),
-                    setOf("service", "lease_group", "incarnation"),
-                ),
+                "checkpoints" to listOf(setOf("service", "lease_group", "incarnation", "subscription", "partition")),
                 "leases and members" to listOf(
                     setOf("service", "lease_group", "partition"),
                     setOf("service", "membership", "node"),
                 ),
+                "database life" to listOf(setOf("id")),
             ),
         )
     }

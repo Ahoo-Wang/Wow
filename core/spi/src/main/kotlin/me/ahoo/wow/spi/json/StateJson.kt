@@ -15,19 +15,12 @@ package me.ahoo.wow.spi.json
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import me.ahoo.wow.api.annotation.InternalWowApi
-import tools.jackson.databind.BeanProperty
-import tools.jackson.databind.JavaType
 import tools.jackson.databind.cfg.MapperConfig
 import tools.jackson.databind.introspect.Annotated
 import tools.jackson.databind.introspect.JacksonAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
-import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
-import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
-import tools.jackson.databind.jsonFormatVisitors.JsonStringFormatVisitor
 import tools.jackson.databind.module.SimpleModule
 import java.security.MessageDigest
-import java.util.TreeMap
-import java.util.TreeSet
 
 /**
  * An aggregate's state as JSON, as Wow writes and reads it ([mapper], from [WowJson]'s configuration), and the
@@ -73,27 +66,53 @@ object StateJson {
 
     /**
      * Identifies the shape of [stateType]'s JSON as [mapper] serializes it: the first 64 bits of the SHA-256 hash, as
-     * 16 hex characters, of a structural description built from what Jackson's format visitor reports, that is from the
-     * serializers the mapper would use, after naming strategies, ignored properties and the Kotlin module apply
-     * ([shape]):
+     * 16 hex characters, of a structural description ([shape]) built from what Jackson itself reports: its format
+     * visitor, that is the serializers the mapper would use, after naming strategies, ignored properties and the Kotlin
+     * module apply, and its subtypes and type ids:
      * - a bean is `{name:shape,...}` over its serialized properties, sorted by name, each property's declared type
      *   described in turn (type arguments resolved);
      * - an enum is `enum(A,B,...)` over its serialized constants, sorted;
      * - a primitive, a container or a `java.*`, `javax.*` or `kotlin.*` type is its class name with its type arguments
-     *   described, `java.util.List<{...}>`; an array is its element's shape followed by `[]`;
+     *   described, `java.util.List<{...}>`, a map's key as its declared type; an array is its element's shape followed
+     *   by `[]`;
      * - a type Jackson writes as a scalar (a custom serializer, `@JsonValue`) is its class name;
-     * - a type met again inside itself is a back-reference `^n`, `n` levels up, so recursive states terminate.
+     * - a type met again inside itself is a back-reference `^n`, `n` levels up, so recursive states terminate. An
+     *   object, a container, an array and a polymorphic value are one level each;
+     * - a polymorphic value, one that may be written as another class than its declared one, is
+     *   `oneOf(<where>;<id>:shape,...)` over the concrete classes it may be written as, sorted by type id. `<where>` is
+     *   how the type id is written: `PROPERTY <name>`, `EXTERNAL_PROPERTY <name>`, `EXISTING_PROPERTY <name>`,
+     *   `WRAPPER_OBJECT` or `WRAPPER_ARRAY`; it is absent, as each `<id>:` is, where none is written. A `*` marks the
+     *   `defaultImpl`. Without ids that tell them apart (none, or a resolver of the domain's own), the shapes
+     *   themselves are sorted, equal ones kept. A `\` stands before a `\`, `,`, `:` or `;` in an id or a `<name>`, and
+     *   before a `*` that begins one;
+     * - a polymorphic value met again is `#n`, the `n`-th the description began, within itself or beside. Where no ids
+     *   tell a value's classes apart, those begun within one class count neither in the next nor after the value.
      *
-     * The description names no class of the state graph outside the platform packages and sorts every list, so it
-     * does not depend on the JVM run, declaration order or map ordering, and moving or renaming a class keeps it: the
-     * state's JSON does not carry class names. Adding, removing, renaming or retyping a serialized property, of the
-     * state or of any type it holds, changes it, as does adding or removing an enum constant. Nullability,
-     * required-ness and subtypes behind an abstract property type are not part of it: a snapshot that does not decode
-     * any more is replayed from the log as well.
+     * An object, an enum or a subtype is not named by its class, except where that name is the type id in the JSON, and
+     * every list is sorted. So the description does not depend on the JVM run, the order of declarations or of listed
+     * subtypes, or map ordering, and moving or renaming such a class keeps it, since the state's JSON does not carry
+     * its name; a type written as a scalar is known by its class name alone, and renaming it does not. Adding,
+     * removing, renaming or retyping a serialized property, of the state or of any type or subtype it holds, changes
+     * it, as does adding or removing an enum constant or a subtype. `Int` and `Int?` differ, as the JVM's `int` and
+     * `java.lang.Integer` do; no other nullability, nor required-ness, is part of it.
      *
-     * It is stored with every snapshot and published with every state, so it is short: 64 bits tell two shapes of one
-     * type apart, and two shapes that share them (a chance of 2⁻⁶⁴) cost a replay, never a wrong state, since a
-     * snapshot whose text does not read back exactly is replayed from the log too.
+     * Some of what a state holds is told only in part:
+     * - a type whose subtypes nothing lists is its base type;
+     * - a value its property writes by a serializer or converter of its own is its declared type, and so is a
+     *   polymorphic value that a class writes for itself by a `@JsonValue` or a converter, or that is within a value
+     *   class held in a container;
+     * - a class that extends a container and has no type arguments is its name;
+     * - the type ids of a resolver of the domain's own are left out, so one that changes is not seen.
+     *
+     * A state whose JSON changes there raises its `stateRevision`, as one whose evolution changes does: the fingerprint
+     * is a safety net beside the revision, and starts no rebuild.
+     *
+     * It is computed from the classes, not from the Manifest's schemas, whose corrections would discard every snapshot,
+     * and its algorithm is fixed for 10.x: another text for the same classes discards every snapshot of such a state.
+     *
+     * It is stored with every snapshot and published with every state, so it is short: that two shapes of one type
+     * share their 64 bits by accident has a chance of 2⁻⁶⁴. A snapshot of an equal fingerprint whose state does not
+     * write back as the same JSON is replayed from the log all the same.
      */
     fun fingerprint(stateType: Class<*>, mapper: JsonMapper = this.mapper): String =
         hex(MessageDigest.getInstance("SHA-256").digest(shape(stateType, mapper).toByteArray(Charsets.UTF_8)))
@@ -103,65 +122,10 @@ object StateJson {
     private const val FINGERPRINT_CHARS = 16
 
     /** The description [fingerprint] hashes. */
-    fun shape(stateType: Class<*>, mapper: JsonMapper = this.mapper): String =
-        describe(mapper, mapper.constructType(stateType), emptyList())
-
-    /** The JSON shape of [type], met within the types of [path]. */
-    private fun describe(mapper: JsonMapper, type: JavaType, path: List<JavaType>): String {
-        val cycle = path.lastIndexOf(type)
-        if (cycle >= 0) {
-            return "^${path.size - cycle}"
-        }
-        val within = path + type
-        if (type.isArrayType) {
-            return describe(mapper, type.contentType, within) + "[]"
-        }
-        if (type.isPrimitive || type.isContainerType || isPlatform(type.rawClass)) {
-            val arguments = type.bindings.typeParameters
-            return type.rawClass.name +
-                if (arguments.isEmpty()) "" else arguments.joinToString(",", "<", ">") { describe(mapper, it, within) }
-        }
-        val visitor = ShapeVisitor()
-        mapper.acceptJsonFormatVisitor(type, visitor)
-        return when {
-            visitor.isObject -> visitor.properties.entries.joinToString(",", "{", "}") { (name, propertyType) ->
-                "$name:${describe(mapper, propertyType, within)}"
-            }
-
-            visitor.constants.isNotEmpty() -> visitor.constants.joinToString(",", "enum(", ")")
-            else -> type.rawClass.name
-        }
-    }
+    fun shape(stateType: Class<*>, mapper: JsonMapper = this.mapper): String = StateShape(mapper).of(stateType)
 
     /** Whether [rawClass] is one of the JDK's or Kotlin's own, not the domain's. */
     fun isPlatform(rawClass: Class<*>): Boolean = PLATFORM_PACKAGES.any { rawClass.name.startsWith(it) }
 
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
-
-    /** Collects the serialized properties of a bean, or the serialized constants of an enum. */
-    private class ShapeVisitor : JsonFormatVisitorWrapper.Base() {
-        val properties = TreeMap<String, JavaType>()
-        val constants = TreeSet<String>()
-        var isObject = false
-
-        override fun expectObjectFormat(type: JavaType): JsonObjectFormatVisitor {
-            isObject = true
-            return object : JsonObjectFormatVisitor.Base(context) {
-                override fun property(prop: BeanProperty) {
-                    properties[prop.name] = prop.type
-                }
-
-                override fun optionalProperty(prop: BeanProperty) {
-                    properties[prop.name] = prop.type
-                }
-            }
-        }
-
-        override fun expectStringFormat(type: JavaType): JsonStringFormatVisitor =
-            object : JsonStringFormatVisitor.Base() {
-                override fun enumTypes(enums: Set<String>) {
-                    constants += enums
-                }
-            }
-    }
 }

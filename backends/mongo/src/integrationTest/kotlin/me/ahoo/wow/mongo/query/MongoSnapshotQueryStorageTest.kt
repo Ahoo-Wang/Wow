@@ -301,8 +301,7 @@ class MongoSnapshotQueryStorageTest {
         }
 
     @Test
-    fun `the indexes of a store that does not manage its collections should be managed whatever its owner index`():
-        Unit = runBlocking {
+    fun `a collection whose owner index was dropped should not be indexed, whatever the store's ddl`(): Unit = runBlocking {
         val type = newType()
         val indexes = MongoQueryIndexes.plan(
             type.context,
@@ -312,15 +311,18 @@ class MongoSnapshotQueryStorageTest {
         store(type).claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
         database.getCollection(MongoSnapshotStore.collectionName(type.context, type.name))
             .dropIndex(MongoSnapshotStore.OWNER_INDEX)
-        // Under ddl none the store cannot tell a removed collection: nothing is concluded from the missing index.
-        val none = MongoSnapshotQueryStorage(
-            MongoLogFixture.client,
-            MongoLogFixture.DATABASE,
-            type.context,
-            storeDdl = Ddl.NONE,
-        )
-        // Not skipped: the declared index is made (and the owner index with the collection's own, as ever).
-        none.manageIndexes(type.name, indexes).created.assert().containsExactlyElementsOf(indexes.map { it.name })
+        // Indexed, it would get its owner index too, and what was removed would be answered from again.
+        Ddl.entries.forEach { ddl ->
+            val storage = MongoSnapshotQueryStorage(
+                MongoLogFixture.client,
+                MongoLogFixture.DATABASE,
+                type.context,
+                storeDdl = ddl,
+            )
+            storage.manageIndexes(type.name, indexes).assert().describedAs("$ddl").isEqualTo(QueryIndexReport.NONE)
+        }
+        database.getCollection(MongoSnapshotStore.collectionName(type.context, type.name)).listIndexes()
+            .map { it.getString("name") }.toList().assert().doesNotContain(MongoSnapshotStore.OWNER_INDEX)
     }
 
     @Test

@@ -22,10 +22,12 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The batch cases of the [EventLog] contract: what `appendAll` commits, sequences and refuses, stream by stream and
@@ -80,7 +82,7 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
     }
 
     @Test
-    fun `a type the store cannot write is unwritable alone in appendAll and throws on append`(): Unit = runBlocking {
+    fun `a type the store cannot write is unwritable, alone and in appendAll, and the other types commit`(): Unit = runBlocking {
         val probe = unwritableType(context, partitions = 4, unwritable = other)
         Assumptions.assumeTrue(
             probe != null,
@@ -92,8 +94,8 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         val refusedFirst = stream(ids[1], 1, aggregate = other)
         val refusedSecond = stream(ids[2], 1, aggregate = other)
         val after = ids[3]
-        // Single append of the unwritable type throws, writing nothing.
-        assertThrows<RuntimeException> { log.append(refusedFirst) }
+        // A single append of the unwritable type answers so, writing nothing: a throw would say nothing of it.
+        log.append(refusedFirst).assert().isInstanceOf(AppendOutcome.Unwritable::class.java)
         log.head(0).assert().isNull()
         // A group of the unwritable type alone answers Unwritable for every stream, never throwing.
         val alone = log.appendAll(listOf(Append.of(refusedFirst), Append.of(refusedSecond)))
@@ -145,6 +147,48 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         // Unknown, its stream appended again is answered as it is: a conflict at the version the first request took.
         log.append(stream(taken, 1, requestId = "second")).assert().isEqualTo(AppendOutcome.Conflict(1))
         log.read(type.ref("tenant", taken)).toList().single().requestId.assert().isEqualTo("first")
+    }
+
+    @Test
+    fun `a stream whose write lost its answer stands, and is never answered as not written`(): Unit = runBlocking {
+        val ids = idsInPartitionZero(3, 4)
+        lostAnswer(listOf(stream(ids[0], 1))) { log, streams -> streams.map { log.append(it) } }
+        lostAnswer(ids.drop(1).map { stream(it, 1) }) { log, streams -> log.appendAll(streams.map { Append.of(it) }) }
+    }
+
+    /**
+     * Writes [streams] by [write] to a log whose first write loses its answer: that write is of the first of them at
+     * least. A throw says nothing of the write, so it is as right as an unknown outcome; an outcome that says the
+     * stream was not written gives its command's holds away while its events stand.
+     */
+    private suspend fun lostAnswer(
+        streams: List<EventStreamRecord>,
+        write: suspend (EventLog, List<EventStreamRecord>) -> List<AppendOutcome>,
+    ) {
+        val lost = AtomicBoolean()
+        val probe = losingAnswer(context, partitions = 4) { lost.set(true) }
+        Assumptions.assumeTrue(
+            probe != null,
+            "losingAnswer is null: this backend has no answer to lose, or the kit cannot reach its writes."
+        )
+        val outcomes = try {
+            write(checkNotNull(probe), streams)
+        } catch (
+            // Whatever it throws, a throw is allowed: only a value can be wrong.
+            @Suppress("TooGenericExceptionCaught", "SwallowedException")
+            thrown: Exception,
+        ) {
+            null
+        }
+        lost.get().assert().describedAs("losingAnswer's log lost the answer of its first write").isTrue()
+        val stored = createLog(partitions = 4)
+        stored.read(streams.first().ref).toList().single().assertSameAs(streams.first())
+        outcomes?.forEachIndexed { at, outcome ->
+            if (stored.read(streams[at].ref).toList().isNotEmpty()) {
+                outcome.assert().describedAs("the outcome of a stream that stands, ${streams[at].ref}")
+                    .isInstanceOfAny(AppendOutcome.Committed::class.java, AppendOutcome.Unknown::class.java)
+            }
+        }
     }
 
     @Test

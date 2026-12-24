@@ -279,6 +279,9 @@ class CheckerTest {
             invoke("c9", "r9")
             commit("c9", "r9", 4)
             answer("c9", "r9", Outcome.NotDue)
+            invoke("c10", "r10")
+            commit("c10", "r10", 5)
+            answer("c10", "r10", Outcome.Failed("the store failed"))
         }
         history.violations().map { it.invariant to it.message }.assert().containsExactly(
             "I5" to "c1 (r1) answered committed at 2, the log holds 1 of it",
@@ -290,6 +293,7 @@ class CheckerTest {
             "I5" to "c7 (r1) answered Contended for a request committed at 1 before it was sent",
             "I5" to "c8 (r8) answered Contended, and it committed at 3",
             "I5" to "c9 (r9) answered NotDue, and it committed at 4",
+            "I5" to "c10 (r10) answered Failed, and it committed at 5",
         )
     }
 

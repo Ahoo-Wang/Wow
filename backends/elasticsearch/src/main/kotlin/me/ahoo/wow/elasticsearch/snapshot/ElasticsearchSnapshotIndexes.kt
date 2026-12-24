@@ -15,6 +15,7 @@ package me.ahoo.wow.elasticsearch.snapshot
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices.Ensured
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.spi.Ddl
 import java.util.concurrent.ConcurrentHashMap
@@ -38,7 +39,10 @@ internal class ElasticsearchSnapshotIndexes(
     /** Whether [aggregate]'s table has a record, read when its index is missing: true records it removed. */
     private val removedUnder: suspend (aggregate: String) -> Boolean,
 ) {
-    /** The indices whose definition this store has made sure of. */
+    /**
+     * The indices this store has made sure of, and asks of no more. One that does not exist yet under `none` is not
+     * among them: a later version of Wow may make it in another layout, so each use asks until it exists.
+     */
     private val ensured = ConcurrentHashMap.newKeySet<String>()
 
     /** The aggregate types whose index was removed under their table's record. */
@@ -63,11 +67,14 @@ internal class ElasticsearchSnapshotIndexes(
             ElasticsearchSnapshotIndex.DEFINITION,
             ddl,
         ) { removedUnder(aggregate) }
-        if (!found) {
-            removed += aggregate
-            return null
+        when (found) {
+            Ensured.PRESENT -> ensured += index
+            Ensured.MISSING -> Unit
+            Ensured.REMOVED -> {
+                removed += aggregate
+                return null
+            }
         }
-        ensured += index
         return index
     }
 
@@ -106,14 +113,13 @@ internal class ElasticsearchSnapshotIndexes(
     suspend fun tables(): String {
         val index = names.snapshotTables
         if (!tablesEnsured) {
-            indices.ensure(
+            tablesEnsured = indices.ensure(
                 index,
                 ElasticsearchSnapshotTables.TABLE_KIND,
                 ElasticsearchSnapshotTables.TABLE_FORMAT,
                 ElasticsearchSnapshotTables.TABLE_DEFINITION,
                 ddl,
-            )
-            tablesEnsured = true
+            ) == Ensured.PRESENT
         }
         return index
     }

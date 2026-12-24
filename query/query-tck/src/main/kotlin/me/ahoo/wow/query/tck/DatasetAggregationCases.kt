@@ -33,6 +33,7 @@ import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
+import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -71,6 +72,7 @@ import java.time.ZoneId
  * of families it is part of.
  */
 @WowSpi
+@Suppress("LargeClass")
 abstract class DatasetAggregationCases internal constructor() : DatasetRecordCases() {
     @Test
     fun `groups count, sum, average, bound, distinct-count and pick the first and last records`() = blocking {
@@ -682,22 +684,199 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
 
     @TestFactory
     fun `a float that is not finite fails the aggregation that returns it`(): List<DynamicTest> {
-        val byScore = AggregationGroup.Terms(alias = "group", expression = AggregationExpression.Field(SCORE))
-        return refusesNotFinite(
-            "any" to { table, filter ->
+        val cases = nonFiniteMetricCases() + nonFiniteGroupCases() + nonFiniteHavingAndWindowCases()
+        return refusesNotFinite(*cases.toTypedArray()) +
+            nonFiniteMetricFilterExclusion() +
+            nonFiniteNullDateIgnored()
+    }
+
+    private fun nonFiniteMetricCases(): List<NonFiniteCase> {
+        val doubledScore = AggregationExpression.Binary(
+            AggregationExpressionOperator.MULTIPLY,
+            AggregationExpression.Field(SCORE),
+            AggregationExpression.Constant(2.0),
+        )
+        val numericMetrics = AggregationFunction.entries.map { fn ->
+            fn.name.lowercase() to numeric(fn, SCORE, "value")
+        }
+        val extraMetrics = listOf(
+            "percentile 50" to AggregationMetric.Percentile(AggregationExpression.Field(SCORE), 50.0, "value"),
+            "percentile 99" to AggregationMetric.Percentile(AggregationExpression.Field(SCORE), 99.0, "value"),
+            "distinct count" to AggregationMetric.DistinctCount(AggregationExpression.Field(SCORE), "value"),
+            "sum of expression" to AggregationMetric.Numeric(AggregationFunction.SUM, doubledScore, "value"),
+            "min of expression" to AggregationMetric.Numeric(AggregationFunction.MIN, doubledScore, "value"),
+            "first ordered by float" to AggregationMetric.First(QueryField(ID), "value", orderBy = SCORE),
+            "last ordered by float" to AggregationMetric.Last(QueryField(ID), "value", orderBy = SCORE),
+            "count with float filter > 100" to AggregationMetric.Count("value", GreaterThanFilter(SCORE, 100.0)),
+            "count with float filter < 100" to AggregationMetric.Count("value", LessThanFilter(SCORE, 100.0)),
+        )
+        val ungroupedCases = (numericMetrics + extraMetrics).map { (name, metric) ->
+            NonFiniteCase(name, METRIC_FINITE_ERROR) { t, f ->
+                target(t).aggregate(AggregationQuery(f, metrics = listOf(metric)))
+            }
+        }
+        return listOf(
+            NonFiniteCase("any", METRIC_FINITE_ERROR) { table, filter ->
                 val any = target(table).schema.field(SCORE)?.binding(QueryCapability.AGGREGATE_TERMS)
                 assumeBound(any, SCORE.path, QueryCapability.AGGREGATE_TERMS, "any over a float")
                 grouped(table, filter, AggregationMetric.Any(SCORE, "value"))
             },
-            "first" to { table, filter ->
+            NonFiniteCase("first", METRIC_FINITE_ERROR) { table, filter ->
                 grouped(table, filter, AggregationMetric.First(SCORE, "value", orderBy = CREATED_AT))
             },
-            "last" to { table, filter ->
+            NonFiniteCase("last", METRIC_FINITE_ERROR) { table, filter ->
                 grouped(table, filter, AggregationMetric.Last(SCORE, "value", orderBy = CREATED_AT))
             },
-            "a group's key" to { table, filter -> grouped(table, filter, AggregationMetric.Count("count"), byScore) },
+        ) + ungroupedCases
+    }
+
+    private fun nonFiniteGroupCases(): List<NonFiniteCase> {
+        val doubledScore = AggregationExpression.Binary(
+            AggregationExpressionOperator.MULTIPLY,
+            AggregationExpression.Field(SCORE),
+            AggregationExpression.Constant(2.0),
+        )
+        return listOf(
+            "a group's key" to AggregationGroup.Terms(alias = "group", expression = AggregationExpression.Field(SCORE)),
+            "histogram" to AggregationGroup.Histogram(SCORE, "group", 1.0),
+            "histogram of expression" to AggregationGroup.Histogram(
+                alias = "group",
+                interval = 1.0,
+                expression = doubledScore,
+            ),
+        ).map { (name, group) ->
+            NonFiniteCase(name, GROUP_FINITE_ERROR) { t, f ->
+                grouped(t, f, AggregationMetric.Count("count"), group)
+            }
+        }
+    }
+
+    private fun nonFiniteHavingAndWindowCases(): List<NonFiniteCase> {
+        val byTenant = listOf(AggregationGroup.Terms(TENANT_COLUMN, "tenant"))
+        val sumScore = numeric(AggregationFunction.SUM, SCORE, "value")
+        return listOf(
+            NonFiniteCase("having sum > 1", METRIC_FINITE_ERROR) { t, f ->
+                target(t).aggregate(
+                    AggregationQuery(
+                        f,
+                        groupBy = byTenant,
+                        metrics = listOf(sumScore),
+                        having = HavingExpression.Condition.of("value", ComparisonOperator.GT, 1.0),
+                    ),
+                )
+            },
+            NonFiniteCase(
+                "having sum < 1",
+                METRIC_FINITE_ERROR,
+                expectFinite = { (it as List<*>).assert().isEmpty() },
+            ) { t, f ->
+                target(t).aggregate(
+                    AggregationQuery(
+                        f,
+                        groupBy = byTenant,
+                        metrics = listOf(sumScore),
+                        having = HavingExpression.Condition.of("value", ComparisonOperator.LT, 1.0),
+                    ),
+                )
+            },
+            NonFiniteCase(
+                "having unrelated count > 100",
+                METRIC_FINITE_ERROR,
+                expectFinite = { (it as List<*>).assert().isEmpty() },
+            ) { t, f ->
+                target(t).aggregate(
+                    AggregationQuery(
+                        f,
+                        groupBy = byTenant,
+                        metrics = listOf(AggregationMetric.Count("n"), sumScore),
+                        having = HavingExpression.Condition.of("n", ComparisonOperator.GT, 100.0),
+                    ),
+                )
+            },
+            NonFiniteCase("top-N limit 1 dropping bad group", METRIC_FINITE_ERROR) { t, f ->
+                target(t).aggregate(
+                    AggregationQuery(
+                        f,
+                        groupBy = listOf(AggregationGroup.Terms(QueryField(ID), "group")),
+                        metrics = listOf(sumScore),
+                        sort = listOf(Sort(QueryField("group"), Sort.Direction.DESC)),
+                        limit = 1,
+                    ),
+                )
+            },
         )
     }
+
+    private fun nonFiniteMetricFilterExclusion(): List<DynamicTest> = NOT_FINITE.map { table ->
+        DynamicTest.dynamicTest("metric filter excluding bad row over ${table.name}") {
+            val excludeBad = NotEqualFilter(QueryField(ID), NOT_FINITE_ID)
+            val row = blocking {
+                target(table).aggregate(
+                    AggregationQuery(
+                        filter = MatchAllFilter,
+                        metrics = listOf(
+                            AggregationMetric.Numeric(
+                                AggregationFunction.SUM,
+                                AggregationExpression.Field(SCORE),
+                                "value",
+                                filter = excludeBad,
+                            ),
+                            AggregationMetric.Count(
+                                "filtered",
+                                filter = AndFilter(listOf(excludeBad, LessThanFilter(SCORE, 100.0))),
+                            ),
+                        ),
+                    ),
+                ).single()
+            }
+            row.path("value").doubleValue().assert().isBetween(6.0 - EPSILON, 6.0 + EPSILON)
+            row.path("filtered").longValue().assert().isEqualTo(2L)
+        }
+    }
+
+    private fun nonFiniteNullDateIgnored(): List<DynamicTest> = listOf(
+        DynamicTest.dynamicTest("null-date NaN row is dropped before metrics and sibling group keys (#10747)") {
+            val table = DatasetTable(
+                name = "null_date_nan",
+                columns = listOf(
+                    DatasetColumn(ID, DatasetColumn.Type.STRING),
+                    DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                    DatasetColumn(SCORE.path, DatasetColumn.Type.FLOAT),
+                    DatasetColumn(CREATED_AT.path, DatasetColumn.Type.DATE, nullable = true),
+                ),
+                rows = listOf(
+                    mapOf(ID to "d1", TENANT_COLUMN.path to "t1", SCORE.path to Double.NaN, CREATED_AT.path to null),
+                    mapOf(
+                        ID to "d2",
+                        TENANT_COLUMN.path to "t1",
+                        SCORE.path to 2.5,
+                        CREATED_AT.path to Instant.parse("2025-01-01T00:00:00Z"),
+                    ),
+                ),
+            )
+            val byDay = AggregationGroup.DateHistogram(CREATED_AT, "day", AggregationDateUnit.DAY, "UTC")
+            val metricRow = blocking {
+                target(table).aggregate(
+                    AggregationQuery(
+                        MatchAllFilter,
+                        groupBy = listOf(byDay),
+                        metrics = listOf(numeric(AggregationFunction.SUM, SCORE, "value")),
+                    ),
+                ).single()
+            }
+            metricRow.path("value").doubleValue().assert().isBetween(2.5 - EPSILON, 2.5 + EPSILON)
+            val siblingGroupRow = blocking {
+                target(table).aggregate(
+                    AggregationQuery(
+                        MatchAllFilter,
+                        groupBy = listOf(byDay, AggregationGroup.Histogram(SCORE, "band", 1.0)),
+                        metrics = listOf(AggregationMetric.Count("n")),
+                    ),
+                ).single()
+            }
+            siblingGroupRow.path("n").longValue().assert().isEqualTo(1L)
+        },
+    )
 
     /** [metric] of each [group], a record each unless named, so that every row's value is read. */
     private suspend fun grouped(
@@ -717,6 +896,8 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         )
 
     private companion object {
+        const val METRIC_FINITE_ERROR = "Aggregation metric [value] must be finite."
+        const val GROUP_FINITE_ERROR = "Aggregation group [group] must be finite."
         val LABEL = QueryField("label")
         val LABELLED_FROM: Instant = Instant.parse("2025-01-01T00:00:00Z")
         const val DAY_MILLIS = 86_400_000L

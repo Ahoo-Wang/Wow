@@ -122,4 +122,6 @@ tasks.named<Test>("integrationTest") {
         ?: 1
     val cap = if (hasExternalMongo) 1 else (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
     maxParallelForks = requestedForks.coerceIn(1, cap)
+    // How many times PostgresCrashedSnapshotTest crashes PostgreSQL in each way; a drill asks for more than CI does.
+    systemProperty("wow-test.crash.rounds", providers.systemProperty("wow-test.crash.rounds").orElse("2").get())
 }

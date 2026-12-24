@@ -163,13 +163,28 @@ export async function planDokka({
   }
 
   const shortSha = reusable.sourceSha.slice(0, 10);
-  if (!isAncestor(reusable.sourceSha, headSha)) {
+  let ancestor;
+  try {
+    ancestor = isAncestor(reusable.sourceSha, headSha);
+  } catch (error) {
+    return rebuild(
+      `failed to check ancestry of ${shortSha} (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
+  if (!ancestor) {
     return rebuild(
       `previous Dokka commit ${shortSha} is not an ancestor of HEAD`,
     );
   }
 
-  const changed = diffFiles(reusable.sourceSha, headSha);
+  let changed;
+  try {
+    changed = diffFiles(reusable.sourceSha, headSha);
+  } catch (error) {
+    return rebuild(
+      `failed to diff files since ${shortSha} (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
   const triggering = changed.filter(isDokkaInput);
   if (triggering.length > 0) {
     const sample = triggering.slice(0, 3).join(', ');
@@ -233,6 +248,7 @@ function gitDiffFiles(baseSha, headSha, cwd) {
   return execFileSync('git', ['diff', '--name-only', '-z', baseSha, headSha], {
     cwd,
     encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
   })
     .split('\0')
     .filter(Boolean);

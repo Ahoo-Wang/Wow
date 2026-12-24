@@ -378,11 +378,34 @@ describe("a source's detail", () => {
       ),
     ).toBeVisible();
     expect(screen.queryByRole("form", { name: "Scope" })).toBeNull();
-    expect(screen.getByText("phone@OrderCreated#1")).toBeVisible();
+    expect(
+      screen.getByText("phone@OrderCreated#1: confidential → none"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "email@OrderCreated#1: confidential → display (keep first 1, last 2)",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "token@OrderCreated#1: display (strategy maskToken) → display (keep first 0, last 4)",
+      ),
+    ).toBeVisible();
     expect(screen.getByText(/row of moved_sink says/)).toBeVisible();
     expect(screen.getByText("shop.order")).toBeVisible();
     const form = screen.getByRole("form", { name: "Sensitivity" });
     expect(within(form).getByText("address@OrderCreated#0")).toBeVisible();
+    expect(within(form).getByText("Strategy: maskToken")).toBeVisible();
+    expect(
+      within(form).queryByRole("spinbutton", {
+        name: "Keep first token@OrderCreated#1",
+      }),
+    ).toBeNull();
+    expect(
+      within(form).queryByRole("spinbutton", {
+        name: "Keep last token@OrderCreated#1",
+      }),
+    ).toBeNull();
   });
 });
 

@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -96,7 +97,12 @@ class SnapshotBackfillTest {
 
     /** [subscription]'s checkpoint in every partition at [at]: what a runtime saves as it starts it, or later. */
     private suspend fun checkpointed(subscription: String, at: (Int) -> Long = { 0L }) {
-        (0 until PARTITIONS).forEach { checkpoints.save(CheckpointGroup.of(GROUP), subscription, it, at(it)) }
+        (0 until PARTITIONS).forEach {
+            checkpoints.saveAll(
+                CheckpointGroup.of(GROUP),
+                listOf(Checkpoint.of(subscription, it, at(it))),
+            )
+        }
     }
 
     private suspend fun head(partition: Int): Long = checkNotNull(log.head(partition))
@@ -165,10 +171,10 @@ class SnapshotBackfillTest {
 
             // The first run records the heads the next ones check against.
             first.maintain()
-            checkpoints.save(CheckpointGroup.of(GROUP), backfill, 0, head(0))
+            checkpoints.saveAll(CheckpointGroup.of(GROUP), listOf(Checkpoint.of(backfill, 0, head(0))))
             first.maintain()
             memory.table(type)!!.backfilled.assert().isFalse()
-            checkpoints.save(CheckpointGroup.of(GROUP), backfill, 1, head(1))
+            checkpoints.saveAll(CheckpointGroup.of(GROUP), listOf(Checkpoint.of(backfill, 1, head(1))))
             first.maintain()
             memory.table(type)!!.backfilled.assert().isTrue()
         }

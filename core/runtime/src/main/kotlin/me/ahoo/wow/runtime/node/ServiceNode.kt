@@ -157,8 +157,8 @@ class ServiceNode @InternalWowApi constructor(
      */
     caller: CommandCaller? = null,
     /**
-     * The application's classifiers of its handlers' failures, asked before the backends'
-     * and the runtime's own ([RuntimeFailures.of]); none by default.
+     * The application's classifiers of its handlers' failures, asked after Wow's own and the handler's `@Retry` lists,
+     * and before the modules' and built-in SPI rules ([RuntimeFailures.of]); none by default.
      */
     failureClassifiers: List<FailureClassifier> = emptyList(),
     /**
@@ -350,9 +350,10 @@ class ServiceNode @InternalWowApi constructor(
     /**
      * The topics the node's contexts own and use, which [start] validates or creates as
      * [SourceTopics.ddl] says: the command topic of each context that takes commands from it, with exactly its log's
-     * partitions; the receipts topic of each context that reads its rejections; with a producer, the topic of each
+     * partitions (and of a ledger-only context, except under [Ddl.VALIDATE] while ledger publishing is automatic,
+     * #10655); the receipts topic of each context that reads its rejections; with a producer, the topic of each
      * stream its contexts publish, and, under [Ddl.VALIDATE], the command topic of each peer context whose
-     * contract lists commands, where the gateway sends them: that topic is the peer's, so
+     * contract lists commands, where the gateway may relay them: that topic is the peer's, so
      * it is checked, never created. None without [topics].
      */
     @InternalWowApi

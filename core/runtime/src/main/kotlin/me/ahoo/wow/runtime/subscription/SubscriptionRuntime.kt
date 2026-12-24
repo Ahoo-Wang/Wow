@@ -14,20 +14,16 @@
 package me.ahoo.wow.runtime.subscription
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -43,6 +39,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.store.CoveringCheckpoints
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
@@ -112,6 +109,11 @@ class SubscriptionRuntime internal constructor(
     private val fatals: NodeFatals = NodeFatals.NONE,
     /** Subscriptions that read an earlier incarnation of this topic (#8086); empty for a log or a fresh topic. */
     earlierReaders: Set<String> = emptySet(),
+    /**
+     * How the group's checkpoints are saved where they cover its snapshots ([me.ahoo.wow.spi.store.CoveredSnapshots]):
+     * only in the store's crash-life their partition started under. Null where they cover none.
+     */
+    private val covering: CoveringCheckpoints? = null,
 ) : SubscriptionDirectory, SubscriptionPauses {
     /** The runtime of a context's own [log]; the internal constructor takes any source, a topic's among them. */
     constructor(
@@ -130,6 +132,7 @@ class SubscriptionRuntime internal constructor(
         cutover: CheckpointGroup? = null,
         catchUps: Semaphore? = null,
         fatals: NodeFatals = NodeFatals.NONE,
+        covering: CoveringCheckpoints? = null,
     ) : this(
         group,
         LogSource(log),
@@ -146,6 +149,7 @@ class SubscriptionRuntime internal constructor(
         cutover = cutover,
         catchUps = catchUps,
         fatals = fatals,
+        covering = covering,
     )
 
     private val lifecycle = Mutex()
@@ -176,7 +180,13 @@ class SubscriptionRuntime internal constructor(
     private val parkedScan = ParkedScan(group, source, retries, formerMembers, directory)
 
     /** How the workers' checkpoints are saved: every tick, at once when a held lane asks, and on a stop. */
-    private val flush = CheckpointFlush(group, checkpoints, options.checkpointInterval)
+    private val flush = CheckpointFlush(group, checkpoints, options.checkpointInterval, covering)
+
+    /** How partitions stop: drained, their checkpoints saved. */
+    private val halts = PartitionHalts(group, options, flush)
+
+    /** The partitions started again from their stored checkpoints, once the store refused to save past them. */
+    private val restarts = PartitionRestarts(group, options, lifecycle, halts, ::startPartition)
 
     @Volatile
     private var running: Running? = null
@@ -239,6 +249,8 @@ class SubscriptionRuntime internal constructor(
         val run = Running(root, scope, ParkedAtStart(source, ledger, scope))
         var started = false
         try {
+            // Before the checkpoints: a crash between the two reads then costs one restart, and hides no loss.
+            val life = if (partitions.isEmpty()) null else covering?.life()
             // Who read each partition before this start: a subscription that starts where it joins reads a partition
             // from the beginning only when none did, whichever subscription starts first.
             val saved = checkpoints.list(group)
@@ -249,14 +261,14 @@ class SubscriptionRuntime internal constructor(
                 orphanCheckpoints.tellOrphans(saved)
             }
             val startsByPartition = workerStarts.startsIn(run, subscriptions.values, partitions)
-            partitions.forEach { open(run, it, startsByPartition.getValue(it)) }
+            partitions.forEach { open(run, it, startsByPartition.getValue(it), life) }
             started = true
         } finally {
             if (!started) {
                 root.cancel()
             }
         }
-        flush.launchIn(run)
+        flush.launchIn(run) { restarts.restart(run, it) }
         run.scope.launchLoop("parked scan") {
             delay(options.parked.scanInterval)
             parkedScan.scanQuietly(run)
@@ -282,21 +294,26 @@ class SubscriptionRuntime internal constructor(
      *
      * A stop of [partition] under way ([stopPartition]) ends first: the node never reads a partition twice.
      */
-    suspend fun startPartition(partition: Int, reads: Job? = null) {
+    suspend fun startPartition(partition: Int, reads: Job? = null): Unit = startPartition(partition, reads) { true }
+
+    /** Starts [partition] as [startPartition] says while it is [wanted], asked under the lifecycle mutex. */
+    private suspend fun startPartition(partition: Int, reads: Job?, wanted: (Running) -> Boolean) {
         source.requirePartition(partition)
         val begun = CompletableDeferred<Unit>()
-        val (run, named) = claim(partition, begun) ?: return
+        val (run, named) = claim(partition, begun, wanted) ?: return
         try {
+            // Before the checkpoints, as in [start].
+            val life = covering?.life()
             val starts = workerStarts.startsIn(run, named, partition)
             lifecycle.withLock {
                 val current = checkNotNull(running) { "Subscription group ${group.display} is not running." }
-                if (current.partitions.containsKey(partition)) {
+                if (current.partitions.containsKey(partition) || !wanted(current)) {
                     return@withLock
                 }
                 // A subscription added meanwhile, or a runtime started again, reads its start here.
                 val known = if (current === run) starts else emptyMap()
                 val missing = subscriptions.values.filter { it.name !in known }
-                open(current, partition, known + workerStarts.startsIn(current, missing, partition), reads)
+                open(current, partition, known + workerStarts.startsIn(current, missing, partition), life, reads)
             }
         } finally {
             run.starting.remove(partition, begun)
@@ -306,23 +323,24 @@ class SubscriptionRuntime internal constructor(
 
     /**
      * Claims the start of [partition] for [begun]: the run and the subscriptions to start, or null when the partition
-     * is read already or a start of it running is done. A stop of it under way is waited for, then asked again.
+     * is read already or not [wanted]. A stop of it under way, or another start, is waited for, then asked again: a
+     * start that failed, or a restart that a stop took off, opened nothing.
      */
-    private suspend fun claim(partition: Int, begun: CompletableDeferred<Unit>): Pair<Running, List<Subscription>>? {
+    private suspend fun claim(
+        partition: Int,
+        begun: CompletableDeferred<Unit>,
+        wanted: (Running) -> Boolean,
+    ): Pair<Running, List<Subscription>>? {
         while (true) {
-            val stopping = lifecycle.withLock {
+            val before = lifecycle.withLock {
                 val current = checkNotNull(running) { "Subscription group ${group.display} is not running." }
-                current.stopping[partition] ?: when {
-                    current.partitions.containsKey(partition) -> return null
-                    current.starting.putIfAbsent(partition, begun) != null -> null
-                    else -> return current to subscriptions.values.toList()
+                if (current.partitions.containsKey(partition) || !wanted(current)) {
+                    return null
                 }
+                current.stopping[partition] ?: current.starting.putIfAbsent(partition, begun)
+                    ?: return current to subscriptions.values.toList()
             }
-            if (stopping == null) {
-                running?.starting?.get(partition)?.join()
-                return null
-            }
-            stopping.join()
+            before.join()
         }
     }
 
@@ -330,45 +348,38 @@ class SubscriptionRuntime internal constructor(
      * Stops reading [partition] as [stop] does for all of them: waits at most [SubscriptionOptions.stopTimeout] for
      * its entries in flight and saves its checkpoints, so the node can hand the partition off. The
      * other partitions keep running. Nothing happens when it is not read; a start of it running is waited for first,
-     * a stop of it under way waited for instead.
+     * a stop of it under way waited for instead, and a restart of it ([PartitionRestarts]) ended.
      *
      * The lifecycle mutex is held only to take the partition out of the run: its drain and its save run outside it,
      * so the partitions a hand-off stops together drain together (RT-14), and a start of the partition waits for them.
      */
     suspend fun stopPartition(partition: Int) {
         running?.starting?.get(partition)?.join()
-        val ended = CompletableDeferred<Unit>()
-        var other: Job? = null
-        val claimed = lifecycle.withLock {
+        var stopping: Job? = null
+        var restart: Job? = null
+        val halting = lifecycle.withLock {
             val run = running ?: return
-            val part = run.partitions.remove(partition)
-            if (part == null) {
-                other = run.stopping[partition]
-                null
-            } else {
-                run.stopping[partition] = ended
-                run to part
-            }
+            restart = run.restarting.remove(partition)?.job
+            halts.take(run, partition).also { if (it == null) stopping = run.stopping[partition] }
         }
-        if (claimed == null) {
-            other?.join()
+        if (halting != null) {
+            halts.end(halting)
             return
         }
-        val (run, part) = claimed
-        try {
-            halt(listOf(part))
-        } finally {
-            part.workers.forEach { run.workers.remove(it.subscription.name to partition) }
-            run.stopping.remove(partition, ended)
-            ended.complete(Unit)
-        }
+        // The stop under way first, a restart's own perhaps, which is never cut short; its start then opens nothing.
+        stopping?.join()
+        restart?.cancelAndJoin()
     }
 
-    private fun open(run: Running, partition: Int, starts: Map<String, WorkerStart>, reads: Job? = null) {
-        val part = PartitionRun(partition, run, reads, source, options, catchUps)
+    private fun open(run: Running, partition: Int, starts: Map<String, WorkerStart>, life: String?, reads: Job? = null) {
+        run.restarting.remove(partition)
+        // Told by its stop already, unless that was cancelled midway.
+        val opened = setOf(partition)
+        subscriptions.values.forEach { it.stops?.stopped(opened) }
+        val part = PartitionRun(partition, run, reads, life, source, options, catchUps)
         run.partitions[partition] = part
         val workers = subscriptions.values.map { worker(run, part, starts.getValue(it.name)) }
-        part.runner.start(workers, workerStarts.placing(run, partition, workers, starts))
+        part.runner.start(workers, workerStarts.opening(run, part, workers, starts))
     }
 
     /**
@@ -386,7 +397,11 @@ class SubscriptionRuntime internal constructor(
             subscription.memberNames.forEach { memberToSubscription.remove(it, subscription.name) }
             throw failure
         }
-        run.partitions.values.forEach { part -> part.runner.attach(worker(run, part, starts.getValue(part.partition))) }
+        run.partitions.values.forEach { part ->
+            val start = starts.getValue(part.partition)
+            val attached = worker(run, part, start)
+            part.runner.attach(attached, workerStarts.placing(run, part.partition, attached, start))
+        }
     }
 
     /**
@@ -397,8 +412,9 @@ class SubscriptionRuntime internal constructor(
     suspend fun stop(): Unit = lifecycle.withLock {
         val run = running ?: return@withLock
         running = null
+        run.restarting.clear()
         try {
-            halt(run.partitions.values.toList())
+            halts.halt(run.partitions.values.toList())
         } finally {
             try {
                 run.stopping.values.forEach { it.join() }
@@ -406,54 +422,6 @@ class SubscriptionRuntime internal constructor(
                 run.root.cancelAndJoin()
                 // Once the parked scan, which reports the stalls, has stopped: a scan during the stop reports none.
                 stalls.clear()
-            }
-        }
-    }
-
-    /**
-     * Stops reading [parts], abandons at once the work not started (the entries queued in the lanes, and what a
-     * subscription's handlers wait for that has not started, [SubscriptionStops]), waits within the stop timeout for
-     * the handlings running, abandons what is left and saves the checkpoints of what is done, in one call of the store a
-     * partition, each tried whatever the others' came to, a save that ends with a cancellation of its own wrapped as an
-     * [IllegalStateException]; the first failure is thrown, and the caller's cancellation at once (#9778, #10056).
-     */
-    @Suppress("TooGenericExceptionCaught") // Kept, and thrown once every partition's save was tried.
-    private suspend fun halt(parts: List<PartitionRun>) {
-        parts.forEach { it.readersJob.cancelAndJoin() }
-        val workers = parts.flatMap { it.workers }
-        val partitions = parts.mapTo(HashSet()) { it.partition }
-        val stops = workers.mapNotNullTo(LinkedHashSet()) { it.subscription.stops }
-        workers.forEach { it.abandon() }
-        stops.forEach { it.stopping(partitions) }
-        awaitRunning(workers)
-        parts.forEach { it.lanesJob.cancelAndJoin() }
-        workers.forEach { it.abandon() }
-        stops.forEach { it.stopped(partitions) }
-        var failure: Exception? = null
-        for (part in parts) {
-            try {
-                flush.save(part.workers)
-            } catch (cancelled: CancellationException) {
-                currentCoroutineContext().ensureActive()
-                val cause = "Saving checkpoints ended with a cancellation of its own: $cancelled"
-                failure = failure ?: IllegalStateException(cause, cancelled)
-            } catch (failed: Exception) {
-                failure = failure ?: failed
-            }
-        }
-        failure?.let { throw it }
-    }
-
-    /** Waits within the stop timeout for the handlings [workers] run; a wait that times out is told, one line a worker. */
-    private suspend fun awaitRunning(workers: List<SubscriptionWorker>) {
-        if (withTimeoutOrNull(options.stopTimeout) { workers.forEach { it.running.awaitNone() } } != null) {
-            return
-        }
-        workers.filter { it.running.value > 0 }.forEach {
-            logger.warn {
-                "Subscription ${it.subscription.name} of group ${group.display} stopped partition ${it.partition} with " +
-                    "${it.running.value} handlings still running after ${options.stopTimeout}: they are abandoned, " +
-                    "and the next owner handles their entries again from the checkpoint."
             }
         }
     }
@@ -638,8 +606,9 @@ class SubscriptionRuntime internal constructor(
             saveSoon = { run.saveRequests.trySend(Unit) },
             leaderEpoch = start.leaderEpoch,
             marks = marks,
+            life = part.life,
         ).also {
-            part.workers += it
+            part.take(it, start)
             run.workers[subscription.name to partition] = it
         }
     }

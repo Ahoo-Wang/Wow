@@ -29,10 +29,10 @@ The build writes the values it knows from the service's contract (`generateWowHe
 
    ```bash
    kafka-topics --bootstrap-server kafka:9092 --create --topic wow.view-store.commands --partitions 64 --replication-factor 3 --config min.insync.replicas=2
-   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.view-store.receipts --partitions 64
-   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.view-store.view.state --partitions 64
-   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.view-store.view_preferences.state --partitions 64
-   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.view-store.dataset_wording.state --partitions 64
+   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.view-store.receipts --partitions 64 --replication-factor 3 --config min.insync.replicas=2
+   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.view-store.view.state --partitions 64 --replication-factor 3 --config min.insync.replicas=2
+   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.view-store.view_preferences.state --partitions 64 --replication-factor 3 --config min.insync.replicas=2
+   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.view-store.dataset_wording.state --partitions 64 --replication-factor 3 --config min.insync.replicas=2
    ```
 
    A command a saga of another context derives runs as the saga derived it: for the owner of the commit it came from, in that commit's application (its request fact `app_id`). A commit that carried none is rejected (`view-store.app-required`), and the rejection goes back to the saga, to its `@OnRejected` handler of the command, or, without one, parks the saga's source aggregate. A caller's request another service relays (its command client) is decided by the view store's authorizer, by the roles that service vouches for. The ids of preferences and of dataset wording are derived on the view store's own port, which a command on the topic does not pass through, so only a request to that port (`wow.peers.view-store`, by a caller its authorizer admits) writes them. One on the topic writes nothing: it is refused, as `view-store.invalid` naming the id the service derives, or, before that, as any command of no application or of another application's aggregate is (`view-store.app-required`, `view-store.not-found`); a `ClearDatasetWording` with no id is refused as malformed. A preference or wording an earlier version committed on the topic under another id stays where it is, unread and no longer written. The views' commands go either way. With Kafka the node also publishes its streams (`wow.view-store.<aggregate>.state`) and, once the [ops service](../ops/README.md) is deployed, its ledger's parked entries to `wow.ops.commands`. On a cluster for trying it out, set `WOW_KAFKA_DDL=auto` instead.

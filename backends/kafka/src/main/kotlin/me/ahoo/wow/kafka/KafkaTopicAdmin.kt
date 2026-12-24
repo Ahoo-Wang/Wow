@@ -19,12 +19,16 @@ import kotlinx.coroutines.runInterruptible
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.VirtualThreads
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.TopicAdmin
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.Admin
+import org.apache.kafka.clients.admin.ListOffsetsOptions
 import org.apache.kafka.clients.admin.NewTopic
 import org.apache.kafka.clients.admin.OffsetSpec
+import org.apache.kafka.common.IsolationLevel
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.Uuid
 import org.apache.kafka.common.config.ConfigResource
@@ -173,8 +177,9 @@ class KafkaTopicAdmin(
     }
 
     /**
-     * What each of [partitions] of [topic] holds now, by partition: in two requests to each of their leaders, however
-     * many there are. No call waits for another's, unlike a consumer's.
+     * What each of [partitions] of [topic] holds now, by partition, at [IsolationLevel.READ_COMMITTED] to match the
+     * consumers' isolation: in two requests to each of their leaders, however many there are. No call waits for
+     * another's, unlike a consumer's.
      */
     internal suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
         runInterruptible(dispatcher) {
@@ -185,10 +190,20 @@ class KafkaTopicAdmin(
         }
 
     private fun listed(topic: String, partitions: Collection<Int>, spec: OffsetSpec): Map<Int, Long> = try {
-        admin.listOffsets(partitions.associate { TopicPartition(topic, it) to spec }).all().get()
+        admin.listOffsets(
+            partitions.associate { TopicPartition(topic, it) to spec },
+            ListOffsetsOptions(IsolationLevel.READ_COMMITTED),
+        ).all().get()
             .entries.associate { (partition, listed) -> partition.partition() to listed.offset() }
     } catch (failure: ExecutionException) {
-        throw KafkaFailures.translate(failure.cause ?: failure)
+        val cause = failure.cause ?: failure
+        if (cause is UnknownTopicOrPartitionException) {
+            throw TransportUnavailableException(
+                "Topic $topic or its partition is not available yet; retry later.",
+                cause,
+            )
+        }
+        throw KafkaFailures.translate(cause)
     }
 
     override suspend fun create(topics: Map<String, Int>) {
@@ -246,6 +261,64 @@ class KafkaTopicAdmin(
                     ?.get(MIN_INSYNC_REPLICAS)?.value()?.toIntOrNull()
                 TopicDurability(factor, minInsync ?: 1)
             }
+        }
+    }
+
+    /**
+     * Reads [TopicDurability] per topic for [topics] so that an authorization refusal on one topic (for example
+     * missing `DESCRIBE_CONFIGS` on a receipts topic) never hides durability results for other readable topics in the
+     * same batch. Unknown topics are omitted; non-authorization failures still fail the call.
+     */
+    internal suspend fun durabilityPerTopic(topics: Set<String>): PartialDurability {
+        if (topics.isEmpty()) {
+            return PartialDurability(emptyMap())
+        }
+        return runInterruptible(dispatcher) {
+            val denied = LinkedHashSet<String>()
+            var firstAuthFailure: Throwable? = null
+            val replicas = LinkedHashMap<String, Int>()
+            admin.describeTopics(topics).topicNameValues().forEach { (topic, description) ->
+                val factor = readTopicFuture(topic, denied, { firstAuthFailure = firstAuthFailure ?: it }) {
+                    description.get().partitions().minOf { it.replicas().size }
+                }
+                if (factor != null) {
+                    replicas[topic] = factor
+                }
+            }
+            val readable = LinkedHashMap<String, TopicDurability>()
+            if (replicas.isNotEmpty()) {
+                val resources = replicas.keys.map { ConfigResource(ConfigResource.Type.TOPIC, it) }
+                admin.describeConfigs(resources).values().forEach { (resource, future) ->
+                    val topic = resource.name()
+                    val minInsync = readTopicFuture(topic, denied, { firstAuthFailure = firstAuthFailure ?: it }) {
+                        future.get().get(MIN_INSYNC_REPLICAS)?.value()?.toIntOrNull() ?: 1
+                    }
+                    if (minInsync != null) {
+                        readable[topic] = TopicDurability(replicas.getValue(topic), minInsync)
+                    }
+                }
+            }
+            PartialDurability(readable, denied, firstAuthFailure)
+        }
+    }
+
+    private inline fun <T> readTopicFuture(
+        topic: String,
+        denied: MutableSet<String>,
+        onAuthFailure: (Throwable) -> Unit,
+        read: () -> T,
+    ): T? = try {
+        read()
+    } catch (failure: ExecutionException) {
+        val cause = failure.cause ?: failure
+        when {
+            cause is UnknownTopicOrPartitionException -> null
+            causesOf(cause).any(KafkaFailures::isAuthFailure) -> {
+                denied += topic
+                onAuthFailure(KafkaFailures.translate(cause))
+                null
+            }
+            else -> throw KafkaFailures.translate(cause)
         }
     }
 
@@ -308,8 +381,8 @@ class KafkaTopicAdmin(
 
 /**
  * What a write to a topic survives: its partitions' fewest replicas ([replicationFactor]) and the
- * replicas an `acks=all` write waits for ([minInsyncReplicas], the broker's 1 when the topic sets none). A command
- * accepted on a topic is durable once acknowledged only when both are at least 2: then losing one broker loses no
+ * replicas an `acks=all` write waits for ([minInsyncReplicas], the broker's 1 when the topic sets none). A record
+ * acknowledged on a topic is durable once acknowledged only when both are at least 2: then losing one broker loses no
  * acknowledged write.
  */
 @Poko
@@ -329,3 +402,13 @@ internal class TopicDurability(val replicationFactor: Int, val minInsyncReplicas
         const val DURABLE: Int = 2
     }
 }
+
+/**
+ * Per-topic durability read result for advisory checks: [durability] holds every readable topic, while [denied] names
+ * topics whose metadata or configs Kafka refused with an authorization failure ([failure]).
+ */
+internal class PartialDurability(
+    val durability: Map<String, TopicDurability>,
+    val denied: Set<String> = emptySet(),
+    val failure: Throwable? = null,
+)

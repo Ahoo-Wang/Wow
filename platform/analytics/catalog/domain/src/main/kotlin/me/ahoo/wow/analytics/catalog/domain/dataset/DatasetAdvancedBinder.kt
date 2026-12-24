@@ -230,8 +230,7 @@ internal object DatasetAdvancedBinder {
                     problems += "$filterWhat reads $ref: a rollup filter may only read ${source.alias}."
                     ok = false
                 } else {
-                    DatasetLineage.problem(source.state, ref)?.let {
-                        problems.absent("$filterWhat reads $ref: $it")
+                    if (DatasetLineage.recordProblem(problems, source.state, ref, "$filterWhat reads $ref")) {
                         ok = false
                     }
                 }
@@ -299,8 +298,7 @@ internal object DatasetAdvancedBinder {
             problems += "$what reads $expr: must reference ${source.alias}."
             return null
         }
-        DatasetLineage.problem(source.state, expr)?.let {
-            problems.absent("$what reads $expr: $it")
+        if (DatasetLineage.recordProblem(problems, source.state, expr, "$what reads $expr")) {
             return null
         }
         return expr
@@ -381,8 +379,7 @@ internal object DatasetAdvancedBinder {
             problems.absent("$what reads $expr: ${canonicalRef.column} is ${col.type}, not a JSON column.")
             return
         }
-        DatasetLineage.problem(rootSource.state, canonicalRef)?.let {
-            problems.absent("$what reads $expr: $it")
+        if (DatasetLineage.recordProblem(problems, rootSource.state, canonicalRef, "$what reads $expr")) {
             return
         }
         DatasetLineage.arrayLevel(rootSource.state, canonicalRef)?.let { level ->

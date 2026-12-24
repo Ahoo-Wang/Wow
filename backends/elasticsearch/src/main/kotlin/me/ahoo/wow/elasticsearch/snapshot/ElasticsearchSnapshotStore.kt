@@ -125,7 +125,7 @@ class ElasticsearchSnapshotStore internal constructor(
     /**
      * Whether [aggregate]'s index, which a call missed, was removed under its table's record, then served no more;
      * creating nothing, so that one with no record is created by its next use, as before. A store whose structures it
-     * does not manage (`none`) cannot tell, and its miss fails as it did. Told once, here.
+     * does not manage (`none`) does not ask, and its miss fails as it did. Told once, here.
      */
     private suspend fun missed(aggregate: String): Boolean {
         if (!ddl.checks) return false
@@ -186,7 +186,7 @@ class ElasticsearchSnapshotStore internal constructor(
 
     /** What a save of [snapshot] decides over [stored]: the version guard, a stale mark for a higher state revision. */
     private fun saveOver(snapshot: SnapshotRecord, stored: Stored?): Decision = when {
-        stored == null -> Decision.Write(ElasticsearchSnapshotDocuments.document(snapshot), true)
+        stored == null -> Decision.Write(ElasticsearchSnapshotDocuments.written(snapshot), true)
         ElasticsearchSnapshotDocuments.versionOf(stored.source) >= snapshot.version -> Decision.Keep(false)
         ElasticsearchSnapshotDocuments.stateRevisionOf(stored.source) > snapshot.stateRevision -> {
             // Refused: the stored snapshot is of a higher state revision, so the log has moved past it.
@@ -200,7 +200,7 @@ class ElasticsearchSnapshotStore internal constructor(
                 )
             }
         }
-        else -> Decision.Write(replacement(snapshot, stored.source), true)
+        else -> Decision.Write(ElasticsearchSnapshotDocuments.written(snapshot, stored.source), true)
     }
 
     /**
@@ -348,19 +348,13 @@ class ElasticsearchSnapshotStore internal constructor(
         val id = ElasticsearchNames.documentId(snapshot.ref)
         return unlessRemoved(aggregate, false) {
             documents.decide(index, id) { stored ->
-                when {
-                    stored == null -> Decision.Write(ElasticsearchSnapshotDocuments.document(snapshot), true)
-                    ElasticsearchSnapshotDocuments.versionOf(stored.source) > snapshot.version -> Decision.Keep(false)
-                    else -> Decision.Write(replacement(snapshot, stored.source), true)
+                if (stored != null && ElasticsearchSnapshotDocuments.versionOf(stored.source) > snapshot.version) {
+                    Decision.Keep(false)
+                } else {
+                    Decision.Write(ElasticsearchSnapshotDocuments.written(snapshot, stored?.source), true)
                 }
             }
         }
-    }
-
-    /** The document of [snapshot] in place of [stored]: a stale mark of a version above [snapshot]'s stays. */
-    private fun replacement(snapshot: SnapshotRecord, stored: ObjectNode): ObjectNode {
-        val stale = ElasticsearchSnapshotDocuments.staleVersionOf(stored)?.takeIf { it > snapshot.version }
-        return ElasticsearchSnapshotDocuments.document(snapshot, stale)
     }
 
     override suspend fun markStale(ref: AggregateRef): Boolean {
@@ -463,8 +457,8 @@ class ElasticsearchSnapshotStore internal constructor(
         }
         // Renewed, by this node or another: served again.
         indexes.served(type.name)
-        // Its index is made sure of once it has a record: one found missing records it removed.
-        val asked = !indexes.ensured(type.name)
+        // Its index is made sure of once it has a record: one found missing records it removed, but not under `none`.
+        val asked = ddl.checks && !indexes.ensured(type.name)
         if (indexes.of(type.name) == null) return table.copyWith(removed = true)
         // The alias asked, a removal mark that lost to a renewal meanwhile leaves the renewed record: read again.
         return if (asked) table(type) else table

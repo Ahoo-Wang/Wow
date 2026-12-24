@@ -349,7 +349,7 @@ class HeldEntriesTest {
         }
 
         handled.versionsOf("x").assert().isEmpty()
-        checkpoints.load(testGroup("group"), NAME, 0)!!.assert().isLessThan(x2)
+        checkpoints.loadCheckpoint(testGroup("group"), NAME, 0)?.position!!.assert().isLessThan(x2)
     }
 
     @Test

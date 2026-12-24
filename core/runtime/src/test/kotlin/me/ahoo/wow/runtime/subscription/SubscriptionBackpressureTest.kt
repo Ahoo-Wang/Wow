@@ -121,7 +121,7 @@ class SubscriptionBackpressureTest {
             drained.complete(Unit)
         }
         eventually { handled.size == AGGREGATES.size }
-        eventually { checkpoints.load(testGroup("group"), "saga", 0) == appender.ends[0] }
+        eventually { checkpoints.loadCheckpoint(testGroup("group"), "saga", 0)?.position == appender.ends[0] }
         eventually { runtime.throttled().isEmpty() }
         runtime.stop()
 
@@ -233,7 +233,7 @@ class SubscriptionBackpressureTest {
             mostWhileThrottled.get().assert().isLessThanOrEqualTo(1)
             overloaded.set(false)
             eventually { runtime.throttled().isEmpty() }
-            eventually { checkpoints.load(testGroup("group"), "saga", 0) == appender.ends[0] }
+            eventually { checkpoints.loadCheckpoint(testGroup("group"), "saga", 0)?.position == appender.ends[0] }
             runtime.stop()
 
             most.get().assert().isGreaterThan(1)

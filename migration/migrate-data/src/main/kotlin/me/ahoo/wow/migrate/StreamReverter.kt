@@ -32,9 +32,10 @@ import java.util.UUID
  *   default), its renamed top-level fields given their 9.x names back. Revisions are versions ([NineXRevisions]): of
  *   two mappings that reach the event, the one of the later `fromRevision` takes it. The tags event's access
  *   attributes go back into its `tags`, by their 9.x keys, each value as 9.x stored it, a string; an attribute without
- *   a value as no key ([TagValues.stringsOf]). An event the map reaches at another revision
- *   (V10 moved its shape on with `@Upgrade`) or not at all is a V10-only type: 9.x cannot read it, and the stream has
- *   no way back.
+ *   a value as no key ([TagValues.stringsOf]). A lifecycle event that comes right after an event whose mapping
+ *   composes it ([EventMapping.lifecycle]) is left out when its payload is exactly what `lifecycle.fields` builds from
+ *   that event; any other unmapped lifecycle event, and any event the map reaches at another revision (V10 moved its
+ *   shape on with `@Upgrade`) or not at all, is a V10-only type: 9.x cannot read it, and the stream has no way back.
  * - **Command.** The 9.x name of the stream's command type, by the map; a command the map does not name keeps its V10
  *   name in the `upstream_name` header, which 9.x only records.
  * - **Identity, scope and headers.** The version, command id, request id and commit time are kept; the owner and space
@@ -68,8 +69,8 @@ internal class StreamReverter(
         }
         val aggregate = candidates.single()
         val problems = mutableListOf<String>()
-        record.events.forEach { event ->
-            if (eventOf(aggregate, event) == null) {
+        mappedEventsOf(aggregate, record.events).forEach { (event, mapping) ->
+            if (mapping == null) {
                 problems += "the V10 event ${event.name}@${event.revision} of $type has no 9.x event in the map"
             } else {
                 NineXBson.unrepresentableDecimals(WowJson.mapper.readTree(event.body)).forEach { (path, reason) ->
@@ -104,18 +105,71 @@ internal class StreamReverter(
             requestId = record.requestId,
             version = record.version,
             header = header,
-            events = record.events.mapIndexed { index, event ->
-                val mapping = checkNotNull(eventOf(aggregate, event))
+            events = mappedEventsOf(aggregate, record.events).mapIndexed { index, (event, mapping) ->
+                val resolved = checkNotNull(mapping)
                 NineXEvent(
                     id = "$id-${index + 1}",
-                    name = mapping.from,
-                    revision = mapping.fromRevision ?: revisionOf(aggregate.source, mapping.from),
-                    body = if (mapping.tags) taggedBodyOf(aggregate, event, mapping) else bodyOf(event, mapping),
+                    name = resolved.from,
+                    revision = resolved.fromRevision ?: revisionOf(aggregate.source, resolved.from),
+                    body = revertedBodyOf(aggregate, event, resolved),
                 )
             },
             createTime = record.commitTime,
         )
     }
+
+    private fun mappedEventsOf(
+        aggregate: AggregatePlan,
+        events: List<EventRecord>,
+    ): List<Pair<EventRecord, EventMapping?>> {
+        val result = ArrayList<Pair<EventRecord, EventMapping?>>(events.size)
+        var index = 0
+        while (index < events.size) {
+            val event = events[index]
+            val mapping = eventOf(aggregate, event)
+            result += event to mapping
+            index += if (mapping != null &&
+                index + 1 < events.size &&
+                isComposedLifecycle(aggregate, event, mapping, events[index + 1])
+            ) {
+                2
+            } else {
+                1
+            }
+        }
+        return result
+    }
+
+    /**
+     * Whether [next] is the exact lifecycle event [mapping] composes right after [event]: the same system event at
+     * revision 1 whose JSON payload equals what `lifecycle.fields` builds from [event]'s reverted 9.x payload.
+     */
+    private fun isComposedLifecycle(
+        aggregate: AggregatePlan,
+        event: EventRecord,
+        mapping: EventMapping,
+        next: EventRecord,
+    ): Boolean {
+        val lifecycle = mapping.lifecycle ?: return false
+        if (next.name != lifecycle.to || next.revision != 1) return false
+        val expected = expectedLifecycleBody(lifecycle, revertedBodyOf(aggregate, event, mapping)) ?: return false
+        return WowJson.mapper.readTree(next.body) == expected
+    }
+
+    private fun expectedLifecycleBody(lifecycle: LifecycleMapping, nineXBody: JsonNode): ObjectNode? {
+        val expected = WowJson.mapper.createObjectNode()
+        if (lifecycle.fields.isEmpty()) return expected
+        if (nineXBody !is ObjectNode) return null
+        for ((from, to) in lifecycle.fields) {
+            val value = nineXBody.get(from) ?: return null
+            if (value.isNull) return null
+            expected.set(to, value)
+        }
+        return expected
+    }
+
+    private fun revertedBodyOf(aggregate: AggregatePlan, event: EventRecord, mapping: EventMapping): JsonNode =
+        if (mapping.tags) taggedBodyOf(aggregate, event, mapping) else bodyOf(event, mapping)
 
     private fun eventOf(aggregate: AggregatePlan, event: EventRecord): EventMapping? =
         aggregate.mapping.events.filter { mapping ->

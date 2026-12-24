@@ -20,11 +20,14 @@ import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.MongoDatabases
+import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.MongoTimeouts
+import me.ahoo.wow.mongo.MongoVerifiedFormats
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotTables
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
@@ -54,8 +57,8 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     private val readPreference: ReadPreference? = null,
     /**
-     * How the store manages its snapshot collections: one that does not (`none`) cannot tell a removed collection,
-     * and its collections are indexed whatever their owner index.
+     * How the store manages its snapshot collections: where it does not (`none`), no maintenance round looks for a
+     * collection removed under its record, so each query does ([refuseRemoved]).
      */
     private val storeDdl: Ddl = Ddl.AUTO,
     /**
@@ -63,6 +66,8 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
      * (`wow.mongo.operation-timeout`).
      */
     operationTimeout: Duration = MongoTimeouts.OPERATION,
+    /** The store's name, which the refusal of a removed collection logs; its type's when none is given. */
+    private val store: String = MongoStoreProvider.TYPE,
 ) : CachedQueryBindings<AggregateType>({ it }) {
     private val database = MongoDatabases.plainDocuments(client.getDatabase(databaseName))
 
@@ -91,10 +96,34 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
         require(key.context == context) { "$key is not in context $context." }
         val collection = collection(key.name)
         return QueryBackendBinding(
-            MongoSnapshotQueryBackend(key, collectionOf(key), options, dispatcher),
+            MongoSnapshotQueryBackend(key, collectionOf(key), options, dispatcher) { refuseRemoved(key) },
             MongoQuerySchemaAdapter(database, collection, dispatcher),
         )
     }
+
+    /**
+     * Refuses a query of [type]'s collection removed under its record, where the store does not manage its collections:
+     * MongoDB fails no query of a missing collection, and a write makes it again without its owner index, so the query
+     * would answer nothing, or what was written since. It reads the record and the index before each query there, on
+     * the primary ([stores]), and writes nothing to the record. Where the store manages them, its maintenance rounds
+     * look instead, and a query costs no more. A registry another version of Wow recorded in its own format is refused
+     * before a record is read from it ([formats]): one read, until it was found readable.
+     */
+    private fun refuseRemoved(type: AggregateType) {
+        if (storeDdl.checks) return
+        formats.check(MongoSnapshotStore.TABLES)
+        val collection = collection(type.name)
+        if (MongoSnapshotTables.removedUnder(stores, collection)) {
+            throw QueryDatasetUnavailableException.snapshotsRemoved(
+                type,
+                store,
+                unmade = "the collection $collection with its index ${MongoSnapshotStore.OWNER_INDEX}",
+            )
+        }
+    }
+
+    /** The registry of the snapshot tables, its format checked before a query reads it under `ddl: none`. */
+    private val formats = MongoVerifiedFormats(stores, MongoSnapshotStore.FORMAT, storeDdl)
 
     /** The `admin` database, whose `$currentOp` shows a build's progress and whose `killOp` ends a waiting one. */
     private val admin = client.getDatabase(ADMIN)
@@ -110,7 +139,7 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
             require(it.context == context) { "${it.collection} is not a snapshot collection of context $context." }
         }
         val collection = collection(aggregate)
-        if (MongoSnapshotTables.removedUnder(stores, collection, storeDdl)) return QueryIndexReport.NONE
+        if (MongoSnapshotTables.removedUnder(stores, collection)) return QueryIndexReport.NONE
         return MongoQueryIndexManagement.manage(builds, admin, options.indexDdl, collection, indexes) {
             MongoSnapshotStore.ensure(stores, context, aggregate)
         }

@@ -24,13 +24,16 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.admin.Admin
+import org.apache.kafka.clients.admin.ListOffsetsOptions
 import org.apache.kafka.clients.admin.ListOffsetsResult
 import org.apache.kafka.clients.admin.ListOffsetsResult.ListOffsetsResultInfo
 import org.apache.kafka.clients.admin.OffsetSpec
 import org.apache.kafka.clients.consumer.MockConsumer
+import org.apache.kafka.common.IsolationLevel
 import org.apache.kafka.common.KafkaFuture
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.TopicAuthorizationException
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.apache.kafka.common.internals.KafkaFutureImpl
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Proxy
@@ -48,6 +51,9 @@ class KafkaTopicOffsetsTest {
     /** The requests made: what each partition was asked for. */
     private val requests = CopyOnWriteArrayList<Map<TopicPartition, OffsetSpec>>()
 
+    /** The options passed to `listOffsets` (null when the 1-arg overload was called). */
+    private val options = CopyOnWriteArrayList<ListOffsetsOptions?>()
+
     /** An [Admin] that answers each partition's offset with [answer], given whether its end is asked. */
     private fun admin(answer: (TopicPartition, Boolean) -> KafkaFuture<ListOffsetsResultInfo>): KafkaTopicAdmin =
         KafkaTopicAdmin(
@@ -56,6 +62,7 @@ class KafkaTopicOffsetsTest {
                 @Suppress("UNCHECKED_CAST")
                 val asked = args[0] as Map<TopicPartition, OffsetSpec>
                 requests += asked
+                options += if (args.size > 1) args[1] as ListOffsetsOptions else null
                 ListOffsetsResult(asked.mapValues { answer(it.key, it.value is OffsetSpec.LatestSpec) })
             } as Admin,
             dispatcher = Dispatchers.IO,
@@ -79,8 +86,30 @@ class KafkaTopicOffsetsTest {
                 .containsExactly(setOf(0, 1, 2), setOf(0, 1, 2))
             requests.map { asked -> asked.values.all { it is OffsetSpec.LatestSpec } }
                 .assert().containsExactly(false, true)
+            options.map { it?.isolationLevel() }.assert()
+                .containsExactly(IsolationLevel.READ_COMMITTED, IsolationLevel.READ_COMMITTED)
             source.close()
             assertThrownBy<IllegalStateException> { runBlocking { source.offsets(TOPIC, listOf(0)) } }
+        }
+
+    @Test
+    fun `single-partition offsets uses admin with read_committed and never holds up another topic (#10555)`(): Unit =
+        runBlocking {
+            val source = source(
+                admin { partition, end ->
+                    if (partition.topic() == TOPIC) KafkaFutureImpl() else at(if (end) 7 else 2)
+                },
+            )
+            withTimeout(10.seconds) {
+                val stuck = async(Dispatchers.Default) { source.offsets(TOPIC, 0) }
+                source.offsets("wow.stock.item.state", 0).assert().isEqualTo(PartitionOffsets.of(2, 7))
+                stuck.isActive.assert().isTrue()
+                stuck.cancel()
+                withTimeoutOrNull(100.milliseconds) { source.offsets(TOPIC, 0) }.assert().isNull()
+            }
+            options.all { it?.isolationLevel() == IsolationLevel.READ_COMMITTED }.assert().isTrue()
+            source.close()
+            assertThrownBy<IllegalStateException> { runBlocking { source.offsets(TOPIC, 0) } }
         }
 
     @Test
@@ -103,6 +132,12 @@ class KafkaTopicOffsetsTest {
         val source = source(admin { partition, _ -> if (partition.partition() == 0) at(0) else refused })
         assertThrownBy<TransportUnavailableException> { runBlocking { source.offsets(TOPIC, listOf(0, 1)) } }
         source.close()
+
+        val unknown = KafkaFutureImpl<ListOffsetsResultInfo>()
+        unknown.completeExceptionally(UnknownTopicOrPartitionException("metadata lagging"))
+        val unknownSource = source(admin { _, _ -> unknown })
+        assertThrownBy<TransportUnavailableException> { runBlocking { unknownSource.offsets(TOPIC, 0) } }
+        unknownSource.close()
     }
 
     @Test

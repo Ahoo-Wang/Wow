@@ -22,13 +22,19 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.postgres.CountedDataSource
 import me.ahoo.wow.postgres.PostgresFixture
+import me.ahoo.wow.postgres.PostgresStore
+import me.ahoo.wow.postgres.PostgresStoreProvider
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.subscription.CheckpointStoreSpec
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import java.sql.Connection
 import java.sql.PreparedStatement
 import kotlin.time.Duration.Companion.seconds
@@ -43,14 +49,14 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
     }
 
     @Test
-    fun `the checkpoint, incarnation and lease tables record their format`() {
+    fun `the checkpoint and lease tables record their format`() {
         // Finding A2-13: a layout change went unnoticed until a statement failed on a missing column.
         store.assert().isNotNull()
         PostgresLeaseStore(PostgresFixture.dataSource).createSchema()
         PostgresFixture.dataSource.connection.use { connection ->
             connection.prepareStatement(
                 "SELECT structure, version FROM wow_format WHERE structure IN " +
-                    "('wow_checkpoint', 'wow_topic_incarnation', 'wow_lease', 'wow_lease_member') ORDER BY structure",
+                    "('wow_checkpoint', 'wow_lease', 'wow_lease_member') ORDER BY structure",
             ).use { query ->
                 query.executeQuery().use { rows ->
                     buildList { while (rows.next()) add(rows.getString(1) to rows.getInt(2)) }
@@ -60,9 +66,50 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
             "wow_checkpoint" to 1,
             "wow_lease" to 1,
             "wow_lease_member" to 1,
-            "wow_topic_incarnation" to 1,
         )
     }
+
+    @ParameterizedTest
+    @EnumSource(Ddl::class)
+    fun `a database that still has the table of topic incarnations and its format record starts and runs as one without`(
+        ddl: Ddl
+    ): Unit =
+        PostgresFixture.isolated("dropped_incarnations").use { pool ->
+            // #10978: earlier versions created wow_topic_incarnation; it stays where it is, and nothing reads it.
+            PostgresCheckpointStore(pool).createSchema()
+            pool.connection.use { connection ->
+                connection.createStatement().use {
+                    it.execute(DROPPED_INCARNATIONS)
+                    it.execute("INSERT INTO wow_format (structure, version) VALUES ('wow_topic_incarnation', 1)")
+                    it.execute("INSERT INTO wow_topic_incarnation VALUES ('svc', 'topic:t', 'i-0', 1)")
+                }
+            }
+
+            repeat(2) { start ->
+                val opened = PostgresStore(StoreConfig("main", PostgresStoreProvider.TYPE, ddl = ddl), pool)
+                val checkpoints = opened.checkpoints
+                opened.createSchemas()
+                val group = CheckpointGroup.of(LeaseGroup.of("svc", "topic:t"), "i-1")
+                runBlocking {
+                    checkpoints.begin(group, listOf(Checkpoint.of("saga", start, 0)))
+                    checkpoints.saveAll(group, listOf(Checkpoint.of("saga", start, 7)))
+                    checkpoints.loadCheckpoint(group, "saga", start).assert().isEqualTo(Checkpoint.of("saga", start, 7))
+                    // The incarnation recorded there alone is none the group has read: only checkpoints tell.
+                    checkpoints.listByIncarnation(group.group).keys.assert().containsExactly("i-1")
+                }
+            }
+            pool.connection.use { connection ->
+                connection.prepareStatement(
+                    "SELECT i.incarnation, i.recorded_at, f.version FROM wow_topic_incarnation AS i, wow_format AS f " +
+                        "WHERE f.structure = 'wow_topic_incarnation'",
+                ).use { query ->
+                    query.executeQuery().use { rows ->
+                        generateSequence { if (rows.next()) rows else null }
+                            .map { Triple(it.getString(1), it.getLong(2), it.getInt(3)) }.toList()
+                    }
+                }
+            }.assert().containsExactly(Triple("i-0", 1L, 1))
+        }
 
     @Test
     fun `a batch of checkpoints is one transaction and one commit`(): Unit = runBlocking {
@@ -77,12 +124,13 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         counted.since(mark).map { it.substringAfterLast("; ").substringBefore(' ') }
             .assert().containsExactly("INSERT", "UPDATE")
         (counted.commits - commits).assert().isEqualTo(1)
-        (0 until 8).map { batched.load(group, "snapshot", it) }.assert().isEqualTo((0 until 8).map { 10L + it })
+        (0 until 8).map { batched.loadCheckpoint(group, "snapshot", it)?.position }
+            .assert().isEqualTo((0 until 8).map { 10L + it })
         // A batch moves positions forward only, in one commit again.
         batched.saveAll(group, listOf(Checkpoint.of("snapshot", 0, 99), Checkpoint.of("snapshot", 1, 5)))
         (counted.commits - commits).assert().isEqualTo(2)
-        batched.load(group, "snapshot", 0).assert().isEqualTo(99L)
-        batched.load(group, "snapshot", 1).assert().isEqualTo(11L)
+        batched.loadCheckpoint(group, "snapshot", 0)?.position.assert().isEqualTo(99L)
+        batched.loadCheckpoint(group, "snapshot", 1)?.position.assert().isEqualTo(11L)
     }
 
     @Test
@@ -96,7 +144,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         batched.saveAll(group, (0 until 64).map { Checkpoint.of("saga", it, 2) })
         counted.since(mark).map { it.substringAfterLast("; ").substringBefore(' ') }
             .assert().containsExactly("INSERT", "UPDATE")
-        (0 until 64).map { batched.load(group, "saga", it) }.assert().allMatch { it == 2L }
+        (0 until 64).map { batched.loadCheckpoint(group, "saga", it)?.position }.assert().allMatch { it == 2L }
     }
 
     @Test
@@ -114,9 +162,9 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
             )
             counted.since(mark).map { it.substringAfterLast("; ").substringBefore(' ') }
                 .assert().containsExactly("INSERT", "UPDATE")
-            batched.load(group, "s", 0).assert().isEqualTo(9L)
-            batched.load(group, "s", 1).assert().isEqualTo(5L)
-            batched.load(group, "s", 2).assert().isEqualTo(4L)
+            batched.loadCheckpoint(group, "s", 0)?.position.assert().isEqualTo(9L)
+            batched.loadCheckpoint(group, "s", 1)?.position.assert().isEqualTo(5L)
+            batched.loadCheckpoint(group, "s", 2)?.position.assert().isEqualTo(4L)
         }
 
     @Test
@@ -124,7 +172,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         // One statement may touch a row once: the batch keeps one row per key, the furthest.
         val group = CheckpointGroup.of(LeaseGroup.of("svc", "twice-${System.nanoTime()}"))
         store.saveAll(group, listOf(Checkpoint.of("s", 0, 7), Checkpoint.of("s", 0, 9), Checkpoint.of("s", 0, 8)))
-        store.load(group, "s", 0).assert().isEqualTo(9L)
+        store.loadCheckpoint(group, "s", 0)?.position.assert().isEqualTo(9L)
     }
 
     @Test
@@ -140,7 +188,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         counted.since(mark).size.assert().isEqualTo(2)
         (counted.commits - commits).assert().isEqualTo(1)
         listOf(0, 1_000, rows - 1).forEach {
-            batched.load(group, "large", it).assert().isEqualTo(it.toLong())
+            batched.loadCheckpoint(group, "large", it)?.position.assert().isEqualTo(it.toLong())
         }
     }
 
@@ -160,7 +208,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
                 async(Dispatchers.IO) { store.saveAll(group, batch) }
             }.awaitAll()
         }
-        keys.map { store.load(group, "order", it) }.assert().allMatch { it == ROUNDS * 2L }
+        keys.map { store.loadCheckpoint(group, "order", it)?.position }.assert().allMatch { it == ROUNDS * 2L }
     }
 
     @Test
@@ -189,8 +237,8 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
                 second.commit()
             }
         }
-        store.load(group, "s", 1).assert().isEqualTo(9L)
-        store.load(group, "s", 2).assert().isEqualTo(9L)
+        store.loadCheckpoint(group, "s", 1)?.position.assert().isEqualTo(9L)
+        store.loadCheckpoint(group, "s", 2)?.position.assert().isEqualTo(9L)
     }
 
     @Test
@@ -208,7 +256,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
             other.commit()
             saving.await()
         }
-        store.load(group, "s", 1).assert().isEqualTo(9L)
+        store.loadCheckpoint(group, "s", 1)?.position.assert().isEqualTo(9L)
     }
 
     /** Whether a checkpoint insert waits on another transaction's row now. */
@@ -232,7 +280,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
             val odd = (0 until KEYS).map { Checkpoint.of("x", it, if (it % 2 == 1) high else high - 2) }
             listOf(even, odd).map { batch -> async(Dispatchers.IO) { store.saveAll(group, batch) } }.awaitAll()
         }
-        (0 until KEYS).map { store.load(group, "x", it) }.assert().allMatch { it == ROUNDS * 2L }
+        (0 until KEYS).map { store.loadCheckpoint(group, "x", it)?.position }.assert().allMatch { it == ROUNDS * 2L }
     }
 
     private fun run(connection: Connection, sql: String, group: CheckpointGroup, rows: List<Checkpoint>) =
@@ -276,6 +324,32 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         ofGroup.findParents("Index Name").single().get("Actual Rows").asInt().assert().isEqualTo(1_280)
     }
 
+    @Test
+    fun `the checkpoints of a lease group by incarnation are one read of the key's prefix, not of other groups'`():
+        Unit = runBlocking {
+        val counted = CountedDataSource(PostgresFixture.dataSource)
+        val base = LeaseGroup.of("svc", "incarnations-${System.nanoTime()}")
+        listOf("", "i-1", "i-2").forEach { incarnation ->
+            store.saveAll(CheckpointGroup.of(base, incarnation), (0 until 8).map { Checkpoint.of("s", it, 1) })
+        }
+        store.saveAll(
+            CheckpointGroup.of(LeaseGroup.of("svc", base.name + "-other"), "i-1"),
+            listOf(Checkpoint.of("s", 0, 1)),
+        )
+        val mark = counted.begin()
+        PostgresCheckpointStore(counted.dataSource).listByIncarnation(base)
+            .mapValues { (_, kept) -> kept.size }.assert().isEqualTo(mapOf("" to 8, "i-1" to 8, "i-2" to 8))
+        counted.since(mark).size.assert().isEqualTo(1)
+
+        val plan = plan(PostgresCheckpointStore.LIST_BY_INCARNATION, base.service, base.name)
+        val scan = plan.findParents("Index Name").single()
+        scan.get("Index Name").asString().assert().isEqualTo("wow_checkpoint__pkey")
+        scan.get("Index Cond").asString().assert().contains("service =").contains("lease_group =")
+        scan.get("Actual Rows").asInt().assert().isEqualTo(24)
+        plan.findValues("Rows Removed by Filter").plus(plan.findValues("Rows Removed by Index Recheck"))
+            .map { it.asInt() }.assert().allMatch { it == 0 }
+    }
+
     /** [group]'s three columns, in key order, as a statement's parameters. */
     private fun columnsOf(group: CheckpointGroup): Array<String> =
         arrayOf(group.group.service, group.group.name, group.incarnation)
@@ -298,6 +372,17 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
 
     private companion object {
         val store by lazy { PostgresCheckpointStore(PostgresFixture.dataSource).also { it.createSchema() } }
+
+        /** The table earlier versions of Wow created, by their own statement. */
+        val DROPPED_INCARNATIONS = """
+            CREATE TABLE IF NOT EXISTS wow_topic_incarnation (
+                service text COLLATE "C" NOT NULL,
+                lease_group text COLLATE "C" NOT NULL,
+                incarnation text COLLATE "C" NOT NULL,
+                recorded_at bigint NOT NULL,
+                CONSTRAINT "wow_topic_incarnation__pkey" PRIMARY KEY (service, lease_group, incarnation)
+            )
+        """.trimIndent()
         const val KEYS = 64
         const val ROUNDS = 40
     }

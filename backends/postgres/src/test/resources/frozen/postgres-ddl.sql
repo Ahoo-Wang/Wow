@@ -174,7 +174,7 @@ CREATE INDEX IF NOT EXISTS "wow_failure_ledger__due" ON "wow_failure_ledger" (se
 
 CREATE INDEX IF NOT EXISTS "wow_failure_ledger__tenant" ON "wow_failure_ledger" (service, subscription_context, subscription, tenant_id, context, aggregate, aggregate_id);
 
--- == checkpoint_and_incarnation ==
+-- == checkpoint ==
 CREATE TABLE IF NOT EXISTS wow_checkpoint (
     service text COLLATE "C" NOT NULL,
     lease_group text COLLATE "C" NOT NULL,
@@ -184,14 +184,6 @@ CREATE TABLE IF NOT EXISTS wow_checkpoint (
     position bigint NOT NULL,
     leader_epoch integer,
     CONSTRAINT "wow_checkpoint__pkey" PRIMARY KEY (service, lease_group, incarnation, subscription, partition)
-);
-
-CREATE TABLE IF NOT EXISTS wow_topic_incarnation (
-    service text COLLATE "C" NOT NULL,
-    lease_group text COLLATE "C" NOT NULL,
-    incarnation text COLLATE "C" NOT NULL,
-    recorded_at bigint NOT NULL,
-    CONSTRAINT "wow_topic_incarnation__pkey" PRIMARY KEY (service, lease_group, incarnation)
 );
 
 -- == lease_and_member ==
@@ -214,5 +206,13 @@ CREATE TABLE IF NOT EXISTS wow_lease_member (
     groups text[] NOT NULL DEFAULT '{}',
     wow_version text,
     CONSTRAINT "wow_lease_member__pkey" PRIMARY KEY (service, membership, node)
+);
+
+-- == database_life ==
+CREATE UNLOGGED TABLE IF NOT EXISTS wow_database_life (
+    id integer NOT NULL,
+    life text COLLATE "C" NOT NULL,
+    CONSTRAINT "wow_database_life__pkey" PRIMARY KEY (id),
+    CONSTRAINT "wow_database_life__one" CHECK (id = 1)
 );
 

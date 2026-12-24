@@ -14,72 +14,24 @@
 package me.ahoo.wow.spi
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.test.asserts.assertThrownBy
 import org.junit.jupiter.api.Test
 
 class DdlTest {
-    private fun run(ddl: Ddl, exists: Boolean): List<String> {
-        val ran = mutableListOf<String>()
-        ddl.apply("The table t", exists = { exists }, create = { ran += "create" }) { ran += "validate" }
-        return ran
-    }
-
     @Test
-    fun `auto should create what is missing and validate what exists`() {
-        run(Ddl.AUTO, exists = false).assert().containsExactly("create")
-        run(Ddl.AUTO, exists = true).assert().containsExactly("validate")
+    fun `auto creates what is missing and checks what exists`() {
         Ddl.AUTO.creates.assert().isTrue()
         Ddl.AUTO.checks.assert().isTrue()
     }
 
     @Test
-    fun `validate should refuse what is missing, naming it, and validate what exists`() {
-        assertThrownBy<IllegalStateException> { run(Ddl.VALIDATE, exists = false) }
-            .hasMessage("The table t does not exist, and the store only validates its schema (ddl validate).")
-        run(Ddl.VALIDATE, exists = true).assert().containsExactly("validate")
+    fun `validate checks what exists and creates nothing`() {
         Ddl.VALIDATE.creates.assert().isFalse()
         Ddl.VALIDATE.checks.assert().isTrue()
     }
 
     @Test
-    fun `none should do nothing`() {
-        run(Ddl.NONE, exists = false).assert().isEmpty()
+    fun `none neither creates nor checks`() {
+        Ddl.NONE.creates.assert().isFalse()
         Ddl.NONE.checks.assert().isFalse()
-    }
-
-    private fun ensure(ddl: Ddl, exists: Boolean): List<String> {
-        val ran = mutableListOf<String>()
-        var created = exists
-        ddl.ensure("The table t", create = {
-            ran += "create"
-            created = true
-        }) {
-            ran += "validate"
-            created
-        }
-        return ran
-    }
-
-    @Test
-    fun `ensure under auto should create idempotently, then validate, without asking whether it exists`() {
-        ensure(Ddl.AUTO, exists = false).assert().containsExactly("create", "validate")
-        ensure(Ddl.AUTO, exists = true).assert().containsExactly("create", "validate")
-        assertThrownBy<IllegalStateException> { Ddl.AUTO.ensure("The table t", create = {}) { false } }
-            .hasMessage("The table t does not exist after its creation.")
-    }
-
-    @Test
-    fun `ensure under validate should validate alone and refuse what is missing, naming it`() {
-        ensure(Ddl.VALIDATE, exists = true).assert().containsExactly("validate")
-        assertThrownBy<IllegalStateException> { ensure(Ddl.VALIDATE, exists = false) }
-            .hasMessage(
-                "The table t does not exist, and the store only validates its schema (ddl validate): create it " +
-                    "first, with ddl auto once or the migration tool.",
-            )
-    }
-
-    @Test
-    fun `ensure under none should do nothing`() {
-        ensure(Ddl.NONE, exists = false).assert().isEmpty()
     }
 }

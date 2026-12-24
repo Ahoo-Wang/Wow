@@ -202,7 +202,14 @@ export function noiseFromHistory(history) {
   return Object.fromEntries(
     suites.map(suite => {
       const all = history.filter(entry => entry.suite === suite);
-      const mode = entryMode(poolOf(all, 1)[0]);
+      // Prefer a newer measurement mode (e.g. clean) over diagnostic/legacy runs
+      // so a one-off diagnostic run after clean runs never flips thresholds back.
+      const nonDiagnostic = all.filter(
+        entry => entryMode(entry) !== 'diagnostic',
+      );
+      const mode = entryMode(
+        poolOf(nonDiagnostic.length > 0 ? nonDiagnostic : all, 1)[0],
+      );
       const pool = poolOf(all.filter(entry => entryMode(entry) === mode));
       const cpus = [
         ...new Set(pool.filter(e => !e.legacy).map(e => e.cpu)),

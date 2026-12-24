@@ -55,35 +55,15 @@ class ClickHouseWarehouseCatalogCacheTest {
         table: String,
         writtenAt: String = "2026-01-01 00:00:00.000",
         access: String = "default",
-        includeAccessColumns: Boolean = false,
-    ): String {
-        val extras = if (includeAccessColumns) {
-            ""","access_attributes":[{"name":"owner","type":"string","multiple":false},""" +
-                """{"name":"salesOwnerId","type":"string","multiple":false}],""" +
-                """"access_policy_mode":"delegated","access_policy_digest":"dig-1","access_policy_rule":"r-1""""
-        } else {
-            ""
-        }
-        return """{"database":"$database","table":"$table","table_uuid":"u-$table","role":"state",""" +
-            """"service":"svc","context":"shop","aggregate":"order","ownership":"tenant",""" +
-            """"tenant_column":"tenant_id","owner_column":"","space_column":"","sensitive":[],""" +
-            """"references":[],"event_revisions":{},"fingerprint":"fp-1","columns_hash":"h-1",""" +
-            """"written_at":"$writtenAt","writer":"sink","access":"$access","declared_paths":[]$extras}"""
-    }
+    ): String = """{"database":"$database","table":"$table","table_uuid":"u-$table","role":"state",""" +
+        """"service":"svc","context":"shop","aggregate":"order","ownership":"tenant",""" +
+        """"tenant_column":"tenant_id","owner_column":"","space_column":"","sensitive":[],""" +
+        """"references":[],"event_revisions":{},"fingerprint":"fp-1","columns_hash":"h-1",""" +
+        """"written_at":"$writtenAt","writer":"sink","access":"$access","declared_paths":[],""" +
+        """"access_attributes":[],"access_policy_mode":"","access_policy_digest":"","access_policy_rule":""}"""
 
     /** Whether [sql] asks what the `wow_catalog` is, which is cached; the tables it speaks of are asked each time. */
     private fun isProbe(sql: String): Boolean = "system." in sql && "'wow_catalog'" in sql
-
-    private fun catalogColumnsBody(migrated: Boolean): String = buildString {
-        appendLine("""{"name":"writer","default_kind":"MATERIALIZED","default_expression":"currentUser()"}""")
-        appendLine("""{"name":"declared_paths","default_kind":"","default_expression":""}""")
-        if (migrated) {
-            appendLine("""{"name":"access_attributes","default_kind":"","default_expression":""}""")
-            appendLine("""{"name":"access_policy_mode","default_kind":"","default_expression":""}""")
-            appendLine("""{"name":"access_policy_digest","default_kind":"","default_expression":""}""")
-            appendLine("""{"name":"access_policy_rule","default_kind":"","default_expression":""}""")
-        }
-    }
 
     @Test
     fun `caches trustworthy wow_catalog per database within TTL and re-checks after expiry`(): Unit = runBlocking {
@@ -367,218 +347,155 @@ class ClickHouseWarehouseCatalogCacheTest {
         queries.count { (sql, _) -> isProbe(sql) && "system.tables" in sql }.assert().isEqualTo(2)
     }
 
+    private fun multiDatabaseWatchRows(): String = listOf(
+        """{"database":"db1","name":"wow_catalog","uuid":"u-cat1","engine":"ReplacingMergeTree","modified":"0","columns":"1","engine_full":""}""",
+        """{"database":"db1","name":"part","uuid":"u-part","engine":"MergeTree","modified":"2026-01-01 00:00:00","columns":"fp-1","engine_full":""}""",
+        """{"database":"db1","name":"whole","uuid":"u-whole","engine":"Distributed","modified":"2026-01-01 00:00:00","columns":"fp-1","engine_full":"Distributed('default', 'db1', 'part')"}""",
+        """{"database":"db1","name":"mv_part","uuid":"u-mv","engine":"MaterializedView","modified":"0","columns":"1","engine_full":""}""",
+        """{"database":"db1","name":".inner.part","uuid":"u-in","engine":"MergeTree","modified":"0","columns":"1","engine_full":""}""",
+        """{"database":"db2","name":"wow_catalog","uuid":"u-cat2","engine":"ReplacingMergeTree","modified":"0","columns":"1","engine_full":""}""",
+        """{"database":"db2","name":"orders","uuid":"u-ord","engine":"MergeTree","modified":"2026-01-01 00:00:00","columns":"fp-2","engine_full":""}""",
+        """{"database":"db3","name":"remote_view","uuid":"u-rem","engine":"Distributed","modified":"2026-01-01 00:00:00","columns":"fp-1","engine_full":"Distributed('default', 'db1', 'part')"}""",
+        """{"database":"db3","name":"unreadable_dist","uuid":"u-unr","engine":"Distributed","modified":"2026-01-01 00:00:00","columns":"fp-1","engine_full":"Distributed('default')"}""",
+        """{"database":"db4","name":"plain","uuid":"u-plain","engine":"MergeTree","modified":"2026-01-01 00:00:00","columns":"fp-4","engine_full":""}""",
+    ).joinToString("\n")
+
     @Test
-    fun `invalidates cached legacy catalog columns when catalogChanges observes a newer written_at`(): Unit =
+    fun `watchSnapshot scans system tables once across all databases without per-database spreads queries`(): Unit =
         runBlocking {
             var nowNanos = 0L
-            var migrated = false
-            var writtenAt = "2026-01-01 00:00:00.000"
-            var access = "policy"
+            var watchRows = multiDatabaseWatchRows()
+            val db1Change = """{"table":"whole","written_at":"2026-01-01 00:00:00.000","rows":"11"}"""
+            val db2Change = """{"table":"orders","written_at":"2026-01-01 00:01:00.000","rows":"22"}"""
             val client = clientOf { sql, params ->
-                val db = params["database"].toString()
                 when {
-                    "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""" + "\n")
+                    "FROM system.tables LEFT JOIN" in sql -> responseOf("$watchRows\n")
                     "SELECT engine FROM system.tables" in sql ->
                         responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
-                    "FROM system.columns" in sql -> responseOf(catalogColumnsBody(migrated))
-                    "max(written_at)" in sql -> responseOf("""{"table":"t1","written_at":"$writtenAt"}""" + "\n")
-                    else -> responseOf(
-                        catalogRowJson(
-                            database = db,
-                            table = params["table"].toString(),
-                            writtenAt = writtenAt,
-                            access = access,
-                            includeAccessColumns = migrated && "access_attributes" in sql,
-                        ) + "\n",
-                    )
+                    "FROM system.columns" in sql ->
+                        responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                    "max(written_at)" in sql -> when (params["database"]) {
+                        "db1" -> responseOf("$db1Change\n")
+                        "db2" -> responseOf("$db2Change\n")
+                        else -> responseOf("")
+                    }
+                    else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
                 }
             }
+            val databases = listOf("db1", "db2", "db3", "db4", "db5")
             val catalog = ClickHouseWarehouseCatalog(
                 client = client,
                 connection = "ch",
-                databases = listOf("db"),
-                metadataTtl = Duration.ofMinutes(5),
+                databases = databases,
+                metadataTtl = Duration.ofSeconds(60),
                 clock = { nowNanos },
             )
 
-            // 1. Initial sync before additive migration caches legacy columns (no access_attributes).
-            catalog.catalogChanges("db").assert().containsEntry("t1", "2026-01-01 00:00:00.000")
-            val legacyRow = catalog.catalogRows("db", "t1").single()
-            legacyRow.accessAttributes.assert().isEmpty()
+            // Warm TRUSTWORTHY for db1 before watching to verify watchSnapshot preserves TRUSTWORTHY.
+            catalog.catalogRows("db1", "part").single().table.assert().isEqualTo("part")
             queries.clear()
 
-            // 2. Unchanged steady-state poll within TTL triggers zero metadata probes.
-            nowNanos += Duration.ofSeconds(30).toNanos()
-            catalog.catalogChanges("db").assert().containsEntry("t1", "2026-01-01 00:00:00.000")
-            queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(0)
+            val snapshots = catalog.watchSnapshot()
+            snapshots.keys.assert().containsExactlyElementsOf(databases)
+            snapshots.getValue("db1").tables.map { it.name }.assert().containsExactly("part", "whole")
+            snapshots.getValue("db1").changes.assert()
+                .containsEntry("whole", "2026-01-01 00:00:00.000|11")
+                .containsEntry("part", "whole=2026-01-01 00:00:00.000|11")
+            snapshots.getValue("db2").changes.assert()
+                .containsEntry("orders", "2026-01-01 00:01:00.000|22")
+            // Cross-database Distributed table in db3 picks up db1.whole's change token even without db3.wow_catalog.
+            snapshots.getValue("db3").changes.assert()
+                .containsEntry("remote_view", "db1.whole=2026-01-01 00:00:00.000|11")
+            snapshots.getValue("db4").tables.map { it.name }.assert().containsExactly("plain")
+            snapshots.getValue("db5").tables.assert().isEmpty()
 
-            // 3. Business service upgrades, adds access_* columns and writes a newer written_at within TTL.
-            migrated = true
-            writtenAt = "2026-01-01 00:01:00.000"
-            nowNanos += Duration.ofSeconds(30).toNanos()
-            catalog.catalogChanges("db").assert().containsEntry("t1", "2026-01-01 00:01:00.000")
-            val migratedRow = catalog.catalogRows("db", "t1").single()
-            migratedRow.accessAttributes.map { it.name }.assert().containsExactly("owner", "salesOwnerId")
-            migratedRow.accessPolicyMode.assert().isEqualTo("delegated")
-            migratedRow.accessPolicyDigest.assert().isEqualTo("dig-1")
-            migratedRow.accessPolicyRule.assert().isEqualTo("r-1")
+            // Exactly 1 system.tables query across all 5 databases, 0 spreads() queries, 0 EXISTS probes, 2 catalogChanges queries.
+            queries.count { (sql, _) -> "system.tables" in sql }.assert().isEqualTo(1)
+            queries.count { (sql, _) -> "WHERE engine = 'Distributed'" in sql }.assert().isEqualTo(0)
+            queries.count { (sql, _) -> "max(written_at)" in sql }.assert().isEqualTo(2)
+            queries.assert().hasSize(3)
             queries.clear()
 
-            // 4. Once all optional columns are cached, later writes within TTL incur zero metadata probes.
-            writtenAt = "2026-01-01 00:02:00.000"
-            nowNanos += Duration.ofSeconds(30).toNanos()
-            catalog.catalogChanges("db").assert().containsEntry("t1", "2026-01-01 00:02:00.000")
-            catalog.catalogRows("db", "t1").single().accessAttributes.map { it.name }
-                .assert().containsExactly("owner", "salesOwnerId")
+            // db1 kept TRUSTWORTHY (no re-probe), db3/db4/db5 cached ABSENT (no queries).
+            catalog.catalogRows("db1", "part").single().table.assert().isEqualTo("part")
+            catalog.catalogRows("db3", "remote_view").assert().isEmpty()
             queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(0)
+            queries.clear()
+
+            // If db1's wow_catalog disappears in a later watchSnapshot, TRUSTWORTHY is replaced with ABSENT immediately.
+            watchRows = """{"database":"db1","name":"part","uuid":"u-part","engine":"MergeTree","modified":"0","columns":"fp-1","engine_full":""}"""
+            catalog.watchSnapshot().getValue("db1").changes.assert().isEmpty()
+            queries.clear()
+            catalog.catalogRows("db1", "part").assert().isEmpty()
+            queries.assert().isEmpty()
+
+            // Empty database list issues zero queries.
+            ClickHouseWarehouseCatalog(client, "ch", emptyList()).watchSnapshot().assert().isEmpty()
+            queries.assert().isEmpty()
         }
 
     @Test
-    fun `refreshes cached legacy catalog columns on direct catalogRows when newer written_at arrives`(): Unit =
-        runBlocking {
-            var migrated = false
-            var writtenAt = "2026-01-01 00:00:00.000"
-            val client = clientOf { sql, params ->
-                val db = params["database"].toString()
-                when {
-                    "SELECT engine FROM system.tables" in sql ->
-                        responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
-                    "FROM system.columns" in sql -> responseOf(catalogColumnsBody(migrated))
-                    else -> responseOf(
-                        catalogRowJson(
-                            database = db,
-                            table = params["table"].toString(),
-                            writtenAt = writtenAt,
-                            access = "policy",
-                            includeAccessColumns = migrated && "access_attributes" in sql,
-                        ) + "\n",
-                    )
-                }
+    fun `catalogRows uses UUID query without system tables subquery when given a valid UUID`(): Unit = runBlocking {
+        val capturedParams = mutableListOf<Map<String, Any>>()
+        val client = clientOf { sql, params ->
+            capturedParams += params
+            when {
+                "SELECT engine FROM system.tables" in sql -> responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
+                "FROM system.columns" in sql ->
+                    responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
             }
-            val catalog = ClickHouseWarehouseCatalog(
-                client = client,
-                connection = "ch",
-                databases = listOf("db"),
-                metadataTtl = Duration.ofMinutes(5),
-                clock = { 0L },
-            )
-
-            // Warm legacy cache directly via catalogRows without catalogChanges.
-            catalog.catalogRows("db", "t1").single().accessAttributes.assert().isEmpty()
-            queries.clear()
-
-            // Same written_at on another unmigrated policy table does not re-probe.
-            catalog.catalogRows("db", "t2").single().accessAttributes.assert().isEmpty()
-            queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(0)
-
-            // Migration + newer written_at within TTL immediately refreshes columns and re-reads with accessAttributes.
-            migrated = true
-            writtenAt = "2026-01-01 00:01:00.000"
-            val upgraded = catalog.catalogRows("db", "t1").single()
-            upgraded.accessAttributes.map { it.name }.assert().containsExactly("owner", "salesOwnerId")
-            upgraded.accessPolicyMode.assert().isEqualTo("delegated")
         }
+        val catalog = ClickHouseWarehouseCatalog(
+            client = client,
+            connection = "ch",
+            databases = listOf("db"),
+            metadataTtl = Duration.ofSeconds(60),
+            clock = { 0L },
+        )
+
+        val uuid = "550e8400-e29b-41d4-a716-446655440000"
+        catalog.catalogRows("db", "t1", uuid).single().table.assert().isEqualTo("t1")
+        val directQuery = queries.last().first
+        directQuery.assert()
+            .contains("c.table_uuid = toUUID({table_uuid:String})")
+            .doesNotContain("system.tables")
+        capturedParams.last()["table_uuid"].assert().isEqualTo(uuid)
+
+        // Non-UUID or null falls back to catalogRowsSql with the system.tables subquery.
+        catalog.catalogRows("db", "t1", "not-a-uuid").single().table.assert().isEqualTo("t1")
+        queries.last().first.assert().contains("SELECT uuid FROM system.tables")
+
+        catalog.catalogRows("db", "t1", null).single().table.assert().isEqualTo("t1")
+        queries.last().first.assert().contains("SELECT uuid FROM system.tables")
+    }
 
     @Test
-    fun `probes once on cached legacy schema when reading a policy row and caches result when still unmigrated`(): Unit =
-        runBlocking {
-            var migrated = false
-            val accessByTable = mutableMapOf("t1" to "default", "t2" to "policy", "t3" to "policy")
-            val client = clientOf { sql, params ->
-                val db = params["database"].toString()
-                val tbl = params["table"]?.toString().orEmpty()
-                when {
-                    "SELECT engine FROM system.tables" in sql ->
-                        responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
-                    "FROM system.columns" in sql -> responseOf(catalogColumnsBody(migrated))
-                    else -> responseOf(
-                        catalogRowJson(
-                            database = db,
-                            table = tbl,
-                            access = accessByTable[tbl] ?: "default",
-                            includeAccessColumns = migrated && "access_attributes" in sql,
-                        ) + "\n",
-                    )
-                }
+    fun `watchSnapshot isolates catalog listing failure per database in both orders`(): Unit = runBlocking {
+        val watchRows = listOf(
+            """{"database":"bad_db","name":"wow_catalog","uuid":"u-c1","engine":"ReplacingMergeTree","modified":"0","columns":"1","engine_full":""}""",
+            """{"database":"bad_db","name":"t_bad","uuid":"u-b1","engine":"MergeTree","modified":"0","columns":"1","engine_full":""}""",
+            """{"database":"good_db","name":"wow_catalog","uuid":"u-c2","engine":"ReplacingMergeTree","modified":"0","columns":"1","engine_full":""}""",
+            """{"database":"good_db","name":"t_good","uuid":"u-g1","engine":"MergeTree","modified":"0","columns":"1","engine_full":""}""",
+        ).joinToString("\n")
+        val client = clientOf { sql, params ->
+            when {
+                "FROM system.tables LEFT JOIN" in sql -> responseOf("$watchRows\n")
+                "max(written_at)" in sql && params["database"] == "bad_db" ->
+                    CompletableFuture.failedFuture(IllegalStateException("ACCESS_DENIED on bad_db.wow_catalog"))
+                "max(written_at)" in sql && params["database"] == "good_db" ->
+                    responseOf("""{"table":"t_good","written_at":"2026-01-01 00:00:00.000","rows":"9"}""" + "\n")
+                else -> responseOf("")
             }
-            val catalog = ClickHouseWarehouseCatalog(
-                client = client,
-                connection = "ch",
-                databases = listOf("db"),
-                metadataTtl = Duration.ofMinutes(5),
-                clock = { 0L },
-            )
-
-            // Warm legacy cache on a default-access table.
-            catalog.catalogRows("db", "t1").single().access.assert().isEqualTo("default")
-            queries.clear()
-
-            // First policy row on an unmigrated DB triggers one metadata refresh, sees still legacy, and avoids re-reading.
-            catalog.catalogRows("db", "t2").single().accessAttributes.assert().isEmpty()
-            queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(2)
-            queries.count { (sql, _) -> "FROM `db`.wow_catalog WHERE" in sql && "table_uuid" in sql }.assert().isEqualTo(
-                1
-            )
-            queries.clear()
-
-            // Second policy row on the same unmigrated DB with same written_at triggers zero extra probes.
-            catalog.catalogRows("db", "t3").single().accessAttributes.assert().isEmpty()
-            queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(0)
-
-            // Fresh instance: warm default-access legacy cache, migrate without changing written_at, then read policy row.
-            val catalog2 = ClickHouseWarehouseCatalog(
-                client = client,
-                connection = "ch",
-                databases = listOf("db"),
-                metadataTtl = Duration.ofMinutes(5),
-                clock = { 0L },
-            )
-            catalog2.catalogRows("db", "t1").single().access.assert().isEqualTo("default")
-            migrated = true
-            val row = catalog2.catalogRows("db", "t2").single()
-            row.accessAttributes.map { it.name }.assert().containsExactly("owner", "salesOwnerId")
-            row.accessPolicyMode.assert().isEqualTo("delegated")
         }
-
-    @Test
-    fun `first catalogChanges after cold catalogRows invalidates legacy cache when written_at advanced`(): Unit =
-        runBlocking {
-            var migrated = false
-            var writtenAt = "2026-01-01 00:00:00.000"
-            val client = clientOf { sql, params ->
-                val db = params["database"].toString()
-                when {
-                    "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""" + "\n")
-                    "SELECT engine FROM system.tables" in sql ->
-                        responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
-                    "FROM system.columns" in sql -> responseOf(catalogColumnsBody(migrated))
-                    "max(written_at)" in sql -> responseOf("""{"table":"t1","written_at":"$writtenAt"}""" + "\n")
-                    else -> responseOf(
-                        catalogRowJson(
-                            database = db,
-                            table = params["table"].toString(),
-                            writtenAt = writtenAt,
-                            access = "default",
-                            includeAccessColumns = migrated && "access_attributes" in sql,
-                        ) + "\n",
-                    )
-                }
-            }
-            val catalog = ClickHouseWarehouseCatalog(
-                client = client,
-                connection = "ch",
-                databases = listOf("db"),
-                metadataTtl = Duration.ofMinutes(5),
-                clock = { 0L },
-            )
-
-            // Cold catalogRows warms legacy cache before catalogChanges has ever been called.
-            catalog.catalogRows("db", "t1").single().accessPolicyMode.assert().isEmpty()
-
-            // Migration adds access_* columns and advances written_at.
-            migrated = true
-            writtenAt = "2026-01-01 00:01:00.000"
-            catalog.catalogChanges("db").assert().containsEntry("t1", "2026-01-01 00:01:00.000")
-            catalog.catalogRows("db", "t1").single().accessPolicyMode.assert().isEqualTo("delegated")
+        for (order in listOf(listOf("bad_db", "good_db"), listOf("good_db", "bad_db"))) {
+            val catalog = ClickHouseWarehouseCatalog(client, "ch", order)
+            val snapshots = catalog.watchSnapshot()
+            snapshots.getValue("bad_db").failure.assert().isNotNull()
+            snapshots.getValue("good_db").failure.assert().isNull()
+            snapshots.getValue("good_db").tables.map { it.name }.assert().containsExactly("t_good")
+            snapshots.getValue("good_db").changes.assert()
+                .containsEntry("t_good", "2026-01-01 00:00:00.000|9")
         }
+    }
 }

@@ -24,6 +24,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.postgres.PostgresBatches
+import me.ahoo.wow.postgres.PostgresEnsuredTables
 import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
@@ -40,7 +41,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.schema.EnsuredOnce
+import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -114,7 +115,7 @@ class PostgresSnapshotStore(
      */
     override val catchUpWritesInFlight: Int get() = catchUpOf(dataSource.maximumPoolSize(), writesInFlight)
 
-    private val created = EnsuredOnce<String, PostgresSnapshotTables>()
+    private val created = PostgresEnsuredTables<String, PostgresSnapshotTables>()
 
     /** The aggregate types whose table was removed under its record: served no more ([SnapshotTable.removed]). */
     private val removed = PostgresRemovedTables(dataSource, context, ddl, store, ::tables)
@@ -135,21 +136,14 @@ class PostgresSnapshotStore(
 
     /**
      * The tables of [aggregateName], created on [connection] when this store has not yet made sure they are: once,
-     * however many first uses ask at once ([EnsuredOnce]).
+     * however many first uses ask at once ([PostgresEnsuredTables]). Under `ddl: none` tables that do not exist yet are
+     * not remembered, so their format is checked once they do.
      */
     private fun tables(connection: Connection, aggregateName: String): PostgresSnapshotTables =
-        created.get(aggregateName) {
-            PostgresSnapshotTables(context, aggregateName).also { tables ->
-                // The registry first, with its columns: the check below reads them.
-                tables.registry(connection, ddl)
-                // A table missing under its record was removed, and is not created again.
-                if (ddl.checks && tables.removedUnder(connection, store)) {
-                    removed.found(aggregateName)
-                    return@also
-                }
-                tables.schema(connection, ddl)
-            }
-        }
+        created.getIfPresent(aggregateName) {
+            PostgresSnapshotTables(context, aggregateName)
+                .takeIf { it.ensure(connection, ddl, store) { removed.found(aggregateName) } }
+        } ?: PostgresSnapshotTables(context, aggregateName)
 
     /**
      * [failure], making sure of one aggregate type's tables in a batch ([saveAll]), translated ([PostgresFailures]), as
@@ -215,11 +209,11 @@ class PostgresSnapshotStore(
      * snapshots go to all on this one store ([me.ahoo.wow.spi.store.CoveredSnapshots]). Then the snapshots are its log
      * folded, and the subscription saves the checkpoint covering them, which waits for its own flush, only after they
      * are written. The WAL being written in order, that flush carries them, as any append's does, or the WAL writer's
-     * after `wal_writer_delay`. A crash of PostgreSQL loses at most the snapshots after the last durable checkpoint,
-     * which the subscription then takes again and writes again; meanwhile a load replays more of the log. Waiting for
-     * the flush there too doubled a command's WAL flushes, its append's and its snapshot's. PostgreSQL flushes one at a
-     * time, so on a disk whose flushes take half a millisecond a node at a thousand commands a second spent more than a
-     * second of flushing a second, and its commits queued.
+     * after `wal_writer_delay`. Waiting for the flush there too doubled a command's WAL flushes, its append's and its
+     * snapshot's. PostgreSQL flushes one at a time, so on a disk whose flushes take half a millisecond a node at a
+     * thousand commands a second spent more than a second of flushing a second, and its commits queued. A crash loses
+     * at most the snapshots past the last durable checkpoint; the subscription writes them again, on a node that lives
+     * on too ([me.ahoo.wow.postgres.subscription.PostgresDatabaseLife]). Meanwhile a load replays more of the log.
      *
      * A store not covered commits as any write, waiting for its flush. A checkpoint durable elsewhere, in another
      * database or backend, would otherwise cover snapshots this one could lose with nothing to write them again, and
@@ -504,6 +498,11 @@ class PostgresSnapshotStore(
         save.setNullableString(offset + 13, snapshot.firstOperator?.let(PostgresOperators::encode))
         save.setNullableString(offset + 14, snapshot.schedules.takeIf { it.isNotEmpty() }?.let(::encodeSchedules))
         save.setInt(offset + 15, snapshot.stateRevision)
+        if (snapshot.incomplete) {
+            save.setInt(offset + 16, snapshot.version)
+        } else {
+            save.setNull(offset + 16, Types.INTEGER)
+        }
     }
 
     /** [snapshots] as one array per column, in their order ([PostgresSnapshotTables.saveRowsArrays]). */
@@ -524,6 +523,7 @@ class PostgresSnapshotStore(
         val firstOperators = arrayOfNulls<String>(size)
         val schedules = arrayOfNulls<String>(size)
         val stateRevisions = arrayOfNulls<Int>(size)
+        val staleVersions = arrayOfNulls<Int>(size)
         for (i in 0 until size) {
             val snapshot = snapshots[i]
             val ref = snapshot.ref
@@ -542,6 +542,7 @@ class PostgresSnapshotStore(
             firstOperators[i] = snapshot.firstOperator?.let(PostgresOperators::encode)
             schedules[i] = snapshot.schedules.takeIf { it.isNotEmpty() }?.let(::encodeSchedules)
             stateRevisions[i] = snapshot.stateRevision
+            staleVersions[i] = snapshot.version.takeIf { snapshot.incomplete }
         }
         save.setArray(1, connection.createArrayOf("text", tenantIds))
         save.setArray(2, connection.createArrayOf("text", aggregateIds))
@@ -558,6 +559,7 @@ class PostgresSnapshotStore(
         save.setArray(13, connection.createArrayOf("text", firstOperators))
         save.setArray(14, connection.createArrayOf("text", schedules))
         save.setArray(15, connection.createArrayOf("int4", stateRevisions))
+        save.setArray(16, connection.createArrayOf("int4", staleVersions))
     }
 
     override suspend fun markStale(ref: AggregateRef): Boolean = dispatcher.jdbc {
@@ -571,44 +573,20 @@ class PostgresSnapshotStore(
         }
     }
 
+    /** Each step a dispatcher call and a connection of its own, so a node that stops waits for one step only. */
     override suspend fun pending(
         type: AggregateType,
         revision: Int,
         after: AggregateRef?,
         limit: Int,
-    ): List<AggregateRef> = dispatcher.jdbc {
-        require(type.context == context) { "$type is not in context $context." }
-        require(limit >= 1) { "A page holds at least one ref." }
-        removed.unless(type.name, emptyList()) { connection, tables ->
-            pendingIn(connection, tables, type, revision, after, limit)
+    ): List<AggregateRef> = PendingSnapshots.scan(after, limit) { last, keys ->
+        dispatcher.jdbc {
+            require(type.context == context) { "$type is not in context $context." }
+            removed.unless(type.name, null) { connection, tables ->
+                tables.pendingStep(connection, type, revision, last, keys)
+            }
         }
     }
-
-    private fun pendingIn(
-        connection: Connection,
-        tables: PostgresSnapshotTables,
-        type: AggregateType,
-        revision: Int,
-        after: AggregateRef?,
-        limit: Int,
-    ): List<AggregateRef> =
-        connection.prepareStatement(if (after == null) tables.pendingFirst else tables.pendingAfter).use { query ->
-            query.setInt(1, revision)
-            if (after == null) {
-                query.setInt(2, limit)
-            } else {
-                query.setString(2, after.tenantId)
-                query.setString(3, after.id)
-                query.setInt(4, limit)
-            }
-            query.executeQuery().use { rows ->
-                buildList {
-                    while (rows.next()) {
-                        add(type.ref(rows.getString(1), rows.getString(2)))
-                    }
-                }
-            }
-        }
 
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }

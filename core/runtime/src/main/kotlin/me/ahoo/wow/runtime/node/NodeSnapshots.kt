@@ -19,6 +19,7 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.snapshot.SnapshotAssembly
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
+import me.ahoo.wow.runtime.snapshot.SnapshotRefreshes
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.Observer
@@ -27,7 +28,7 @@ import me.ahoo.wow.spi.observation.Observer
 internal class NodeSnapshots(
     private val manifest: Manifest,
     private val observer: Observer = Observer.NONE,
-    /** How the backfills' rebuilds replay the log: the node's gate. */
+    /** How the backfills' rebuilds and the refreshes of single snapshots replay the log: the node's gate. */
     private val gate: ReplayGate,
 ) {
     /**
@@ -54,7 +55,10 @@ internal class NodeSnapshots(
         }
     }
 
-    /** The snapshot parts of [context]: its targets and the [models] whose snapshots it keeps. */
+    /**
+     * The snapshot parts of [context]: its targets and the [models] whose snapshots it keeps, those of the [refreshes]
+     * the [kernel] offers written again.
+     */
     fun assembly(
         context: String,
         models: List<AggregateModel<*>>,
@@ -62,9 +66,10 @@ internal class NodeSnapshots(
         kernel: Kernel,
         log: EventLog,
         codec: EventCodec,
+        refreshes: SnapshotRefreshes,
     ): SnapshotAssembly {
         val targets = backends.snapshots
         val snapshotted = if (targets == null) emptyList() else models.filter { enabled(it) }
-        return SnapshotAssembly(context, targets, snapshotted, kernel, log, codec, observer, gate)
+        return SnapshotAssembly(context, targets, snapshotted, kernel, log, codec, observer, gate, refreshes)
     }
 }

@@ -108,6 +108,7 @@ class GovernedDatasetAccessTest {
                 ownerColumn = "owner_id",
                 spaceColumn = "space_id",
                 sensitivity = sensitivity,
+                describedColumns = baseColumns + accessCols + extraColumns,
             ),
         )
     }

@@ -18,7 +18,6 @@ import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -79,7 +78,7 @@ class PostgresAppendTimeoutTest : PostgresLogFixtures() {
             val stream = stream("held", 1)
             val began = TimeSource.Monotonic.markNow()
             whileLocked {
-                assertThrownBy<StorageUnavailableException> { runBlocking { log.append(stream) } }
+                runBlocking { log.append(stream) }.unwritten<StorageUnavailableException>().assert()
                     .rootCause().hasMessageStartingWith(CANCELLED)
                 // Within the bound and the server's margin, not the operation timeout's 30 seconds.
                 began.elapsedNow().assert().isLessThan(WITHIN)
@@ -98,9 +97,12 @@ class PostgresAppendTimeoutTest : PostgresLogFixtures() {
             streams.map { Partitioner.partitionOf(it.ref, PARTITIONS) }.distinct().size.assert().isGreaterThan(1)
             val began = TimeSource.Monotonic.markNow()
             whileLocked {
-                assertThrownBy<StorageUnavailableException> {
-                    runBlocking { log.appendAll(streams.map { Append.of(it) }) }
-                }.rootCause().hasMessageStartingWith(CANCELLED)
+                val outcomes = runBlocking { log.appendAll(streams.map { Append.of(it) }) }
+                outcomes.size.assert().isEqualTo(ACROSS)
+                outcomes.forEach {
+                    it.unwritten<StorageUnavailableException>().assert()
+                        .rootCause().hasMessageStartingWith(CANCELLED)
+                }
                 began.elapsedNow().assert().isLessThan(WITHIN)
             }
             log.committed(*streams.toTypedArray()).assert().isEmpty()
@@ -117,7 +119,7 @@ class PostgresAppendTimeoutTest : PostgresLogFixtures() {
                 Thread.sleep(BOUND.inWholeMilliseconds + HELD_PAST_MILLIS)
                 held.close()
             }
-            assertThrownBy<StorageUnavailableException> { runBlocking { log.append(stream) } }
+            log.append(stream).unwritten<StorageUnavailableException>().assert()
                 .hasRootCauseMessage("The append-timeout of 1000ms passed before the append was sent.")
             release.join()
             log.committed(stream).assert().isEmpty()

@@ -41,8 +41,9 @@ class ClickHouseStatementsStreamingTest {
         val captured = CopyOnWriteArrayList<CapturedInsert>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
+            val query = exchange.requestURI.rawQuery.orEmpty()
             val body = exchange.requestBody.use { it.readAllBytes().toString(Charsets.UTF_8) }
-            captured += CapturedInsert(exchange.requestURI.rawQuery.orEmpty(), body)
+            if ("insert_deduplication_token=" in query) captured += CapturedInsert(query, body)
             exchange.responseHeaders.add("X-ClickHouse-Summary", """{"written_rows":"1"}""")
             exchange.sendResponseHeaders(200, 0)
             exchange.responseBody.close()
@@ -87,6 +88,7 @@ class ClickHouseStatementsStreamingTest {
                         .contains("insert_deduplication_token=")
                         .contains("${ClientStatements.DEDUPLICATE_VIEWS}=1")
                         .contains("${ClientStatements.INSERT_DISTRIBUTED_SYNC}=1")
+                        .contains("${ClientStatements.WAIT_FOR_ASYNC_INSERT}=1")
                         .contains("${ClientStatements.MAX_PARTITIONS}=0")
                         .contains("${ClientStatements.SKIP_UNKNOWN_FIELDS}=0")
                         .contains("${ClientStatements.IGNORE_UNKNOWN_TUPLE_KEYS}=0")

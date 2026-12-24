@@ -320,6 +320,7 @@ class DatasetBinderTest {
                             me.ahoo.wow.analytics.catalog.api.source.SourceReference("state.cardId", "pay", "card"),
                         ),
                         declaredPaths = listOf("state.cardId"),
+                        describedColumns = wow.columns + SourceColumn("aggregate_id", "String"),
                     ),
                 )
             }
@@ -421,6 +422,7 @@ class DatasetBinderTest {
                     tenantColumn = "tenant_id",
                     ownerColumn = "owner_id",
                     spaceColumn = "space_id",
+                    describedColumns = baseColumns + extraColumns,
                 ),
             )
         }

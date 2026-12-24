@@ -57,8 +57,9 @@ import kotlin.reflect.KClass
  *   but its surroundings' (a downstream the handler calls that is down): the subscription pauses the whole partition
  *   and retries until it is back, spending no aggregate's budget and parking none. When several lists hold a class the
  *   failure is an instance of, the nearest one in its class hierarchy decides; on a tie, [recoverable], then
- *   [systemic]. A class no list holds is classified by the classifiers (the SPI's `FailureClassifier`: the
- *   application's, then the modules' on the classpath), else retried within the budget. A handler's own lists replace
+ *   [systemic]. Wow's own failures are classified before these lists. A class no list holds is classified by the
+ *   classifiers (the SPI's `FailureClassifier`: the application's, then the modules' on the classpath), else retried
+ *   within the budget. A handler's own lists replace
  *   its processor's. A handler may also throw `me.ahoo.wow.api.subscribe.UnrecoverableHandlingException` to park the
  *   aggregate at once. The host's configuration classifies nothing: these lists are the handler's.
  *

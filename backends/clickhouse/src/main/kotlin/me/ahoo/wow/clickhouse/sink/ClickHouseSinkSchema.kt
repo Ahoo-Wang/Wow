@@ -333,11 +333,22 @@ class ClickHouseSinkSchema(
         /** The format of the Sink's tables and views; raised only by an incompatible change of them. */
         const val FORMAT: Int = 1
 
+        private const val FORMAT_PREFIX: String = "wow-sink-format:"
+
         /** What the comment of each of the Sink's tables and views says: their [FORMAT]. */
-        const val FORMAT_COMMENT: String = "wow-sink-format:$FORMAT"
+        const val FORMAT_COMMENT: String = "$FORMAT_PREFIX$FORMAT"
 
         /** Whether a table's or view's [comment] says it is of the Sink's [FORMAT], among its words. */
         fun hasFormat(comment: String?): Boolean = comment?.split(' ')?.contains(FORMAT_COMMENT) == true
+
+        /**
+         * The format number a table's or view's [comment] declares after `wow-sink-format:`, among its whitespace-
+         * separated words, or null when the comment declares no format.
+         */
+        internal fun formatOf(comment: String?): String? =
+            comment?.split(' ', '\t', '\n', '\r')
+                ?.firstOrNull { it.startsWith(FORMAT_PREFIX) && it.length > FORMAT_PREFIX.length }
+                ?.removePrefix(FORMAT_PREFIX)
 
         /** The columns of the base table, one row per commit ([ClickHouseRows]). */
         val BASE_COLUMNS: List<ClickHouseColumn> = listOf(
@@ -363,9 +374,9 @@ class ClickHouseSinkSchema(
             ClickHouseColumn("state", "String"),
             ClickHouseColumn("schema_fingerprint", "String"),
             ClickHouseColumn("state_numbers", "Map(String, String)"),
-            // The version the access attributes are of; 0 for a row of a Sink that did not record it, and for one
-            // without attributes. No access attribute's column takes the name: an attribute's has no `_`.
-            ClickHouseColumn("access_as_of", "UInt32", added = "0"),
+            // The version the access attributes are of; 0 for a row without attributes. No access attribute's column
+            // takes the name: an attribute's has no `_`.
+            ClickHouseColumn("access_as_of", "UInt32"),
         )
 
         /**
@@ -388,7 +399,7 @@ class ClickHouseSinkSchema(
             "${identifier(column.name)} ${column.type}" + CODECS[column.name]?.let { " CODEC($it)" }.orEmpty()
 
         /** Whether the row is an access stamp's ([ClickHouseAccessStamps]) rather than its commit's. */
-        private val STATE_ONLY: ClickHouseColumn = ClickHouseColumn("access_is_stamp", "Bool", added = "false")
+        private val STATE_ONLY: ClickHouseColumn = ClickHouseColumn("access_is_stamp", "Bool")
 
         /** The columns only the history keeps: `_state` has the others. */
         private val HISTORY_ONLY = setOf("headers", "events")
@@ -464,18 +475,14 @@ class ClickHouseSinkSchema(
         /** The name of [type]'s `_state_flat` view, reading `_state FINAL` with access and flat columns. */
         fun stateFlatOf(type: AggregateType): String = nameOf(type, STATE_FLAT)
 
+        /** The name of [type]'s `_state_events` history table. */
+        internal fun stateEventsOf(type: AggregateType): String = nameOf(type, STATE_EVENTS)
+
+        /** The name of [type]'s `_state_mv` materialized view. */
+        internal fun stateViewOf(type: AggregateType): String = nameOf(type, STATE_MV)
+
         /** The names of every table and view of [type], whether it keeps its history or not. */
         fun namesOf(type: AggregateType): List<String> = SUFFIXES.map { nameOf(type, it) }
-
-        /**
-         * The names a release candidate's Sink gave [type]'s tables and views, the parts and the suffix joined with one
-         * `_` (`<ctx>_<agg>_state_events`), each with the name it has now, in [namesOf]' order: what a Sink finds left
-         * in its database from before the names it writes ([FormerTables]).
-         */
-        fun formerNamesOf(type: AggregateType): Map<String, String> {
-            val prefix = NameRules.storagePart(type.context) + "_" + NameRules.storagePart(type.name)
-            return SUFFIXES.associate { "${prefix}_$it" to nameOf(type, it) }
-        }
 
         /**
          * The tables and views that several of [types] would share; empty when there is none, else by name, each with

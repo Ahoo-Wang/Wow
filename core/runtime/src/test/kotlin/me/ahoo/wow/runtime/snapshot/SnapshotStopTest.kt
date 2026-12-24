@@ -20,6 +20,8 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -104,7 +106,7 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
         withTimeout(10.seconds) { stopping.await() }
         val prefix = writtenPrefix()
         prefix.assert().isLessThan(WINDOW.toLong())
-        checkpoints.load(testGroup("shop"), small.subscription.name, 0).assert().isEqualTo(prefix)
+        checkpoints.loadCheckpoint(testGroup("shop"), small.subscription.name, 0)?.position.assert().isEqualTo(prefix)
     }
 
     @Test
@@ -129,6 +131,27 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
         next.start(setOf(0))
         eventually { ids().all { store.load(ref(it)) != null } }
         ids().forEach { store.load(ref(it))!!.version.assert().isEqualTo(1) }
+    }
+
+    @Test
+    fun `a partition whose stop was cancelled midway saves again once it is read again`(): Unit = runBlocking {
+        // What makes it certain: the store holds the writes in flight, so the stop, which has given up the saves that
+        // wait behind them, waits for those handlings, up to 60 s, and is cancelled there: before it tells the
+        // subscription that the partition stopped, which is what lets its saves in again.
+        val gate = CompletableDeferred<Unit>().also { store.gate = it }
+        val runtime = snapshotRuntime()
+        runtime.start(setOf(0))
+        commitAll()
+        eventually { runtime.positions().single().inFlight == WINDOW }
+        eventually { small.writesWaiting > 0 }
+        val stopping = launch(Dispatchers.Default) { runtime.stopPartition(0) }
+        eventually { small.writesWaiting == 0 }
+        stopping.cancelAndJoin()
+        store.gate = null
+        gate.complete(Unit)
+        writtenPrefix().assert().isLessThan(WINDOW.toLong())
+        runtime.startPartition(0)
+        eventually { ids().all { store.load(ref(it)) != null } }
     }
 
     @Test

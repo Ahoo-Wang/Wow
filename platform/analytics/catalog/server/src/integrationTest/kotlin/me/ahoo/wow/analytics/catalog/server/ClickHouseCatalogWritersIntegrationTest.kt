@@ -63,7 +63,11 @@ class ClickHouseCatalogWritersIntegrationTest {
                 "`sensitive` Array(Tuple(path String, level String, mask String, event String, revision UInt32)), " +
                 "`references` Array(Tuple(path String, context String, aggregate String)), " +
                 "`event_revisions` Map(String, UInt32), `fingerprint` String, `columns_hash` String, " +
+                "`columns` Array(Tuple(name String, type String)), " +
                 "`access` LowCardinality(String), `declared_paths` Array(String), " +
+                "`access_attributes` Array(Tuple(name String, type String, multiple Bool)), " +
+                "`access_policy_mode` LowCardinality(String), `access_policy_digest` String, " +
+                "`access_policy_rule` String, " +
                 "`written_at` DateTime64(3, 'UTC') DEFAULT now64(3), `writer` String MATERIALIZED currentUser()) " +
                 "ENGINE = ReplacingMergeTree(written_at) ORDER BY ($key)",
         )

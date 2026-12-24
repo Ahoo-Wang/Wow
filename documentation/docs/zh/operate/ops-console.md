@@ -28,7 +28,7 @@ sequenceDiagram
 
 - **台账及其重试都留在它的服务里。** 停放必须和它旁边的检查点一样可靠，所以每个服务把失败台账保存在自己的存储里，并自己重试停放的聚合，不论是否部署了 ops 服务。拥有条目所在分区的节点每 10 秒查找到期的重试（`wow.subscription.parked.scan-interval`）。一个条目默认重试 10 次（`max-retries`），第一次在失败 3 分钟后（`initial-backoff`），之后每次间隔是前一次的两倍。一次重试认领它的条目 2 分钟（`claim-ttl`），使别的节点（例如分区的下一个所有者）在此期间不会再次开始它；认领并不取消任何东西。某个订阅自己的取值写在 `wow.subscriptions.[<context>.<processor.function>].parked.*` 下（[停放的聚合](../guide/failures#parked-aggregates)）。ops 服务什么也不重试：它汇总每个服务的停放条目，是运维人员对它们执行操作的地方，不是失败存放的地方。
 - **服务发布它们的台账。** 服务在停放时、重试用尽时、运维人员对条目执行操作之后，以及每 30 秒一次的扫描中（`wow.ops.publish.interval`），把每个条目作为命令发给 ops 上下文，所以 ops 服务在故障之后能追上来。ops 服务部署后，服务会自行开始发布：`wow.ops.publish.enabled` 取默认的 `auto` 时，只要它的主题传输（Kafka，或开发中的内存主题）上存在 ops 命令主题（由 ops 服务创建）就发布，并在启动时和每个 `wow.kafka.topics.partition-refresh-interval`（30 秒）检查一次。开始时它记录 `ops takes the failure ledger now: <service> publishes it (the ops publication).`，主题消失时记录 `ops does not take the failure ledger: <service> stops publishing it.`。没有传输时，`auto` 什么也不发布；`true` 不论检查结果都发布，没有传输时拒绝启动；`false` 从不发布。
-- **ops 从不自己动手。** 运维人员的操作记录在条目上，由 ops 的 Saga 以台账的系统命令 `wow.ledger.*` 之一，发到所属服务的命令主题上。所属服务在自己的台账上执行它，并记录结果。在此之前条目显示这个操作已提出：直到服务再次发布这个条目（即操作之后的样子，无论有没有变化），或拒绝这个操作。对服务已不再持有的停放所做的操作，只对那一次停放答复为已解决，所以 ops 服务持有的更晚的停放保持未解决。发布台账的服务会自行从命令主题接收这些命令，即使它在那里不接收任何其他命令（`wow.kafka.command-intake.enabled` 关闭）：它的订阅 `wow.ledger.commands` 只执行台账的命令，从主题末尾开始读取。它只接受来自 `wow.ops.publish.context` 所指上下文（默认为 `ops`）的 Saga 的这些命令，对其他来源会发出警告。
+- **ops 从不自己动手。** 运维人员的操作记录在条目上，由 ops 的 Saga 以台账的系统命令 `wow.ledger.*` 之一，发到所属服务的命令主题上。所属服务在自己的台账上执行它，并记录结果。在此之前条目显示这个操作已提出：直到服务再次发布这个条目（即操作之后的样子，无论有没有变化），或拒绝这个操作。对服务已不再持有的停放所做的操作，只对那一次停放答复为已解决，所以 ops 服务持有的更晚的停放保持未解决。发布台账的服务只要在启动时其命令主题已存在且分区数与日志一致，就会自行从命令主题接收这些命令，即使它在那里不接收任何其他命令（`wow.kafka.command-intake.enabled` 关闭）：它的订阅 `wow.ledger.commands` 只执行台账的命令，从主题末尾开始读取（若节点启动时主题缺失或分区数不符，创建或修好主题后需重启节点，并重发之前发出的操作）。它只接受来自 `wow.ops.publish.context` 所指上下文（默认为 `ops`）的 Saga 的这些命令，对其他来源会发出警告。
 - **服务同步它们的静态拓扑。** 启动时，每个服务通过 ops 服务的内部 HTTP 端口（`POST /<opsContext>/topology/<contextName>/sync-topology`）把其 `Manifest` 中的每个限界上下文（聚合、命令、事件、处理器以及跨上下文协作声明）异步同步给 ops 服务，不阻塞节点就绪。瞬态失败按指数退避重试（`wow.ops.topology.initial-backoff`，默认 5 秒，最高至 `wow.ops.topology.max-backoff`，默认 60 秒；单次请求超时 `wow.ops.topology.timeout`，默认 5 秒），不可重试的 4xx 响应只记录一次日志且不再重试。`wow.ops.topology.enabled` 取默认的 `auto` 时，如果配置了 `wow.ops.topology.url` 就同步到该地址；本节点自身承载 ops 上下文（`wow.ops.topology.context`，默认为 `ops`）时同步到自身；否则通过节点的对端发现解析 ops 端点（`wow.peers.<context>.url`、类路径上的契约、配置了 `wow.ops.topology.service` 时通过 `wow.peer.discovery=dns` 进行 SRV 查找，或自定义 `EndpointResolver`）。`wow.ops.topology.service` 默认未设置，这样未部署 ops 服务的节点不会探测 `ops-service` 的 DNS；未引入 ops 契约时可设置 `wow.ops.topology.service: ops-service` 以开启 DNS 发现。没有任何目标时，`auto` 什么也不同步；`true` 要求已配置地址或存在可发现的 ops 端点（除非本节点自身承载 ops 上下文），否则拒绝启动；`false` 从不同步。
 
 ops 服务里的每个条目，是一个订阅里的一个停放的聚合，带有它的状态：
@@ -46,10 +46,10 @@ ops 服务是一个运行在 MongoDB 和 Kafka（或 PostgreSQL）上、位于 C
 
 1. 构建包含控制台的镜像，或使用已发布的镜像。
 2. 准备 MongoDB 和 Kafka；改用 PostgreSQL 时，在 `values.yaml` 之后再传 `values-postgres.yaml`。
-3. 创建 ops 上下文拥有的主题：`wow.ops.commands`、`wow.ops.receipts`、`wow.ops.parked.state` 和 `wow.ops.topology.state`。命令主题的分区数与 ops 上下文的日志完全相同。
+3. 创建 ops 上下文拥有的主题：`wow.ops.commands`、`wow.ops.receipts`、`wow.ops.parked.state` 和 `wow.ops.topology.state`，每个主题的副本因子至少为 3 且 `min.insync.replicas=2`（[Kafka › 持久性](./kafka#durability)）。命令主题的分区数与 ops 上下文的日志完全相同。
 4. 把 CoSec 网关放在前面，让控制台和 ops 路由都经过它：网关校验每个运维人员的访问令牌，服务读取网关转发的身份（`CoSec-Identity`），自己不持有密钥（[保护部署](./security#put-the-gateway-in-front)）。
 
-然后，同一 Kafka 上的每个服务会在 ops 命令主题出现后的 `wow.kafka.topics.partition-refresh-interval` 之内自行开始发布台账，并补发期间停放的条目；不应出现在控制台里的服务设置 `wow.ops.publish.enabled: false`。运维人员的操作从每个所属服务自己的命令主题到达，发布台账的服务会自行为它们读取这个主题。
+然后，同一 Kafka 上的每个服务会在 ops 命令主题出现后的 `wow.kafka.topics.partition-refresh-interval` 之内自行开始发布台账，并补发期间停放的条目；不应出现在控制台里的服务设置 `wow.ops.publish.enabled: false`。运维人员的操作从每个所属服务自己的命令主题到达；只要节点启动前该命令主题已存在且分区数与日志相同，发布台账的服务就会自行为它们读取这个主题（若在部署 ops 后才创建某服务的命令主题，需重启该服务节点并重发先前发出的操作）。
 
 启动时同步静态拓扑的服务还会访问 `ops-service` 的内部端口（`9098`）——经由 DNS SRV（设置 `wow.ops.topology.service: ops-service` 时为 `_internal._tcp.ops-service-cluster.<namespace>.svc`）、`wow.peers.ops.url` 或 `wow.ops.topology.url`。在启用了 `NetworkPolicy` 的 Kubernetes 集群中，除了用于失败台账的 Kafka 之外，还需要放行这些服务访问内部端口（通过 `partOf` 或 `networkPolicy.internal.from`）。不应同步静态拓扑的服务设置 `wow.ops.topology.enabled: false`。
 

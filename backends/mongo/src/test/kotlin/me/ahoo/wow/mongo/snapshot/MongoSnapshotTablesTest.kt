@@ -128,7 +128,8 @@ class MongoSnapshotTablesTest {
             RENEW -> registry.renew(STRUCTURE, 2) {}
             MARK_BACKFILLED -> registry.markBackfilled(STRUCTURE, 1, 1)
             MARK -> registry.mark(STRUCTURE, 1, rebuilding = null, backfilled = null)
-            REMOVED_UNDER -> MongoSnapshotTables.removedUnder(database, STRUCTURE, Ddl.NONE)
+            REMOVED_UNDER ->
+                MongoSnapshotTables.removedUnder(database(listOf(record), listOf(listOf(OWNER_INDEX))), STRUCTURE)
             else -> error("No reader $reader.")
         }
     }
@@ -164,6 +165,21 @@ class MongoSnapshotTablesTest {
             else -> table
         }
         removed.assert().isEqualTo(false)
+    }
+
+    @Test
+    fun `a recorded collection without its owner index should be read as removed, its record left as it is`() {
+        MongoSnapshotTables.removedUnder(database(listOf(record())), STRUCTURE).assert().isTrue()
+        MongoSnapshotTables.removedUnder(database(listOf(null)), STRUCTURE).assert().isFalse()
+        updates.assert().isZero()
+    }
+
+    @Test
+    fun `a record that says removed should be read so whatever stands of its collection`() {
+        fun standing(record: Document) = database(listOf(record), listOf(listOf(OWNER_INDEX)))
+        MongoSnapshotTables.removedUnder(standing(record(removed = true)), STRUCTURE).assert().isTrue()
+        MongoSnapshotTables.removedUnder(standing(record()), STRUCTURE).assert().isFalse()
+        updates.assert().isZero()
     }
 
     @Test

@@ -118,6 +118,20 @@ class SourceState {
         private set
 
     /**
+     * The columns and ClickHouse types listed by the adopted `wow_catalog` row: datasets may read only columns listed
+     * here with matching warehouse types.
+     */
+    var describedColumns: List<SourceColumn> = emptyList()
+        private set
+
+    /**
+     * Fingerprints of earlier trusted `wow_catalog` rows of the current table that a newer row superseded, so a late
+     * write by an earlier release cannot silently restore its access policy.
+     */
+    var supersededFingerprints: List<String> = emptyList()
+        private set
+
+    /**
      * The `wow_catalog` rows that say an access policy decides the rows of this table, though the catalog adopted none of
      * them: of an analyst's table its [refusals], of a Wow table its [governedBy].
      */
@@ -223,11 +237,23 @@ class SourceState {
         refusals = emptyList()
         governedBy = emptyList()
         declaredPaths = event.declaredPaths
+        describedColumns = event.describedColumns
+        supersededFingerprints = event.supersededFingerprints
     }
 
     fun onSourcing(event: WowEnrichmentRefused) {
         refusals = event.reasons
         governedBy = event.governedBy
+        if (event.tightened.isNotEmpty()) {
+            val (merged, _) = SourceSensitivity.adopt(sensitivity, emptyList(), event.tightened, emptyList())
+            sensitivity = merged
+            val claimedByKey = claimed.associateBy { it.keyOf() }
+            val newlyPending = event.tightened.map { it.keyOf() }.filter { key ->
+                val current = merged.firstOrNull { it.keyOf() == key }
+                current != null && current != claimedByKey[key]
+            }
+            pending = (pending + newlyPending).distinct()
+        }
     }
 
     fun onSourcing(event: WowEnrichmentLost) {

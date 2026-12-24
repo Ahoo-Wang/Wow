@@ -136,6 +136,7 @@ class PostgresShapeTest {
             """ALTER TABLE wow_x ADD COLUMN IF NOT EXISTS extra text""",
             """CREATE TABLE IF NOT EXISTS wow_y (id text NOT NULL)""",
             """ALTER TABLE "wow_y" ADD COLUMN IF NOT EXISTS note text""",
+            """CREATE UNLOGGED TABLE IF NOT EXISTS wow_u (id text NOT NULL)""",
             """ALTER TABLE other_table ADD COLUMN IF NOT EXISTS ignored text""",
         )
         PostgresShape.differences(connection, ddl)
@@ -146,6 +147,7 @@ class PostgresShapeTest {
             """ALTER TABLE wow_x ADD COLUMN IF NOT EXISTS extra text""",
             """CREATE TEMP TABLE wow_y (id text NOT NULL)""",
             """ALTER TABLE "wow_y" ADD COLUMN IF NOT EXISTS note text""",
+            """CREATE TEMP TABLE wow_u (id text NOT NULL)""",
         )
 
         // When current_setting('search_path') returns no rows, localSearchPath still installs pg_temp.

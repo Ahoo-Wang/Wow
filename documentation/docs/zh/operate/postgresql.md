@@ -44,14 +44,15 @@ spring:
 | `wow_snapshot_table` | 每张快照表保存的状态修订号、是否已追上日志、由谁从日志开头填充它，以及它上一次被填充时的代数 |
 | `wow_timer__<context>__<aggregate>` | 一种聚合类型的定时命令，每个定时器一行，位于其属主的分区 |
 | `wow_timer_aggregate` | 每个上下文有哪些定时器表；到期读取在一条语句中合并它们 |
-| `wow_checkpoint`、`wow_topic_incarnation`、`wow_lease`、`wow_lease_member` | 每个订阅进行到哪里，订阅读过的每个主题的各代，以及哪个节点拥有哪个分区 |
+| `wow_checkpoint`、`wow_lease`、`wow_lease_member` | 每个订阅进行到哪里（所读主题的每一代分开记），以及哪个节点拥有哪个分区 |
+| `wow_database_life` | 一行，给 PostgreSQL 上一次从崩溃恢复以来的这段时间一个名字。这张表是 `UNLOGGED` 的，崩溃会清空它；只有上下文的快照[被覆盖](#covered-snapshots)时才有它 |
 | `wow_failure_ledger` | 停放的聚合 |
 | `wow_reservation__<context>__<aggregate>` | 一种类型的聚合预留的唯一键：每个（租户、命名空间、`key_digest`）一行，带着它的所有者；[键的原文不保存](../guide/unique-keys#what-is-stored-of-a-key) |
 | `wow_format` | 每个结构的格式版本 |
 
 日志表的键是位置（`partition`、`sequence`）、版本（`tenant_id`、`aggregate_id`、`version`）和请求（`tenant_id`、`request_id`）：数据库本身就会拒绝同一版本或同一请求的第二次提交。
 
-**检查点与租约。** `wow_checkpoint` 以（`service`、`lease_group`、`incarnation`、`subscription`、`partition`）为检查点的键，`wow_topic_incarnation` 以（`service`、`lease_group`、`incarnation`）为主题的代的键，`wow_lease` 以（`service`、`lease_group`、`partition`）为租约的键，`wow_lease_member` 以（`service`、`membership`、`node`）为节点记录的键，其 `groups` 是它所服务的租约组的名字。每一项各占一列，只按相等比较。`lease_group` 是组在它所属服务内的名字：上下文的日志为 `<context>`，日志放在另一个存储时为 `<context>#<store>`，它的订阅所读的主题为 `topic:<topic>`，上下文命令摄入的检查点为 `intake:<context>`（[Kafka](./kafka)），节点自己的维护租约所用的名字则在上下文的名字后加 `#<用途>`（`<context>#access-walk/<aggregate>`、`<context>#snapshot-rebuild/<store>/<aggregate>`）。工具自己的组（`migrate-data` 的）`service` 为 `''`。节点对其服务的成员关系 `membership` 为 `''`。两种比服务更窄的成员关系在原样的 `service` 下各有自己的行，由 `membership` 命名：`<context>#access`（上下文访问遍历的节点）与 `<context>#snapshot/<aggregate>@<revision>`（某个状态修订号的节点）。它们的 `groups` 是节点所服务的访问模式，修订号的则没有；`membership` 只按相等比较，从不拆开。
+**检查点与租约。** `wow_checkpoint` 以（`service`、`lease_group`、`incarnation`、`subscription`、`partition`）为检查点的键，`wow_lease` 以（`service`、`lease_group`、`partition`）为租约的键，`wow_lease_member` 以（`service`、`membership`、`node`）为节点记录的键，其 `groups` 是它所服务的租约组的名字。每一项各占一列，只按相等比较。`lease_group` 是组在它所属服务内的名字：上下文的日志为 `<context>`，日志放在另一个存储时为 `<context>#<store>`，它的订阅所读的主题为 `topic:<topic>`，上下文命令摄入的检查点为 `intake:<context>`（[Kafka](./kafka)），节点自己的维护租约所用的名字则在上下文的名字后加 `#<用途>`（`<context>#access-walk/<aggregate>`、`<context>#snapshot-rebuild/<store>/<aggregate>`）。工具自己的组（`migrate-data` 的）`service` 为 `''`。节点对其服务的成员关系 `membership` 为 `''`。两种比服务更窄的成员关系在原样的 `service` 下各有自己的行，由 `membership` 命名：`<context>#access`（上下文访问遍历的节点）与 `<context>#snapshot/<aggregate>@<revision>`（某个状态修订号的节点）。它们的 `groups` 是节点所服务的访问模式，修订号的则没有；`membership` 只按相等比较，从不拆开。
 
 **作废记录。** 一条命令的待定预留过期、键被另一个聚合接手时，Wow 会作废第一条命令的请求：写入一行只占住该请求键的记录，使这个请求仍在途中的追加永远无法提交。作废记录的分区为 `-1`，位置紧接该表上一条作废记录之后，流所具有的每一列都是 `NULL`：作废记录就是这一行本身，所以无论用什么方式复制表中的行，作废记录都会完整带过去。Wow 的尾随读、读取与查询都看不到它，它也永远不会被删除。直接在日志表上写的 SQL 会看到作废记录：用 `version IS NOT NULL` 把它们过滤掉。下面的语句统计它们：
 
@@ -59,7 +60,7 @@ spring:
 SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 ```
 
-**在 `wow_snapshot_table` 的记录之下被删除的快照表**不会被重新建出：第一条错过它的语句或下一次启动会把它记为已删除，此后它不再对外服务，直到提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`），那会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。
+**在 `wow_snapshot_table` 的记录之下被删除的快照表**不会被重新建出：第一条错过它的语句或下一次启动会把它记为已删除，此后它不再对外服务，直到提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`），那会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。`ddl: none` 下，它不在时查询被拒绝，但不向记录写入任何内容，所以放回去的空表会按原样用来回答：[按这个顺序重新填充](./replay#fill-it-again-under-ddl-none)。
 
 **格式。** 每个结构在创建之前先在 `wow_format` 中声明它的格式版本。以另一个版本记录的结构，或者存在却没有记录的结构，都会被拒绝：一个 Wow 构建从不读写它不认识的布局。
 
@@ -71,7 +72,7 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 | --- | --- |
 | `auto`（默认） | 创建缺失的东西，再像 `validate` 一样检查已有的 |
 | `validate` | 什么都不创建；缺少表、表是另一种格式、表缺少 Wow 的 schema 中的某个键或格式内追加的列、缺少索引，或某列、某个 `CHECK` 或某个索引与 Wow 的 schema 不同时拒绝启动，并点名 |
-| `none` | 什么都不创建，也不检查 |
+| `none` | 什么都不创建，只检查 `wow_format` 记录的格式版本（启动时，以及第一次用到某个类型或从登记表发现它时），以及快照[被覆盖](#covered-snapshots)时的 `wow_database_life` 表 |
 
 数据库账户不能建表的部署，先用一个能建表的账户运行一次，或者自己应用 schema，然后以 `validate` 运行。`wow.stores.<name>.ddl` 为单个存储设置它。
 
@@ -92,7 +93,7 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 - `wow_log_partition__<context>` 上的 `SELECT` 和 `UPDATE`（启动时检查分区数量、尾读读取计数器，且每次追加都会递增分区序号计数器）；
 - 每张日志表（`wow_log__<context>__<aggregate>`）上的 `INSERT` 和 `SELECT`，以及 `UPDATE`（或列级 `UPDATE (access, access_version)`）供访问属性盖章。
 
-服务用到的其他存储（`wow_snapshot__…`、`wow_snapshot_table`、`wow_timer__…`、`wow_checkpoint`、`wow_topic_incarnation`、`wow_lease`、`wow_lease_member`、`wow_failure_ledger`、`wow_reservation__…`）需要各自表上的 `SELECT`、`INSERT`、`UPDATE` 和 `DELETE` 权限。
+服务用到的其他存储（`wow_snapshot__…`、`wow_snapshot_table`、`wow_timer__…`、`wow_checkpoint`、`wow_lease`、`wow_lease_member`、`wow_failure_ledger`、`wow_reservation__…`）需要各自表上的 `SELECT`、`INSERT`、`UPDATE` 和 `DELETE` 权限。`wow_database_life` 需要 `SELECT` 和 `INSERT`。
 
 聚合声明的查询索引（`@QueryIndex`）来自一次 `auto` 下的启动：它用 `CREATE INDEX CONCURRENTLY` 建立每个索引，索引名带着规划定义的指纹：最长 42 个字符的可读前缀（声明的名字完整保留，只有它本身更长时才截断，前面是剩下的位置能容下的表名部分），然后是 `__wq_` 和 16 位十六进制数字。定义改变了就是另一个名字下的另一个索引：它建在被替换的索引旁边，被替换的索引继续服务、原样保留：启动不删除任何索引，因为早先版本的节点可能还在用它。计划名字下的有效索引就是计划的定义，所以建完的索引不会再建一次，哪怕建它的节点在结束前就停了；没建完就中断的索引会被删除并重建。同一张表的索引一次只由一个会话构建，构建持有一把自己的锁，表上的其他步骤都不等待它，所以构建无论多久，都不会拖住其他节点的启动或第一次写入；构建不设锁等待或语句超时，前面的事务持续多久就等多久。构建不在启动路径上：节点立即启动，由节点的一个工作者建出计划缺少的索引；另一个节点或会话正在建的索引还在建时，它带退避地反复询问，直到每个计划的索引都存在，然后结束。在那之前节点没有就绪：它的就绪检查中的 `queryIndexes` 部分为 `DOWN`，指出哪些索引缺失、无效或正在构建，以及构建它的会话和进度；进度读自 `pg_stat_progress_create_index`，而这个视图只向 `pg_read_all_stats` 的成员显示其他角色的会话，所以一个服务的所有节点要用同一个角色运行。存储构建失败时，失败只记一次日志、保留在那条详情里，并稍后再试。新 Pod 要为一张大表建索引的滚动发布会等待它：在索引都存在之前新 Pod 不会就绪，而旧 Pod 继续服务；部署的进度期限或 `helm --wait` 可能在构建结束之前就到期。被取代的索引会一直保留，直到运维删除它（[运维控制台](./ops-console#query-indexes)）。`validate` 检查每个计划的名字下都有有效的索引，所以手工以别的名字建立的索引、或早先定义的索引会被拒绝。后缀 `__wq_` 加 16 位十六进制数字归 Wow 所有：在 Wow 的表上自己建索引时请用别的名字。改变索引规划方式的版本会以新的名字把声明的索引再建一次。
 
@@ -193,7 +194,7 @@ synchronous_commit = on
 - **`synchronous_commit = on`**（默认值）让提交等到这些备库把它刷到持久存储。`remote_apply` 还要等它们重放完、在备库上对查询可见，延迟更大。
   - `remote_write` 只等数据到达备库的操作系统，这个操作系统崩溃就会丢失。
   - `local` 和 `off` 不等任何备库。
-- **对 Wow 的账号生效。** `synchronous_commit` 也可以按角色、数据库或连接设置，那里的值会替换服务器的值，作用于 Wow 的提交。Wow 自己只在被覆盖的快照保存上降低它（见下）。
+- **对 Wow 的账号生效。** `synchronous_commit` 也可以按角色、数据库或连接设置，那里的值会替换服务器的值，作用于 Wow 的提交。Wow 自己只在[被覆盖的快照](#covered-snapshots)保存上降低它。
   - 在那里设成 `local`，会失去备库的保证。Wow 不拒绝它。
   - 在那里设成 `off`，即使没有故障切换也会丢失已提交的事件：PostgreSQL 在提交写到自己的磁盘之前就作答。在开发环境之外，存放的不只是快照的存储会拒绝它，`migrate-data` 也拒绝。Wow 对每条新连接在第一次写入之前问一次，结束设成 `off` 的连接，并在失败信息中说出是谁设置的：服务器、数据库、角色或连接。在开发环境中，存储只警告一次。
   - `ALTER ROLE` 或 `ALTER DATABASE` 的改动只作用于新连接，所以 Wow 会遇到它。重新加载的配置文件，或共用连接池的其他代码执行的 `SET`，还会作用于已打开的连接，而 Wow 不会再问它们。HikariCP 在 `maxLifetime`（默认 30 分钟）之内替换每条连接（租约存储单独持有的连接除外，它在健康期间一直保持打开）。
@@ -203,8 +204,6 @@ synchronous_commit = on
 
 **它让提交付出什么。** 每次提交至少等待一次到同步备库的往返，用 `remote_apply` 时更久，期间一直持有它的锁。让备库靠近主库。备库缺席多久，提交就等待多久，所以只指定一个备库时，它一停，所有提交都会停住。指定的备库要比提交等待的多一个（两个中的 `ANY 1`，或两个中的 `FIRST 1`）。节点的调用最多等待 `wow.postgres.operation-timeout`，然后失败（[确定连接池的大小](#size-the-pools)）。
 
-**被覆盖的快照。** 默认情况下，上下文的日志、它的快照订阅的检查点和它的快照在同一个存储上，这时快照保存以 `synchronous_commit = off` 提交：既不等本地落盘，也不等备库。这不会留下缺口。覆盖这些快照的检查点在它们之后提交，并等待备库；WAL 按顺序到达备库，所以有了这个检查点的备库也有这些快照。备库缺少的快照位于它最后一个检查点之后，订阅会从日志重新写出它。上下文只要有一个类型的日志、快照或查询副本在另一个存储上，它的所有类型就都没有被覆盖的快照：每次快照保存都像其他提交一样等待。
-
 **在托管服务上。**
 
 - Amazon RDS 的 Multi-AZ 数据库实例同步复制到它的备用实例；Multi-AZ 数据库集群在至少一个读取实例确认后提交。RDS 的只读副本是异步的。
@@ -212,11 +211,23 @@ synchronous_commit = on
 
 切换到异步副本，就是上面说的情况。
 
+## 被覆盖的快照 {#covered-snapshots}
+
+默认情况下，上下文的日志、它的快照订阅的检查点和它的快照在同一个存储上，这时快照保存以 `synchronous_commit = off` 提交：既不等本地落盘，也不等备库。这样丢掉的快照会从日志重新写出，因为没有它，覆盖它的检查点就不会保存。上下文只要有一个类型的日志、快照或查询副本在另一个存储上，它的所有类型就都没有被覆盖的快照：每次快照保存都像其他提交一样等待。
+
+**备库接管时。** 覆盖这些快照的检查点在它们之后提交，并等待备库；WAL 按顺序到达备库，所以有了这个检查点的备库也有这些快照。备库缺少的快照位于它最后一个检查点之后，订阅会从日志重新写出它。
+
+**PostgreSQL 崩溃时。** 它会丢掉 WAL 还没有落盘的快照，这些快照都在最后一个检查点之后。之后启动的节点从那个检查点继续读，重新写出它们。一直在运行的节点也一样，不用重启，也不用新的命令：它的分区上的订阅停下，再从存下的检查点重新开始，日志里有一行 `The store recovered from a crash since partitions […]`。这期间它照常接受命令。和节点重启之后一样，每个订阅会把它存下的检查点之后的条目再处理一遍。快照重新写出之前，快照查询按之前的版本回答。缓存的计数可能落后得更久：在这期间取得的计数会一直用到它的 `wow.query.count-cache.ttl` 到期，默认 30 秒。
+
+**节点怎么看出崩溃。** `wow_database_life` 只有一行。PostgreSQL 每次从崩溃恢复都会清空 `UNLOGGED` 表：服务器或它所在的机器被杀掉之后如此，只有一个后端被杀掉之后也如此，而后者不改变服务器的启动时间。备库上从来没有这一行，所以故障切换之后它也不在了；正常重启会保留它。只有这一行还是分区启动时读到的那一行，节点才保存覆盖快照的检查点。
+
+所以在每一种 `wow.ddl` 下都会检查这张表，包括 `none`。快照被覆盖的节点，在这张表缺失、不是 `UNLOGGED`，或它的账户不能在上面 `SELECT` 和 `INSERT` 时拒绝启动，并写明补救的语句或设置。请让这张表保持 `UNLOGGED`：记日志的表，那一行会活过崩溃，丢掉的快照就没有人发现。
+
 ## 确定连接池的大小 {#size-the-pools}
 
 每个节点为它的追加、订阅、定时器和租约持有几个连接，为它的查询持有更多。连接池耗尽时追加就会等待，所以给查询一个单独的连接池：
 
-- 定义第二个 `DataSource` Bean，并把它指定为存储的 `query-data-source`：快照查询和 `events` 查询就从它取连接，绝不会占用追加正在等待的连接。它可以指向只读副本。
+- 定义第二个 `DataSource` Bean，并把它指定为存储的 `query-data-source`：快照查询和 `events` 查询就从它取连接，绝不会占用追加正在等待的连接。它可以指向只读副本。它必须看得见存储的表：存储自己的 `DataSource` 看得见、而它看不见的表（另一个数据库、不含这张表的 `currentSchema`、尚未追上的副本），查询会被拒绝，回答 `wow.query.dataset-unavailable`（409），并点名 `query-data-source`。两者都看不见的表是还没有建出，回答为空。
 - 没有单独的连接池时，查询与追加共用连接池，节点把查询限制在它的四分之一，至少 2 个。追加变慢或等待连接时降低这个上限，恢复后再提高，最多到连接池的一半（[配置项](../reference/configuration#wow-query-adaptive)）。
 
 在调大单个节点的连接池之前，先按数据库核算总连接数：
@@ -274,7 +285,7 @@ wow:
 
 **一个聚合类型的日志只在一个数据库里。** 日志只能整个放置：Wow 不会把一个类型的分区分散到几个 PostgreSQL 数据库。[一个数据库不够](./performance#scaleout-ceiling)时：
 
-- 把其他聚合类型连同日志和快照放到别的服务器上的数据库里，因为同一台 PostgreSQL 服务器上的数据库共用它的 CPU 和 WAL。这样拆开的上下文不再有[被覆盖的快照](#failover)；
+- 把其他聚合类型连同日志和快照放到别的服务器上的数据库里，因为同一台 PostgreSQL 服务器上的数据库共用它的 CPU 和 WAL。这样拆开的上下文不再有[被覆盖的快照](#covered-snapshots)；
 - 仍然占满所在服务器的类型，换更快的服务器，或把它的快照移到另一台服务器的存储上（[做法](./replay#a-new-snapshot-store)）；
 - 一台服务器承载不了的类型，放到分片的 MongoDB 集群上，它[按分区](./mongodb#sharded-clusters)分散日志。先按你自己的速率测量那个集群：Wow 没有测过任何分片集群，而在同样的存储虚拟机上，一个 MongoDB 的速率约为一个 PostgreSQL 的一半（<!-- perf:gcp-snapshot/sweep.mongo.3.e1-sweep:sustainable.value -->30,773.8/s<!-- /perf --> 对 <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:sustainable.value -->57,856.7/s<!-- /perf -->，[三个节点](./performance#round-robin-yield)）。
 
