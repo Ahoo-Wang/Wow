@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Semaphore
+import me.ahoo.wow.spi.subscription.Checkpoint
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -95,6 +96,39 @@ internal class PartitionRun(
     )
     val workers = ArrayList<SubscriptionWorker>()
 
+    /**
+     * Workers placed at the beginning by this start, with every checkpoint this start stored or tried to store for
+     * each before the partition opened (#10855). Cleared once the partition reads.
+     */
+    private val beginnings = ConcurrentHashMap<SubscriptionWorker, MutableSet<Checkpoint>>()
+
     /** Whether the partition reads: not held back, nor waiting for a catch-up permit. */
     val reading: Boolean get() = runner.reading
+
+    /** Adds [worker] to the partition, recording its beginning checkpoint when this start placed it there. */
+    fun take(worker: SubscriptionWorker, start: WorkerStart) {
+        workers += worker
+        start.placedAtBeginning?.let { recordBeginning(worker, it) }
+    }
+
+    /** Records [checkpoint] as the first checkpoint this start placed [worker] at from the beginning. */
+    fun recordBeginning(worker: SubscriptionWorker, checkpoint: Checkpoint) {
+        if (!reading) {
+            beginnings.computeIfAbsent(worker) { ConcurrentHashMap.newKeySet() } += checkpoint
+        }
+    }
+
+    /** Snapshot of workers this start placed at the beginning, with the checkpoints this start tried for each. */
+    fun beginningStarts(): List<Pair<SubscriptionWorker, MutableSet<Checkpoint>>> =
+        beginnings.entries.map { it.key to it.value }
+
+    /** Drops [worker] once another owner moved its checkpoint so this start will not overwrite it. */
+    fun dropBeginning(worker: SubscriptionWorker) {
+        beginnings.remove(worker)
+    }
+
+    /** Clears beginning tracking once the partition has opened and begun reading. */
+    fun clearBeginnings() {
+        beginnings.clear()
+    }
 }

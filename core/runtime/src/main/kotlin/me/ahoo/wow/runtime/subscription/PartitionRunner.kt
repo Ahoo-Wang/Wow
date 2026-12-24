@@ -22,10 +22,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.takeWhile
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.runtime.sink.SinkHistory
@@ -57,7 +57,11 @@ import kotlin.time.TimeSource
  * taken nothing for [STALLED] ([SubscriptionOptions.maxCatchUps]). One behind by that much or less is slightly
  * behind, not catching up: it reads at once, without a permit. That is the gap a hand-over or a fail-over leaves, so
  * a partition that changed owner never waits for another's catch-up (#6407). The backlog is measured once, at the
- * head the partition opened behind: entries committed after it are live and change nothing.
+ * head the partition opened behind: entries committed after it are live and change nothing, unless a beginning start
+ * moved during the wait (#10855), in which case the head is read again inside the permit so the concurrency bound
+ * holds for the refreshed backlog. Before opening after a wait, [PartitionOpening.refresh] asks once more for the
+ * first retained offset of workers placed at the beginning by this start, then sets `head`, `joined`, and catch-ups
+ * from their final cursors before releasing readers.
  *
  * A worker whose sink's destination may hold a history the log lost takes nothing before the partition is checked
  * ([ExternalSink.history]): it catches up from there. The node's start checks every partition it can, so none waits then.
@@ -100,15 +104,16 @@ internal class PartitionRunner(
     private var head = 0L
 
     /**
-     * Starts reading for [workers]: at once, or, with [placement]'s partition placer, once that succeeds. Unprepared
-     * [me.ahoo.wow.spi.sink.PreparableSink] workers prepare and place in their own catch-up coroutines so the
-     * partition's other subscriptions go on without waiting.
+     * Starts reading for [workers]: at once, or, with [PartitionOpening.place], which moves non-preparable untold
+     * workers to where they start, once that succeeds. Unprepared [me.ahoo.wow.spi.sink.PreparableSink] workers prepare
+     * and place in their own catch-up coroutines ([PartitionOpening.workerPlaces]) so the partition's other
+     * subscriptions go on without waiting.
      */
-    fun start(workers: List<SubscriptionWorker>, placement: PartitionPlacement = PartitionPlacement()) {
+    fun start(workers: List<SubscriptionWorker>, opening: PartitionOpening = PartitionOpening()) {
         this.workers += workers
-        val place = placement.partition
+        val place = opening.place
         if (place == null) {
-            read(workers, placement.workers)
+            read(workers, opening)
             return
         }
         readers.launchWorker("start of partition $partition") {
@@ -116,27 +121,22 @@ internal class PartitionRunner(
                 place()
             }
             tailFailures.succeeded()
-            read(workers, placement.workers)
+            read(workers, opening)
             // Placed once: the partition is read from here on.
             false
         }
     }
 
     /**
-     * Starts the shared tail where the most advanced of [workers] is; the others, and those whose sink is not checked
-     * or prepared yet, catch up from their own cursors.
+     * Opens the partition and starts the shared tail where the most advanced of [startWorkers] stands once opened;
+     * the others, and those whose sink is not checked or prepared yet, catch up from their own cursors.
      */
-    private fun read(
-        workers: List<SubscriptionWorker>,
-        workerPlaces: Map<SubscriptionWorker, suspend () -> Unit> = emptyMap(),
-    ) {
-        head = workers.maxOfOrNull { it.cursor } ?: 0L
-        val (current, behind) = workers.partition {
-            it.cursor >= head && uncheckedHistoryOf(it) == null && !it.subscription.needsPreparation && it !in workerPlaces
+    private fun read(startWorkers: List<SubscriptionWorker>, opening: PartitionOpening) {
+        readers.launchWorker("open of partition $partition") {
+            open(startWorkers, opening)
+            // Opened once: the partition is read from here on.
+            false
         }
-        joined += current
-        readers.launch { open() }
-        behind.forEach { catchUp(it, workerPlaces[it]) }
         readers.launchWorker("shared tail of partition $partition") {
             opened.await()
             retryForever(options.readRetry, { "read the shared tail of partition $partition" }, tailFailures::failed) {
@@ -181,34 +181,91 @@ internal class PartitionRunner(
     /**
      * Opens the partition's reads once [reads] completes: at once without [catchUps], or when no worker is behind the
      * source's head by more than [SMALL_BACKLOG]; otherwise with a permit, held until the partition has caught up
-     * ([awaitCaughtUp]).
+     * ([awaitCaughtUp]). Whenever the partition waited, [PartitionOpening.refresh] runs before [beginReading].
      */
-    private suspend fun open() {
+    private suspend fun open(startWorkers: List<SubscriptionWorker>, opening: PartitionOpening) {
+        val waitedForReads = reads != null
         reads?.join()
         val permits = catchUps
         if (permits == null) {
-            opened.complete(Unit)
+            if (waitedForReads) {
+                refreshBeforeOpen(opening)
+            }
+            beginReading(startWorkers, opening)
             return
         }
-        val target = retryForever(
+        var headRetried = false
+        var target = retryForever(
             options.readRetry,
             { "read the head of partition $partition" },
-            tailFailures::failed
+            { cause ->
+                headRetried = true
+                tailFailures.failed(cause)
+            },
         ) {
             source.headOf(partition)
         }
         tailFailures.succeeded()
         if (trackedWorkers().none { target - it.cursor > SMALL_BACKLOG }) {
-            opened.complete(Unit)
+            if (waitedForReads || headRetried) {
+                refreshBeforeOpen(opening)
+            }
+            beginReading(startWorkers, opening)
             return
         }
-        permits.acquire()
-        try {
-            opened.complete(Unit)
-            awaitCaughtUp(target)
-        } finally {
-            permits.release()
+        openWithPermit(permits, startWorkers, opening, target)
+    }
+
+    private suspend fun openWithPermit(
+        permits: Semaphore,
+        startWorkers: List<SubscriptionWorker>,
+        opening: PartitionOpening,
+        initialTarget: Long,
+    ) {
+        var target = initialTarget
+        var moved = false
+        retryForever(options.readRetry, { "find where partition $partition starts" }, tailFailures::failed) {
+            tailFailures.began()
+            permits.withPermit {
+                if (opening.refresh()) {
+                    moved = true
+                }
+                if (moved) {
+                    target = source.headOf(partition)
+                    moved = false
+                }
+                tailFailures.succeeded()
+                beginReading(startWorkers, opening)
+                // Only cancellation may escape awaitCaughtUp; otherwise retryForever would call beginReading again.
+                awaitCaughtUp(target)
+            }
         }
+    }
+
+    private suspend fun refreshBeforeOpen(opening: PartitionOpening) {
+        retryForever(options.readRetry, { "find where partition $partition starts" }, tailFailures::failed) {
+            tailFailures.began()
+            opening.refresh()
+        }
+        tailFailures.succeeded()
+    }
+
+    /** Computes `head` and `joined` from final pre-open cursors, starts lagging catch-ups, and releases all readers. */
+    private suspend fun beginReading(startWorkers: List<SubscriptionWorker>, opening: PartitionOpening) {
+        val behind = lock.withLock {
+            head = startWorkers.maxOfOrNull { it.cursor } ?: 0L
+            val (current, lagging) = startWorkers.partition {
+                it.cursor >= head &&
+                    uncheckedHistoryOf(it) == null &&
+                    !it.subscription.needsPreparation &&
+                    it !in opening.workerPlaces
+            }
+            joined += current
+            lagging
+        }
+        behind.forEach { catchUp(it, opening.workerPlaces[it]) }
+        opened.complete(Unit)
+        opening.onOpened()
     }
 
     /**
@@ -333,10 +390,15 @@ internal class PartitionRunner(
  */
 internal const val SMALL_BACKLOG = 512
 
-/** How a partition's untold workers are placed: non-sink ones together, unprepared sinks individually after prepare. */
-internal class PartitionPlacement(
-    val partition: (suspend () -> Unit)? = null,
-    val workers: Map<SubscriptionWorker, suspend () -> Unit> = emptyMap(),
+/**
+ * Hooks [WorkerStarts.opening] hands [PartitionRunner.start] for placing untold starts (non-sink workers together,
+ * unprepared sinks individually after prepare) and refreshing beginning starts after a wait.
+ */
+internal class PartitionOpening(
+    val place: (suspend () -> Unit)? = null,
+    val workerPlaces: Map<SubscriptionWorker, suspend () -> Unit> = emptyMap(),
+    val refresh: suspend () -> Boolean = { false },
+    val onOpened: () -> Unit = {},
 )
 
 /** How often a partition holding a catch-up permit looks whether it has caught up. */
