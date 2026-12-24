@@ -35,6 +35,7 @@ import {
 import {
   changedSensitivity,
   parseReferences,
+  pendingLines,
   referencesText,
   sensitivityRows,
   sourceOf,
@@ -249,21 +250,27 @@ function SensitivityForm({
                         ))}
                       </select>
                     </td>
-                    {(["keepPrefix", "keepSuffix"] as const).map((key) => (
-                      <td key={key} className="pr-2">
-                        <input
-                          type="number"
-                          min={0}
-                          aria-label={`${t(key)} ${row.key}`}
-                          className={`${CONTROL} w-16`}
-                          disabled={field.level !== "display"}
-                          value={field[key] ?? 0}
-                          onChange={(event) =>
-                            edit(row, { [key]: count(event.target.value) })
-                          }
-                        />
+                    {field.level === "display" && field.strategy?.trim() ? (
+                      <td colSpan={2} className="pr-2 text-muted-foreground">
+                        {t("strategy", { strategy: field.strategy.trim() })}
                       </td>
-                    ))}
+                    ) : (
+                      (["keepPrefix", "keepSuffix"] as const).map((key) => (
+                        <td key={key} className="pr-2">
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label={`${t(key)} ${row.key}`}
+                            className={`${CONTROL} w-16`}
+                            disabled={field.level !== "display"}
+                            value={field[key] ?? 0}
+                            onChange={(event) =>
+                              edit(row, { [key]: count(event.target.value) })
+                            }
+                          />
+                        </td>
+                      ))
+                    )}
                   </tr>
                 );
               })}
@@ -333,7 +340,7 @@ export function SourceReading({
           />
         </Section>
       ) : null}
-      <Lines title={t("pending")} lines={state.pending ?? []} />
+      <Lines title={t("pending")} lines={pendingLines(state, locale)} />
       <Lines title={t("refusals")} lines={state.refusals ?? []} />
       <Lines title={t("governedBy")} lines={state.governedBy ?? []} />
       {!complete ? null : analyst ? (

@@ -125,6 +125,7 @@ export function CatalogHost({ children }: { children: ReactNode }) {
           // the console cannot read ahead: what is not known is not offered.
           roles: () => caller?.roles ?? [],
           settings,
+          locale,
         },
       ),
     [
