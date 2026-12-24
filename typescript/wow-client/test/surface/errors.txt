@@ -14,6 +14,7 @@ type  RefusedResult
 type  RetryAdvice
 type  Violation
 value WowProblemError
+value WowRequestError
 value extractWowError
 value failedAfterCommand
 value httpStatusOf
@@ -22,6 +23,7 @@ value isCommandRejectedError
 value isNotFoundProblem
 value isProblem
 value isWowProblemError
+value isWowRequestError
 value mayHaveCommitted
 value partitionViolations
 value problemOf

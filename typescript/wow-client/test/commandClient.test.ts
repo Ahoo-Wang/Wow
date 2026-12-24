@@ -27,6 +27,7 @@ import {
   requestIdOf,
   WaitPlan,
   WowProblemError,
+  WowRequestError,
 } from '../src/index.js';
 import {
   BASE_URL,
@@ -203,7 +204,7 @@ describe('CommandClient', () => {
         aggregateId: '',
       }),
     ).rejects.toThrow(
-      new TypeError(
+      new WowRequestError(
         'The path /eshop-catalog/product/{id}/create-product of eshop-catalog.product.CreateProduct needs id.',
       ),
     );

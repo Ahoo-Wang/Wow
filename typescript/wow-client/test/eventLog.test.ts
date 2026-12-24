@@ -17,6 +17,7 @@ import {
   createAggregateEventLogQuery,
   EventQueryClient,
   flattenEventStreams,
+  WowRequestError,
   type AggregateEventLogEntry,
   type AggregateEventLogPage,
   type AggregateEventLogQueryParams,
@@ -298,12 +299,12 @@ describe('aggregate event-log helpers', () => {
 
   it('flattenEventStreams refuses a blank name and an empty list, which would keep every event', () => {
     expect(() => flattenEventStreams([makeStream()], ['x', ' '])).toThrow(
-      new TypeError(
+      new WowRequestError(
         'eventNames cannot be blank: for no condition give none, nor a default.',
       ),
     );
     expect(() => flattenEventStreams([makeStream()], [])).toThrow(
-      new TypeError(
+      new WowRequestError(
         'eventNames cannot be empty: for no condition give none, nor a default.',
       ),
     );

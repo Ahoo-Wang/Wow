@@ -336,6 +336,29 @@ describe('an outcome nobody knows', () => {
     ]);
   });
 
+  it('reads a wow-client pre-send refusal as failed and fetch’s TypeError as unknown (#10573)', async () => {
+    const { result } = renderHook(() => useActionRunner());
+    const run = gated();
+    const picked = selection(['a', 'b']);
+    const preSend = Object.assign(
+      new TypeError('The path /orders/{id} needs id.'),
+      { name: 'WowRequestError' },
+    );
+    const dropped = new TypeError('Failed to fetch');
+
+    act(() => result.current.run(picked, run.command));
+    await run.settle('a', preSend);
+    await run.settle('b', dropped);
+
+    expect(result.current.outcome).toMatchObject({
+      succeeded: [],
+      failed: [{ key: 'a', reason: 'The path /orders/{id} needs id.' }],
+      unknown: [{ key: 'b', reason: 'Failed to fetch' }],
+      kept: ['a'],
+    });
+    expect(picked.select).toHaveBeenCalledWith(['a']);
+  });
+
   it('reads an abort and a gateway timeout as unknown, and tells nobody of the abort', async () => {
     const onError = vi.fn();
     const { result } = renderHook(() => useActionRunner({ onError }));
