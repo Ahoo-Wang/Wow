@@ -378,6 +378,7 @@ abstract class EventQueryFixtures internal constructor() {
                 ReservationKey.of("login", "b2".repeat(32), true),
             ),
             released = listOf(ReservationKey.of("email", "c3".repeat(32))),
+            hold = "hold-of-both",
         )
 
         /** A transport as the runtime appends it: a wait past COMMITTED and a trace. */

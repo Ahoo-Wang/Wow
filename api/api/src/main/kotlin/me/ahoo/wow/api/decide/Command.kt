@@ -55,7 +55,8 @@ import me.ahoo.wow.api.schedule.ScheduleContext
  *
  * [assigned] says that admission chose the aggregate id of a creation that named none ([AggregateRef.isAssigned]):
  * another attempt of the same request may have been given another id, so the request found committed on another
- * aggregate is this request's creation, not a request id reused there. Admission sets it when it chooses the id, and
+ * aggregate is this request's creation, not a request id reused there; and two attempts of it may hold one key, since
+ * one of them commits at most. Admission sets it when it chooses the id, and
  * it travels with the command between nodes. A request to a port cannot set it; a record on a command topic, or a
  * forward to the internal port, carries it as its writer wrote it. A command marked wrongly is answered as a retry of
  * the stream its request committed, and only once its caller is found to reach that aggregate, as every retry is: what

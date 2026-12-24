@@ -33,11 +33,14 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.migrate.example.NineXExample
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationRow
+import me.ahoo.wow.spi.reservation.ReservationRow.Conf
+import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import org.bson.BsonDocument
@@ -50,7 +53,6 @@ import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.Statement
 import javax.sql.DataSource
-import kotlin.time.Duration.Companion.minutes
 import java.sql.Array as SqlArray
 
 /**
@@ -58,7 +60,7 @@ import java.sql.Array as SqlArray
  * - [reservationStorageName] matching `MongoNames` / `PostgresIdentifiers`
  * - [FallbackReservationBatchOps]
  * - [MongoReservationBatchOps] (batch `$in` find, unordered `bulkWrite`, duplicate-key fallback, error propagation)
- * - [PostgresReservationBatchOps] (batch `unnest` find, JDBC `executeBatch`, conflict fallback)
+ * - [PostgresReservationBatchOps] (batch `unnest` read, JDBC `executeBatch`, conflict fallback)
  * - [MongoNineXEventSource.tenantsOf] batched `$in` query and source count helpers
  */
 class ReservationBatchOpsTest {
@@ -72,6 +74,13 @@ class ReservationBatchOpsTest {
     private val owner1 = type.ref("t1", "o-1")
     private val owner2 = type.ref("t1", "o-2")
 
+    /** The row of a key [owner2] holds by an attempt that has not committed. */
+    private val pending = ReservationHold("a-1", owner2, "r-1", drawn = false, version = 1, expiresAt = 9L)
+        .let(ReservationRow::first)
+
+    private fun give(scope: ReservationScope, digest: String, owner: AggregateRef) =
+        ReservationImport(ReservationKeyRef(scope, digest), owner)
+
     @Test
     fun `reservationStorageName matches backend naming for short and long aggregate names`() {
         reservationStorageName(type).assert().isEqualTo("wow_reservation__example__order")
@@ -83,13 +92,13 @@ class ReservationBatchOpsTest {
     }
 
     @Test
-    fun `FallbackReservationBatchOps handles empty inputs, deduplicated finds, and confirm outcomes`() = runTest {
+    fun `FallbackReservationBatchOps handles empty inputs, deduplicated finds, and who has each imported key`() = runTest {
         val store = InMemoryReservationStore()
         val ops = FallbackReservationBatchOps(store, concurrency = 2)
         ops.findAll(type, emptyList()).assert().isEmpty()
-        ops.confirmAll(type, emptyList()).assert().isEmpty()
+        ops.importAll(type, emptyList()).assert().isEmpty()
 
-        store.confirm(scopeT1, k1, owner1, ReservationStore.UNVERSIONED)
+        ReservationRows(store).import(scopeT1, k1, owner1)
         val found = ops.findAll(
             type,
             listOf(
@@ -99,46 +108,25 @@ class ReservationBatchOpsTest {
             ),
         )
         found.keys.assert().containsExactly(ReservationKeyRef(scopeT1, k1))
-        found.getValue(ReservationKeyRef(scopeT1, k1)).owner.assert().isEqualTo(owner1)
+        found.getValue(ReservationKeyRef(scopeT1, k1)).conf.assert()
+            .isEqualTo(Conf(owner1, ReservationRow.IMPORTED))
 
-        val outcomes = ops.confirmAll(
-            type,
-            listOf(
-                ReservationConfirm(scopeT1, k1, owner2),
-                ReservationConfirm(scopeT1, k2, owner2),
-            ),
-        )
-        outcomes[0].assert().isInstanceOf(ConfirmOutcome.Taken::class.java)
-        outcomes[1].assert().isEqualTo(ConfirmOutcome.Confirmed)
+        ops.importAll(type, listOf(give(scopeT1, k1, owner2), give(scopeT1, k2, owner2)))
+            .assert().containsExactly(owner1, owner2)
     }
 
     @Test
     fun `MongoReservationBatchOps batches findAll in one query`() = runTest {
         val collectionName = reservationStorageName(type)
-        val now = 1_700_000_000_000L
         val storedDocs = listOf(
             Document("_id", Document("t", "t1").append("n", "order.no").append("k", k1))
                 .append("tenant_id", "t1")
                 .append("key_digest", k1)
-                .append("aggregate", Document("tenant_id", "t1").append("id", "o-1"))
-                .append("expires_at", null)
-                .append("holds", emptyList<Document>())
-                .append("version", 0),
+                .append("reservation", ReservationRow.imported(owner1)),
             Document("_id", Document("t", "").append("n", "order.code").append("k", c1))
                 .append("tenant_id", "")
                 .append("key_digest", c1)
-                .append("aggregate", Document("tenant_id", "t1").append("id", "o-2"))
-                .append("expires_at", now + 60_000)
-                .append(
-                    "holds",
-                    listOf(
-                        Document("attempt", "a-1")
-                            .append("request_id", "r-1")
-                            .append("version", 1)
-                            .append("expires_at", now + 60_000),
-                    ),
-                )
-                .append("version", 0),
+                .append("reservation", pending),
         )
         val collection = mockk<MongoCollection<Document>>(relaxed = true) {
             every { find(any<Bson>()) } returns findIterableOf(storedDocs)
@@ -146,8 +134,8 @@ class ReservationBatchOpsTest {
         val client = mockk<MongoClient> {
             every { getDatabase("wow") } returns mockMongoDatabase(collectionName, collection)
         }
-        val store = mockk<ReservationStore>(relaxed = true) { coEvery { find(any(), any()) } returns null }
-        val ops = MongoReservationBatchOps(client, "wow", store, clock = { now })
+        val store = mockk<ReservationStore> { coEvery { read(any(), any(), any()) } returns null }
+        val ops = MongoReservationBatchOps(client, "wow", store)
 
         ops.findAll(type, emptyList()).assert().isEmpty()
         val found = ops.findAll(
@@ -155,20 +143,15 @@ class ReservationBatchOpsTest {
             listOf(ReservationKeyRef(scopeT1, k1), ReservationKeyRef(scopeSys, c1)),
         )
         found.size.assert().isEqualTo(2)
-        found.getValue(ReservationKeyRef(scopeT1, k1)).also {
-            it.confirmed.assert().isTrue()
-            it.owner.assert().isEqualTo(owner1)
-        }
-        found.getValue(ReservationKeyRef(scopeSys, c1)).also {
-            it.confirmed.assert().isFalse()
-            it.owner.assert().isEqualTo(owner2)
-            it.holds.single().attempt.assert().isEqualTo(ReservationAttempt.of("a-1", "r-1", 1))
-        }
-        coVerify(exactly = 1) { store.find(any(), any()) }
+        found.getValue(ReservationKeyRef(scopeT1, k1)).text.assert().isEqualTo(ReservationRow.imported(owner1))
+        found.getValue(ReservationKeyRef(scopeSys, c1)).text.assert().isEqualTo(pending)
+        // The store made the collection sure once, before the page's one query.
+        coVerify(exactly = 1) { store.read(any(), any(), any()) }
+        verify(exactly = 1) { collection.find(any<Bson>()) }
     }
 
     @Test
-    fun `MongoReservationBatchOps batches confirmAll in one unordered bulkWrite`() = runTest {
+    fun `MongoReservationBatchOps batches importAll in one unordered bulkWrite`() = runTest {
         val collectionName = reservationStorageName(type)
         var capturedModels: List<WriteModel<Document>>? = null
         var capturedOptions: BulkWriteOptions? = null
@@ -182,39 +165,36 @@ class ReservationBatchOpsTest {
         val client = mockk<MongoClient> {
             every { getDatabase("wow") } returns mockMongoDatabase(collectionName, collection)
         }
-        val store = mockk<ReservationStore>(relaxed = true) { coEvery { find(any(), any()) } returns null }
+        val store = mockk<ReservationStore> { coEvery { read(any(), any(), any()) } returns null }
         val ops = MongoReservationBatchOps(client, "wow", store)
         val entries = listOf(
-            ReservationConfirm(scopeT1, k2, owner1),
-            ReservationConfirm(scopeSys, scopeSys.digestOf("C-2"), owner2),
+            give(scopeT1, k2, owner1),
+            give(scopeSys, scopeSys.digestOf("C-2"), owner2),
         )
 
-        ops.confirmAll(type, emptyList()).assert().isEmpty()
-        ops.confirmAll(type, entries).assert().containsExactly(ConfirmOutcome.Confirmed, ConfirmOutcome.Confirmed)
-        coVerify(exactly = 1) { store.find(any(), any()) }
+        ops.importAll(type, emptyList()).assert().isEmpty()
+        ops.importAll(type, entries).assert().containsExactly(owner1, owner2)
+        coVerify(exactly = 1) { store.read(any(), any(), any()) }
         capturedOptions!!.isOrdered.assert().isFalse()
         val insertedDocs = capturedModels!!.map { (it as InsertOneModel<Document>).document }
         insertedDocs[0].get("_id", Document::class.java).assert()
             .isEqualTo(Document("t", "t1").append("n", "order.no").append("k", k2))
         insertedDocs[0].getString("tenant_id").assert().isEqualTo("t1")
         insertedDocs[0].getString("key_digest").assert().isEqualTo(k2)
-        insertedDocs[0].get("aggregate", Document::class.java).assert()
-            .isEqualTo(Document("tenant_id", "t1").append("id", "o-1"))
-        insertedDocs[0].containsKey("expires_at").assert().isTrue()
-        insertedDocs[0]["expires_at"].assert().isNull()
-        insertedDocs[0].getInteger("version").assert().isEqualTo(0)
+        insertedDocs[0].getString("reservation").assert()
+            .isEqualTo("""{"conf":{"tenantId":"t1","id":"o-1","version":0}}""")
+        insertedDocs[0].keys.assert().containsExactly("_id", "tenant_id", "key_digest", "reservation")
     }
 
     @Test
     fun `MongoReservationBatchOps falls back on duplicate keys and propagates other bulk errors`() = runTest {
         val collectionName = reservationStorageName(type)
-        val now = 1_700_000_000_000L
         val entries = listOf(
-            ReservationConfirm(scopeT1, k2, owner1),
-            ReservationConfirm(scopeSys, scopeSys.digestOf("C-2"), owner2),
+            give(scopeT1, k2, owner1),
+            give(scopeSys, scopeSys.digestOf("C-2"), owner2),
         )
         val backingStore = InMemoryReservationStore()
-        backingStore.reserve(scopeSys, scopeSys.digestOf("C-2"), owner1, ReservationAttempt.of("a", "r", 1), 10.minutes)
+        ReservationRows(backingStore).import(scopeSys, scopeSys.digestOf("C-2"), owner1)
         val dupException = MongoBulkWriteException(
             BulkWriteResult.acknowledged(1, 0, 0, 0, emptyList(), emptyList()),
             listOf(BulkWriteError(11000, "E11000 duplicate key", BsonDocument(), 1)),
@@ -228,10 +208,8 @@ class ReservationBatchOpsTest {
         val client = mockk<MongoClient> {
             every { getDatabase("wow") } returns mockMongoDatabase(collectionName, collection)
         }
-        val opsWithFallback = MongoReservationBatchOps(client, "wow", backingStore, clock = { now })
-        val outcomes = opsWithFallback.confirmAll(type, entries)
-        outcomes[0].assert().isEqualTo(ConfirmOutcome.Confirmed)
-        outcomes[1].assert().isInstanceOf(ConfirmOutcome.Taken::class.java)
+        val opsWithFallback = MongoReservationBatchOps(client, "wow", backingStore)
+        opsWithFallback.importAll(type, entries).assert().containsExactly(owner1, owner1)
 
         val nonDupException = MongoBulkWriteException(
             BulkWriteResult.acknowledged(0, 0, 0, 0, emptyList(), emptyList()),
@@ -241,7 +219,7 @@ class ReservationBatchOpsTest {
             emptySet(),
         )
         every { collection.bulkWrite(any<List<WriteModel<Document>>>(), any<BulkWriteOptions>()) } throws nonDupException
-        assertThrows<MongoBulkWriteException> { opsWithFallback.confirmAll(type, entries) }
+        assertThrows<MongoBulkWriteException> { opsWithFallback.importAll(type, entries) }
 
         val wcException = MongoBulkWriteException(
             BulkWriteResult.acknowledged(2, 0, 0, 0, emptyList(), emptyList()),
@@ -251,30 +229,18 @@ class ReservationBatchOpsTest {
             emptySet(),
         )
         every { collection.bulkWrite(any<List<WriteModel<Document>>>(), any<BulkWriteOptions>()) } throws wcException
-        assertThrows<MongoBulkWriteException> { opsWithFallback.confirmAll(type, entries) }
+        assertThrows<MongoBulkWriteException> { opsWithFallback.importAll(type, entries) }
     }
 
     @Test
-    fun `PostgresReservationBatchOps batches unnest findAll and executeBatch confirmAll, falling back on conflict`() =
+    fun `PostgresReservationBatchOps batches unnest findAll and executeBatch importAll, falling back on conflict`() =
         runTest {
-            val now = 1_700_000_000_000L
             var rowIndex = -1
             val rows = mockk<ResultSet>(relaxed = true) {
                 every { next() } answers { ++rowIndex < 2 }
-                every { getString("tenant_id") } answers { if (rowIndex == 0) "t1" else "" }
-                every { getString("namespace") } answers { if (rowIndex == 0) "order.no" else "order.code" }
-                every { getString("key_digest") } answers { if (rowIndex == 0) k1 else c1 }
-                every { getString("aggregate_tenant_id") } returns "t1"
-                every { getString("aggregate_id") } answers { if (rowIndex == 0) "o-1" else "o-2" }
-                every { getObject("expires_at") } answers { if (rowIndex == 0) null else (now + 60_000) }
-                every { getString("holds") } answers {
-                    if (rowIndex == 0) {
-                        "[]"
-                    } else {
-                        """[{"attempt":"a-1","request_id":"r-1","version":1,"expires_at":${now + 60_000}}]"""
-                    }
-                }
-                every { getInt("version") } returns 0
+                // The second key asked for comes first.
+                every { getInt(1) } answers { 2 - rowIndex }
+                every { getString(2) } answers { if (rowIndex == 0) pending else ReservationRow.imported(owner1) }
             }
             var batchCounts = intArrayOf(1, 0, Statement.SUCCESS_NO_INFO)
             val statement = mockk<PreparedStatement>(relaxed = true) {
@@ -288,32 +254,29 @@ class ReservationBatchOpsTest {
             }
             val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
             val backingStore = InMemoryReservationStore()
-            backingStore.reserve(scopeT1, conflict, owner1, ReservationAttempt.of("a", "r", 1), 10.minutes)
+            ReservationRows(backingStore).import(scopeT1, conflict, owner1)
 
-            val ops = PostgresReservationBatchOps(dataSource, backingStore, clock = { now })
+            val ops = PostgresReservationBatchOps(dataSource, backingStore)
             ops.findAll(type, emptyList()).assert().isEmpty()
-            ops.confirmAll(type, emptyList()).assert().isEmpty()
+            ops.importAll(type, emptyList()).assert().isEmpty()
 
-            val found = ops.findAll(
-                type,
-                listOf(ReservationKeyRef(scopeT1, k1), ReservationKeyRef(scopeSys, c1)),
-            )
-            found.size.assert().isEqualTo(2)
-            found.getValue(ReservationKeyRef(scopeT1, k1)).confirmed.assert().isTrue()
-            found.getValue(ReservationKeyRef(scopeSys, c1)).holds.single().attempt.id.assert().isEqualTo("a-1")
+            ops.findAll(type, listOf(ReservationKeyRef(scopeT1, k1), ReservationKeyRef(scopeSys, c1)))
+                .mapValues { it.value.text }.assert().isEqualTo(
+                    mapOf(
+                        ReservationKeyRef(scopeT1, k1) to ReservationRow.imported(owner1),
+                        ReservationKeyRef(scopeSys, c1) to pending,
+                    ),
+                )
 
             val entries = listOf(
-                ReservationConfirm(scopeT1, scopeT1.digestOf("K-new"), owner1),
-                ReservationConfirm(scopeT1, conflict, owner2),
-                ReservationConfirm(scopeT1, scopeT1.digestOf("K-unknown-count"), owner2),
+                give(scopeT1, scopeT1.digestOf("K-new"), owner1),
+                give(scopeT1, conflict, owner2),
+                give(scopeT1, scopeT1.digestOf("K-unknown-count"), owner2),
             )
-            val outcomes = ops.confirmAll(type, entries)
-            outcomes[0].assert().isEqualTo(ConfirmOutcome.Confirmed)
-            outcomes[1].assert().isInstanceOf(ConfirmOutcome.Taken::class.java)
-            outcomes[2].assert().isEqualTo(ConfirmOutcome.Confirmed)
+            ops.importAll(type, entries).assert().containsExactly(owner1, owner1, owner2)
             verify(exactly = 1) { statement.executeBatch() }
-            // Row 2 fell back to backingStore.confirm because JDBC returned SUCCESS_NO_INFO.
-            backingStore.find(scopeT1, scopeT1.digestOf("K-unknown-count"))!!.owner.assert().isEqualTo(owner2)
+            // The third was imported alone, because JDBC returned SUCCESS_NO_INFO.
+            backingStore.held(scopeT1, "K-unknown-count").assert().isEqualTo(owner2)
         }
 
     @Test

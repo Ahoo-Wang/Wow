@@ -372,7 +372,7 @@ class MongoFailuresTest {
             },
             "the reservations" to {
                 MongoReservationStore(closed, "wow", dispatcher = Dispatchers.IO, sharding = UNSHARDED)
-                    .find(emails, emails.digestOf("a@b"))
+                    .read(emails, emails.digestOf("a@b"))
             },
             "a query" to {
                 MongoSnapshotQueryBackend.timed(null) { closed.getDatabase("wow").getCollection("snapshots").find().first() }

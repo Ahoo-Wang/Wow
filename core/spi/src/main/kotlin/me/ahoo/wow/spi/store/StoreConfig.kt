@@ -26,7 +26,7 @@ import java.time.Clock
  * of its logs poll ([polling], `wow.log.poll-interval`), the [service] whose failure ledger it keeps (the key of its
  * entries), the application's [resources], whether the node runs for [development], where a store
  * may accept a deployment it refuses for production (a standalone MongoDB server, say), and the [clock] its ports read
- * the time from: the leases' and the reservations' expiry, the store's one time source, so a test fixes it in one place.
+ * the time from: the leases' expiry, the store's one time source, so a test fixes it in one place.
  *
  * Fields may be added: the host builds it, so the constructor is internal to Wow; a provider's test
  * builds one with [of].

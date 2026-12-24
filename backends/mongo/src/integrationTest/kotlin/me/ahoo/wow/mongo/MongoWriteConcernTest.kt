@@ -36,7 +36,6 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -109,14 +108,12 @@ class MongoWriteConcernTest {
                     body = "{}",
                 ),
             )
-            MongoReservationStore(client, database)
-                .reserve(
-                    ReservationScope.of(type, "tenant", "name"),
-                    ReservationScope.of(type, "tenant", "name").digestOf("ahoo"),
-                    ref,
-                    ReservationAttempt.of("h", "r-h", 1),
-                    1.minutes
-                )
+            val scope = ReservationScope.of(type, "tenant", "name")
+            MongoReservationStore(client, database).run {
+                listOf(null, "row", "other", null).zipWithNext { before, after ->
+                    replace(scope, scope.digestOf("ahoo"), before, after).assert().isTrue()
+                }
+            }
             val group = CheckpointGroup.of(LeaseGroup.of("svc", context))
             MongoCheckpointStore(client, database).also { it.createSchema() }.run {
                 saveAll(group, listOf(Checkpoint.of("s", 0, 1)))

@@ -15,7 +15,6 @@ package me.ahoo.wow.mongo.reservation
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
@@ -26,16 +25,16 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.mongo.log.MongoLogFixture
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.KeyReservations
+import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.tck.MutableClock
 import org.bson.Document
 import org.bson.types.Binary
 import org.junit.jupiter.api.Test
-import java.io.IOException
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
@@ -51,19 +50,6 @@ class MongoReservedKeyTextTest {
 
     class User
 
-    /** The kernel's view of the store: its confirmations never happen while [crashing], as when the node crashed. */
-    private class CrashBeforeConfirm(private val delegate: ReservationStore) : ReservationStore by delegate {
-        var crashing = false
-
-        override suspend fun confirm(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            version: Int,
-        ): ConfirmOutcome =
-            if (crashing) throw IOException("crashed") else delegate.confirm(scope, digest, owner, version)
-    }
-
     private val clock = MutableClock()
     private val context = MongoLogFixture.newContext("canary")
     private val model = aggregate<User>(context, "user") {
@@ -78,11 +64,11 @@ class MongoReservedKeyTextTest {
         }
         evolve<Changed> { }
     }
-    private val reservations = CrashBeforeConfirm(
-        MongoReservationStore(MongoLogFixture.client, MongoLogFixture.DATABASE, clock = clock),
-    )
+    private val reservations = MongoReservationStore(MongoLogFixture.client, MongoLogFixture.DATABASE)
+    private val log = MongoLogFixture.log(1, context, listOf("user"))
     private val kernel = Kernel(
-        MongoLogFixture.log(1, context, listOf("user")),
+        log,
+        clock = clock::millis,
         reservations = reservations,
         options = KernelOptions(reservationTtl = TTL),
     )
@@ -115,16 +101,22 @@ class MongoReservedKeyTextTest {
             "u-1",
             Move(from = canary, to = "$canary-2")
         ).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        // Reserved by an attempt that crashed before its confirmation, and asked for again once its hold expired.
-        reservations.crashing = true
+        // Committed with a key nothing confirmed, which is asked for again once its hold expired.
         execute("u-2", Register(canary)).assert().isInstanceOf(CommandOutcome.Committed::class.java)
         clock.advance(TTL)
         execute("u-3", Register(canary)).assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+        // And one an attempt holds that never committed.
+        val scope = ReservationScope.of(model.type, "t", NAMES)
+        KeyReservations(reservations, log, clock::millis, TTL).reserve(
+            scope,
+            ReservationKey(NAMES, scope.digestOf("$canary-3")),
+            ReservationHold("h-1", model.type.ref("t", "u-4"), "r-crashed", drawn = false, version = 1),
+        ).assert().isTrue()
 
         val rows = rows()
-        // The three commits and the two keys held now are among them: four of them name the key by its digest.
-        val digest = ReservationScope.of(model.type, "t", NAMES).digestOf(canary)
-        rows.count { NAMES in it }.assert().isEqualTo(5)
+        // The three commits and the three keys held now are among them: four of them name the key by its digest.
+        val digest = scope.digestOf(canary)
+        rows.count { NAMES in it }.assert().isEqualTo(6)
         rows.count { digest in it }.assert().isEqualTo(4)
         // Each commit's transport is searched too, where the log held the keys' text before.
         rows.count { WAIT in it }.assert().isEqualTo(3)

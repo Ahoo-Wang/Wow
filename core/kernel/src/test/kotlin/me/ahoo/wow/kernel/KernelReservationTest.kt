@@ -13,10 +13,6 @@
 
 package me.ahoo.wow.kernel
 
-import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -41,23 +37,19 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.RequestLookup
-import me.ahoo.wow.spi.observation.ObservedEvent
-import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.Reservation
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import org.junit.jupiter.api.Test
-import org.slf4j.LoggerFactory
 import java.io.IOException
-import kotlin.time.Duration
 
-/** Decisions D38, D50: a decide function reserves and releases unique keys, and the kernel settles them with the append. */
+/**
+ * Decisions D38, D50: a decide function reserves and releases unique keys; the kernel gives up what did not commit and
+ * what a commit released, and leaves the keys a commit reserved to the `reservation` subscription ([TestKeys.settle]).
+ */
 class KernelReservationTest {
     data class Register(val name: String, val refuse: Boolean = false, val system: Boolean = false)
     data class Registered(val name: String)
@@ -138,6 +130,7 @@ class KernelReservationTest {
     private val reservations = InMemoryReservationStore()
     private val log = InMemoryEventLog(partitions = 1)
     private val kernel = Kernel(log, reservations = reservations)
+    private val keys = TestKeys(reservations, log)
     private var sequence = 0
 
     private suspend fun execute(user: String, body: Any, tenant: String = "t", on: Kernel = kernel): CommandOutcome {
@@ -148,8 +141,16 @@ class KernelReservationTest {
     private suspend fun register(user: String, name: String, refuse: Boolean = false, tenant: String = "t") =
         execute(user, Register(name, refuse), tenant)
 
-    private suspend fun find(name: String, tenant: String = "t"): Reservation? =
-        scopeOf(tenant).let { reservations.find(it, it.digestOf(name)) }
+    private suspend fun row(name: String, tenant: String = "t"): ReservationRow? = keys.row(scopeOf(tenant), name)
+
+    private suspend fun holder(name: String, tenant: String = "t"): AggregateRef? = keys.holder(scopeOf(tenant), name)
+
+    private fun user(id: String, tenant: String = "t"): AggregateRef = model.type.ref(tenant, id)
+
+    /** Settles every stream of [id], as the subscription does: none lost a key. */
+    private suspend fun settle(id: String) = keys.settle(user(id)).assert().isEmpty()
+
+    private fun confirmed(id: String, version: Int) = ReservationRow.Conf(user(id), version)
 
     private fun scopeOf(tenant: String) = ReservationScope(model.type, tenant, NAMES)
 
@@ -159,48 +160,16 @@ class KernelReservationTest {
     }
 
     @Test
-    fun `a committed command confirms its reservation`() = runTest {
-        register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        find("ahoo").assert().isEqualTo(
-            Reservation(
-                scopeOf("t"),
-                scopeOf("t").digestOf("ahoo"),
-                model.type.ref("t", "u-1"),
-                null,
-                version = 1
-            ),
-        )
-    }
-
-    @Test
-    fun `a key taken before the commit confirmed it is reported lost`() = runTest {
-        val thief = model.type.ref("t", "someone-else")
-        val taking = object : ReservationStore by reservations {
-            override suspend fun confirm(
-                scope: ReservationScope,
-                digest: String,
-                owner: AggregateRef,
-                version: Int,
-            ): ConfirmOutcome = ConfirmOutcome.Taken.of(Reservation(scope, digest, thief, null))
+    fun `a committed command names the hold of its key, which the subscription alone confirms`() = runTest {
+        val committed = register("u-1", "ahoo") as CommandOutcome.Committed
+        row("ahoo")!!.let {
+            it.conf.assert().isNull()
+            it.holds.single().id.assert().isEqualTo(committed.stream.keyChanges!!.hold)
+            it.holds.single().version.assert().isEqualTo(1)
         }
-        val lost = mutableListOf<String>()
-        val observer = object : Observer {
-            override fun observed(event: ObservedEvent) {
-                when (event) {
-                    is ObservedEvent.ReservationLost -> lost += event.context
-                    else -> Unit
-                }
-            }
-        }
-        val kernel = Kernel(log, reservations = taking, observer = observer)
-
-        val logged = kernelErrors {
-            execute("u-1", Register("ahoo"), on = kernel).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        }
-        lost.assert().isEqualTo(listOf("test"))
-        // Named by its scope and owners, never by the key: a reserved key is domain data (#8125).
-        val owner = model.type.ref("t", "u-1")
-        logged.assert().anyMatch { "$owner committed with a key in" in it && "the key is lost" in it && "ahoo" !in it }
+        settle("u-1")
+        row("ahoo")!!.conf.assert().isEqualTo(confirmed("u-1", 1))
+        row("ahoo")!!.holds.assert().isEmpty()
     }
 
     @Test
@@ -212,15 +181,18 @@ class KernelReservationTest {
     @Test
     fun `a rejected command gives its reservation up`() = runTest {
         register("u-1", "ahoo", refuse = true)
-        find("ahoo").assert().isNull()
+        row("ahoo").assert().isNull()
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
     }
 
     @Test
     fun `a key already held confirmed stays held when a later command is rejected`() = runTest {
         register("u-1", "ahoo")
+        settle("u-1")
+        val held = row("ahoo")!!
         register("u-1", "ahoo", refuse = true)
-        find("ahoo")!!.confirmed.assert().isTrue()
+        row("ahoo")!!.text.assert().isEqualTo(held.text)
+        held.conf.assert().isEqualTo(confirmed("u-1", 1))
     }
 
     @Test
@@ -229,11 +201,12 @@ class KernelReservationTest {
             register("u-1", "ahoo")
             register("u-1", "ahoo")
             val entries = log.tail(0).take(2).toList()
-            // The first attempt reserved the key pending; the second found it confirmed and confirms it again.
-            val changed = KeyChanges.of(reserved = listOf(key("ahoo")))
-            entries.map { it.stream.keyChanges }.assert().containsExactly(changed, changed)
+            entries.forEach { it.stream.keyChanges!!.reserved.assert().containsExactly(key("ahoo")) }
+            // Each by a hold of its own.
+            entries.map { it.stream.keyChanges!!.hold }.toSet().assert().hasSize(2).doesNotContainNull()
             entries.map { it.transport }.assert().containsExactly(null, null)
-            find("ahoo")?.version.assert().isEqualTo(2)
+            settle("u-1")
+            row("ahoo")!!.conf.assert().isEqualTo(confirmed("u-1", 2))
         }
 
     @Test
@@ -241,11 +214,12 @@ class KernelReservationTest {
         runTest {
             register("u-1", "ahoo")
             execute("u-1", RegisterBoth("ahoo", "bob")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isEqualTo(
-                KeyChanges.of(reserved = listOf(key("ahoo"), key("bob"))),
-            )
-            find("ahoo")?.version.assert().isEqualTo(2)
-            find("bob")?.version.assert().isEqualTo(2)
+            val changes = log.tail(0).take(2).toList()[1].stream.keyChanges!!
+            changes.reserved.assert().containsExactly(key("ahoo"), key("bob"))
+            // One hold has both keys.
+            listOf("ahoo", "bob").forEach { row(it)!!.holds.last().id.assert().isEqualTo(changes.hold) }
+            settle("u-1")
+            listOf("ahoo", "bob").forEach { row(it)!!.conf.assert().isEqualTo(confirmed("u-1", 2)) }
         }
 
     /** The store, but the first release of [key] fails after the append, as a store briefly down. */
@@ -253,41 +227,30 @@ class KernelReservationTest {
         ReservationStore by delegate {
         var failed = false
 
-        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean {
-            if (digest == scope.digestOf(key) && !failed) {
+        override suspend fun replace(scope: ReservationScope, digest: String, before: String?, after: String?): Boolean {
+            if (digest == scope.digestOf(key) && after == null && !failed) {
                 failed = true
                 throw IOException("The reservation store is down for one release.")
             }
-            return delegate.release(scope, digest, owner, version)
+            return delegate.replace(scope, digest, before, after)
         }
     }
 
     @Test
-    fun `a key re-reserved while the release of it is not applied yet is confirmed at the new commit`() = runTest {
+    fun `a key reserved again while the release of it is not applied yet is the new commit's`() = runTest {
         val releasing = FailingFirstRelease(reservations, "ahoo")
         val kernel = Kernel(log, reservations = releasing)
         listOf(Register("ahoo"), Rename("bob"), Rename("ahoo")).forEach { body ->
             execute("u-1", body, on = kernel).assert().isInstanceOf(CommandOutcome.Committed::class.java)
         }
         releasing.failed.assert().isTrue()
-        find("ahoo")?.version.assert().isEqualTo(3)
-        // The reservation subscription replays the second entry's release: an older fact's, it keeps the key.
-        reservations.release(scopeOf("t"), scopeOf("t").digestOf("ahoo"), model.type.ref("t", "u-1"), 2)
-            .assert().isFalse()
+        row("ahoo")!!.holds.map { it.version }.assert().containsExactly(1, 3)
+        // The subscription settles the older entries: the second one's release keeps the key the third has.
+        keys.settle(user("u-1"), 1..2).assert().isEmpty()
+        row("ahoo")!!.holds.map { it.version }.assert().containsExactly(3)
         (register("u-2", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
-    }
-
-    /** The kernel's error lines logged while [block] runs. */
-    private suspend fun kernelErrors(block: suspend () -> Unit): List<String> {
-        val logger = LoggerFactory.getLogger(Kernel::class.java) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        try {
-            block()
-        } finally {
-            logger.detachAppender(appender)
-        }
-        return appender.list.filter { it.level == Level.ERROR }.map { it.formattedMessage }
+        settle("u-1")
+        row("ahoo")!!.conf.assert().isEqualTo(confirmed("u-1", 3))
     }
 
     @Test
@@ -297,7 +260,7 @@ class KernelReservationTest {
         refused.rejection!!.code.assert().isEqualTo("test.user.refused")
         // Its entry carries no key, so the reservation subscription has nothing to confirm.
         log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isNull()
-        find("bob").assert().isNull()
+        row("bob").assert().isNull()
         register("u-2", "bob").assert().isInstanceOf(CommandOutcome.Committed::class.java)
     }
 
@@ -306,7 +269,7 @@ class KernelReservationTest {
         register("u-1", "ahoo")
         (execute("u-1", Drop("not now")) as CommandOutcome.Committed).rejection.assert().isNotNull()
         log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isNull()
-        find("ahoo")!!.confirmed.assert().isTrue()
+        holder("ahoo").assert().isEqualTo(user("u-1"))
         // So in a batch, whose commands commit with one append.
         val batch = kernel.executeBatch(
             model,
@@ -314,7 +277,8 @@ class KernelReservationTest {
         )
         ((batch.single() as BatchOutcome.Done).outcome as CommandOutcome.Committed).rejection.assert().isNotNull()
         log.tail(0).take(3).toList()[2].stream.keyChanges.assert().isNull()
-        find("ahoo")!!.owner.assert().isEqualTo(model.type.ref("t", "u-1"))
+        settle("u-1")
+        row("ahoo")!!.conf.assert().isEqualTo(confirmed("u-1", 1))
     }
 
     @Test
@@ -322,8 +286,7 @@ class KernelReservationTest {
         // Finding A1-3: a key is unique within its tenant, so another tenant's registration neither fails nor probes.
         register("u-1", "ahoo", tenant = "tenant-a").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         register("u-1", "ahoo", tenant = "tenant-b").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        find("ahoo", "tenant-a")?.owner.assert().isEqualTo(model.type.ref("tenant-a", "u-1"))
-        find("ahoo", "tenant-b")?.owner.assert().isEqualTo(model.type.ref("tenant-b", "u-1"))
+        listOf("tenant-a", "tenant-b").forEach { holder("ahoo", it).assert().isEqualTo(user("u-1", it)) }
     }
 
     @Test
@@ -333,16 +296,15 @@ class KernelReservationTest {
         (execute("u-2", Register("root", system = true), "tenant-b") as CommandOutcome.Rejected)
             .rejection.code.assert().isEqualTo("name.taken")
         register("u-2", "root", tenant = "tenant-b").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        find("root", ReservationScope.SYSTEM_TENANT)?.owner
-            .assert().isEqualTo(model.type.ref("tenant-a", "u-1"))
-        log.tail(0).take(1).toList().single().stream.keyChanges
-            .assert().isEqualTo(KeyChanges.of(reserved = listOf(key("root", ReservationScope.SYSTEM_TENANT))))
+        holder("root", ReservationScope.SYSTEM_TENANT).assert().isEqualTo(user("u-1", "tenant-a"))
+        log.tail(0).take(1).toList().single().stream.keyChanges!!.reserved
+            .assert().containsExactly(key("root", ReservationScope.SYSTEM_TENANT))
     }
 
     @Test
-    fun `a conflicting attempt never frees the key another attempt of its aggregate confirmed`() = runTest {
+    fun `a conflicting attempt never frees the key another attempt of its aggregate committed`() = runTest {
         // Finding A1-2: two writers of one aggregate (a handover, a forward that fell back to local) share its log and
-        // its reservations. B reserves the key and waits; A renames to the same key, commits and confirms; B then
+        // its reservations. B reserves the key and waits; A renames to the same key and commits; B then
         // conflicts and compensates, which must give up B's hold only.
         register("u-1", "first")
         val other = Kernel(log, reservations = reservations)
@@ -351,48 +313,46 @@ class KernelReservationTest {
         gates["c-${sequence + 1}"] = reserved to open
         val slow = async { execute("u-1", Rename("ahoo"), on = other) }
         reserved.await()
-        find("ahoo")?.confirmed.assert().isEqualTo(false)
+        val waiting = row("ahoo")!!.holds.single()
         execute("u-1", Rename("ahoo")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        find("ahoo")?.confirmed.assert().isEqualTo(true)
+        row("ahoo")!!.holds.assert().hasSize(2).contains(waiting)
         open.complete(Unit)
         // Decided again on the committed rename: nothing left to do.
         slow.await().assert().isInstanceOf(CommandOutcome.Unchanged::class.java)
-        find("ahoo").assert().isEqualTo(
-            Reservation(
-                scopeOf("t"),
-                scopeOf("t").digestOf("ahoo"),
-                model.type.ref("t", "u-1"),
-                null,
-                version = 2
-            ),
-        )
+        // The second decision found the rename's hold standing, and made it the commit's before the subscription did.
+        row("ahoo")!!.holds.assert().isEmpty()
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+        settle("u-1")
+        row("ahoo")!!.conf.assert().isEqualTo(confirmed("u-1", 2))
     }
 
     @Test
     fun `a rename reserves the new key and releases the old one once committed`() = runTest {
         register("u-1", "old")
         execute("u-1", Rename("new")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        find("old").assert().isNull()
-        find("new")!!.confirmed.assert().isTrue()
-        log.tail(0).take(2).toList()[1].stream.keyChanges.assert().isEqualTo(
-            KeyChanges.of(
-                reserved = listOf(key("new")),
-                released = listOf(key("old")),
-            ),
-        )
+        // The release is applied with the commit, before the subscription comes to it.
+        row("old").assert().isNull()
+        log.tail(0).take(2).toList()[1].stream.keyChanges!!.let {
+            it.reserved.assert().containsExactly(key("new"))
+            it.released.assert().containsExactly(key("old"))
+        }
         register("u-2", "old").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        // Which finds nothing left to do, and nothing lost, though the key is another's by now.
+        settle("u-1")
+        settle("u-2")
+        row("old")!!.conf.assert().isEqualTo(confirmed("u-2", 1))
+        row("new")!!.conf.assert().isEqualTo(confirmed("u-1", 2))
     }
 
     @Test
     fun `a release is not applied when the events are not appended`() = runTest {
         register("u-1", "old")
         execute("u-1", Rename("new", refuse = true)).assert().isInstanceOf(CommandOutcome.Rejected::class.java)
-        find("old")!!.confirmed.assert().isTrue()
-        find("new").assert().isNull()
+        holder("old").assert().isEqualTo(user("u-1"))
+        row("new").assert().isNull()
         // A decision that appends no event releases nothing either.
         execute("u-1", ReleaseOnly("old")).assert().isInstanceOf(CommandOutcome.Unchanged::class.java)
-        find("old")!!.confirmed.assert().isTrue()
+        holder("old").assert().isEqualTo(user("u-1"))
     }
 
     @Test
@@ -405,7 +365,7 @@ class KernelReservationTest {
     }
 
     @Test
-    fun `an unknown append the version slot shows committed confirms its key and compensates nothing`() = runTest {
+    fun `an unknown append the version slot shows committed keeps its key and compensates nothing`() = runTest {
         // Finding A1-1: the backend commits, then reports the outcome unknown (a timeout after the write).
         val unknownAfterCommit = object : EventLog by log {
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
@@ -436,7 +396,8 @@ class KernelReservationTest {
         val outcome = kernel.execute(hooked, Command("c-1", "r-1", model.type.ref("t", "u-1"), Register("ahoo")))
 
         outcome.assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        find("ahoo")!!.confirmed.assert().isTrue()
+        settle("u-1")
+        row("ahoo")!!.conf.assert().isEqualTo(confirmed("u-1", 1))
         trail.assert().containsExactly("after")
         states.take(model.type.ref("t", "u-1"))!!.version.assert().isEqualTo(1)
     }
@@ -453,17 +414,16 @@ class KernelReservationTest {
             Kernel(refusing, reservations = reservations).execute(model, Command("c-1", "r-1", user, Register("ahoo")))
                 .assert().isInstanceOf(CommandOutcome.Unknown::class.java)
             // Not compensated: the hold stays pending until its time to live ends, and holds the key against others.
-            find("ahoo")!!.let {
-                it.owner.assert().isEqualTo(user)
-                it.confirmed.assert().isFalse()
-                it.expiresAt.assert().isNotNull()
-                it.holds.assert().hasSize(1)
+            row("ahoo")!!.let {
+                it.conf.assert().isNull()
+                it.holds.single().owner.assert().isEqualTo(user)
             }
             (register("u-2", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
             // The same request again, once the log takes it, reserves the key again as its owner and commits.
             kernel.execute(model, Command("c-1", "r-1", user, Register("ahoo")))
                 .assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            find("ahoo")!!.confirmed.assert().isTrue()
+            settle("u-1")
+            row("ahoo")!!.conf.assert().isEqualTo(confirmed("u-1", 1))
         }
 
     @Test
@@ -493,25 +453,25 @@ class KernelReservationTest {
             // Unknown, nothing compensated (the key still refuses others), and so again for a retry while hidden.
             repeat(2) { n ->
                 onPrimary.execute(model, command).assert().isInstanceOf(CommandOutcome.Unknown::class.java)
-                find("ahoo")!!.holds.assert().hasSize(n + 1)
+                row("ahoo")!!.holds.assert().hasSize(n + 1)
                 (register("v$n", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
             }
             hidden = false // The majority has it: the same request answers its committed stream, the key its owner's.
             val retried = kernel.execute(model, command) as CommandOutcome.AlreadyCommitted
             retried.stream.requestId.assert().isEqualTo("r-1")
-            find("ahoo")!!.owner.assert().isEqualTo(command.ref)
+            holder("ahoo").assert().isEqualTo(command.ref)
             (register("u-4", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
         }
 
-    /** A store whose [reserve] fails with [thrown], as a backend's does. */
+    /** A store that fails with [thrown], as a backend's does. */
     private fun failingWith(thrown: Exception) = object : ReservationStore by InMemoryReservationStore() {
-        override suspend fun reserve(
+        override suspend fun replace(
             scope: ReservationScope,
             digest: String,
-            owner: AggregateRef,
-            attempt: ReservationAttempt,
-            ttl: Duration,
-        ): Nothing = throw thrown
+            before: String?,
+            after: String?,
+        ): Nothing =
+            throw thrown
     }
 
     @Test
@@ -545,12 +505,11 @@ class KernelReservationTest {
     fun `a caller cancelled while the store reserves stays cancelled, never a failure of the store`() = runTest {
         val reserving = CompletableDeferred<Unit>()
         val hanging = object : ReservationStore by InMemoryReservationStore() {
-            override suspend fun reserve(
+            override suspend fun replace(
                 scope: ReservationScope,
                 digest: String,
-                owner: AggregateRef,
-                attempt: ReservationAttempt,
-                ttl: Duration,
+                before: String?,
+                after: String?,
             ): Nothing {
                 reserving.complete(Unit)
                 awaitCancellation()

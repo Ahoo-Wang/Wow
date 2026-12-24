@@ -222,8 +222,8 @@ interface EventLog {
      * still in flight would let that attempt commit. A log whose request key is narrower than the aggregate type places
      * the void where [ref]'s append goes (MongoDB's, in [ref]'s partition).
      *
-     * It is how a taker of another owner's expired pending reservation keeps the holder's append still in flight from
-     * committing under the key it lost (#8491). A log that wraps another forwards the call: it has no default.
+     * It is how a taker of a key whose holds expired keeps an append of a holder still in flight from committing under
+     * the key it lost (#8491). A log that wraps another forwards the call: it has no default.
      */
     suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup
 

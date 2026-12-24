@@ -28,11 +28,9 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.RequestLookup
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.ReservationAttempt
-import me.ahoo.wow.spi.reservation.ReservationLookup
+import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -382,44 +380,32 @@ private class LedgerSample(type: AggregateType) : StoreSample(StorePort.LEDGER, 
     )
 }
 
-/** A key held by an attempt still pending, and one its owner confirmed. */
+/** A key held by an attempt still pending, and one its owner has. */
 private class ReservationSample(type: AggregateType) : StoreSample(StorePort.RESERVATIONS, type) {
     private val scope = ReservationScope.of(type, "tenant", "names")
     private val owner = type.ref("tenant", "kept")
-    private val pending = scope.digestOf("pending")
-    private val confirmed = scope.digestOf("confirmed")
+    private val rows = mapOf(
+        scope.digestOf("pending") to
+            ReservationRow.first(ReservationHold("hold", owner, "request", drawn = false, version = 1, expiresAt = 1L)),
+        scope.digestOf("confirmed") to ReservationRow.imported(owner),
+    )
 
     override fun open(store: Store): Any = store.reservations
 
-    private suspend fun reserve(store: Store, digest: String, by: String = owner.id): ReserveOutcome =
-        store.reservations.reserve(
-            scope,
-            digest,
-            type.ref("tenant", by),
-            ReservationAttempt.of("attempt-$by", "request-$by", 1),
-            1.hours,
-        )
-
-    override suspend fun write(store: Store) {
-        listOf(pending, confirmed).forEach {
-            reserve(store, it).assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
-        }
-        store.reservations.confirm(scope, confirmed, owner, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+    override suspend fun write(store: Store) = rows.forEach { (digest, row) ->
+        store.reservations.replace(scope, digest, null, row).assert().isTrue()
     }
 
-    override suspend fun assertKept(store: Store) {
-        store.reservations.find(scope, pending)?.confirmed.assert().isFalse()
-        store.reservations.find(scope, confirmed)?.confirmed.assert().isTrue()
-        listOf(pending, confirmed).forEach {
-            reserve(store, it, by = "another").assert().isInstanceOf(ReserveOutcome.Held::class.java)
-        }
+    override suspend fun assertKept(store: Store) = rows.forEach { (digest, row) ->
+        store.reservations.read(scope, digest).assert().isEqualTo(row)
+        store.reservations.replace(scope, digest, null, row).assert().isFalse()
     }
 
     override val uses = listOf(
-        StoreUse("reserve") { reserve(it, pending).assert().isInstanceOf(ReserveOutcome.Reserved::class.java) },
-        StoreUse("find") { it.reservations.find(scope, pending).assert().isNotNull() },
-        StoreUse("lookup") {
-            it.reservations.lookup(scope, pending).assert().isInstanceOf(ReservationLookup.Live::class.java)
+        StoreUse("read") { it.reservations.read(scope, rows.keys.first()).assert().isEqualTo(rows.values.first()) },
+        StoreUse("replace") {
+            val (digest, row) = rows.entries.first()
+            it.reservations.replace(scope, digest, row, row).assert().isTrue()
         },
     )
 }

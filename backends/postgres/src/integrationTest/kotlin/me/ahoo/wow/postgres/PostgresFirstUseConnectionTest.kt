@@ -26,8 +26,6 @@ import me.ahoo.wow.postgres.reservation.PostgresReservationStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.spi.Ddl
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -37,7 +35,6 @@ import org.junit.jupiter.api.Test
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
-import kotlin.time.Duration.Companion.minutes
 
 /**
  * First-use table ensure uses the operation's already-held connection rather than borrowing a second connection from
@@ -80,48 +77,18 @@ class PostgresFirstUseConnectionTest {
 
             fun scope(aggregate: String) = ReservationScope(AggregateType(ctx, aggregate), "tenant", "email")
 
-            borrows.set(0)
-            val reserveType = scope("reserve")
-            store.reserve(
-                reserveType,
-                reserveType.digestOf("k1"),
-                reserveType.type.ref("tenant", "a1"),
-                ReservationAttempt.of("h1", "r-h1", 1),
-                5.minutes
+            val calls: List<suspend (ReservationScope, String) -> Any?> = listOf(
+                { scope, digest -> store.replace(scope, digest, null, "row").assert().isTrue() },
+                { scope, digest -> store.replace(scope, digest, "row", "other").assert().isFalse() },
+                { scope, digest -> store.replace(scope, digest, "row", null).assert().isFalse() },
+                { scope, digest -> store.read(scope, digest).assert().isNull() },
             )
-                .assert().isNotNull()
-            borrows.get().assert().isEqualTo(1)
-
-            borrows.set(0)
-            val abandonType = scope("abandon")
-            store.abandon(
-                abandonType,
-                abandonType.digestOf("k1"),
-                abandonType.type.ref("tenant", "a1"),
-                ReservationAttempt.of("h1", "r-h1", 1)
-            ).assert().isFalse()
-            borrows.get().assert().isEqualTo(1)
-
-            borrows.set(0)
-            val confirmType = scope("confirm")
-            store.confirm(confirmType, confirmType.digestOf("k1"), confirmType.type.ref("tenant", "a1"), 1)
-                .assert().isEqualTo(ConfirmOutcome.Confirmed)
-            borrows.get().assert().isEqualTo(1)
-
-            borrows.set(0)
-            val releaseType = scope("release")
-            store.release(
-                releaseType,
-                releaseType.digestOf("k1"),
-                releaseType.type.ref("tenant", "a1"),
-                1
-            ).assert().isFalse()
-            borrows.get().assert().isEqualTo(1)
-
-            borrows.set(0)
-            val findType = scope("find")
-            store.find(findType, findType.digestOf("k1")).assert().isNull()
-            borrows.get().assert().isEqualTo(1)
+            calls.forEachIndexed { n, call ->
+                val scope = scope("type_$n")
+                borrows.set(0)
+                call(scope, scope.digestOf("k1"))
+                borrows.get().assert().describedAs("call $n").isEqualTo(1)
+            }
         }
     }
 
@@ -134,49 +101,13 @@ class PostgresFirstUseConnectionTest {
             val cart = ReservationScope(AggregateType(ctx, "cart"), "tenant", "email")
             val payment = ReservationScope(AggregateType(ctx, "payment"), "tenant", "email")
 
-            val distinct = listOf(
-                async(Dispatchers.IO) {
-                    store.reserve(
-                        order,
-                        order.digestOf("o@x"),
-                        order.type.ref("tenant", "o1"),
-                        ReservationAttempt.of("h1", "r-h1", 1),
-                        5.minutes
-                    )
-                },
-                async(Dispatchers.IO) {
-                    store.reserve(
-                        cart,
-                        cart.digestOf("c@x"),
-                        cart.type.ref("tenant", "c1"),
-                        ReservationAttempt.of("h1", "r-h1", 1),
-                        5.minutes
-                    )
-                },
-            ).awaitAll()
-            distinct.forEach { it.assert().isNotNull() }
+            suspend fun insertBoth(first: ReservationScope, second: ReservationScope) =
+                listOf(first to "k1@x", second to "k2@x").map { (scope, key) ->
+                    async(Dispatchers.IO) { store.replace(scope, scope.digestOf(key), null, "row") }
+                }.awaitAll().assert().containsExactly(true, true)
 
-            val same = listOf(
-                async(Dispatchers.IO) {
-                    store.reserve(
-                        payment,
-                        payment.digestOf("p1@x"),
-                        payment.type.ref("tenant", "p1"),
-                        ReservationAttempt.of("h1", "r-h1", 1),
-                        5.minutes
-                    )
-                },
-                async(Dispatchers.IO) {
-                    store.reserve(
-                        payment,
-                        payment.digestOf("p2@x"),
-                        payment.type.ref("tenant", "p2"),
-                        ReservationAttempt.of("h2", "r-h2", 1),
-                        5.minutes
-                    )
-                },
-            ).awaitAll()
-            same.forEach { it.assert().isNotNull() }
+            insertBoth(order, cart)
+            insertBoth(payment, payment)
         }
     }
 

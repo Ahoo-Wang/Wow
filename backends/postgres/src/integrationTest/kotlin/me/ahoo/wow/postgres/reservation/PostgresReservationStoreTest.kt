@@ -10,6 +10,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 package me.ahoo.wow.postgres.reservation
 
 import kotlinx.coroutines.runBlocking
@@ -17,35 +18,30 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresFixture
-import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.tck.reservation.ReservationStoreSpec
 import org.junit.jupiter.api.Test
-import java.time.Clock
-import kotlin.time.Duration.Companion.seconds
 
 class PostgresReservationStoreTest : ReservationStoreSpec() {
-    override fun createStore(clock: Clock): ReservationStore =
-        PostgresReservationStore(PostgresFixture.dataSource, clock = clock).also { it.createSchema() }
+    override fun createStore(): ReservationStore =
+        PostgresReservationStore(PostgresFixture.dataSource).also { it.createSchema() }
+
+    private fun names(type: AggregateType) = ReservationScope(type, "t", "ns")
 
     private suspend fun touch(store: ReservationStore, type: AggregateType) =
-        store.reserve(
-            ReservationScope.of(type, "t", "ns"),
-            ReservationScope.of(type, "t", "ns").digestOf("k"),
-            type.ref("t", "o"),
-            ReservationAttempt.of("h", "r-h", 1),
-            10.seconds
-        )
+        store.replace(names(type), names(type).digestOf("k"), null, "row")
 
     @Test
     fun `an aggregate type's table is created on its first use, and again harmlessly`(): Unit = runBlocking {
         // Decision D307: one table per aggregate type, wow_reservation__<context>__<aggregate>.
         val type = AggregateType(PostgresFixture.newContext("reservation"), "user")
-        touch(PostgresReservationStore(PostgresFixture.dataSource), type).assert().isNotNull()
+        touch(PostgresReservationStore(PostgresFixture.dataSource), type).assert().isTrue()
         PostgresReservationTables(type.context, type.name).name.assert()
             .isEqualTo("wow_reservation__${type.context.replace('-', '_')}__user")
-        touch(PostgresReservationStore(PostgresFixture.dataSource), type).assert().isNotNull()
+        PostgresReservationStore(PostgresFixture.dataSource).read(names(type), names(type).digestOf("k"))
+            .assert().isEqualTo("row")
     }
 
     @Test
@@ -60,6 +56,53 @@ class PostgresReservationStoreTest : ReservationStoreSpec() {
         PostgresFixture.bumpFormat(PostgresReservationTables(newer.context, newer.name).name)
         assertThrownBy<IllegalStateException> {
             runBlocking { touch(PostgresReservationStore(PostgresFixture.dataSource), newer) }
+        }
+    }
+
+    /** A key such a table holds would otherwise look free, or fail as a statement no operator can place. */
+    @Test
+    fun `reservations as a release candidate wrote them, in the format's own number, are refused by every call`():
+        Unit = runBlocking {
+        val type = AggregateType(PostgresFixture.newContext("reservation"), "user")
+        val scope = names(type)
+        touch(PostgresReservationStore(PostgresFixture.dataSource), type)
+        val tables = PostgresReservationTables(type.context, type.name)
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute("DROP TABLE ${tables.table}")
+                statement.execute(
+                    """
+                    CREATE TABLE ${tables.table} (
+                        tenant_id text COLLATE "C" NOT NULL,
+                        namespace text COLLATE "C" NOT NULL,
+                        key_digest text COLLATE "C" NOT NULL,
+                        aggregate_tenant_id text NOT NULL,
+                        aggregate_id text NOT NULL,
+                        expires_at bigint,
+                        holds jsonb NOT NULL DEFAULT '[]',
+                        version integer NOT NULL DEFAULT 0,
+                        PRIMARY KEY (tenant_id, namespace, key_digest)
+                    )
+                    """.trimIndent(),
+                )
+                statement.execute(
+                    "INSERT INTO ${tables.table} VALUES " +
+                        "('t', 'ns', '${scope.digestOf("alice")}', 't', 'u-1', NULL, '[]', 1)",
+                )
+            }
+        }
+        Ddl.entries.forEach { ddl ->
+            val store = PostgresReservationStore(PostgresFixture.dataSource, ddl = ddl)
+            listOf<suspend () -> Any?>(
+                { store.read(scope, scope.digestOf("alice")) },
+                { store.replace(scope, scope.digestOf("alice"), null, "row") },
+                { store.replace(scope, scope.digestOf("alice"), "row", "other") },
+                { store.replace(scope, scope.digestOf("alice"), "row", null) },
+            ).forEach { call ->
+                assertThrownBy<IllegalStateException> { runBlocking { call() } }
+                    .hasMessageContaining(tables.name)
+                    .hasMessageNotContaining("alice").hasMessageNotContaining(scope.digestOf("alice"))
+            }
         }
     }
 }

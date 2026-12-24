@@ -339,7 +339,8 @@ class ScheduleOpsTest {
         mug.quantity.assert().isEqualTo(40)
         mug.lastReceivedAt.assert().isEqualTo(customNow.toEpochMilli())
 
-        val beforeReal = System.currentTimeMillis()
+        // The node's own clock, which every other command is decided by.
+        val beforeReal = n.clock.millis()
         n.send(stockType.ref(Caller.DEFAULT_TENANT, "real"), ReceiveStock(5))
         val realAt = n.stockState(stockType.ref(Caller.DEFAULT_TENANT, "real"))!!.lastReceivedAt!!
         realAt.assert().isNotEqualTo(customNow.toEpochMilli())

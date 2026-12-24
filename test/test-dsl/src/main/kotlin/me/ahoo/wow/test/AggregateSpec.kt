@@ -39,13 +39,15 @@ import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.StateCache
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.reservation.KeyReservations
+import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import java.time.Instant
 import kotlin.time.Duration
@@ -77,7 +79,7 @@ class AggregateSpec<S : Any> private constructor(
     private val log = GivenStateLog(InMemoryEventLog(partitions = 1))
     private var millis = origin?.millis ?: start.toEpochMilli()
     private var given: GivenState? = origin?.given
-    private val reservations = ForkableReservationStore(origin?.reservations.orEmpty())
+    private val reservations = InMemoryReservationStore(origin?.reservations.orEmpty())
     private val ids = origin?.ids?.copy() ?: SequentialIds()
     private val tracker = ExecutionTracker()
 
@@ -170,14 +172,14 @@ class AggregateSpec<S : Any> private constructor(
     fun holds(namespace: String, key: String, tenancy: ReservationTenancy = ReservationTenancy.TENANT): Boolean =
         runBlocking {
             val scope = ReservationScope.of(ref.type, ref.tenantId, namespace, tenancy)
-            reservations.find(scope, scope.digestOf(key))?.owner == ref
+            KeyReservations(reservations, log, { millis }).find(scope, scope.digestOf(key)) == ref
         }
 
     /**
      * Gives [key] in [namespace], reserved with [tenancy], to [owner], another aggregate of this type
      * (`another-aggregate` by default: a key is unique within its aggregate type), as a command of it
      * that committed would: a command reserving it is then refused, and [holds] says the aggregate
-     * does not hold it.
+     * does not hold it. A key an aggregate of the specification already holds is not given away.
      */
     fun givenReservation(
         namespace: String,
@@ -189,7 +191,10 @@ class AggregateSpec<S : Any> private constructor(
         require(owner.type == ref.type) { "$owner holds keys of its own type only: they do not block ${ref.type}'s." }
         runBlocking {
             val scope = ReservationScope.of(owner.type, owner.tenantId, namespace, tenancy)
-            reservations.confirm(scope, scope.digestOf(key), owner, ReservationStore.UNVERSIONED)
+            val holder = ReservationRows(reservations).import(scope, scope.digestOf(key), owner)
+            check(holder == owner) {
+                "$holder already holds that key in the namespace $namespace: $owner cannot have it."
+            }
         }
     }
 
@@ -717,7 +722,7 @@ class AggregateSpec<S : Any> private constructor(
         sequence = sequence,
         ids = ids.copy(),
         timers = timers.writes,
-        reservations = reservations.writes,
+        reservations = runBlocking { reservations.rows() },
         marks = LinkedHashMap(marks),
     )
 
@@ -762,7 +767,7 @@ class AggregateSpec<S : Any> private constructor(
 
     /**
      * Everything a specification holds at a point, which a fork copies: the entries of its log, as
-     * appended, and the given state under them, the writes its timers and reservations took, the ids and the time,
+     * appended, and the given state under them, the writes its timers took, the rows of its reservations, the ids and the time,
      * the commands sent so far ([sequence]) and the refs marked before it. It is not changed after it is taken.
      */
     private class Snapshot(
@@ -773,7 +778,7 @@ class AggregateSpec<S : Any> private constructor(
         val sequence: Int,
         val ids: SequentialIds,
         val timers: List<TimerWrite>,
-        val reservations: List<ReservationWrite>,
+        val reservations: Map<Pair<ReservationScope, String>, String>,
         val marks: Map<String, Snapshot>,
     )
 }

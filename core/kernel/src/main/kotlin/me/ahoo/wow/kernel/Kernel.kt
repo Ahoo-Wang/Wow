@@ -76,11 +76,11 @@ import kotlin.coroutines.CoroutineContext
  * [states] keeps states between commands; see [StateCache] for when a state is kept or dropped, and [StateSourcing]
  * for where a state comes from on a miss.
  *
- * [reservations] backs [DecideScope.reserve] and [DecideScope.release]; a pending reservation lives for
- * [KernelOptions.reservationTtl] unless the append confirms it first. Each attempt reserves by a hold of its own, so an attempt
- * surely not appended abandons only its own hold. The keys an attempt reserved, held already or not, and those it
- * released are part of the stream it appends ([EventStreamRecord.keyChanges]), so the `reservation` subscription
- * settles them even when the after-append actions never run; one it reserved, then released again is in neither, its
+ * [reservations] backs [DecideScope.reserve] and [DecideScope.release]; a hold of a key is live for
+ * [KernelOptions.reservationTtl]. Each attempt reserves by a hold of its own, so one surely not appended abandons only
+ * that. The keys an attempt reserved by it, held already or not, and those it released are part of the stream it
+ * appends ([EventStreamRecord.keyChanges]), from which the `reservation` subscription alone confirms the keys, and
+ * releases them when the after-append actions never ran; one it reserved, then released again is in neither, its
  * hold abandoned. A rejection that commits events gives its keys up as one that writes nothing does: it names none.
  *
  * Every stream carries the aggregate's scope after it: the creating command's scope, carried forward by every
@@ -174,7 +174,7 @@ class Kernel(
     private val slots = SlotWaits(clock, options.maxEarlyWait)
 
     /** How each attempt's scope is opened. */
-    private val scopes = AttemptScopes(ids, clock, reservations, boundedLog, options, observer, commandTypes, codec)
+    private val scopes = AttemptScopes(ids, clock, reservations, boundedLog, options, commandTypes, codec)
 
     /** Each command's reach and request check, set up alike alone and in a batch. */
     internal val checks = RequestChecks(boundedLog, states, options, policies, codec, history)

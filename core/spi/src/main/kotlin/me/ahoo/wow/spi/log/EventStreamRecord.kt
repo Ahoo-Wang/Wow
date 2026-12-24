@@ -76,7 +76,7 @@ class EventRecord @InternalWowApi constructor(val name: String, val revision: In
  *   from the headers under [REJECTION_PREFIX] (`wow.rejection.code`, `.message`, `.extensions`); null for a commit.
  *   Its events are ordinary events of the aggregate, which projections and sagas handle as any; a retry of the
  *   command is answered with the same rejection.
- * - [keyChanges] are the keys its decision reserved and released ([me.ahoo.wow.spi.reservation.ReservationStore]);
+ * - [keyChanges] are the keys its decision reserved, by which hold, and those it released ([KeyChanges]);
  *   null when it changed none, and on a stream that records a [rejection], whose decision keeps none of its keys.
  *   They are for the log alone: no query and no published record shows them.
  *

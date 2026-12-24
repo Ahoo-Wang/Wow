@@ -357,71 +357,47 @@ public abstract class me/ahoo/wow/tck/log/EventLogWriterCases : me/ahoo/wow/tck/
 }
 
 public abstract class me/ahoo/wow/tck/reservation/ReservationHoldsSpec {
-	protected static final field Companion Lme/ahoo/wow/tck/reservation/ReservationHoldsSpec$Companion;
 	public fun <init> ()V
-	public final fun a confirm by an earlier fact keeps a later attempt's hold, and a release after it leaves the key to it ()V
-	public final fun a later attempt's hold of a confirmed key keeps it from a release by an earlier fact ()V
-	public final fun a release and an abandon of the last later hold, run together, free the key ()V
-	public final fun a release by an earlier fact leaves the key to a later attempt, pending as that attempt reserved it ()V
-	public final fun a release or confirm between two attempts gives up the earlier hold and keeps the later one ()V
-	public final fun a renewal for the owner by an attempt it does not hold keeps its holds and adds that one ()V
-	public final fun a renewal for the owner keeps every hold, the committed attempt's renewed ()V
-	public final fun a takeover misses a reservation that changed back to the same owner and expiry ()V
-	public final fun an abandon puts the expiry back to the latest of the holds left ()V
-	protected abstract fun createStore (Ljava/time/Clock;)Lme/ahoo/wow/spi/reservation/ReservationStore;
-	protected final fun getClock ()Lme/ahoo/wow/tck/MutableClock;
-	public final fun the later attempt's own fact, or any version, gives its hold up ()V
-}
-
-protected final class me/ahoo/wow/tck/reservation/ReservationHoldsSpec$Companion {
-	public final fun getTTL-UwyO8pc ()J
-	public final fun getUSER ()Lme/ahoo/wow/api/aggregate/AggregateType;
+	public final fun a commit whose hold is gone lost its key, to who holds it or to nobody ()V
+	public final fun a confirmation makes the hold the commit's, once however often it comes ()V
+	public final fun a confirmation that comes late gives back neither a released key nor one taken since ()V
+	public final fun a free key is the first attempt's, and no other aggregate's while the hold is live ()V
+	public final fun a hold its request's commit does not name keeps no key ()V
+	public final fun a key a later commit released is not held by the earlier one ()V
+	public final fun a key its attempt reserved and did not commit is not held by the hold it shares ()V
+	public final fun a release gives up its aggregate's own, up to its version ()V
+	public final fun a takeover judges again a row that another attempt joined while it judged ()V
+	public final fun a takeover of a row that changed and changed back takes no hold it did not judge ()V
+	public final fun an abandon gives up its own hold alone, and never a commit's key ()V
+	public final fun an attempt whose request another aggregate voided holds the key no more ()V
+	public final fun an expired key its aggregate committed stays its own, and is confirmed by who asked for it ()V
+	public final fun an expired key nobody committed is taken over, and the attempt that lost it commits nothing ()V
+	public final fun an import gives a key to its owner without a commit, beside the owner's own attempts ()V
+	public final fun an own key takes a later attempt's hold, which outlives the confirmation and the release before it ()V
+	protected abstract fun createLog (Ljava/lang/String;I)Lme/ahoo/wow/spi/log/EventLog;
+	protected abstract fun createStore ()Lme/ahoo/wow/spi/reservation/ReservationStore;
+	public final fun members a later version adds outlive every change of the row ()V
+	public final fun of aggregates that take an ever expiring key at once exactly one commits with it ()V
+	public final fun one request sent to two ids of the caller's own does not share a key ()V
+	public final fun the confirmation of the attempt that committed drops the hold of the one that did not ()V
+	public final fun two attempts of one request whose ids admission drew hold a key together, and the one that commits has it ()V
 }
 
 public abstract class me/ahoo/wow/tck/reservation/ReservationStoreSpec {
-	protected static final field Companion Lme/ahoo/wow/tck/reservation/ReservationStoreSpec$Companion;
 	public fun <init> ()V
-	public final fun a confirmed reservation never expires ()V
-	public final fun a key is unique within its aggregate type, however many owners of it ask ()V
+	public final fun a key is its aggregate type's, its tenant's and its namespace's own ()V
 	public final fun a key passed in its digest's place is refused and never written ()V
-	public final fun a key re-reserved while held confirmed and confirmed again outlives the release of an older fact ()V
-	public final fun a live reservation keeps the key from another owner ()V
-	public final fun a lookup distinguishes absent, live and expired pending reservations ()V
-	public final fun a pending key is released by the fact of its attempts or a later one, and any version frees a confirmed one ()V
-	public final fun a release frees only a key no later fact confirmed ()V
-	public final fun a reservation is pending until its time to live passes ()V
-	public final fun a reservation is refused a time to live that is not positive and an owner of another type ()V
-	public final fun a system key is unique across tenants and apart from the tenants' own keys ()V
-	public final fun a takeover is refused what a reservation is refused ()V
-	public final fun a takeover misses a reservation that was renewed, confirmed, given up or is still live ()V
-	public final fun a takeover replaces exactly the expired reservation it names ()V
-	public final fun abandoning never frees a confirmed key ()V
-	public final fun abandoning removes only the attempt's own hold ()V
-	public final fun aggregate types are separate, even with the same namespace ()V
-	public final fun an expired pending reservation of another owner is reported, never taken, by a reserve ()V
-	public final fun an owner is its fields, not a joined name ()V
-	public final fun an owner may still confirm its expired reservation while no one took the key ()V
-	public final fun an unknown hold abandons nothing ()V
-	public final fun concurrent reservations and abandons of one owner keep the holds still in flight ()V
-	public final fun concurrent reservations of one key let exactly one owner win ()V
-	public final fun concurrent takeovers of one expired reservation let exactly one owner win ()V
-	public final fun confirming a free key reinstates it for the committed fact ()V
-	public final fun confirming keeps the version of the latest fact ()V
-	public final fun confirming takes the key over from another owner's expired pending reservation only ()V
-	protected abstract fun createStore (Ljava/time/Clock;)Lme/ahoo/wow/spi/reservation/ReservationStore;
-	protected final fun getClock ()Lme/ahoo/wow/tck/MutableClock;
-	public final fun namespaces are separate ()V
-	public final fun only the owner abandons, confirms or releases a reservation ()V
-	public final fun releasing frees the key, pending or confirmed ()V
-	public final fun reserving again adds the hold, keeps the later expiry and keeps a confirmed reservation ()V
-	public final fun reserving an own expired pending reservation again keeps its earlier holds, with the later expiry ()V
-	public final fun tenants are separate ()V
-}
-
-protected final class me/ahoo/wow/tck/reservation/ReservationStoreSpec$Companion {
-	public final fun getLONG_AFTER-UwyO8pc ()J
-	public final fun getTTL-UwyO8pc ()J
-	public final fun getUSER ()Lme/ahoo/wow/api/aggregate/AggregateType;
+	public final fun a key without a row reads as null, and one with a row as its text ()V
+	public final fun a read of what a majority holds finds a write once it was answered ()V
+	public final fun a replace that says neither what the row is nor what it becomes is refused ()V
+	public final fun a row is deleted only while it is still the text it was, and its key is then free again ()V
+	public final fun a row is replaced only while it is still the text it was ()V
+	public final fun a text is kept and compared character by character ()V
+	public final fun an insert of a key that has a row changes nothing, whatever its text ()V
+	protected abstract fun createStore ()Lme/ahoo/wow/spi/reservation/ReservationStore;
+	public final fun no change is lost among many writers of one row ()V
+	public final fun of many inserts of one key at once exactly one lands ()V
+	public final fun of many replaces and deletes of one text at once exactly one lands ()V
 }
 
 public abstract class me/ahoo/wow/tck/sink/SinkSpec {

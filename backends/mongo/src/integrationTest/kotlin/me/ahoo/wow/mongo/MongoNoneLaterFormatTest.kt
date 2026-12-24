@@ -32,13 +32,11 @@ import me.ahoo.wow.mongo.reservation.MongoReservationStore
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.TestFactory
-import kotlin.time.Duration.Companion.hours
 
 /**
  * A node under `ddl: none` uses a type whose collection nobody made yet, which another node then makes in a format this
@@ -107,15 +105,14 @@ class MongoNoneLaterFormatTest {
         )
         val scope = ReservationScope.of(type, "t", "name")
         val digest = scope.digestOf("ahoo")
-        suspend fun reserve(on: MongoReservationStore) =
-            on.reserve(scope, digest, ref, ReservationAttempt.of("attempt", "request", 1), 1.hours)
+        suspend fun insert(on: MongoReservationStore) = on.replace(scope, digest, null, "row")
         val none = store(Ddl.NONE)
         return Port(
             "the reservations",
             MongoNames.of("wow_reservation", context, ORDER),
-            { reserve(store(Ddl.AUTO)) },
-            mapOf("find" to { none.find(scope, digest) }),
-            "reserve" to { reserve(none) },
+            { insert(store(Ddl.AUTO)) },
+            mapOf("read" to { none.read(scope, digest) }),
+            "insert" to { insert(none) },
         )
     }
 

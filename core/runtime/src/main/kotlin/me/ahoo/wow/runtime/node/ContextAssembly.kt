@@ -65,6 +65,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
+import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.ImportCutover
@@ -108,7 +109,6 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
     private val classification = wiring.classification
     private val inFlight = wiring.inFlight
     private val timerLoop = wiring.timerLoop
-    private val nodeSnapshots = wiring.nodeSnapshots
     private val stateCacheCapacity = wiring.stateCacheCapacity
     private val stateCacheBytes = wiring.stateCacheBytes
     private val committedHandlers = wiring.committedHandlers
@@ -183,11 +183,11 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val reserved = reservationsOf(backends, groups)
         val refreshes = SnapshotRefreshes(context)
         val kernel = kernelOf(log, backends, reserved, codec, names, states, refreshes)
-        val snaps = nodeSnapshots.assembly(context, models, backends, kernel, routed, codec, refreshes)
+        val snaps = wiring.nodeSnapshots.assembly(context, models, backends, kernel, routed, codec, refreshes)
         val readers = stateReaders(context, models, snaps.readers, application)
         val views = SharedStates(codec, readers, options.sharedStates, gate = wiring.replayGate, observer = observer)
         val snapshots = snaps.subscriptions(views, options.snapshots, options.sharedStates.capacity)
-        val reservations = reserved?.let { ReservationSubscription(context, it, observer) }
+        val keys = reserved?.let { ReservationSubscription(context, KeyReservations(it, log, clock::millis), observer) }
         val firing = LateFirer()
         val group = LeaseGroup.of(service, context)
         val progress = progressOf(group, groups)
@@ -195,24 +195,23 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val maintenance = maintenanceOf(snaps, group, backends, progress, skips(REWRITE))
         val stamping = stampingOf(context, models, kernel, parts, progress, backends, maintenance, skips(WALK))
         val builtIns = snapshots.map { it.subscription } + stamping.subscription +
-            listOfNotNull(maintenance?.rebuildSubscription, reservations?.subscription)
+            listOfNotNull(maintenance?.rebuildSubscription, keys?.subscription)
         val logGroups = groups.mapIndexed { index, part ->
             logGroupOf(context, progress[index].group, part, builtIns, timersOf(context, part, firing))
         }
         val intake = intakeOf(context, group, backends)
         val partitionJobs = jobsOf(context, models, backends.log.partitions, jobs)
         val ownership = ownershipOf(group, backends, logGroups, intake, states, partitionJobs)
-        val executor = executorOf(kernel, views)
         return Parts(
             context,
             models,
             group,
             log,
             kernel,
-            executor,
+            executorOf(kernel, views),
             snapshots,
             maintenance,
-            reservations,
+            keys,
             logGroups.first().subscriptions,
             ownership,
             backends,
@@ -440,6 +439,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         Kernel(
             log,
             codec = codec,
+            clock = clock::millis, // The node's one clock: a hold expires by it, as a timer and a lease do.
             reservations = reservations,
             states = states,
             snapshots = backends.snapshotLoads,

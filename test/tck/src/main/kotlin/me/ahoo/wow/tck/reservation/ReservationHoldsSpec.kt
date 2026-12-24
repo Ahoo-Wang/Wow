@@ -21,256 +21,470 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.Reservation
-import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
+import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationHold
-import me.ahoo.wow.spi.reservation.ReservationLookup
+import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationRow
+import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
-import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.Test
-import java.time.Clock
 import java.util.UUID
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The [ReservationStore] contract of the holds' versions (#8497), beside [ReservationStoreSpec], which every backend
- * also passes: a confirm or release by the owner's fact at a version never gives up the hold of the owner's attempt at
- * a later version, which reserved the key after that fact and may commit with it; a takeover replaces exactly the
- * reservation it read, holds included; and an abandoned hold keeps the key no longer. A backend's test extends it and
- * supplies a store whose expiry follows [clock].
+ * Wow's one rule of the reserved keys (documentation/designs/01-programming-model.md §7), run over a backend's
+ * [ReservationStore] and its [EventLog], both of one store: what the log says a hold came to is what decides who has a
+ * key, so a store passes with its own log or not at all. [ReservationStoreSpec] holds what the store itself promises.
+ *
+ * A backend's test extends it and supplies the two from [createStore] and [createLog]. Time is the spec's own: neither
+ * is asked for it.
  */
 @WowSpi
 abstract class ReservationHoldsSpec {
-    /** A store judging expiry by [clock]. Stores may share storage: each test uses namespaces of its own. */
-    protected abstract fun createStore(clock: Clock): ReservationStore
+    /** The reservations of the store under test. */
+    protected abstract fun createStore(): ReservationStore
 
-    protected val clock = MutableClock()
+    /** A new, empty log of bounded context [context] with [partitions] partitions, in the store of [createStore]. */
+    protected abstract fun createLog(context: String, partitions: Int): EventLog
 
-    private val namespace = "holds-" + UUID.randomUUID()
-    private val scope = ReservationScope(USER, TENANT, namespace)
-    private val user1 = USER.ref(TENANT, "user-1")
-    private val user2 = USER.ref(TENANT, "user-2")
+    private val clock = MutableClock()
+    private val context = "tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX)
+    private val type = AggregateType(context, "user")
+    private val scope = ReservationScope.of(type, TENANT, "names")
+    private val alice = ReservationKey(scope.namespace, scope.digestOf("alice"))
+    private val bob = ReservationKey(scope.namespace, scope.digestOf("bob"))
 
-    // The keys by their digests in [scope].
-    private val alice = scope.digestOf("alice")
-    private val bob = scope.digestOf("bob")
+    private val store: ReservationStore by lazy { createStore() }
 
-    private val store: ReservationStore by lazy { createStore(clock) }
+    /** One partition, where the attempts of one request meet at its request key in every log. */
+    private val log: EventLog by lazy { createLog(context, 1) }
+    private val keys: KeyReservations by lazy { KeyReservations(store, log, clock::millis, TTL) }
+    private val a = type.ref(TENANT, "a")
+    private val b = type.ref(TENANT, "b")
+    private val c = type.ref(TENANT, "c")
 
-    /** [attempt]'s hold, reserved at [at] for [TTL]. */
-    private fun hold(attempt: ReservationAttempt, at: Long = clock.millis()) =
-        ReservationHold(attempt, at + TTL.inWholeMilliseconds)
+    /** The hold of an attempt of [owner] to commit [version] for the request [request]. */
+    private fun hold(
+        owner: AggregateRef,
+        version: Int = 1,
+        request: String = "r-${owner.id}-$version",
+        drawn: Boolean = false,
+    ) = ReservationHold(UUID.randomUUID().toString(), owner, request, drawn, version)
 
-    /** [owner]'s pending reservation of `alice` by [holds], expiring when the latest of them does. */
-    private fun pending(owner: AggregateRef, vararg holds: ReservationHold) =
-        Reservation(scope, alice, owner, holds.maxOf { it.expiresAt }, holds.toList())
+    private suspend fun reserve(hold: ReservationHold, key: ReservationKey = alice) = keys.reserve(scope, key, hold)
+
+    private suspend fun row(key: ReservationKey = alice): ReservationRow? =
+        ReservationRows(store).read(scope, key.digest)
+
+    private suspend fun holder(key: ReservationKey = alice): AggregateRef? = keys.find(scope, key.digest)
+
+    /** Appends the stream of [hold]'s attempt, which reserved [reserved] by it and released [released]. */
+    private suspend fun append(
+        hold: ReservationHold,
+        reserved: List<ReservationKey> = listOf(alice),
+        released: List<ReservationKey> = emptyList(),
+    ): AppendOutcome = log.append(
+        EventStreamRecord(
+            ref = hold.owner,
+            version = hold.version,
+            commandId = "c-${hold.id}",
+            requestId = hold.requestId,
+            commandType = "$context.user.Act",
+            commitTime = clock.millis(),
+            events = listOf(EventRecord("$context.user.Acted", 1, "{}")),
+            scope = Scope.NONE,
+            keyChanges = KeyChanges.of(reserved, released, hold.id.takeIf { reserved.isNotEmpty() }),
+        ),
+    )
+
+    private suspend fun commit(
+        hold: ReservationHold,
+        reserved: List<ReservationKey> = listOf(alice),
+        released: List<ReservationKey> = emptyList(),
+    ) {
+        append(hold, reserved, released).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+    }
+
+    /** What the reservation subscription does for the key [hold]'s stream reserved. */
+    private suspend fun confirm(hold: ReservationHold, key: ReservationKey = alice) =
+        keys.confirm(scope, key, hold.owner, hold.version, hold.id)
 
     @Test
-    fun `a release by an earlier fact leaves the key to a later attempt, pending as that attempt reserved it`(): Unit =
-        runBlocking {
-            store.reserve(scope, alice, user1, H1, TTL)
-            store.confirm(scope, alice, user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-            // Fact 2 renames the key away, and fact 3's attempt reserves it again.
-            store.release(scope, alice, user1, 2).assert().isTrue()
-            val later = hold(LATER)
-            store.reserve(scope, alice, user1, LATER, TTL).reserved().assert().isEqualTo(pending(user1, later))
-            clock.advance(1.seconds)
-            // Fact 2's release again (the subscription replaying it, or its fast path beside the later attempt).
-            store.release(scope, alice, user1, 2).assert().isFalse()
-            store.find(scope, alice).assert().isEqualTo(pending(user1, later))
-            store.reserve(scope, alice, user2, H2, TTL).assert().isInstanceOf(ReserveOutcome.Held::class.java)
-            store.confirm(scope, alice, user1, 3).assert().isEqualTo(ConfirmOutcome.Confirmed)
-            store.find(scope, alice).assert().isEqualTo(Reservation(scope, alice, user1, null, version = 3))
-        }
+    fun `a free key is the first attempt's, and no other aggregate's while the hold is live`(): Unit = runBlocking {
+        val first = hold(a)
+        reserve(first).assert().isTrue()
+        reserve(hold(b)).assert().isFalse()
+        holder().assert().isEqualTo(a)
+        row()!!.conf.assert().isNull()
+        row()!!.holds.assert().containsExactly(first.until(clock.millis() + TTL.inWholeMilliseconds))
+        // A refusal voids nobody: the first attempt still commits.
+        commit(first)
+    }
 
     @Test
-    fun `a confirm by an earlier fact keeps a later attempt's hold, and a release after it leaves the key to it`(): Unit =
+    fun `an expired key nobody committed is taken over, and the attempt that lost it commits nothing`(): Unit =
         runBlocking {
-            val later = hold(LATER)
-            store.reserve(scope, alice, user1, LATER, TTL)
-            // Fact 1's confirmation, replayed while fact 3's attempt holds the key.
-            store.confirm(scope, alice, user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-            store.find(scope, alice).assert().isEqualTo(Reservation(scope, alice, user1, null, listOf(later), 1))
-            store.release(scope, alice, user1, 2).assert().isTrue()
-            store.find(scope, alice).assert().isEqualTo(pending(user1, later))
-            store.reserve(scope, alice, user2, H2, TTL).assert().isInstanceOf(ReserveOutcome.Held::class.java)
-            // It expires when the later attempt's hold does, as that attempt reserved it.
+            val slow = hold(a)
+            reserve(slow).assert().isTrue()
             clock.advance(TTL)
-            store.reserve(scope, alice, user2, H2, TTL)
-                .assert().isEqualTo(ReserveOutcome.Expired(pending(user1, later)))
+            holder().assert().isNull()
+            val taker = hold(b)
+            reserve(taker).assert().isTrue()
+            append(slow).assert().isEqualTo(AppendOutcome.Voided)
+            holder().assert().isEqualTo(b)
+            row()!!.holds.map { it.id }.assert().containsExactly(taker.id)
+            commit(taker)
         }
 
     @Test
-    fun `a later attempt's hold of a confirmed key keeps it from a release by an earlier fact`(): Unit = runBlocking {
-        store.confirm(scope, alice, user1, 1)
-        val later = hold(LATER)
-        store.reserve(scope, alice, user1, LATER, TTL).reserved()
-            .assert().isEqualTo(Reservation(scope, alice, user1, null, listOf(later), version = 1))
-        store.release(scope, alice, user1, 2).assert().isTrue()
-        store.find(scope, alice).assert().isEqualTo(pending(user1, later))
-        store.abandon(scope, alice, user1, LATER).assert().isTrue()
-        store.find(scope, alice).assert().isNull()
-    }
-
-    @Test
-    fun `a release or confirm between two attempts gives up the earlier hold and keeps the later one`(): Unit =
+    fun `an expired key its aggregate committed stays its own, and is confirmed by who asked for it`(): Unit =
         runBlocking {
-            val later = hold(LATER)
-            store.reserve(scope, alice, user1, H1, TTL)
-            store.reserve(scope, alice, user1, LATER, TTL)
-            store.release(scope, alice, user1, 2).assert().isTrue()
-            store.find(scope, alice).assert().isEqualTo(pending(user1, later))
-            clock.advance(1.seconds)
-            val again = hold(H1)
-            store.reserve(scope, alice, user1, H1, TTL).reserved()
-                .assert().isEqualTo(pending(user1, later, again))
-            store.confirm(scope, alice, user1, 2).assert().isEqualTo(ConfirmOutcome.Confirmed)
-            store.find(scope, alice).assert().isEqualTo(Reservation(scope, alice, user1, null, listOf(later), 2))
+            val first = hold(a)
+            reserve(first).assert().isTrue()
+            commit(first)
+            clock.advance(TTL)
+            holder().assert().isEqualTo(a)
+            reserve(hold(b)).assert().isFalse()
+            row()!!.text.assert().isEqualTo("""{"conf":{"tenantId":"$TENANT","id":"a","version":1}}""")
+            confirm(first).lost.assert().isFalse()
         }
 
+    /** #10976: the retry of a creation draws another id, and either attempt may be the one that commits. */
     @Test
-    fun `the later attempt's own fact, or any version, gives its hold up`(): Unit = runBlocking {
-        store.reserve(scope, alice, user1, LATER, TTL)
-        store.release(scope, alice, user1, 3).assert().isTrue()
-        store.find(scope, alice).assert().isNull()
-        store.reserve(scope, alice, user1, LATER, TTL)
-        store.confirm(scope, alice, user1, 3).assert().isEqualTo(ConfirmOutcome.Confirmed)
-        store.find(scope, alice).assert().isEqualTo(Reservation(scope, alice, user1, null, version = 3))
-        store.confirm(scope, bob, user1, 1)
-        store.reserve(scope, bob, user1, LATER, TTL)
-        store.release(scope, bob, user1, ReservationStore.ANY_VERSION).assert().isTrue()
-        store.find(scope, bob).assert().isNull()
+    fun `two attempts of one request whose ids admission drew hold a key together, and the one that commits has it`():
+        Unit = runBlocking {
+        val first = hold(a, request = "r", drawn = true)
+        val retry = hold(b, request = "r", drawn = true)
+        reserve(first).assert().isTrue()
+        reserve(retry).assert().isTrue()
+        reserve(hold(c)).assert().isFalse()
+        commit(first)
+        (append(retry) as AppendOutcome.AlreadyCommitted).existing.ref.assert().isEqualTo(a)
+        keys.abandon(scope, alice.digest, retry).assert().isTrue()
+        clock.advance(TTL)
+        reserve(hold(c)).assert().isFalse()
+        holder().assert().isEqualTo(a)
     }
 
     @Test
-    fun `a release and an abandon of the last later hold, run together, free the key`(): Unit = runBlocking {
-        val keys = (1..CONTENDERS).map { scope.digestOf("key-$it") }
-        keys.forEach { key ->
-            // Fact 1 confirmed the key; fact 2 released it, its release not applied; fact 3's attempt reserved it.
-            store.confirm(scope, key, user1, 1)
-            store.reserve(scope, key, user1, LATER, TTL)
+    fun `the confirmation of the attempt that committed drops the hold of the one that did not`(): Unit = runBlocking {
+        val first = hold(a, request = "r", drawn = true)
+        val retry = hold(b, request = "r", drawn = true)
+        reserve(first).assert().isTrue()
+        reserve(retry).assert().isTrue()
+        commit(retry)
+        confirm(retry).lost.assert().isFalse()
+        row()!!.conf.assert().isEqualTo(ReservationRow.Conf(b, 1))
+        row()!!.holds.assert().isEmpty()
+        keys.abandon(scope, alice.digest, first).assert().isFalse()
+        holder().assert().isEqualTo(b)
+    }
+
+    /** A caller may send one request id to two ids of its own: their appends need not meet, so neither may join. */
+    @Test
+    fun `one request sent to two ids of the caller's own does not share a key`(): Unit = runBlocking {
+        reserve(hold(a, request = "r")).assert().isTrue()
+        reserve(hold(b, request = "r")).assert().isFalse()
+        reserve(hold(b, request = "r", drawn = true)).assert().describedAs("one of the two drawn").isFalse()
+        clock.advance(TTL)
+        reserve(hold(b, request = "r")).assert().isTrue()
+        append(hold(a, request = "r")).assert().isEqualTo(AppendOutcome.Voided)
+    }
+
+    @Test
+    fun `an attempt whose request another aggregate voided holds the key no more`(): Unit = runBlocking {
+        // Two attempts of `a`, the second committed: whoever judges the key looks both up before it voids either.
+        val slow = hold(a, version = 1, request = "slow")
+        val fast = hold(a, version = 1, request = "fast")
+        reserve(slow).assert().isTrue()
+        reserve(fast).assert().isTrue()
+        commit(fast)
+        clock.advance(TTL)
+        reserve(hold(b)).assert().isFalse()
+        log.findByRequestId(a, "slow").assert().describedAs("a key that a commit holds voids nobody").isNull()
+        holder().assert().isEqualTo(a)
+    }
+
+    /** #10976: the hold the commit names is what counts, not that the request committed. */
+    @Test
+    fun `a hold its request's commit does not name keeps no key`(): Unit = runBlocking {
+        val lost = hold(a, request = "r")
+        reserve(lost).assert().isTrue()
+        val other = hold(a, request = "r")
+        reserve(other, bob).assert().isTrue()
+        commit(other, reserved = listOf(bob))
+        clock.advance(TTL)
+        reserve(hold(b)).assert().isTrue()
+        holder().assert().isEqualTo(b)
+        holder(bob).assert().isEqualTo(a)
+    }
+
+    @Test
+    fun `a key its attempt reserved and did not commit is not held by the hold it shares`(): Unit = runBlocking {
+        val shared = hold(a)
+        reserve(shared, alice).assert().isTrue()
+        reserve(shared, bob).assert().isTrue()
+        commit(shared, reserved = listOf(bob))
+        clock.advance(TTL)
+        reserve(hold(b), alice).assert().isTrue()
+        reserve(hold(b), bob).assert().isFalse()
+    }
+
+    /** #10576: a node dies after it committed and before it released, and nobody confirmed the key either. */
+    @Test
+    fun `a key a later commit released is not held by the earlier one`(): Unit = runBlocking {
+        val first = hold(a)
+        reserve(first).assert().isTrue()
+        commit(first)
+        commit(hold(a, version = 2), reserved = emptyList(), released = listOf(alice))
+        clock.advance(TTL)
+        holder().assert().isNull()
+        val taker = hold(b)
+        reserve(taker).assert().isTrue()
+        commit(taker)
+        // The subscription comes to the first commit only now: the key was given up, so nothing is lost.
+        confirm(first).lost.assert().isFalse()
+        confirm(taker).lost.assert().isFalse()
+        keys.release(scope, alice.digest, a, 2, majority = true).assert().isFalse()
+        holder().assert().isEqualTo(b)
+    }
+
+    @Test
+    fun `a confirmation makes the hold the commit's, once however often it comes`(): Unit = runBlocking {
+        val first = hold(a)
+        reserve(first).assert().isTrue()
+        commit(first)
+        repeat(2) { confirm(first).lost.assert().isFalse() }
+        row()!!.conf.assert().isEqualTo(ReservationRow.Conf(a, 1))
+        row()!!.holds.assert().isEmpty()
+        clock.advance(TTL)
+        reserve(hold(b)).assert().isFalse()
+    }
+
+    @Test
+    fun `an own key takes a later attempt's hold, which outlives the confirmation and the release before it`(): Unit =
+        runBlocking {
+            val first = hold(a)
+            reserve(first).assert().isTrue()
+            commit(first)
+            val later = hold(a, version = 3)
+            reserve(later).assert().isTrue()
+            // The attempt found its earlier hold standing, and made it the commit's.
+            row()!!.conf.assert().isEqualTo(ReservationRow.Conf(a, 1))
+            confirm(first).lost.assert().isFalse()
+            row()!!.holds.map { it.id }.assert().containsExactly(later.id)
+            keys.release(scope, alice.digest, a, 2).assert().isTrue()
+            row()!!.conf.assert().isNull()
+            row()!!.holds.map { it.id }.assert().containsExactly(later.id)
+            keys.abandon(scope, alice.digest, later).assert().isTrue()
+            row().assert().isNull()
         }
-        coroutineScope {
-            keys.flatMap { key ->
-                listOf(
-                    async(Dispatchers.Default) { store.release(scope, key, user1, 2) },
-                    // Fact 3's attempt did not commit: it gives its hold up.
-                    async(Dispatchers.Default) { store.abandon(scope, key, user1, LATER) },
-                )
-            }.awaitAll()
-        }
-        keys.mapNotNull { store.find(scope, it) }.assert().isEmpty()
+
+    /** #10577: the confirmation of an earlier commit comes after the key was released and taken again. */
+    @Test
+    fun `a confirmation that comes late gives back neither a released key nor one taken since`(): Unit = runBlocking {
+        val first = hold(a)
+        reserve(first).assert().isTrue()
+        commit(first)
+        commit(hold(a, version = 2), reserved = emptyList(), released = listOf(alice))
+        keys.release(scope, alice.digest, a, 2).assert().isTrue()
+        confirm(first).lost.assert().isFalse()
+        row().assert().describedAs("a released key stays free").isNull()
+        val taker = hold(b)
+        reserve(taker).assert().isTrue()
+        confirm(first).lost.assert().isFalse()
+        row()!!.holds.map { it.id }.assert().containsExactly(taker.id)
+    }
+
+    /** #10328: a commit without its hold has no key, and only a release of it since says that this is no loss. */
+    @Test
+    fun `a commit whose hold is gone lost its key, to who holds it or to nobody`(): Unit = runBlocking {
+        val first = hold(a)
+        commit(first)
+        val free = confirm(first)
+        free.lost.assert().isTrue()
+        free.holder.assert().isNull()
+        row().assert().describedAs("a free key is not taken by a confirmation").isNull()
+        val taker = hold(b)
+        reserve(taker).assert().isTrue()
+        confirm(first).holder.assert().isEqualTo(b)
+        commit(taker)
+        confirm(taker).lost.assert().isFalse()
+        confirm(first).let { it.lost to it.holder }.assert().isEqualTo(true to b)
+        // The way out: the aggregate that lost the key releases it.
+        commit(hold(a, version = 2), reserved = emptyList(), released = listOf(alice))
+        confirm(first).lost.assert().isFalse()
+        holder().assert().isEqualTo(b)
     }
 
     @Test
-    fun `a takeover misses a reservation that changed back to the same owner and expiry`(): Unit = runBlocking {
-        store.reserve(scope, alice, user1, H1, TTL)
-        store.reserve(scope, alice, user1, LATER, TTL)
-        clock.advance(TTL)
-        val expired = (store.reserve(scope, alice, user2, H2, TTL) as ReserveOutcome.Expired).by
-        // Fact 1's confirmation and fact 2's release land meanwhile: pending again, with the same expiry.
-        store.confirm(scope, alice, user1, 1)
-        store.release(scope, alice, user1, 2).assert().isTrue()
-        store.find(scope, alice).assert().isNull()
-        (store.reserve(scope, alice, user2, H2, TTL) as ReserveOutcome.Expired).by.expiresAt
-            .assert().isEqualTo(expired.expiresAt)
-        store.takeOver(scope, alice, user1, H1, TTL, expired).assert().isNull()
-        store.takeOver(scope, alice, user2, H2, TTL, expired).assert().isNull()
+    fun `a release gives up its aggregate's own, up to its version`(): Unit = runBlocking {
+        val first = hold(a, version = 3)
+        reserve(first).assert().isTrue()
+        keys.release(scope, alice.digest, b, 9).assert().describedAs("another's").isFalse()
+        keys.release(scope, alice.digest, a, 2).assert().describedAs("an earlier commit").isFalse()
+        keys.release(scope, alice.digest, a, 3).assert().isTrue()
+        row().assert().isNull()
+        keys.release(scope, alice.digest, a, 3).assert().describedAs("given up already").isFalse()
     }
 
     @Test
-    fun `a renewal for the owner keeps every hold, the committed attempt's renewed`(): Unit = runBlocking {
-        val later = hold(LATER)
-        store.reserve(scope, alice, user1, H1, TTL)
-        store.reserve(scope, alice, user1, LATER, TTL)
-        clock.advance(TTL)
-        val expired = (store.reserve(scope, alice, user2, H2, TTL) as ReserveOutcome.Expired).by
-        // The asker found H1's request committed with the key: renewed for its owner, LATER's hold kept beside it.
-        val renewed = pending(user1, hold(H1), later)
-        store.takeOver(scope, alice, user1, H1, TTL, expired).assert().isEqualTo(renewed)
-        store.find(scope, alice).assert().isEqualTo(renewed)
-        // Fact 1's confirmation and fact 2's release, replayed: the key stays fact 3's attempt's.
-        store.confirm(scope, alice, user1, 1)
-        store.release(scope, alice, user1, 2).assert().isTrue()
-        // Pending for fact 3's attempt, as it reserved it (expired by now): an asker looks its request up first.
-        store.reserve(scope, alice, user2, H2, TTL).assert().isEqualTo(ReserveOutcome.Expired(pending(user1, later)))
+    fun `an abandon gives up its own hold alone, and never a commit's key`(): Unit = runBlocking {
+        val first = hold(a, version = 1, request = "first")
+        val second = hold(a, version = 1, request = "second")
+        reserve(first).assert().isTrue()
+        reserve(second).assert().isTrue()
+        keys.abandon(scope, alice.digest, first).assert().isTrue()
+        keys.abandon(scope, alice.digest, first).assert().isFalse()
+        row()!!.holds.map { it.id }.assert().containsExactly(second.id)
+        commit(second)
+        confirm(second).lost.assert().isFalse()
+        keys.abandon(scope, alice.digest, second).assert().isFalse()
+        holder().assert().isEqualTo(a)
     }
 
     @Test
-    fun `a renewal for the owner by an attempt it does not hold keeps its holds and adds that one`(): Unit = runBlocking {
-        val earlier = hold(H1)
-        store.reserve(scope, alice, user1, H1, TTL)
+    fun `an import gives a key to its owner without a commit, beside the owner's own attempts`(): Unit = runBlocking {
+        val rows = ReservationRows(store)
+        rows.import(scope, alice.digest, a).assert().isEqualTo(a)
+        rows.import(scope, alice.digest, a).assert().isEqualTo(a)
+        rows.import(scope, alice.digest, b).assert().describedAs("who has it").isEqualTo(a)
         clock.advance(TTL)
-        val expired = (store.reserve(scope, alice, user2, H2, TTL) as ReserveOutcome.Expired).by
-        store.takeOver(scope, alice, user1, LATER, TTL, expired)
-            .assert().isEqualTo(pending(user1, earlier, hold(LATER)))
+        reserve(hold(b)).assert().isFalse()
+        // An attempt of the owner's own is under way: the import must outlive its abandon.
+        val pending = hold(a, request = "pending")
+        reserve(pending, bob).assert().isTrue()
+        rows.import(scope, bob.digest, b).assert().isEqualTo(a)
+        rows.import(scope, bob.digest, a).assert().isEqualTo(a)
+        keys.abandon(scope, bob.digest, pending).assert().isTrue()
+        holder(bob).assert().isEqualTo(a)
+        // What takes an import back takes no commit's key.
+        rows.release(scope, alice.digest, a, ReservationRow.IMPORTED).assert().isTrue()
+        holder().assert().isNull()
+        val committed = hold(a)
+        reserve(committed, bob).assert().isTrue()
+        commit(committed, reserved = listOf(bob))
+        confirm(committed, bob).lost.assert().isFalse()
+        rows.release(scope, bob.digest, a, ReservationRow.IMPORTED).assert().isFalse()
+        holder(bob).assert().isEqualTo(a)
+    }
+
+    @Test
+    fun `members a later version adds outlive every change of the row`(): Unit = runBlocking {
+        val first = hold(a)
+        reserve(first).assert().isTrue()
+        val text = row()!!.text
+        val later = text.replaceFirst("{", """{"zone":{"n":1.50},""")
+            .replace(""""requestId"""", """"node":"n-1","requestId"""")
+        store.replace(scope, alice.digest, text, later).assert().isTrue()
+        val second = hold(a, version = 2)
+        reserve(second).assert().isTrue()
+        row()!!.text.assert().contains(""""zone":{"n":1.50}""").contains(""""node":"n-1"""")
+        commit(first)
+        confirm(first).lost.assert().isFalse()
+        row()!!.text.assert().contains(""""zone":{"n":1.50}""").doesNotContain("n-1")
+        keys.abandon(scope, alice.digest, second).assert().isTrue()
+        row()!!.text.assert().contains(""""zone":{"n":1.50}""")
+        keys.release(scope, alice.digest, a, 1).assert().isTrue()
+        row().assert().isNull()
+    }
+
+    /** #10576's review: the row a taker read changes while it judges, and is the very same text again when it writes. */
+    @Test
+    fun `a takeover of a row that changed and changed back takes no hold it did not judge`(): Unit = runBlocking {
+        val first = hold(a)
+        reserve(first).assert().isTrue()
+        val text = row()!!.text
+        clock.advance(TTL)
+        val between = hold(a, request = "between")
+        val racing = KeyReservations(
+            store,
+            Meanwhile(log) {
+                reserve(between).assert().isTrue()
+                keys.abandon(scope, alice.digest, between).assert().isTrue()
+                row()!!.text.assert().isEqualTo(text)
+            },
+            clock::millis,
+            TTL,
+        )
+        val taker = hold(b)
+        racing.reserve(scope, alice, taker).assert().isTrue()
+        row()!!.holds.map { it.id }.assert().containsExactly(taker.id)
+        append(first).assert().isEqualTo(AppendOutcome.Voided)
+        // The attempt that came and went held nothing by then, so it is nobody's to void.
+        log.findByRequestId(a, "between").assert().isNull()
+    }
+
+    @Test
+    fun `a takeover judges again a row that another attempt joined while it judged`(): Unit = runBlocking {
+        val first = hold(a)
+        reserve(first).assert().isTrue()
+        clock.advance(TTL)
+        val joined = hold(a, request = "joined")
+        val racing = KeyReservations(store, Meanwhile(log) { reserve(joined).assert().isTrue() }, clock::millis, TTL)
+        racing.reserve(scope, alice, hold(b)).assert().describedAs("the row is live again").isFalse()
+        row()!!.holds.map { it.id }.assert().containsExactly(first.id, joined.id)
+        commit(joined)
     }
 
     /**
-     * Attempts of the owner that reserved the key [name], each so many seconds after the first: [abandoned] gives its
-     * hold up at the time the last of them reserved, [left] stay; the key [confirmed] by fact 1 before them, or not.
+     * Holds expire while attempts of several aggregates reserve, abandon and commit at once: whatever they void of each
+     * other, one aggregate commits with the key, it has it, and its confirmation finds it.
      */
-    private class Abandon(val name: String, val left: List<Int>, val abandoned: Int, val confirmed: Boolean = false)
-
     @Test
-    fun `an abandon puts the expiry back to the latest of the holds left`(): Unit = runBlocking {
-        listOf(
-            Abandon("both live", left = listOf(0, 5), abandoned = 10),
-            Abandon("a dead one and a live one", left = listOf(0, 35), abandoned = 40),
-            // An attempt that never gave its hold up, and a retry long after: expired again, for another owner to take.
-            Abandon("an expired one a retry touched", left = listOf(0), abandoned = 3600),
-            Abandon("not the latest abandoned", left = listOf(0, 10), abandoned = 5),
-            Abandon("none left", left = emptyList(), abandoned = 0),
-            Abandon("confirmed", left = listOf(0), abandoned = 10, confirmed = true),
-        ).forEach { row ->
-            val key = scope.digestOf(row.name)
-            if (row.confirmed) store.confirm(scope, key, user1, 1)
-            val from = clock.millis()
-            val holds = (row.left + row.abandoned).sorted().associateWith { second ->
-                clock.advance((from - clock.millis()).milliseconds + second.seconds)
-                hold(attempt("at-$second", version = 3)).also { store.reserve(scope, key, user1, it.attempt, TTL) }
-            }
-            store.abandon(scope, key, user1, holds.getValue(row.abandoned).attempt).assert().isTrue()
-
-            val left = row.left.map(holds::getValue)
-            val expiresAt = if (row.confirmed) null else left.maxOfOrNull { it.expiresAt }
-            val expected = Reservation(scope, key, user1, expiresAt, left, version = if (row.confirmed) 1 else 0)
-            store.lookup(scope, key).assert().describedAs(row.name).isEqualTo(
-                when {
-                    left.isEmpty() -> ReservationLookup.Absent
-                    expected.isLive(clock.millis()) -> ReservationLookup.Live(expected)
-                    else -> ReservationLookup.Expired(expected)
-                },
-            )
+    fun `of aggregates that take an ever expiring key at once exactly one commits with it`(): Unit = runBlocking {
+        val attempts = (1..CONTENDERS).map { hold(type.ref(TENANT, "u-${it % OWNERS}"), request = "r-$it") }
+        val committed = coroutineScope {
+            attempts.mapIndexed { at, attempt ->
+                async(Dispatchers.Default) {
+                    val reserved = reserve(attempt)
+                    clock.advance(TTL)
+                    when {
+                        !reserved -> null
+                        at % 2 == 0 -> null.also { keys.abandon(scope, alice.digest, attempt) }
+                        else -> attempt.takeIf { append(it) is AppendOutcome.Committed }
+                    }
+                }
+            }.awaitAll()
+        }.filterNotNull()
+        clock.advance(TTL)
+        val last = hold(c, request = "last")
+        if (reserve(last)) {
+            committed.assert().describedAs("nobody else committed with the key").isEmpty()
+        } else {
+            holder().assert().isEqualTo(committed.map { it.owner }.toSet().single())
+            committed.forEach { confirm(it).lost.assert().isFalse() }
         }
     }
 
-    /** The reservation the owner now holds: a reserve expected to take or keep the key. */
-    private fun ReserveOutcome.reserved(): Reservation = (this as ReserveOutcome.Reserved).reservation
+    /** [log], where [meanwhile] runs once, before the first request is looked up. */
+    private class Meanwhile(private val log: EventLog, private val meanwhile: suspend () -> Unit) : EventLog by log {
+        private var ran = false
 
-    protected companion object {
+        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
+            if (!ran) {
+                ran = true
+                meanwhile()
+            }
+            return log.findByRequestId(ref, requestId)
+        }
+    }
+
+    private companion object {
+        const val TENANT = "tenant"
+        const val CONTEXT_SUFFIX = 12
+        const val CONTENDERS = 16
+        const val OWNERS = 4
         val TTL = 30.seconds
-        private const val CONTENDERS = 16
-
-        /** The aggregate type whose keys the cases reserve. */
-        val USER = AggregateType("tck", "user")
-        private const val TENANT = "tenant-a"
-
-        /** An attempt of the owner's fact 1. */
-        private val H1 = attempt("hold-1", version = 1)
-
-        /** An attempt of another owner. */
-        private val H2 = attempt("hold-2", version = 1)
-
-        /** An attempt of the owner's fact 3, which reserves the key after its facts 1 and 2. */
-        private val LATER = attempt("hold-later", version = 3)
-
-        /** An attempt [id] of a request of its own, committing at [version]. */
-        private fun attempt(id: String, version: Int) = ReservationAttempt.of(id, "request-$id", version)
     }
 }

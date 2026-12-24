@@ -29,7 +29,6 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.timer.Timer
@@ -38,7 +37,6 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.TestInstance
-import kotlin.time.Duration.Companion.hours
 
 /**
  * A node under `ddl: none` uses a type whose table nobody made yet, which another node then makes in a format this
@@ -131,14 +129,13 @@ class PostgresNoneLaterFormatTest {
     private fun reservationPort(type: AggregateType): Port {
         val scope = ReservationScope.of(type, "t", "name")
         val digest = scope.digestOf("ahoo")
-        suspend fun reserve(on: PostgresReservationStore) =
-            on.reserve(scope, digest, type.ref("t", "a"), ReservationAttempt.of("attempt", "request", 1), 1.hours)
+        suspend fun insert(on: PostgresReservationStore) = on.replace(scope, digest, null, "row")
         val none = PostgresReservationStore(counted.dataSource, ddl = Ddl.NONE)
         return Port(
             "the reservations",
             PostgresReservationTables(type.context, type.name).name,
-            { reserve(PostgresReservationStore(dataSource)) },
-            mapOf("find" to { none.find(scope, digest) }, "reserve" to { reserve(none) }),
+            { insert(PostgresReservationStore(dataSource)) },
+            mapOf("read" to { none.read(scope, digest) }, "insert" to { insert(none) }),
         )
     }
 

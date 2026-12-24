@@ -31,14 +31,12 @@ import me.ahoo.wow.postgres.timer.PostgresTimerStore
 import me.ahoo.wow.postgres.timer.PostgresTimerTables
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
-import kotlin.time.Duration.Companion.minutes
 
 /**
  * Every text column the store keys or indexes on compares by code point (`COLLATE "C"`), whatever the database's
@@ -123,13 +121,8 @@ class PostgresCollationTest {
         PostgresSnapshotStore(icu, context).save(
             SnapshotRecord(owner, 1, "fingerprint", "{}", firstEventTime = 1L, lastEventTime = 1L),
         )
-        PostgresReservationStore(icu).reserve(
-            ReservationScope.of(type, "t", "name"),
-            ReservationScope.of(type, "t", "name").digestOf("k"),
-            owner,
-            ReservationAttempt.of("h", "r-h", 1),
-            1.minutes,
-        )
+        val scope = ReservationScope.of(type, "t", "name")
+        PostgresReservationStore(icu).replace(scope, scope.digestOf("k"), null, "row")
         PostgresTimerStore(icu, context).also { it.createSchema() }.put(
             Timer(
                 id = "$owner#k@1",
