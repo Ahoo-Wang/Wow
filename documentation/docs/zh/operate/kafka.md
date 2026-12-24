@@ -134,7 +134,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 没有重启的节点仍记着旧主题的 id。通常它会点名拒绝对新主题的每次读取：每次尝试都在日志里留下一条告警，写明主题和它的两个 id，读取的重试次数用尽之后改记错误，并一直重试到节点重启，不取新主题的任何命令。不过 Kafka 按主题名称拉取正在进行的读取，所以有一种情况下节点会继续读下去：重新创建之后这次读取的第一次拉取，发现新分区已经到了读取所在的偏移量，而且此时读到的记录的 leader epoch 不低于前一条（更低的 epoch 会结束读取，之后如上拒绝；从未换过 leader 的主题两边都是 epoch 0）。此时节点从这个偏移量起取走新主题的命令，直到重启；这个偏移量之前的命令要到重启时才被取走，它已取走的命令届时会再取一次：已提交的命令凭请求 id 按重复的请求应答，未提交的则重新决策。
 
-摄入的检查点在它自己的分组里，按主题 id 分开：`service` 为 `<service>`，`lease_group` 为 `intake:<context>`，`incarnation` 为 `<主题 id>`，订阅名为 `wow.commands`（只取账本命令的节点上为 `wow.ledger.commands`）。它们是命令主题的偏移量，所以与上下文的日志分组 `<context>` 分开保存，日志的每个订阅在那里保存它在日志中的位置；摄入仍在日志分组的租约下运行。摄入读过的每个主题 id 都记在 `wow_topic_incarnation` 里，服务和分组相同。启动时的告警写明摄入在旧主题上的检查点。它们不再被读取，也没有害处：留着它们，以及旧主题的记录。告警列为「none named」的（broker 当时没有给出主题 id 时保存的），是分组 `intake:<context>` 下不带代（`incarnation = ''`）的那些行，不给出主题 id 的源就把摄入的检查点保存在那里。broker 当时没有给出主题 id 时摄入保存的检查点不带代，在采纳或删除它们之前节点拒绝启动（[不带代的检查点](#checkpoints-of-no-incarnation)）；删除之后，摄入会再次取走命令主题里仍保留的命令，其中已提交的每一条都按重复的请求应答。
+摄入的检查点在它自己的分组里，按主题 id 分开：`service` 为 `<service>`，`lease_group` 为 `intake:<context>`，`incarnation` 为 `<主题 id>`，订阅名为 `wow.commands`（只取账本命令的节点上为 `wow.ledger.commands`）。它们是命令主题的偏移量，所以与上下文的日志分组 `<context>` 分开保存，日志的每个订阅在那里保存它在日志中的位置；摄入仍在日志分组的租约下运行。摄入读过的每个主题 id 都记在 `wow_topic_incarnation` 里，服务和分组相同。启动时的告警写明摄入在旧主题上的检查点。它们不再被读取，也没有害处：留着它们，以及旧主题的记录。告警列为「none named」的（broker 当时没有给出主题 id 时保存的），是分组 `intake:<context>` 下不带代（`incarnation = ''`）的那些行，不给出主题 id 的源就把摄入的检查点保存在那里。broker 当时没有给出主题 id 时摄入保存的检查点不带代，在采纳或删除它们之前节点拒绝启动（[不带代的检查点](#checkpoints-of-no-incarnation)）；删除之后，命令摄入（`wow.commands`）会再次取走命令主题里仍保留的命令，其中已提交的每一条都按重复的请求应答，而只取台账命令的摄入（`wow.ledger.commands`）则改为从末尾开始——事后检查失败台账，把漏掉的运维操作（重试、跳过）再发一次。
 
 ## 读取其他上下文的事件流 {#reading-other-contexts-streams}
 
@@ -196,7 +196,7 @@ broker 当时没有给出主题 id 时保存的检查点不带代：即分组 `t
    - **MongoDB：** `db.wow_checkpoint.updateMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "" }, { $set: { incarnation: "<topic id>" } })`（摄入则将 `lease_group` 换为 `"intake:<context>"`）。
 
    某个订阅可能已经有这个主题 id 下某个分区的检查点。这时它没有 id 的那一行并不妨碍启动，而上面的语句会遇到唯一键：在条件里加上在这个主题 id 下还没有行的那些 `subscription` 与 `partition`，其余的行保持原样。
-2. **删除它们**，让每个订阅从它的起点读主题（读别的服务的流的 Saga 或 Reactor 从头读，每条记录再处理一遍，但已有别的订阅在主题 id 下留有检查点的分区从末尾读；摄入则读主题仍保留的命令）：
+2. **删除它们**，让每个订阅从它的起点读主题（读别的服务的流的 Saga 或 Reactor 从头读，每条记录再处理一遍，但已有别的订阅在主题 id 下留有检查点的分区从末尾读；命令摄入（`wow.commands`）读主题仍保留的命令；只取台账命令的摄入（`wow.ledger.commands`）则从主题末尾开始，因此事后要检查失败台账，把漏掉的运维操作（如重试、跳过）再发一次）：
    - **PostgreSQL：** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = ''`（摄入则将 `lease_group` 换为 `'intake:<context>'`）。
    - **MongoDB：** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "" })`（摄入则将 `lease_group` 换为 `"intake:<context>"`）。
 3. **删除并从末尾起读：** 删除这些行，并为那次启动设置 `wow.subscriptions.[<context>.<name>].start: end`，订阅从主题末尾读，它的检查点与末尾之间的内容不会被读到。

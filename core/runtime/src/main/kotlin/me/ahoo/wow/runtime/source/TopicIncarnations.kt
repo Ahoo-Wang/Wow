@@ -363,8 +363,9 @@ class UnadoptedCheckpointsException(
         "parked 0): the stamp moves them to the incarnation named, and each subscription goes on from its own; " +
         "2. read from each subscription's start: delete them with the page's statement, and each subscription " +
         "reads the topic from where it starts: for a saga of another service's stream its beginning, but the end " +
-        "of a partition another subscription has a checkpoint of under the topic's id, and for an intake " +
-        "(wow.commands) the commands the topic retains; 3. start at the " +
+        "of a partition another subscription has a checkpoint of under the topic's id, for an intake (wow.commands) " +
+        "the commands the topic retains, and for a ledger-only intake (wow.ledger.commands) the topic's end (check " +
+        "the failure ledger afterwards and give again any operator action that is missing); 3. start at the " +
         "end: delete them, and wow.subscriptions.[<context>.<name>].start set to end starts that subscription at the " +
         "topic's end."
 

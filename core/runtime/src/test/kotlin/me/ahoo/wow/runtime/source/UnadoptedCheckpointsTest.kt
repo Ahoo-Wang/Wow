@@ -75,9 +75,11 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
                     "and each subscription goes on from its own; 2. read from each subscription's start: delete them " +
                     "with the page's statement, and each subscription reads the topic from where it starts: for a " +
                     "saga of another service's stream its beginning, but the end of a partition another subscription " +
-                    "has a checkpoint of under the topic's id, and for an intake (wow.commands) the commands the " +
-                    "topic retains; 3. start at the end: delete them, and wow.subscriptions.[<context>.<name>].start " +
-                    "set to end starts that subscription at the topic's end.",
+                    "has a checkpoint of under the topic's id, for an intake (wow.commands) the commands the topic " +
+                    "retains, and for a ledger-only intake (wow.ledger.commands) the topic's end (check the failure " +
+                    "ledger afterwards and give again any operator action that is missing); 3. start at the end: " +
+                    "delete them, and wow.subscriptions.[<context>.<name>].start set to end starts that subscription " +
+                    "at the topic's end.",
             )
             // What the check reads, it never writes: nothing is recorded.
             store.list(
@@ -155,6 +157,10 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
             intake.unadopted(A).assert().containsExactly(Checkpoint.of(CommandIntake.LEDGER_NAME, 0, 6))
             assertThrows<UnadoptedCheckpointsException> { intake.requireAdopted(A) }.message.assert()
                 .contains("1 checkpoints of its subscriptions (${CommandIntake.LEDGER_NAME})")
+                .contains(
+                    "for a ledger-only intake (${CommandIntake.LEDGER_NAME}) the topic's end (check the failure " +
+                        "ledger afterwards and give again any operator action that is missing)",
+                )
                 .doesNotContain(BOARD).doesNotContain("wow.snapshot")
         }
 
