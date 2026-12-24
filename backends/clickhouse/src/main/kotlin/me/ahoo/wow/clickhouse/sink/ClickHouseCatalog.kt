@@ -83,6 +83,7 @@ data class CatalogEntry(
     val accessPolicyDigest: String = "",
     val accessPolicyRule: String = "",
     val columns: List<CatalogColumn> = emptyList(),
+    val pathTypes: List<CatalogPathType> = emptyList(),
 ) {
     val fingerprint: String by lazy {
         ClickHouseCatalog.sha256(
@@ -100,6 +101,9 @@ data class CatalogEntry(
                     accessPolicyMode,
                     accessPolicyDigest,
                     accessPolicyRule,
+                    pathTypes.sortedBy { it.path }.map {
+                        listOf(it.path, it.kind, it.valueType, it.format, it.arrayDepth)
+                    },
                 ),
             ),
         )
@@ -165,6 +169,9 @@ object ClickHouseCatalog {
     /** Canonical JSON IR of the declarative read rule, or empty when delegated/ungoverned. */
     const val ACCESS_POLICY_RULE: String = "access_policy_rule"
 
+    /** Declared JSON sub-path type metadata for `__state` tables (`CatalogPathTypes`), or empty for other roles. */
+    const val PATH_TYPES: String = "path_types"
+
     /** The column of the account that inserted a row. */
     const val WRITER: String = "writer"
 
@@ -209,6 +216,7 @@ object ClickHouseCatalog {
         ClickHouseColumn(ACCESS_POLICY_MODE, "LowCardinality(String)"),
         ClickHouseColumn(ACCESS_POLICY_DIGEST, "String"),
         ClickHouseColumn(ACCESS_POLICY_RULE, "String"),
+        ClickHouseColumn(PATH_TYPES, "String"),
     ) + ADDITIVE_COLUMNS + listOf(
         ClickHouseColumn("written_at", "DateTime64(3, 'UTC') DEFAULT now64(3)"),
         ClickHouseColumn(WRITER, WRITER_COLUMN),
@@ -311,6 +319,7 @@ object ClickHouseCatalog {
             put(ACCESS_POLICY_MODE, entry.accessPolicyMode)
             put(ACCESS_POLICY_DIGEST, entry.accessPolicyDigest)
             put(ACCESS_POLICY_RULE, entry.accessPolicyRule)
+            put(PATH_TYPES, CatalogPathTypes.toJson(entry.pathTypes))
         },
     )
 

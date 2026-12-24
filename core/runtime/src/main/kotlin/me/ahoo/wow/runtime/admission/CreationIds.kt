@@ -38,10 +38,11 @@ import kotlin.time.Duration
 
 /**
  * The streams already committed for a request, and the claims of creations not committed yet: what admission reads
- * before it gives a creation command without an id one, and before it refuses a command its validators find invalid
- * ([RefusedRetries]). None of its members has a default and it is no `fun
- * interface`, so that a lambda cannot stand for it: one that looked requests up and kept its claims to itself left
- * the node's own gateway drawing a new id for every attempt (#6518). Build one with [of].
+ * before it gives a creation command without an id one, before it refuses a command its validators find invalid
+ * ([RefusedRetries]), and before it follows what a transformer makes of a request sent again ([TransformedRetries]).
+ * None of its members has a default and it is no `fun interface`, so that a lambda cannot stand for it: one that looked
+ * requests up and kept its claims to itself left the node's own gateway drawing a new id for every attempt (#6518).
+ * Build one with [of].
  */
 @InternalWowApi
 interface CommittedRequests {

@@ -114,6 +114,8 @@ class Source(private val state: SourceState) {
             table.uuid,
             table.tableEngine,
             table.columns,
+            table.readMode,
+            table.readProblem,
         )
     }
 
@@ -413,9 +415,18 @@ class Source(private val state: SourceState) {
         governedBy: List<String>,
         tightened: List<FieldSensitivity> = emptyList(),
     ): List<Any> = buildList {
-        if (table.uuid != state.tableUuid || table.columns != state.columns || state.missing) {
+        if (SourceCatalogSync.tableChanged(state, table)) {
             val reopened = state.status == SourceStatus.REVIEWED && incomplete(table.columns) != null
-            add(SourceTableChanged(table.uuid, table.tableEngine, table.columns, reopened))
+            add(
+                SourceTableChanged(
+                    table.uuid,
+                    table.tableEngine,
+                    table.columns,
+                    reopened,
+                    table.readMode,
+                    table.readProblem,
+                ),
+            )
         }
         if (state.kind == SourceKind.WOW) {
             if (!state.enrichmentLost) {

@@ -34,6 +34,9 @@ internal class AdmissionReads(private val log: EventLog) : EventLog by log {
 
     /** The request ids looked up across an aggregate type. */
     val acrossType: MutableList<String> = CopyOnWriteArrayList()
+
+    /** The aggregate types looked up whole, one for each of [acrossType]. */
+    val types: MutableList<AggregateType> = CopyOnWriteArrayList()
     val claims: MutableList<String> = CopyOnWriteArrayList()
 
     @Volatile
@@ -50,6 +53,7 @@ internal class AdmissionReads(private val log: EventLog) : EventLog by log {
 
     override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
         acrossType += requestId
+        types += type
         ensureAvailable()
         return log.findByRequestId(type, tenantId, requestId)
     }

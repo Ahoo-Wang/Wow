@@ -22,10 +22,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.source.orderRecord
+import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -505,6 +508,55 @@ class SinkWritesTest {
         survivorResult.done.assert().isEqualTo(1)
         survivorResult.failure.assert().isNull()
         writes.waiting.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a batch failing with SinkRefusedException fails every run in one write without isolating runs or records`(): Unit =
+        runBlocking {
+            val writes = SinkWrites(sink, 8)
+            sink.failAll = SinkRefusedException("tables are not the Sink's")
+            val written = listOf(run("a", 1, 2), run("b", 1, 2)).map { async { writes.write(it) } }.awaitAll()
+            written.map { it.done }.assert().containsExactly(0, 0)
+            written.forEach { it.failure.assert().isInstanceOf(SinkRefusedException::class.java) }
+            sink.writes.size.assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a single run failing with SinkRefusedException during batch isolation stops immediately`(): Unit =
+        runBlocking {
+            val gate = CompletableDeferred<Unit>()
+            val batchingSink = object : Sink {
+                var count = 0
+                override suspend fun write(records: List<StateEventRecord>) {
+                    count++
+                    if (count == 1) {
+                        gate.await()
+                        return
+                    }
+                    require(count != 2) { "batch rejected" }
+                    throw SinkRefusedException("schema drifted")
+                }
+            }
+            val w = SinkWrites(batchingSink, 8)
+            val first = async { w.write(run("init", 1)) }
+            eventually { batchingSink.count == 1 }
+            val waiting = listOf(run("a", 1, 2), run("b", 1, 2)).map { async { w.write(it) } }
+            eventually { w.waiting == 2 }
+            gate.complete(Unit)
+            first.await().done.assert().isEqualTo(1)
+            val results = waiting.awaitAll()
+            results.forEach {
+                it.done.assert().isEqualTo(0)
+                it.failure.assert().isInstanceOf(SinkRefusedException::class.java)
+            }
+            // 1 init + 1 failed batch + 2 alone calls (neither fanning out to record-by-record).
+            batchingSink.count.assert().isEqualTo(4)
+        }
+
+    @Test
+    fun `SinkRefusedException remains recoverable in RuntimeFailures`() {
+        RuntimeFailures.DEFAULT.classify(SinkRefusedException("table missing"), null)
+            .assert().isEqualTo(FailureClass.RECOVERABLE)
     }
 
     @Test

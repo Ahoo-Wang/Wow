@@ -24,6 +24,7 @@ internal abstract class EventStreamImporterFixtures {
     protected val checkpoints = InMemoryCheckpointRepository()
     protected var now = 1_000L
     protected val reports = mutableListOf<ImportProgress>()
+    protected val warnings = mutableListOf<String>()
 
     protected fun importer(
         source: NineXEventSource,
@@ -31,7 +32,17 @@ internal abstract class EventStreamImporterFixtures {
         target: EventLog = log,
         plan: MigrationPlan = NineXExample.plan,
         cutover: CutoverRecorder? = null,
-    ) = EventStreamImporter(source, plan, { target }, checkpoints, options, { now }, { reports += it }, cutover)
+    ) = EventStreamImporter(
+        source,
+        plan,
+        { target },
+        checkpoints,
+        options,
+        { now },
+        { reports += it },
+        cutover,
+        warn = { warnings += it },
+    )
 
     protected fun copyOf(stream: NineXStream, id: String, version: Int = stream.version, createTime: Long = stream.createTime) =
         stream.copy(

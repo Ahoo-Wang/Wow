@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.clickhouse.query
 
+import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.ClickHouseSql
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -178,8 +179,8 @@ internal class TypedColumn(val column: ClickHouseColumn) {
 
 /**
  * A table or view as `system.tables` and `system.columns` describe it: its [engine], its full engine definition
- * ([engineFull]), the underlying local table's engine when [engine] is `Distributed` and that local table is readable
- * on this node ([localEngine]), and its columns by name.
+ * ([engineFull]), the underlying local table's engine and sorting key when [engine] is `Distributed` and that local
+ * table is readable on this node ([localEngine], [localSortingKey]), and its columns by name.
  */
 internal class ClickHouseTable(
     val database: String,
@@ -188,6 +189,7 @@ internal class ClickHouseTable(
     columns: List<ClickHouseColumn>,
     val engineFull: String = "",
     val localEngine: String? = null,
+    val localSortingKey: String? = null,
 ) {
     val columns: Map<String, TypedColumn> = columns.associate { it.name to TypedColumn(it) }
 
@@ -195,17 +197,28 @@ internal class ClickHouseTable(
     val qualifiedName: String
         get() = "${quoteIdentifier(database)}.${quoteIdentifier(name)}"
 
+    /** Classification of how this table is read with respect to `FINAL` under [DistributedFinal]. */
+    val finalVerdict: DistributedFinal.Verdict
+        get() = DistributedFinal.evaluate(engine, engineFull, localEngine, localSortingKey)
+
     /**
-     * Whether `FINAL` merges rows at read time: the MergeTree engines that collapse or replace rows, or a `Distributed`
-     * table with a deterministic sharding key (and a merging [localEngine] whenever the local table is present on this
-     * node).
+     * Whether `FINAL` merges rows at read time: a merging `MergeTree` engine, or a `Distributed` table whose local
+     * engine merges and whose sharding key names columns of the local sorting key only.
      */
     val supportsFinal: Boolean
-        get() = when {
-            isFinalEngine(engine) -> true
-            engine == DISTRIBUTED -> supportsDistributedFinal(engineFull, localEngine)
-            else -> false
+        get() = finalVerdict == DistributedFinal.Verdict.Final
+
+    /** Why this table cannot be read safely with `FINAL`, or null when [finalVerdict] is [DistributedFinal.Verdict.Final]. */
+    fun finalProblem(): String? = when (val verdict = finalVerdict) {
+        DistributedFinal.Verdict.Final -> null
+        DistributedFinal.Verdict.Direct -> if (engine == DistributedFinal.DISTRIBUTED) {
+            "Distributed table [$name] targets non-merging local engine [$localEngine]"
+        } else {
+            "table [$name] has engine [$engine]"
         }
+
+        is DistributedFinal.Verdict.Unsupported -> "table [$name] ${verdict.reason}"
+    }
 
     /** The column [name], which the compiled schema bound; a missing one means the table changed under it. */
     fun column(name: String): TypedColumn =
@@ -220,300 +233,6 @@ internal class ClickHouseTable(
         generateSequence(name) { "_$it" }.first { it !in columns && it !in taken }
 
     override fun toString(): String = "ClickHouseTable($database.$name, $engine)"
-
-    internal companion object {
-        const val DISTRIBUTED: String = "Distributed"
-        private val REPLICATED_PREFIXES = listOf("Replicated", "Shared")
-        private val FINAL_ENGINES = setOf(
-            "ReplacingMergeTree",
-            "CollapsingMergeTree",
-            "VersionedCollapsingMergeTree",
-            "SummingMergeTree",
-            "AggregatingMergeTree",
-            "CoalescingMergeTree",
-        )
-
-        private fun isFinalEngine(engine: String): Boolean {
-            val base = REPLICATED_PREFIXES.firstOrNull { engine.startsWith(it) && engine.length > it.length }
-                ?.let { engine.removePrefix(it) }
-                ?: engine
-            return base in FINAL_ENGINES
-        }
-
-        private fun supportsDistributedFinal(engineFull: String, localEngine: String?): Boolean {
-            if (localEngine != null && !isFinalEngine(localEngine)) return false
-            val shardingKey = DistributedEngine.shardingKey(engineFull) ?: return false
-            return DistributedEngine.isDeterministic(shardingKey)
-        }
-    }
-}
-
-/**
- * Parses `Distributed(cluster, database, table[, sharding_key[, policy_name]])` definitions from `system.tables`'s
- * `engine_full` and validates whether the sharding key is deterministic (fail-closed).
- */
-internal object DistributedEngine {
-    private const val ENGINE_PREFIX = "${ClickHouseTable.DISTRIBUTED}("
-    private const val MIN_LOCAL_ARGS = 3
-    private const val MIN_SHARDING_ARGS = 4
-    private const val MAX_ARGS = 5
-    private const val SHARDING_KEY_INDEX = 3
-
-    private val NON_DETERMINISTIC_KEYWORDS = setOf(
-        "null",
-        "current_timestamp",
-        "current_date",
-        "current_user",
-        "localtime",
-        "localtimestamp",
-    )
-
-    private val NON_DETERMINISTIC_PREFIXES = listOf(
-        "rand",
-        "generate",
-        "now",
-        "current",
-        "rownumber",
-        "running",
-        "dict",
-        "sleep",
-    )
-
-    private val NON_DETERMINISTIC_FUNCTIONS = setOf(
-        "canonicalrand",
-        "fuzzbits",
-        "today",
-        "yesterday",
-        "uptime",
-        "user",
-        "initialuser",
-        "authenticateduser",
-        "queryid",
-        "initialqueryid",
-        "querystarttime",
-        "initialquerystarttime",
-        "connectionid",
-        "hostname",
-        "fqdn",
-        "serveruuid",
-        "servertimezone",
-        "shardnum",
-        "shardcount",
-        "transactionid",
-        "transactionlatestsnapshot",
-        "transactionoldestsnapshot",
-        "version",
-        "buildid",
-        "tcpport",
-        "getserverport",
-        "getoskernelversion",
-        "getclienthttpheader",
-        "getsetting",
-        "getmacro",
-        "filesystemavailable",
-        "filesystemfree",
-        "filesystemcapacity",
-        "blocknumber",
-        "blocksize",
-        "blockserializedsize",
-        "neighbor",
-        "throwif",
-        "file",
-        "url",
-        "s3",
-        "hdfs",
-        "remote",
-        "cluster",
-        "jdbc",
-        "mysql",
-        "postgresql",
-        "mongodb",
-        "redis",
-        "executable",
-    )
-
-    /**
-     * The `(database, table)` referenced by a `Distributed` [engineFull] definition, resolving `currentDatabase()` to
-     * [database]; null when [engineFull] is malformed or references a cluster macro/expression.
-     */
-    fun localTarget(database: String, engineFull: String): Pair<String, String>? {
-        val args = arguments(engineFull)?.takeIf { it.size >= MIN_LOCAL_ARGS } ?: return null
-        val localDb = if (args[1].equals("currentDatabase()", ignoreCase = true)) {
-            database
-        } else {
-            unquoteLocalName(args[1]) ?: return null
-        }
-        val localTable = unquoteLocalName(args[2]) ?: return null
-        return localDb to localTable
-    }
-
-    /** The 4th argument (sharding key) of a well-formed `Distributed(...)` definition, or null when absent/invalid. */
-    fun shardingKey(engineFull: String): String? {
-        val args = arguments(engineFull) ?: return null
-        if (args.size !in MIN_SHARDING_ARGS..MAX_ARGS || args.any { it.isBlank() }) return null
-        return args[SHARDING_KEY_INDEX]
-    }
-
-    /** Parses top-level arguments of `Distributed(...)`, respecting quotes, escapes, and nested parentheses. */
-    fun arguments(engineFull: String): List<String>? {
-        val trimmed = engineFull.trim()
-        if (!trimmed.startsWith(ENGINE_PREFIX)) return null
-        val args = mutableListOf<String>()
-        val current = StringBuilder()
-        var depth = 0
-        var index = ENGINE_PREFIX.length
-        while (index < trimmed.length) {
-            val ch = trimmed[index]
-            if (isQuote(ch)) {
-                val end = scanQuoted(trimmed, index, current) ?: return null
-                index = end + 1
-                continue
-            }
-            when (ch) {
-                '(' -> {
-                    depth++
-                    current.append(ch)
-                }
-                ')' -> {
-                    if (depth == 0) {
-                        val tail = trimmed.substring(index + 1)
-                        if (tail.isNotEmpty() && !tail[0].isWhitespace()) return null
-                        args += current.toString().trim()
-                        return args
-                    }
-                    depth--
-                    current.append(ch)
-                }
-                ',' -> if (depth == 0) {
-                    args += current.toString().trim()
-                    current.clear()
-                } else {
-                    current.append(ch)
-                }
-                else -> current.append(ch)
-            }
-            index++
-        }
-        return null
-    }
-
-    /**
-     * Whether [expression] is a syntactically clean, deterministic ClickHouse sharding key expression.
-     * Fails closed on bare string literals, comments/semicolons, non-deterministic keywords, and any call to a
-     * non-deterministic function at any nesting depth.
-     */
-    @Suppress("CyclomaticComplexMethod", "ReturnCount")
-    fun isDeterministic(expression: String): Boolean {
-        val expr = expression.trim()
-        if (expr.isEmpty() || isSingleStringLiteral(expr)) return false
-        var hasTerm = false
-        var index = 0
-        while (index < expr.length) {
-            val ch = expr[index]
-            when {
-                ch == '\'' -> {
-                    index = (scanQuoted(expr, index) ?: return false) + 1
-                }
-                ch == '`' || ch == '"' -> {
-                    val end = scanQuoted(expr, index) ?: return false
-                    val next = skipWhitespace(expr, end + 1)
-                    if (next < expr.length && expr[next] == '(') {
-                        val name = unquote(expr.substring(index, end + 1)).lowercase()
-                        if (isNonDeterministicFunction(name)) return false
-                    }
-                    hasTerm = true
-                    index = end + 1
-                }
-                ch == ';' || startsComment(expr, index) -> return false
-                isIdentifierStart(ch) -> {
-                    val end = scanIdentifier(expr, index)
-                    val token = expr.substring(index, end).lowercase()
-                    val next = skipWhitespace(expr, end)
-                    if (next < expr.length && expr[next] == '(') {
-                        if (isNonDeterministicFunction(token)) return false
-                    } else if (token in NON_DETERMINISTIC_KEYWORDS) {
-                        return false
-                    }
-                    hasTerm = true
-                    index = end
-                }
-                ch.isDigit() -> {
-                    hasTerm = true
-                    index++
-                }
-                else -> index++
-            }
-        }
-        return hasTerm
-    }
-
-    private fun isNonDeterministicFunction(name: String): Boolean =
-        name in NON_DETERMINISTIC_FUNCTIONS || NON_DETERMINISTIC_PREFIXES.any { name.startsWith(it) }
-
-    private fun isSingleStringLiteral(expr: String): Boolean =
-        expr.startsWith('\'') && scanQuoted(expr, 0) == expr.lastIndex
-
-    private fun startsComment(expr: String, index: Int): Boolean {
-        if (index + 1 >= expr.length) return false
-        val a = expr[index]
-        val b = expr[index + 1]
-        return (a == '-' && b == '-') || (a == '/' && b == '*') || (a == '*' && b == '/')
-    }
-
-    private fun isQuote(ch: Char): Boolean = ch == '\'' || ch == '`' || ch == '"'
-
-    private fun isIdentifierStart(ch: Char): Boolean = ch == '_' || ch in 'a'..'z' || ch in 'A'..'Z'
-
-    private fun isIdentifierPart(ch: Char): Boolean = isIdentifierStart(ch) || ch in '0'..'9'
-
-    private fun scanIdentifier(text: String, start: Int): Int {
-        var i = start + 1
-        while (i < text.length && isIdentifierPart(text[i])) i++
-        return i
-    }
-
-    private fun skipWhitespace(text: String, start: Int): Int {
-        var i = start
-        while (i < text.length && text[i].isWhitespace()) i++
-        return i
-    }
-
-    /** Scans a quoted literal/identifier starting at [start], returning the closing quote index or null if unclosed. */
-    private fun scanQuoted(text: String, start: Int, out: StringBuilder? = null): Int? {
-        val quote = text[start]
-        out?.append(quote)
-        var i = start + 1
-        while (i < text.length) {
-            val ch = text[i]
-            out?.append(ch)
-            when {
-                ch == '\\' && i + 1 < text.length -> {
-                    out?.append(text[++i])
-                }
-                ch == quote && i + 1 < text.length && text[i + 1] == quote -> {
-                    out?.append(text[++i])
-                }
-                ch == quote -> return i
-            }
-            i++
-        }
-        return null
-    }
-
-    private fun unquoteLocalName(raw: String): String? {
-        val unquoted = unquote(raw.trim())
-        if (unquoted.isBlank() || unquoted.any { it in MACRO_CHARS }) return null
-        return unquoted
-    }
-
-    private val MACRO_CHARS = setOf('{', '}', '(', ')')
-
-    private fun unquote(text: String): String {
-        if (text.length < 2 || !isQuote(text.first()) || text.last() != text.first()) return text
-        val quote = text.first()
-        val inner = text.substring(1, text.length - 1)
-        return inner.replace("$quote$quote", "$quote").replace("\\$quote", "$quote")
-    }
 }
 
 /** Quotes an identifier that comes from the compiled schema, never from a caller. */

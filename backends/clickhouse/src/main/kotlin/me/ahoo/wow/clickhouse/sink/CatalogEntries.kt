@@ -89,12 +89,14 @@ internal object CatalogEntries {
             eventDeclared.map { "$prefix.$it" }
         val columns = schema.expected.associate { it.name to it.all }
         val stateAccessAttributes = accessAttributesOf(aggregate.access)
+        val statePathTypes = CatalogPathTypes.of(manifest.defs, aggregate.state.schema)
         fun entry(
             table: String,
             role: String,
             marked: List<Mark>,
             declaredPaths: List<String>,
             accessAttributes: List<CatalogAccessAttribute> = emptyList(),
+            pathTypes: List<CatalogPathType> = emptyList(),
         ): CatalogEntry = CatalogEntry(
             table = table,
             role = role,
@@ -116,6 +118,7 @@ internal object CatalogEntries {
             accessPolicyMode = policy?.mode.orEmpty(),
             accessPolicyDigest = policy?.digest.orEmpty(),
             accessPolicyRule = policy?.ruleJson.orEmpty(),
+            pathTypes = pathTypes,
         )
         val flat = flat(state, schema.flatColumns)
         val numbers = stateNumbers(state)
@@ -130,7 +133,16 @@ internal object CatalogEntries {
                     ),
                 )
             }
-            add(entry(schema.state, STATE, state + flat + numbers, stateWalk.declaredPaths, stateAccessAttributes))
+            add(
+                entry(
+                    schema.state,
+                    STATE,
+                    state + flat + numbers,
+                    stateWalk.declaredPaths,
+                    stateAccessAttributes,
+                    statePathTypes,
+                ),
+            )
             if (schema.aggregate.history) {
                 add(entry(schema.events, EVENTS, withPrefix("body"), declaredWithPrefix("body")))
             }

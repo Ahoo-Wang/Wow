@@ -248,3 +248,6 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
             hop == Hop.snapshot(context) || hop == Hop.queryable(context)
     }
 }
+
+/** Whether this plan's only hop is ACCEPTED: the caller is answered at admission. */
+internal val WaitPlan.isAcceptedOnly: Boolean get() = hops.size == 1 && hops.single().stage == Stage.ACCEPTED

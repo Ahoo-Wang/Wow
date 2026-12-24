@@ -523,6 +523,8 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
                     Filters.and(
                         Filters.eq(CONTEXT_NAME, aggregate.context),
                         Filters.eq(AGGREGATE_NAME, aggregate.name),
+                        Filters.expr(Document("\$eq", listOf(Document("\$type", "\$$AGGREGATE_ID"), "string"))),
+                        Filters.ne(AGGREGATE_ID, ""),
                         Filters.expr(Document("\$eq", listOf("\$$OWNER_ID", "\$$AGGREGATE_ID"))),
                     ),
                 ),

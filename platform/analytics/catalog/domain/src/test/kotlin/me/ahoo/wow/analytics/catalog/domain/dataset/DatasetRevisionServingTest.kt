@@ -199,6 +199,48 @@ class DatasetRevisionServingTest {
             accessMode = REFERENCE_ONLY,
         ),
     )
+
+    /** Sums a conditional expression inside a REFERENCE_ONLY rollup while one input vanishes and another is marked. */
+    private val rollupExpr = DEFINITION.copy(
+        rollups = listOf(
+            DatasetRollup(
+                "w",
+                ORDERS_ID,
+                groupBy = listOf(DatasetRollupKey("tenant", "w.tenant")),
+                metrics = listOf(
+                    DatasetRollupMetric(
+                        "total",
+                        DatasetRollupFunction.SUM,
+                        expression = "if(w.document = 'a', w.amount, 0)",
+                    ),
+                ),
+            ),
+        ),
+        joins = DEFINITION.joins + DatasetJoin(
+            "w",
+            on = listOf(DatasetJoinKey("o.tenant", "w.tenant")),
+            accessMode = REFERENCE_ONLY,
+        ),
+    )
+
+    /** Filters inside a REFERENCE_ONLY rollup while one input vanishes and another is marked. */
+    private val rollupFiltered = DEFINITION.copy(
+        rollups = listOf(
+            DatasetRollup(
+                "w",
+                ORDERS_ID,
+                groupBy = listOf(DatasetRollupKey("tenant", "w.tenant")),
+                metrics = listOf(DatasetRollupMetric("cnt", DatasetRollupFunction.COUNT)),
+                filters = listOf("w.amount > 0 AND w.document = 'a'"),
+            ),
+        ),
+        joins = DEFINITION.joins + DatasetJoin(
+            "w",
+            on = listOf(DatasetJoinKey("o.tenant", "w.tenant")),
+            accessMode = REFERENCE_ONLY,
+        ),
+    )
+
     private val mixed = DatasetColumn("mixed", expression = "concat(o.region, r.name)")
     private val marked = mapOf(ORDERS_ID to orders(reviewed = false), REGIONS_ID to regions(DISPLAY))
 
@@ -238,6 +280,27 @@ class DatasetRevisionServingTest {
             documented,
             before = mapOf(ORDERS_ID to orders()),
             now = mapOf(ORDERS_ID to orders(document = DISPLAY) { it != "amount" }),
+        ),
+        Row(
+            "an exempt rollup's metric expression input marked while another input is gone",
+            false,
+            rollupExpr,
+            before = mapOf(ORDERS_ID to orders()),
+            now = mapOf(ORDERS_ID to orders(document = DISPLAY) { it != "amount" }),
+        ),
+        Row(
+            "an exempt rollup's filter input marked while another input is gone",
+            false,
+            rollupFiltered,
+            before = mapOf(ORDERS_ID to orders()),
+            now = mapOf(ORDERS_ID to orders(document = DISPLAY) { it != "amount" }),
+        ),
+        Row(
+            "an exempt rollup's summed column marked while turning non-numeric",
+            false,
+            documented,
+            before = mapOf(ORDERS_ID to orders()),
+            now = mapOf(ORDERS_ID to orders(amount = DISPLAY, amounts = "String")),
         ),
         Row(
             "the value an exempt rollup sums gone, its join key named as a marked column",

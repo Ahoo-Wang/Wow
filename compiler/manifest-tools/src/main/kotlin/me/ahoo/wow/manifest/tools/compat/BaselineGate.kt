@@ -43,7 +43,7 @@ internal object BaselineGate {
         report.parentFile.mkdirs()
         val update = "$UPDATE_BASELINE_TASK of $owner"
         check(baseline.isFile) {
-            "$owner has no Manifest baseline (${baseline.name}): run $update to record the Manifest this build " +
+            "$owner has no Manifest baseline (${baseline.absolutePath}): run $update to record the Manifest this build " +
                 "produces, review it and commit it."
         }
         val recorded = try {

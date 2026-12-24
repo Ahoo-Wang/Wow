@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * What a refused retry must not tell (#10852): that a request id a caller names has committed, when the caller may not
- * hear it. Whom admission refuses before its validators, its request is never looked up. Whom it authorized and the
+ * hear it. Whom admission refuses before its transformers, its request is never looked up. Whom it authorized and the
  * kernel would not answer, by the aggregate's scope, its access policy, or because the request is another command's,
  * gets the validators' refusal, the one an unused request id gets. Each answer is compared whole, but for the ids and
  * the time of its own request. That the rightful sender is answered is [RefusedRetriesTest]'s.
@@ -90,8 +90,9 @@ class RefusedRetriesSecurityTest : CommandGatewayFixtures() {
         reads.lookups.assert().isEmpty()
     }
 
+    /** Looked up all the same (#10876): the transformer may have sent an earlier attempt where its caller still may. */
     @Test
-    fun `an authorizer's refusal of what a transformer made tells nothing of a commit, and looks nothing up`(): Unit =
+    fun `an authorizer's refusal of what a transformer made tells nothing of a commit`(): Unit =
         runBlocking {
             commit()
             val adding = object : CommandTransformer {
@@ -105,7 +106,7 @@ class RefusedRetriesSecurityTest : CommandGatewayFixtures() {
             }
             refusing(authorizer, listOf(adding)).toldNothing { request("Checkout", "{}", requestId = it) }
                 .assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-            reads.lookups.assert().isEmpty()
+            reads.lookups.assert().containsExactly("r-unused", USED)
         }
 
     @Test
@@ -199,20 +200,31 @@ class RefusedRetriesSecurityTest : CommandGatewayFixtures() {
             .assertRefused(FrameworkCodes.COMMAND_MALFORMED)
         gateway.execute(request("Checkout", "{}", aggregateId = null, requestId = USED))
             .assertRefused(FrameworkCodes.COMMAND_MALFORMED)
-        val rejecting = object : CommandTransformer {
-            override val input = model.commandType(AddItem::class.java)
-
-            override suspend fun transform(input: CommandInput): CommandTarget =
-                throw RejectedException(Rejection("sold-out", "None is left."))
-        }
-        refusing(transformers = listOf(rejecting)).execute(request(requestId = USED))
-            .assertRefused("shop.cart.sold-out")
         // A validator that throws refuses nothing.
         val failing = refusing(validator = { error("No answer.") })
         runCatching { failing.execute(request(requestId = USED)) }.exceptionOrNull()
             .assert().isInstanceOf(IllegalStateException::class.java)
         reads.lookups.assert().isEmpty()
     }
+
+    /** A rejection is looked up too (#10876, [TransformedRetries]), for a commit that was made of its input alone. */
+    @Test
+    fun `a transformer's rejection of a request that committed untransformed tells nothing of the commit`(): Unit =
+        runBlocking {
+            commit()
+            val rejecting = object : CommandTransformer {
+                override val input = model.commandType(AddItem::class.java)
+
+                override suspend fun transform(input: CommandInput): CommandTarget =
+                    throw RejectedException(Rejection("sold-out", "None is left."))
+            }
+            refusing(transformers = listOf(rejecting)).toldNothing { request(requestId = it) }
+                .assert().isEqualTo("shop.cart.sold-out")
+            reads.lookups.assert().containsExactly("r-unused", USED)
+            // One without a request id is new.
+            refusing(transformers = listOf(rejecting)).execute(request()).assertRefused("shop.cart.sold-out")
+            reads.lookups.assert().hasSize(2)
+        }
 
     /** Its request commits under each shard's own request id, never under the one it is sent with. */
     @Test

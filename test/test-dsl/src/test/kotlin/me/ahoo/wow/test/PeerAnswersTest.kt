@@ -67,7 +67,7 @@ class PeerAnswersTest {
     }
 
     @Test
-    fun `a rejection carries its extensions, and a failure what a retry may do`() {
+    fun `a rejection carries its extensions, a failure what a retry may do, and both the request id`() {
         val inventory = answeringCommandClient { call ->
             when ((call.request.command as Reserve).sku) {
                 "x" -> call.rejected("inventory.stock.short", "Short.", extensions = mapOf("available" to 2))
@@ -75,17 +75,19 @@ class PeerAnswersTest {
             }
         }
         val rejected = assertThrows<CommandRejectedException> {
-            runBlocking { inventory.wait(Reserve("x").toCommandRequest(to = STOCK.ref("acme", "x"))) }
+            runBlocking { inventory.wait(Reserve("x").toCommandRequest(STOCK.ref("acme", "x")) { requestId("r-x") }) }
         }
         rejected.error.message.assert().isEqualTo("Short.")
         rejected.error.extensions.assert().isEqualTo(mapOf("available" to 2))
         rejected.violations.assert().isEmpty()
+        rejected.requestId.assert().isEqualTo("r-x")
         val failed = assertThrows<WowProblemException> {
-            runBlocking { inventory.wait(Reserve("y").toCommandRequest(to = STOCK.ref("acme", "y"))) }
+            runBlocking { inventory.send(Reserve("y").toCommandRequest(STOCK.ref("acme", "y")) { requestId("r-y") }) }
         }
         failed.code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
         failed.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
         failed.result!!.error!!.message.assert().isEqualTo("down")
+        failed.requestId.assert().isEqualTo("r-y")
     }
 
     @Test

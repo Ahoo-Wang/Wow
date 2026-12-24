@@ -18,6 +18,8 @@ import com.mongodb.client.model.Accumulators
 import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Sorts
+import me.ahoo.wow.api.aggregate.AggregateIdLimits.utf8Length
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoDatabases
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -89,6 +91,22 @@ internal data class NineXExecutionFailed(
         .firstOrNull { NineXBson.NUL in it }
         ?.let { "its text \"${RefusedIds.shown(it)}\" holds \\u0000, which PostgreSQL keeps in no text" }
 
+    /**
+     * Why PostgreSQL's failure ledger cannot index this execution: its seven key texts (`service`,
+     * `subscription_context`, `subscription`, `context`, `aggregate`, `tenant_id`, `aggregate_id`) exceed
+     * [MAX_INDEXED] bytes in UTF-8 (#10592); null when they fit.
+     */
+    fun overlongLedgerRow(service: String, subscription: String, target: AggregateType): String? {
+        val tenantBytes = utf8Length(aggregateId.tenantId)
+        val idBytes = utf8Length(aggregateId.id)
+        val total = listOf(service, target.context, subscription, target.context, target.name).sumOf(::utf8Length) +
+            tenantBytes + idBytes
+        if (total <= MAX_INDEXED) return null
+        return "its failure ledger index row is $total bytes (tenantId $tenantBytes bytes, aggregateId $idBytes " +
+            "bytes, plus the service, subscription and aggregate names), more than $MAX_INDEXED bytes, which " +
+            "PostgreSQL's indexes do not take"
+    }
+
     override fun toString(): String = "$id ($function on $aggregate/$aggregateId v$version)"
 
     companion object {
@@ -140,6 +158,15 @@ internal data class NineXExecutionFailed(
 
         private fun JsonNode.text(field: String): String? = get(field)?.takeIf { it.isString }?.stringValue()
     }
+}
+
+/** Why a PostgreSQL failure ledger cannot store [execution] (`\u0000` or an overlong index row); null when it can. */
+internal fun CompensationPlan.unstorableReason(execution: NineXExecutionFailed): String? {
+    if (keepsNul) return null
+    execution.holdingNul()?.let { return it }
+    val subscription = subscriptionOf(execution.function) ?: return null
+    val target = aggregates[execution.aggregate]?.target ?: return null
+    return execution.overlongLedgerRow(service, subscription, target)
 }
 
 /** How many unresolved 9.x executions of [function] failed on events of [aggregate]. */

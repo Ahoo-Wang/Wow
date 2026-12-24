@@ -58,8 +58,8 @@ import kotlin.time.Duration
  *
  * A subscription that [coalesces] is handed only the latest of an aggregate's entries that wait together in its lane
  * (a batch): it keeps the latest of something per aggregate, so the earlier ones add nothing. Every entry of the
- * batch completes, and is signalled, only once the latest is handled, so a wait on an earlier version reaches its
- * hop when what holds the later one is written (the snapshot subscription's merged writes).
+ * batch completes, and every non-copy entry is signalled, only once the latest is handled, so a wait on an earlier
+ * version reaches its hop when what holds the later one is written (the snapshot subscription's merged writes).
  *
  * A projection's subscription made [batching] has a [runHandler] besides its handler: its lane hands it the run of an
  * aggregate's live entries waiting together, at most [maxRun], in version order, and each entry it answers done

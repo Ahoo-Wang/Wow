@@ -113,13 +113,14 @@ class ClickHouseCatalogIntegrationTest {
 
             val stateRow = client.queryAll(
                 "SELECT `table`, access, access_policy_mode, access_policy_digest, access_policy_rule, " +
-                    "arrayMap(a -> a.name, access_attributes) AS attr_names FROM $database.wow_catalog FINAL " +
-                    "WHERE `table` = 'crm__member__state'",
+                    "path_types, arrayMap(a -> a.name, access_attributes) AS attr_names " +
+                    "FROM $database.wow_catalog FINAL WHERE `table` = 'crm__member__state'",
             ).single()
             stateRow.getString("access").assert().isEqualTo(ClickHouseCatalog.ACCESS_POLICY)
             stateRow.getString("access_policy_mode").assert().isEqualTo("declarative")
             stateRow.getString("access_policy_digest").assert().hasSize(64)
             stateRow.getString("access_policy_rule").assert().contains("department")
+            stateRow.getString("path_types").assert().contains("\"path\":\"state.phone\"")
             stateRow.getString("attr_names").assert().contains("owner", "space", "department")
 
             // Re-running prepare() on a fresh sink instance is idempotent and leaves one row per table.

@@ -215,10 +215,14 @@ export function parseDefinition(
   return { definition: parsed as DatasetDefinition };
 }
 
-/** A new dataset's definition to start from: one source, its every column to write. */
+/** A new dataset's definition to start from: one source, with empty unnest/rollup/join/filter slots ready to fill. */
 export const DEFINITION_TEMPLATE: DatasetDefinition = {
   subject: "o",
   sources: [{ alias: "o", sourceId: "" }],
+  unnests: [],
+  rollups: [],
+  joins: [],
   columns: [{ name: "id", from: "o.id" }],
+  filters: [],
   identity: "id",
 };

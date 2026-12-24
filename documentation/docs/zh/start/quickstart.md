@@ -90,7 +90,7 @@ tasks.test {
 
 插件还会注册测试套件 `integrationTest`，供在容器里的真实存储上运行的测试使用：源码放在 `src/integrationTest/kotlin`，用 `./gradlew integrationTest` 运行，不属于 `check`（[在真实存储上运行](../guide/testing-services#run-it-on-real-stores)）。这个银行用不到它：它的测试都在内存中运行。
 
-`./gradlew build` 还会把服务的 Manifest（客户端看到的契约）与提交在构建文件旁边的基线 `manifest/baseline.json` 比较，没有基线时会失败。写好下面的代码后，记录一次基线，并与代码一起提交：
+`./gradlew build` 还会把服务的 Manifest（客户端看到的契约）与提交在构建文件旁边的基线 `manifest/baseline.json` 比较，没有基线时会失败（在未设置 `CI` 的本地构建中，它会先写出缺失的文件但仍然失败，让你评审并提交后再运行一次）。写好下面的代码后，也可以直接记录一次基线，并与代码一起提交：
 
 ```bash
 ./gradlew updateWowManifestBaseline

@@ -31,10 +31,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -42,9 +45,12 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -152,6 +158,7 @@ class SubscriptionRunsTest {
         source: EntrySource = LogSource(watched),
         ledger: FailureLedger = this.ledger,
         options: SubscriptionOptions = this.options,
+        signals: SignalSender = SignalSender.NONE,
     ) =
         SubscriptionRuntime(
             testGroup("group"),
@@ -161,7 +168,8 @@ class SubscriptionRunsTest {
             listOf(subscription),
             options,
             clock,
-            observer = observer
+            observer = observer,
+            signals = signals,
         )
 
     private var started: SubscriptionRuntime? = null
@@ -448,11 +456,24 @@ class SubscriptionRunsTest {
 
     @Test
     fun `row 13 - a repeating source's copy inside a run reaches the run handler once`(): Unit = runBlocking {
-        val runtime = runtime(source = RepeatingSource(LogSource(watched), copies = setOf("x@2")))
-        holdX(runtime, more = 2)
+        val sent = CopyOnWriteArrayList<WaitSignal>()
+        val runtime = runtime(
+            source = RepeatingSource(LogSource(watched), copies = setOf("x@2")),
+            signals = SignalSender { _, signal, _ -> sent += signal },
+        )
+        holds["x"] = CompletableDeferred()
+        appender.append("x")
+        started = runtime.also { it.start(setOf(0)) }
+        eventually { runs.isNotEmpty() }
+        val origin = Origin("shop", "node-1")
+        val hops = listOf(Hop.handled(NAME, "shop"))
+        appender.append("x", transport = Transport(WaitContext("w-2", origin, hops, Long.MAX_VALUE)))
+        appender.append("x", transport = Transport(WaitContext("w-3", origin, hops, Long.MAX_VALUE)))
+        eventually { "x@3" in admitted }
         releaseX()
-        eventually { "x@3" in observer.ended }
+        eventually { "x@3" in observer.ended && sent.any { it.waitId == "w-3" } }
         runs.assert().containsExactly(listOf("x@1"), listOf("x@2", "x@3"))
+        sent.count { it.waitId == "w-2" }.assert().isEqualTo(1)
     }
 
     @Test
