@@ -170,7 +170,7 @@ class KafkaTopicAdminInterruptionTest {
 
     @Test
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    fun `durability interrupts blocking describeConfigs under checkQuietly timeout`(): Unit = runBlocking {
+    fun `durability interrupts blocking describeConfigs under checkCommands timeout`(): Unit = runBlocking {
         val entered = CountDownLatch(1)
         val interrupted = AtomicBoolean(false)
         val partition = TopicPartitionInfo(

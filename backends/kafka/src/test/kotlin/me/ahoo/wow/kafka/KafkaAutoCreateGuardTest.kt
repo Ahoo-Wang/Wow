@@ -256,9 +256,11 @@ class KafkaAutoCreateGuardTest {
         val commands = "wow.shop.commands"
         val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
             coEvery { durability(setOf(commands)) } returns mapOf(commands to TopicDurability(3, 2))
-            coEvery { durability(setOf(receipts, state)) } returns mapOf(
-                receipts to TopicDurability(1, 1),
-                state to TopicDurability(2, 1),
+            coEvery { durabilityPerTopic(setOf(receipts, state)) } returns PartialDurability(
+                mapOf(
+                    receipts to TopicDurability(1, 1),
+                    state to TopicDurability(2, 1),
+                ),
             )
             coEvery { autoCreateTopicsEnabled() } returns false
         }
@@ -279,9 +281,11 @@ class KafkaAutoCreateGuardTest {
         // A non-durable command topic beside non-durable receipts and published topics still refuses startup.
         val mixedAdmin = mockk<KafkaTopicAdmin>(relaxed = true) {
             coEvery { durability(setOf(commands)) } returns mapOf(commands to TopicDurability(1, 1))
-            coEvery { durability(setOf(receipts, state)) } returns mapOf(
-                receipts to TopicDurability(1, 1),
-                state to TopicDurability(1, 1),
+            coEvery { durabilityPerTopic(setOf(receipts, state)) } returns PartialDurability(
+                mapOf(
+                    receipts to TopicDurability(1, 1),
+                    state to TopicDurability(1, 1),
+                ),
             )
             coEvery { autoCreateTopicsEnabled() } returns false
         }
@@ -316,6 +320,7 @@ class KafkaAutoCreateGuardTest {
             )
             devTransport.warnings(setOf(commands), setOf(receipts), setOf(state)).assert().isEmpty()
             coVerify(exactly = 0) { devAdmin.durability(any()) }
+            coVerify(exactly = 0) { devAdmin.durabilityPerTopic(any()) }
             devTransport.close()
 
             // A topic present in both commandTopics and publishedTopics is checked only as a command topic.
@@ -331,6 +336,7 @@ class KafkaAutoCreateGuardTest {
             )
             overlap.warnings(setOf(commands), emptySet(), setOf(commands)).single().assert().contains("Command topic")
             coVerify(exactly = 1) { overlapAdmin.durability(setOf(commands)) }
+            coVerify(exactly = 0) { overlapAdmin.durabilityPerTopic(any()) }
             overlap.close()
         }
 
@@ -341,7 +347,7 @@ class KafkaAutoCreateGuardTest {
             val receipts = "wow.shop.receipts"
             val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
                 coEvery { durability(setOf(commands)) } returns mapOf(commands to TopicDurability(1, 1))
-                coEvery { durability(setOf(receipts)) } throws
+                coEvery { durabilityPerTopic(setOf(receipts)) } throws
                     KafkaFailures.translate(TopicAuthorizationException("Topic authorization failed."))
                 coEvery { autoCreateTopicsEnabled() } returns false
             }
@@ -379,6 +385,135 @@ class KafkaAutoCreateGuardTest {
         }
 
     @Test
+    fun `partial DESCRIBE_CONFIGS refusal in receipts and published group still warns on readable topics (#10639)`():
+        Unit = runBlocking {
+        val receipts = "wow.shop.receipts"
+        val state = "wow.shop.order.state"
+        val missing = "wow.shop.missing.state"
+        val node = Node(0, "localhost", 9092)
+        val oneReplica = TopicPartitionInfo(0, node, listOf(node), listOf(node))
+        val deniedFuture = KafkaFutureImpl<Config>().apply {
+            completeExceptionally(TopicAuthorizationException("Missing DESCRIBE_CONFIGS"))
+        }
+        val missingFuture = KafkaFutureImpl<TopicDescription>().apply {
+            completeExceptionally(UnknownTopicOrPartitionException("missing"))
+        }
+        val rawAdmin = mockk<Admin>(relaxed = true) {
+            every { describeTopics(setOf(receipts, state, missing)) } returns mockk<DescribeTopicsResult> {
+                every { topicNameValues() } returns mapOf(
+                    receipts to KafkaFuture.completedFuture(TopicDescription(receipts, false, listOf(oneReplica))),
+                    state to KafkaFuture.completedFuture(TopicDescription(state, false, listOf(oneReplica))),
+                    missing to missingFuture,
+                )
+            }
+            every { describeConfigs(any()) } returns mockk<DescribeConfigsResult> {
+                every { values() } returns mapOf(
+                    ConfigResource(ConfigResource.Type.TOPIC, receipts) to deniedFuture,
+                    ConfigResource(ConfigResource.Type.TOPIC, state) to KafkaFuture.completedFuture(
+                        Config(listOf(ConfigEntry(KafkaTopicAdmin.MIN_INSYNC_REPLICAS, "1"))),
+                    ),
+                )
+            }
+            every { describeCluster() } returns mockk {
+                every { nodes() } returns KafkaFuture.completedFuture(emptyList())
+            }
+        }
+        val topicAdmin = KafkaTopicAdmin(rawAdmin, dispatcher = Dispatchers.Unconfined)
+        topicAdmin.durabilityPerTopic(emptySet()).durability.assert().isEmpty()
+
+        val logger = LoggerFactory.getLogger(KafkaTransportProvider::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        val transport = provider.open(
+            config = config("bootstrap-servers" to "localhost:9092"),
+            producerOf = { _, _ -> mockk(relaxed = true) },
+            adminOf = { _, _, _ -> topicAdmin },
+            sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
+        )
+        try {
+            val warnings = transport.warnings(emptySet(), setOf(receipts), setOf(state, missing))
+            warnings.single().assert().contains(state, "replication factor 1", "min.insync.replicas 1")
+        } finally {
+            logger.detachAppender(appender)
+            transport.close()
+        }
+        val logged = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+        logged.single().assert().contains("DESCRIBE_CONFIGS", receipts).doesNotContain(state)
+    }
+
+    @Test
+    fun `durabilityPerTopic handles describeTopics auth failure and vanished topic configs`(): Unit = runBlocking {
+        val deniedTopic = "wow.shop.denied.receipts"
+        val vanishedTopic = "wow.shop.vanished.state"
+        val node = Node(0, "localhost", 9092)
+        val oneReplica = TopicPartitionInfo(0, node, listOf(node), listOf(node))
+        val rawAdmin = mockk<Admin>(relaxed = true) {
+            every { describeTopics(setOf(deniedTopic, vanishedTopic)) } returns mockk {
+                every { topicNameValues() } returns mapOf(
+                    deniedTopic to KafkaFutureImpl<TopicDescription>().apply {
+                        completeExceptionally(TopicAuthorizationException("denied"))
+                    },
+                    vanishedTopic to KafkaFuture.completedFuture(
+                        TopicDescription(vanishedTopic, false, listOf(oneReplica)),
+                    ),
+                )
+            }
+            every { describeConfigs(any()) } returns mockk {
+                every { values() } returns mapOf(
+                    ConfigResource(ConfigResource.Type.TOPIC, vanishedTopic) to KafkaFutureImpl<Config>().apply {
+                        completeExceptionally(UnknownTopicOrPartitionException("vanished"))
+                    },
+                )
+            }
+        }
+        val partial = KafkaTopicAdmin(rawAdmin, dispatcher = Dispatchers.Unconfined)
+            .durabilityPerTopic(setOf(deniedTopic, vanishedTopic))
+        partial.durability.assert().isEmpty()
+        partial.denied.assert().containsExactly(deniedTopic)
+        partial.failure.assert().isInstanceOf(TransportUnavailableException::class.java)
+    }
+
+    @Test
+    fun `durabilityPerTopic rethrows non-auth failures from describeTopics and describeConfigs`(): Unit = runBlocking {
+        val node = Node(0, "localhost", 9092)
+        val oneReplica = TopicPartitionInfo(0, node, listOf(node), listOf(node))
+        val failingTopics = mockk<Admin>(relaxed = true) {
+            every { describeTopics(setOf("wow.shop.err")) } returns mockk {
+                every { topicNameValues() } returns mapOf(
+                    "wow.shop.err" to KafkaFutureImpl<TopicDescription>().apply {
+                        completeExceptionally(IllegalStateException("boom"))
+                    },
+                )
+            }
+        }
+        assertThrows<IllegalStateException> {
+            KafkaTopicAdmin(failingTopics, dispatcher = Dispatchers.Unconfined)
+                .durabilityPerTopic(setOf("wow.shop.err"))
+        }
+
+        val failingConfigs = mockk<Admin>(relaxed = true) {
+            every { describeTopics(setOf("wow.shop.cfg")) } returns mockk {
+                every { topicNameValues() } returns mapOf(
+                    "wow.shop.cfg" to KafkaFuture.completedFuture(
+                        TopicDescription("wow.shop.cfg", false, listOf(oneReplica)),
+                    ),
+                )
+            }
+            every { describeConfigs(any()) } returns mockk {
+                every { values() } returns mapOf(
+                    ConfigResource(ConfigResource.Type.TOPIC, "wow.shop.cfg") to KafkaFutureImpl<Config>().apply {
+                        completeExceptionally(IllegalStateException("cfg boom"))
+                    },
+                )
+            }
+        }
+        assertThrows<IllegalStateException> {
+            KafkaTopicAdmin(failingConfigs, dispatcher = Dispatchers.Unconfined)
+                .durabilityPerTopic(setOf("wow.shop.cfg"))
+        }
+    }
+
+    @Test
     fun `transport warnings run durability and broker auto-create checks concurrently`(): Unit = runBlocking {
         val durabilityStarted = CompletableDeferred<Unit>()
         val otherDurabilityStarted = CompletableDeferred<Unit>()
@@ -390,11 +525,11 @@ class KafkaAutoCreateGuardTest {
                 autoCreateStarted.await()
                 mapOf("wow.shop.commands" to TopicDurability(1, 1))
             }
-            coEvery { durability(setOf("wow.shop.receipts", "wow.shop.order.state")) } coAnswers {
+            coEvery { durabilityPerTopic(setOf("wow.shop.receipts", "wow.shop.order.state")) } coAnswers {
                 otherDurabilityStarted.complete(Unit)
                 durabilityStarted.await()
                 autoCreateStarted.await()
-                mapOf("wow.shop.receipts" to TopicDurability(1, 1))
+                PartialDurability(mapOf("wow.shop.receipts" to TopicDurability(1, 1)))
             }
             coEvery { autoCreateTopicsEnabled() } coAnswers {
                 autoCreateStarted.complete(Unit)

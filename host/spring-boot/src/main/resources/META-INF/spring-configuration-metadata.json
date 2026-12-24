@@ -862,7 +862,7 @@
   }, {
     "name" : "wow.kafka.topics.allow-single-replica",
     "type" : "java.lang.Boolean",
-    "description" : "Whether a node outside development may start when topics.replication-factor, topics.min-insync-replicas or an existing command topic is below 2 (which loses acknowledged records with one broker): false by default, so startup refuses non-durable configurations and command topics outside wow.dev-profiles; set to true to warn instead on a deliberate single-replica deployment. Existing receipts and published state topics below 2 always warn without refusing startup.",
+    "description" : "Whether a node outside development may start when topics.replication-factor, topics.min-insync-replicas or an existing command topic is below 2 (which loses acknowledged records with one broker): false by default, so startup refuses non-durable configurations and command topics outside wow.dev-profiles; set to true to warn instead on a deliberate single-replica deployment. Outside development, existing receipts and published state topics below 2 warn without refusing startup even when this is true.",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider",
     "defaultValue" : false
   }, {

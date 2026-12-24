@@ -376,8 +376,9 @@ class HostTransportTest {
             TopicRequirement("staging.wow.ordering.order.state", 64, TopicRequirement.Count.AT_LEAST, "published"),
             // Peer command topic present under ddl=validate must be excluded.
             TopicRequirement("staging.wow.inventory.commands", 1, TopicRequirement.Count.ANY, "peer command"),
-            // Overlap: if a published stream name matches a command topic, command topic wins without duplication.
-            TopicRequirement("staging.wow.ordering.commands", 64, TopicRequirement.Count.AT_LEAST, "overlap"),
+            // Overlap: a context without intake whose published stream is named like its command topic stays in
+            // commands alone (no duplication in published).
+            TopicRequirement("staging.wow.billing.commands", 64, TopicRequirement.Count.AT_LEAST, "overlap"),
         )
         val owned = OwnedTopics.of(setOf("ordering", "billing"), requirements, topics)
         owned.commands.assert().containsExactly("staging.wow.ordering.commands", "staging.wow.billing.commands")
@@ -424,7 +425,7 @@ class HostTransportTest {
             val recorded = host.context.getBean(RecordedWarnings::class.java)
             recorded.commandTopics.assert().containsExactly("test.wow.$BANK.commands")
             recorded.receiptsTopics.assert().containsExactly("test.wow.$BANK.receipts")
-            recorded.publishedTopics.assert().contains("test.wow.$BANK.account.state")
+            recorded.publishedTopics.assert().containsExactly("test.wow.$BANK.account.state")
         }
         output.out.assert().contains("recorded transport warning")
     }

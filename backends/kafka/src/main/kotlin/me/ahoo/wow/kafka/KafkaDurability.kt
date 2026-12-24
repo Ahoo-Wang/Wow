@@ -27,8 +27,8 @@ import kotlin.time.Duration.Companion.seconds
  * acknowledges a write only once two have it ([TopicDurability.survivesOneBroker]), else an acknowledged record is
  * lost with one broker. A node that runs for development ([dev]), on a single broker, gives no refusals or warnings.
  * Outside development, startup refuses non-durable creation settings or existing command topics unless
- * [allowSingleReplica] is set (which logs warnings instead), and always warns without refusing startup for existing
- * receipts and published state topics.
+ * [allowSingleReplica] is set (which logs warnings instead), and warns without refusing startup for existing
+ * receipts and published state topics (even when [allowSingleReplica] is set).
  */
 internal class KafkaDurability(
     private val replicationFactor: Int?,
@@ -89,7 +89,7 @@ internal class KafkaDurability(
      * Checks the receipts and published state topics [durability] reads: outside development, warns about each topic
      * that does not survive one broker's loss and never refuses startup.
      */
-    fun ownedWarnings(durability: Map<String, TopicDurability>): List<String> {
+    fun advisoryWarnings(durability: Map<String, TopicDurability>): List<String> {
         if (dev) {
             return emptyList()
         }
@@ -127,25 +127,36 @@ internal class KafkaDurability(
     }
 
     /**
-     * Checks the receipts and published state [topics] [read] reads, within [timeout]; none in development or when
-     * [topics] is empty, and none when the broker cannot be asked. Non-durable topics warn and never refuse startup.
+     * Checks the receipts and published state [topics] [read] reads per topic, within [timeout]; none in development
+     * or when [topics] is empty, and none when the broker cannot be asked. Topics refused with an authorization
+     * failure log a `WARN` naming only those denied topics, while readable non-durable topics in the same call still
+     * emit warnings without refusing startup.
      */
-    suspend fun checkOwned(
+    suspend fun checkAdvisory(
         topics: Set<String>,
         timeout: Duration = CHECK_TIMEOUT,
-        read: suspend (Set<String>) -> Map<String, TopicDurability>,
+        read: suspend (Set<String>) -> PartialDurability,
     ): List<String> {
         if (topics.isEmpty()) {
             return emptyList()
         }
         return runQuietly(
             what = "The durability of ${topics.sorted().joinToString()}",
-            grant = "grant DESCRIBE_CONFIGS on the service's receipts and published state topics so startup can " +
-                "verify their replication factor and min.insync.replicas",
+            grant = ADVISORY_GRANT,
             timeout = timeout,
             warnOnFailure = !allowSingleReplica,
             read = { read(topics) },
-            toWarnings = ::ownedWarnings,
+            toWarnings = { result ->
+                if (result.denied.isNotEmpty()) {
+                    logger.warn(
+                        "The durability of {} could not be read because Kafka refused the request: {}.",
+                        result.denied.sorted().joinToString(),
+                        ADVISORY_GRANT,
+                        result.failure,
+                    )
+                }
+                advisoryWarnings(result.durability)
+            },
         )
     }
 
@@ -197,6 +208,9 @@ internal class KafkaDurability(
 
     companion object {
         internal val CHECK_TIMEOUT: Duration = 10.seconds
+        private const val ADVISORY_GRANT =
+            "grant DESCRIBE_CONFIGS on the service's receipts and published state topics so startup can verify their " +
+                "replication factor and min.insync.replicas"
         private const val AUTO_CREATE_WARNING =
             "Kafka broker has auto.create.topics.enable=true: the broker auto-creates missing topics at " +
                 "num.partitions, so any client can create a Wow topic with a non-Wow partition count. " +

@@ -125,7 +125,7 @@ class KafkaTransportProvider : TransportProvider {
         ): List<String> = coroutineScope {
             val otherTopics = (receiptsTopics + publishedTopics) - commandTopics
             val commandDurability = async { durability.checkCommands(commandTopics, read = admin::durability) }
-            val otherDurability = async { durability.checkOwned(otherTopics, read = admin::durability) }
+            val otherDurability = async { durability.checkAdvisory(otherTopics, read = admin::durabilityPerTopic) }
             val brokerAutoCreate = async { durability.checkAutoCreateQuietly { admin.autoCreateTopicsEnabled() } }
             val brokerVersion = async {
                 KafkaServerVersion.checkOnce(versionChecked, KafkaDurability.CHECK_TIMEOUT) { admin.brokerVersion() }
@@ -216,7 +216,8 @@ class KafkaTransportProvider : TransportProvider {
                 "topics.min-insync-replicas or an existing command topic is below 2 (which loses acknowledged records " +
                 "with one broker): false by default, so startup refuses non-durable configurations and command topics " +
                 "outside wow.dev-profiles; set to true to warn instead on a deliberate single-replica deployment. " +
-                "Existing receipts and published state topics below 2 always warn without refusing startup.",
+                "Outside development, existing receipts and published state topics below 2 warn without refusing " +
+                "startup even when this is true.",
             false,
         )
 
