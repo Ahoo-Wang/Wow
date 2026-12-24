@@ -73,7 +73,7 @@ The event stream is the fact: the events one command produced, committed by one 
 | `causation` | The chain the command belongs to, if a saga sent it. |
 | `headers` | The request facts admission recorded, such as `app_id`. |
 | `operator` | Whose name the commit is recorded under; null for an anonymous caller. |
-| `keyChanges` | The [reserved keys](../guide/unique-keys) this commit took and gave up; null when it changed none. Only the log keeps them, as `key_changes`, one JSON text `{"reserved": [{"namespace", "digest", "system"}], "released": […]}`: each key [by its digest](../guide/unique-keys#what-is-stored-of-a-key), and an empty list, and a `system` that is false, are left out. No query and no published record shows them. |
+| `keyChanges` | The [reserved keys](../guide/unique-keys) this commit took and gave up; null when it changed none. Only the log keeps them, as `key_changes`, one JSON text `{"hold", "reserved": [{"namespace", "digest", "system"}], "released": […]}`: the id of the hold the commit reserved its keys by, left out when it reserved none, and each key [by its digest](../guide/unique-keys#what-is-stored-of-a-key); an empty list, and a `system` that is false, are left out. No query and no published record shows them. |
 
 Beside the facts, a log entry has a **position**, its sequence number within its partition, and may have **transport data**: the wait context of an open wait, and trace context.
 

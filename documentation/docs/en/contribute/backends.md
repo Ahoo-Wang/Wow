@@ -18,7 +18,7 @@ A store holds a node's durable state. Its ports are in `:spi`:
 | `CheckpointStore` | Where each subscription stands, per partition | `CheckpointStoreSpec` |
 | `LeaseStore` | Which node owns which partition | `LeaseStoreSpec` |
 | `FailureLedger` | The parked aggregates, each of a subscription by its context and name | `FailureLedgerSpec`, `FailureLedgerContextsSpec`, `FailureLedgerParkingSpec` |
-| `ReservationStore` | The reserved unique keys, each by its digest: a key itself is refused | `ReservationStoreSpec`, `ReservationHoldsSpec` |
+| `ReservationStore` | The reserved unique keys: one text per key, given back exactly as it was written and replaced only while it is still the one that was read. What the text says is Wow's own, so no store decides who holds a key. A key is named by its digest: a key itself is refused | `ReservationStoreSpec`, `ReservationHoldsSpec` |
 | `TimerStore` | The commands scheduled for later | `TimerStoreSpec` |
 
 A port's abstract members are what a backend must implement; a member with a default is an optional optimization whose default is correct, such as `EventLog.appendAll`, `SnapshotStore.saveAll` and `SnapshotStore.loadAll`. A wrapper that delegates a port (`SnapshotStore by store`) and changes one member changes its batched counterpart too: a member it does not override goes straight to its delegate. Two capabilities are optional and offered explicitly: a store that holds a context's log and its snapshots in one database and can read an aggregate's snapshot together with its tail in one round trip returns a `SnapshotTailReader` from `Store.openSnapshotTails` (the node uses it for the aggregate types whose log and own snapshots are both on that store), and a snapshot store that can rebuild its snapshots in place returns a `SnapshotRebuildStore` (the table claims, stale marks and rewrites of a state revision change) from `SnapshotStore.rebuilds`. Without them the node reads the snapshot and the tail apart, and leaves snapshots of another state revision until a commit replaces them. When a capability fails, the node falls back the same way, logs the first time and counts it (`wow.store.fallbacks`).
@@ -261,8 +261,8 @@ A backend's correctness is the contract, not its own tests. The TCK holds at lea
 | `FailureLedgerSpec` | `wow-tck` | `createLedger()` | |
 | `FailureLedgerContextsSpec` | `wow-tck` | `createLedger()` | |
 | `FailureLedgerParkingSpec` | `wow-tck` | `createLedger()` | |
-| `ReservationStoreSpec` | `wow-tck` | `createStore(clock)` | |
-| `ReservationHoldsSpec` | `wow-tck` | `createStore(clock)` | |
+| `ReservationStoreSpec` | `wow-tck` | `createStore()` | |
+| `ReservationHoldsSpec` | `wow-tck` | `createStore()`, `createLog(context, partitions)` | |
 | `TimerStoreSpec` | `wow-tck` | `createStore()` | `context`, `logPartitions` |
 | `SinkSpec` | `wow-tck` | `createSink()`, `written(ref)`: the versions the destination holds | `aggregateType`, `record(ref, version)`, `visibleWithin`, `provided()` |
 | `TopicTransportSpec` | `wow-tck` | `producer`, `source`, `newTopic(partitions)` | `readTimeout`, `provided()` |

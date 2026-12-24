@@ -2304,6 +2304,8 @@ fs.writeFileSync(opt('out') + '/component.json', JSON.stringify({ scenario: opt(
       ['e3-base', 'unavailable'],
       ['e1-large-base', 'unavailable'],
       ['e1-large-head', 'ok'],
+      ['e1-key-head', 'ok'],
+      ['e1-key-base', 'unavailable'],
     ],
   );
   const report = renderReport([suite]);
@@ -2343,7 +2345,7 @@ process.exit(!base && opt('scenario') === 'E3' ? 1 : 0);
     dataset: '1k',
     installs: { base: '/b' },
   });
-  assert.equal(suite.failures, 3);
+  assert.equal(suite.failures, 4);
   for (const run of suite.runs)
     assert.equal(run.status, run.arm === 'base' ? 'ok' : 'failed', run.name);
   const report = renderReport([suite]);

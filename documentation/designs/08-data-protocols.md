@@ -53,10 +53,11 @@
 - **`causation` 是因何提交**：`correlationId` 是整条链的根命令，`causationId` 是直接的上游，对 Saga 派生的命令就是它处理的那次提交。调用方直接发来的没有这一栏，它自己就是根。等待链按根命令关联。
 - **定时、删除与转移也是事件**：与领域事件同一次提交；定时器的存储、`deleted` 标记与快照里的定时都由它们推出，可以重建（[01](01-events-and-schedules.md)）。
 - **框架自己要记的少数几样写在 `headers` 里**，以 `wow.` 开头，不另开栏：随拒绝一起提交的拒绝、声明了发生时间的提交实际写入的时间、转换之前的命令，以及转换出的创建的 ID 是不是准入取的（`wow.transformed-assigned`，没有就是转换器指明的）。调用方不能写这些名字。
+- **预留不在日志里**，是 `wow_reservation__…` 的 `reservation` 一栏里的一段文本，只有 `:spi` 读写（`ReservationRow`）：`conf` 是按哪次提交归谁（`tenantId` `id` `version`），`holds` 是还没确认的占用（`id` `tenantId` `aggregateId` `requestId` `drawn` `version` `expiresAt`）。空的不写，不认识的成员原样留着；存储只比文本，所以 PostgreSQL 用 `text`，不用会改写它的 `jsonb`。
 
 ### 预留键是提交的事实，只存摘要
 
-一次提交占了、放了哪些键，写在事件流的 `key_changes` 里：过期的预留归不归已提交的事实，`wow.reservation` 要补做哪些确认与释放，都只凭它定，而传输段可以丢。键常是邮箱或用户名，日志又[不擦除](10-data-access.md)，所以一进框架就把范围（类型、租户、命名空间）与键一起取 SHA-256，日志与预留里都没有原文；这是假名化，不是匿名化。存储不解读这一栏：读不懂的，只停放那一个聚合，过期的预留也不放给别人。
+一次提交占了、放了哪些键，写在事件流的 `key_changes` 里：`hold`（占用的 id，占了键才有）、`reserved`、`released`。过期的预留归不归已提交的事实，`wow.reservation` 确认与释放哪些，都只凭它定，而传输段可以丢。键常是邮箱或用户名，日志又[不擦除](10-data-access.md)，所以一进框架就把范围（类型、租户、命名空间）与键一起取 SHA-256，日志与预留里都没有原文；这是假名化，不是匿名化。存储不解读这一栏：读不懂的，只停放那一个聚合，过期的预留也不放给别人。
 
 - 没取：放在传输段（原来的做法）；存原文，写进去就去不掉；加秘密的盐，丢了盐就判不出重复，盐也永远不能换
 - 守住：`KernelReservedKeyTextTest` `PostgresReservedKeyTextTest` `MongoReservedKeyTextTest`

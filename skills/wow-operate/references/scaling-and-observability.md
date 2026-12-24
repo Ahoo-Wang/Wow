@@ -54,7 +54,7 @@ Requires `wow-observability` (`wow.observability.enabled: true` by default).
 | `wow.subscription.stalled` | `> 0` | Read WARN log naming subscription, partition and aggregate; capture thread dump / trace |
 | `wow.subscription.backlog` & `wow.subscription.lag` | Growing | Check handler latency, `throttled.partitions`, store indexes, or add nodes |
 | `wow.subscription.offset.gaps` | `> 0` | Increase Kafka topic retention; verify `wow.kafka.offset-gap` |
-| `wow.reservation.losses` | `> 0` | Inspect ERROR log naming key scope and both owners; reconcile duplicate reservation owners |
+| `wow.reservation.losses` | `> 0` | A commit reserved a key that is no longer its own: `wow.reservation` parked its aggregate, unrecoverable. The ERROR log and the parked reason name the namespace and both aggregates (or that nobody holds the key), never the key. Either have the parked aggregate release the key by a command, then retry the entry; or free the key, have the parked aggregate reserve it again by a command, then skip the entry |
 | `wow.timer.delay` | Growing | Check node load, timers store latency, and `wow.timers.*` backlog |
 | `wow.command.refusals` (`error.type=wow.command.busy`) | Sustained | Check `wow.command.duration` and store append latency; scale nodes or store, or split hot aggregate |
 | `wow.query.limit.current` | Dropping repeatedly | Inspect store write pressure; consider dedicated query pool, read replica, or indexes |

@@ -47,7 +47,7 @@ spring:
 | `wow_checkpoint`、`wow_lease`、`wow_lease_member` | 每个订阅进行到哪里（所读主题的每一代分开记），以及哪个节点拥有哪个分区 |
 | `wow_database_life` | 一行，给 PostgreSQL 上一次从崩溃恢复以来的这段时间一个名字。这张表是 `UNLOGGED` 的，崩溃会清空它；只有上下文的快照[被覆盖](#covered-snapshots)时才有它 |
 | `wow_failure_ledger` | 停放的聚合 |
-| `wow_reservation__<context>__<aggregate>` | 一种类型的聚合预留的唯一键：每个（租户、命名空间、`key_digest`）一行，带着它的所有者；[键的原文不保存](../guide/unique-keys#what-is-stored-of-a-key) |
+| `wow_reservation__<context>__<aggregate>` | 一种类型的聚合预留的唯一键：每个（租户、命名空间、`key_digest`）一行，其中的 `reservation` 是一段 JSON 文本：`conf` 是提交了这个键而持有它的聚合，`holds` 是待定持有它的各次尝试；[键的原文不保存](../guide/unique-keys#what-is-stored-of-a-key) |
 | `wow_format` | 每个结构的格式版本 |
 
 日志表的键是位置（`partition`、`sequence`）、版本（`tenant_id`、`aggregate_id`、`version`）和请求（`tenant_id`、`request_id`）：数据库本身就会拒绝同一版本或同一请求的第二次提交。
