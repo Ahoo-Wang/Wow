@@ -105,6 +105,14 @@ PostgreSQL 的请求键在整个类型里唯一，靠的是一个类型只在一
 - 守住：`OlderSnapshotOfNewerCommitTest` `LeftOutFieldSnapshotTest` `LeftOutFieldTest` `ReadFieldsTest`
 - 来历：#10399
 
+### 状态指纹由类算出，连多态值的子类型一起
+
+指纹问的是 Jackson 会怎样写这个状态，不看 schema：10.x 里 schema 还会更正，每更正一次就会作废一批快照；导入 9.x 时也没有 Manifest。对象、枚举与子类型都不写类名；多态值写明类型 ID 怎么写、写在哪个属性，以及每个子类型的 ID 与结构，不看列出的顺序。没有列出子类型的，只写基类。算法在 10.x 内不再变。它只是安全网：不代替修订号，也不触发重建。
+
+- 没取：由 schema 算；把生成器找子类型的代码搬进 `:spi` 共用，它要按声明的顺序、还管拒绝，答的是另一个问题，改由测试核对两边一致
+- 守住：`StateJsonTest` `StateShapePolymorphicTest` `StateShapePropertyTest` `SubtypeFieldSnapshotTest` `StateFingerprintParityTest`
+- 来历：#10489
+
 ### 一个聚合类型只有一份快照存储，检索用的副本另外点名
 
 命令与状态读取只认类型自己的那一份（`wow.snapshot.store`，可按类型换）。`query.snapshot.store` 指向别处时，那里由它自己的订阅写一份副本，只供查询，坏了不碍命令。默认的等待不等副本；要查到刚写的，就等 `queryable`。Elasticsearch 也可以作唯一的那一份：命令按 ID 读它，读不到就重放日志。

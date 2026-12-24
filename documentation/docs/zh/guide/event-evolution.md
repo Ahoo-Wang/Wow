@@ -59,7 +59,7 @@ WHERE schema_fingerprint LIKE '% without %'
 
 能说明的只有字段。还有一些值，旧节点会读成别的而没有任何提示，所以依赖它们的改变也要提高修订号：
 
-- 旧的类会读成默认值的新枚举常量或新子类型（`@JsonEnumDefaultValue`、`defaultImpl`）；
+- 旧的类会读成默认值的新枚举常量或新子类型（`@JsonEnumDefaultValue`、`defaultImpl`）。不过，状态自己持有这个枚举或多态类型时，它的结构随之不同，较新的节点不会接着用旧节点的快照；
 - 给 Jackson 不是照常读取的类新增字段：带有 `@JsonUnwrapped` 成员的、列出要读哪些字段的（`@JsonIncludeProperties`）、接收任何字段的（`@JsonAnySetter`），以及由自己的读取器、转换器或构建器读取的，无论写在类上还是写在持有它的属性上；
 - 旧的类有同名属性、却不读取它的字段：计算属性，或标了 `@JsonIgnore`、`@JsonProperty(access = READ_ONLY)` 的属性。
 
