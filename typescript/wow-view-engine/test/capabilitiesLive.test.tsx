@@ -437,6 +437,30 @@ describe('an open view when the descriptor changes version', () => {
     await nextTask();
     expect(source.paged).toHaveBeenCalledTimes(asked);
   });
+
+  it('executes a view refused at opening once a newer descriptor admits it (#10671)', async () => {
+    const { engine, source, describe, clock } = harness([narrower()]);
+    const refused = await openData(engine, 'pending');
+    const sibling = await openData(engine, 'system:orders:all');
+    await nextTask();
+
+    expect(refused.getSnapshot().issues.length).toBeGreaterThan(0);
+    expect(refused.getSnapshot().result).toBeNull();
+    expect(source.paged).toHaveBeenCalledTimes(1);
+
+    // Newer descriptor admits `pending`'s filter and sort again.
+    describe.mockResolvedValueOnce(
+      read({ ...ordersDescriptor(), version: 'sha256:orders-wider' }),
+    );
+    clock.advance(5 * 60 * 1000);
+    sibling.refresh();
+    await nextTask();
+    await nextTask();
+
+    expect(refused.getSnapshot().issues).toEqual([]);
+    expect(refused.getSnapshot().result).not.toBeNull();
+    expect(source.paged).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe('an entry that needs a condition (Q3)', () => {
