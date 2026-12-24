@@ -285,6 +285,19 @@ class JsonReadFailuresTest {
         data class Card(val number: String) : Told
     }
 
+    data class HoldingTold(
+        @field:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind", visible = true) val pay: ToldByHolder,
+    )
+
+    @JsonTypeName("card")
+    @JsonIgnoreProperties("kind", "note")
+    data class ToldByHolder(val number: String)
+
+    @JsonIgnoreProperties("note")
+    interface NoteGivenUp
+
+    data class InheritedGivingUp(val sku: String, @JsonAlias("note") val remark: String = "") : NoteGivenUp
+
     private fun strict(type: Class<*>) =
         failures.requestReader.forType(type).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
 
@@ -297,6 +310,8 @@ class JsonReadFailuresTest {
         Triple(UnwrappingGivenUp::class.java, """{"sku":"a","pay_status":"paid","note":"n"}""", "note"),
         Triple(Holding::class.java, """{"held":{"price":2,"note":"n"}}""", "held.note"),
         Triple(Told::class.java, """{"kind":"card","number":"1","note":"n"}""", "note"),
+        Triple(HoldingTold::class.java, """{"pay":{"kind":"card","number":"1","note":"n"}}""", "pay.note"),
+        Triple(InheritedGivingUp::class.java, """{"sku":"a","note":"n"}""", "note"),
     ).map { (type, json, path) ->
         dynamicTest(type.simpleName) {
             val failure = assertThrows<JacksonException> { strict(type).readValue<Any>(json) }
@@ -313,6 +328,7 @@ class JsonReadFailuresTest {
             UnwrappingGivingUp::class.java to """{"sku":"a","status":"paid","amount":1}""",
             UnwrappingGivenUp::class.java to """{"sku":"a","pay_status":"paid"}""",
             Told::class.java to """{"kind":"card","number":"1"}""",
+            HoldingTold::class.java to """{"pay":{"kind":"card","number":"1"}}""",
             AnyGivingUp::class.java to """{"sku":"a","color":"red"}""",
             Holding::class.java to """{"held":{"price":2,"extra":1}}""",
         ).map { (type, json) ->

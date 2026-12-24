@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.BeanDescription
+import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationConfig
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.PropertyName
@@ -60,8 +61,9 @@ internal object GivenUpNames : SimpleModule("wow-given-up-names") {
     private object Aliases : NopAnnotationIntrospector() {
         override fun findPropertyAliases(config: MapperConfig<*>, annotated: Annotated): List<PropertyName>? {
             val aliases = annotated.getAnnotation(JsonAlias::class.java)?.value ?: return null
-            val type = (annotated as? AnnotatedMember)?.declaringClass
-            val listed = type?.getAnnotation(JsonIgnoreProperties::class.java)?.value.orEmpty()
+            val type = (annotated as? AnnotatedMember)?.declaringClass?.let(config::constructType) ?: return null
+            val described = config.classIntrospectorInstance().introspectClassAnnotations(type)
+            val listed = config.annotationIntrospector.findPropertyIgnoralByName(config, described).ignored
             return aliases.filter { it !in listed }.map(PropertyName::construct)
         }
     }
@@ -100,6 +102,14 @@ internal object GivenUpNames : SimpleModule("wow-given-up-names") {
         ) {
             if (propName in names && !hasProperty(propName)) ctxt.handleUnknownProperty(p, this, beanOrClass, propName)
             super.handleIgnoredProperty(p, ctxt, beanOrClass, propName)
+        }
+
+        // Where the property that holds the class says the type id of its value.
+        override fun createContextual(ctxt: DeserializationContext, property: BeanProperty?): ValueDeserializer<*> {
+            val reader = super.createContextual(ctxt, property)
+            val typeId = property?.member
+                ?.let { ctxt.annotationIntrospector.findPolymorphicTypeInfo(ctxt.config, it) }?.propertyName
+            return if (reader is Refusing && typeId in names) Refusing(reader, names - setOfNotNull(typeId)) else reader
         }
 
         // Where the property that holds the class lists names of its own.
