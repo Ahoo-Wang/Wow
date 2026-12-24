@@ -12,7 +12,8 @@
  */
 
 import type { RecordData, TreemapSpec } from '../model/index.js';
-import { measure, seriesKey, UNMEASURED, type RowReader } from './chartRows.js';
+import { measure, seriesKey, type RowReader } from './chartRows.js';
+import { counted, sized } from './hierarchy.js';
 
 /**
  * One tile: a group value and its number. An outer tile — a value of the
@@ -70,17 +71,8 @@ export function shapeTreemap(
   rows: readonly RecordData[],
   read: RowReader = measure,
 ): TreemapData {
-  let omitted = 0;
-  const drawn: { row: RecordData; value: number }[] = [];
-  const unmeasured: RecordData[] = [];
-  for (const row of rows) {
-    const value = read(row, spec.value);
-    if (value === UNMEASURED) unmeasured.push(row);
-    if (value === UNMEASURED || !(value > 0)) omitted += 1;
-    else drawn.push({ row, value });
-  }
-  const counted =
-    unmeasured.length > 0 ? { unmeasured: unmeasured.length } : {};
+  const { drawn, omitted, unmeasured } = sized(spec, rows, read);
+  const unmeasuredCount = counted(unmeasured);
   const largestFirst = (a: TreemapTile, b: TreemapTile) => b.value - a.value;
   const leaf = ({ row, value }: (typeof drawn)[number]): TreemapTile => ({
     group: row[spec.category],
@@ -93,7 +85,7 @@ export function shapeTreemap(
       tiles: drawn.map(leaf).sort(largestFirst),
       nested: false,
       omitted,
-      ...counted,
+      ...unmeasuredCount,
     };
   // Keyed by the one spelling that keeps apart what the query kept apart.
   const blocks = new Map<string, TreemapTile & { tiles: TreemapTile[] }>();
@@ -116,6 +108,6 @@ export function shapeTreemap(
       .sort(largestFirst),
     nested: true,
     omitted,
-    ...counted,
+    ...unmeasuredCount,
   };
 }

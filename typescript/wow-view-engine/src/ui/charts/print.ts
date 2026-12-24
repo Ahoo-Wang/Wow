@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useMediaQuery } from '../kit/mediaQuery.js';
 
 /**
  * Whether the page is being printed (themes.md 4.6).
@@ -28,22 +28,5 @@ import { useSyncExternalStore } from 'react';
  * is being printed.
  */
 export function usePrinting(): boolean {
-  return useSyncExternalStore(subscribe, printing, () => false);
-}
-
-function media(): MediaQueryList | null {
-  return typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function'
-    ? window.matchMedia('print')
-    : null;
-}
-
-function printing(): boolean {
-  return media()?.matches ?? false;
-}
-
-function subscribe(change: () => void): () => void {
-  const list = media();
-  list?.addEventListener('change', change);
-  return () => list?.removeEventListener('change', change);
+  return useMediaQuery('print');
 }

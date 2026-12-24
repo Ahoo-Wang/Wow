@@ -69,8 +69,8 @@ export interface HierarchyData {
  * (`rowReader`): a bucket the source answered empty is its known 0, a
  * number not above zero, and no row with no number.
  */
-function sized(
-  spec: { levels: readonly string[]; value: string },
+export function sized(
+  spec: { value: string },
   rows: readonly RecordData[],
   read: RowReader,
 ): {
@@ -91,7 +91,9 @@ function sized(
 }
 
 /** `unmeasured` as the data's optional count: absent when none. */
-function counted(unmeasured: readonly RecordData[]): { unmeasured?: number } {
+export function counted(unmeasured: readonly RecordData[]): {
+  unmeasured?: number;
+} {
   return unmeasured.length > 0 ? { unmeasured: unmeasured.length } : {};
 }
 

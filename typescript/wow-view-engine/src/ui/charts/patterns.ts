@@ -12,7 +12,9 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
-import { useSyncExternalStore } from 'react';
+import { useMediaQuery } from '../kit/mediaQuery.js';
+
+const QUERY = '(prefers-contrast: more)';
 
 /**
  * Whether the reader's system asks for more contrast
@@ -28,26 +30,7 @@ import { useSyncExternalStore } from 'react';
  * is saved (D30 Q41). Where the platform cannot say, no patterns.
  */
 export function usePatterns(): boolean {
-  return useSyncExternalStore(subscribe, prefersMore, () => false);
-}
-
-const QUERY = '(prefers-contrast: more)';
-
-function media(): MediaQueryList | null {
-  return typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function'
-    ? window.matchMedia(QUERY)
-    : null;
-}
-
-function prefersMore(): boolean {
-  return media()?.matches ?? false;
-}
-
-function subscribe(change: () => void): () => void {
-  const list = media();
-  list?.addEventListener('change', change);
-  return () => list?.removeEventListener('change', change);
+  return useMediaQuery(QUERY);
 }
 
 /**
