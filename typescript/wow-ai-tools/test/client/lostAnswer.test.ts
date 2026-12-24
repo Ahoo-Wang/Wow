@@ -309,22 +309,32 @@ describe.each<[string, Call]>([
   });
 });
 
-it('a command is of unknown outcome when a newer service answers a status these tools do not know', async () => {
-  const service = serve();
-  const later = await service.ask(COMMAND, {
-    answer: request =>
-      problemOf(500, {
-        code: 'crm.later',
-        retry: 'none',
-        result: { ...resultOf(requestIdOf(request)), status: 'deferred' },
-      }),
-  });
-  expect(later).toMatchObject({
-    code: 'outcome_unknown',
-    requestId: service.applied[0],
-  });
-  expect((await service.ask(COMMAND)).requestId).toBe(service.applied[0]);
-});
+it.each([
+  ['status', { status: 'deferred' }],
+  ['stage', { status: 'rejected', hop: { stage: 'sealed' } }],
+])(
+  'a command is of unknown outcome when a newer service answers a %s these tools do not know',
+  async (_what, ended) => {
+    const service = serve();
+    const error = { code: 'crm.later', message: 'Said' };
+    const later = await service.ask(COMMAND, {
+      answer: request =>
+        problemOf(500, {
+          code: 'crm.later',
+          detail: 'Said',
+          retry: 'none',
+          result: { ...resultOf(requestIdOf(request)), error, ...ended },
+        }),
+    });
+    expect(later).toMatchObject({
+      code: 'outcome_unknown',
+      message: expect.stringContaining('Said'),
+      requestId: service.applied[0],
+    });
+    expect(later.message).not.toContain('no answer');
+    expect((await service.ask(COMMAND)).requestId).toBe(service.applied[0]);
+  },
+);
 
 describe('the same write', () => {
   const COUNTED = {

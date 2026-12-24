@@ -97,6 +97,13 @@ describe('what an answer says of an earlier attempt', () => {
     expect(mayHaveCommitted(succeeded)).toBe(true);
   });
 
+  it('takes a succeeded result without a hop, which no service writes, for nothing settled', async () => {
+    const body = JSON.stringify({ result: { status: 'succeeded' } });
+    const problem = await readProblem(new Response(body, { status: 502 }));
+    expect(settlesCommand(new WowProblemError(problem))).toBe(false);
+    expect(mayHaveCommitted(new WowProblemError(problem))).toBe(true);
+  });
+
   /** A failed result the client threw on its own, no problem beside it. */
   const failed = (code: string, more: Partial<RefusedResult> = {}) =>
     new CommandFailedError({

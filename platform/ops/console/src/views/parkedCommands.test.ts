@@ -419,6 +419,14 @@ describe("a command whose outcome is unknown (#9964)", () => {
     expect(new Set(sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID))).size).toBe(1);
   });
 
+  it("is said in the words of a press that may have been carried out itself", async () => {
+    const answers = [LOST, ANSWERED(504, { code: "wow.wait.timeout", retry: "same-request" })];
+    service(() => answers.shift()!());
+    const parked = commands();
+    await pressed(parked);
+    expect(((await pressed(parked)) as WowProblemError).code).toBe("wow.wait.timeout");
+  });
+
   it("is that of a route that threw, whatever its retry says", async () => {
     const answers = [ANSWERED(500, { type: "about:blank", retry: "none" }), OK];
     const sent = service(() => answers.shift()!());

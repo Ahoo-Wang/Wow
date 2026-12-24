@@ -23,8 +23,8 @@ import {
   CommandFailedError,
   CommandRejectedError,
   CommandResultStatus,
-  failedAfterCommand,
   FrameworkErrorCodes,
+  mayHaveCommitted,
   readProblem,
   type RefusedResult,
   Stage,
@@ -485,6 +485,12 @@ describe('an outcome nobody knows', () => {
       'unknown',
     ],
     [
+      'a newer service rejected it at a stage of its own',
+      { status: REJECTED, hop: { stage: 'sealed' } },
+      'shop.later',
+      'unknown',
+    ],
+    [
       'it was rejected at the door',
       { status: REJECTED, hop: { stage: Stage.ACCEPTED } },
       FrameworkErrorCodes.COMMAND_INVALID,
@@ -535,7 +541,7 @@ describe('an outcome nobody knows', () => {
       ];
       // The engine writes the rule again, importing nothing of the client's.
       for (const error of rejected)
-        expect(failedAfterCommand(error)).toBe(outcome === 'unknown');
+        expect(mayHaveCommitted(error)).toBe(outcome === 'unknown');
       for (const error of [
         ...rejected,
         ...rejected.map(cause =>

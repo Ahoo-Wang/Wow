@@ -28,7 +28,8 @@ const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
  * failed or rejected: a subscription parked, which held it back or failed
  * after it committed, or what failed lies past its own commit, a handler's
  * hop or a command that a saga derived from it, whose `commandId` is not the
- * `correlationId` (#10464). Read by shape, off a Wow client's error, which a
+ * `correlationId` (#10464), or its result has a status or a stage of a newer
+ * service's. Read by shape, off a Wow client's error, which a
  * host may have thrown on as the cause of its own.
  */
 function mayBeCarriedOut(error: object): boolean {
@@ -43,10 +44,12 @@ function mayBeCarriedOut(error: object): boolean {
     } | null;
   };
   if ((code ?? result?.error?.code) === 'wow.subscription.parked') return true;
+  if (typeof result?.status !== 'string' || !result.hop) return false;
+  const { status, hop, commandId, correlationId = commandId } = result;
   return (
-    (result?.status === 'failed' || result?.status === 'rejected') &&
-    (result.hop?.stage === 'handled' ||
-      (result.correlationId ?? result.commandId) !== result.commandId)
+    (status !== 'failed' && status !== 'rejected') ||
+    (hop.stage !== 'accepted' && hop.stage !== 'committed') ||
+    (correlationId ?? commandId) !== commandId
   );
 }
 

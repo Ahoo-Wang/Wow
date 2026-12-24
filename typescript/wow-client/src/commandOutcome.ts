@@ -26,8 +26,20 @@ import {
   type Problem,
   retryOf,
 } from './problem.js';
-import { serviceCodeOf } from './problemCode.js';
+import { FRAMEWORK_ERROR_PREFIX, serviceCodeOf } from './problemCode.js';
 import { CommandResultStatus, type RefusedResult, Stage } from './wire.js';
+
+const FRAMEWORK_CODES: ReadonlySet<string> = new Set(
+  Object.values(FrameworkErrorCodes),
+);
+
+/** Whether `code` is a framework one this client does not know: a newer service's. */
+function isLater(code: string | undefined): boolean {
+  return (
+    code?.startsWith(FRAMEWORK_ERROR_PREFIX) === true &&
+    !FRAMEWORK_CODES.has(code)
+  );
+}
 
 /** What a command was answered: its code, its result, and the problem both came in, or would have. */
 interface CommandAnswer {
@@ -101,11 +113,11 @@ export function failedAfterCommand(error: unknown): boolean {
 /**
  * Whether the attempt of a command that `error` answers may have been carried
  * out: its outcome is unknown (`wow.command.unknown`, a wait that ran out, a
- * 5xx without a code of the service's, such as a gateway's 502, or a status or
- * a stage of a newer service's), or something after the command failed or
- * holds it back ({@link failedAfterCommand}). Keep its request id then, and
- * say that the outcome is unknown, until an answer to the same request
- * settles it ({@link settlesCommand}).
+ * 5xx without a code of the service's, such as a gateway's 502, or a failure
+ * by a code, a status or a stage of a newer service's), or something after
+ * the command failed or holds it back ({@link failedAfterCommand}). Keep its
+ * request id then, and say that the outcome is unknown, until an answer to
+ * the same request settles it ({@link settlesCommand}).
  *
  * `false` for an answer that says that this attempt committed nothing: a
  * refusal, a busy or closing node, a store out of reach, contended writers.
@@ -129,9 +141,13 @@ export function mayHaveCommitted(error: unknown): boolean {
     return (
       failedOf(result) === undefined ||
       (result.hop?.stage !== Stage.ACCEPTED &&
-        result.hop?.stage !== Stage.COMMITTED)
+        result.hop?.stage !== Stage.COMMITTED) ||
+      (result.status === CommandResultStatus.FAILED && isLater(code))
     );
-  return problem.status >= 500 && serviceCodeOf(problem) === undefined;
+  return (
+    problem.status >= 500 &&
+    (serviceCodeOf(problem) === undefined || isLater(code))
+  );
 }
 
 /**
@@ -161,13 +177,16 @@ export function mayHaveCommitted(error: unknown): boolean {
  */
 export function settlesCommand(error: unknown): boolean {
   const answer = answerOf(error);
-  if (answer === undefined || failedAfterCommand(error)) return false;
+  if (answer === undefined) return false;
   const { code, result, problem } = answer;
   if (result?.status === CommandResultStatus.SUCCEEDED)
-    return result.hop.stage !== Stage.ACCEPTED;
+    return (
+      result.hop?.stage !== undefined && result.hop.stage !== Stage.ACCEPTED
+    );
+  if (mayHaveCommitted(error)) return false;
   return (
     code === FrameworkErrorCodes.COMMAND_REQUEST_VOIDED ||
-    (failedOf(result)?.hop?.stage === Stage.COMMITTED &&
+    (result?.hop?.stage === Stage.COMMITTED &&
       retryOf(problem) !== 'same-request')
   );
 }

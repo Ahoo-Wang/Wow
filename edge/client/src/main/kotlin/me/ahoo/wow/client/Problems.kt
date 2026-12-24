@@ -113,18 +113,16 @@ class PeerProblem(
 
     /**
      * Whether the attempt answered so may have been carried out itself: an outcome its service does not know or that
-     * outran the wait, a step past the commit that failed, a status or a stage of a newer peer, or a 5xx without a code
-     * of the service's, a gateway's or that of a route that threw. Any other answer says that this attempt committed
-     * nothing: a refusal, a busy or closing node, a store out of reach, contended writers. The other half of
-     * [tellsOutcome], in the same table.
+     * outran the wait, a step past the commit that failed, a failure by a code, a status or a stage of a newer peer, or
+     * a 5xx without a code of the service's, a gateway's or that of a route that threw. Any other answer says that this
+     * attempt committed nothing: a refusal, a busy or closing node, a store out of reach, contended writers. The other
+     * half of [tellsOutcome], in the same table.
      */
     internal val mayHaveCommitted: Boolean
         get() = when {
-            code in MAY_HAVE_COMMITTED -> true
-            result != null ->
-                result.status !in ENDED || result.hop.stage !in BEFORE_HANDLERS ||
-                    result.commandId != result.correlationId
-            else -> status >= INTERNAL_ERROR && serviceCode == null
+            result != null -> leavesOpen(code, result)
+            code in LEFT_OPEN -> true
+            else -> status >= INTERNAL_ERROR && (serviceCode == null || isLater(code))
         }
 
     /**
@@ -180,17 +178,33 @@ class PeerProblem(
         private val HANDLED = setOf(Stage.COMMITTED, Stage.HANDLED)
 
         /** The codes that leave a command open, or hold it back, and the stages up to its commit ([mayHaveCommitted]). */
-        private val MAY_HAVE_COMMITTED =
+        private val LEFT_OPEN =
             setOf(FrameworkCodes.COMMAND_UNKNOWN, FrameworkCodes.WAIT_TIMEOUT, FrameworkCodes.SUBSCRIPTION_PARKED)
         private val BEFORE_HANDLERS = setOf(Stage.ACCEPTED, Stage.COMMITTED)
+
+        /** Whether [code] is a framework one this client does not know: a newer peer's. */
+        private fun isLater(code: String?): Boolean =
+            code != null && code.startsWith(FrameworkCodes.PREFIX) && code !in FrameworkErrors.BY_CODE
+
+        private fun failedByLater(code: String?, result: CommandResult): Boolean =
+            result.status == CommandResult.Status.FAILED && isLater(code)
+
+        private fun leavesOpen(code: String?, result: CommandResult): Boolean =
+            code in LEFT_OPEN || result.status !in ENDED || result.hop.stage !in BEFORE_HANDLERS ||
+                result.commandId != result.correlationId || failedByLater(code, result)
+
+        /** [PeerProblem.mayHaveCommitted] of a [result] a stream emits. */
+        internal fun mayHaveCommitted(result: CommandResult): Boolean = leavesOpen(result.error?.code, result)
 
         /** Whether [result] is of a command that was past admission, or of one derived from its commit. */
         private fun pastAdmission(result: CommandResult): Boolean =
             result.hop.stage in HANDLED || result.commandId != result.correlationId
 
-        private fun tells(code: String?, retry: RetryAdvice, result: CommandResult?): Boolean =
-            code == FrameworkCodes.COMMAND_REQUEST_VOIDED ||
-                (retry != RetryAdvice.SAME_REQUEST && result?.status in ENDED && result?.let(::pastAdmission) == true)
+        private fun tells(code: String?, retry: RetryAdvice, result: CommandResult?): Boolean {
+            if (code == FrameworkCodes.COMMAND_REQUEST_VOIDED) return true
+            if (retry == RetryAdvice.SAME_REQUEST || result == null) return false
+            return result.status in ENDED && pastAdmission(result) && !failedByLater(code, result)
+        }
 
         /** [PeerProblem.tellsOutcome] of a [result] a stream emits: one past admission that succeeded, else as its problem. */
         internal fun tellsOutcome(result: CommandResult): Boolean {

@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.takeWhile
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
@@ -139,21 +138,27 @@ internal class HttpCommandClient(
                     is StreamBody.Whole -> flow { emit(decode(peer.what, body.body)) }
                     is StreamBody.Lines -> streamResults(peer, body.lines)
                 }
-                var last: CommandResult? = null
-                var told = false
-                emitAll(
-                    results.onEach {
-                        last = it
-                        told = told || PeerProblem.tellsOutcome(it)
-                    },
-                )
-                // The client sent it again itself, which its caller cannot know: unknown until a result tells (#10749).
-                if (!told && last?.status != CommandResult.Status.SUCCEEDED) {
-                    answer.open?.let { throw it.exception(peer.what) }
-                }
+                emitAll(answer.open?.let { results.unlessOpen(it, peer.what) } ?: results)
             }
             is Answer.Problem -> emit(answer.problem.result ?: throw answer.problem.exception(peer.what))
         }
+    }
+
+    /**
+     * The results of a command the client sent again itself, after an attempt that [open] left unknown, which its caller
+     * cannot know (#10749): once one tells what came of it, all of them; else the first that says that its own attempt
+     * committed nothing, or a stream without any, fails as that attempt, still unknown, as [wait] does.
+     */
+    private fun Flow<CommandResult>.unlessOpen(open: PeerProblem, what: String): Flow<CommandResult> = flow {
+        var told = false
+        var empty = true
+        collect { result ->
+            empty = false
+            told = told || PeerProblem.tellsOutcome(result)
+            if (!told && !PeerProblem.mayHaveCommitted(result)) throw open.exception(what)
+            emit(result)
+        }
+        if (empty) throw open.exception(what)
     }
 
     /** The answer to [peer], or its refusal ([Sent.refused]), as its target would answer it, with nothing sent. */

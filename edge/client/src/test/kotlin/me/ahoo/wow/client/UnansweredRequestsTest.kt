@@ -285,6 +285,17 @@ class UnansweredRequestsTest {
     }
 
     @Test
+    fun `a query should end as its last answer, whatever the attempt before it was answered`() {
+        val bare = Reply(503, mapOf("Content-Type" to "text/html", "Retry-After" to "0"), "<html/>".toByteArray())
+        listOf(cut, bare).forEach { first ->
+            peer.reply(first, Reply.problem(400, mapOf("code" to FrameworkCodes.QUERY_INVALID)))
+            val boxes = client(attempts = 2).queries.of(Caller.of(tenantId = "t1")).snapshots(BOX)
+            caught<WowProblemException> { runBlocking { boxes.list(ListQuery(MatchAllFilter)).toList() } }
+                .code.assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+        }
+    }
+
+    @Test
     fun `a saga's call whose answer was cut should not be sent again here, its subscription retries it`() {
         peer.reply(cut, Reply.json(resultOf(ref)))
         val caller = HttpCommandCaller(

@@ -28,6 +28,7 @@ import {
   WaitPlan,
 } from '@ahoo-wang/wow-client';
 import {
+  isViewStoreError,
   ViewStoreError,
   type ViewInstance,
   type WriteOptions,
@@ -35,7 +36,7 @@ import {
 import { SHARED_OWNER_ID, SYSTEM_OWNER_ID, type Place } from './paths.js';
 import { ViewStoreContract } from './generated/view-store/contract.js';
 import type { ViewStateClient } from './generated/view-store/view/queryClient.js';
-import { boardTitles, Failure, guard, request } from './errors.js';
+import { beside, boardTitles, Failure, guard, request } from './errors.js';
 import { Remembered } from './remembered.js';
 import { scopeAt, toInstance } from './wire.js';
 
@@ -121,7 +122,8 @@ export class ViewWrites {
       const { requestId, signal } = context;
       const remembered =
         this.sentFrom.get(requestId) ?? this.host.places.get(id);
-      let place = remembered ?? (await this.host.read(id, signal)).place;
+      let place =
+        remembered ?? (await beside(this.host.read(id, signal))).place;
       let relocated = remembered === undefined;
       let reversioned = false;
       for (;;) {
@@ -129,7 +131,7 @@ export class ViewWrites {
         const options = this.host.commandOptions(write.sentFrom, context, {
           expectedVersion:
             place === 'system'
-              ? await this.host.systemVersion(id, revision, signal)
+              ? await beside(this.host.systemVersion(id, revision, signal))
               : versionOf(revision),
           ...(write.moves ? { wait: AUDIENCE_WAIT } : {}),
         });
@@ -247,7 +249,7 @@ export class ViewWrites {
     place: Place,
     signal: AbortSignal | undefined,
   ): Promise<ViewInstance> {
-    const { instance } = await this.host.read(id, signal);
+    const { instance } = await beside(this.host.read(id, signal));
     if (instance.scope !== place || instance.revision !== revision)
       throw new ViewStoreError(
         'CONFLICT',
@@ -267,9 +269,9 @@ export class ViewWrites {
     signal: AbortSignal | undefined,
   ): Promise<Place | undefined> {
     try {
-      return (await this.host.read(id, signal)).place;
+      return (await beside(this.host.read(id, signal))).place;
     } catch (thrown) {
-      if (!(thrown instanceof Failure) || thrown.code === 'UNAVAILABLE')
+      if (!isViewStoreError(thrown) || thrown.code === 'UNAVAILABLE')
         throw thrown;
       return undefined;
     }

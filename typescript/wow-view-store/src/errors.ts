@@ -131,7 +131,8 @@ export class Failure {
       case 412:
         return 'CONFLICT';
       default:
-        return 'UNAVAILABLE';
+        // A decision that threw, a 500, settles the write too: refused.
+        return settlesCommand(this.problem) ? 'INVALID' : 'UNAVAILABLE';
     }
   }
 
@@ -249,6 +250,23 @@ export async function request<T>(run: () => Promise<T>): Promise<T> {
     // A body that did not parse is no failed request: `guard` reads it.
     if (error instanceof SyntaxError) throw error;
     throw await failureOf(error);
+  }
+}
+
+/**
+ * A read beside a write, before it is sent or once it was refused: one that
+ * fails says nothing of an earlier attempt of the write (`undecided`), and
+ * leaves none open itself, as this attempt committed nothing (#10749).
+ */
+export async function beside<T>(read: Promise<T>): Promise<T> {
+  try {
+    return await read;
+  } catch (thrown) {
+    if (!(thrown instanceof Failure)) throw thrown;
+    throw new ViewStoreError(thrown.code, thrown.message, {
+      ...thrown.held(),
+      undecided: true,
+    });
   }
 }
 

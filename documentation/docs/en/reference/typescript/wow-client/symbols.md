@@ -166,7 +166,7 @@ Every name `@ahoo-wang/wow-client` exports, with its kind and the first sentence
 | `isProblem` | function | Whether `value` reads as a problem: an object with a numeric `status`. | — |
 | `isWowProblemError` | function | Whether `error` is a `WowProblemError`. | — |
 | `iterateAll` | function | Iterates all records matching `query` page by page, narrowing each yielded record to `query.projection.include` (`Projected`). | — |
-| `mayHaveCommitted` | function | Whether the attempt of a command that `error` answers may have been carried out: its outcome is unknown (`wow.command.unknown`, a wait that ran out, a 5xx without a code of the service's, such as a gateway's 502, or a status or a stage of a newer service's), or something after the command failed or holds it back (`failedAfterCommand`). | — |
+| `mayHaveCommitted` | function | Whether the attempt of a command that `error` answers may have been carried out: its outcome is unknown (`wow.command.unknown`, a wait that ran out, a 5xx without a code of the service's, such as a gateway's 502, or a failure by a code, a status or a stage of a newer service's), or something after the command failed or holds it back (`failedAfterCommand`). | — |
 | `newRequestId` | function | A new request id (`Wow-Request-Id`): a UUIDv7 (RFC 9562), the Unix milliseconds it was made in, then random bits. | — |
 | `parseHop` | function | The hop one part of a `Wow-Wait` value spells; see `parseWaitPlan`: a keyword of ASCII letters, then, after optional white space, an argument in parentheses that holds none, white space around it ignored. | — |
 | `parseJson` | function | `text` read as `JSON.parse` reads it, but each number `marks` marks comes back as its exact text, a string. | — |

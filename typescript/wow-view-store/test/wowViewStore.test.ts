@@ -870,21 +870,89 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
     },
   );
 
-  it('has the engine take the service’s own refusal of a retry for the end of a lost create, a 403 too (#10749)', async () => {
+  it.each([
+    ['refusal of a retry, a 403 too', 403, 'wow.aggregate.forbidden'],
+    ['failure of a retry, a 500', 500, 'wow.command.failed'],
+  ])(
+    'has the engine take the service’s own %s, for the end of a lost create (#10749)',
+    async (_what, status, code) => {
+      const fake = installFake();
+      const { engine, board } = boardUnsaved(fake);
+      fake.failNext(/create-view$/, () => {
+        throw new TypeError('Failed to fetch');
+      });
+      const lost = await failedWrite(engine.save(board));
+      expect(lost.state.kind).toBe('unknown');
+
+      const settled = refusedAt(Stage.COMMITTED, code);
+      fake.failNext(/create-view$/, () => Response.json(settled, { status }));
+      const refused = await failedWrite(engine.retryWrite(lost.handle));
+      expect(refused.state.kind).toBe('rejected');
+    },
+  );
+
+  it.each<
+    [string, (store: WowViewStore, id: string) => Promise<unknown>, string[]]
+  >([
+    [
+      'where the view is',
+      (_store, id) => storeOf().rename(id, 'Other', '1', write()),
+      [],
+    ],
+    [
+      'where the view went, after a refusal',
+      (store, id) => store.rename(id, 'Other', '1', write()),
+      ['rename-view'],
+    ],
+    [
+      'the view a move was refused for, as it is there already',
+      (store, id) => store.changeAudience!(id, 'shared', '1', write()),
+      ['share-view'],
+    ],
+  ])(
+    'leaves no write open whose read of %s is lost: it committed nothing (#10749)',
+    async (_what, act, sent) => {
+      const fake = installFake();
+      const store = storeOf();
+      const made = await store.create(
+        { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+        write(),
+      );
+      const before = fake.requests.length;
+      const refusal = refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden');
+      for (const command of sent)
+        fake.failNext(new RegExp(`${command}$`), () =>
+          Response.json(refusal, { status: 403 }),
+        );
+      fake.failNext(/\/view-store\/views\//, () => {
+        throw new TypeError('Failed to fetch');
+      });
+      await expect(act(store, made.id)).rejects.toMatchObject({
+        code: 'UNAVAILABLE',
+        undecided: true,
+      });
+      expect(
+        fake.requests
+          .slice(before)
+          .map(({ path }) => path.split('/').pop())
+          .filter(name => name !== made.id),
+      ).toEqual(sent);
+    },
+  );
+
+  it('leaves no write open whose read of a system view’s version is lost (#10749)', async () => {
     const fake = installFake();
-    const { engine, board } = boardUnsaved(fake);
-    fake.failNext(/create-view$/, () => {
+    const store = storeOf();
+    const made = await store.create(
+      { definitionId: 'orders', title: 'Sys', scope: 'system', config },
+      write(),
+    );
+    fake.failNext(/\/view-store\/views\//, () => {
       throw new TypeError('Failed to fetch');
     });
-    const lost = await failedWrite(engine.save(board));
-    expect(lost.state.kind).toBe('unknown');
-
-    const forbidden = refusedAt(Stage.COMMITTED, 'wow.aggregate.forbidden');
-    fake.failNext(/create-view$/, () =>
-      Response.json(forbidden, { status: 403 }),
-    );
-    const refused = await failedWrite(engine.retryWrite(lost.handle));
-    expect(refused.state.kind).toBe('rejected');
+    await expect(
+      store.rename(made.id, 'Other', 'not-its-hash', write()),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE', undecided: true });
   });
 
   it('refuses a write of a view found nowhere in the service’s word on the write, not on the read after it (#10749)', async () => {

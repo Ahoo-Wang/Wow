@@ -68,7 +68,7 @@ function unknownOutcome(
   signal: AbortSignal,
 ): WowToolErrorOutput {
   const read = formatClientError(error);
-  const answered = isWowProblemError(error);
+  const answered = isAnswer(error);
   const why = answered
     ? `The call was answered "${read.message}", which does not say what came of it`
     : signal.aborted
@@ -76,7 +76,7 @@ function unknownOutcome(
       : `The call was sent and no answer to it could be read (${read.message})`;
   return toolError(
     'outcome_unknown',
-    answered && error.serviceCode !== undefined
+    isWowProblemError(error) && error.serviceCode !== undefined
       ? read.message
       : `${why}: whether it was applied is unknown.`,
     {
