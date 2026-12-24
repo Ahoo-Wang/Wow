@@ -512,7 +512,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `record.sort.not-sortable` | {field} cannot be sorted on. |
 | `record.sort.parallel-arrays` | The source cannot sort by {fields} together: keep one of them. |
 | `record.sort.reference-label` | {field} shows names but holds ids, so the server can only sort it by id. Denormalize the name into the read model (customerName, say) and sort by that field. |
-| `record.sort.too-many` | A cursor view sorts on at most {max} fields. |
+| `record.sort.too-many` | A view sorts on at most {max} fields. |
 | `record.summaries.invalid` | The summary settings could not be read. |
 | `record.summary.duplicate` | The {fn} summary of {field} is listed twice. |
 | `record.summary.unsupported` | {field} does not offer the {fn} summary. |

@@ -76,7 +76,7 @@ export const WaybillWideTable: Story = {
     const caption = page.querySelector<HTMLElement>(
       '[data-slot="summary-offscreen-label"]',
     )!;
-    await expect(caption.textContent).toBe('件数 总和 等 3 项');
+    await expect(caption.textContent).toBe('件数的总和 等 3 项');
     await expect(
       all.querySelector('[data-slot="summary-offscreen-label"]'),
     ).toBeNull();
@@ -103,10 +103,10 @@ export const WaybillWideTable: Story = {
     // A reader hears the whole of it on either row, starting with the
     // words the button shows (WCAG 2.5.3).
     await expect(page).toHaveAccessibleName(
-      /^件数 总和 等 3 项 本页 · [\d,]+ ?，不在视野内，滚动到件数$/,
+      /^件数的总和 等 3 项 本页 · [\d,]+ ?，不在视野内，滚动到件数$/,
     );
     await expect(all).toHaveAccessibleName(
-      /^全部 · [\d,]+ 件数 总和 等 3 项，不在视野内，滚动到件数$/,
+      /^全部 · [\d,]+ 件数的总和 等 3 项，不在视野内，滚动到件数$/,
     );
     await expect(caption.scrollWidth).toBeLessThanOrEqual(caption.clientWidth);
     // 2px of give in height: Firefox's fallback CJK font draws its glyphs

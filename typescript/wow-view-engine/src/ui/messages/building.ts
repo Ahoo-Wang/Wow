@@ -84,7 +84,7 @@ export const buildingMessages = {
   // A shared board's panel on someone's personal view, copied for its readers (D22 B).
   'label.panel.copy-shared.heading': 'Copy as a shared view and replace',
   'label.panel.copy-shared.description':
-    '“{view}” is a personal view, so the other readers of this shared dashboard see nothing in this panel. It is copied as a shared view of {definition}, saved right away, and this panel shows the copy — looking and filtering as it does now. The personal view stays as it is. Done saves the dashboard.',
+    '“{view}” is a personal view, so the other readers of this shared dashboard see nothing in this panel. It is copied as a shared view of {definition}, saved right away, and this panel shows the copy — looking and filtering as it does now. The personal view stays as it is. Save saves the dashboard.',
   'label.panel.copy-shared.submit': 'Copy and replace',
   'label.panel.copy-shared.saved':
     '“{title}” was copied as a shared view; this panel shows it now',
@@ -92,7 +92,7 @@ export const buildingMessages = {
   // A system board's panel on a view that is not a system view, copied as one (D81).
   'label.panel.copy-system.heading': 'Copy as a system view and replace',
   'label.panel.copy-system.description':
-    '“{view}” is not a system view, so readers in other tenants see nothing in this panel of a system dashboard. It is copied as a system view of {definition}, saved right away, and this panel shows the copy — looking and filtering as it does now. The original view stays as it is. Done saves the dashboard.',
+    '“{view}” is not a system view, so readers in other tenants see nothing in this panel of a system dashboard. It is copied as a system view of {definition}, saved right away, and this panel shows the copy — looking and filtering as it does now. The original view stays as it is. Save saves the dashboard.',
   'label.panel.copy-system.saved':
     '“{title}” was copied as a system view; this panel shows it now',
 

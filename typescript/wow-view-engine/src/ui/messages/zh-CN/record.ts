@@ -223,7 +223,7 @@ export const recordZhCN = {
   'record.sort.not-sortable': '「{field}」不能用来排序。',
   'record.sort.reference-label':
     '「{field}」显示名称、存的是 id，服务端只能按 id 排序。把名称冗余进读模型（例如 customerName），按那个字段排序。',
-  'record.sort.too-many': '游标视图最多按 {max} 个字段排序。',
+  'record.sort.too-many': '视图最多按 {max} 个字段排序。',
   'record.summaries.invalid': '汇总设置无法读取。',
   'record.summary.duplicate': '「{field}」的{fn}汇总列了两次。',
   'record.summary.unsupported': '「{field}」不提供{fn}汇总。',
