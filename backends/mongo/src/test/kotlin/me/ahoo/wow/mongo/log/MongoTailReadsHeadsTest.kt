@@ -267,9 +267,54 @@ class MongoTailReadsHeadsTest {
             Filters.exists(VERSION),
         )
         toBson(harness.collectionFinds[harness.names[1]]!![1]).assert().isEqualTo(toBson(expectedFallbackColl1))
+        // Every find across both collections (tail window + fallback) carried the _id index hint.
+        harness.collectionHints[harness.names[0]]!!.assert().hasSize(2)
+        harness.collectionHints[harness.names[1]]!!.assert().hasSize(2)
         harness.collectionHints.values.flatten().forEach { hint ->
             toBson(hint).assert().isEqualTo(toBson(Document(ID, 1)))
         }
+    }
+
+    @Test
+    fun `lastHeads clears on null head and ignores previous head exceeding counter sequence`() {
+        val harness = Harness(count = 1)
+        // Cold sweep establishes lastHeads[0] = 150.
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 256L))
+        harness.registryResponses.add(emptyList())
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            listOf(Document(SEQUENCE, 150L)),
+        )
+        harness.reads.headOf(0).assert().isEqualTo(150L)
+
+        // Counter reset below 150 (previous > reserved): clamps previous out and scans full [0, 100].
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 100L))
+        harness.registryResponses.add(emptyList())
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            listOf(Document(SEQUENCE, 80L)),
+        )
+        harness.reads.headOf(0).assert().isEqualTo(80L)
+        val expectedClamped = Filters.and(
+            Filters.eq(PARTITION, 0),
+            Filters.gte(ID, positionId(0, 0L)),
+            Filters.lte(ID, positionId(0, 100L)),
+            Filters.exists(VERSION),
+        )
+        toBson(harness.collectionFinds[harness.names[0]]!![1]).assert().isEqualTo(toBson(expectedClamped))
+
+        // If all documents disappear (head becomes null), lastHeads[0] is cleared so the next sweep scans from 0.
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 100L))
+        harness.registryResponses.add(emptyList())
+        harness.distinctResponses[harness.names[0]] = mutableListOf(emptyList())
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(emptyList())
+        harness.reads.headOf(0).assert().isNull()
+
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 100L))
+        harness.registryResponses.add(emptyList())
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            listOf(Document(SEQUENCE, 5L)),
+        )
+        harness.reads.headOf(0).assert().isEqualTo(5L)
+        toBson(harness.collectionFinds[harness.names[0]]!![3]).assert().isEqualTo(toBson(expectedClamped))
     }
 
     @Test

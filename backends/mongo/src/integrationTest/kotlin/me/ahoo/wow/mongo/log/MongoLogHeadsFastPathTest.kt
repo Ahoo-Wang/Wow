@@ -71,8 +71,8 @@ class MongoLogHeadsFastPathTest : MongoLogFixtures() {
             for (name in activeNames) {
                 val type = AggregateType(context, name)
                 for (i in 1..12) {
-                    // Exact-sequence appends (without lease) commit at counter.sequence so Step A resolves every
-                    // active partition in one batch primary-key lookup per active collection.
+                    // Exact-sequence appends (without lease) commit at counter.sequence so partitions hit their ceiling
+                    // and later collections can skip them once resolved.
                     val committed = withContext(ExecutionLease.NOT_HELD) {
                         writer.append(stream("$name-$i", 1, aggregate = type)) as AppendOutcome.Committed
                     }
@@ -140,16 +140,45 @@ class MongoLogHeadsFastPathTest : MongoLogFixtures() {
             val trailingBlock = sealNode.blocks().maxBy { it.to }
             sealNode.placeholders.seal(0, trailingBlock)
 
-            // Verify counter.sequence > BLOCK so Step A misses, Step B Pass 1 misses (256, 512], and Pass 2 falls back to [0, 256].
+            // Verify counter.sequence > BLOCK so the tail window (256, 512] misses and fallback scans [0, 256].
             val reader = MongoLogFixture.log(2, context)
             reader.head(0).assert().isEqualTo(committedMax)
             reader.heads(listOf(0, 1)).assert().isEqualTo(mapOf(0 to committedMax, 1 to null))
 
-            // Corrupted counter missing `sequence` skips Step A and still recovers exact head via Step B full range.
+            // Corrupted counter missing `sequence` skips tail window and recovers exact head via full-range fallback.
             database.getCollection(countersCollection(context))
                 .updateOne(Filters.eq(MongoEventLog.ID, 0), Updates.unset(MongoEventLog.SEQUENCE))
             reader.head(0).assert().isEqualTo(committedMax)
             reader.heads(listOf(0, 1)).assert().isEqualTo(mapOf(0 to committedMax, 1 to null))
+
+            // Verify fallback path uses covered DISTINCT_SCAN (docsExamined == 0) and _id IXSCAN with zero SORT.
+            if (!MongoLogFixture.sharded) {
+                val fallbackProfiles = profiled(database, MongoLogFixture.DATABASE) {
+                    runBlocking {
+                        MongoLogFixture.log(2, context).heads(listOf(0, 1)).assert()
+                            .isEqualTo(mapOf(0 to committedMax, 1 to null))
+                    }
+                }
+                val orderNs = "${MongoLogFixture.DATABASE}.${collection(context, "order")}"
+                val distinctProfiles = fallbackProfiles.filter {
+                    it.getString("op") == "command" &&
+                        it.get("command", Document::class.java)?.containsKey("distinct") == true &&
+                        it.getString("ns") == orderNs
+                }
+                distinctProfiles.isNotEmpty().assert().isTrue()
+                distinctProfiles.forEach { profile ->
+                    profile.getString("planSummary").assert().contains("DISTINCT_SCAN")
+                    profile.getInteger("docsExamined").assert().isEqualTo(0)
+                }
+                val fallbackFinds = fallbackProfiles.filter {
+                    it.getString("op") == "query" && it.getString("ns") == orderNs
+                }
+                fallbackFinds.isNotEmpty().assert().isTrue()
+                fallbackFinds.forEach { profile ->
+                    (profile.getBoolean("hasSortStage") ?: false).assert().isFalse()
+                    profile.getString("planSummary").assert().contains("IXSCAN { _id: 1 }")
+                }
+            }
         }
 
     @Test

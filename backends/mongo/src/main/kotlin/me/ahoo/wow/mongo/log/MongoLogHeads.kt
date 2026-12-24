@@ -39,10 +39,11 @@ import java.util.concurrent.ConcurrentHashMap
  * 3. **Tail-window scan** ([probeTailWindows]): for each known collection, sends one shard-targeted (`partition`),
  *    `_id`-hinted `find` per chunk of at most [WINDOW_CHUNK] unresolved partitions, scanning each partition's trailing
  *    window `(lowerExclusive, reserved]` (at most [MongoEventLog.BLOCK] + 1 sequences wide, narrowed further by the
- *    last observed head of each partition so repeated sweeps on idle partitions examine only the latest head slot).
- *    Every collection is still read on every call until all partitions hit their exact reserved ceiling, preserving
- *    full linearizability and immediate visibility of open 256-sequence blocks with zero `distinct`, zero `aggregate` /
- *    `$unionWith`, zero `SORT`, and zero `getMore`.
+ *    last observed head of each partition so repeated sweeps on an idle open-block partition without trailing
+ *    placeholders examine only the latest head slot; a single-partition chunk uses a descending `_id` `limit(1)` scan
+ *    so `head(p)` stops at the first committed stream). Every collection is still read on every call until all
+ *    partitions hit their exact reserved ceiling, preserving full linearizability and immediate visibility of open
+ *    256-sequence blocks with zero `distinct`, zero `aggregate` / `$unionWith`, zero `SORT`, and zero `getMore`.
  * 4. **Below-window fallback** ([probeFallback]): only for partitions left unresolved after step 3 (a trailing sealed,
  *    closed, or uncommitted block holding no committed stream, or a corrupted counter missing `sequence`), runs a
  *    covered `DISTINCT_SCAN` on `version_key` (`version >= 1`) to skip empty collections and then shard-targeted,
@@ -167,21 +168,45 @@ internal class MongoLogHeads(
                 return
             }
             for (chunk in windows.chunked(WINDOW_CHUNK)) {
-                val filter = if (chunk.size == 1) {
-                    chunk.single().filter()
+                if (chunk.size == 1) {
+                    probeSingleWindow(collection, chunk.single(), heads)
                 } else {
-                    Filters.or(chunk.map { it.filter() })
-                }
-                val cursor = collection.committed.find(filter)
-                    .projection(PARTITION_AND_SEQUENCE)
-                    .hint(ID_HINT)
-                    .batchSize(chunk.size * WINDOW_BATCH_PER_PARTITION)
-                for (document in cursor) {
-                    val partition = document.getInteger(PARTITION)
-                    val sequence = document.getLong(SEQUENCE)
-                    heads[partition] = maxOf(heads[partition] ?: sequence, sequence)
+                    probeWindowChunk(collection, chunk, heads)
                 }
             }
+        }
+    }
+
+    private fun probeSingleWindow(
+        collection: AggregateCollection,
+        window: PartitionWindow,
+        heads: MutableMap<Int, Long?>,
+    ) {
+        val found = collection.committed.find(window.filter())
+            .sort(Sorts.descending(ID))
+            .limit(1)
+            .projection(SEQUENCE_ONLY)
+            .hint(ID_HINT)
+            .first()
+        if (found != null) {
+            val sequence = found.getLong(SEQUENCE)
+            heads[window.partition] = maxOf(heads[window.partition] ?: sequence, sequence)
+        }
+    }
+
+    private fun probeWindowChunk(
+        collection: AggregateCollection,
+        chunk: List<PartitionWindow>,
+        heads: MutableMap<Int, Long?>,
+    ) {
+        val cursor = collection.committed.find(Filters.or(chunk.map { it.filter() }))
+            .projection(PARTITION_AND_SEQUENCE)
+            .hint(ID_HINT)
+            .batchSize(chunk.size * WINDOW_BATCH_PER_PARTITION)
+        for (document in cursor) {
+            val partition = document.getInteger(PARTITION)
+            val sequence = document.getLong(SEQUENCE)
+            heads[partition] = maxOf(heads[partition] ?: sequence, sequence)
         }
     }
 

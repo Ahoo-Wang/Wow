@@ -102,6 +102,28 @@ class MongoShardingTest {
         listOf(byAggregate, tail).forEach { filter ->
             shardsOf(log.find(filter).explain()).assert().hasSize(1)
         }
+        // Multi-partition `$or` tail-window filter used by MongoLogHeads targets only the shard(s) owning those
+        // partitions and uses `_id` index scans with no blocking SORT stage (#10715).
+        val namespace = "${MongoLogFixture.DATABASE}.${MongoNames.of("wow_log", context, "order")}"
+        val sameShardPartitions = chunksOf(namespace)
+            .groupBy { it.getString("shard") }
+            .values
+            .first { it.size >= 2 }
+            .take(2)
+            .map { it.get("min", Document::class.java).getInteger("partition") }
+        val multiPartitionWindow = Filters.or(
+            sameShardPartitions.map { partition ->
+                Filters.and(
+                    Filters.eq("partition", partition),
+                    Filters.gte("_id", MongoEventLog.positionId(partition, 0)),
+                    Filters.lte("_id", MongoEventLog.positionId(partition, MongoEventLog.BLOCK)),
+                    Filters.exists("version"),
+                )
+            },
+        )
+        val explained = log.find(multiPartitionWindow).hint(Document("_id", 1)).explain()
+        shardsOf(explained).assert().hasSize(1)
+        explained.toJson().assert().doesNotContain("\"stage\": \"SORT\"")
     }
 
     @Test
