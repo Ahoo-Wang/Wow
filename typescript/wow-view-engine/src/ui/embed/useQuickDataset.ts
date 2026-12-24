@@ -207,30 +207,11 @@ export function useQuickDataset({
         if (cancelled || controller.signal.aborted) return;
         const failure = await sourceFailure(error);
         if (cancelled) return;
-        const mapped =
-          error instanceof DatasetUnlistedError
-            ? issue('view.definition.unlisted', [], {
-                id: error.dataset,
-                services: listParam(error.missing),
-              })
-            : isForbiddenFailure(failure)
-              ? issue('runtime.query.forbidden', [], {
-                  reason: failure.reason,
-                  ...(failure.code ? { code: failure.code } : {}),
-                })
-              : isDatasetUnavailableFailure(failure)
-                ? issue('runtime.dataset.unavailable', [], {
-                    reason: failure.reason,
-                    ...(failure.code ? { code: failure.code } : {}),
-                  })
-                : issue('view.open.failed.unavailable.server', [], {
-                    reason: failure.reason,
-                  });
         setResolved({
           key: runKey,
           engine: null,
           instanceId: null,
-          error: mapped,
+          error: quickOpenIssue(error, failure),
         });
       }
     };
@@ -273,6 +254,35 @@ export function useQuickDataset({
     error: null,
     retry,
   };
+}
+
+/** Maps an open-time failure in a quick embed onto its user-facing issue. */
+function quickOpenIssue(
+  error: unknown,
+  failure: Awaited<ReturnType<typeof sourceFailure>>,
+): Issue {
+  if (error instanceof DatasetUnlistedError)
+    return issue('view.definition.unlisted', [], {
+      id: error.dataset,
+      services: listParam(error.missing),
+    });
+  if (isForbiddenFailure(failure))
+    return issue('runtime.query.forbidden', [], {
+      reason: failure.reason,
+      ...(failure.code ? { code: failure.code } : {}),
+    });
+  if (isDatasetUnavailableFailure(failure))
+    return issue('runtime.dataset.unavailable', [], {
+      reason: failure.reason,
+      ...(failure.code ? { code: failure.code } : {}),
+    });
+  if (failure.unreachable)
+    return issue('view.open.failed.unavailable', [], {
+      reason: failure.reason,
+    });
+  return issue('view.open.failed.unavailable.server', [], {
+    reason: failure.reason,
+  });
 }
 
 /**
