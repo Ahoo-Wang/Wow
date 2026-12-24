@@ -14,6 +14,7 @@
 import {
   boxplotCurrencyAt,
   calendarCurrencyAt,
+  candlestickCurrencyAt,
   mapCurrencyAt,
   profileCurrencyAt,
 } from '../../analysis/chartCurrencies.js';
@@ -95,10 +96,16 @@ export function readCandlestick(
       ),
       ctx.messages.label('label.chart.column.direction'),
     ],
-    rows: data.candles.map(candle => [
+    rows: data.candles.map((candle, index) => [
       ctx.label(candlestick?.x, candle.x),
       ...four.map(slot =>
-        number(candle[slot], ctx, undefined, candlestick?.[slot]),
+        number(
+          candle[slot],
+          ctx,
+          undefined,
+          candlestick?.[slot],
+          candlestickCurrencyAt(data, index, slot),
+        ),
       ),
       ctx.messages.label(`label.chart.candlestick.${candle.direction}`),
     ]),

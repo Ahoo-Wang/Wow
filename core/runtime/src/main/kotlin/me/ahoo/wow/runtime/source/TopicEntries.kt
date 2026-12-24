@@ -46,7 +46,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * The partitions of another context's published [topic] as a subscription runtime reads them: each
  * message decoded into the [StateEventRecord] its envelope holds ([EnvelopeCodec]), at the position (partition,
- * offset + 1), so a checkpoint is the offset to read next and 0 reads from the first one retained.
+ * offset + 1), so a checkpoint is the offset to read next, and one before the first offset retained, 0 included, an
+ * offset gap the source meets.
  *
  * - An envelope that holds no state event this version reads (another format or kind, a payload it cannot read) is
  *   reported to [observer] and logged. When its key names an aggregate, it is the entry of an
@@ -58,8 +59,9 @@ import java.util.concurrent.ConcurrentHashMap
  *   [ForeignTopicRecordException], as a read of a partition that lost its offset does, so the subscriptions of the
  *   partition stay before it and retry their read with its backoff, logging each failure, until the configuration
  *   gives the services their own topics.
- * - A start from the end is the partition's end offset; from an instant, the offset of the first record retained, in
- *   offset order, committed at or after it, found by reading the partition forward ([SubscriptionStart.At.firstAt]).
+ * - A start from the beginning is the first offset retained ([TopicBeginnings]); from the end, the partition's end
+ *   offset; from an instant, the offset of the first record retained, in offset order, committed at or after it, found
+ *   by reading the partition forward ([SubscriptionStart.At.firstAt]).
  * - A Wow publisher puts an aggregate's records in the partition its context's log gives it, and says so on each
  *   (`wow-partitions`, [EnvelopeHeaders.PARTITIONS], the log's count): they never move when the topic gains
  *   partitions. A state event without the header, or with one that names no partition count, holds no placement this
@@ -81,6 +83,8 @@ internal class TopicEntries(
     /** The incarnation of [topic] its subscriptions read, recorded with each park; none if its source tells none. */
     override val incarnation: String? = null,
 ) : EntrySource {
+    private val beginnings = TopicBeginnings(topic, source, observer, EnvelopeKind.STATE_EVENT)
+
     override val name: String get() = "topic $topic"
 
     override val repeats: Boolean get() = true
@@ -94,7 +98,7 @@ internal class TopicEntries(
         source.read(topic, partition, after ?: 0L).map { entryOf(partition, it) }
 
     override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = when (start) {
-        SubscriptionStart.Beginning -> 0L
+        SubscriptionStart.Beginning -> beginnings.checkpointIn(partition)
         SubscriptionStart.End -> source.offsets(topic, partition).end
         is SubscriptionStart.At -> {
             val offsets = source.offsets(topic, partition)

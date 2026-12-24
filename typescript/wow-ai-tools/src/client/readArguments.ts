@@ -81,7 +81,6 @@ const STATE: ModeReads = {
   pagination: { ...NO_PAGES, size: anyway, totalMode: anyway },
   stateOptions: {
     ...allOf('version', 'at', 'minVersion'),
-    includeState: anyway,
     limit: anyway,
   },
 };
@@ -109,7 +108,7 @@ const READS: Readonly<Record<WowQueryMode, ModeReads>> = {
   trace: {
     call: { ...STATE.call, aggregateId: true, includeState: isFlag },
     pagination: NO_PAGES,
-    stateOptions: allOf('fromVersion', 'toVersion', 'limit', 'includeState'),
+    stateOptions: allOf('fromVersion', 'toVersion', 'limit'),
   },
 };
 
@@ -177,7 +176,6 @@ const INSTEAD: Readonly<
       ? 'give it as version for the state at that version, or use mode "trace"'
       : A_TRACE,
   'stateOptions.limit': A_TRACE,
-  'stateOptions.includeState': A_TRACE,
 };
 
 function refusal(
@@ -242,9 +240,7 @@ export function unreadQueryArguments(
       {
         name: 'stateOptions',
         given: args.stateOptions,
-        reads: onlyMembers(
-          holdsState ? { includeState: anyway, ...stateOptions } : stateOptions,
-        ),
+        reads: onlyMembers(stateOptions),
         instead: insteadIn('stateOptions.'),
       },
     ]),

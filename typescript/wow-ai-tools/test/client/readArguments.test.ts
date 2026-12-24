@@ -223,7 +223,6 @@ describe('an argument that changes nothing is passed over', () => {
     ['state', { deletion: 'all', filter: { op: 'match-all' }, sort: [] }],
     ['own_state', { pagination: { totalMode: 'exact' }, filter: {} }],
     ['list', { includeState: true }],
-    ['list', { stateOptions: { includeState: true } }],
     ['state', { pagination: { index: 1, size: 20 } }],
     ['trace', { includeState: false, pagination: { index: 1 } }],
     ['count', { sort: [{ field: 'state.name', direction: 'asc' }] }],
@@ -235,6 +234,19 @@ describe('an argument that changes nothing is passed over', () => {
     expect(given.asked).toEqual(plain.asked);
     expect(plain.asked).toHaveLength(1);
   });
+
+  it.each(['trace', 'list'] as const)(
+    'refuses removed stateOptions.includeState in mode %s',
+    async mode => {
+      const { out, requests } = await call('wow_query', {
+        mode,
+        ...BASE(mode),
+        stateOptions: { includeState: true },
+      });
+      expect(out).toMatchObject({ ok: false, code: 'invalid_arguments' });
+      expect(requests).toEqual([]);
+    },
+  );
 });
 
 describe('wow_aggregate', () => {

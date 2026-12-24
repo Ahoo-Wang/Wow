@@ -616,4 +616,212 @@ console.log(JSON.stringify(requests.map(({ url, headers }) => [new URL(url).path
       ['/csv', 'text/tab-separated-values', null],
     ]);
   });
+
+  it('keeps optional and required write-only fields on inline JSON bodies with enums, nullables or | in docs, while leaving real unions and intersections bare (#10457)', async () => {
+    const inlineSpec = document(
+      {
+        '/inline-enum': {
+          post: {
+            tags: ['Inline'],
+            operationId: 'withEnum',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      name: { type: 'string' },
+                      note: { type: 'string' },
+                      status: { type: 'string', enum: ['a', 'b'] },
+                    },
+                    required: ['name'],
+                  },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/inline-nullable': {
+          post: {
+            tags: ['Inline'],
+            operationId: 'withNullable',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      name: { type: 'string' },
+                      note: { type: 'string', nullable: true },
+                    },
+                    required: ['name'],
+                  },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/inline-doc': {
+          post: {
+            tags: ['Inline'],
+            operationId: 'withPipeInDoc',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      name: { type: 'string' },
+                      note: {
+                        type: 'string',
+                        description: 'Format: a | b & c',
+                      },
+                    },
+                    required: ['name'],
+                  },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/inline-writeonly': {
+          post: {
+            tags: ['Inline'],
+            operationId: 'withEnumAndWriteOnly',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      name: { type: 'string' },
+                      secret: { type: 'string', writeOnly: true },
+                      status: { type: 'string', enum: ['a', 'b'] },
+                    },
+                    required: ['name', 'secret'],
+                  },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/union': {
+          post: {
+            tags: ['Inline'],
+            operationId: 'realUnion',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    oneOf: [
+                      { type: 'string' },
+                      {
+                        type: 'object',
+                        properties: {
+                          code: { type: 'string' },
+                          opt: { type: 'string' },
+                        },
+                        required: ['code'],
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/allof': {
+          post: {
+            tags: ['Inline'],
+            operationId: 'allOfObjects',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    allOf: [
+                      {
+                        type: 'object',
+                        properties: { a: { type: 'string' } },
+                        required: ['a'],
+                      },
+                      {
+                        type: 'object',
+                        properties: { b: { type: 'string' } },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+        '/typed-extra': {
+          post: {
+            tags: ['Inline'],
+            operationId: 'typedAdditionalProps',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      name: { type: 'string' },
+                      opt: { type: 'string' },
+                    },
+                    required: ['name'],
+                    additionalProperties: { type: 'number' },
+                  },
+                },
+              },
+            },
+            responses: { '204': { description: 'OK' } },
+          },
+        },
+      },
+      {
+        Item: {
+          type: 'object',
+          properties: { id: { type: 'string' }, name: { type: 'string' } },
+          required: ['name'],
+        },
+      },
+    );
+
+    const { read } = await generateCompiling(
+      inlineSpec,
+      `import { InlineApiClient } from './out/index.js';
+       declare const client: InlineApiClient;
+       client.withEnum({ name: 'x' });
+       client.withEnum({ name: 'x', status: 'a' });
+       client.withNullable({ name: 'x' });
+       client.withNullable({ name: 'x', note: null });
+       client.withPipeInDoc({ name: 'x' });
+       client.withEnumAndWriteOnly({ name: 'x', secret: 's' });
+       // @ts-expect-error secret is required and writeOnly
+       client.withEnumAndWriteOnly({ name: 'x' });`,
+    );
+    const client = read('inlineApiClient.ts');
+    expect(client).toContain('realUnion(@body() body: (string | {');
+    expect(client).toContain(
+      'typedAdditionalProps(@body() body: ({\n    name: string;\n    opt: string;\n  } & globalThis.Record<string, number>)',
+    );
+    expect(client).not.toMatch(/allOfObjects\(@body\(\) body: PartialBy</);
+    expect(client).not.toMatch(/realUnion\(@body\(\) body: PartialBy</);
+    expect(client).not.toMatch(
+      /typedAdditionalProps\(@body\(\) body: PartialBy</,
+    );
+  });
 });

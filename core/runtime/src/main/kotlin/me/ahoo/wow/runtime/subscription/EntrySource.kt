@@ -104,7 +104,11 @@ internal interface EntrySource {
      */
     fun tail(partition: Int, after: Long?): Flow<SourcedEntry>
 
-    /** The checkpoint a subscription without one starts from in [partition], as [start] says. */
+    /**
+     * The checkpoint a subscription without one starts from in [partition], as [start] says. A
+     * [me.ahoo.wow.spi.transport.TransportUnavailableException] says that the source cannot tell it now: it is asked
+     * again before the partition is read ([WorkerStarts.placing]).
+     */
     suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long
 
     /**

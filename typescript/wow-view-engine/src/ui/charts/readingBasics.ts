@@ -14,6 +14,9 @@
 import {
   cartesianCurrencyAt,
   heatmapCurrencyAt,
+  metricCompareCurrency,
+  metricHeadlineCurrency,
+  metricTrendCurrencyAt,
   scatterCurrencyAt,
 } from '../../analysis/chartCurrencies.js';
 import type { ChartData } from '../../analysis/index.js';
@@ -309,18 +312,36 @@ export function readMetric(
   if (data.compare)
     rows.push([
       ctx.messages.label('label.chart.column.compare'),
-      number(data.compare.value, ctx, card?.format, card?.metric),
+      number(
+        data.compare.value,
+        ctx,
+        card?.format,
+        card?.metric,
+        metricCompareCurrency(data),
+      ),
     ]);
   if (data.target !== undefined)
     rows.push([
       ctx.messages.label('label.chart.column.target'),
-      number(data.target, ctx, card?.format, card?.metric),
+      number(
+        data.target,
+        ctx,
+        card?.format,
+        card?.metric,
+        metricHeadlineCurrency(data),
+      ),
     ]);
-  for (const point of data.trend ?? [])
+  for (const [index, point] of (data.trend ?? []).entries())
     rows.push([
       ctx.label(card?.trend?.x, point.x),
       noted(
-        number(point.value, ctx, card?.format, card?.metric),
+        number(
+          point.value,
+          ctx,
+          card?.format,
+          card?.metric,
+          metricTrendCurrencyAt(data, index),
+        ),
         point.filled === true,
         ctx,
         card?.trend?.x,

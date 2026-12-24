@@ -59,11 +59,9 @@ value isSensitiveFieldName
 value redactSensitiveValues
 value useAttachSurfaceCapabilities
 value useRecordDetailBridge
-value useRegisterDashboard
 value useRegisterForm
 value useRegisterPendingActionForm
 value useRegisterSurface
-value useRegisterWorkbench
 value useReportRecordDetail
 value useScopedToolRegistry
 value useToolRegistry

@@ -31,10 +31,8 @@ export {
 } from './context.js';
 export {
   type PendingActionFormOptions,
-  useRegisterDashboard,
   useRegisterPendingActionForm,
   useRegisterSurface,
-  useRegisterWorkbench,
 } from './hooks.js';
 export {
   type RecordDetailBridgeHandle,

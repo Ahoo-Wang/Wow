@@ -13,6 +13,11 @@
 
 import type { AnalysisViewConfig, RecordData } from '../model/index.js';
 import { isAdditiveMetric } from './additive.js';
+import {
+  hasAnyCurrency,
+  hasDistinctCurrencies,
+  registerChartCurrencies,
+} from './chartCurrencies.js';
 import { amountCurrency } from './currency.js';
 import {
   absenceReader,
@@ -161,7 +166,7 @@ export function shapeFunnel(
 
   const stages = withConversion(raw, codes);
   const largestDrop = largestDropOf(stages, codes);
-  return {
+  const data: FunnelData = {
     type: 'funnel',
     stages,
     ...(largestDrop === undefined ? {} : { largestDrop }),
@@ -169,6 +174,17 @@ export function shapeFunnel(
       ? { cumulative: true as const }
       : {}),
   };
+  const stageCodes = stages.map((stage, index) =>
+    stageValue(stage) === null ? undefined : codes[index],
+  );
+  if (hasAnyCurrency(stageCodes)) {
+    registerChartCurrencies(data, {
+      type: 'funnel',
+      stages: stageCodes,
+      mixed: hasDistinctCurrencies(stageCodes),
+    });
+  }
+  return data;
 }
 
 /**

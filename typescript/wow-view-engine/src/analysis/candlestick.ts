@@ -14,13 +14,20 @@
 import {
   fieldAliasSegment,
   type AnalysisMetric,
+  type AnalysisViewConfig,
   type CandlestickSpec,
   type RecordData,
   AggregationExpressionTypes,
   AggregationFunctions,
   AggregationMetricTypes,
 } from '../model/index.js';
+import {
+  hasAnyCurrency,
+  hasDistinctCurrencies,
+  registerChartCurrencies,
+} from './chartCurrencies.js';
 import { measure, measuredRows, type RowReader } from './chartRows.js';
+import { amountCurrency } from './currency.js';
 import { freeAlias } from './freeAlias.js';
 import { forwardInTime } from './timeAxis.js';
 
@@ -297,6 +304,7 @@ export function shapeCandlestick(
   spec: CandlestickSpec,
   rows: readonly RecordData[],
   read: RowReader = measure,
+  config?: AnalysisViewConfig,
 ): CandlestickData {
   const { drawn, omitted } = measuredRows(
     forwardInTime(rows, entry => entry[spec.x]),
@@ -313,5 +321,24 @@ export function shapeCandlestick(
       direction: close > open ? 'rise' : close < open ? 'fall' : 'flat',
     }),
   );
-  return { type: 'candlestick', candles, omitted };
+  const data: CandlestickData = { type: 'candlestick', candles, omitted };
+  if (config) {
+    const candleCurrencies = drawn.map(({ row }) => {
+      const entry: Partial<Record<keyof Ohlc, string>> = {};
+      for (const slot of OHLC_SLOTS) {
+        const code = amountCurrency(spec[slot], config, row);
+        if (code !== undefined) entry[slot] = code;
+      }
+      return entry;
+    });
+    const allCodes = candleCurrencies.flatMap(entry => Object.values(entry));
+    if (hasAnyCurrency(allCodes)) {
+      registerChartCurrencies(data, {
+        type: 'candlestick',
+        candles: candleCurrencies,
+        mixed: hasDistinctCurrencies(allCodes),
+      });
+    }
+  }
+  return data;
 }

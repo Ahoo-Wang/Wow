@@ -51,7 +51,9 @@ import {
   changeOf,
   deltaOf,
   exactMeasured,
+  sameCut,
   summed,
+  withMetricCurrencies,
 } from './metricMath.js';
 import { narrowsGroups } from './top.js';
 
@@ -307,42 +309,49 @@ export function metricCard(
     spec.compare !== undefined &&
     !unmatched &&
     apartIn(config, headline, spec.metric, spec.compare.metric);
-  return {
-    type: 'metric',
-    value: exact
-      ? written
-      : (value ?? (typeof written === 'string' ? written : null)),
-    ...(exact && value !== null ? { measured: value } : {}),
-    ...(spec.compare
-      ? {
-          compare: unmatched
-            ? { value: compare, delta: null, unmatched: true as const }
-            : compareMixed
-              ? { value: compare, delta: null, mixedCurrency: true as const }
-              : {
-                  value: compare,
-                  delta: deltaOf(rawValue, rawCompare, spec.compare.mode),
-                },
-        }
-      : {}),
-    ...(spec.target === undefined ? {} : { target: spec.target }),
-    ...(trend
-      ? {
-          trend: buckets.map(bucket => {
-            const point = orNull(measured(bucket, spec.metric));
-            return FILLED.get(bucket)?.has(spec.metric) === true &&
-              point !== null
-              ? { x: bucket[trend.x], value: point, filled: true as const }
-              : { x: bucket[trend.x], value: point };
-          }),
-        }
-      : {}),
-    ...(last ? { period: last.period } : {}),
-    ...(trend && whole ? { whole: true as const } : {}),
-    ...(cut ? { cut: { limit: config.limit } } : {}),
-    ...(wholeUnknown ? { wholeUnknown: true as const } : {}),
-    ...(mixedCurrency ? { mixedCurrency: true as const } : {}),
-  };
+  return withMetricCurrencies(
+    {
+      type: 'metric',
+      value: exact
+        ? written
+        : (value ?? (typeof written === 'string' ? written : null)),
+      ...(exact && value !== null ? { measured: value } : {}),
+      ...(spec.compare
+        ? {
+            compare: unmatched
+              ? { value: compare, delta: null, unmatched: true as const }
+              : compareMixed
+                ? { value: compare, delta: null, mixedCurrency: true as const }
+                : {
+                    value: compare,
+                    delta: deltaOf(rawValue, rawCompare, spec.compare.mode),
+                  },
+          }
+        : {}),
+      ...(spec.target === undefined ? {} : { target: spec.target }),
+      ...(trend
+        ? {
+            trend: buckets.map(bucket => {
+              const point = orNull(measured(bucket, spec.metric));
+              return FILLED.get(bucket)?.has(spec.metric) === true &&
+                point !== null
+                ? { x: bucket[trend.x], value: point, filled: true as const }
+                : { x: bucket[trend.x], value: point };
+            }),
+          }
+        : {}),
+      ...(last ? { period: last.period } : {}),
+      ...(trend && whole ? { whole: true as const } : {}),
+      ...(cut ? { cut: { limit: config.limit } } : {}),
+      ...(wholeUnknown ? { wholeUnknown: true as const } : {}),
+      ...(mixedCurrency ? { mixedCurrency: true as const } : {}),
+    },
+    spec,
+    config,
+    headline,
+    buckets,
+    measured,
+  );
 }
 
 /**
@@ -605,23 +614,6 @@ function yearAgo(
       ...(was === undefined ? {} : { change: changeOf(value, was) }),
     },
   };
-}
-
-/**
- * Whether the dates cut two buckets alike: neither at all, or both from
- * the same distance into the bucket to the same length.
- */
-function sameCut(one: CutSpan, other: CutSpan): boolean {
-  if (!one.span.clipped && !other.span.clipped) return true;
-  return (
-    one.span.from - one.whole.from === other.span.from - other.whole.from &&
-    one.span.to - one.span.from === other.span.to - other.span.from
-  );
-}
-
-interface CutSpan {
-  span: { from: number; to: number; clipped?: true };
-  whole: { from: number };
 }
 
 /**

@@ -372,6 +372,7 @@ export function funnelSlots(
   }
   const kept = spec?.stages.from === 'group' ? spec.stages : undefined;
   const category = slot(kept?.category, shape.groups);
+  const sameCategory = kept !== undefined && kept.category === category;
   return {
     ...spec,
     stages: {
@@ -380,7 +381,9 @@ export function funnelSlots(
       category,
       value: slot(kept?.value, counted),
       // A stage listed twice is one stage (`chart.funnel.duplicate-stage`).
-      order: [...new Set(kept?.order ?? [])],
+      // Stage values belong to the dimension they were ordered for: when the
+      // stage dimension changes, start empty so old stages never draw as 0.
+      order: sameCategory ? [...new Set(kept.order ?? [])] : [],
     },
   };
 }
