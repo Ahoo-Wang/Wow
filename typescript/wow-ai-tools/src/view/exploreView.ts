@@ -85,7 +85,7 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
     panelId: {
       type: 'string',
       description:
-        'Optional dashboard analysis panel ID when drilling from a dashboard.',
+        'Optional dashboard panel ID for action="export_csv". To drill from a dashboard, open the panel first with dashboard_control (action: "open_panel").',
     },
     row: {
       type: 'object',
