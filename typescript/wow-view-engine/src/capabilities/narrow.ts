@@ -26,13 +26,18 @@ import { narrowAnalysis } from './analysis.js';
 import { narrowFields } from './fields.js';
 import { narrowRecord } from './record.js';
 import { reopened } from './open.js';
-import { withCanonicalDefaults, withCanonicalNames } from './aliases.js';
+import {
+  withCanonicalDefaults,
+  withCanonicalMetric,
+  withCanonicalNames,
+} from './aliases.js';
 
 /**
  * The definition's own references to a field it names by an alias, renamed
  * to the path: its groups, row key, row name, row fields and record defaults,
- * its aggregation capability and its system views. The fields themselves — a
- * search's fields among them — are renamed as they are narrowed.
+ * its aggregation capability, its metrics and its system views. The fields
+ * themselves — a search's fields among them — are renamed as they are
+ * narrowed.
  */
 function renamedDefinition(
   definition: DataViewDefinition,
@@ -110,6 +115,10 @@ function renamedDefinition(
         : {}),
     };
   }
+  if (definition.metrics)
+    next.metrics = definition.metrics.map(metric =>
+      withCanonicalMetric(metric, renamed),
+    );
   if (definition.views)
     next.views = definition.views.map(view => {
       if (view.config.kind === 'dashboard') return view;

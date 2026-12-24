@@ -14,6 +14,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AggregationDateUnit,
+  AggregationExpressionType,
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
@@ -140,6 +141,81 @@ describe('what the source marks as withheld and the definition does not name', (
     expect(
       narrow(ordersDefinition(), base).definition.narrowing,
     ).not.toHaveProperty('withheld');
+  });
+});
+
+describe('the metrics a definition predefines', () => {
+  const over = (field: string): DataViewDefinition['metrics'] => {
+    const expression = { type: AggregationExpressionType.FIELD, field };
+    return [
+      {
+        name: 'paid',
+        metric: {
+          type: AggregationMetricType.NUMERIC,
+          function: AggregationFunction.SUM,
+          alias: 'paid',
+          expression,
+          filter: {
+            op: FilterOperator.AND,
+            operands: [
+              { op: FilterOperator.GT, field, value: 0 },
+              {
+                op: FilterOperator.EXPRESSION,
+                expression,
+                comparison: ComparisonOperator.LT,
+                value: 9,
+              },
+              { op: FilterOperator.MATCH_ALL },
+            ],
+          },
+        },
+      },
+      {
+        name: 'all',
+        metric: { type: AggregationMetricType.COUNT, alias: 'n' },
+      },
+    ];
+  };
+
+  it('name a field by the path its source gives it, their conditions too', () => {
+    const base = ordersDescriptor();
+    const { definition } = narrow(
+      ordersDefinition({ metrics: over('amount') }),
+      {
+        ...base,
+        fields: base.fields.map(field =>
+          field.path === 'amount'
+            ? { ...describedField('total'), aliases: ['amount'] }
+            : field,
+        ),
+      },
+    );
+    expect(definition.metrics).toEqual(over('total'));
+  });
+});
+
+describe('what the source marks more strictly than the definition does', () => {
+  const said = (level: string, mask?: string) => ({
+    level,
+    comparable: true,
+    ...(mask === undefined ? {} : { mask }),
+  });
+
+  it.each([
+    ['a level', said('display'), said('confidential'), said('confidential')],
+    ['a mask', said('internal'), said('display', '*'), said('internal', '*')],
+    ['a weaker level', said('pii'), said('internal'), said('pii')],
+    ['neither', said('internal'), said('display'), said('internal')],
+  ])('is as strict in the field, by %s', (_by, own, source, held) => {
+    const { definition } = narrow(
+      ordersDefinition({
+        fields: ordersDefinition().fields.map(field =>
+          field.name === 'warehouse' ? { ...field, sensitivity: own } : field,
+        ),
+      }),
+      withField('warehouse', { sensitivity: source as never }),
+    );
+    expect(field(definition, 'warehouse')?.sensitivity).toEqual(held);
   });
 });
 
