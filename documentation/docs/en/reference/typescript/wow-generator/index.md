@@ -13,7 +13,7 @@ Generate TypeScript from a Wow Manifest (the `manifest/baseline.json` a service 
 pnpm add -D @ahoo-wang/wow-generator @ahoo-wang/fetcher @ahoo-wang/fetcher-eventstream @ahoo-wang/fetcher-decorator @ahoo-wang/wow-client typescript
 ```
 
-The package requires Node **>=22.12.0**; repository development additionally pins pnpm **10.34.9**. The command includes all recursive peers (wow-generator → wow-client/Decorator/EventStream → Fetcher) and the compiler used below. ts-morph, commander and yaml install automatically as regular dependencies. These are generation-time dependencies; generated clients need their imported packages installed as runtime dependencies in the consuming application, as listed under [generated output](./generated-output.md).
+The package requires Node **>=22.12.0**. The command includes all recursive peers (wow-generator → wow-client/Decorator/EventStream → Fetcher) and the compiler used below. ts-morph, commander and yaml install automatically as regular dependencies. These are generation-time dependencies; generated clients need their imported packages installed as runtime dependencies in the consuming application, as listed under [generated output](./generated-output.md).
 
 The package version follows Wow, and `@ahoo-wang/wow-client` must be on the same minor version. Coming from `@ahoo-wang/fetcher-generator`? The command is `wow-generator`, the configuration file `wow-generator.config.json`, and generated code imports `@ahoo-wang/wow-client`, so regenerate existing output; see the migration guide.
 

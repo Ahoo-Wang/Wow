@@ -185,7 +185,7 @@ The estate shares one write stop: every 9.x service stops, every service's data 
 7. **Activate every node of every service** with `POST /wow/node/activate`, as [the online switch](#the-online-switch) does. Jobs and sagas start at the activation, and a node on standby refuses commands, a synchronous call among them: activate a service before the services that call it synchronously (`SagaContext.call`, the `CommandClient` and `QueryApi` over `wow.peers`) where those calls have no cycle. A command sent on a command topic waits there until its context is activated.
 8. **Let V10 catch up and verify it.** Each node's subscriptions catch up on the imported history, and each transport sink publishes it: wait until [every subscription has finished](#let-every-subscription-finish). Check the reads and queries, the subscriptions and the parked entries of every service. A command sent to check is a write of V10's.
 9. **Decide: go on, or go back to 9.x.** Decide now, before the traffic opens. Until then V10 has written nothing but its scheduled jobs' commands, any probe's, and those of the retried parked entries (the 9.x executions the import brought, which `compare` shows as `V10 (none)`, and which restarting 9.x alone would run twice): go back by restarting 9.x if it wrote nothing, or by `export` if it did ([Roll back](#roll-back)). Once the traffic opens, V10 writes what 9.x has no form for, and the way back closes at the first such write ([The point of no easy return](#the-point-of-no-easy-return)).
-10. **Release the front ends, then open the traffic** once every node of every service is active: gateways and external command producers with it, then scale out. Keep every 9.x service stopped.
+10. **Release the front ends, then open the traffic** once every node of every service is active: gateways and external command producers with it. Remove `wow.node.standby` from every service's configuration before scaling out or the next release ([Standby for a migration's cut-over](../operate/topology#standby-for-a-migrations-cut-over)). Keep every 9.x service stopped.
 11. **Observe** every service, and the flows that cross them: an order paid, its stock reserved.
 
 ### Who creates the topics {#who-creates-the-topics}
@@ -226,7 +226,7 @@ Once the import is done and the tail has caught up, run `compare` and `snapshot`
 5. **Probe the standby nodes** against the production target.
 6. **Move the external consumers.**
 7. **Activate every V10 node:** `POST /wow/node/activate` on each node's internal port, with `Wow-Service: <the node's service>` and `{"by": "<operator>", "reason": "<why>"}`. The node joins its groups and starts its work, admitting commands from when it starts to join. The activation ends the write stop; `GET /wow/node/standby` shows each node's record of it.
-8. **Switch traffic to V10**, the external command producers with it, then scale it out. Keep 9.x stopped.
+8. **Switch traffic to V10**, the external command producers with it. Remove `wow.node.standby` from the configuration before scaling out or the next release ([Standby for a migration's cut-over](../operate/topology#standby-for-a-migrations-cut-over)). Keep 9.x stopped.
 9. **Observe**, as offline does.
 
 ## Move the external command producers

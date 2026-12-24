@@ -15,17 +15,18 @@ description: 'WowViewStore, the @ahoo-wang/wow-view-store package: the view engi
 
 | Export | Role |
 |---|---|
-| `WowViewStore` | The store: `new WowViewStore({ fetcher, basePath?, defaultWaitMs?, permissions?, pageSize? })`, handed to `new ViewEngine({ store })` |
-| `WowViewStoreOptions` | wow-client's `WowClientOptions`, as every Wow client takes them: `fetcher`, required here, whose interceptors carry the authorization, a token issued for the front end's app; `basePath`, a gateway's prefix before every route; `defaultWaitMs`, the service's default wait. And the store's own: `permissions`, which buttons are enabled; `pageSize`, the views one `list` page holds |
+| `WowViewStore` | The store: `new WowViewStore({ fetcher, basePath?, defaultWaitMs?, permissions?, pageSize?, timeout? })`, handed to `new ViewEngine({ store })` |
+| `WowViewStoreOptions` | wow-client's `WowClientOptions`, as every Wow client takes them: `fetcher`, required here, whose interceptors carry the authorization, a token issued for the front end's app; `basePath`, a gateway's prefix before every route; `defaultWaitMs`, the service's default wait. And the store's own: `permissions`, which buttons are enabled; `pageSize`, the views one `list` page holds; `timeout`, the default HTTP timeout in milliseconds when a request states none (requires `@ahoo-wang/fetcher` 6 or later when a request carries a `signal`) |
 | `WowViewStoreErrorCodes`, `WowViewStoreErrorCode` | The view store's own problem codes, beside Wow's, and their union type |
 | `datasetCatalogOf(client)` | The view engine's dataset catalog over a `DatasetClient`: the datasets a Wow service serves (`GET /wow/dataset`), a source for each on the path it lists, and the services a dataset BFF could not list (`missing`) |
-| `WowDatasetWordings`, `WowDatasetWordingsOptions` | The view engine's `DatasetWordingStore` on the view store: a tenant's wording of each dataset, one per dataset and application; it takes wow-client's options, as `WowViewStore` does, the `fetcher` required |
+| `WowDatasetWordings`, `WowDatasetWordingsOptions` | The view engine's `DatasetWordingStore` on the view store: a tenant's wording of each dataset, one per dataset and application; it takes wow-client's options, as `WowViewStore` does, the `fetcher` required, plus `timeout` (requires `@ahoo-wang/fetcher` 6 or later when a request carries a `signal`) |
 
 ```ts
 export interface WowViewStoreOptions extends WowClientOptions {
   readonly fetcher: Fetcher;
   readonly permissions?: (definitionId: string) => ViewPermissions;
   readonly pageSize?: number;
+  readonly timeout?: number;
 }
 ```
 
@@ -37,6 +38,7 @@ The view engine's [`ViewStore`](../wow-view-engine/store#api-ViewStore) over the
 - `permissions` decides which buttons are enabled for one definition's views, never what a write may do: the service authorizes each write. A host answers it by the roles the caller holds: `createShared` and `changeAudience` by the role that writes the owner `(shared)` (`view-store.shared-writer` as shipped), since creating a shared view, sharing a personal one and claiming a shared one all need it; `editSystem` by the role that writes `(system)` of `(platform)` (`view-store.system-writer`). Left out, everything is allowed but `editSystem`, which stays off unless the answer says `true`.
 - `basePath` and `defaultWaitMs` are wow-client's, as every Wow client reads them: a gateway that serves the service under a prefix of its own takes `basePath`, rather than a fetcher that rewrites URLs; a deployment whose service waits longer than a minute for a command that states no wait (`wow.wait.default-timeout`) gives that wait, which bounds every write but a share or a claim, whose wait the store states.
 - `pageSize` is the most views one `list` page returns, 100 by default, the service's default cursor page. The service answers the system views whole; the store pages them like the others, so no page holds more. The shared and personal views are read by cursor queries of up to `pageSize` views each, so a `pageSize` above the service's cursor page limit (`wow.query.budgets.http.max-page-size`, 100 as shipped) has the service refuse every list that reaches them, `INVALID`: for a service with a limit below 100, set a `pageSize` of at most that limit. `store.capabilities()` answers the limit as `limits.maxPageSize`; `null` there is no limit when `available` is `true`, and an unknown one when it is `false` (the service has no such route).
+- `timeout` is the default HTTP timeout in milliseconds (a positive finite number) applied to requests that do not already specify one; `WowDatasetWordingsOptions` takes it too. With `@ahoo-wang/fetcher` 5 it has no effect on a request that carries an `AbortSignal` (as the view engine's reads of the list do), so it requires `@ahoo-wang/fetcher` 6 or later.
 
 ```ts
 export declare class WowViewStore implements ViewStore {
@@ -109,7 +111,7 @@ How each method of the port becomes requests to the view store service. Commands
 | `delete` | `DELETE /view-store/view/{id}`, the lifecycle command, sent as the view's owner |
 | `changeAudience('shared')` | `POST /view-store/view/{id}/share-view` with `{}`, sent as the caller |
 | `changeAudience('personal')` | `POST /view-store/view/{id}/claim-view` with `{}`, sent as `(shared)` |
-| `getPreferences` | A single query of the `view_preferences` snapshots by `state.definitionId`; none written reads as the port's empty preferences at revision `'0'` |
+| `getPreferences` | A list query of the `view_preferences` snapshots filtered by `state.definitionId` with `limit: 1`; none written reads as the port's empty preferences at revision `'0'` |
 | `setPreferences` | `POST /view-store/view_preferences/set-view-preferences`; the service derives their id from the owner, the application and the definition |
 
 The answer of a view write is read back with `GET /view-store/view/{id}/state?version=` at the version the write left.

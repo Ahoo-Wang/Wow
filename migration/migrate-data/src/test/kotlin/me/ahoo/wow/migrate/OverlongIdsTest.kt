@@ -72,12 +72,20 @@ internal class OverlongIdsTest {
     }
 
     @Test
-    fun `the tenant counts with the owner too`() {
-        fun stream(owner: Int) = order("long") {
+    fun `the tenant counts with the owner and the space too`() {
+        fun owned(owner: Int) = order("long") {
             copy(aggregateId = aggregateId.copy(tenantId = text(MAX_INDEXED - 2000)), ownerId = text(owner))
         }
-        converter().convert(stream(2000))
-        refused(stream(2001)).assert().contains("tenantId (600 bytes), ownerId (2001 bytes);")
+        converter().convert(owned(2000))
+        refused(owned(2001)).assert().contains("tenantId (600 bytes), ownerId (2001 bytes);")
+
+        fun spaced(tenant: Int, space: Int) = order("long") {
+            copy(aggregateId = aggregateId.copy(tenantId = text(tenant)), spaceId = text(space))
+        }
+        converter().convert(spaced(MAX_INDEXED - 2000, 2000))
+        refused(spaced(MAX_INDEXED - 2000, 2001)).assert().contains("tenantId (600 bytes), spaceId (2001 bytes);")
+        refused(spaced(700, AccessValues.MAX_VALUE_BYTES)).assert()
+            .contains("tenantId (700 bytes), spaceId (${AccessValues.MAX_VALUE_BYTES} bytes);")
     }
 
     @Test
@@ -87,22 +95,52 @@ internal class OverlongIdsTest {
     }
 
     @Test
-    fun `the owner counts as V10 records it, after a transfer`() {
-        val transferred = EventMapping(
+    fun `the owner and space count as V10 records them, after a transfer, naming the event field`() {
+        val ownerTransferred = EventMapping(
             "owner_transferred",
             to = Lifecycle.OWNER_TRANSFERRED,
             fields = mapOf("toOwnerId" to "ownerId"),
         )
-        val map = NineXExample.map.copy(
-            aggregates = NineXExample.map.aggregates.map { it.copy(events = it.events + transferred) },
+        val spaceTransferred = EventMapping(
+            "space_transferred",
+            to = Lifecycle.SPACE_TRANSFERRED,
+            fields = mapOf("toSpaceId" to "spaceId"),
         )
-        fun transfer(from: String, to: String) = order("long") {
+        val composedSpace = EventMapping(
+            "order_moved",
+            to = "OrderCreated",
+            lifecycle = LifecycleMapping(Lifecycle.SPACE_TRANSFERRED, mapOf("newSpace" to "spaceId")),
+        )
+        val map = NineXExample.map.copy(
+            aggregates = NineXExample.map.aggregates.map {
+                it.copy(events = it.events + listOf(ownerTransferred, spaceTransferred, composedSpace))
+            },
+        )
+        fun transferOwner(from: String, to: String) = order("long") {
             val body = WowJson.mapper.createObjectNode().put("toOwnerId", to)
-            val transfer = NineXEvent("e-1", transferred.from, NineXStream.DEFAULT_REVISION, body)
+            val transfer = NineXEvent("e-1", ownerTransferred.from, NineXStream.DEFAULT_REVISION, body)
             copy(ownerId = from, events = listOf(transfer))
         }
-        refused(transfer("customer-1", text(3000)), map).assert().contains("tenantId (3 bytes), ownerId (3000 bytes);")
-        converter(map).convert(transfer(text(3000), "customer-2")).scope.ownerId.assert().isEqualTo("customer-2")
+        refused(transferOwner("customer-1", text(3000)), map).assert()
+            .contains("tenantId (3 bytes), event 0 (owner_transferred) toOwnerId (3000 bytes);")
+        converter(map).convert(transferOwner(text(3000), "customer-2")).scope.ownerId.assert().isEqualTo("customer-2")
+
+        fun transferSpace(from: String, to: String) = order("long") {
+            val body = WowJson.mapper.createObjectNode().put("toSpaceId", to)
+            val transfer = NineXEvent("e-1", spaceTransferred.from, NineXStream.DEFAULT_REVISION, body)
+            copy(spaceId = from, events = listOf(transfer))
+        }
+        refused(transferSpace("space-1", text(3000)), map).assert()
+            .contains("tenantId (3 bytes), event 0 (space_transferred) toSpaceId (3000 bytes);")
+        converter(map).convert(transferSpace(text(3000), "space-2")).scope.spaceId.assert().isEqualTo("space-2")
+
+        val composed = order("long") {
+            val body = WowJson.mapper.createObjectNode().put("newSpace", text(3000))
+            val event = NineXEvent("e-1", composedSpace.from, NineXStream.DEFAULT_REVISION, body)
+            copy(spaceId = "space-1", events = listOf(event))
+        }
+        refused(composed, map).assert()
+            .contains("tenantId (3 bytes), event 0 (order_moved) newSpace (3000 bytes);")
     }
 
     companion object {

@@ -234,7 +234,7 @@ class EnumNamingSchemasTest {
         // With an explicit schemaOverrides entry, the declared integer schema wins.
         val intManifest = complete(
             EnCustomIntHolder::class.java,
-            overrides = mapOf(EnCustomIntMode::class.java.name to """{"type":"integer"}"""),
+            overrides = mapOf(EnCustomIntMode::class.java.name to """{"type":"integer","format":"int32"}"""),
         )
         resolveSchema(intManifest, propertyOf(intManifest, EnCustomIntHolder::class.java, "mode"))["type"]
             .assert().isEqualTo("integer")

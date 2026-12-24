@@ -228,7 +228,8 @@ class PolymorphicEdgeSchemasTest {
 
     @Test
     fun `a class-level schemaOverrides entry for a listed-subtypes type stands at every position`() {
-        val override = """{"type":"object","properties":{"type":{"type":"string"},"custom":{"type":"integer"}}}"""
+        val override = """{"type":"object","properties":{"type":{"type":"string"},""" +
+            """"custom":{"type":"integer","format":"int32"}}}"""
         val defs = complete(OverriddenShapeState::class.java, mapOf(OverriddenShape::class.java.name to override)).defs
         val expectedProps = setOf("type", "custom")
 

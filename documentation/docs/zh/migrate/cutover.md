@@ -185,7 +185,7 @@ The service's contracts do not hold together:
 7. **激活每个服务的每个节点**：发送 `POST /wow/node/activate`，与[在线切换](#the-online-switch)相同。作业和 Saga 在激活时开始，而待机的节点拒绝命令，同步调用也在其中：在同步调用没有环的地方，先激活被同步调用的服务（`SagaContext.call`，以及经 `wow.peers` 的 `CommandClient` 和 `QueryApi`），再激活调用它的服务。命令主题上发出的命令会在那里等待，直到它的上下文被激活。
 8. **让 V10 追上，并验证它。** 每个节点的订阅追上导入的历史，每个传输 Sink 把它发布出去：等到[每个订阅都做完](#let-every-subscription-finish)。检查每个服务的读取和查询、订阅和挂起的条目。为检查而发出的命令也是 V10 的一次写入。
 9. **决定：继续，还是退回 9.x。** 现在就做决定，在放开流量之前。到这时为止，V10 写入的只有定时任务的命令、探测发出的命令，以及被重试的挂起条目发出的命令（即导入带来的 9.x 执行，`compare` 会把它们显示为 `V10 (none)`，仅重启 9.x 会把它们再执行一次）：如果它什么都没写，就重启 9.x 退回；如果写了，就用 `export` 退回（[回退](#roll-back)）。放开流量之后，V10 会写入 9.x 没有对应形态的东西，第一次这样的写入就关闭了退路（[不再轻易回头的那一刻](#the-point-of-no-easy-return)）。
-10. **每个服务的每个节点都处于活动状态之后，上线前端，然后放开流量**：网关和外部命令生产者一起，然后扩容。让每个 9.x 服务保持停止。
+10. **每个服务的每个节点都处于活动状态之后，上线前端，然后放开流量**：网关和外部命令生产者一起。在扩容或下一次发布之前，从每个服务的配置中移除 `wow.node.standby`（[迁移切换时的待机](../operate/topology#standby-for-a-migrations-cut-over)）。让每个 9.x 服务保持停止。
 11. **观察**每个服务，以及跨服务的流程：订单被支付，它的库存被预留。
 
 ### 谁创建主题 {#who-creates-the-topics}
@@ -226,7 +226,7 @@ The service's contracts do not hold together:
 5. **对着生产目标探测待机节点。**
 6. **迁移外部消费者。**
 7. **激活每个 V10 节点：** 在每个节点的内部端口上发送 `POST /wow/node/activate`，带上 `Wow-Service: <节点的服务>` 和 `{"by": "<operator>", "reason": "<why>"}`。节点加入它的分组，开始它的工作，并从开始加入时就接受命令。激活结束了写入停止；`GET /wow/node/standby` 显示每个节点对此的记录。
-8. **把流量切到 V10**，外部命令生产者一起切，然后扩容。让 9.x 保持停止。
+8. **把流量切到 V10**，外部命令生产者一起切。在扩容或下一次发布之前，从配置中移除 `wow.node.standby`（[迁移切换时的待机](../operate/topology#standby-for-a-migrations-cut-over)）。让 9.x 保持停止。
 9. **观察**，与离线时相同。
 
 ## 迁移外部命令生产者 {#move-the-external-command-producers}

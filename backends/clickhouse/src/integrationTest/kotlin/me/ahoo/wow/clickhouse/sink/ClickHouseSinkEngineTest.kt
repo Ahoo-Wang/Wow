@@ -158,9 +158,27 @@ class ClickHouseSinkEngineTest {
                 "CREATE TABLE $database.elsewhere AS $database.history_local " +
                     "ENGINE = Distributed('default', $database, gone)",
             )
-            ClientStatements(client).engine(database, "elsewhere").assert().isEqualTo(
-                ClickHouseEngine("Distributed", null, "", "", null, null, null, null),
-            )
+            val missingLocalEngine = ClickHouseEngine("Distributed", null, "", "", null, null, null, null)
+            ClientStatements(client).engine(database, "elsewhere").assert().isEqualTo(missingLocalEngine)
+
+            val snap = ClientStatements(client).snapshot(database, listOf("history", "elsewhere"))
+            snap.engine("history").assert().isEqualTo(engine)
+            snap.engine("elsewhere").assert().isEqualTo(missingLocalEngine)
+
+            val otherDb = "wow_sink_engine_other_${databases.incrementAndGet()}"
+            execute("CREATE DATABASE IF NOT EXISTS $otherDb")
+            try {
+                execute("CREATE TABLE $otherDb.remote_local (id String) ENGINE = ReplacingMergeTree() ORDER BY id")
+                execute(
+                    "CREATE TABLE $database.cross_db (id String) " +
+                        "ENGINE = Distributed('default', $otherDb, remote_local, sipHash64(id))",
+                )
+                val crossSnap = ClientStatements(client).snapshot(database, listOf("cross_db"))
+                crossSnap.engine("cross_db").assert().isEqualTo(ClientStatements(client).engine(database, "cross_db"))
+                crossSnap.engine("cross_db")!!.shardingKey.assert().isEqualTo("sipHash64(id)")
+            } finally {
+                execute("DROP DATABASE IF EXISTS $otherDb")
+            }
         }
 
     @Test

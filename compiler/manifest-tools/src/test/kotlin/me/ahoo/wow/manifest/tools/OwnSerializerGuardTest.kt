@@ -150,7 +150,7 @@ class OwnSerializerGuardTest {
             Shape::class.java.name to """{"type":"string"}""",
             Level::class.java.name to """{"type":"integer","enum":[0,1]}""",
             Price::class.java.name to
-                """{"type":"object","properties":{"code":{"type":"string"},"cents":{"type":"integer"}}}""",
+                """{"type":"object","properties":{"code":{"type":"string"},"cents":{"type":"integer","format":"int64"}}}""",
         )
         val declaring = SchemaIntrospector(javaClass.classLoader, declared)
         listOf(
