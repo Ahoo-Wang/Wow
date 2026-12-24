@@ -35,11 +35,11 @@ import type {
 import { Button } from '../components/button.js';
 import { DropdownMenuItem } from '../components/dropdown-menu.js';
 import { Tooltip, TooltipTrigger } from '../components/tooltip.js';
-import { NumberInput } from '../filter/FilterValueEditor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { TooltipContent } from '../kit/popups.js';
 import { summaryFunctionKey } from '../kit/display.js';
 import { EditorCard } from '../kit/frames.js';
+import { BoundedNumberInput } from './boundedNumber.js';
 import {
   isDuration,
   isFormula,
@@ -290,15 +290,16 @@ export function MetricCard({
           />
         )}
         {metric.type === AggregationMetricTypes.PERCENTILE && (
-          <NumberInput
+          <BoundedNumberInput
             label={messages.label('label.analysis.percentile')}
-            chrome="box"
             className="fve:w-16"
             disabled={disabled}
             value={metric.percentile}
-            onNumber={next => {
-              // Wow's open interval: 100 is not a percentile, and 0 is none.
-              if (next !== null && next > 0 && next < 100)
+            // Wow's open interval: 100 is not a percentile, and 0 is none.
+            valid={next => next !== null && next > 0 && next < 100}
+            errorText={messages.label('analysis.percentile.out-of-range')}
+            onCommit={next => {
+              if (next !== null)
                 analysis.updateMetric(index, { percentile: next });
             }}
           />

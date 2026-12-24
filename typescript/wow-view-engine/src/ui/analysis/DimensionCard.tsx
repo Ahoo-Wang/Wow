@@ -31,12 +31,12 @@ import {
   DropdownMenuTrigger,
 } from '../components/dropdown-menu.js';
 import { GroupedMenu } from '../kit/FieldMenu.js';
-import { NumberInput } from '../filter/FilterValueEditor.js';
 import { IconButton } from '../kit/IconButton.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { DropdownMenuContent } from '../kit/popups.js';
 import { AddButton } from '../kit/variants.js';
 import { EditorCard, EditorSlot } from '../kit/frames.js';
+import { BoundedNumberInput } from './boundedNumber.js';
 import { CardMenu, CardName } from './CardMenu.js';
 import { CompactSelect } from './CompactSelect.js';
 import { defaultGroup, usedAliases } from './editing.js';
@@ -276,15 +276,15 @@ function DimensionCard({
         />
       )}
       {group.type === AggregationGroupTypes.HISTOGRAM && (
-        <NumberInput
+        <BoundedNumberInput
           label={messages.label('label.analysis.interval')}
-          chrome="box"
           className="fve:w-20"
           disabled={disabled}
           value={group.interval}
-          onNumber={next => {
-            if (next !== null && next > 0)
-              analysis.updateGroup(index, { interval: next });
+          valid={next => next !== null && next > 0}
+          errorText={messages.label('analysis.group.interval-not-positive')}
+          onCommit={next => {
+            if (next !== null) analysis.updateGroup(index, { interval: next });
           }}
         />
       )}

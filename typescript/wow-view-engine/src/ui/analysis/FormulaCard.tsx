@@ -40,10 +40,10 @@ import {
   type AnalysisMetric,
 } from '../../model/index.js';
 import type { AnalysisEditorController } from '../../react/index.js';
-import { Input } from '../components/input.js';
 import { NumberInput } from '../filter/FilterValueEditor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { CompactSelect } from './CompactSelect.js';
+import { BoundedNumberInput, CurrencyCodeInput } from './boundedNumber.js';
 import { derivedOperand, formulaOperand, metricReference } from './editing.js';
 
 /** The word the operand select shows for "a number typed here". */
@@ -510,47 +510,39 @@ function DerivedFormatControls({
         disabled={disabled}
         onChange={next => write(styled(next))}
       />
-      <NumberInput
+      <BoundedNumberInput
         label={messages.label('label.analysis.derived.decimals', { name })}
-        chrome="box"
         className="fve:w-16"
         disabled={disabled}
         value={decimals}
         placeholder={String(style === 'percent' ? 1 : 2)}
-        onNumber={next => {
+        valid={next =>
+          next === null ||
+          (Number.isInteger(next) && next >= 0 && next <= MAX_DERIVED_DECIMALS)
+        }
+        errorText={messages.label('analysis.derived.decimals', {
+          max: MAX_DERIVED_DECIMALS,
+        })}
+        onCommit={next => {
           const base = styled(style);
-          if (next === null) {
-            write(without(base, 'decimals'));
-            return;
-          }
-          if (
-            Number.isInteger(next) &&
-            next >= 0 &&
-            next <= MAX_DERIVED_DECIMALS
-          )
-            write({ ...base, decimals: next });
+          write(
+            next === null
+              ? without(base, 'decimals')
+              : { ...base, decimals: next },
+          );
         }}
       />
       {style === 'currency' && (
-        <Input
-          data-slot="derived-currency"
-          aria-label={messages.label('label.analysis.derived.currency', {
-            name,
-          })}
+        <CurrencyCodeInput
+          label={messages.label('label.analysis.derived.currency', { name })}
           placeholder={messages.label(
             'label.analysis.derived.currency-inherited',
           )}
-          className="fve:h-7 fve:w-24 fve:uppercase"
-          maxLength={3}
           disabled={disabled}
-          defaultValue={currency ?? ''}
-          onBlur={event => {
-            const code = event.currentTarget.value.trim().toUpperCase();
-            if (code === (currency ?? '')) return;
+          value={currency}
+          onCommit={code => {
             const base: Record<string, unknown> = styled('currency');
-            write(
-              overlaid(base, { currency: code || undefined }) as DerivedFormat,
-            );
+            write(overlaid(base, { currency: code }) as DerivedFormat);
           }}
         />
       )}
