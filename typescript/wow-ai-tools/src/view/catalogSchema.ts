@@ -11,7 +11,8 @@
  * limitations under the License.
  */
 
-import type { ToolJsonObject } from '../core/contract.js';
+import { jsonByteLength } from '../core/budget.js';
+import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import { maskConditions } from '../core/maskConditions.js';
 import type {
   DataViewDefinition,
@@ -29,10 +30,42 @@ import { withheldPaths } from './withheldConditions.js';
 import { safeListedTitle } from './withheldTitles.js';
 import {
   formatBoundedList,
+  isRecordObject,
   resolveText,
   toolError,
   toToolJsonObject,
 } from './text.js';
+
+/** Halves the longest list inside `protocol` until `current` fits `maxBytes`. */
+export function shrinkProtocolLists(
+  current: ToolJsonObject,
+  maxBytes: number,
+): ToolJsonObject | null {
+  if (!isRecordObject(current.protocol)) return null;
+  let protocol: ToolJsonObject = { ...current.protocol };
+  let next: ToolJsonObject = current;
+  let changed = false;
+  while (jsonByteLength(next) > maxBytes) {
+    let longestKey: string | null = null;
+    let longestLen = 0;
+    for (const [key, value] of Object.entries(protocol)) {
+      if (Array.isArray(value) && value.length > longestLen) {
+        longestKey = key;
+        longestLen = value.length;
+      }
+    }
+    if (longestKey === null) break;
+    const list = protocol[longestKey] as readonly ToolJsonValue[];
+    protocol = {
+      ...protocol,
+      [longestKey]: list.slice(0, Math.floor(list.length / 2)),
+      outputTruncated: true,
+    };
+    next = { ...next, protocol };
+    changed = true;
+  }
+  return changed ? next : null;
+}
 
 /** Summarizes a view or dashboard definition for `catalog_discover(action="list")`. */
 export function summarizeDefinition(

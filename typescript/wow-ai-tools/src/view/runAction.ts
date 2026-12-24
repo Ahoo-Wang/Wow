@@ -195,21 +195,44 @@ async function runResolvedActionPlan(
         ...(result.message !== undefined ? { message: result.message } : {}),
       });
     }
-    const providerWarnings = partlyDone(
-      result.succeededKeys?.length ?? 0,
-      result.failed?.length ?? 0,
-      result.unknown?.length ?? 0,
-    );
-    return toToolJsonObject({
-      ok: true,
-      kind: 'completed',
-      actionId: plan.actionId,
+    const askedCount = plan.resolvedRowKeys.length;
+    const succeededCount = result.succeededKeys?.length ?? 0;
+    const failed = result.failed ?? [];
+    const unknown = result.unknown ?? [];
+    const providerRecords = {
       ...(result.message !== undefined ? { message: result.message } : {}),
       ...(result.succeededKeys !== undefined
         ? { succeededKeys: result.succeededKeys }
         : {}),
       ...(result.failed !== undefined ? { failed: result.failed } : {}),
       ...(result.unknown !== undefined ? { unknown: result.unknown } : {}),
+    };
+    if (
+      askedCount > 0 &&
+      succeededCount === 0 &&
+      failed.length + unknown.length >= askedCount
+    ) {
+      if (unknown.length > 0) {
+        return toolError('outcome_unknown', unknown[0].reason, {
+          ...providerRecords,
+          hint: CHECK_UNKNOWN_HINT,
+        });
+      }
+      return toolError('failed', failed[0].reason, {
+        ...providerRecords,
+        hint: 'Inspect the per-row reasons in "failed" and verify row state with view_inspect before retrying.',
+      });
+    }
+    const providerWarnings = partlyDone(
+      succeededCount,
+      failed.length,
+      unknown.length,
+    );
+    return toToolJsonObject({
+      ok: true,
+      kind: 'completed',
+      actionId: plan.actionId,
+      ...providerRecords,
       ...(providerWarnings.length > 0 ? { warnings: providerWarnings } : {}),
     });
   }

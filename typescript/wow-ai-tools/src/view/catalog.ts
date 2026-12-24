@@ -34,6 +34,7 @@ import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
 import { missingListingNote } from '../core/textUtils.js';
 import {
   describeViewSchemaPayload,
+  shrinkProtocolLists,
   summarizeDefinition,
 } from './catalogSchema.js';
 import {
@@ -391,6 +392,7 @@ async function executeCatalogList(
   const budgeted = applyOutputBudget(
     resolveJsonText(toToolJsonObject(out), resolver) as ToolJsonObject,
     maxBytes,
+    [current => shrinkProtocolLists(current, maxBytes)],
   );
   // Said after the cut: the budget halves every list, this one too.
   return warnings.length > 0 ? { ...budgeted, warnings } : budgeted;

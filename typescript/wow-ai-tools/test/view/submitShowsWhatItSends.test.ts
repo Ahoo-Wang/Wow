@@ -164,15 +164,6 @@ describe('form_submit shows every value it sends, whole, and nothing the model w
       lines: { Targets: 'o-1, o-2\\u200b' },
     },
     {
-      name: 'a secret at a path the form declares sensitive, as not shown',
-      snap: {
-        sensitivePaths: ['reference'],
-        fields: [field('reference', 'Reference')],
-        values: { reference: 'sk-live-1' },
-      },
-      lines: { Reference: '[sensitive value, not shown]' },
-    },
-    {
       name: 'a secret under a key outside the fields, as not shown',
       snap: { values: { customer: 'Acme', password: 'hunter2' } },
       lines: {
@@ -267,6 +258,25 @@ describe('form_submit shows every value it sends, whole, and nothing the model w
     expect(out.code).toBe('body_too_large');
     expect(submit).not.toHaveBeenCalled();
   });
+
+  it('refuses a form with a field matching sensitivePaths at every gate (#10681)', async () => {
+    const { tool, submit, tick } = setup({
+      sensitivePaths: ['reference'],
+      fields: [field('reference', 'Reference')],
+      values: { reference: 'sk-live-1' },
+    });
+    const precheck = await tool.precheck!({}, { signal: ctx().signal });
+    expect(precheck).toMatchObject({ allowed: false });
+    const prompt = await tool.confirmation!({}, ctx({ callId: 'c' }));
+    expect(prompt.lines[0]?.value).toContain('sensitive or secret');
+    expect(JSON.stringify(prompt)).not.toContain('sk-live-1');
+    const out = (await tool.execute(
+      {},
+      ctx({ callId: 'c', confirmedAt: tick() }),
+    )) as ToolJsonObject;
+    expect(out.code).toBe('forbidden');
+    expect(submit).not.toHaveBeenCalled();
+  });
 });
 
 describe('form_submit runs only the submission it showed', () => {
@@ -289,11 +299,13 @@ describe('form_submit runs only the submission it showed', () => {
     [
       'a secret value not shown',
       {
-        sensitivePaths: ['reference'],
-        fields: [field('reference', 'Reference')],
-        values: { reference: 'sk-1' },
+        fields: [field('config', 'Config')],
+        values: { config: { name: 'n', token: 'sk-1' } },
       },
-      (snap: FormSnapshot) => ({ ...snap, values: { reference: 'sk-2' } }),
+      (snap: FormSnapshot) => ({
+        ...snap,
+        values: { config: { name: 'n', token: 'sk-2' } },
+      }),
     ],
     [
       'the records it is sent to',

@@ -85,7 +85,7 @@ const VIEW_EXPLORE_SCHEMA: ToolSchemaObject = {
     panelId: {
       type: 'string',
       description:
-        'Optional dashboard analysis panel ID when drilling from a dashboard.',
+        'Optional dashboard panel ID for action="export_csv". To drill from a dashboard, open the panel first with dashboard_control (action: "open_panel").',
     },
     row: {
       type: 'object',
@@ -228,11 +228,18 @@ async function handleNavigationAction(
     typeof nav.definitionId === 'string' &&
     entry?.binding.explore?.navigate
   ) {
+    const handed =
+      entry.binding.kind !== 'dashboard'
+        ? scopeHandedOn(entry.binding.runtime)
+        : null;
+    const sameDefinition =
+      entry.binding.kind !== 'dashboard' &&
+      entry.binding.runtime.definition.id === nav.definitionId;
     const target: ViewNavigation = {
       kind: 'view',
       definitionId: nav.definitionId,
       instanceId: nav.instanceId,
-      scopeFilter: null,
+      scopeFilter: sameDefinition ? handed : null,
       filter: null,
     };
     const left = leaveRefusal(deps.registry, 'Opening another view');
@@ -243,6 +250,13 @@ async function handleNavigationAction(
       action,
       definitionId: nav.definitionId,
       instanceId: nav.instanceId,
+      ...(handed !== null && !sameDefinition
+        ? {
+            warnings: [
+              'The page scope filter was not carried over because the target view belongs to another definition.',
+            ],
+          }
+        : {}),
     });
   }
   if (

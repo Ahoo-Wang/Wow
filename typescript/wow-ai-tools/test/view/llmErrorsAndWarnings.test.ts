@@ -460,8 +460,12 @@ describe('wow-view-engine tools LLM self-correcting errors and structured warnin
       | {
           readonly ok: true;
           readonly kind: 'completed';
-          readonly succeededKeys: readonly string[];
-          readonly failed: readonly {
+          readonly succeededKeys?: readonly string[];
+          readonly failed?: readonly {
+            readonly key: string;
+            readonly reason: string;
+          }[];
+          readonly unknown?: readonly {
             readonly key: string;
             readonly reason: string;
           }[];
@@ -516,9 +520,53 @@ describe('wow-view-engine tools LLM self-correcting errors and structured warnin
       pArgs,
       callCtx({ callId: 'p1', confirmedAt: clock }),
     )) as ToolJsonObject;
+    expect(pPartial.ok).toBe(true);
     expect(pPartial.warnings).toEqual([
       expect.stringContaining('Action completed partially'),
     ]);
+
+    // Provider runner where every asked record failed (even with succeededKeys omitted) -> failed
+    providerResponse = {
+      ok: true,
+      kind: 'completed',
+      failed: [
+        { key: 'r1', reason: 'locked' },
+        { key: 'r2', reason: 'denied' },
+      ],
+    };
+    await runProviderTool.confirmation!(
+      pArgs,
+      callCtx({ callId: 'p-all-fail' }),
+    );
+    clock += 10;
+    const pAllFailed = (await runProviderTool.execute(
+      pArgs,
+      callCtx({ callId: 'p-all-fail', confirmedAt: clock }),
+    )) as ToolJsonObject;
+    expect(pAllFailed.ok).toBe(false);
+    expect(pAllFailed.code).toBe('failed');
+    expect(pAllFailed.message).toBe('locked');
+
+    // Provider runner where no record succeeded and one is unknown -> outcome_unknown
+    providerResponse = {
+      ok: true,
+      kind: 'completed',
+      succeededKeys: [],
+      failed: [{ key: 'r1', reason: 'locked' }],
+      unknown: [{ key: 'r2', reason: 'timed out' }],
+    };
+    await runProviderTool.confirmation!(
+      pArgs,
+      callCtx({ callId: 'p-all-unk' }),
+    );
+    clock += 10;
+    const pAllUnknown = (await runProviderTool.execute(
+      pArgs,
+      callCtx({ callId: 'p-all-unk', confirmedAt: clock }),
+    )) as ToolJsonObject;
+    expect(pAllUnknown.ok).toBe(false);
+    expect(pAllUnknown.code).toBe('outcome_unknown');
+    expect(pAllUnknown.message).toBe('timed out');
 
     for (const code of [
       'not_found',

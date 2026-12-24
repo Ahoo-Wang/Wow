@@ -76,6 +76,20 @@ export function isSensitiveFormField(
 }
 
 /**
+ * Returns `true` when `field` is sensitive on its own or matches a form-level
+ * `sensitivePaths` declaration.
+ */
+export function isSensitiveFieldOnForm(
+  field: Pick<FormFieldDescriptor, 'path' | 'type' | 'widget' | 'sensitive'>,
+  formSensitivePaths?: readonly string[],
+): boolean {
+  return (
+    isSensitiveFormField(field) ||
+    isFormPathDeclaredSensitive(field.path, formSensitivePaths)
+  );
+}
+
+/**
  * Returns `true` when a top-level form field path matches any declared
  * form-level `sensitivePaths` pattern.
  */
