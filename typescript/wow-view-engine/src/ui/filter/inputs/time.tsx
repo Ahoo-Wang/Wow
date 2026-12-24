@@ -33,6 +33,7 @@ import { IconButton } from '../../kit/IconButton.js';
 import { useSurfaceAnnouncer } from '../../kit/Announcer.js';
 import { SPACE } from '../../kit/layout.js';
 import { useViewMessages } from '../../kit/MessagesProvider.js';
+import { typedNumberText } from './number.js';
 import {
   clampSegment,
   hourIsComplete,
@@ -363,7 +364,11 @@ function Segment({
       format={{ minimumIntegerDigits: 2, useGrouping: false }}
       disabled={disabled}
       onValueChange={(next, details) => {
-        const text = typedSegmentText(details.reason, details.event);
+        const text = ['input-change', 'input-paste', 'input-blur'].includes(
+          details.reason,
+        )
+          ? typedNumberText(details.event)
+          : undefined;
         if (text !== undefined && segmentOutOfRange(text, segment)) {
           details.cancel();
           if (details.reason !== 'input-blur') onRefused(true);
@@ -404,22 +409,4 @@ function Segment({
       />
     </NumberFieldPrimitive.Root>
   );
-}
-
-/** The text a typed or pasted segment change came from (`number.tsx` #9960). */
-function typedSegmentText(
-  reason: string,
-  event: Event | undefined,
-): string | undefined {
-  if (!['input-change', 'input-paste', 'input-blur'].includes(reason))
-    return undefined;
-  const box = event?.target;
-  if (!(box instanceof HTMLInputElement)) return undefined;
-  const text = box.value;
-  if (event?.type !== 'paste') return text;
-  const pasted =
-    (event as ClipboardEvent).clipboardData?.getData('text/plain') ?? '';
-  const start = box.selectionStart ?? text.length;
-  const end = box.selectionEnd ?? text.length;
-  return text.slice(0, start) + pasted + text.slice(end);
 }

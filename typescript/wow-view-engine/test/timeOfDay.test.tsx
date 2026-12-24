@@ -18,7 +18,7 @@
  * again — the segments' parsing, stepping, holding in range and clearing.
  */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -359,7 +359,7 @@ describe('the time beside the calendar', () => {
     expect(box('Time minute').value).toBe('07');
     expect(day.last()).toEqual({ type: 'absolute', from: '2026-09-20T23:07' });
 
-    // Pasting an out-of-range value is refused too.
+    // Pasting an out-of-range value (both via user.paste and native paste event) is refused too.
     await user.click(box('Time hour'));
     await user.keyboard('{Control>}a{/Control}');
     await user.paste('29');
@@ -367,6 +367,26 @@ describe('the time beside the calendar', () => {
     expect(screen.getByRole('alert').textContent).toBe(
       'Time hour must be 00–23.',
     );
+
+    // Clearing a refused segment removes the error alert.
+    await user.clear(box('Time hour'));
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // Direct ClipboardEvent paste splicing out-of-range text is refused without clamping.
+    const hourBox = box('Time hour');
+    hourBox.focus();
+    hourBox.setSelectionRange(0, hourBox.value.length);
+    fireEvent.paste(hourBox, {
+      clipboardData: { getData: () => '28' },
+    });
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Time hour must be 00–23.',
+    );
+    expect(day.last()).not.toEqual({
+      type: 'absolute',
+      from: '2026-09-20T23:07',
+    });
+    expect(day.last()).toEqual({ type: 'absolute', from: '2026-09-20T00:07' });
   });
 
   it('says the time range error in Chinese too (#9962)', async () => {
