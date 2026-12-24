@@ -39,6 +39,7 @@ fun onEvent(event: StateEvent<OrderState>) {
 ```
 
 - `StateEvent<OrderState>` 对每个订单的每次提交调用一次处理函数，`state` 是提交之后订单的状态。改为接收 `StateTypedEvent<S, E>`，则只对 `E` 类型的事件调用，每个这样的事件调用一次。
+- 删除也是一次提交：除非收窄了 `lifecycle`，每个聚合都接受 `DeleteAggregate`，接收 `StateEvent<S>` 的处理函数会收到这次提交，其中 `state` 保持原样、`event.events` 包含 `AggregateDeleted`。不应显示已删除聚合的读模型在这里把行标记为已删除，而不是直接删除该行，以便版本守卫继续生效；遇到 `AggregateRestored` 时再去掉标记。
 - 接收 `StateEvent<S>` 的处理函数接收每一次提交，先解码、读取状态。写明事件的处理函数（`E`，需要状态时用 `StateTypedEvent<S, E>`）在提交不含该事件时被跳过，省去这些工作，它的位置照常前进。所以投影只读某个事件时，就写明这个事件；运维看到的是：它不接收的提交，没有 `handle <subscription>` span，也没有 `wow.subscription.lag` 样本。
 - `scope.ownerId` 是提交之后聚合的所有者，这里是买家；`commitTime` 是它提交的时间。
 - `@Blocking` 让处理函数在虚拟线程上运行，因为它要写入 Wow 之外的存储。处理函数也可以是 `suspend`，或者返回 Reactor 的 `Mono`。
@@ -105,11 +106,11 @@ class ShipmentNotifier(private val notifications: BuyerNotifications) {
 | 反应器 | 日志的末尾 | 部署它不会就过去的事通知任何人 |
 | 反应器，读取另一个上下文的事件流时 | 它的服务加入这条流的地方：服务里还没有别的订阅读过它时从开头开始，否则从末尾开始（Manifest 中为 `JOIN`） | 之后才加入的服务仍能拿到之前发布的内容，后来新增的反应器不会再对历史采取行动 |
 
-`@OnEvent(start = ...)` 可以覆盖它，宿主的 `wow.subscriptions.[<context>.<processor.function>].start` 也可以，取值为 `beginning`、`end` 或一个 ISO-8601 时刻。时刻让订阅从每个分区中按日志顺序第一个提交时间不早于它的条目开始，此后的每个条目都会处理，无论其提交时间：提交时间是决定的时间，在日志中并不有序。还没有提交时间不早于它的条目时，订阅从末尾开始。为了找到这个条目，订阅在分区上的首次启动会从开头读取该分区（不处理它之前的条目），所以日志很长时首次启动需要一些时间；节点在读取开始和结束时各记录一行日志。两种方式都只在订阅还没有检查点时生效；之后它就从检查点继续。
+`@OnEvent(start = ...)` 可以覆盖它，宿主的 `wow.subscriptions.[<context>.<processor.function>].start` 也可以，取值为 `beginning`、`end` 或一个 ISO-8601 时刻。时刻让订阅从每个分区中按日志顺序第一个写入时间不早于它的条目开始，此后的每个条目都会处理，无论其写入时间：写入时间在日志中并不有序，而且导入提交的写入时间是导入写入它的时刻，而不是它声明的提交时间（[从其他系统导入](./importing#what-the-declared-time-changes)）。还没有写入时间不早于它的条目时，订阅从末尾开始。为了找到这个条目，订阅在分区上的首次启动会从开头读取该分区（不处理它之前的条目），所以日志很长时首次启动需要一些时间；节点在读取开始和结束时各记录一行日志。两种方式都只在订阅还没有检查点时生效；之后它就从检查点继续。
 
 ## 重建读模型 {#rebuild-a-read-model}
 
-因为投影的位置就是它的检查点，它的读模型总能从日志重建。要改变读模型的形状，就用新的名字部署新的投影：它从开头开始、追平，追平后把读取切到它的存储上。然后删除旧的那个。可选的做法见[订阅、失败与重放](../concepts/subscriptions#replay-and-backfill)。
+因为投影的位置就是它的检查点，它的读模型总能从日志重建。要改变读模型的形状，就用新的名字部署新的投影：它从开头开始、追平，追平后把读取切到它的存储上。然后删除旧的那个（如何在 Manifest 基线中记录这次删除，见[重建与重放](../operate/replay#a-read-model-a-new-subscription)）。可选的做法见[订阅、失败与重放](../concepts/subscriptions#replay-and-backfill)。
 
 ## 测试 {#test-them}
 

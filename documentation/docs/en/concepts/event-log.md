@@ -66,7 +66,7 @@ The log contract has no optional parts: a backend implements all of it, or it is
 | MongoDB | A first-class backend. An append is one insert at a position the node took from a block it reserved; a position it took and did not write is marked empty, so positions have gaps. It needs a replica set. |
 | Memory | Tests and examples. |
 
-Each aggregate type has its own log table or collection, so access rights, change data capture and rebuilds work per aggregate. Partitions, positions and leases are still per context. Different aggregates of one context can keep their logs in different stores.
+Each aggregate type has its own log table or collection, so access rights, change data capture and rebuilds work per aggregate. Partitions, positions and leases are per context and, where its logs lie in several stores (`wow.stores`), per store. Different aggregates of one context can keep their logs in different stores.
 
 ## Formats
 
