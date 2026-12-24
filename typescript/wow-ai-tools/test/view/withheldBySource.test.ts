@@ -394,6 +394,49 @@ describe('a field only the source marks, in a view nobody has opened', () => {
     },
   );
 
+  it.each<[string, object, object]>([
+    ['marks nothing', {}, { query: 'Ada' }],
+    ['marks it', pii, { withheld: true }],
+  ])(
+    'has a search in the schema read by the name in force of a field its source renames, where the source %s',
+    async (_does, mark, says) => {
+      const said = ordersDescriptor();
+      const { call } = closed({
+        definition: orders({
+          metrics: [
+            {
+              name: 'hers',
+              title: 'Hers',
+              metric: {
+                type: 'count',
+                alias: 'n',
+                filter: { op: 'search', query: 'Ada', fields: ['buyer'] },
+              },
+            },
+          ] as never,
+        }),
+        describe: () =>
+          Promise.resolve(
+            read({
+              ...said,
+              fields: [
+                ...said.fields,
+                describedField('purchaser', { ...mark, aliases: ['buyer'] }),
+                describedField('place'),
+              ],
+            }),
+          ),
+      });
+      const { metrics } = await call('catalog_discover', {
+        action: 'view_schema',
+        definitionId: 'orders',
+      });
+      expect(metrics).toMatchObject([
+        { metric: { filter: { op: 'search', ...says } } },
+      ]);
+    },
+  );
+
   it('has no values looked up by its definition', async () => {
     const { call, describe } = closed();
     expect(
