@@ -421,23 +421,36 @@ function validateElementChain(
           ),
         );
     });
+
+    // When `count` is off, every declared level must offer at least one
+    // usable metric of its own so expanding to it can measure something (#10777).
+    if (!capability.count) {
+      const chain = declared
+        .slice(0, index + 1)
+        .map(entry => ({ path: entry.path }));
+      if (
+        !hasMetricOffer([
+          ...analysisScope(definition, capability, {
+            elements: chain,
+          }).aggregations.values(),
+        ])
+      )
+        issues.push(issue('definition.analysis.no-metric', at));
+    }
   }
 
   return issues;
 }
 
-function hasConstructibleMetric(
-  definition: DataViewDefinition,
-  capability: AnalysisCapability,
+function hasMetricOffer(
+  offers: readonly {
+    functions: readonly unknown[];
+    any?: boolean;
+    distinctCount?: boolean;
+    percentile?: boolean;
+    firstLast?: boolean;
+  }[],
 ): boolean {
-  if (capability.count) return true;
-  // The root's offers as the scope reads them — a date field's declared sum
-  // is no metric at all (`aggregationFunctionsOf`) — so what is admitted
-  // here is what `defaultAnalysisConfig` can start from.
-  const offers = [
-    ...analysisScope(definition, capability).aggregations.values(),
-    ...(capability.elements ?? []).flatMap(element => element.aggregations),
-  ];
   return offers.some(
     field =>
       field.functions.length > 0 ||
@@ -446,6 +459,19 @@ function hasConstructibleMetric(
       field.percentile === true ||
       field.firstLast === true,
   );
+}
+
+function hasConstructibleMetric(
+  definition: DataViewDefinition,
+  capability: AnalysisCapability,
+): boolean {
+  if (capability.count) return true;
+  // The root's offers alone — a date field's declared sum is no metric at
+  // all (`aggregationFunctionsOf`), and metrics on expanded elements cannot
+  // seed a fresh root view (`defaultAnalysisConfig`, #10777).
+  return hasMetricOffer([
+    ...analysisScope(definition, capability).aggregations.values(),
+  ]);
 }
 
 function validateAnalysisLimits(capability: AnalysisCapability): Issue[] {

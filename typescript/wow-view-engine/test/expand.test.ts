@@ -27,6 +27,8 @@ import {
   nextExpansion,
   withElements,
 } from '../src/analysis/index.js';
+import { constructible } from '../src/capabilities/analysis.js';
+import { builtinFieldKindRegistry, validateDefinition } from '../src/index.js';
 import type { AnalysisViewConfig } from '../src/model/index.js';
 import {
   analysisCapability as capability,
@@ -329,6 +331,120 @@ describe('withElements', () => {
     expect(
       withElements(measured, withLevel([], 'items'), chained, chain).metrics,
     ).toMatchObject([{ type: AggregationMetricType.COUNT }]);
+  });
+
+  it('does not throw when expanding to a level without a metric under count: false (#10777)', () => {
+    const noCountChain = {
+      count: false,
+      fields: [
+        {
+          field: 'amount',
+          groups: [],
+          functions: [AggregationFunction.SUM],
+        },
+      ],
+      elements: [
+        {
+          path: 'items',
+          aggregations: [
+            {
+              field: 'sku',
+              groups: [AggregationGroupType.TERMS],
+              functions: [],
+            },
+          ],
+        },
+      ],
+    };
+    const rescoped = withElements(
+      config({
+        metrics: [
+          {
+            type: AggregationMetricType.NUMERIC,
+            alias: 'amount_sum',
+            function: AggregationFunction.SUM,
+            expression: {
+              type: AggregationExpressionType.FIELD,
+              field: 'amount',
+            },
+          },
+        ],
+      }),
+      withLevel([], 'items'),
+      chained,
+      noCountChain,
+    );
+    expect(rescoped.metrics).toEqual([]);
+    expect(rescoped.dropped.metrics).toHaveLength(1);
+  });
+
+  it('refuses count: false when metrics stand only on elements, or when an element level offers none (#10777)', () => {
+    const elementOnlyMetric = {
+      count: false,
+      fields: [
+        {
+          field: 'warehouse',
+          groups: [AggregationGroupType.TERMS],
+          functions: [],
+        },
+      ],
+      elements: [
+        {
+          path: 'items',
+          aggregations: [
+            {
+              field: 'qty',
+              groups: [],
+              functions: [AggregationFunction.SUM],
+            },
+          ],
+        },
+      ],
+    };
+    expect(constructible(elementOnlyMetric)).toBe(false);
+    expect(
+      validateDefinition(
+        { ...chained, views: [], analysis: elementOnlyMetric },
+        builtinFieldKindRegistry,
+      ).map(found => found.code),
+    ).toEqual(['definition.analysis.no-metric']);
+
+    expect(
+      validateDefinition(
+        {
+          ...chained,
+          views: [],
+          analysis: {
+            count: false,
+            fields: [
+              {
+                field: 'amount',
+                groups: [],
+                functions: [AggregationFunction.SUM],
+              },
+            ],
+            elements: [
+              {
+                path: 'items',
+                aggregations: [
+                  {
+                    field: 'sku',
+                    groups: [AggregationGroupType.TERMS],
+                    functions: [],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        builtinFieldKindRegistry,
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        code: 'definition.analysis.no-metric',
+        path: ['analysis', 'elements', 0],
+      }),
+    ]);
   });
 
   it('walks the declared chain one step at a time', () => {
