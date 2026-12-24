@@ -25,6 +25,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.AttemptWatch
 import me.ahoo.wow.kernel.BatchOutcome
 import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.CommandOutcome
@@ -41,6 +42,7 @@ import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.function.LongSupplier
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -107,6 +109,8 @@ class Executor(
      * [Duration.INFINITE] for none.
      */
     private val decideTimeout: (AggregateType) -> Duration = { DEFAULT_DECIDE_TIMEOUT },
+    /** The monotonic clock decisions are timed by: [AttemptWatch.SYSTEM_NANOS]; a test's own to time them by hand. */
+    private val decideNanos: LongSupplier = AttemptWatch.SYSTEM_NANOS,
 ) {
     private val lanes = ConcurrentHashMap<AggregateRef, Lane>()
     private val inFlight = AtomicInteger()
@@ -132,10 +136,10 @@ class Executor(
         lanes[ref]?.let { lane -> synchronized(lane) { lane.queue.size } } ?: 0
 
     /**
-     * Ends each decision of its lanes that has run its bound by [now] ([System.nanoTime]): what the node's watch runs,
+     * Ends each decision of its lanes that has run its bound by [now] ([decideNanos]): what the node's watch runs,
      * every tenth of the shortest bound ([me.ahoo.wow.kernel.AttemptWatch.periodOf]).
      */
-    fun sweep(now: Long = System.nanoTime()) {
+    fun sweep(now: Long = decideNanos.asLong) {
         lanes.values.forEach { it.made?.sweep(now) }
     }
 
@@ -364,7 +368,7 @@ class Executor(
         }
         var busy = false
         val lane = lanes.compute(ref) { _, lane ->
-            val current = lane ?: Lane(ref.type, decideTimeout)
+            val current = lane ?: Lane(ref.type, decideTimeout, decideNanos)
             if (current.commands >= laneCapacity) {
                 busy = true
             } else {
@@ -408,15 +412,20 @@ class Executor(
      * that is not pure runs in its [slot], made on the first such decision with the bound of the lane's [type]: a lane of
      * pure commands makes none.
      */
-    private class Lane(private val type: AggregateType, private val decideTimeout: (AggregateType) -> Duration) :
-        DecideBound {
+    private class Lane(
+        private val type: AggregateType,
+        private val decideTimeout: (AggregateType) -> Duration,
+        private val decideNanos: LongSupplier,
+    ) : DecideBound {
         /** The slot made, null until a decision that is not pure asks for it; written by the leader, read by the watch. */
         @Volatile
         var made: DecideSlot? = null
             private set
 
         override fun slot(): DecideSlot? = made
-            ?: decideTimeout(type).takeIf { it.isFinite() }?.let { timeout -> DecideSlot(timeout).also { made = it } }
+            ?: decideTimeout(type).takeIf { it.isFinite() }?.let { timeout ->
+                DecideSlot(timeout, decideNanos).also { made = it }
+            }
 
         var commands = 0
         val queue = ArrayDeque<Queued>()
