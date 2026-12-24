@@ -903,3 +903,135 @@ describe('replacing a funnel stage dimension', () => {
     expect(projected.chart).toEqual({ type: 'funnel', stages: [] });
   });
 });
+
+describe('carrying the lead metric into an unvisited family (#10774)', () => {
+  const threeMetrics = [
+    {
+      alias: 'orders',
+      type: AggregationMetricType.COUNT,
+    },
+    {
+      alias: 'average',
+      type: AggregationMetricType.NUMERIC,
+      function: AggregationFunction.AVG,
+      expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+    },
+    {
+      alias: 'total',
+      type: AggregationMetricType.NUMERIC,
+      function: AggregationFunction.SUM,
+      expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+    },
+  ] as const;
+
+  function multiMetricDef() {
+    const base = ordersDefinition();
+    return ordersDefinition({
+      analysis: {
+        ...base.analysis!,
+        fields: [
+          ...base.analysis!.fields,
+          {
+            field: 'status',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+        ],
+      },
+    });
+  }
+
+  it('keeps total when switching bars to funnel or scatter, and heatmap over two groups to split bars', async () => {
+    const def = multiMetricDef();
+    const engine = new ViewEngine({
+      resources: resourcesOf([def], () => testSource()),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'bars-total',
+            definitionId: 'orders',
+            title: 'Bars of total',
+            scope: 'personal',
+            revision: '1',
+            config: analysisConfig({
+              layout: 'chart',
+              metrics: [...threeMetrics],
+              chart: {
+                type: 'bar',
+                cartesian: {
+                  x: 'warehouse',
+                  series: [{ metric: 'total' }],
+                },
+              },
+            }),
+          },
+          {
+            id: 'heatmap-total',
+            definitionId: 'orders',
+            title: 'Heatmap of total',
+            scope: 'personal',
+            revision: '1',
+            config: analysisConfig({
+              layout: 'chart',
+              groups: [
+                {
+                  alias: 'warehouse',
+                  field: 'warehouse',
+                  type: AggregationGroupType.TERMS,
+                },
+                {
+                  alias: 'status',
+                  field: 'status',
+                  type: AggregationGroupType.TERMS,
+                },
+              ],
+              metrics: [...threeMetrics],
+              chart: {
+                type: 'heatmap',
+                heatmap: { x: 'warehouse', y: 'status', value: 'total' },
+              },
+            }),
+          },
+        ],
+      }),
+      environment: testEnvironment().environment,
+    });
+
+    const barsRuntime = (await engine.open(
+      'bars-total',
+    )) as ViewRuntime<AnalysisViewConfig>;
+    const barsEditor = renderHook(() => useAnalysisEditor(barsRuntime));
+
+    act(() => {
+      barsEditor.result.current.setChartType('funnel');
+    });
+    expect(barsRuntime.getSnapshot().draft.chart.funnel?.stages).toMatchObject({
+      from: 'group',
+      value: 'total',
+    });
+
+    // Switch back to bars, then to unvisited scatter.
+    act(() => {
+      barsEditor.result.current.setChartType('bar');
+    });
+    act(() => {
+      barsEditor.result.current.setChartType('scatter');
+    });
+    const scatter = barsRuntime.getSnapshot().draft.chart.scatter;
+    expect([scatter?.x, scatter?.y]).toContain('total');
+
+    // Two dimensions: heatmap of total switched to unvisited split bars.
+    const heatRuntime = (await engine.open(
+      'heatmap-total',
+    )) as ViewRuntime<AnalysisViewConfig>;
+    const heatEditor = renderHook(() => useAnalysisEditor(heatRuntime));
+    act(() => {
+      heatEditor.result.current.setChartType('bar');
+    });
+    expect(
+      heatRuntime
+        .getSnapshot()
+        .draft.chart.cartesian?.series.map(series => series.metric),
+    ).toEqual(['total']);
+  });
+});
