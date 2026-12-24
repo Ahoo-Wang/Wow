@@ -60,7 +60,7 @@ spring:
 SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 ```
 
-**在 `wow_snapshot_table` 的记录之下被删除的快照表**不会被重新建出：第一条错过它的语句或下一次启动会把它记为已删除，此后它不再对外服务，直到提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`），那会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。
+**在 `wow_snapshot_table` 的记录之下被删除的快照表**不会被重新建出：第一条错过它的语句或下一次启动会把它记为已删除，此后它不再对外服务，直到提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`），那会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。`ddl: none` 下，它不在时查询被拒绝，但不向记录写入任何内容。
 
 **格式。** 每个结构在创建之前先在 `wow_format` 中声明它的格式版本。以另一个版本记录的结构，或者存在却没有记录的结构，都会被拒绝：一个 Wow 构建从不读写它不认识的布局。
 
@@ -227,7 +227,7 @@ synchronous_commit = on
 
 每个节点为它的追加、订阅、定时器和租约持有几个连接，为它的查询持有更多。连接池耗尽时追加就会等待，所以给查询一个单独的连接池：
 
-- 定义第二个 `DataSource` Bean，并把它指定为存储的 `query-data-source`：快照查询和 `events` 查询就从它取连接，绝不会占用追加正在等待的连接。它可以指向只读副本。
+- 定义第二个 `DataSource` Bean，并把它指定为存储的 `query-data-source`：快照查询和 `events` 查询就从它取连接，绝不会占用追加正在等待的连接。它可以指向只读副本。它必须看得见存储的表：存储自己的 `DataSource` 看得见、而它看不见的表（另一个数据库、不含这张表的 `currentSchema`、尚未追上的副本），查询会被拒绝，回答 `wow.query.dataset-unavailable`（409），并点名 `query-data-source`。两者都看不见的表是还没有建出，回答为空。
 - 没有单独的连接池时，查询与追加共用连接池，节点把查询限制在它的四分之一，至少 2 个。追加变慢或等待连接时降低这个上限，恢复后再提高，最多到连接池的一半（[配置项](../reference/configuration#wow-query-adaptive)）。
 
 在调大单个节点的连接池之前，先按数据库核算总连接数：

@@ -62,7 +62,8 @@ internal object ElasticsearchSnapshotTables {
      * Whether [aggregate]'s table in [context] was removed under its record, read only: its record says so, or it has a
      * record and its index is missing. The record is read first, then the index: a first claim makes the index before
      * it writes the record, so an index still missing once its record was read was removed, not yet to be made by a
-     * claim running meanwhile. Asked only of a store that manages its structures.
+     * claim running meanwhile. The queries ask it of every store; the store's own writes and loads ask it, and record
+     * what it finds, only where the store manages its structures ([ElasticsearchSnapshotStore.removedUnder]).
      */
     suspend fun removedUnder(
         client: ElasticsearchAsyncClient,

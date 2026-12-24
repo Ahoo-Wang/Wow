@@ -50,10 +50,13 @@ internal class PostgresQueries(private val store: PostgresStore) : StoreQueries 
  */
 private class PostgresEventQueries(private val store: PostgresStore, options: StoreQueryOptions) : EventStoreQueries {
     private val indexDdl = options.indexDdl
+    private val unseen = PostgresUnseenTables(store)
     private val storages = ConcurrentHashMap<String, PostgresEventQueryStorage>()
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? =
-        storages.computeIfAbsent(key.context) { PostgresEventQueryStorage(store.queryDataSource, it) }.binding(key)
+        storages.computeIfAbsent(key.context) {
+            PostgresEventQueryStorage(store.queryDataSource, it, missed = { type -> unseen.refuse(type, table(type)) })
+        }.binding(key)
 
     override val managesIndexes: Boolean get() = true
 
@@ -123,6 +126,7 @@ private fun publicMethod(target: Any, name: String): Method =
 
 private class PostgresSnapshotQueries(private val store: PostgresStore, options: StoreQueryOptions) : SnapshotStoreQueries {
     private val queryOptions = PostgresQueryOptions(indexDdl = options.indexDdl)
+    private val unseen = PostgresUnseenTables(store)
     private val storages = ConcurrentHashMap<String, PostgresSnapshotQueryStorage>()
 
     private fun storage(context: String) = storages.computeIfAbsent(context) {
@@ -131,18 +135,20 @@ private class PostgresSnapshotQueries(private val store: PostgresStore, options:
             it,
             queryOptions,
             ddlDataSource = store.dataSource,
-            missed = ::refuseRemoved,
+            missed = ::refuseMissed,
         )
     }
 
     /**
-     * Refuses a query that found [type]'s table missing when it was removed under its record, dropped under a running
-     * node: nothing is answered from it. One that does not exist yet is answered as empty.
+     * Refuses a query that found [type]'s table missing when it was removed under its record, whatever the store's
+     * `ddl`, or when the store holds it and the query DataSource does not see it ([PostgresUnseenTables]): nothing is
+     * answered from either. One that does not exist yet is answered as empty.
      */
-    private fun refuseRemoved(type: AggregateType) {
+    private fun refuseMissed(type: AggregateType) {
         if ((store.snapshots(type.context) as? PostgresSnapshotStore)?.missed(type.name) == true) {
             throw QueryDatasetUnavailableException.snapshotsRemoved(type, store.name)
         }
+        unseen.refuse(type, storage(type.context).table(type.name))
     }
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = storage(key.context).binding(key)

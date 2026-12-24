@@ -38,8 +38,9 @@ import me.ahoo.wow.api.annotation.WowSpi
  * removed: a [renew] between the check and the write made the structure and reset the record, which stays served. It
  * serves a removed table no more: a save, a batch's snapshots and a [rewrite] of it write nothing and answer not
  * written, [markStale] answers false, [pending] lists none and a load answers null, so a load reads the log. The record
- * keeps `removed` through every [claim] and [mark]. A store whose structures it does not manage (`ddl: none`) cannot tell, and a
- * structure emptied in place is not missing.
+ * keeps `removed` through every [claim] and [mark]. A store whose structures it does not manage (`ddl: none`) records
+ * nothing it finds missing, and its writes and loads take it as any missing structure; its queries are refused as every
+ * store's are, by the record read alone. A structure emptied in place is not missing.
  */
 @WowSpi
 interface SnapshotRebuildStore {

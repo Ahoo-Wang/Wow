@@ -327,6 +327,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.tck.assumeSupported` | fun | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.assumeBound` | fun | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.QueryIndexManagementSpec` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.RemovedSnapshotTableSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotDateBucketCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotFilterCases` | class | `wow-query-tck` |

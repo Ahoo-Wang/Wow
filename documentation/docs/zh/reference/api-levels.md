@@ -327,6 +327,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.tck.assumeSupported` | fun | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.assumeBound` | fun | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.QueryIndexManagementSpec` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.RemovedSnapshotTableSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotDateBucketCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotFilterCases` | class | `wow-query-tck` |

@@ -52,13 +52,15 @@ curl -X POST "http://<service>/<context>/<aggregate>/wow.snapshot.rebuild-snapsh
 
 存储会先建出聚合类型的快照表（Elasticsearch 索引、PostgreSQL 表、MongoDB 集合），再把这张表记录到 `wow_snapshot_table`，此后不再建它。记录还在而表不在，就是表在记录之下被删除了：它不含日志之前提交的任何内容，所以绝不会以空表对外服务。
 
-- **它的查询被拒绝**，回答 `wow.query.dataset-unavailable`（409），其中写明类型、存储和原因。不会从它回答任何内容。
+- **它的查询被拒绝**，回答 `wow.query.dataset-unavailable`（409），其中写明类型和原因；存储写在节点的日志里。不会从它回答任何内容。
 - **它的加载读日志**，所以这个类型的命令和状态读取照常进行，每次都重放聚合的历史。
 - **不向它写入任何内容。**存储的快照订阅越过这个类型的条目，不停放任何条目：它们属于日志。[重建请求](#snapshots-rebuild-some-on-request)或提高的状态修订号同样不向它写入，也从不把它标记为已重建。
 - **节点记录一条错误**，在启动时和发现这张表被删除时，指名类型、存储，以及提高后能重新填充它的配置项（[见下文](#fill-it-again-raise-its-generation)）。此后这张表的记录对每个节点都标明 `removed`。
 - **把表放回去也不会让它重新对外服务**，无论是从备份还是手工：一旦记录，它就保持删除状态，直到提高它的代数，从日志开头重新填充。
 
-存储在启动后第一次使用这张表时发现它。在运行中的节点上，Elasticsearch 和 PostgreSQL 在第一条错过索引或表的语句处发现，无论先到的是哪一种：写入（此时什么也不写，也不算失败）、查询（此时被拒绝），在 PostgreSQL 上还有加载；两者上错过它的加载都改读日志。不会有聚合因此被搁置，也不会为它建出任何东西。MongoDB 在下一次读取这张表的记录时发现：一轮维护的读取（`wow.snapshot.maintenance-interval`）、一个重建请求的读取，或访问遍历、原地重建的一页所做的读取。在那之前，写入会重新建出集合（MongoDB 对任何写入都会这样做），这个类型的查询回答此后写入的内容。在 MongoDB 上，集合的标记是它的属主索引 `owner_ix`，存储在记录这张表之前与集合一起建出：只删掉 `owner_ix`、保留文档的集合，同样被当作已移除（[MongoDB](./mongodb#the-collections)）。`ddl: none` 下的存储无从判断，也不据此下任何结论；原地清空的表（按查询删除、`TRUNCATE`、`deleteMany`）也不算不在。
+存储在启动后第一次使用这张表时发现它。在运行中的节点上，Elasticsearch 和 PostgreSQL 在第一条错过索引或表的语句处发现，无论先到的是哪一种：写入（此时什么也不写，也不算失败）、查询（此时被拒绝），在 PostgreSQL 上还有加载；两者上错过它的加载都改读日志。不会有聚合因此被搁置，也不会为它建出任何东西。MongoDB 在下一次读取这张表的记录时发现：一轮维护的读取（`wow.snapshot.maintenance-interval`）、一个重建请求的读取，或访问遍历、原地重建的一页所做的读取。在那之前，写入会重新建出集合（MongoDB 对任何写入都会这样做），这个类型的查询回答此后写入的内容。在 MongoDB 上，集合的标记是它的属主索引 `owner_ix`，存储在记录这张表之前与集合一起建出：只删掉 `owner_ix`、保留文档的集合，同样被当作已移除（[MongoDB](./mongodb#the-collections)）。原地清空的表（按查询删除、`TRUNCATE`、`deleteMany`）不算不在。
+
+**`ddl: none` 下**，查询同样被拒绝，但不向记录写入任何内容。在 Elasticsearch 和 PostgreSQL 上，错过索引或表的查询会去读记录；在 MongoDB 上，每个查询执行前都先读记录并查找 `owner_ix`，即主节点上的两次短读，因为那里没有维护轮次去找。写入不会得知：在 Elasticsearch 和 PostgreSQL 上，它们因表不在而失败；在 MongoDB 上，它们会重新建出集合，但不带 `owner_ix`，所以它的查询仍被拒绝。类型第一次认领时就写下记录，不论表是否已建出，所以要在提供它的节点启动之前建好每张快照表，在 MongoDB 上连同它的 `owner_ix`。没有记录的表从未用过，回答为空。
 
 ### 重新填充：提高它的代数 {#fill-it-again-raise-its-generation}
 

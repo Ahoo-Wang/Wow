@@ -145,7 +145,7 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
             store.load(type.ref("tenant", "a")).assert().isNull()
             store.save(snapshot("a", 2, aggregate = type)).assert().isFalse()
             collection.countDocuments().assert().isEqualTo(1L)
-            // Under ddl none the store cannot tell: a record found removed stays so, but none is concluded.
+            // Under ddl none the store concludes nothing: only its queries look, and record nothing.
             val other = AggregateType(context, "other")
             store.claim(other, 1, SnapshotFill.SUBSCRIPTION, lower = false)
             MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)

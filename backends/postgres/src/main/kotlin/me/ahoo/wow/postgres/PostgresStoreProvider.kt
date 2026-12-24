@@ -146,7 +146,7 @@ internal class PostgresStore(
     config: StoreConfig,
     val dataSource: DataSource,
     val queryDataSource: DataSource = dataSource,
-    private val operationTimeout: Duration = PostgresTimeouts.OPERATION,
+    val operationTimeout: Duration = PostgresTimeouts.OPERATION,
     appendTimeout: Duration = PostgresEventLogOptions.DEFAULT_APPEND_TIMEOUT,
 ) : Store(config) {
     private val ddl = config.ddl

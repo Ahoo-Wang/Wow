@@ -359,4 +359,11 @@ object PostgresFormat {
             query.setString(1, table)
             query.executeQuery().use { it.next() }
         }
+
+    /** Whether a statement on [connection] that names [table], quoted, finds it, wherever its search path has it. */
+    internal fun finds(connection: Connection, table: String): Boolean =
+        connection.prepareStatement("SELECT to_regclass(?) IS NOT NULL").use { query ->
+            query.setString(1, table)
+            query.executeQuery().use { it.next() && it.getBoolean(1) }
+        }
 }

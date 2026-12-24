@@ -280,6 +280,17 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         return true
     }
 
+    /**
+     * Whether this table was removed under its record on [connection], read only, as a store that does not manage its
+     * structures (`ddl: none`) asks: its record says so, or it has a record and is missing. The record is read first,
+     * then the table: a first claim makes the table before it writes the record.
+     */
+    fun missingUnder(connection: Connection): Boolean {
+        if (!PostgresFormat.tableExists(connection, TABLES)) return false
+        val recorded = recorded(connection) ?: return false
+        return recorded.removed || !PostgresFormat.finds(connection, snapshot)
+    }
+
     /** The table's record. */
     val table = "SELECT $RECORD FROM $TABLES WHERE structure = ?"
 

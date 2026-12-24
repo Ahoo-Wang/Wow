@@ -48,8 +48,8 @@ Requires a `CommandAuthorizer` allowing the operational system command `wow.snap
 ### 3. Recovering a removed or emptied snapshot table (`generation` renewal)
 
 If a snapshot table/collection/index was dropped while `wow_snapshot_table` still records it:
-- Queries fail closed with `409 wow.query.dataset-unavailable` (never serving empty data).
-- Command loads fall back to log replay; snapshot writes skip the type without parking.
+- Queries fail closed with `409 wow.query.dataset-unavailable` (never serving empty data), under every `ddl`. When the message names `query-data-source` instead, no table was removed: the PostgreSQL `DataSource` the queries read through does not see it, so correct that and raise nothing.
+- Command loads fall back to log replay; snapshot writes skip the type without parking (not under `ddl: none`, where only the queries look).
 - Restoring the table manually does **not** unmark `removed`.
 
 **Recovery procedure (also applies to an emptied table via `TRUNCATE` / `deleteMany`):**
