@@ -40,7 +40,7 @@ import { isPlainObject, type FieldKindRegistry } from '../../filter/index.js';
 import { validateAnalysis } from '../../analysis/index.js';
 import { validateShape } from '../../analysis/validateShape.js';
 import {
-  validateDashboard,
+  validateDashboardInZone,
   type PanelDefinition,
   type PanelReferences,
 } from '../../dashboard/index.js';
@@ -125,12 +125,20 @@ export function admitBoard(
   options: {
     limits: RuntimeLimits;
     definitions: (definitionId: string) => PanelDefinition | null;
+    timeZone?: string;
   },
 ): Issue[] {
-  const said = validateDashboard(config, scope, refs, kinds, {
-    limits: options.limits,
-    lookup: options.definitions,
-  });
+  const said = validateDashboardInZone(
+    config,
+    scope,
+    refs,
+    kinds,
+    {
+      limits: options.limits,
+      lookup: options.definitions,
+    },
+    options.timeZone,
+  );
   const definitionOf = (id: string) => {
     const found = options.definitions(id)?.definition;
     return found?.kind === 'data' && found.analysis ? found : null;

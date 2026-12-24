@@ -196,7 +196,10 @@ describe('view_manage, form tools, and view_run_action edge cases', () => {
       }),
     ).toEqual(expect.objectContaining({ allowed: false }));
     expect(
-      await manage.precheck?.({ action: 'publish_as_system', instanceId: 'x' }),
+      await manage.precheck?.({
+        action: 'publish_as_system',
+        instanceId: 'system:orders:all',
+      }),
     ).toEqual(expect.objectContaining({ allowed: false }));
 
     // Grant createPersonal and save a personal view, then save in place + missing args checks

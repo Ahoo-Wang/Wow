@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type { ViewManagePolicy } from './types.js';
 import type { ManageEffect } from './manageViewConfirm.js';
 
@@ -122,17 +123,47 @@ function resendRefusal(
   }
 }
 
+const PERMISSION_HINT =
+  'The current user lacks permission to create or publish views for that definition; do not retry.';
+
+function createPermissionRefusal(
+  definitionId: string | undefined,
+  audience: 'personal' | 'shared' | 'system',
+  engine: ViewEngine | undefined,
+): EffectRefusal | undefined {
+  if (!definitionId || !engine) return undefined;
+  const perms = engine.permissions(definitionId);
+  if (audience === 'system') {
+    return perms.editSystem
+      ? undefined
+      : {
+          reason: 'Current user lacks editSystem permission.',
+          hint: PERMISSION_HINT,
+        };
+  }
+  const allowed =
+    audience === 'shared' ? perms.createShared : perms.createPersonal;
+  return allowed
+    ? undefined
+    : {
+        reason: `Current user lacks permission to create ${audience} views.`,
+        hint: PERMISSION_HINT,
+      };
+}
+
 /**
  * Why the policy refuses `effect` by what it writes: the stored audience of
  * the view it renames, deletes or moves, of the board a view is added to,
- * of what a pending write sends again; and a default set to a view of
- * another definition, which the engine would never read. `undefined` when
- * it is allowed; the arguments' own checks (`checkPolicyAndPermissions`)
- * stay in front of it.
+ * of what a pending write sends again; creation permissions judged against
+ * the definition of the new view; and a default set to a view of another
+ * definition, which the engine would never read. `undefined` when it is
+ * allowed; the arguments' own checks (`checkPolicyAndPermissions`) stay in
+ * front of it.
  */
 export function effectRefusal(
   effect: ManageEffect,
   policy: ViewManagePolicy,
+  engine?: ViewEngine,
 ): EffectRefusal | undefined {
   const scope = effect.view?.scope;
   switch (effect.action) {
@@ -151,6 +182,24 @@ export function effectRefusal(
         effect.board?.scope,
         policy,
         `Adding a view to a ${effect.board?.scope} dashboard`,
+      );
+    case 'publish_as_system':
+      return createPermissionRefusal(
+        effect.view?.definitionId,
+        'system',
+        engine,
+      );
+    case 'duplicate':
+      return createPermissionRefusal(
+        effect.view?.definitionId ?? effect.panel?.definitionId,
+        effect.audience ?? 'personal',
+        engine,
+      );
+    case 'save_owned_view':
+      return createPermissionRefusal(
+        effect.panel?.definitionId,
+        effect.audience ?? 'personal',
+        engine,
       );
     case 'set_default':
       return effect.view &&

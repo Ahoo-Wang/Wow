@@ -20,8 +20,7 @@ import type { ViewToolRegistry } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
 import {
   hasFormValue,
-  isFormPathDeclaredSensitive,
-  isSensitiveFormField,
+  isSensitiveFieldOnForm,
   redactFormValue,
 } from './redact.js';
 import {
@@ -129,9 +128,7 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
       const fields = snap.fields
         .filter(field => includeHidden || field.visible)
         .map(field => {
-          const sensitive =
-            isSensitiveFormField(field) ||
-            isFormPathDeclaredSensitive(field.path, snap.sensitivePaths);
+          const sensitive = isSensitiveFieldOnForm(field, snap.sensitivePaths);
           const rawValue = snap.values[field.path];
           const hasValue = hasFormValue(rawValue);
           const nested = sensitive
@@ -173,11 +170,7 @@ export function createFormInspectTool(deps: InspectFormDeps): WowTool {
         });
 
       const sensitiveFieldPaths = snap.fields
-        .filter(
-          field =>
-            isSensitiveFormField(field) ||
-            isFormPathDeclaredSensitive(field.path, snap.sensitivePaths),
-        )
+        .filter(field => isSensitiveFieldOnForm(field, snap.sensitivePaths))
         .map(field => field.path);
       const hasSensitiveFields = sensitiveFieldPaths.length > 0;
       const submitBlockReasons: string[] = [];

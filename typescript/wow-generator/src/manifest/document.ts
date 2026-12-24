@@ -15,7 +15,6 @@ import type {
   AggregateManifest,
   CommandManifest,
   ContextManifest,
-  ErrorManifest,
   EventManifest,
   Manifest,
 } from '@ahoo-wang/wow-client';
@@ -40,9 +39,6 @@ export type ManifestCommand = CommandManifest;
 
 /** An event of an aggregate. */
 export type ManifestEvent = EventManifest;
-
-/** An error code of the Manifest. */
-export type ManifestError = ErrorManifest;
 
 /** A JSON Schema 2020-12 of `$defs`, as the Manifest writes them. */
 export type JsonSchema = Readonly<Record<string, unknown>>;

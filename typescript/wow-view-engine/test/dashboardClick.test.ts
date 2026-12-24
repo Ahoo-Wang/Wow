@@ -47,7 +47,10 @@ import {
   type PanelClick,
 } from '../src/index.js';
 import { analysisConfig, dashboardConfig, recordConfig } from './fixtures.js';
-import { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationDateUnit,
+  AggregationGroupType,
+} from '@ahoo-wang/wow-client/dsl';
 
 const region: DashboardField = {
   name: 'region',
@@ -403,6 +406,85 @@ describe('a click that opens another board (D23 Q17)', () => {
         [{ name: 'amount', label: 'Amount', kind: 'number' }],
       ),
     ).toEqual([]);
+  });
+
+  it('offers a one-day filter only a day bucket in the board’s zone, and warns on wider buckets (#10620)', () => {
+    const dayFilter: DashboardField = {
+      name: 'day',
+      label: 'Day',
+      kind: 'datetime',
+      oneDay: true,
+    };
+    const byDay = {
+      field: 'createdAt',
+      type: AggregationGroupType.DATE_HISTOGRAM,
+      unit: AggregationDateUnit.DAY,
+    };
+    const byMonth = {
+      field: 'createdAt',
+      type: AggregationGroupType.DATE_HISTOGRAM,
+      unit: AggregationDateUnit.MONTH,
+    };
+    const byHour = {
+      field: 'createdAt',
+      type: AggregationGroupType.DATE_HISTOGRAM,
+      unit: AggregationDateUnit.HOUR,
+    };
+    const byDayUtc = { ...byDay, timeZone: 'UTC' };
+
+    expect(boardValueChoices(dayFilter, [byDay], fields)).toEqual([byDay]);
+    expect(boardValueChoices(dayFilter, [byMonth], fields)).toEqual([]);
+    expect(boardValueChoices(dayFilter, [byHour], fields)).toEqual([]);
+    expect(boardValueChoices(dayFilter, [byDayUtc], fields)).toEqual([]);
+    expect(boardValueChoices(dayFilter, [byDayUtc], fields, 'UTC')).toEqual([
+      byDayUtc,
+    ]);
+    expect(
+      boardValueChoices(dayFilter, [byDayUtc], fields, 'Asia/Shanghai'),
+    ).toEqual([]);
+
+    expect(
+      judged({ day: { dimension: 'createdAt' } }, regional([dayFilter]), [
+        byDay,
+      ]),
+    ).toEqual([]);
+    expect(
+      judged({ day: { dimension: 'createdAt' } }, regional([dayFilter]), [
+        byMonth,
+      ]),
+    ).toEqual(['dashboard.click.board-filter-mismatch:warning']);
+    expect(
+      judged({ day: { dimension: 'createdAt' } }, regional([dayFilter]), [
+        byDayUtc,
+      ]),
+    ).toEqual(['dashboard.click.board-filter-mismatch:warning']);
+
+    expect(
+      crossFilterChoices(
+        [dayFilter],
+        {
+          id: 'p',
+          kind: 'view',
+          instanceId: 'by-day',
+          bindings: [{ dashboardField: 'day', panelField: 'createdAt' }],
+          layout: { x: 0, y: 0, w: 8, h: 4 },
+        },
+        [byMonth],
+      ),
+    ).toEqual([]);
+    expect(
+      crossFilterChoices(
+        [dayFilter],
+        {
+          id: 'p',
+          kind: 'view',
+          instanceId: 'by-day',
+          bindings: [{ dashboardField: 'day', panelField: 'createdAt' }],
+          layout: { x: 0, y: 0, w: 8, h: 4 },
+        },
+        [byDay],
+      ).map(choice => choice.filter.name),
+    ).toEqual(['day']);
   });
 
   it('says nothing of a mapping that holds, and judges only the panel before the board is read', () => {

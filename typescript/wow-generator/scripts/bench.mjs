@@ -25,8 +25,8 @@
  * generates into a fresh temporary directory whose tsconfig includes only the
  * output. A phase starts at the log line that announces it, whichever method
  * of the logger carries that line, so the phases survive a change to the
- * logger's shape; one no longer announced is left out of the table and its
- * time goes to the phase before it.
+ * logger's shape; the script fails if any expected phase is never announced so
+ * renamed or removed log lines are caught immediately.
  *
  * Load on the machine skews the numbers; the report prints the load average
  * so two reports can be compared fairly.
@@ -52,16 +52,26 @@ const DEFAULT_SPECS = [
 ];
 
 /** The log lines that open each phase, in the order the pipeline runs them. */
-const PHASES = [
+export const PHASES = [
   ['configuration', /^Reading configuration/],
-  ['parse', /^Parsing OpenAPI specification/],
-  ['Wow model', /^Resolving bounded context aggregates/],
-  ['analysis', /^Analysing the document/],
+  ['parse', /^Parsing the input document/],
+  ['analysis', /^Analysing the (?:document|Manifest)/],
   ['emit modules', /^Writing generated modules/],
   ['index files', /^Generating index files/],
   ['format, imports, verify', /^Optimizing source files/],
   ['save', /^Saving project to disk/],
 ];
+
+/** Fails when any expected phase in `phases` was never announced in `marks`. */
+export function assertAllPhasesSeen(marks, phases = PHASES) {
+  const seen = new Set(marks.map(([name]) => name));
+  const missing = phases.map(([name]) => name).filter(name => !seen.has(name));
+  if (missing.length > 0) {
+    throw new Error(
+      `Benchmark missed expected phase(s): ${missing.join(', ')}. Update PHASES in scripts/bench.mjs or restore the log line in src/.`,
+    );
+  }
+}
 
 /** Times one spec in this process and prints the result as JSON. */
 async function measure(spec) {
@@ -132,6 +142,7 @@ async function measure(spec) {
     const result = await generator.generate();
     const end = performance.now();
     const cpu = process.cpuUsage(cpuStart);
+    assertAllPhasesSeen(marks);
     const lines = result.files.reduce(
       (sum, file) => sum + readFileSync(file, 'utf8').split('\n').length - 1,
       0,
@@ -184,29 +195,34 @@ function report(results) {
   }
 }
 
-const args = process.argv.slice(2);
-if (args[0] === '--measure') {
-  process.stdout.write(JSON.stringify(await measure(resolve(args[1]))));
-} else {
-  const json = args.includes('--json');
-  const specs = args.filter(arg => !arg.startsWith('--'));
-  const paths =
-    specs.length > 0
-      ? specs.map(spec => resolve(spec))
-      : DEFAULT_SPECS.map(spec => resolve(PACKAGE_ROOT, spec));
-  const results = paths.map(spec =>
-    JSON.parse(
-      execFileSync(
-        process.execPath,
-        [fileURLToPath(import.meta.url), '--measure', spec],
-        {
-          encoding: 'utf8',
-          maxBuffer: 16 * 1024 * 1024,
-          stdio: ['ignore', 'pipe', 'inherit'],
-        },
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  const args = process.argv.slice(2);
+  if (args[0] === '--measure') {
+    process.stdout.write(JSON.stringify(await measure(resolve(args[1]))));
+  } else {
+    const json = args.includes('--json');
+    const specs = args.filter(arg => !arg.startsWith('--'));
+    const paths =
+      specs.length > 0
+        ? specs.map(spec => resolve(spec))
+        : DEFAULT_SPECS.map(spec => resolve(PACKAGE_ROOT, spec));
+    const results = paths.map(spec =>
+      JSON.parse(
+        execFileSync(
+          process.execPath,
+          [fileURLToPath(import.meta.url), '--measure', spec],
+          {
+            encoding: 'utf8',
+            maxBuffer: 16 * 1024 * 1024,
+            stdio: ['ignore', 'pipe', 'inherit'],
+          },
+        ),
       ),
-    ),
-  );
-  if (json) console.log(JSON.stringify(results, null, 2));
-  else report(results);
+    );
+    if (json) console.log(JSON.stringify(results, null, 2));
+    else report(results);
+  }
 }

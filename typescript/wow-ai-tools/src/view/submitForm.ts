@@ -33,7 +33,7 @@ import {
   type BudgetShrinkStep,
   DEFAULT_MAX_OUTPUT_BYTES,
 } from '../core/budget.js';
-import { isSensitiveFormField, redactSensitiveValues } from './redact.js';
+import { isSensitiveFieldOnForm, redactSensitiveValues } from './redact.js';
 import { sentOf, shownSubmit } from './submitFormShown.js';
 import {
   ABORTED_HINT,
@@ -175,7 +175,11 @@ async function evaluateSubmitGates(
       hint: 'Destructive form submission is disabled by submitPolicy.allowDestructive; ask the user to submit manually.',
     };
   }
-  if (snap.fields.some(isSensitiveFormField)) {
+  if (
+    snap.fields.some(field =>
+      isSensitiveFieldOnForm(field, snap.sensitivePaths),
+    )
+  ) {
     return {
       ok: false,
       code: 'forbidden',
@@ -282,7 +286,7 @@ function redactSensitiveJson(
   const sensitivePaths = [
     ...(snap.sensitivePaths ?? []),
     ...snap.fields
-      .filter(field => isSensitiveFormField(field))
+      .filter(field => isSensitiveFieldOnForm(field, snap.sensitivePaths))
       .map(field => field.path),
     // A field's own declared paths, under the field or written whole.
     ...snap.fields.flatMap(field =>
@@ -426,7 +430,11 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
         const snap = handle.snapshot();
         // A form with a secret field is never submitted by tools: it is not
         // offered for confirmation either.
-        if (snap.fields.some(isSensitiveFormField)) {
+        if (
+          snap.fields.some(field =>
+            isSensitiveFieldOnForm(field, snap.sensitivePaths),
+          )
+        ) {
           return {
             ok: false,
             code: 'forbidden',

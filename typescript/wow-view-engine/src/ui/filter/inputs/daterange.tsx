@@ -11,12 +11,14 @@
  * limitations under the License.
  */
 
-import { zonedDay, zonedTime } from '../../../analysis/index.js';
+import { zonedDay, zonedParts, zonedTime } from '../../../analysis/index.js';
+import { hostTimeZone } from '../../../analysis/timeAxis.js';
 import { CalendarIcon } from 'lucide-react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DateRange } from 'react-day-picker';
 import type { FilterValue } from '../../../model/index.js';
 import {
+  isValidTimeZone,
   writeValue,
   type AbsoluteDateTimeValue,
 } from '../../../filter/index.js';
@@ -25,6 +27,7 @@ import { SurfaceCalendar } from './calendar.js';
 import { TimeOfDay } from './time.js';
 import { Popover, PopoverTrigger } from '../../components/popover.js';
 import { PopoverContent } from '../../kit/popups.js';
+import { onItsClock } from '../../kit/displayTime.js';
 import { useViewMessages } from '../../kit/MessagesProvider.js';
 import {
   displayValue,
@@ -67,16 +70,29 @@ export function AbsoluteDate({
   oneDay?: boolean;
 }) {
   const messages = useViewMessages();
-  const display = useSurfaceDisplay();
+  const surface = useSurfaceDisplay();
+  // The kernel reads a bound without an offset, which is what `put` writes,
+  // in the zone the condition names and in the surface's only without one
+  // (`resolveDateTimeRange`). So both ends are shown in that zone as well:
+  // shown on the surface's clock, an edit moved them by the hours between
+  // the two zones (#10673). A zone nobody knows is the validator's to
+  // refuse; the condition is still drawn, for it to be put right.
+  const display =
+    value.timeZone !== undefined && isValidTimeZone(value.timeZone)
+      ? { ...surface, timeZone: value.timeZone }
+      : surface;
   const blank = messages.label('label.date.pick');
   const from = readBound(value.from, withTime, display.timeZone);
   const to = readBound(value.to, withTime, display.timeZone);
 
   /**
-   * One submission for the whole control: whichever half moved, the leaf is
-   * rewritten from both. A bound with no day is no bound — a calendar with
-   * nothing left on it blanks the leaf rather than leaving the pill asking
-   * something the user has just taken back.
+   * One submission for the whole control, whichever half moved. An end whose
+   * day and time are the ones read stays as it is stored: a wall clock cannot
+   * say which of the two it was in the hour a clock set back reads twice, so
+   * written back from the boxes it moved by that hour, and the button read
+   * the same. A bound with no day is no bound — a calendar with nothing left
+   * on it blanks the leaf rather than leaving the pill asking something the
+   * user has just taken back.
    */
   const put = (next: { from?: DayTime; to?: DayTime }) => {
     const start = next.from ?? from;
@@ -88,14 +104,17 @@ export function AbsoluteDate({
     onChange(
       writeValue(
         range
-          ? {
-              ...value,
-              from: storeBound(start),
-              to: end.day === '' ? undefined : storeBound(end),
-            }
+          ? onOneClock(
+              {
+                ...value,
+                from: storeBound(start, from, value.from),
+                to: end.day === '' ? undefined : storeBound(end, to, value.to),
+              },
+              display.timeZone,
+            )
           : oneDay
             ? { ...value, from: storeBound(start), to: storeBound(start) }
-            : { ...value, from: storeBound(start) },
+            : { ...value, from: storeBound(start, from, value.from) },
       ),
     );
   };
@@ -142,11 +161,15 @@ export function AbsoluteDate({
   const opensOn = range ? (days.from ?? days.to) : day;
   // What the trigger shows. A range of one day is that day: 「9月21日 –
   // 9月21日」 said it twice, and read as a span.
-  const shown =
+  const shown = onItsClock(
     formatDate(value.from, withTime, blank, display) +
-    (range && !(value.from !== '' && value.to === value.from)
-      ? ` – ${formatDate(value.to, withTime, blank, display)}`
-      : '');
+      (range && !(value.from !== '' && value.to === value.from)
+        ? ` – ${formatDate(value.to, withTime, blank, display)}`
+        : ''),
+    value.from,
+    display.timeZone,
+    surface,
+  );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -222,16 +245,23 @@ export function AbsoluteDate({
 interface DayTime {
   /** `2026-01-31`, or `''` while nothing is picked. */
   day: string;
-  /** `15:30`, or `''` when the bound names only a day — to the minute. */
+  /**
+   * `15:30`, or `''` when the bound names only a day. The boxes show the
+   * hour and the minute, and a time typed in them ends there; until one is
+   * typed, the seconds that are stored stay on it (`23:59:59.999`), so a
+   * change of the day leaves them be (#9962).
+   */
   time: string;
 }
 
 /**
  * A day and a time with no offset: `2026-01-31`, `2026-01-31T15:30`,
- * `2026-01-31T15:30:00`. Its dashes sit between the date's fields, never
- * before a trailing `HH:mm`, so it is never an offset.
+ * `2026-01-31T15:30:00.250`. Its dashes sit between the date's fields, never
+ * before a trailing `HH:mm`, so it is never an offset. Seconds of zero say
+ * nothing the minute does not, and are not read.
  */
-const WALL_CLOCK = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2}))?)?$/;
+const WALL_CLOCK =
+  /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::00(?:\.0+)?|(:\d{2}(?:\.\d+)?))?)?$/;
 
 /**
  * A stored bound as the controls read it.
@@ -239,8 +269,9 @@ const WALL_CLOCK = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2}))?)?$/;
  * A wall-clock string is taken field by field: `new Date('2026-01-31')`
  * reads it as UTC midnight, which west of Greenwich is the evening of the
  * 30th. An instant that names its own offset — what this editor used to
- * store, and what a host's own config may hold — is shown on the local
- * clock, so the day and the time are the ones the user sees beside it.
+ * store, what a press on a chart's date writes, and what a host's own config
+ * may hold — is shown on the clock of `zone`, so the day and the time are the
+ * ones the user sees beside it.
  *
  * A field that carries no time of day has none whatever its stored string
  * says: there is no control for it, so keeping one would write it back
@@ -257,40 +288,69 @@ export function readBound(
   const read = wall
     ? {
         day: wall[1],
-        time: wall[2] ?? '',
+        time: `${wall[2] ?? ''}${wall[3] ?? ''}`,
       }
     : instantAt(text, zone);
   return withTime ? read : { day: read.day, time: '' };
 }
 
 /**
- * An instant that names its own offset, on the surface's clock — the zone
- * the trigger beside it reads the same instant in (`formatDate`). Read on
- * the browser's, a view pinned to `Asia/Shanghai` showed a London reader
- * the London hour in the boxes and the Shanghai hour on the trigger, and a
- * time edited there went back as a Shanghai wall clock eight hours off
- * (R2-103). Without a zone of its own the surface's clock is the browser's.
+ * An instant that names its own offset, on the clock of the condition's own
+ * zone or else the surface's — the zone the trigger beside it reads the same
+ * instant in (`formatDate`). Read on the browser's, a view pinned to
+ * `Asia/Shanghai` showed a London reader the London hour in the boxes and
+ * the Shanghai hour on the trigger, and a time edited there went back as a
+ * Shanghai wall clock eight hours off (R2-103). Without a zone of its own
+ * the surface's clock is the browser's.
  */
-function instantAt(text: string, zone: string | undefined): DayTime {
+function instantAt(text: string, zone = hostTimeZone()): DayTime {
   const parsed = new Date(text);
-  if (Number.isNaN(parsed.getTime())) return { day: '', time: '' };
-  if (zone === undefined) return { day: dayOf(parsed), time: timeOf(parsed) };
   const ms = parsed.getTime();
-  return { day: zonedDay(ms, zone), time: zonedTime(ms, zone) };
+  if (Number.isNaN(ms)) return { day: '', time: '' };
+  const minute = zonedTime(ms, zone);
+  const past = `${pad(zonedParts(ms, zone).second)}.${pad(parsed.getMilliseconds(), 3)}`;
+  return {
+    day: zonedDay(ms, zone),
+    time: past === '00.000' ? minute : `${minute}:${past}`,
+  };
 }
 
 /**
  * A bound as stored: the day the user pointed at, and the time beside it
  * when one was given, both from the local calendar fields and with no
  * offset. It names a time on a clock rather than a moment, which is what
- * lets the kernel resolve it in the runtime's or the condition's zone.
+ * lets the kernel resolve it in the runtime's or the condition's zone. A time
+ * still the one `read` from `stored`, on the same day, is `stored` itself; a
+ * bound that shows no time is its day, whatever time is stored.
  *
  * `toISOString()` pinned local midnight to UTC with a `Z`, which the kernel
  * rightly takes as one fixed moment — no zone ever applied, no interval
  * reading for an empty time, and a range's last day fell off the end.
  */
-function storeBound(bound: DayTime): string {
-  return bound.time === '' ? bound.day : `${bound.day}T${bound.time}`;
+function storeBound(bound: DayTime, read?: DayTime, stored?: string): string {
+  if (bound.time === '') return bound.day;
+  return stored && bound.day === read?.day && bound.time === read.time
+    ? stored
+    : `${bound.day}T${bound.time}`;
+}
+
+/**
+ * A range whose one end is an instant, kept as stored, and whose other is a
+ * time on a clock, with the `zone` its boxes were read in beside them where it
+ * named none. An instant is one moment for everybody: with the other end on
+ * each reader's own clock, the range was of another length for each of them,
+ * and turned around for some.
+ */
+function onOneClock(
+  value: AbsoluteDateTimeValue,
+  zone = hostTimeZone(),
+): AbsoluteDateTimeValue {
+  const { from, to, timeZone } = value;
+  return timeZone === undefined &&
+    to !== undefined &&
+    WALL_CLOCK.test(from) !== WALL_CLOCK.test(to)
+    ? { ...value, timeZone: zone }
+    : value;
 }
 
 /** A stored day as the `Date` the calendar selects by. */
@@ -305,12 +365,8 @@ function dayOf(date?: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function timeOf(date: Date): string {
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function pad(part: number): string {
-  return String(part).padStart(2, '0');
+function pad(part: number, digits = 2): string {
+  return String(part).padStart(digits, '0');
 }
 
 /**
@@ -323,8 +379,9 @@ function pad(part: number): string {
  * and the table cell beside it — a view pinned to `Asia/Shanghai` showed a
  * London reader the London hour of the moment they had just picked in
  * Shanghai. `displayValue` is the one rule for both shapes stored here: an
- * instant reads in the surface's zone, and a bare `2026-01-31` reads as the
- * 31st on every clock there is.
+ * instant reads in the zone the boxes read it in, as the applied bar reads
+ * it (`FilterSummaryValue`), and a bare `2026-01-31` reads as the 31st on
+ * every clock there is.
  */
 function formatDate(
   stored: string | undefined,

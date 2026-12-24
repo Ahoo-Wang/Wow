@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-import { upperSnakeCase } from '../naming/naming';
 import { compareNames } from '../naming/order';
 import {
   isObject,
@@ -183,7 +182,6 @@ export function analyzeManifest(document: ManifestDocument): {
     }));
   return {
     model: {
-      ...(manifest.service?.name ? { service: manifest.service.name } : {}),
       ...requiresOf(manifest.requires),
       types: typeModels,
       contexts: contextModels,
@@ -355,7 +353,6 @@ function contextModel(
     ...requiresOf(context.requires),
     ...(context.description ? { description: context.description } : {}),
     typeName: contextTypeName(context),
-    constantName: upperSnakeCase(context.name),
     directory: contextDirectory(context),
     errors: (context.errors ?? []).map(error => ({
       code: error.code,

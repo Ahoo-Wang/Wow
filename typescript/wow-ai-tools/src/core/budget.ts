@@ -232,7 +232,6 @@ function shrinkLargeArrays<T extends ToolJsonObject>(
             [key]: {
               ...record,
               rows: nextRows,
-              rowCount: nextRows.length,
               truncated: true,
             },
           };

@@ -37,6 +37,7 @@ import {
 } from '../model/index.js';
 import { boxSet, type FiveNumbers } from './boxplot.js';
 import { ohlcSet, type Ohlc } from './candlestick.js';
+import { isCarriedSeries } from './familyCarry.js';
 import { chartLevels } from './hierarchy.js';
 import { profileAxes } from './profiles.js';
 
@@ -125,9 +126,11 @@ export function cartesianSlots(
   );
   // What the spec draws now, minus any metric the shape no longer has. The
   // pivot that narrowed it is the one thing that reopens it: that narrowing
-  // was the shape's doing, not a choice anyone made.
+  // was the shape's doing, not a choice anyone made. A placeholder series
+  // seeded by `switchChartType` for a family never visited opens the same way
+  // when unsplit, while an explicit `series` merged over it stays intact.
   const named =
-    spec?.splitBy === undefined
+    spec?.splitBy === undefined && !isCarriedSeries(spec?.series)
       ? (spec?.series ?? [])
           .map(series => series.metric)
           .filter(metric => shape.quantities.includes(metric))

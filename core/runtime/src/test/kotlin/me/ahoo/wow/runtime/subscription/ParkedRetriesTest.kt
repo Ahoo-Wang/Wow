@@ -133,8 +133,10 @@ class ParkedRetriesTest {
             parked()!!.let { it.nextAttemptAt.assert().isEqualTo(it.failedAt + 1_000) }
 
             clock.advance(1.seconds)
-            eventually { attempts.get() == 2 && parked()?.retries == 1 }
+            // Claimed, and parked anew: the scans schedule the next one only from then on.
+            eventually { attempts.get() == 2 && parked()?.failedAt == clock.millis() }
             val first = parked()!!
+            first.retries.assert().isEqualTo(1)
             first.lastRetryAt.assert().isEqualTo(clock.millis())
             first.nextRetryAt(spec).assert().isEqualTo(clock.millis() + 2_000)
 
@@ -349,6 +351,35 @@ class ParkedRetriesTest {
             eventually { attempts.get() == 2 && parked()?.retries == 1 }
             changing.armed.get().assert().isFalse()
             parked()!!.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
+            runtime.stop()
+        }
+
+    @Test
+    fun `an entry held back between a scan's read and its claim puts neither a retry nor a request off`(): Unit =
+        runBlocking {
+            failures.set(2)
+            // As a steady stream of the parked aggregate's entries does: each read is behind by the time it is claimed at.
+            val holding = object : FailureLedger by ledger {
+                override suspend fun due(
+                    subscription: SubscriptionId,
+                    partitions: Collection<Int>,
+                    now: Long,
+                    after: DueCursor?,
+                    limit: Int,
+                ): List<ParkedAggregate> = ledger.due(subscription, partitions, now, after, limit).onEach {
+                    ledger.amend(it.subscription, it.ref, ParkedAmendment.Hold)
+                }
+            }
+            val runtime = runtime(ledger = holding)
+            parkX(runtime)
+            clock.advance(1.seconds)
+            // Claimed, and parked anew at its own failure time: a request made before that would go with the one before.
+            eventually { attempts.get() == 2 && parked()?.failedAt == clock.millis() }
+            parked()!!.retries.assert().isEqualTo(1)
+
+            ledger.amend(SubscriptionId("shop", NAME), cart("x"), ParkedAmendment.Request(LedgerRequest.RETRY))
+            eventually { parked() == null }
+            attempts.get().assert().isEqualTo(3)
             runtime.stop()
         }
 

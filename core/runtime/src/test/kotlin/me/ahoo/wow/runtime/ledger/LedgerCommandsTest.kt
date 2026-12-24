@@ -77,8 +77,10 @@ class LedgerCommandsTest {
             ref: AggregateRef,
             partition: Int,
             parking: Long?,
+            revision: Long?,
         ): ParkedAggregate? =
-            inner.resolve(subscription, ref, partition, parking).also { if (scanOnResolve.get()) publisher.scan() }
+            inner.resolve(subscription, ref, partition, parking, revision)
+                .also { if (scanOnResolve.get()) publisher.scan() }
     }
 
     private val failing = AtomicBoolean(true)

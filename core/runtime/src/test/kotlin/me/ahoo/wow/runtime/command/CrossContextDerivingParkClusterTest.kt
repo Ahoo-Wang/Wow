@@ -45,6 +45,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
@@ -74,10 +75,19 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
             ref: AggregateRef,
             partition: Int,
             parking: Long?,
-        ): ParkedAggregate? = inner.resolve(subscription, ref, partition, parking).also { removed ->
+            revision: Long?,
+        ): ParkedAggregate? = inner.resolve(subscription, ref, partition, parking, revision).also { removed ->
             if (subscription == SAGA_SUBSCRIPTION) resolved?.complete(removed)
         }
+
+        override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean =
+            inner.repark(entry, from, parking).also {
+                if (it && entry.subscription == SAGA_SUBSCRIPTION) parkedAnew.incrementAndGet()
+            }
     }
+
+    /** How many times an order was parked anew in place of the parking there, as a rejection read elsewhere does. */
+    private val parkedAnew = AtomicInteger()
     private val backends = BackendFactory { context -> salesBackends.backends(context).copyWith(ledger = ledger) }
 
     /** Every `(order, version)` handled by the order saga across both sales nodes, in handling order. */
@@ -268,10 +278,11 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
         val first = parked(order)!!
         holdV2.set(true)
         resolved = CompletableDeferred()
-        // Resolved by hand: the holder still holds version 2 back, and replays the parking from version 1.
+        val anew = parkedAnew.get()
+        // Resolved by hand: the holder still holds version 2 back, and replays the parking, put back, from version 1.
         inner.resolveAnywhere(SAGA_SUBSCRIPTION, order)!!.failedAt.assert().isEqualTo(first.failedAt)
         v2Entered.await()
-        eventually { parked(order) != null }
+        eventually { parkedAnew.get() > anew }
         releaseV2.complete(Unit)
 
         resolved!!.await().assert().isNull()

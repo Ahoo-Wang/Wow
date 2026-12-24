@@ -16,10 +16,8 @@ package me.ahoo.wow.runtime.source
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FunctionKind
-import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
-import me.ahoo.wow.runtime.subscription.ParkedRetryRun
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -69,47 +67,41 @@ class TopicRetryWalkTest : TopicSubscriptionsFixtures() {
         }
 
     @Test
-    fun `a replay of a parking resolved elsewhere that the topic no longer retains is cleared and said so`(): Unit =
+    fun `a parking resolved elsewhere that the topic no longer retains stays parked, to be skipped (#10760)`(): Unit =
         runBlocking {
-            val told = LoggedEvents.of<ParkedRetryRun>()
-            try {
-                failing = "o-1" to 1
-                val subscriptions = TopicSubscriptions(
-                    service = SERVICE,
-                    topic = ORDER_TOPIC,
-                    node = "node-1",
-                    addressOf = { "node-1.internal:9090" },
-                    source = topics,
-                    checkpoints = checkpoints,
-                    leases = leases,
-                    ledger = ledger,
-                    subscriptions = listOf(board),
-                    options = testOptions().copyWith(parked = ParkedRetryOptions(scanInterval = 10.milliseconds)),
-                    cluster = fastOptions(),
-                ).also {
-                    started += it
-                    it.start()
-                    it.awaitStarted()
-                }
-                // o-1 v1 alone: nothing is held back yet, so no scan can check the parking before its entry goes.
-                topics.publish(orderRecord("o-1", 1))
-                eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
-                failing = null
-                // Retention dropped where it is parked; then its entry is resolved behind its worker.
-                topics.retain(ORDER_TOPIC, partitionOf("o-1"), 1)
-                ledger.resolveAnywhere(BOARD_ID, order("o-1"))
-                // o-1 v2 held back: the next scan finds the entry gone, and the replay cannot read the parking.
-                topics.publish(orderRecord("o-1", 2))
-                eventually { told.messages.any { "cannot be read again" in it } }
-                topics.publish(orderRecord("o-1", 3))
-                eventually { handled.versionsOf("o-1").isNotEmpty() }
-
-                handled.versionsOf("o-1").assert().containsExactly(3)
-                told.messages.single { "cannot be read again" in it }.assert()
-                    .contains("Board.onOrder").contains("resolved elsewhere").contains("are not handled")
-                subscriptions.runtime.assert().isNotNull()
-            } finally {
-                told.close()
+            failing = "o-1" to 1
+            val subscriptions = TopicSubscriptions(
+                service = SERVICE,
+                topic = ORDER_TOPIC,
+                node = "node-1",
+                addressOf = { "node-1.internal:9090" },
+                source = topics,
+                checkpoints = checkpoints,
+                leases = leases,
+                ledger = ledger,
+                subscriptions = listOf(board),
+                options = testOptions().copyWith(parked = ParkedRetryOptions(scanInterval = 10.milliseconds)),
+                cluster = fastOptions(),
+            ).also {
+                started += it
+                it.start()
+                it.awaitStarted()
             }
+            topics.publish(orderRecord("o-1", 1))
+            eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
+            failing = null
+            // Retention dropped where it is parked; then its entry is resolved behind its worker.
+            topics.retain(ORDER_TOPIC, partitionOf("o-1"), 1)
+            ledger.resolveAnywhere(BOARD_ID, order("o-1"))
+            // o-1 v2 held back: parked again with v1, which the replay cannot read. Nobody knows whether it was handled.
+            topics.publish(orderRecord("o-1", 2))
+            eventually { ledger.parked(BOARD_ID, order("o-1"))?.skipOnly == true }
+            ledger.parked(BOARD_ID, order("o-1"))!!.fromVersion.assert().isEqualTo(1)
+            handled.versionsOf("o-1").assert().isEmpty()
+
+            eventually { subscriptions.skip(BOARD, order("o-1")) }
+            topics.publish(orderRecord("o-1", 3))
+            eventually { handled.versionsOf("o-1").isNotEmpty() }
+            handled.versionsOf("o-1").assert().containsExactly(3)
         }
 }

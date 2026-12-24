@@ -32,6 +32,7 @@ import {
   type ViewInstance,
   type ViewRuntime,
 } from '../src/index.js';
+import { drawnAnalysis } from '../src/analysis/drawnChart.js';
 import { AUTO_APPLY_DELAY_MS } from '../src/runtime/autoApply.js';
 import {
   useAnalysisEditor,
@@ -901,5 +902,315 @@ describe('replacing a funnel stage dimension', () => {
       { wh: 'BJ', orders: 3 },
     ]);
     expect(projected.chart).toEqual({ type: 'funnel', stages: [] });
+  });
+
+  it('keeps a calendar drawn over daily rows when the draft changes the same alias to month before Apply (#10782)', async () => {
+    const def = dailyOrdersDefinition();
+    const source = testSource();
+    const engine = new ViewEngine({
+      resources: resourcesOf([def], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'cal-day',
+            definitionId: def.id,
+            title: 'Orders by day',
+            scope: 'personal',
+            revision: '1',
+            config: analysisConfig({
+              layout: 'chart',
+              groups: [
+                {
+                  alias: 'day',
+                  field: 'createdAt',
+                  type: AggregationGroupType.DATE_HISTOGRAM,
+                  unit: AggregationDateUnit.DAY,
+                },
+              ],
+              metrics: [{ type: AggregationMetricType.COUNT, alias: 'orders' }],
+              chart: {
+                type: 'calendar',
+                calendar: { date: 'day', value: 'orders' },
+              },
+            }),
+          },
+        ],
+      }),
+      environment: testEnvironment().environment,
+    });
+    const runtime = (await engine.open(
+      'cal-day',
+    )) as ViewRuntime<AnalysisViewConfig>;
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+
+    const { result } = renderHook(() => {
+      const state = useViewRuntime(runtime);
+      const analysis = useAnalysisEditor(runtime);
+      const view = useAnalysisResult(runtime, {
+        analysis,
+        workbench: { state, canDrill: false, drill: vi.fn(), follow: vi.fn() },
+      });
+      return { state, analysis, view };
+    });
+
+    expect(result.current.view.chart).toEqual({
+      type: 'calendar',
+      calendar: { date: 'day', value: 'orders' },
+    });
+
+    // Change the dimension from day to month in place, keeping alias 'day'.
+    act(() => {
+      result.current.analysis.updateGroup(0, {
+        alias: 'day',
+        field: 'createdAt',
+        type: AggregationGroupType.DATE_HISTOGRAM,
+        unit: AggregationDateUnit.MONTH,
+      });
+    });
+
+    // Draft's own calendar cleared `date` because month doesn't fit a calendar,
+    // but the rows on screen still ran by day so both useAnalysisResult and
+    // drawnAnalysis keep `calendar.date === 'day'` until Apply.
+    expect(runtime.getSnapshot().draft.chart.calendar?.date).toBe('');
+    expect(result.current.view.chart).toEqual({
+      type: 'calendar',
+      calendar: { date: 'day', value: 'orders' },
+    });
+    expect(drawnAnalysis(runtime.getSnapshot())?.drawn.chart).toEqual({
+      type: 'calendar',
+      calendar: { date: 'day', value: 'orders' },
+    });
+    engine.dispose();
+  });
+
+  it('keeps a pie drawn over summed rows when the draft changes the same alias to avg before Apply (#10782)', async () => {
+    const base = ordersDefinition();
+    const def = ordersDefinition({
+      analysis: {
+        ...base.analysis!,
+        fields: base.analysis!.fields.map(field =>
+          field.field === 'amount'
+            ? {
+                ...field,
+                functions: [AggregationFunction.SUM, AggregationFunction.AVG],
+              }
+            : field,
+        ),
+      },
+    });
+    const source = testSource();
+    const engine = new ViewEngine({
+      resources: resourcesOf([def], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'pie-sum',
+            definitionId: def.id,
+            title: 'Amount by warehouse',
+            scope: 'personal',
+            revision: '1',
+            config: analysisConfig({
+              layout: 'chart',
+              groups: [
+                {
+                  alias: 'warehouse',
+                  field: 'warehouse',
+                  type: AggregationGroupType.TERMS,
+                },
+              ],
+              metrics: [
+                {
+                  type: AggregationMetricType.NUMERIC,
+                  function: AggregationFunction.SUM,
+                  expression: {
+                    type: AggregationExpressionType.FIELD,
+                    field: 'amount',
+                  },
+                  alias: 'total',
+                },
+              ],
+              chart: {
+                type: 'pie',
+                pie: { category: 'warehouse', value: 'total' },
+              },
+            }),
+          },
+        ],
+      }),
+      environment: testEnvironment().environment,
+    });
+    const runtime = (await engine.open(
+      'pie-sum',
+    )) as ViewRuntime<AnalysisViewConfig>;
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+
+    const { result } = renderHook(() => {
+      const state = useViewRuntime(runtime);
+      const analysis = useAnalysisEditor(runtime);
+      const view = useAnalysisResult(runtime, {
+        analysis,
+        workbench: { state, canDrill: false, drill: vi.fn(), follow: vi.fn() },
+      });
+      return { state, analysis, view };
+    });
+
+    act(() => {
+      result.current.analysis.updateMetric(0, {
+        type: AggregationMetricType.NUMERIC,
+        function: AggregationFunction.AVG,
+        expression: {
+          type: AggregationExpressionType.FIELD,
+          field: 'amount',
+        },
+        alias: 'total',
+      });
+    });
+
+    expect(runtime.getSnapshot().draft.chart.pie?.value).toBe('');
+    expect(result.current.view.chart).toEqual({
+      type: 'pie',
+      pie: { category: 'warehouse', value: 'total' },
+    });
+    expect(drawnAnalysis(runtime.getSnapshot())?.drawn.chart).toEqual({
+      type: 'pie',
+      pie: { category: 'warehouse', value: 'total' },
+    });
+    engine.dispose();
+  });
+});
+
+describe('carrying the lead metric into an unvisited family (#10774)', () => {
+  const threeMetrics = [
+    {
+      alias: 'orders',
+      type: AggregationMetricType.COUNT,
+    },
+    {
+      alias: 'average',
+      type: AggregationMetricType.NUMERIC,
+      function: AggregationFunction.AVG,
+      expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+    },
+    {
+      alias: 'total',
+      type: AggregationMetricType.NUMERIC,
+      function: AggregationFunction.SUM,
+      expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+    },
+  ] as const;
+
+  function multiMetricDef() {
+    const base = ordersDefinition();
+    return ordersDefinition({
+      analysis: {
+        ...base.analysis!,
+        fields: [
+          ...base.analysis!.fields,
+          {
+            field: 'status',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+        ],
+      },
+    });
+  }
+
+  it('keeps total when switching bars to funnel or scatter, and heatmap over two groups to split bars', async () => {
+    const def = multiMetricDef();
+    const engine = new ViewEngine({
+      resources: resourcesOf([def], () => testSource()),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'bars-total',
+            definitionId: 'orders',
+            title: 'Bars of total',
+            scope: 'personal',
+            revision: '1',
+            config: analysisConfig({
+              layout: 'chart',
+              metrics: [...threeMetrics],
+              chart: {
+                type: 'bar',
+                cartesian: {
+                  x: 'warehouse',
+                  series: [{ metric: 'total' }],
+                },
+              },
+            }),
+          },
+          {
+            id: 'heatmap-total',
+            definitionId: 'orders',
+            title: 'Heatmap of total',
+            scope: 'personal',
+            revision: '1',
+            config: analysisConfig({
+              layout: 'chart',
+              groups: [
+                {
+                  alias: 'warehouse',
+                  field: 'warehouse',
+                  type: AggregationGroupType.TERMS,
+                },
+                {
+                  alias: 'status',
+                  field: 'status',
+                  type: AggregationGroupType.TERMS,
+                },
+              ],
+              metrics: [...threeMetrics],
+              chart: {
+                type: 'heatmap',
+                heatmap: { x: 'warehouse', y: 'status', value: 'total' },
+              },
+            }),
+          },
+        ],
+      }),
+      environment: testEnvironment().environment,
+    });
+
+    const barsRuntime = (await engine.open(
+      'bars-total',
+    )) as ViewRuntime<AnalysisViewConfig>;
+    const barsEditor = renderHook(() => useAnalysisEditor(barsRuntime));
+
+    act(() => {
+      barsEditor.result.current.setChartType('funnel');
+    });
+    expect(barsRuntime.getSnapshot().draft.chart.funnel?.stages).toMatchObject({
+      from: 'group',
+      value: 'total',
+    });
+
+    // Switch back to bars, then to unvisited scatter.
+    act(() => {
+      barsEditor.result.current.setChartType('bar');
+    });
+    act(() => {
+      barsEditor.result.current.setChartType('scatter');
+    });
+    const scatter = barsRuntime.getSnapshot().draft.chart.scatter;
+    expect([scatter?.x, scatter?.y]).toContain('total');
+
+    // Two dimensions: heatmap of total switched to unvisited split bars.
+    const heatRuntime = (await engine.open(
+      'heatmap-total',
+    )) as ViewRuntime<AnalysisViewConfig>;
+    const heatEditor = renderHook(() => useAnalysisEditor(heatRuntime));
+    act(() => {
+      heatEditor.result.current.setChartType('bar');
+    });
+    expect(
+      heatRuntime
+        .getSnapshot()
+        .draft.chart.cartesian?.series.map(series => series.metric),
+    ).toEqual(['total']);
   });
 });

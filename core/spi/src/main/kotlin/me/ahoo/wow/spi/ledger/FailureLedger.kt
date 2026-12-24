@@ -21,8 +21,6 @@ import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
 
 /**
  * The failure ledger of one service (documentation/designs/04-subscriptions.md §2).
@@ -54,8 +52,8 @@ import kotlin.time.Duration.Companion.minutes
  * on what its caller read ([ParkedAmendment.ClaimRetry], [ParkedAmendment.Schedule], [ParkedAmendment.ClaimRequest],
  * [ParkedAmendment.TakeRequest], [ParkedAmendment.Restate]) names the revision read and applies only at it, so nothing
  * written since, an operator's change or a repark among them, is ever covered by a decision made before it. Every
- * change but a schedule, a request's claim and a take also clears [ParkedAggregate.nextAttemptAt], so an owner's write
- * that loses to one finds the entry due on its next scan.
+ * change but a schedule, a request's claim, a take and a hold also clears [ParkedAggregate.nextAttemptAt], so an owner's
+ * write that loses to one finds the entry due on its next scan.
  *
  * The owner of a partition reads only what is due there ([due]), and the gauges count the entries without reading
  * them ([count]): a ledger answers both from an index, on (subscription, partition, next attempt), so neither grows
@@ -228,14 +226,19 @@ interface FailureLedger {
      * while the retry ran, #8834) stays. Null removes whichever parking is there. A worker's retry always names the
      * parking it ran from; a skip that names none resolves whatever stands.
      *
+     * With [revision], the one its caller read, the ledger removes the entry only while it is still at it, in the same
+     * write too: a retry names the revision it read before it last read the source, so an entry another worker held
+     * back behind the parking since ([ParkedAmendment.Hold]) is never left with no parking (#10760).
+     *
      * @return the removed entry, or null when the aggregate is not parked in [partition], or is parked at another time
-     * than [parking].
+     * than [parking], or at another revision than [revision].
      */
     suspend fun resolve(
         subscription: SubscriptionId,
         ref: AggregateRef,
         partition: Int,
         parking: Long? = null,
+        revision: Long? = null,
     ): ParkedAggregate?
 
     /**
@@ -497,76 +500,12 @@ class ParkedAggregate @InternalWowApi constructor(
 }
 
 /**
- * How a parked entry is retried over the long horizon (9.x `RetrySpec`): at most [maxRetries] automatic
- * retries, the first [initialBackoff] after the failure and each next one twice as long after the previous one started;
- * [claimTtl] is how long a claim on the entry holds before another owner may act on it, such as the partition's next
- * owner: a retry's claim, before another retry may start, and the claim of an operator's request the owner took
- * ([ParkedAmendment.ClaimRequest]), before it is run again. It cancels nothing: the run goes on. A [maxRetries] of 0
- * turns automatic retries off.
- *
- * Fields may be added: construct one with [of]; the constructor is internal to Wow. Within the same `wow_format`,
- * any new persisted field on `retry_spec` must be optional/defaulted and tolerate being overwritten when an older node
- * replaces `retry_spec` during a mixed-minor rollout (or wait for a `wow_format` increment).
- */
-@WowSpi
-@Poko
-class ParkedRetrySpec @InternalWowApi constructor(
-    val maxRetries: Int = DEFAULT_MAX_RETRIES,
-    val initialBackoff: Duration = DEFAULT_INITIAL_BACKOFF,
-    val claimTtl: Duration = DEFAULT_CLAIM_TTL,
-) {
-    init {
-        require(maxRetries >= 0) { "The retries of a parked entry are never negative." }
-        require(!initialBackoff.isNegative() && initialBackoff.isFinite()) { "A backoff is finite and never negative." }
-        require(!claimTtl.isNegative() && claimTtl.isFinite()) {
-            "A retry's claim TTL is finite and never negative."
-        }
-    }
-
-    /** The backoff after [retries] retries: [initialBackoff] doubled [retries] times, at most [Long.MAX_VALUE] ms. */
-    fun backoff(retries: Int): Duration {
-        val millis = initialBackoff.inWholeMilliseconds
-        val doublings = retries.coerceIn(0, MAX_DOUBLINGS)
-        val backoff = if (millis > Long.MAX_VALUE shr doublings) Long.MAX_VALUE else millis shl doublings
-        return backoff.milliseconds
-    }
-
-    /** This ParkedRetrySpec with the given fields replaced: Wow's own copy, left out of the ABI. */
-    @InternalWowApi
-    fun copyWith(
-        maxRetries: Int = this.maxRetries,
-        initialBackoff: Duration = this.initialBackoff,
-        claimTtl: Duration = this.claimTtl,
-    ): ParkedRetrySpec = ParkedRetrySpec(maxRetries, initialBackoff, claimTtl)
-
-    companion object {
-        /**
-         * 9.x `@Retry`'s defaults: ten retries, the first three minutes after the failure, each claiming the entry for
-         * two minutes (9.x's execution timeout).
-         */
-        const val DEFAULT_MAX_RETRIES: Int = 10
-        val DEFAULT_INITIAL_BACKOFF: Duration = 3.minutes
-        val DEFAULT_CLAIM_TTL: Duration = 2.minutes
-        private const val MAX_DOUBLINGS = Long.SIZE_BITS - 2
-
-        /** A ParkedRetrySpec of the given fields; parameters added later come last, with a default. */
-        @JvmStatic
-        @JvmOverloads
-        fun of(
-            maxRetries: Int = DEFAULT_MAX_RETRIES,
-            initialBackoff: Duration = DEFAULT_INITIAL_BACKOFF,
-            claimTtl: Duration = DEFAULT_CLAIM_TTL,
-        ): ParkedRetrySpec = ParkedRetrySpec(maxRetries, initialBackoff, claimTtl)
-    }
-}
-
-/**
  * This entry with [amendment] applied at the next revision, or null when the amendment names a revision read that the
  * entry is no longer at, or an operator's parking ([ParkedAmendment.MarkRecoverable.failedAt] and the like) that is not
  * this entry's: the reference semantics of [FailureLedger.amend], for a backend that changes the entry in memory. Every
- * amendment but a [ParkedAmendment.Schedule] and a [ParkedAmendment.ClaimRequest], which set it, and a
- * [ParkedAmendment.TakeRequest] clears [ParkedAggregate.nextAttemptAt], so the owner looks at the entry again on its
- * next scan.
+ * amendment but a [ParkedAmendment.Schedule] and a [ParkedAmendment.ClaimRequest], which set it, a
+ * [ParkedAmendment.TakeRequest] and a [ParkedAmendment.Hold] clears [ParkedAggregate.nextAttemptAt], so the owner looks
+ * at the entry again on its next scan.
  */
 @WowSpi
 fun ParkedAggregate.amended(amendment: ParkedAmendment): ParkedAggregate? {
@@ -598,17 +537,22 @@ fun ParkedAggregate.amended(amendment: ParkedAmendment): ParkedAggregate? {
             nextAttemptAt = null,
             revision = next,
         )
+        ParkedAmendment.Hold -> copyWith(revision = next)
     }
 }
 
-/** The revision [amendment] was decided at: the one its caller read, or this entry's for an operator's. */
+/** The revision [amendment] was decided at: the one its caller read, or this entry's for an operator's or a hold. */
 private fun ParkedAggregate.readOf(amendment: ParkedAmendment): Long = when (amendment) {
     is ParkedAmendment.ClaimRetry -> amendment.revision
     is ParkedAmendment.Schedule -> amendment.revision
     is ParkedAmendment.TakeRequest -> amendment.revision
     is ParkedAmendment.ClaimRequest -> amendment.revision
     is ParkedAmendment.Restate -> amendment.revision
-    is ParkedAmendment.MarkRecoverable, is ParkedAmendment.ApplyRetrySpec, is ParkedAmendment.Request -> revision
+    is ParkedAmendment.MarkRecoverable,
+    is ParkedAmendment.ApplyRetrySpec,
+    is ParkedAmendment.Request,
+    ParkedAmendment.Hold,
+    -> revision
 }
 
 /** Whether this entry is the parking [amendment] names by its failure time, or it names none. */
@@ -622,6 +566,7 @@ private fun ParkedAggregate.isParking(amendment: ParkedAmendment): Boolean {
         is ParkedAmendment.TakeRequest -> amendment.failedAt
         is ParkedAmendment.ClaimRequest -> amendment.failedAt
         is ParkedAmendment.Restate -> amendment.parking
+        ParkedAmendment.Hold -> null
     }
     return parking == null || parking == failedAt
 }

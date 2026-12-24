@@ -88,33 +88,20 @@ export function addImportDecorator(module: ModuleBuilder) {
  *
  * @param className - The name of the class to create
  * @param module - The module to add the class to
- * @param apiArgs - Optional arguments for the @api decorator
- * @param typeParameters - Optional type parameters for the class
- * @param extendsClass - Optional class to extend
  * @returns The class declaration, open to members until the module is built
- *
- * @example
- * ```typescript
- * const classDecl = createDecoratorClass('UserApi', module, ['baseUrl']);
- * ```
  */
 export function createDecoratorClass(
   className: string,
   module: ModuleBuilder,
-  apiArgs: string[] = [],
-  typeParameters: string[] = [],
-  extendsClass?: string,
 ): ClassDeclarationStructure {
   return module.add<ClassDeclarationStructure>({
     kind: StructureKind.Class,
     name: className,
     isExported: true,
-    typeParameters: typeParameters,
-    extends: extendsClass,
     decorators: [
       {
         name: 'api',
-        arguments: apiArgs,
+        arguments: [],
       },
     ],
   });

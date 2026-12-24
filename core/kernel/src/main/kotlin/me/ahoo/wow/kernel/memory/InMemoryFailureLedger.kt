@@ -149,10 +149,11 @@ class InMemoryFailureLedger : FailureLedger {
         ref: AggregateRef,
         partition: Int,
         parking: Long?,
+        revision: Long?,
     ): ParkedAggregate? = lock.withLock {
         val parked = subscriptions[subscription] ?: return null
-        val existing = parked[ref]
-        if (existing?.partition == partition && existing.isParking(parking)) parked.remove(ref) else null
+        val existing = parked[ref]?.takeIf { it.partition == partition && it.isParking(parking) } ?: return null
+        if (revision == null || existing.revision == revision) parked.remove(ref) else null
     }
 
     /** Whether this entry is the parking that failed at [parking]; any parking when null. */

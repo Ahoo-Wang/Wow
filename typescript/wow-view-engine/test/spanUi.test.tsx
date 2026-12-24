@@ -475,7 +475,7 @@ describe('the follow-up menu over a span', () => {
     const run = vi.fn();
     const onClose = vi.fn();
     render(
-      <ViewSurface>
+      <ViewSurface timeZone="UTC">
         <DrillMenu
           pick={pickOf({ day: day(0) }, document.body, undefined, {
             day: day(2),

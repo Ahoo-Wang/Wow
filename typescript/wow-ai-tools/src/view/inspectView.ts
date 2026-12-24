@@ -45,7 +45,7 @@ import { buildRecordInspect } from './inspectRecord.js';
 import { projectedSurfaceTitle } from './projectedView.js';
 import { RESOLVED_LABELS_SHRINK_STEPS } from './resolveLabels.js';
 import { safeListedTitle, safeViewTitle } from './withheldTitles.js';
-import { withheldOnPanel } from './withheldBoard.js';
+import { answerOnPanel, withheldOnPanel } from './withheldBoard.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
@@ -235,6 +235,14 @@ function buildInspectBase(
   };
 }
 
+/** What a panel's summary lists beside the counts that stay when it is cut. */
+const PANEL_LISTS: ReadonlySet<string> = new Set([
+  'sampleRows',
+  'topRows',
+  'topSlices',
+  'stages',
+]);
+
 const INSPECT_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[] = [
   current => {
     if (!current.rows || typeof current.rows !== 'object') return null;
@@ -263,7 +271,6 @@ const INSPECT_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[] = [
       result: {
         ...resObj,
         rows: nextRows,
-        rowCount: nextRows.length,
         truncated: true,
       },
     };
@@ -292,13 +299,13 @@ const INSPECT_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[] = [
         return panelObj;
       }
       const summaryObj = summary as ToolJsonObject;
-      if (!('sampleRows' in summaryObj) && !('topRows' in summaryObj)) {
+      const trimmed = Object.fromEntries(
+        Object.entries(summaryObj).filter(([name]) => !PANEL_LISTS.has(name)),
+      );
+      if (Object.keys(trimmed).length === Object.keys(summaryObj).length) {
         return panelObj;
       }
       changed = true;
-      const trimmed = { ...summaryObj };
-      delete trimmed.sampleRows;
-      delete trimmed.topRows;
       return { ...panelObj, dataSummary: trimmed };
     });
     return changed ? { ...current, panels: nextPanels } : null;
@@ -528,6 +535,11 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
                 rowLimit: panelRows,
                 resolver,
                 withheldScope,
+                answer: answerOnPanel(
+                  board,
+                  id,
+                  childRuntime as AnalysisViewRuntime,
+                ),
               }) as unknown as ToolJsonObject);
         const withoutTargets = { ...raw };
         delete withoutTargets.targets;

@@ -301,7 +301,7 @@ const EXPLICIT_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
  * A calendar day and nothing more: `2026-01-31`. Its dashes sit between the
  * fields, never before a trailing `HH:MM`, so it is not an offset.
  */
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+export const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * A wall-clock string read in a zone.

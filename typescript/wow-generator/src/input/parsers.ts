@@ -18,28 +18,6 @@ import type { LoadResourceOptions } from './resources';
 import { loadResource, redactLocation } from './resources';
 
 /**
- * Loads and parses an OpenAPI 3 document.
- *
- * Every failure is a {@link GeneratorError} of kind `input` whose message
- * names the document: it cannot be read or fetched, it is neither JSON nor
- * YAML, or it is not an OpenAPI 3 document. A Swagger 2.0 document is
- * refused rather than generated into clients without models.
- *
- * @param inputPath - The path or http(s) URL of the document
- * @param options - Headers and timeout for an http(s) document
- * @returns The parsed document; `paths` is an empty object when it has none
- */
-export async function parseOpenAPI(
-  inputPath: string,
-  options?: LoadResourceOptions,
-): Promise<OpenAPI> {
-  return validateOpenAPIDocument(
-    await loadDocument(inputPath, options),
-    redactLocation(inputPath),
-  );
-}
-
-/**
  * Loads and parses the input document, an OpenAPI 3 document or a Wow
  * Manifest, without checking which it is.
  *

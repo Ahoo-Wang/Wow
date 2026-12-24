@@ -14,6 +14,8 @@
 package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
@@ -31,6 +33,8 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -52,7 +56,7 @@ class RetryHoldsEntriesTest {
     /** When set, `x`'s version 2 completes the first on entering its handler and waits for the second. */
     private val holding = AtomicReference<Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>?>()
 
-    private fun runtime(log: EventLog = this.log) = SubscriptionRuntime(
+    private fun runtime(log: EventLog = this.log, scan: Duration = 1.hours) = SubscriptionRuntime(
         testGroup("group"),
         log,
         checkpoints,
@@ -69,7 +73,8 @@ class RetryHoldsEntriesTest {
                 handled.record(entry)
             },
         ),
-        testOptions(maxInFlight = 4, maxAttempts = 1, stopTimeout = 100.milliseconds),
+        testOptions(maxInFlight = 4, maxAttempts = 1, stopTimeout = 100.milliseconds)
+            .copyWith(parked = ParkedRetryOptions(scanInterval = scan)),
     ).also { started += it }
 
     @AfterEach
@@ -196,6 +201,94 @@ class RetryHoldsEntriesTest {
             ledger.parked(ID, cart("x"))!!.fromVersion.assert().isEqualTo(2)
             handled.versionsOf("x").assert().containsExactly(1, 2)
         }
+
+    @Test
+    fun `#10760 a slow replay of a parking resolved elsewhere holds its aggregate's entries and the partition goes on`():
+        Unit = runBlocking {
+        val runtime = runtime(scan = 5.milliseconds)
+        val (entered, release) = parked(runtime)
+        failing.set(false)
+        ledger.resolveAnywhere(ID, cart("x")).assert().isNotNull()
+
+        // x3 finds the parking gone, and the replay from x2 waits in its handler: more of y than the window holds.
+        appender.append("x")
+        repeat(8) { appender.append("y") }
+        entered.await()
+        eventually { handled.versionsOf("y") == (1..8).toList() }
+        val x4 = appender.append("x")
+        repeat(8) { appender.append("y") }
+        eventually { handled.versionsOf("y") == (1..16).toList() }
+        eventually { runtime.positions().single().watermark > x4 }
+
+        release.complete(Unit)
+        eventually { ledger.parked(ID, cart("x")) == null }
+        eventually { handled.versionsOf("x").size == 4 }
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3, 4)
+    }
+
+    /** `x`'s retry waiting in x2's handler, its parking then resolved elsewhere, x3 and more of y after that. */
+    private suspend fun retryingWhatIsGone(
+        runtime: SubscriptionRuntime,
+        scope: CoroutineScope,
+    ): Pair<Deferred<RetryOutcome>, CompletableDeferred<Unit>> {
+        val (entered, release) = parked(runtime)
+        val retrying = scope.async { runtime.retry(NAME, cart("x")) }
+        entered.await()
+        ledger.resolveAnywhere(ID, cart("x")).assert().isNotNull()
+        val x3 = appender.append("x")
+        repeat(8) { appender.append("y") }
+        eventually { handled.versionsOf("y") == (1..8).toList() }
+        eventually { runtime.positions().single().watermark > x3 }
+        // The checkpoint passed x3: the ledger parks it, for whoever comes next.
+        ledger.parked(ID, cart("x"))!!.fromVersion.assert().isEqualTo(2)
+        return retrying to release
+    }
+
+    @Test
+    fun `#10760 a retry whose parking is resolved elsewhere meanwhile holds on, and resolves the one put back`(): Unit =
+        runBlocking {
+            val (retrying, release) = retryingWhatIsGone(runtime(), this)
+            failing.set(false)
+            release.complete(Unit)
+
+            retrying.await().assert().isEqualTo(RetryOutcome.RESOLVED)
+            ledger.parked(ID, cart("x")).assert().isNull()
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        }
+
+    @Test
+    fun `#10760 a retry that fails after its parking was resolved elsewhere leaves the one put back where it failed`():
+        Unit = runBlocking {
+        val runtime = runtime()
+        val (retrying, release) = retryingWhatIsGone(runtime, this)
+        val again = ledger.parked(ID, cart("x"))!!
+        release.complete(Unit)
+
+        retrying.await().assert().isEqualTo(RetryOutcome.PARKED)
+        ledger.parked(ID, cart("x"))!!.let {
+            it.fromVersion.assert().isEqualTo(2)
+            // Its own failure, written over the parking put back, not beside it.
+            it.revision.assert().isGreaterThan(again.revision)
+        }
+        failing.set(false)
+        runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+    }
+
+    @Test
+    fun `#10760 a stop while a retry runs whose parking was resolved elsewhere leaves all it holds to the next owner`():
+        Unit = runBlocking {
+        val first = runtime()
+        val (retrying, _) = retryingWhatIsGone(first, this)
+        first.stop()
+        retrying.await().assert().isEqualTo(RetryOutcome.NOT_HERE)
+        failing.set(false)
+
+        val next = runtime()
+        next.start(setOf(0))
+        next.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+    }
 
     private companion object {
         const val NAME = "held"

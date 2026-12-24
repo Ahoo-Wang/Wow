@@ -237,7 +237,7 @@ class ParkedRetryRunTest {
     }
 
     @Test
-    fun `#9782 a named retry whose parking is resolved before it runs holds nothing, and the entries meanwhile run`():
+    fun `#10760 a named retry whose parking is resolved before it runs replays it, with the entries it held back`():
         Unit = runBlocking {
         val runtime = runtime()
         parkedFromTwo(runtime)
@@ -255,7 +255,7 @@ class ParkedRetryRunTest {
         }
         val retrying = async { runtime.retry(NAME, cart("x"), failedAt) }
         reached.await()
-        // x4 arrives while the retry is queued: it waits behind it, never held by a parking nothing keeps.
+        // x4 arrives while the retry is queued: it waits behind it, never held by a parking nothing keeps (#9782).
         val x4 = appender.append("x")
         val partition = Partitioner.partitionOf(cart("x"), log.partitions)
         eventually {
@@ -263,8 +263,9 @@ class ParkedRetryRunTest {
         }
         go.complete(Unit)
 
-        retrying.await().assert().isEqualTo(RetryOutcome.NOT_PARKED)
+        retrying.await().assert().isEqualTo(RetryOutcome.RESOLVED)
         eventually { 4 in handled.versionsOf("x") }
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3, 4)
     }
 
     @Test
@@ -453,10 +454,8 @@ class ParkedRetryRunTest {
             runtime.start(setOf(0, 1))
             eventually { inner.parked(ID, cart("x")) != null }
             failing.set(false)
-            // Resolved behind the worker, so the retry is a replay: no ledger entry parks x's new entries, which queue
-            // behind it rather than being held (#9782).
-            inner.resolveAnywhere(ID, cart("x"))
-
+            // Held at its own read of the entry, the third, the retry has not started: x's new entries queue behind it
+            // rather than being held (#9782).
             val currentEntryReached = CompletableDeferred<Unit>()
             val currentEntryContinue = CompletableDeferred<Unit>()
             reads.set(0)

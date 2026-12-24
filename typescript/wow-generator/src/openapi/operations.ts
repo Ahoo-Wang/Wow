@@ -21,13 +21,10 @@ import type {
   Reference,
   Response,
   Responses,
-  Schema,
 } from '@ahoo-wang/fetcher-openapi';
 import { compareNames } from '../naming/order';
 import { extractParameter, extractResponse } from './components';
 import { isReference, refuseReference } from './references';
-import { extractResponseJsonSchema } from './responses';
-import { isPrimitive, resolvePrimitiveType } from './schemas';
 
 /**
  * Represents an HTTP method and its associated operation.
@@ -165,20 +162,6 @@ export function extractOkResponse(
 }
 
 /**
- * Extracts the JSON schema from the OK response of an operation.
- * @param operation - The OpenAPI operation
- * @param components - Optional components used to resolve response references
- * @returns The JSON schema from the OK response or undefined if not found
- */
-export function extractOperationOkResponseJsonSchema(
-  operation: Operation,
-  components?: Components,
-): Schema | Reference | undefined {
-  const okResponse = extractOkResponse(operation, components);
-  return extractResponseJsonSchema(okResponse);
-}
-
-/**
  * Extracts the parameters of an operation, references resolved, in document
  * order: those of its path first, each of which one of its own with the same
  * name and location replaces.
@@ -233,24 +216,4 @@ export function inPathOrder<P extends Pick<Parameter, 'name'>>(
     return index < 0 ? Number.MAX_SAFE_INTEGER : index;
   };
   return [...parameters].sort((a, b) => position(a) - position(b));
-}
-
-const DEFAULT_PATH_PARAMETER_TYPE = 'string';
-
-/**
- * Resolves the type of a path parameter.
- * @param parameter - The path parameter to resolve the type for
- * @returns The resolved primitive type as a string, or the default path parameter type if the schema is missing,
- *          is a reference, lacks a type, or the type is not primitive
- */
-export function resolvePathParameterType(parameter: Parameter): string {
-  if (
-    !parameter.schema ||
-    isReference(parameter.schema) ||
-    !parameter.schema.type ||
-    !isPrimitive(parameter.schema.type)
-  ) {
-    return DEFAULT_PATH_PARAMETER_TYPE;
-  }
-  return resolvePrimitiveType(parameter.schema.type);
 }

@@ -51,7 +51,11 @@ import {
   testSource,
   resourcesOf,
 } from './fixtures.js';
-import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationDateUnit,
+  AggregationGroupType,
+  FilterOperator,
+} from '@ahoo-wang/wow-client/dsl';
 
 afterEach(cleanup);
 
@@ -875,5 +879,124 @@ describe('a press that opens another board (D23 Q17)', () => {
       'The dashboard a press opens no longer has the filter “zone”; pressing it opens the follow-up menu.',
     );
     expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('withholds a month bucket from a one-day filter and warns when stored (#10620)', async () => {
+    const baseOrders = ordersDefinition();
+    const ordersWithDate = {
+      ...baseOrders,
+      fields: [
+        ...baseOrders.fields,
+        { name: 'createdAt', label: 'Created', kind: 'datetime' as const },
+      ],
+      analysis: {
+        count: true,
+        fields: [
+          ...(baseOrders.analysis?.fields ?? []),
+          {
+            field: 'createdAt',
+            groups: [AggregationGroupType.DATE_HISTOGRAM],
+            functions: [],
+            dateUnits: [AggregationDateUnit.DAY, AggregationDateUnit.MONTH],
+          },
+        ],
+      },
+    };
+    const store = new MemoryViewStore({
+      instances: [
+        ...views,
+        {
+          id: 'by-month',
+          definitionId: 'orders',
+          title: 'By month',
+          scope: 'shared',
+          revision: '1',
+          config: analysisConfig({
+            groups: [
+              {
+                alias: 'createdAt',
+                field: 'createdAt',
+                type: AggregationGroupType.DATE_HISTOGRAM,
+                unit: AggregationDateUnit.MONTH,
+              },
+            ],
+            chart: {
+              type: 'bar',
+              cartesian: { x: 'createdAt', series: [{ metric: 'orders' }] },
+            },
+          }),
+        },
+        {
+          id: 'daily',
+          definitionId: 'overview',
+          title: 'Daily',
+          scope: 'shared',
+          revision: '1',
+          config: dashboardConfig({
+            fields: [
+              { name: 'day', label: 'Day', kind: 'datetime', oneDay: true },
+            ],
+            panels: [],
+          }),
+        },
+        {
+          id: 'board',
+          definitionId: 'overview',
+          title: 'Monthly',
+          scope: 'personal',
+          revision: '1',
+          config: dashboardConfig({
+            fields: [],
+            panels: [
+              {
+                id: 'month',
+                kind: 'view',
+                instanceId: 'by-month',
+                bindings: [],
+                layout: { x: 0, y: 0, w: 12, h: 4 },
+                click: {
+                  kind: 'dashboard',
+                  instanceId: 'daily',
+                  values: { day: { dimension: 'createdAt' } },
+                },
+              },
+            ],
+          }),
+        },
+      ],
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersWithDate, overviewDefinition()], () =>
+        testSource({
+          aggregate: vi.fn(() =>
+            Promise.resolve({ rows: [{ createdAt: '2026-09-01', orders: 3 }] }),
+          ),
+        }),
+      ),
+      store,
+    });
+    const user = userEvent.setup();
+    render(
+      <DashboardWorkbench
+        engine={engine}
+        definitionId="overview"
+        instanceId="board"
+      />,
+    );
+    await screen.findByText('By month');
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Actions for “By month”' }),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'When clicked…' }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText(/What went to “Day” no longer applies/);
+    const dayCombo = within(dialog).getByRole('combobox', { name: 'Day' });
+    expect(
+      dayCombo.hasAttribute('disabled') ||
+        dayCombo.getAttribute('aria-disabled') === 'true',
+    ).toBe(true);
   });
 });

@@ -13,6 +13,7 @@
 
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import type {
+  AnalysisViewConfig,
   AnalysisViewRuntime,
   DashboardRuntime,
   DataViewConfig,
@@ -34,9 +35,12 @@ import {
   maskHaving,
   maskMetricLabel,
   maskMetrics,
+  questionsOf,
   scopeLines,
   withheldAnalysisAliases,
+  withheldCurrencies,
   withheldInView,
+  withheldMetricConditions,
   withheldPaths,
   type Withholds,
   type WithholdsPath,
@@ -173,6 +177,36 @@ export function projectRecordView(
   };
 }
 
+/**
+ * What of an analysis's answer on hand is withheld, by {@link questionsOf} the
+ * view: its columns by alias, the currencies they are in, and the conditions
+ * they count under; and the question it ran as.
+ */
+export function withheldInAnswer(runtime: AnalysisViewRuntime): {
+  readonly config: AnalysisViewConfig;
+  readonly withholdsAlias: WithholdsPath;
+  readonly hidesCurrency: (alias: string) => boolean;
+  readonly unsaid: (column: object) => boolean;
+} {
+  const def = runtime.definition;
+  const questions = questionsOf(runtime.getSnapshot());
+  const judged = questions.map(config => {
+    const reachable =
+      def.analysis && analysisScope(def, def.analysis, config).reachable;
+    return {
+      alias: withheldAnalysisAliases(def, config, reachable),
+      currency: withheldCurrencies(def, config, reachable),
+      condition: withheldMetricConditions(def, config, reachable),
+    };
+  });
+  return {
+    config: questions[0],
+    withholdsAlias: alias => judged.some(each => each.alias(alias)),
+    hidesCurrency: alias => judged.some(each => each.currency(alias)),
+    unsaid: column => judged.some(each => each.condition(column)),
+  };
+}
+
 /** Projects an `AnalysisViewRuntime` into a {@link ProjectedAnalysisView}. */
 export function projectAnalysisView(
   runtime: AnalysisViewRuntime,
@@ -183,14 +217,8 @@ export function projectAnalysisView(
   const def = runtime.definition;
   const cap = def.analysis;
   const scope = cap ? analysisScope(def, cap, draft) : null;
-  const appliedScope = cap ? analysisScope(def, cap, snap.applied) : null;
   const withholds = withheldInView(def);
   const withholdsPath = withheldPaths(def);
-  const withholdsAlias = withheldAnalysisAliases(
-    def,
-    snap.applied,
-    appliedScope?.reachable,
-  );
   const appliedFilterSummary = conditionLines(
     def.fields,
     snap.applied.filter,
@@ -226,7 +254,7 @@ export function projectAnalysisView(
     having: maskHaving(draft, withholdsPath),
     withholds,
     withholdsPath,
-    withholdsAlias,
+    withholdsAlias: withheldInAnswer(runtime).withholdsAlias,
     maskLabel: maskMetricLabel,
   };
 }

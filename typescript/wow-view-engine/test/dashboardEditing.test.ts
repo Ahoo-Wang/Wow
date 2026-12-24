@@ -787,6 +787,122 @@ describe("a panel's override of how it looks", () => {
       runtime.getSnapshot().panels[0].runtime?.getSnapshot().applied.layout,
     ).toBe('card');
   });
+
+  it('withholds chart.as-table from panel issues while a failing 3-group edit leaves bars on screen (#10820)', async () => {
+    const base = ordersDefinition();
+    const threeGroups = {
+      ...base,
+      fields: [
+        ...base.fields,
+        { name: 'channel', label: 'Channel', kind: 'string' as const },
+      ],
+      analysis: {
+        count: true,
+        fields: [
+          {
+            field: 'warehouse',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+          {
+            field: 'status',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+          {
+            field: 'channel',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+        ],
+      },
+    };
+    let fail = false;
+    const source = testSource({
+      aggregate: async () => {
+        if (fail) throw new Error('second query failed');
+        return {
+          rows: [
+            { warehouse: 'CN', status: 'PAID', channel: 'web', orders: 2 },
+          ],
+        };
+      },
+    });
+    const store = new MemoryViewStore();
+    const engine = new ViewEngine({
+      resources: resourcesOf([threeGroups, overviewDefinition()], () => source),
+      store,
+      environment: testEnvironment().environment,
+    });
+    const twoGroupBars = analysisConfig({
+      layout: 'chart',
+      groups: [
+        {
+          alias: 'warehouse',
+          field: 'warehouse',
+          type: AggregationGroupType.TERMS,
+        },
+        { alias: 'status', field: 'status', type: AggregationGroupType.TERMS },
+      ],
+      chart: {
+        type: 'bar',
+        cartesian: {
+          x: 'warehouse',
+          splitBy: 'status',
+          series: [{ metric: 'orders' }],
+        },
+      },
+    });
+    const threeGroupBars = {
+      ...twoGroupBars,
+      groups: [
+        ...twoGroupBars.groups,
+        {
+          alias: 'channel',
+          field: 'channel',
+          type: AggregationGroupType.TERMS,
+        },
+      ],
+    };
+    const created = await store.create(
+      {
+        definitionId: 'overview',
+        title: 'Bars panel',
+        scope: 'personal',
+        config: dashboardConfig({ panels: [owned('bars', twoGroupBars)] }),
+      },
+      { requestId: 'bars-panel' },
+    );
+    const runtime = await engine.open(created.id);
+    await nextTask();
+    if (!(runtime instanceof DashboardViewRuntime))
+      throw new Error('expected a dashboard');
+    await runtime.ready();
+    await nextTask();
+    const child = runtime.getSnapshot().panels[0].runtime;
+    if (child?.kind !== 'analysis') throw new Error('expected analysis child');
+    expect(codes(runtime.getSnapshot().panels[0].issues)).not.toContain(
+      'chart.as-table',
+    );
+
+    // Give the panel a 3rd dimension and fail the query: the bars from the
+    // first run stay on screen, so `chart.as-table` must NOT appear on the panel.
+    fail = true;
+    adopt(runtime, [owned('bars', threeGroupBars)]);
+    await nextTask();
+    expect(child.getSnapshot().query.status).toBe('error');
+    expect(codes(runtime.getSnapshot().panels[0].issues)).not.toContain(
+      'chart.as-table',
+    );
+
+    // Once the 3rd-dimension query succeeds, `chart.as-table` does appear.
+    fail = false;
+    child.refresh();
+    await nextTask();
+    expect(codes(runtime.getSnapshot().panels[0].issues)).toContain(
+      'chart.as-table',
+    );
+  });
 });
 
 describe('what stops a save', () => {

@@ -29,6 +29,7 @@ import {
 import { COMPARISON_SIGN } from '../../filter/operatorWords.js';
 import { segmentText } from './band.js';
 import { valueText } from './display.js';
+import { onItsClock } from './displayTime.js';
 import {
   displayValue,
   type DisplayContext,
@@ -60,8 +61,9 @@ export function deletionLabel(
  * host reading it gets; this is what the badge shows. The kernel hands over
  * parts — a field, an operator and a closed union of value shapes — and the
  * words come from the catalogue, the values from `display.ts`: option labels
- * the kind already resolved, dates in the surface's language and zone,
- * numbers in their field's format.
+ * the kind already resolved, dates in the surface's language and in the
+ * condition's own zone, named where it is not the surface's, numbers in their
+ * field's format.
  */
 export function summaryText(
   item: FilterSummaryItem,
@@ -292,7 +294,25 @@ function operatorWord(
   );
 }
 
+/** What a value says, and the clock its dates are on where it is another. */
 function summaryValue(
+  value: FilterSummaryValue,
+  item: FilterSummaryItem,
+  messages: MessageFormatters,
+  context: DisplayContext,
+): string {
+  const said = valueWords(value, item, messages, context);
+  return 'timeZone' in value
+    ? onItsClock(
+        said,
+        value.kind === 'text' ? value.value : value.from,
+        value.timeZone,
+        context,
+      )
+    : said;
+}
+
+function valueWords(
   value: FilterSummaryValue,
   item: FilterSummaryItem,
   messages: MessageFormatters,
@@ -309,7 +329,10 @@ function summaryValue(
       // as a boolean's are: the stored `ACTIVE` is a protocol token.
       if (item.kind === 'deletion' && isDeletionState(value.value))
         return messages.label(deletionLabel(value.value));
-      return value.label ?? asField(value.value, item, messages, context);
+      return (
+        value.label ??
+        asField(value.value, item, messages, context, value.timeZone)
+      );
     case 'list':
       return value.values
         .map(
@@ -318,8 +341,9 @@ function summaryValue(
         )
         .join(messages.label('label.filter.join'));
     case 'range': {
-      const from = asField(value.from, item, messages, context);
-      const to = asField(value.to, item, messages, context);
+      const { timeZone } = value;
+      const from = asField(value.from, item, messages, context, timeZone);
+      const to = asField(value.to, item, messages, context, timeZone);
       // The same separator the editor draws between the two boxes: the tilde
       // was typed in here and nowhere else, so a catalogue that wanted
       // another one could change the summary and not the pill.
@@ -418,7 +442,10 @@ function periodText(
     value.unit === AggregationDateUnits.WEEK
       ? 'label.filter.period-week'
       : 'label.filter.period',
-    { field: item.label ?? '', period: periodValue(value, context) },
+    {
+      field: item.label ?? '',
+      period: summaryValue(value, item, messages, context),
+    },
   );
 }
 
@@ -441,20 +468,23 @@ function periodValue(
 /**
  * One raw value of a condition, shown the way its field shows it — by the
  * same `cell ?? kind` rule the table follows, so a number carrying a
- * millisecond instant under `cell: 'date'` is a date in both places.
+ * millisecond instant under `cell: 'date'` is a date in both places. A date
+ * reads on the clock its condition names, as the control that sets it shows
+ * it.
  */
 function asField(
   value: string | number | boolean,
   item: FilterSummaryItem,
   messages: MessageFormatters,
   context: DisplayContext,
+  timeZone = context.timeZone,
 ): string {
   return (
     displayValue(
       value,
       // A condition's times are set to the minute, and read so.
       { kind: item.kind, cell: item.cell, timePrecision: 'minute' },
-      context,
+      { ...context, timeZone },
     ) ?? valueText(value, messages, item.numberFormat, context.locale)
   );
 }
