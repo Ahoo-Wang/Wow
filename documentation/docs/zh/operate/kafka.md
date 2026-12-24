@@ -120,7 +120,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 只有在边缘准入的命令才走这条路。Saga 或定时器发出的命令本来就是持久的，因为发送方会一直重试直到它提交。
 
-有聚合类型经 Kafka 路由的上下文，无论 `wow.kafka.command-intake.enabled` 怎么设都会读取它的命令主题。否则，在应当执行其他上下文发来的命令的服务上，设置 `wow.kafka.command-intake.enabled: true`。ops 服务对停放聚合的操作也以同样方式到达，即服务命令主题上的 `wow.ledger.*` 命令。发布失败台账的服务在摄入关闭时也会自行读取它们：它只执行这些命令，越过其他命令，不发送回执也不触发等待，但会把每条越过的命令按 `wow.command.unhandled` 计入 `wow.command.refusals`，并按命令类型各记一条 `WARN`，写明发送方上下文（记录带回复地址时）和 `wow.kafka.command-intake.enabled`（[ops 服务与控制台](./ops-console)）。要让这些台账操作送达，它的命令主题必须存在且分区数与日志相同（在 `ddl: validate` 下，`wow.ops.publish.enabled: true` 时强制要求，`auto` 时缺失则告警）。
+有聚合类型经 Kafka 路由的上下文，无论 `wow.kafka.command-intake.enabled` 怎么设都会读取它的命令主题。否则，在应当执行其他上下文发来的命令的服务上，设置 `wow.kafka.command-intake.enabled: true`。ops 服务对停放聚合的操作也以同样方式到达，即服务命令主题上的 `wow.ledger.*` 命令。发布失败台账的服务在摄入关闭时也会自行读取它们：它只执行这些命令，越过其他命令，不发送回执也不触发等待，但会把每条越过的命令按 `wow.command.unhandled` 计入 `wow.command.refusals`，并按命令类型各记一条 `WARN`，写明发送方上下文（记录带回复地址时）和 `wow.kafka.command-intake.enabled`（[ops 服务与控制台](./ops-console)）。要让这些台账操作送达，它的命令主题必须存在且分区数与日志相同（在 `ddl: validate` 下，`wow.ops.publish.enabled: true` 时强制要求，`auto` 时缺失则告警；在主题创建或修好之前已启动的节点必须重启才会开始读取，且由于 `wow.ledger.commands` 从主题末尾开始，重启之前发出的操作需要重新发起）。
 
 `wow.kafka.offset-gap` 同样约束摄入对自身命令主题和回执主题的读取，而不只针对读取其他上下文事件流的订阅。如果保留策略在摄入读到之前删除了命令主题或回执主题上位于摄入检查点之后的偏移量，默认的 `fail` 会让摄入停下，直到以 `wow.kafka.offset-gap: earliest` 重启服务，而 `earliest` 会跳过这些已删除的命令或回执（并把缺口计入 `wow.subscription.offset.gaps`）。请把命令主题和回执主题的保留时间设得长于摄入可能遇到的任何宕机或积压。
 

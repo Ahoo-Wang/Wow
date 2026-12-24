@@ -131,7 +131,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     } catch (unready: IllegalStateException) {
         logger.warn {
             "Node $node takes no ledger command of $context, so the operators' actions on its parked entries do not " +
-                "reach it: ${unready.message}"
+                "reach it until the topic is ready and this node restarts (actions sent before the restart must be " +
+                "repeated): ${unready.message}"
         }
         false
     }
@@ -276,6 +277,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 topics.source,
                 context.context,
                 context.backends.log.partitions,
+                // Use admin only when topic DDL checks are active so ddl: none keeps the source.partitions path.
                 topics.admin.takeIf { topics.ddl.checks },
             )
         }

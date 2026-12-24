@@ -549,12 +549,11 @@ internal class NodeAssembly(
     }
 
     /**
-     * The topics the node's contexts own and use, which [start] validates or creates as
-     * [SourceTopics.ddl] says: the command topic of each context that takes commands from it, with exactly its log's
-     * partitions; the receipts topic of each context that reads its rejections; with a producer, the topic of each
-     * stream its contexts publish, and, under [Ddl.VALIDATE], the command topic of each peer context whose
-     * contract lists commands, where the gateway sends them: that topic is the peer's, so
-     * it is checked, never created. None without [topics].
+     * The topics the node's contexts own and use, which [ServiceNode.start] validates or creates as
+     * [SourceTopics.ddl] says: each context's command topic (exact log partitions when it takes commands; omitted for
+     * ledger-only under [Ddl.VALIDATE] with auto publishing, #10655), each receipts topic it reads, each published
+     * stream with a producer, and under [Ddl.VALIDATE] every peer command topic whose contract lists commands (checked,
+     * never created). None without [topics].
      */
     val topicRequirements: List<TopicRequirement> = topicAssembly.requirements(contexts.values, topicSubscriptions)
 

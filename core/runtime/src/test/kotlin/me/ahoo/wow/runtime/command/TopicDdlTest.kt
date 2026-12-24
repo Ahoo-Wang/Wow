@@ -34,6 +34,9 @@ import me.ahoo.wow.runtime.node.TopicRequirement
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.TopicAdmin
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -58,6 +61,8 @@ class TopicDdlTest {
         ddl: Ddl,
         intake: Boolean = true,
         ledger: LedgerPublishing? = null,
+        source: PartitionedSource = topics,
+        admin: TopicAdmin? = topics,
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         "stock-1",
@@ -67,7 +72,7 @@ class TopicDdlTest {
         InMemoryBackends(PARTITIONS),
         channel,
         options = fastNodeOptions().copyWith(ledger = ledger),
-        topics = SourceTopics(topics, PREFIX, topics, intake = intake, admin = topics, ddl = ddl),
+        topics = SourceTopics(source, PREFIX, topics, intake = intake, admin = admin, ddl = ddl),
     ).also { nodes += it }
 
     private fun salesNode(ddl: Ddl, saga: ProcessorBinding<*> = orderSaga()): ServiceNode {
@@ -266,7 +271,16 @@ class TopicDdlTest {
     fun `validate allows a ledger-only node publishing by auto to start without its command topic and warns`(): Unit =
         runBlocking {
             val autoLedger = LedgerPublishing(automatic = true)
-            val node = stockNode(Ddl.VALIDATE, intake = false, ledger = autoLedger)
+            // Mirror KafkaPartitionedSource.incarnation: describeTopics throws on a missing topic.
+            val kafkaLikeSource = object : PartitionedSource by topics {
+                override suspend fun incarnation(topic: String): String {
+                    check(topics.partitions(setOf(topic)).containsKey(topic)) {
+                        "UnknownTopicOrPartitionException: topic $topic does not exist."
+                    }
+                    return "incarnation-1"
+                }
+            }
+            val node = stockNode(Ddl.VALIDATE, intake = false, ledger = autoLedger, source = kafkaLikeSource)
             node.topicRequirements.assert().isEmpty()
 
             LoggedEvents.of<ServiceNode>().use { logged ->
@@ -274,6 +288,7 @@ class TopicDdlTest {
                 node.isReady.assert().isTrue()
                 logged.messages.any {
                     it.contains("takes no ledger command of $STOCK") &&
+                        it.contains("restarts") &&
                         it.contains(COMMANDS) &&
                         it.contains("does not exist")
                 }.assert().isTrue()
@@ -283,12 +298,43 @@ class TopicDdlTest {
 
             // Once the command topic exists with the log's partitions, the ledger intake starts on it.
             topics.create(COMMANDS, PARTITIONS)
-            val withTopic = stockNode(Ddl.VALIDATE, intake = false, ledger = autoLedger)
+            val withTopic = stockNode(Ddl.VALIDATE, intake = false, ledger = autoLedger, source = kafkaLikeSource)
             withTopic.start()
             withTopic.isReady.assert().isTrue()
             checkNotNull(withTopic.context(STOCK).intake).subscriptionIds.map { it.name }.assert()
                 .containsExactly(CommandIntake.LEDGER_NAME)
         }
+
+    @Test
+    fun `validate with auto ledger warns on wrong partition count and fails on broker outage`(): Unit = runBlocking {
+        val autoLedger = LedgerPublishing(automatic = true)
+        topics.create(COMMANDS, 1)
+        val wrongCount = stockNode(Ddl.VALIDATE, intake = false, ledger = autoLedger)
+        LoggedEvents.of<ServiceNode>().use { logged ->
+            wrongCount.start()
+            wrongCount.isReady.assert().isTrue()
+            logged.messages.any {
+                it.contains("takes no ledger command of $STOCK") && it.contains("has 1 partitions")
+            }.assert().isTrue()
+        }
+        checkNotNull(wrongCount.context(STOCK).intake).subscriptionIds.assert().isEmpty()
+
+        // A broker outage (or missing DESCRIBE ACL) fails startup instead of silently disabling ledger commands.
+        val failingAdmin = object : TopicAdmin by topics {
+            override suspend fun partitions(topics: Set<String>): Map<String, Int> =
+                throw TransportUnavailableException("Broker unavailable.")
+        }
+        assertThrows<TransportUnavailableException> {
+            runBlocking {
+                stockNode(
+                    Ddl.VALIDATE,
+                    intake = false,
+                    ledger = autoLedger,
+                    admin = failingAdmin,
+                ).start()
+            }
+        }
+    }
 
     @Test
     fun `validate still refuses missing command topic when ledger publishing is explicit or intake is enabled`(): Unit =

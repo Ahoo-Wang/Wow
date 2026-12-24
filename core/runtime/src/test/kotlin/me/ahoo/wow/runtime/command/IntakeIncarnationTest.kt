@@ -13,8 +13,11 @@
 
 package me.ahoo.wow.runtime.command
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -28,9 +31,11 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 
 /** The incarnation a context's command intake reads, resolved once, and the checkpoints and reads it gives the intake. */
 class IntakeIncarnationTest {
@@ -200,15 +205,31 @@ class IntakeIncarnationTest {
         }
 
     @Test
-    fun `an intake that reads nothing is not refused, its incarnation resolved`(): Unit =
+    fun `an intake that reads nothing is not refused and does not touch the broker`(): Unit =
         runBlocking {
             // A node that takes no commands, whose command topic the ledger cannot read: its intake has no
-            // subscription, and the pre-release's intake checkpoint is read by nobody.
+            // subscription, so resolve, read, and offsets must not touch a missing broker topic (#10655).
             store.saveAll(CheckpointGroup.of(INTAKE), listOf(Checkpoint.of(CommandIntake.NAME, 0, 3)))
-            val intake = IntakeIncarnation(told, TOPIC, GROUP, store).also { it.reads = { false } }
-            intake.resolve().assert().isEqualTo(A)
+            val unreachable = object : PartitionedSource by topics {
+                override suspend fun incarnation(topic: String): String =
+                    error("Topic $topic does not exist on the broker.")
+
+                override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> =
+                    error("Must not read $topic when reads() is false.")
+
+                override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
+                    error("Must not query offsets of $topic when reads() is false.")
+
+                override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
+                    error("Must not query offsets of $topic when reads() is false.")
+            }
+            val intake = IntakeIncarnation(unreachable, TOPIC, GROUP, store).also { it.reads = { false } }
+            intake.resolve().assert().isNull()
+            intake.incarnation.assert().isNull()
+            store.listByIncarnation(INTAKE).keys.assert().containsExactly("")
             intake.guarded.offsets(TOPIC, 0).assert().isEqualTo(PartitionOffsets.of(0L, 0L))
             intake.guarded.offsets(TOPIC, listOf(0)).assert().isEqualTo(mapOf(0 to PartitionOffsets.of(0L, 0L)))
+            withTimeoutOrNull(20.milliseconds) { intake.guarded.read(TOPIC, 0, 0L).first() }.assert().isNull()
         }
 
     private companion object {

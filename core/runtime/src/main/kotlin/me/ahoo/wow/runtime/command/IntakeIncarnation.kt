@@ -83,16 +83,19 @@ internal class IntakeIncarnation(
     var incarnation: String? = null
         private set
 
-    /** The incarnation the intake reads, asked of the source the first time and kept from then on. */
+    /**
+     * The incarnation the intake reads, asked of the source the first time and kept from then on. Returns null without
+     * touching the broker while [reads] is false (a ledger-only node whose command topic is not ready, #10655).
+     */
     suspend fun resolve(): String? {
+        if (!reads()) return null
         if (resolved) return incarnation
         lock.withLock {
+            if (!reads()) return null
             if (!resolved) {
                 val current = source.incarnation(topic)
                 // Before the intake reads: checkpoints of no incarnation refuse it until an operator decides (#8064).
-                if (reads()) {
-                    incarnations.requireAdopted(current)
-                }
+                incarnations.requireAdopted(current)
                 incarnations.earlierReport(current, left = null)?.let { report -> logger.warn { report } }
                 incarnation = current
                 resolved = true
