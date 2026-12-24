@@ -18,7 +18,7 @@ import {
   type NewContentPanel,
 } from '../../dashboard/index.js';
 import type { FilterSummaryItem } from '../../filter/index.js';
-import type { Issue, ViewInstance } from '../../model/index.js';
+import type { Issue, ViewInstance, ViewScope } from '../../model/index.js';
 import type { DashboardController, SaveCommands } from '../../react/index.js';
 import type { ViewNavigation, ViewEngine } from '../../runtime/index.js';
 import { SurfaceAnnouncer, useSurfaceAnnouncer } from '../kit/Announcer.js';
@@ -53,9 +53,9 @@ interface DashboardBoardProps {
   edited(): boolean;
   /** The board's save commands: 保存 is their save. */
   commands: SaveCommands;
-  /** The board's title and whether others read it, for the questions asked. */
+  /** The board's title and scope, for the questions and marks asked. */
   title: string;
-  shared: boolean;
+  scope: ViewScope;
   /** Whether this reader may build the board — the save permission. */
   canEdit: boolean;
   /** Whether the board is being built right now. */
@@ -96,7 +96,7 @@ export function DashboardBoard({
   edited,
   commands,
   title,
-  shared,
+  scope,
   canEdit,
   editing,
   onEditingChange,
@@ -110,13 +110,16 @@ export function DashboardBoard({
   const messages = useViewMessages();
   const extensions = useDashboardEditExtensions();
   const edit = dashboard.edit;
-  // The board's commands as they stand now, for a gesture that finishes
-  // later than it started — a view picked and still loading (Q-02): 取消
-  // pressed meanwhile ended the building, and another board may be open.
+  // The board's commands and active tab as they stand now, for a gesture that
+  // finishes later than it started — a view picked and still loading (Q-02):
+  // 取消 pressed meanwhile ended the building, and the author may have moved
+  // to another tab while the preload ran (#9943).
   const editNow = useRef(editing ? edit : null);
+  const tabNow = useRef(dashboard.tab);
   useLayoutEffect(() => {
     editNow.current = editing ? edit : null;
-  }, [editing, edit]);
+    tabNow.current = dashboard.tab;
+  }, [editing, edit, dashboard.tab]);
   // What each dialog was last opened for, kept while it closes so its
   // words and its way back stay put through the closing.
   const [picker, setPicker] = useState<Opened<PickerIntent> | null>(null);
@@ -182,7 +185,7 @@ export function DashboardBoard({
    */
   const spot = () => ({
     fromRow: firstVisibleRow(gridRef.current),
-    ...(dashboard.tab === null ? {} : { tab: dashboard.tab }),
+    ...(tabNow.current === null ? {} : { tab: tabNow.current }),
   });
   const added = (id: string | null, fallback: string) => {
     if (id === null) {
@@ -335,7 +338,7 @@ export function DashboardBoard({
             )
           }
           onBoard={onBoard}
-          shared={shared}
+          scope={scope}
           onPick={view => {
             const intent = picker?.what;
             if (!edit || !intent) return;

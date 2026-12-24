@@ -20,7 +20,6 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  audienceOf,
   type DashboardFilters,
   type DashboardViewConfig,
   type FieldOption,
@@ -466,7 +465,7 @@ function DashboardWorkbenchBody({
                 dashboard={dashboard}
                 commands={workbench.commands}
                 title={state.title}
-                shared={audienceOf(state.scope) === 'shared'}
+                scope={state.scope}
                 canEdit={canEdit}
                 editing={editing}
                 onEditingChange={setEditing}
