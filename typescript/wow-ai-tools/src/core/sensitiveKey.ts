@@ -83,9 +83,7 @@ const CREDENTIAL_RUN = new RegExp(`(?:${CREDENTIAL_TEXT.source})s?$`);
  * `max_tokens`). A credential is never returned by its name being taken for
  * an ordinary word (#9879).
  *
- * wow-client's tools and the view engine's withhold by this one rule. The view
- * engine's tool registry loads no wow-client code, so it holds a copy of this
- * file, which its tests hold to wow-client's.
+ * wow-client's tools and the view engine's withhold by this one rule.
  */
 export function isSensitiveKey(key: string): boolean {
   // Longer than any name: its words are not told apart, which takes time.

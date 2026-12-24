@@ -15,11 +15,10 @@ import { visibleText } from '../core/contract.js';
 import type {
   ToolConfirmationLine,
   ToolConfirmationPrompt,
-  WowTool,
 } from '../core/contract.js';
+import type { ToolLocale } from '../core/approval.js';
 
-/** Supported built-in localization locales for Wow tools. */
-export type ToolLocale = 'zh-CN' | 'en';
+export type { ToolLocale };
 
 /** Built-in Simplified Chinese titles for `@ahoo-wang/wow-ai-tools/client`. */
 export const ZH_CN_CLIENT_TOOL_TITLES: Readonly<Record<string, string>> = {
@@ -29,47 +28,6 @@ export const ZH_CN_CLIENT_TOOL_TITLES: Readonly<Record<string, string>> = {
   wow_command_execute: '执行业务命令',
   wow_service_route: '调用服务路由',
 };
-
-/** Resolves a tool's display title with custom override > built-in locale > default precedence. */
-export function resolveClientToolTitle(
-  toolName: string,
-  defaultTitle: string,
-  locale: ToolLocale,
-  toolTitles?: Readonly<Partial<Record<string, string>>>,
-): string {
-  if (
-    toolTitles &&
-    Object.prototype.hasOwnProperty.call(toolTitles, toolName)
-  ) {
-    const custom = toolTitles[toolName];
-    if (typeof custom === 'string') {
-      const trimmed = custom.trim();
-      if (trimmed !== '') return trimmed;
-    }
-  }
-  if (locale === 'zh-CN') {
-    return ZH_CN_CLIENT_TOOL_TITLES[toolName] ?? defaultTitle;
-  }
-  return defaultTitle;
-}
-
-/** Applies locale and per-tool custom title overrides to a client tool list. */
-export function localizeClientTools(
-  tools: readonly WowTool[],
-  locale: ToolLocale,
-  toolTitles?: Readonly<Partial<Record<string, string>>>,
-): readonly WowTool[] {
-  if (locale === 'en' && !toolTitles) return tools;
-  return tools.map(tool => {
-    const title = resolveClientToolTitle(
-      tool.name,
-      tool.title,
-      locale,
-      toolTitles,
-    );
-    return title === tool.title ? tool : { ...tool, title };
-  });
-}
 
 /** Builds the localized error confirmation prompt when a command cannot be executed. */
 export function buildCommandUnavailablePrompt(

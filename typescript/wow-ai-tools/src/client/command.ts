@@ -12,6 +12,7 @@
  */
 
 import { CommandClient } from '@ahoo-wang/wow-client';
+import { normalizeConfirmDecision } from '../core/approval.js';
 import { toToolJsonValue } from '../core/budget.js';
 import { confirmationBodyBound } from '../core/confirmationContent.js';
 import {
@@ -28,7 +29,6 @@ import {
   type CommandConfirmationSnapshot,
   type CommandResolvedMode,
   commandSnapshotKey,
-  normalizeConfirmDecision,
   resolveWaitPlan,
   WOW_COMMAND_PARAMETERS,
 } from './commandSchema.js';
@@ -111,6 +111,22 @@ export function createWowCommandTool(
     );
 
   const writes = new SentWrites();
+  const errorJson = (
+    code: WowToolErrorCode,
+    message: string,
+    extra?: Parameters<typeof toolError>[2],
+  ): ToolJsonObject =>
+    toToolJsonValue(toolError(code, message, extra)) as ToolJsonObject;
+  const enrichedError = (
+    error: unknown,
+    args: ToolJsonObject,
+    signal?: AbortSignal,
+  ): ToolJsonObject =>
+    toToolJsonValue(
+      enrichClientError(formatClientError(error, signal), {
+        command: typeof args.command === 'string' ? args.command : undefined,
+      }),
+    ) as ToolJsonObject;
 
   return defineConfirmedTool<ToolJsonObject, PlannedCommand, FrozenCommand>({
     name: 'wow_command_execute',
@@ -154,23 +170,13 @@ export function createWowCommandTool(
         checked = await validateAndResolve(args, ctx.signal);
       } catch (error) {
         const formatted = formatClientError(error, ctx.signal);
-        if (phase === 'execute') {
-          return {
-            ok: false,
-            code: formatted.code,
-            message: formatted.message,
-            error: toToolJsonValue(
-              enrichClientError(formatted, {
-                command:
-                  typeof args.command === 'string' ? args.command : undefined,
-              }),
-            ) as ToolJsonObject,
-          };
-        }
         return {
           ok: false,
           code: formatted.code,
           message: formatted.message,
+          ...(phase === 'execute'
+            ? { error: enrichedError(error, args, ctx.signal) }
+            : {}),
         };
       }
       if (!checked.ok) {
@@ -178,12 +184,10 @@ export function createWowCommandTool(
           ok: false,
           code: checked.code as WowToolErrorCode,
           message: checked.message,
-          error: toToolJsonValue(
-            toolError(checked.code as WowToolErrorCode, checked.message, {
-              hints: checked.hints,
-              details: checked.details,
-            }),
-          ) as ToolJsonObject,
+          error: errorJson(checked.code as WowToolErrorCode, checked.message, {
+            hints: checked.hints,
+            details: checked.details,
+          }),
         };
       }
       if (phase !== 'execute' && policy.canExecute) {
@@ -248,29 +252,25 @@ export function createWowCommandTool(
         decision = await checkPolicyCanExecute(checked);
       } catch (error) {
         const formatted = formatClientError(error, ctx.signal);
-        return toToolJsonValue(
-          formatted.code === 'aborted'
-            ? formatted
-            : toolError('forbidden', formatted.message, {
-                hints: [
-                  'Host command execution precheck failed; do not retry without resolving the policy error.',
-                ],
-              }),
-        ) as ToolJsonObject;
+        return formatted.code === 'aborted'
+          ? (toToolJsonValue(formatted) as ToolJsonObject)
+          : errorJson('forbidden', formatted.message, {
+              hints: [
+                'Host command execution precheck failed; do not retry without resolving the policy error.',
+              ],
+            });
       }
       if (!decision.allowed) {
-        return toToolJsonValue(
-          toolError(
-            'forbidden',
-            decision.reason ??
-              `Command "${checked.resolved.fullName}" is forbidden by policy.`,
-            {
-              hints: [
-                'Host policy blocked this command; do not retry the same call and inform the user.',
-              ],
-            },
-          ),
-        ) as ToolJsonObject;
+        return errorJson(
+          'forbidden',
+          decision.reason ??
+            `Command "${checked.resolved.fullName}" is forbidden by policy.`,
+          {
+            hints: [
+              'Host policy blocked this command; do not retry the same call and inform the user.',
+            ],
+          },
+        );
       }
       return undefined;
     },
@@ -321,17 +321,15 @@ export function createWowCommandTool(
             !policy.preferFormOpener ||
             !policy.preferFormOpener.canOpen(checked.resolved.fullName)
           ) {
-            return toToolJsonValue(
-              toolError(
-                'stale_confirmation',
-                'The command form is no longer available; refusing to fall back to direct command execution.',
-                {
-                  hints: [
-                    'Re-request confirmation (pass preferForm: false only if direct HTTP execution is intended and allowed).',
-                  ],
-                },
-              ),
-            ) as ToolJsonObject;
+            return errorJson(
+              'stale_confirmation',
+              'The command form is no longer available; refusing to fall back to direct command execution.',
+              {
+                hints: [
+                  'Re-request confirmation (pass preferForm: false only if direct HTTP execution is intended and allowed).',
+                ],
+              },
+            );
           }
           const opened = await policy.preferFormOpener.open({
             command: checked.resolved.fullName,
@@ -342,13 +340,11 @@ export function createWowCommandTool(
             signal: ctx.signal,
           });
           if (!opened.ok) {
-            return toToolJsonValue(
-              toolError('failed', opened.message, {
-                hints: [
-                  'Opening the host command form failed; inspect the error message or inform the user.',
-                ],
-              }),
-            ) as ToolJsonObject;
+            return errorJson('failed', opened.message, {
+              hints: [
+                'Opening the host command form failed; inspect the error message or inform the user.',
+              ],
+            });
           }
           return {
             ok: true,
@@ -452,12 +448,7 @@ export function createWowCommandTool(
           },
         });
       } catch (error) {
-        return toToolJsonValue(
-          enrichClientError(formatClientError(error, ctx.signal), {
-            command:
-              typeof args.command === 'string' ? args.command : undefined,
-          }),
-        ) as ToolJsonObject;
+        return enrichedError(error, args, ctx.signal);
       }
     },
   });

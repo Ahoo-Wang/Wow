@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { buildToolError } from '../core/confirmedTool.js';
 import {
   containsMarkerValue,
   formatBoundedList,
@@ -176,21 +177,14 @@ export function toolError(
   message: string,
   extra?: Readonly<Record<string, unknown>>,
 ): ToolJsonObject {
-  const merged: Record<string, unknown> = {
-    ok: false,
-    code,
-    message,
-    ...extra,
-  };
+  const merged = buildToolError(code, message, extra);
   const hint =
     typeof extra?.hint === 'string' && extra.hint.trim() !== ''
       ? extra.hint
       : undefined;
-  if (hint !== undefined) {
-    const existingHints = extra?.hints;
-    if (existingHints === undefined) {
-      merged.hints = [hint];
-    } else if (Array.isArray(existingHints)) {
+  if (hint !== undefined && extra?.hints !== undefined) {
+    const existingHints = extra.hints;
+    if (Array.isArray(existingHints)) {
       merged.hints = existingHints.includes(hint)
         ? existingHints
         : [...existingHints, hint];

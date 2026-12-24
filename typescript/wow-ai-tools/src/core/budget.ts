@@ -59,19 +59,13 @@ function toToolJsonValueInternal(
   if (value instanceof Date) {
     return Number.isFinite(value.getTime()) ? value.toISOString() : null;
   }
-  if (Array.isArray(value)) {
-    if (active.has(value)) return '[Circular]';
-    active.add(value);
-    try {
-      return value.map(item => toToolJsonValueInternal(item, active));
-    } finally {
-      active.delete(value);
-    }
-  }
   if (typeof value === 'object') {
     if (active.has(value)) return '[Circular]';
     active.add(value);
     try {
+      if (Array.isArray(value)) {
+        return value.map(item => toToolJsonValueInternal(item, active));
+      }
       const out: Record<string, ToolJsonValue> = {};
       for (const [key, entry] of Object.entries(value)) {
         if (
@@ -171,22 +165,17 @@ export function applyOutputBudget<T extends ToolJsonObject>(
   let current: T = { ...payload, outputTruncated: false };
   if (jsonByteLength(current) <= limit) return current;
 
-  let truncated = false;
   for (const step of steps) {
-    if (jsonByteLength(current) <= limit) break;
+    if (jsonByteLength(current) <= limit) return current;
     const next = step(current);
     if (next !== null && next !== current) {
       current = { ...next, outputTruncated: true };
-      truncated = true;
     }
   }
 
-  if (jsonByteLength(current) <= limit) {
-    return truncated ? { ...current, outputTruncated: true } : current;
-  }
-
-  const shrunk = shrinkLargeArrays(current, limit);
-  return { ...shrunk, outputTruncated: true };
+  return jsonByteLength(current) <= limit
+    ? current
+    : shrinkLargeArrays(current, limit);
 }
 
 function shrinkLargeArrays<T extends ToolJsonObject>(
@@ -202,36 +191,25 @@ function shrinkLargeArrays<T extends ToolJsonObject>(
     let changed = false;
     for (const [key, value] of Object.entries(current)) {
       if (Array.isArray(value) && value.length > 1) {
-        const nextLen = Math.floor(value.length / 2);
-        current = { ...current, [key]: value.slice(0, nextLen) };
+        current = { ...current, [key]: value.slice(0, value.length >> 1) };
         changed = true;
       } else if (value !== null && typeof value === 'object') {
         const record = value as ToolJsonObject;
-        if (Array.isArray(record.items) && record.items.length > 0) {
-          const nextItems = record.items.slice(
-            0,
-            Math.floor(record.items.length / 2),
-          );
+        const field =
+          Array.isArray(record.items) && record.items.length > 0
+            ? 'items'
+            : Array.isArray(record.rows) && record.rows.length > 0
+              ? 'rows'
+              : undefined;
+        if (field !== undefined) {
+          const list = record[field] as readonly ToolJsonValue[];
+          const next = list.slice(0, list.length >> 1);
           current = {
             ...current,
             [key]: {
               ...record,
-              items: nextItems,
-              returnedCount: nextItems.length,
-              truncated: true,
-            },
-          };
-          changed = true;
-        } else if (Array.isArray(record.rows) && record.rows.length > 0) {
-          const nextRows = record.rows.slice(
-            0,
-            Math.floor(record.rows.length / 2),
-          );
-          current = {
-            ...current,
-            [key]: {
-              ...record,
-              rows: nextRows,
+              [field]: next,
+              ...(field === 'items' ? { returnedCount: next.length } : {}),
               truncated: true,
             },
           };
