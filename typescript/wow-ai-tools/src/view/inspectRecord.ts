@@ -16,14 +16,19 @@ import {
   actionsOver,
   columnHidden,
   columnPinned,
+  drawnResultIssues,
+  operatorsOf,
+  validateKanban,
 } from '@ahoo-wang/wow-view-engine/spi';
-import type { RecordKey, TextResolver } from '@ahoo-wang/wow-view-engine';
-import { operatorsOf } from '@ahoo-wang/wow-view-engine/spi';
-import type { RecordViewConfig } from '@ahoo-wang/wow-view-engine';
-import { validateKanban } from '@ahoo-wang/wow-view-engine/spi';
-import type { SummaryRow } from '@ahoo-wang/wow-view-engine';
-import type { RecordActions } from '@ahoo-wang/wow-view-engine';
-import type { RecordViewRuntime, ViewEngine } from '@ahoo-wang/wow-view-engine';
+import type {
+  RecordActions,
+  RecordKey,
+  RecordViewConfig,
+  RecordViewRuntime,
+  SummaryRow,
+  TextResolver,
+  ViewEngine,
+} from '@ahoo-wang/wow-view-engine';
 import type {
   RecordSurfaceBinding,
   SurfaceRegistrationEntry,
@@ -50,6 +55,7 @@ import {
 import {
   containsMarkerValue,
   resolveJsonText,
+  summarizeIssues,
   toolError,
   toToolJson,
   toToolJsonObject,
@@ -451,6 +457,8 @@ export function buildRecordInspect(options: {
       // sensitive one.
       paging: closed ? null : paging,
       summaries,
+      issues: summarizeIssues(snap.issues),
+      resultIssues: summarizeIssues(drawnResultIssues(snap)),
       ...(kanban ? { kanban } : {}),
     },
     selection: {

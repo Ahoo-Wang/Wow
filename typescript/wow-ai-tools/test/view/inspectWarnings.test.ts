@@ -12,7 +12,11 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationGroupType,
+  AggregationMetricType,
+  FilterOperator,
+} from '@ahoo-wang/wow-client/dsl';
 import type {
   ToolCallContext,
   ToolJsonObject,
@@ -33,7 +37,7 @@ import {
 } from '../../src/view/index.js';
 import { buildAnalysisInspect } from '../../src/view/inspectAnalysis.js';
 import { buildRecordInspect } from '../../src/view/inspectRecord.js';
-import { analysisConfig, ordersDefinition } from '../fixtures.js';
+import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 function callCtx(): ToolCallContext {
   return { signal: new AbortController().signal };
@@ -543,5 +547,151 @@ describe('view_inspect, inspectRecord, and inspectAnalysis structured warnings',
     expect(
       JSON.stringify(inspected.warnings ?? []).includes('are approximate'),
     ).toBe(said);
+  });
+
+  it('reports refused record filter in query.issues without value and kanban count failure in query.resultIssues (#10702)', async () => {
+    const def = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields.map(field =>
+          field.name === 'status'
+            ? {
+                ...field,
+                kind: 'enum' as const,
+                options: [
+                  { value: 'NEW', label: 'New' },
+                  { value: 'PAID', label: 'Paid' },
+                ],
+              }
+            : field,
+        ),
+      ],
+      record: {
+        rowKey: 'id',
+        paging: 'paged',
+        layouts: ['table', 'card', 'kanban'],
+      },
+      analysis: {
+        ...ordersDefinition().analysis!,
+        fields: [
+          ...(ordersDefinition().analysis?.fields ?? []),
+          {
+            field: 'status',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+        ],
+      },
+      views: [
+        ...(ordersDefinition().views ?? []),
+        {
+          id: 'kanban-view',
+          title: 'Kanban',
+          config: {
+            ...recordConfig(),
+            layout: 'kanban',
+            kanban: { lane: 'status' },
+          },
+        },
+      ],
+    });
+    const baseSource = memorySource([
+      { id: 'o-1', warehouse: 'CN', status: 'NEW', amount: 10 },
+    ]);
+    vi.spyOn(baseSource, 'aggregate').mockRejectedValue(
+      new Error('counts failed'),
+    );
+    const engine = new ViewEngine({
+      resources: [{ definition: def, source: baseSource }],
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'bad-filter',
+            definitionId: 'orders',
+            title: 'Bad Filter',
+            scope: 'personal',
+            revision: '1',
+            config: {
+              ...recordConfig(),
+              filter: {
+                op: 'and',
+                children: [
+                  {
+                    field: 'status',
+                    operator: FilterOperator.EQ,
+                    value: 'SECRET_BAD_VALUE',
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      }),
+    });
+    const registry = createViewToolRegistry();
+    const tools = createViewEngineTools({ registry });
+    const inspect = tools.find(t => t.name === 'view_inspect')!;
+
+    // 1. Record view on a refused filter names the code in query.issues and omits params/value.
+    const badRt = (await engine.open('bad-filter')) as RecordViewRuntime;
+    const unregBad = registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec-bad',
+      surfaceRole: 'workbench',
+      runtime: badRt,
+      engine,
+    });
+    try {
+      const badRes = (await inspect.execute(
+        { targetId: 'rec-bad' },
+        callCtx(),
+      )) as ToolJsonObject;
+      const query = badRes.query as ToolJsonObject;
+      const issues = query.issues as readonly ToolJsonObject[];
+      expect(Array.isArray(issues)).toBe(true);
+      expect(issues.length).toBeGreaterThan(0);
+      expect(issues[0]).toMatchObject({
+        severity: 'error',
+        code: expect.any(String),
+        path: expect.any(String),
+      });
+      expect('params' in issues[0]).toBe(false);
+      expect(JSON.stringify(issues)).not.toContain('SECRET_BAD_VALUE');
+      expect(query.resultIssues).toEqual([]);
+    } finally {
+      unregBad();
+    }
+
+    // 2. Kanban whose lane counts fail names runtime.kanban.counts-unavailable in query.resultIssues.
+    const kanbanRt = (await engine.open(
+      'system:orders:kanban-view',
+    )) as RecordViewRuntime;
+    await vi.waitFor(() =>
+      expect(kanbanRt.getSnapshot().query.status).toBe('success'),
+    );
+    const unregKanban = registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec-kanban',
+      surfaceRole: 'workbench',
+      runtime: kanbanRt,
+      engine,
+    });
+    try {
+      const kanbanRes = (await inspect.execute(
+        { targetId: 'rec-kanban' },
+        callCtx(),
+      )) as ToolJsonObject;
+      const query = kanbanRes.query as ToolJsonObject;
+      const resultIssues = query.resultIssues as readonly ToolJsonObject[];
+      expect(Array.isArray(resultIssues)).toBe(true);
+      expect(resultIssues).toContainEqual(
+        expect.objectContaining({
+          code: 'runtime.kanban.counts-unavailable',
+          severity: 'warning',
+        }),
+      );
+      expect('params' in resultIssues[0]).toBe(false);
+    } finally {
+      unregKanban();
+    }
   });
 });
