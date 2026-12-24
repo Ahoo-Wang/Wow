@@ -34,7 +34,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  * model's state schema (03-log-and-snapshot.md §3), else from replaying the whole log. A snapshot is only a cache: one
  * that does not fit, or a store that fails, is logged and costs a full replay, never the command. One that does not fit
  * for its fingerprint, and that the log is replayed in place of, is told to [discarded] before that replay, so also when
- * the replay is refused as too long: rewritten, it fits ([SnapshotMisfit.rewritten]). The fold is the one
+ * the replay is refused as too long: a rewrite may have it fit ([SnapshotMisfit.rewritten]). The fold is the one
  * [StateHistory]'s reads use too.
  */
 internal class StateSourcing(
@@ -128,13 +128,18 @@ internal class StateSourcing(
         )
     }
 
-    /** [stateOf], where the log is replayed when it is null: the snapshot is told to [discarded] if that helps. */
+    /** [stateOf], where the log is replayed when it is null, so [handOver] is asked. */
     private fun <S : Any> startOf(model: AggregateModel<S>, snapshot: SnapshotRecord): CachedState? {
         stateOf(model, snapshot)?.let { return it }
+        handOver(model, snapshot)
+        return null
+    }
+
+    /** Tells [discarded] of [snapshot], of no use to the read under way, when a rewrite may help ([misfitOf]). */
+    internal fun handOver(model: AggregateModel<*>, snapshot: SnapshotRecord) {
         if (snapshot.ref.type == model.type && codec.misfitOf(model, snapshot)?.rewritten == true) {
             discarded(snapshot.ref)
         }
-        return null
     }
 
     /**

@@ -20,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -30,6 +31,8 @@ import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.state.ReplayGate
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The aggregates of [context] whose one snapshot is to be written again, since a load or a history read replayed the
@@ -40,9 +43,17 @@ import java.util.concurrent.ConcurrentHashMap
  * among [capacity], or whose refresh fails, is dropped, and a stopped node forgets the rest. Nothing limits how often
  * one aggregate is written: while two releases run side by side each writes its own shape over the other's, after loads
  * that replayed anyway, and a limit would leave an older node's last write in place after the rollout.
+ *
+ * After a refresh that fails, of a store that is down or a gate that refuses its replay, the next one waits
+ * [failureBackoff], so those queued do not all press that store at once. The first failure is logged as a warning, the
+ * later ones at debug level, until a snapshot is written again.
  */
 @InternalWowApi
-class SnapshotRefreshes(private val context: String, capacity: Int = CAPACITY) {
+class SnapshotRefreshes(
+    private val context: String,
+    capacity: Int = CAPACITY,
+    private val failureBackoff: Duration = DEFAULT_FAILURE_BACKOFF,
+) {
     /** The aggregates queued or being written: a load meanwhile adds no second refresh. */
     private val held: MutableSet<AggregateRef> = ConcurrentHashMap.newKeySet()
 
@@ -52,6 +63,9 @@ class SnapshotRefreshes(private val context: String, capacity: Int = CAPACITY) {
     @Volatile
     private var loop: Job? = null
 
+    /** Whether a failure was warned of since a snapshot was last written; the loop's alone. */
+    private var warned = false
+
     /** Queues [ref], unless it is [held] or there is no room; it never waits, for a command's load calls it. */
     fun offer(ref: AggregateRef) {
         if (held.add(ref) && !queue.trySend(ref).isSuccess) {
@@ -59,26 +73,55 @@ class SnapshotRefreshes(private val context: String, capacity: Int = CAPACITY) {
         }
     }
 
-    /** Runs [refresh] in [scope] for each aggregate offered, before this too, one after another until [stop]. */
-    internal fun start(scope: CoroutineScope, refresh: suspend (AggregateRef) -> Unit) {
+    /**
+     * Runs [refresh] in [scope] for each aggregate offered, before this too, one after another until [stop]. It answers
+     * whether it wrote the snapshot, rather than left it as it is.
+     */
+    internal fun start(scope: CoroutineScope, refresh: suspend (AggregateRef) -> Boolean) {
         loop = scope.launchLoop("snapshot refreshes of $context") {
-            val ref = queue.receive()
-            try {
-                refresh(ref)
-            } catch (cancelled: CancellationException) {
-                // The loop's own stop goes on; a cancellation out of the refresh alone is a failure of it.
-                currentCoroutineContext().ensureActive()
-                logger.warn(cancelled) { "Writing the snapshot of $ref again was cancelled; the next load asks again." }
-            } catch (failure: UnreplayableHistoryException) {
-                // The load that asked for it failed the same way, and said so.
-                logger.debug(failure) { "The snapshot of $ref is not written again: its history does not replay." }
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // Whatever the stores throw, the snapshot stays as it was.
-                failure: Exception,
-            ) {
-                logger.warn(failure) { "Writing the snapshot of $ref again failed; the next load asks again." }
-            } finally {
-                held.remove(ref)
+            if (!refreshed(queue.receive(), refresh)) {
+                delay(failureBackoff)
+            }
+        }
+    }
+
+    /** Runs [refresh] of [ref], held no longer after it; false when it failed in a way that waiting may mend. */
+    private suspend fun refreshed(ref: AggregateRef, refresh: suspend (AggregateRef) -> Boolean): Boolean {
+        try {
+            if (refresh(ref)) {
+                warned = false
+            }
+            return true
+        } catch (cancelled: CancellationException) {
+            // The loop's own stop goes on; a cancellation out of the refresh alone is a failure of it.
+            currentCoroutineContext().ensureActive()
+            failed(ref, cancelled)
+        } catch (failure: UnreplayableHistoryException) {
+            // The aggregate's own data, no outage. The read that offered it may have asked for an earlier version only.
+            logger.debug(failure) {
+                "The snapshot of $ref is not written again: its log does not replay to its end, which fails every " +
+                    "load of its latest state from the log too."
+            }
+            return true
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever the stores throw, the snapshot is offered again.
+            failure: Exception,
+        ) {
+            failed(ref, failure)
+        } finally {
+            held.remove(ref)
+        }
+        return false
+    }
+
+    private fun failed(ref: AggregateRef, failure: Exception) {
+        if (warned) {
+            logger.debug(failure) { "Writing the snapshot of $ref again failed; the next load asks again." }
+        } else {
+            warned = true
+            logger.warn(failure) {
+                "Writing the snapshot of $ref again failed; the next load asks again. Later failures are logged at " +
+                    "debug level until a snapshot is written again."
             }
         }
     }
@@ -94,29 +137,40 @@ class SnapshotRefreshes(private val context: String, capacity: Int = CAPACITY) {
         /** The most aggregates that wait: each is a reference, and what finds no room is offered again. */
         const val CAPACITY: Int = 1_024
 
+        /** How long the next refresh waits after one that failed. */
+        val DEFAULT_FAILURE_BACKOFF: Duration = 1.seconds
+
         private val logger = KotlinLogging.logger {}
     }
 }
 
 /**
- * Writes the snapshot of [ref], an aggregate of [model], again from its log ([SnapshotMaintenance.rebuild]), its replay
- * under [gate], when its type's own store still holds one that this node goes on from once it is written again
- * ([misfitOf]): a commit, another node or the snapshot subscription may have written it meanwhile.
+ * Writes the snapshot of [ref], an aggregate of [model], again from its log, when its type's own store still holds one
+ * that a rewrite may help ([misfitOf]): a commit, another node or the snapshot subscription may have written it
+ * meanwhile. Whether it was written, rather than left as it is.
  *
- * Only while the store's table, as this node last saw it, is claimed at the node's state revision: a rollout's or a
- * rollback's rebuild writes the snapshots of another one, and a removed table or a store without a rebuild control plane
- * takes no rewrite.
+ * - Only while the store's table, as this node last saw it, is claimed at the node's state revision: a rollout's or a
+ *   rollback's rebuild writes the snapshots of another one, and a removed table or a store without a rebuild control
+ *   plane takes no rewrite.
+ * - Not while the writes of the type's log store are pressed ([ReplayGate.pressed]): the next load offers it again. The
+ *   replay alone runs under [gate], so no permit of the log store's is held while the snapshot is written.
+ * - The queries' copy is written first, and the type's own store last: a load looks at that one alone, so a refresh
+ *   that fails, or that a stop cuts short, leaves it as it was, and the next load offers the aggregate again. A copy in
+ *   a store without a rebuild control plane is left as it is: the node said so as it prepared.
  */
 internal suspend fun SnapshotMaintenance.refresh(
     model: AggregateModel<*>,
     ref: AggregateRef,
     codec: EventCodec,
     gate: ReplayGate,
-) {
-    val table = tables()[targets.placementOf(ref.type).store to ref.type] ?: return
-    if (table.removed || table.revision != model.stateRevision) return
-    val stored = targets.primaryOf(ref.type).load(ref) ?: return
-    if (codec.misfitOf(model, stored)?.rewritten == true) {
-        gate.replay(ref) { rebuild(ref) }
-    }
+): Boolean {
+    if (gate.pressed(ref.type)) return false
+    val placement = targets.placementOf(ref.type)
+    val table = tables()[placement.store to ref.type] ?: return false
+    if (table.removed || table.revision != model.stateRevision) return false
+    val stored = targets.primaryOf(ref.type).load(ref) ?: return false
+    if (codec.misfitOf(model, stored)?.rewritten != true) return false
+    val record = gate.replay(ref) { records.recordOf(model, ref) } ?: return false
+    rewrite(model, record, placement.targets.asReversed().filter { targets.stores.getValue(it).rebuilds != null })
+    return true
 }

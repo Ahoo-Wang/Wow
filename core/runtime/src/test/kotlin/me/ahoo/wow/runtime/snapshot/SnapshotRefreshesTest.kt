@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.snapshot
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +22,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -38,6 +45,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.eventually
@@ -53,9 +61,12 @@ import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The snapshots written again since a load replayed the log past them (#10332): the queue the kernel offers them to,
@@ -70,7 +81,7 @@ class SnapshotRefreshesTest {
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val written = CopyOnWriteArrayList<String>()
-    private val refreshes = SnapshotRefreshes(CONTEXT)
+    private val refreshes = SnapshotRefreshes(CONTEXT, failureBackoff = Duration.ZERO)
 
     private val log = InMemoryEventLog(2)
     private val codec = EventCodec()
@@ -97,6 +108,7 @@ class SnapshotRefreshesTest {
         refreshes.start(scope) {
             written += it.id
             release.await()
+            true
         }
         offer("a")
         eventually { written.size == 1 }
@@ -118,7 +130,7 @@ class SnapshotRefreshesTest {
     fun `one that finds no room is dropped at once, and taken when it is offered again`(): Unit = runBlocking {
         val small = SnapshotRefreshes(CONTEXT, capacity = 1)
         listOf("a", "dropped").forEach { small.offer(TYPE.ref("t", it)) }
-        small.start(scope) { written += it.id }
+        small.start(scope) { written.add(it.id) }
         eventually { written.size == 1 }
         small.offer(TYPE.ref("t", "last"))
         eventually { written.size == 2 }
@@ -136,7 +148,7 @@ class SnapshotRefreshesTest {
             most.accumulateAndGet(running.incrementAndGet(), ::maxOf)
             repeat(10) { yield() }
             running.decrementAndGet()
-            written += it.id
+            written.add(it.id)
         }
         repeat(50) { offer("a-$it") }
         eventually { written.size == 50 }
@@ -152,6 +164,7 @@ class SnapshotRefreshesTest {
                 "down" -> throw StorageUnavailableException("The store is down.")
                 "cancelled" -> throw CancellationException("A call gave up.")
                 "unreplayable" -> throw UnreplayableHistoryException(it, IllegalStateException("No such event."))
+                else -> true
             }
         }
         offer("down", "cancelled", "unreplayable", "good")
@@ -183,7 +196,7 @@ class SnapshotRefreshesTest {
         written.assert().containsExactly("a")
         // Offered while nothing runs: a node back on standby still reads states.
         offer("a")
-        refreshes.start(scope) { written += it.id }
+        refreshes.start(scope) { written.add(it.id) }
         eventually { written.size == 3 }
         written.assert().containsExactly("a", "b", "a")
         refreshes.stop()
@@ -192,17 +205,80 @@ class SnapshotRefreshesTest {
     @Test
     fun `one handed to the loop as it stops is taken when it is offered again`(): Unit = runBlocking {
         // On this one thread the loop waits after the yield, and the offer resumes it only once the stop has cancelled it.
-        refreshes.start(this) { written += it.id }
+        refreshes.start(this) { written.add(it.id) }
         yield()
         offer("a")
         refreshes.stop()
         written.assert().isEmpty()
 
-        refreshes.start(this) { written += it.id }
+        refreshes.start(this) { written.add(it.id) }
         offer("a", "last")
         eventually { "last" in written }
         written.assert().containsExactly("a", "last")
         refreshes.stop()
+    }
+
+    /** A store that is down fails up to a thousand of them, one after another. */
+    @Test
+    fun `the failures of one outage are warned of once, until a snapshot is written again`(): Unit = runBlocking {
+        val logger = LoggerFactory.getLogger(SnapshotRefreshes::class.java) as Logger
+        val level = logger.level
+        logger.level = Level.DEBUG
+        val events = try {
+            LoggedEvents(logger).use { logged ->
+                refreshes.start(scope) {
+                    written += it.id
+                    when (it.id.substringBefore('-')) {
+                        "down" -> throw StorageUnavailableException("The store is down.")
+                        "cancelled" -> throw CancellationException("A call gave up.")
+                        "unreplayable" -> throw UnreplayableHistoryException(it, IllegalStateException("No event."))
+                        "good" -> true
+                        // Left as it is: nothing was written, so the outage may go on.
+                        else -> false
+                    }
+                }
+                offer("unreplayable", "down-1", "down-2", "cancelled", "left", "down-3", "good-1", "down-4", "good-2")
+                eventually { "good-2" in written }
+                logged.events.filter { it.level.isGreaterOrEqual(Level.DEBUG) }
+            }
+        } finally {
+            logger.level = level
+        }
+        events.map { it.level to Regex("t/([\\w-]+)").find(it.formattedMessage)?.groupValues?.get(1) }.assert()
+            .containsExactly(
+                // One aggregate's own data is no outage: the next failure is still the first of one.
+                Level.DEBUG to "unreplayable",
+                Level.WARN to "down-1",
+                Level.DEBUG to "down-2",
+                Level.DEBUG to "cancelled",
+                Level.DEBUG to "down-3",
+                Level.WARN to "down-4",
+            )
+    }
+
+    @Test
+    fun `the next one waits after a failure alone`() = runTest {
+        val waiting = SnapshotRefreshes(CONTEXT, failureBackoff = 5.seconds)
+        val taken = ArrayList<Pair<String, Long>>()
+        waiting.start(backgroundScope) {
+            taken += it.id to currentTime
+            when (it.id) {
+                "down" -> throw StorageUnavailableException("The store is down.")
+                "unreplayable" -> throw UnreplayableHistoryException(it, IllegalStateException("No such event."))
+                else -> it.id != "left"
+            }
+        }
+        listOf("good", "left", "unreplayable", "down", "next", "last").forEach { waiting.offer(TYPE.ref("t", it)) }
+        advanceTimeBy(1.hours)
+        taken.assert().containsExactly(
+            "good" to 0L,
+            "left" to 0L,
+            "unreplayable" to 0L,
+            "down" to 0L,
+            "next" to 5_000L,
+            "last" to 5_000L,
+        )
+        SnapshotRefreshes.DEFAULT_FAILURE_BACKOFF.assert().isEqualTo(1.seconds)
     }
 
     private fun model(revision: Int): AggregateModel<Counter> = aggregate<Counter>(CONTEXT, TYPE.name) {
@@ -217,13 +293,14 @@ class SnapshotRefreshesTest {
         store: SnapshotStore = memory,
         node: String = "node",
         gate: ReplayGate = this.gate,
+        targets: SnapshotTargets = SnapshotTargets.single(store),
     ) =
         SnapshotMaintenance(
             CONTEXT,
             GROUP,
             node,
             listOf(model(revision)),
-            SnapshotTargets.single(store),
+            targets,
             kernel,
             codec,
             log,
@@ -406,6 +483,161 @@ class SnapshotRefreshesTest {
         memory.load(ref)!!.schemaFingerprint.assert().isEqualTo(OTHER)
         maintenance.refresh(ref)
         memory.load(ref)!!.version.assert().isEqualTo(3)
+    }
+
+    /** Tried again by nobody: the next load offers it again, as long as it replays the log. */
+    @Test
+    fun `while the log store's writes are pressed no snapshot is read or replayed`(): Unit = runBlocking {
+        val ref = ofAnotherSchema()
+        val maintenance = maintenance().apply { prepare() }
+        var pressed = true
+        val gate = object : ReplayGate by this@SnapshotRefreshesTest.gate {
+            override fun pressed(type: AggregateType): Boolean = pressed.also { type.assert().isEqualTo(TYPE) }
+        }
+        maintenance.refresh(model(1), ref, codec, gate).assert().isFalse()
+        replays.assert().isEmpty()
+        memory.load(ref)!!.schemaFingerprint.assert().isEqualTo(OTHER)
+        pressed = false
+        maintenance.refresh(model(1), ref, codec, gate).assert().isTrue()
+        memory.load(ref)!!.version.assert().isEqualTo(3)
+    }
+
+    /** What the replay's gate lends is the log store's: a snapshot store slow to write does not keep it. */
+    @Test
+    fun `the snapshot is written once the replay has left its gate`(): Unit = runBlocking {
+        val ref = ofAnotherSchema()
+        var replaying = false
+        val gate = object : ReplayGate {
+            override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T {
+                replaying = true
+                return read().also { replaying = false }
+            }
+        }
+        val writes = ArrayList<Boolean>()
+        val store = object : SnapshotStore by memory, SnapshotRebuildStore by memory {
+            override val rebuilds: SnapshotRebuildStore get() = this
+
+            override suspend fun rewrite(snapshot: SnapshotRecord): Boolean {
+                writes += replaying
+                return memory.rewrite(snapshot)
+            }
+        }
+        maintenance(store = store).apply { prepare() }.refresh(model(1), ref, codec, gate).assert().isTrue()
+        writes.assert().containsExactly(false)
+    }
+
+    /** The type's own store, [memory], with [copy] as the one its queries read. */
+    private fun copiedTo(copy: SnapshotStore) = SnapshotTargets(
+        "own",
+        mapOf("own" to memory, "copy" to copy),
+        mapOf(TYPE to SnapshotPlacement("own", "copy")),
+    )
+
+    /** A load looks at the type's own store alone: rewritten first, it would hide a copy that was not. */
+    @Test
+    fun `a copy that is not written leaves the type's own snapshot for the next load to offer again`(): Unit =
+        runBlocking {
+            val ref = ofAnotherSchema()
+            val copied = InMemorySnapshotStore().apply { save(memory.load(ref)!!) }
+            var down = true
+            val copy = object : SnapshotStore by copied, SnapshotRebuildStore by copied {
+                override val rebuilds: SnapshotRebuildStore get() = this
+
+                override suspend fun rewrite(snapshot: SnapshotRecord): Boolean {
+                    if (down) throw StorageUnavailableException("The copy's store is down.")
+                    return copied.rewrite(snapshot)
+                }
+            }
+            val maintenance = maintenance(targets = copiedTo(copy)).apply { prepare() }
+            assertThrows<StorageUnavailableException> { maintenance.refresh(ref) }
+            listOf(memory, copied).forEach { it.load(ref)!!.schemaFingerprint.assert().isEqualTo(OTHER) }
+
+            down = false
+            maintenance.refresh(ref).assert().isTrue()
+            val rewritten = memory.load(ref)!!
+            rewritten.schemaFingerprint.assert().isEqualTo(codec.stateSchemaFingerprint(model(1)))
+            rewritten.version.assert().isEqualTo(3)
+            copied.load(ref).assert().isEqualTo(rewritten)
+            // One replay each time, whatever the number of stores.
+            replays.assert().containsExactly(ref, ref)
+        }
+
+    @Test
+    fun `a copy that cannot be rewritten in place is passed over, and counted no more than once`(): Unit = runBlocking {
+        val ref = ofAnotherSchema()
+        val copied = InMemorySnapshotStore().apply { save(memory.load(ref)!!) }
+        val copy = object : SnapshotStore by copied {
+            override val rebuilds: SnapshotRebuildStore? = null
+        }
+        val maintenance = maintenance(targets = copiedTo(copy)).apply { prepare() }
+        // The node says so as it prepares.
+        fallbacks.get().assert().isEqualTo(1)
+        maintenance.refresh(ref).assert().isTrue()
+        fallbacks.get().assert().isEqualTo(1)
+        memory.load(ref)!!.version.assert().isEqualTo(3)
+        copied.load(ref)!!.schemaFingerprint.assert().isEqualTo(OTHER)
+    }
+
+    @Test
+    fun `a snapshot of a later commit, written while the log was replayed, stays`(): Unit = runBlocking {
+        val ref = ofAnotherSchema()
+        val maintenance = maintenance().apply { prepare() }
+        val later = memory.load(ref)!!.copyWith(version = 4, state = """{"total":4}""")
+        val gate = object : ReplayGate {
+            override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T =
+                read().also { memory.save(later).assert().isTrue() }
+        }
+        maintenance.refresh(model(1), ref, codec, gate)
+        memory.load(ref).assert().isEqualTo(later)
+    }
+
+    /** A log restored to an earlier point: the snapshot is not lowered to it, and an operator may still see it. */
+    @Test
+    fun `a snapshot past the end of its log stays`(): Unit = runBlocking {
+        val ref = stored { it.copyWith(schemaFingerprint = OTHER, version = 9) }
+        val beyond = memory.load(ref)!!
+        maintenance().apply { prepare() }.refresh(ref)
+        memory.load(ref).assert().isEqualTo(beyond)
+        replays.assert().containsExactly(ref)
+
+        val none = TYPE.ref("t", "o-2")
+        val ofNoLog = beyond.copyWith(ref = none).also { memory.save(it) }
+        maintenance().apply { prepare() }.refresh(none).assert().isFalse()
+        memory.load(none).assert().isEqualTo(ofNoLog)
+    }
+
+    /**
+     * The newer revision's rebuild found nothing pending before this write, and marked the table rebuilt: the mark
+     * after the write has it look again, also when this node is stopped before the store answered the write.
+     */
+    @Test
+    fun `a stop between a rewrite and its answer still marks a table claimed meanwhile`(): Unit = runBlocking {
+        val ref = ofAnotherSchema()
+        val stored = CompletableDeferred<Unit>()
+        val store = object : SnapshotStore by memory, SnapshotRebuildStore by memory {
+            override val rebuilds: SnapshotRebuildStore get() = this
+
+            override suspend fun rewrite(snapshot: SnapshotRecord): Boolean {
+                memory.claim(TYPE, 2, SnapshotFill.SUBSCRIPTION)
+                memory.mark(TYPE, 2, rebuilding = false)
+                memory.rewrite(snapshot).assert().isTrue()
+                stored.complete(Unit)
+                awaitCancellation()
+            }
+
+            override suspend fun table(type: AggregateType): SnapshotTable? {
+                // A store's call ends where its coroutine is cancelled.
+                yield()
+                return memory.table(type)
+            }
+        }
+        val maintenance = maintenance(store = store).apply { prepare() }
+        val refresh = launch { maintenance.refresh(ref) }
+        stored.await()
+        refresh.cancelAndJoin()
+        val table = memory.table(TYPE)!!
+        table.revision.assert().isEqualTo(2)
+        table.rebuilding.assert().isTrue()
     }
 
     private companion object {

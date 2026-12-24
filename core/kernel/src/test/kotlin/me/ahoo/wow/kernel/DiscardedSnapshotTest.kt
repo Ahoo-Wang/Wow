@@ -181,6 +181,17 @@ class DiscardedSnapshotTest {
         }
     }
 
+    /** Refused for the distance before the snapshot is looked at: one at the log's head would have it answered. */
+    @ParameterizedTest
+    @EnumSource
+    fun `a read of a version too far past its snapshot tells the one worth writing again`(stored: Stored) = runTest {
+        history(commits = 4, version = 1, stored)
+        assertThrows<ReplayLimitExceededException> {
+            kernel().stateAt(model, ref, 4, snapshots.load(ref), maxReplay = 2)
+        }
+        told.assert().isEqualTo(if (stored.told) listOf(ref) else emptyList())
+    }
+
     @Test
     fun `reading a snapshot's state alone tells nothing, for nothing is replayed`() = runTest {
         history(commits = 1, version = 1, Stored.OTHER_SCHEMA)

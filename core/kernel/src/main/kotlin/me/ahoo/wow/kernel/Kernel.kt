@@ -151,7 +151,7 @@ class Kernel(
      * aggregate is changed by the default rule ([me.ahoo.wow.api.access.ScopeAccess]).
      */
     policies: WritePolicies = WritePolicies.NONE,
-    /** Told each aggregate whose log is replayed past a snapshot that fits once rewritten; it neither waits nor throws. */
+    /** Told each aggregate whose snapshot a read gave up and a rewrite may mend; it neither waits nor throws. */
     discarded: (AggregateRef) -> Unit = {},
 ) {
     /** The log with its command and `/state` reads bounded by [KernelOptions.logReadTimeout] (#8923). */

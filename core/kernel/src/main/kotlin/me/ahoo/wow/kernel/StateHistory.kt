@@ -52,6 +52,7 @@ internal class StateHistory(
         require(maxReplay >= 1) { "A replay folds at least one stream." }
         if (snapshot != null && snapshot.ref == ref && snapshot.version <= version) {
             if (version - snapshot.version > maxReplay) {
+                source.handOver(model, snapshot)
                 throw ReplayLimitExceededException(ref, maxReplay)
             }
             source.fromSnapshot(model, snapshot, version, maxReplay = maxReplay)?.let {

@@ -143,8 +143,8 @@ interface StateReads {
  *   ([me.ahoo.wow.spi.log.VersionPages.SIZE] streams). A rebuild of a page or less is one statement, as the executor's
  *   own load of a state on a cache miss, and does not run inside it.
  *
- * Background replays (the access walk's) also ask whether that store's writes are pressed ([pressed]), and give way
- * while they are.
+ * Background replays (the access walk's, and that of a single snapshot written again) run inside it too, and also ask
+ * whether that store's writes are pressed ([pressed]), to give way while they are.
  */
 @InternalWowApi
 interface ReplayGate {
