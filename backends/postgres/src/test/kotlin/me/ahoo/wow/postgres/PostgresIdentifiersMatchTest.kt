@@ -63,4 +63,29 @@ class PostgresIdentifiersMatchTest {
         longTables.matchesContext("wow_timer__${"l".repeat(43)}_notahash").assert().isFalse()
         longTables.matchesContext("wow_timer__other__order").assert().isFalse()
     }
+
+    @Test
+    fun `every log table of a context matches it, whatever the lengths, and the log's other tables match none`() {
+        // A start without its counters looks for a context's log tables by name alone (#10550): one that matched
+        // neither the prefix nor the shape would be passed over, and the counters begun again under its entries.
+        val prefix = PostgresEventLogTables.PREFIX
+        (1..60).forEach { length ->
+            val context = "c".repeat(length)
+            val scanPrefix = PostgresIdentifiers.scanPrefix(prefix, context)
+            (1..60).forEach { aggregateLength ->
+                val table = PostgresEventLogTables(context).aggregate("a".repeat(aggregateLength)).base
+                table.startsWith(scanPrefix).assert().describedAs("$table begins with $scanPrefix").isTrue()
+                PostgresIdentifiers.matchesContext(prefix, context, table).assert()
+                    .describedAs("$table is of $context").isTrue()
+            }
+            listOf(PostgresEventLogTables.REGISTRY, PostgresEventLogTables(context).partitionsBase).forEach { other ->
+                PostgresIdentifiers.matchesContext(prefix, context, other).assert()
+                    .describedAs("$other is of $context").isFalse()
+            }
+        }
+        // `_` is a letter here, no wildcard, and a context's name ends at `__`.
+        listOf("wow_log__my_shop_cart__order", "wow_log__myxshop__order", "wow_log__my_shop2__order").forEach { other ->
+            PostgresIdentifiers.matchesContext(prefix, "my-shop", other).assert().describedAs(other).isFalse()
+        }
+    }
 }
