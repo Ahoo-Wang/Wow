@@ -563,10 +563,8 @@ internal class HttpTransport(
         return if (body == null) {
             builder.GET().build()
         } else {
-            builder.header(
-                CONTENT_TYPE,
-                JSON
-            ).method(request.method, HttpRequest.BodyPublishers.ofByteArray(body)).build()
+            builder.header(CONTENT_TYPE, JSON)
+                .method(request.method, HttpRequest.BodyPublishers.ofByteArray(body)).build()
         }
     }
 
