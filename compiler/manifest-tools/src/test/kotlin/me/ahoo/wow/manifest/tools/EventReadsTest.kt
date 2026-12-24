@@ -203,7 +203,17 @@ class EventReadsTest {
         data class Cash(val note: String = "") : PayGiven
     }
 
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface PayRenamed {
+        @JsonTypeName("card")
+        data class Card(val number: String, @JsonAlias("holder") val owner: String = "") : PayRenamed
+
+        @JsonTypeName("cash")
+        data class Cash(val note: String = "") : PayRenamed
+    }
+
     data class Paid(val pay: Pay)
+    data class PaidRenamed(val pay: PayRenamed)
     data class PaidLess(val pay: PayLess)
     data class PaidGiven(val pay: PayGiven)
 
@@ -448,6 +458,7 @@ class EventReadsTest {
         Note("s", "gift") to RemarkOfNoteHidden("s", "gift"),
         Needed("s", "gift") to NeededAlias("s", "gift"),
         HeldNote(Note("s", "gift")) to HeldSame(Note("s", "gift")),
+        Paid(Pay.Card("1", "me")) to PaidRenamed(PayRenamed.Card("1", "me")),
         Note("s", "gift") to Given("s"),
         Note("s", "gift") to CountedGiven("s"),
     ).map { (stored, read) ->

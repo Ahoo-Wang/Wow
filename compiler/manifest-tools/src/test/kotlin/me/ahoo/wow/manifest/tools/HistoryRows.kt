@@ -349,8 +349,12 @@ internal object HistoryRows {
             baseline = HISTORY.event("note" to null, "remark" to NOTE, reading = alias("remark", "note")),
         ),
         Row(
-            "a former name listed by a property the class gives up",
-            HISTORY.event("note" to null, reading = givenUp("remark") + alias("remark", "note")),
+            "a former name listed by a property the class gives up, and writes",
+            HISTORY.event(
+                "note" to null,
+                "remark" to NOTE + ("readOnly" to true),
+                reading = givenUp("remark") + alias("remark", "note"),
+            ),
             "$EVENT.schema.note",
             REVISED,
         ),

@@ -74,10 +74,9 @@ internal fun SchemaCompatibility.recordedNames(
     val names = linkedMapOf<String, Set<String>>()
     val held = fields.filterValues { !isReadOnly(it, defs) && TombstoneAlternatives.constOf(it, defs) == null }
     held.keys.map { TombstoneAlternatives.placed(readAs[it] ?: it) }.forEach { field ->
-        val holders = objects.mapNotNull { holder -> field.within(holder.place)?.let { holder to it } }
-        val nearest = holders.minOfOrNull { (_, name) -> name.length }
-        holders.filter { (_, name) -> name.length == nearest }.forEach { (holder, name) ->
-            // What is left of the path begins with the name of an object that is gone, or is a name with a dot.
+        objects.forEach { holder ->
+            val name = field.within(holder.place) ?: return@forEach
+            // A longer path than a name: a deeper object's field, one of an object that is gone, or a name with a dot.
             val first = name.substringBefore('.').substringBefore('[').substringBefore('{')
             val inside = EventTombstones.join(holder.place.stored, first)
             if (first == name || objects.none { it.place.stored.isUnder(inside) }) {
