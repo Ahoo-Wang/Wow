@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.migrate.UnstorableTextsTest.Companion.order
 import me.ahoo.wow.migrate.example.NineXCompensationExample
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
+import java.time.Instant
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 
@@ -132,6 +134,43 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
                 .doesNotContain("streams imported")
         }
         runBlocking { log.read(NineXExample.orderModel.type.ref("(0)", "0VY3GwaK4OmV00E")).toList() }.assert().isEmpty()
+    }
+
+    @ParameterizedTest(name = "into MongoDB: {0}")
+    @ValueSource(booleans = [true, false])
+    fun `check names each key and each execution the import leaves out, whatever the target (#10685)`(
+        intoMongo: Boolean,
+    ) {
+        val reasons = ownerlessKeys()
+        source.add(order("left-out"))
+        val orderId = NineXCompensationExample.ORDER_ID
+        val until = System.currentTimeMillis() + 3_600_000
+        prepare("NO-4", """{"orderId":"$orderId"}""", ttlAt = until)
+        prepare("NO-5", """{"orderId":"left-out"}""")
+        // Neither the expired key, which nothing holds any more, nor the one that is imported.
+        prepare("NO-6", """{"orderId":"$orderId"}""", ttlAt = 1)
+        prepare("NO-7", """{"orderId":"$orderId"}""")
+        val leftOut = NineXCompensationExample.execution(2)
+            .let { it.copy(aggregateId = it.aggregateId.copy(id = "left-out")) }
+        nineXCompensation = InMemoryNineXCompensationSource(listOf(NineXCompensationExample.execution(1), leftOut))
+        val map = excluding("left-out", reserving(NineXCompensationExample.mapText()))
+        val config = config(map).let { if (intoMongo) mongo(it) else it.toString() }
+        Files.writeString(directory.resolve("manifest.json"), NineXCompensationExample.MANIFEST_TEXT)
+
+        run("check", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        val excluded = "the 9.x stream example-service.order \"left-out\", is excluded: A 9.x defect"
+        printed.lines().filter { "will not be imported" in it }.assert().containsExactlyElementsOf(
+            reasons.map { (key, reason) ->
+                "WARNING the PrepareKey order_no/$key will not be imported: $reason; correct it in 9.x, or the map's " +
+                    "ownerId, before the cut-over"
+            } + listOf(
+                "WARNING the PrepareKey order_no/NO-4 will not be imported: it is pending, its time to live not over " +
+                    "until ${Instant.ofEpochMilli(until)}; let 9.x confirm or release it before the cut-over",
+                "WARNING the PrepareKey order_no/NO-5 will not be imported: its owner, $excluded",
+                "WARNING the 9.x execution $leftOut will not be imported: its instance, $excluded; retry or skip it " +
+                    "in 9.x before the cut-over",
+            ),
+        )
     }
 
     @Test

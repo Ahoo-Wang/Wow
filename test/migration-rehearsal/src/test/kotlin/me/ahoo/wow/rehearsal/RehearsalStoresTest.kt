@@ -196,6 +196,7 @@ class RehearsalStoresTest {
         "''",
         "MISSING view-store.view t0/v-1 v2: 9.x stream s-2 (command c-2) is not in the log",
         "'DIFFERS PrepareKey order_no/1: 9.x t0/o-1, V10 t0/o-2'",
+        "DIFFERS PrepareKey order_no/1: its value has no id at orderId",
         "DIFFERS 9.x execution e-1: V10 does not park it",
     )
     fun `a comparison passes on explained states alone, not on what else compare found`(found: String) {

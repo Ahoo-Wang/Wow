@@ -20,7 +20,9 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.migrate.UnstorableTextsTest.Companion.order
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.reservation.ReservationStore
@@ -139,4 +141,41 @@ internal abstract class MigrateDataFixtures {
         MigrateData(PrintStream(output, true), { _, _ -> connections }, running, files = files).run(args.toList())
 
     protected val printed: String get() = output.toString()
+
+    /** Adds the key [key] of the 9.x `PrepareKey` order_no, whose value is the JSON [value]. */
+    protected fun prepare(key: String, value: String, ttlAt: Long? = NineXPreparedKey.TTL_FOREVER) {
+        prepared.add(NineXPreparedKey("order_no", key, WowJson.mapper.readTree(value), ttlAt))
+    }
+
+    /**
+     * Adds three keys 9.x holds for good and no single owner has ([reserving]'s orderId): by each key, why. One's value
+     * names none, one's owner has no stream, and one's owner is in two tenants.
+     */
+    protected fun ownerlessKeys(): Map<String, String> {
+        listOf("tenant-a", "tenant-b").forEach { tenant ->
+            source.add(order("order-2") { copy(id = "s-$tenant", aggregateId = aggregateId.copy(tenantId = tenant)) })
+        }
+        prepare("NO-1", """{"other":1}""")
+        prepare("NO-2", """{"orderId":"missing"}""")
+        prepare("NO-3", """{"orderId":"order-2"}""")
+        return mapOf(
+            "NO-1" to "its value has no id at orderId",
+            "NO-2" to "no 9.x stream of example-service.order has the id missing",
+            "NO-3" to "the id order-2 of example-service.order is in the tenants [tenant-a, tenant-b]",
+        )
+    }
+
+    /** [map] with the `PrepareKey` order_no of its orders, whose values hold the owner's id at [ownerId]. */
+    protected fun reserving(map: String = NineXExample.MAP_TEXT, ownerId: String = "orderId"): String = map.replace(
+        "\"to\": \"example.order\",",
+        "\"to\": \"example.order\", \"reservations\": [{ \"from\": \"order_no\", \"namespace\": \"order.no\", " +
+            "\"ownerId\": \"$ownerId\" }],",
+    )
+
+    /** [map] leaving out the streams of the order [id]. */
+    protected fun excluding(id: String, map: String = NineXExample.MAP_TEXT): String = map.replaceFirst(
+        "\"format\": 1,",
+        "\"format\": 1, \"excluded\": [{ \"aggregate\": \"example-service.order\", \"stream\": \"$id\", " +
+            "\"reason\": \"A 9.x defect\" }],",
+    )
 }

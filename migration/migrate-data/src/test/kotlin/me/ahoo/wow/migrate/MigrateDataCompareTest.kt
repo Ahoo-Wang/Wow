@@ -15,6 +15,7 @@ package me.ahoo.wow.migrate
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.migrate.UnstorableTextsTest.Companion.order
 import me.ahoo.wow.migrate.example.NineXCompensationExample
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
@@ -86,6 +87,64 @@ internal class MigrateDataCompareTest : MigrateDataFixtures() {
         run("import", "--config", config.toString(), "--restart").assert().isEqualTo(MigrateData.OK)
         reservationStore.held(scope, "NO-1").assert().isNull()
         run("compare", "--config", config.toString()).assert().isEqualTo(MigrateData.OK)
+    }
+
+    @Test
+    fun `compare names each confirmed key without a single owner, for the reason the import gives (#10685)`() {
+        val reasons = ownerlessKeys()
+        val config = config(reserving()).toString()
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.lines().filter { it.startsWith("UNRESOLVED") }.assert().containsExactlyElementsOf(
+            reasons.map { (key, reason) -> "UNRESOLVED PrepareKey order_no/$key: $reason; the key is not imported" },
+        )
+
+        output.reset()
+        run("compare", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.DIFFERS)
+        printed.lines().filter { it.startsWith("DIFFERS") }.assert().containsExactlyElementsOf(
+            reasons.map { (key, reason) -> "DIFFERS PrepareKey order_no/$key: $reason" },
+        )
+        printed.assert()
+            .contains("PrepareKey order_no compared: 3 confirmed keys, 3 differ, 3 of them without an owner; ")
+            .contains(
+                "Comparison done: 3 confirmed keys of the PrepareKeys [order_no] are not reserved for their owners in " +
+                    "V10, and 0 imported keys are no longer confirmed to their owners in 9.x: correct in 9.x the 3 " +
+                    "without a single owner, or the map's ownerId, then run the import again with --restart before " +
+                    "the cut-over.",
+            )
+            .doesNotContain("every confirmed 9.x key")
+    }
+
+    @Test
+    fun `compare fails on a wrong ownerId, and passes once it is corrected and the import restarted (#10685)`() {
+        prepare("NO-1", """{"orderId":"${NineXCompensationExample.ORDER_ID}"}""")
+        val wrong = config(reserving(ownerId = "id")).toString()
+        run("import", "--config", wrong).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        run("compare", "--config", wrong).assert().describedAs(printed).isEqualTo(MigrateData.DIFFERS)
+        printed.assert().contains("DIFFERS PrepareKey order_no/NO-1: its value has no id at id")
+
+        val corrected = config(reserving()).toString()
+        run("import", "--config", corrected, "--restart").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        output.reset()
+        run("compare", "--config", corrected).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.assert().doesNotContain("DIFFERS")
+    }
+
+    @Test
+    fun `a key whose owner the map excludes is counted, not a difference, whatever the key holds (#10685)`() {
+        source.add(order("left-out"))
+        // The target is PostgreSQL, which keeps no U+0000: a person left the owner out all the same.
+        listOf("NO-1", "NO\u00002").forEach { prepare(it, """{"orderId":"left-out"}""") }
+        val config = config(excluding("left-out", reserving())).toString()
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+
+        output.reset()
+        run("compare", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.assert().doesNotContain("DIFFERS")
+            .contains(
+                "PrepareKey order_no compared: 0 confirmed keys, 0 differ, 0 of them without an owner, 2 more whose " +
+                    "owner the map excludes; ",
+            )
+            .contains("every confirmed 9.x key the map does not leave out is reserved for its owner, and every ")
     }
 
     @Test

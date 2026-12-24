@@ -105,7 +105,7 @@ Job 重试策略可依据退出码：校验失败、参数错误与比对差异�
 
 | 失败类别 | `check` 检查出的问题 | 修复方法 |
 | --- | --- | --- |
-| **未映射类型或目标与 Manifest 不符** | 9.x 存量事件类型、修订号、命令、`PrepareKey` 或补偿处理器未映射；映射指向的 V10 名称不在 Manifest 中或修订号过高；退役事件未列在 Manifest `retiredEvents`；丢弃事件会导致某版本变空 | 补全映射条目、对齐 Manifest 修订号与退役列表；会导致空版本的事件改为标记 `retire` 而非丢弃 |
+| **未映射类型或目标与 Manifest 不符** | 9.x 存量事件类型、修订号、命令、`PrepareKey` 或补偿处理器未映射；映射指向的 V10 名称不在 Manifest 中或修订号过高；退役事件未列在 Manifest `retiredEvents`；丢弃事件会导致某版本变空（不致版本变空的被丢弃事件类型按类型报警告并附事件计数） | 补全映射条目、对齐 Manifest 修订号与退役列表；会导致空版本的事件改为标记 `retire` 而非丢弃 |
 | **`PrepareKey` 的 `ttlAt` 非日期** | 已映射 `PrepareKey` 的 `ttlAt` 不是日期类型（如手工改成了数字）；输出总数及前 20 条与各自类型 | 在 9.x 库中改回真实过期 `Date`；永久键设为 `new Date(148204944000000)` |
 | **缺少 `(aggregateId, version)` 索引** | 事件流集合缺少 `(aggregateId, version)` 索引（带 `partialFilterExpression`、自定义 collation 或隐藏索引均不计入） | 在 9.x 执行打印出的 `createIndex` 命令；若不存在跨租户重名 ID 或重复版本，加上 `unique: true`（9.x 启动、`export` 均要求唯一索引，也可避免 `check` 在 9.x 侧占用额外临时磁盘做归并） |
 | **非法聚合 ID** | 空、空白、`(none)`、超 256 字符、含控制字符（含 `\u0000`）、首尾空白、`.`、`..`、含 `/` / `;` / `\` 或 UTF-8 超 512 字节（[聚合 ID](../reference/http#aggregate-ids)）；按转义格式列出 ID、流数量与租户 | 导入前在 9.x 同步修正事件流、快照及外部引用中的 ID，或在映射中写入 `excluded` 并附 `reason`（[映射文件](../reference/migrate-data#top-level)） |
@@ -115,7 +115,7 @@ Job 重试策略可依据退出码：校验失败、参数错误与比对差异�
 | **固定租户不匹配** | 固定租户聚合（`wow.aggregates.[<ctx>.<agg>].tenant` / `@StaticTenantId`）存在落在其他租户的实例；未固定租户的类型若全部实例都在同一个非 `(0)` 租户则报警告 | 在 `migrate-data.json` 的 `tenants` 同步配置（见下）；将宿主与 `tenants` 对齐到实际租户，或排除离群实例 |
 | **非法 `OwnerTransferred`** | 为固定所有者聚合（`TENANT` 或 `idSource = OWNER`）映射了 `wow.lifecycle.OwnerTransferred`（`to` 或 `lifecycle`） | 去掉该事件的所有者转移映射，或直接丢弃 |
 | **事件流转换失败** | 全量转换扫描发现：缺 `commandId` 或无事件；载荷同时含旧字段与 V10 重命名字段，或缺生命周期字段；租户/所有者/空间/请求 ID/事件名/修订号非文本，或头为对象/数组；MongoDB 目标或标签事件载荷非 JSON 对象；PostgreSQL 目标文本/载荷含 `\u0000` | 修正 9.x 事件流（及对应快照）或排除该实例。遇到缺失/非文本错误时 `check` 会跳过该实例剩余流，修完后需重跑。注意：首次 `import` 前也会对每个聚合跑一遍此扫描，需计入停写预算 |
-| **坏预留键或补偿条目** | 预留键或未解决执行缺少必要字段、或重试状态非法（如负重试次数）直接报错。含 `\u0000` 的键或执行，或在 PostgreSQL 上失败台账索引行超 2,600 字节（UTF-8）的未解决执行，报警告并在 `import` 中记为 `UNRESOLVED` 跳过 | 在 9.x 修正损坏记录；切换前在 9.x 处理完含 `\u0000` 或超长的执行（重试或跳过）并重新预留键 |
+| **坏预留键或补偿条目** | 预留键或未解决执行缺少必要字段、或重试状态非法（如负重试次数）直接报错。`import` 会略过的每个键或执行均在 `check` 中按原因报警告但不致失败：无单一有效所有者的永久键（缺 `ownerId`、无主、跨多租户、空或畸形）、被映射排除的键/执行、TTL 尚未到期的键（已过期不列）、目标 V10 订阅无法停放的执行，以及写入 PostgreSQL 时含 `\u0000` 的键/执行或超 2,600 字节（UTF-8）索引行的执行（`import` 逐条输出 `UNRESOLVED`，带 TTL 的键仅计数；V10 日志缺版本的执行仅 `import` 可见） | 在 9.x 或映射中修正损坏记录与 `ownerId`；让带 TTL 的键在 9.x 确认或释放；切换前在 9.x 处理完含 `\u0000` 或超长的执行（重试或跳过）并重新预留键 |
 | **PostgreSQL 索引行超限（>2,704 B）** | `tenant` 与（`aggregateId`、`requestId`+流 ID / `commandId`、`owner`、`space`）任一项之和超 2,600 UTF-8 字节，或 `owner`/`space` 单独超 2,048 字节（即便 PG 可压缩也拒绝；MongoDB 无限制；`PrepareKey` 存摘要不受限） | 缩短或修正 9.x 事件流与快照，或写明 `reason` 排除该实例 |
 
 ### 特殊映射规则与选项 {#special-map-rules-and-options}
@@ -151,8 +151,8 @@ Job 重试策略可依据退出码：校验失败、参数错误与比对差异�
 - **可断点续跑且幂等：** 进度按页记录在检查点中（[检查点](../reference/migrate-data#checkpoints)）。收到 `SIGTERM` / Ctrl-C 会在页边界安全停止（`STOPPED`），下次续跑最多重复当时在途的几页。在旧检查点上重跑会补导前次启动（或上次 `tail`）之后 9.x 新提交的流。追加幂等，按 9.x `(aggregateId, version)` 索引并行扫描 `readParallelism` 个 ID 区间。
 - **时间戳语义：** 导入提交保留 9.x 的 `createTime` 作 `commitTime`（延续真实历史日期），并把导入时间记入 `wow.commit.written-at`，确保订阅滞后与定时器从导入时刻而非数年前起算（[从其他系统导入](../guide/importing#what-the-declared-time-changes)）。
 - **修改映射必须换空目标库：** `import`（含 `--restart`）会跳过 V10 日志里已存在的流。若调整了映射（如补充生命周期或取消退役），请导入全新空库并重新比对。
-- **预留键：** 9.x 永久键转为已确认预留，以[摘要](../guide/unique-keys#what-is-stored-of-a-key)形式存入映射指定的命名空间与租户范围。带 TTL 或已过期的键自动跳过；空键、畸形键、无主或跨多租户的键输出 `UNRESOLVED` 并跳过。
-- **未解决补偿执行：** 每条 `FAILED` / `PREPARED` 执行转为目标 V10 订阅下从失败版本起停放的聚合，保留重试状态与可恢复标记；无法安置的记为 `UNRESOLVED`。一旦 V10 已激活或运维修改过 V10 台账，默认拒绝覆盖，除非显式传 `--overwrite-compensation`（务必在激活 V10 前运行 `import --final`）。
+- **预留键：** 9.x 永久键转为已确认预留，以[摘要](../guide/unique-keys#what-is-stored-of-a-key)形式存入映射指定的命名空间与租户范围。带 TTL 或已过期的键自动跳过；空键、畸形键、无主或跨多租户的键输出 `UNRESOLVED` 并跳过。`check` 会在导入前逐个列出它们以及 TTL 尚未到期的键。`compare` 把未导入的永久键逐个打印为 `DIFFERS` 并附原因、以 `4` 退出（在 9.x 改正键或改正映射的 `ownerId` 后运行 `import --restart`，或签字确认；所有者被映射排除的仅计数）。
+- **未解决补偿执行：** 每条 `FAILED` / `PREPARED` 执行转为目标 V10 订阅下从失败版本起停放的聚合，保留重试状态与可恢复标记；无法安置或所在实例被映射排除的记为 `UNRESOLVED` 并跳过（`check` 会在导入前逐个列出，V10 日志缺版本的除外；`compare` 仅计数不因此以 `4` 退出，切换前须逐个复核）。一旦 V10 已激活或运维修改过 V10 台账，默认拒绝覆盖，除非显式传 `--overwrite-compensation`（务必在激活 V10 前运行 `import --final`）。
 - **数值与文本边界：**
   - *非有限数（`Decimal128` / BSON double 的 `NaN`、`Infinity`、`-Infinity`）：* 导入为字符串（`"NaN"`、`"Infinity"`、`"-Infinity"`），`Double`/`Float` 可读但 `BigDecimal`/整数/`Number` 会在重建状态时报错（用 `check --decode` 提前暴露）。负零（`-0.00`）规范化为 `0.00`。
   - *存成 double 的整数（`2.0`）：* 工具自身元数据兼容，但 V10 整数字段解码会拒绝 `2.0`——用 `check --decode` 找出并写 `@Upgrade` 或在 9.x 修正。

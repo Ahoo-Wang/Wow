@@ -60,14 +60,7 @@ internal class CompareCommand(
                     "cut-over.",
             )
         }
-        if (differingKeys.isNotEmpty()) {
-            out.println(
-                "Comparison done: ${differingKeys.sumOf { it.differ }} confirmed keys of the PrepareKeys " +
-                    "${differingKeys.map { it.name }} are not reserved for their owners in V10, and " +
-                    "${differingKeys.sumOf { it.stale }} imported keys are no longer confirmed to their owners in " +
-                    "9.x: run the import again with $RESTART before the cut-over.",
-            )
-        }
+        reportKeys(differingKeys)
         if (executions?.passed == false) {
             out.println(
                 "Comparison done: ${executions.differ} unresolved 9.x executions are not parked in V10, and " +
@@ -105,8 +98,8 @@ internal class CompareCommand(
         }
         out.println(
             "Comparison done: $stateSummary, the log holds every stream 9.x " +
-                "committed since the import, up to where the tail has read while it follows 9.x, every confirmed 9.x key is " +
-                "reserved for its owner, and every unresolved 9.x execution imported is parked; nothing " +
+                "committed since the import, up to where the tail has read while it follows 9.x, every confirmed 9.x key " +
+                "the map does not leave out is reserved for its owner, and every unresolved 9.x execution imported is parked; nothing " +
                 "imported was released or resolved in 9.x since.",
         )
     }
@@ -204,6 +197,24 @@ internal class CompareCommand(
             running = running,
         )
         return plan.aggregates.keys.map { coverage.check(it) }.filterNot { it.passed }
+    }
+
+    /** Says what to do about the PrepareKeys that [differ]: a key without a single owner differs until it is corrected. */
+    private fun reportKeys(differ: List<ReservationComparisonResult>) {
+        if (differ.isNotEmpty()) {
+            val ownerless = differ.sumOf { it.unresolved }
+            val way = if (ownerless == 0L) {
+                "run"
+            } else {
+                "correct in 9.x the $ownerless without a single owner, or the map's ownerId, then run"
+            }
+            out.println(
+                "Comparison done: ${differ.sumOf { it.differ }} confirmed keys of the PrepareKeys " +
+                    "${differ.map { it.name }} are not reserved for their owners in V10, and " +
+                    "${differ.sumOf { it.stale }} imported keys are no longer confirmed to their owners in 9.x: $way " +
+                    "the import again with $RESTART before the cut-over.",
+            )
+        }
     }
 
     private fun reportMissing(missing: List<CoverageReport>) {

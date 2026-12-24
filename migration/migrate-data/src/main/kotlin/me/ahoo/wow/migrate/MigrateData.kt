@@ -45,7 +45,8 @@ import kotlin.system.exitProcess
  * - `check` scans the 9.x store and checks `migration-map.json` against it and the V10 Manifest ([CheckCommand]);
  *   `--decode` then, once that passed, reads every 9.x event of the mapped aggregates with the V10 models
  *   ([DecodeCheck]), printing each that does not read, and fails when one does not. Without `--decode` it converts every
- *   stream as the import does, and names each that does not convert.
+ *   stream as the import does, and names each that does not convert. It then warns of each key and execution the import
+ *   leaves out.
  * - `import` checks first, the streams of an aggregate too before its first one is imported, and does
  *   not start on a failed check; then imports every mapped 9.x aggregate, resuming from
  *   its checkpoint. `--dry-run` converts every stream and appends none; `--restart` walks every instance again, the
@@ -73,7 +74,7 @@ import kotlin.system.exitProcess
  *   one a state that turns a date into an instant with the system's zone rebuilds in. It checks that the log holds
  *   every stream 9.x committed since the full import started, up to where a tail that follows 9.x has read ([ImportCoverage]),
  *   which the snapshots cannot show after an instance's latest one. It then checks that every confirmed 9.x
- *   `PrepareKey` key is reserved in V10 for the same owner and every key it imported is still confirmed to that
+ *   `PrepareKey` key whose owner the map does not exclude is reserved in V10 for the same owner and every key it imported is still confirmed to that
  *   owner in 9.x ([ReservationComparison], every key on every run), and that every unresolved 9.x execution is
  *   parked in V10 and every entry it imported still stands for an unresolved execution ([CompensationComparison]). It prints each instance, key
  *   and execution that differs, and exits with [DIFFERS] when one does. An instance that does not compare (its 9.x

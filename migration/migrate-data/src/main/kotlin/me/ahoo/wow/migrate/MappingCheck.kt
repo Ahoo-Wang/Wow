@@ -27,7 +27,8 @@ import me.ahoo.wow.manifest.AccessAttributeManifest
  * - every 9.x event (name and revision) the store holds has a mapping, which drops it, retires it under a name the
  *   aggregate retired, or names a V10 event the Manifest reads at the mapped revision (its current revision or an
  *   older one its upgrades read);
- * - no stream holds only dropped events, which would leave its version empty (map them with `retire` instead);
+ * - no stream holds only dropped events, which would leave its version empty (map them with `retire` instead); the
+ *   event types the map drops are a warning, each with the number of its events;
  * - every 9.x command name the store records maps to a V10 command of the aggregate, and streams that record none
  *   have a default command;
  * - no instance the map imports has an id V10 refuses ([RefusedIds]), streams that record no tenant, or streams that
