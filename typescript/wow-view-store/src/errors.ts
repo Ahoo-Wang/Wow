@@ -157,8 +157,13 @@ export class Failure {
     }
   }
 
-  /** Whether the server (or something in front of it) answered at all. */
+  /**
+   * Whether the server (or something in front of it) answered at all:
+   * `wow.command.unknown` is also raised by `wow-client` when no response
+   * came, so it is not counted as reached (#10691).
+   */
   get reached(): boolean {
+    if (this.problemCode === FrameworkErrorCodes.COMMAND_UNKNOWN) return false;
     return this.problem !== undefined || this.rejection !== undefined;
   }
 
