@@ -43,12 +43,13 @@ export const aggregationRules: ConformanceRule[] = [
   },
   {
     wow: 'aggregation constant must be finite.',
-    source: 'wow-api AggregationQuery.kt AggregationExpression.Constant.init',
+    source:
+      'wow-api AggregationExpression.kt AggregationExpression.Constant.init',
     violate: () => aggregation.constant(Number.NaN),
   },
   {
     wow: 'derived constant must be finite.',
-    source: 'wow-api AggregationQuery.kt DerivedExpression.Constant.init',
+    source: 'wow-api DerivedExpression.kt DerivedExpression.Constant.init',
     violate: () =>
       aggregation.query({
         metrics: anyMetrics(
@@ -61,18 +62,18 @@ export const aggregationRules: ConformanceRule[] = [
   },
   {
     wow: 'percentile must be finite and within (0, 100).',
-    source: 'wow-api AggregationQuery.kt AggregationMetric.Percentile.init',
+    source: 'wow-api AggregationMetric.kt AggregationMetric.Percentile.init',
     violate: () =>
       aggregation.percentile(aggregation.constant(1), 'p', { percentile: 100 }),
   },
   {
     wow: 'histogram interval must be finite and greater than 0.',
-    source: 'wow-api AggregationQuery.kt AggregationGroup.Histogram.init',
+    source: 'wow-api AggregationGroup.kt AggregationGroup.Histogram.init',
     violate: () => aggregation.histogram('a', 'h', { interval: 0 }),
   },
   {
     wow: '$type group requires exactly one of field and expression.',
-    source: 'wow-api AggregationQuery.kt requireGroupInput',
+    source: 'wow-api AggregationGroup.kt requireGroupInput',
     violate: () =>
       aggregation.query({
         groupBy: [{ type: 'histogram', alias: 'g', interval: 1 } as never],
@@ -82,13 +83,13 @@ export const aggregationRules: ConformanceRule[] = [
   },
   {
     wow: 'terms missingKey requires a field input.',
-    source: 'wow-api AggregationQuery.kt AggregationGroup.Terms.init',
+    source: 'wow-api AggregationGroup.kt AggregationGroup.Terms.init',
     violate: () =>
       aggregation.terms(aggregation.field('a'), 'g', { missingKey: 'NONE' }),
   },
   {
     wow: '$type with a ROOT scope requires a field input.',
-    source: 'wow-api AggregationQuery.kt requireGroupScope',
+    source: 'wow-api AggregationGroup.kt requireGroupScope',
     violate: () =>
       aggregation.terms(aggregation.field('a'), 'g', {
         scope: AggregationGroupScope.ROOT,
@@ -122,7 +123,7 @@ export const aggregationRules: ConformanceRule[] = [
   },
   {
     wow: 'terms missingKey must not be blank.',
-    source: 'wow-api AggregationQuery.kt AggregationGroup.Terms.init',
+    source: 'wow-api AggregationGroup.kt AggregationGroup.Terms.init',
     violate: () => aggregation.terms('a', 'g', { missingKey: '  ' }),
   },
   {
@@ -417,7 +418,7 @@ export const aggregationRules: ConformanceRule[] = [
   },
   {
     wow: 'having condition [${current.metric}] value must be finite.',
-    source: 'wow-api AggregationQuery.kt requireValidHaving',
+    source: 'wow-api HavingExpression.kt conditionNotFinite',
     violate: () =>
       aggregation.query({
         groupBy: grouped,
@@ -433,7 +434,7 @@ export const aggregationRules: ConformanceRule[] = [
   },
   {
     wow: 'having between [${current.metric}] bounds must be finite.',
-    source: 'wow-api AggregationQuery.kt requireValidHaving',
+    source: 'wow-api HavingExpression.kt betweenNotFinite',
     violate: () =>
       aggregation.query({
         groupBy: grouped,
@@ -480,7 +481,7 @@ export const aggregationRules: ConformanceRule[] = [
   },
   {
     wow: 'having in [${current.metric}] values must be finite.',
-    source: 'wow-api AggregationQuery.kt requireValidHaving',
+    source: 'wow-api HavingExpression.kt inNotFinite',
     violate: () =>
       aggregation.query({
         groupBy: grouped,

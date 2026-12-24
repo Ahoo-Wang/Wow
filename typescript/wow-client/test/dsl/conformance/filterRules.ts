@@ -59,23 +59,23 @@ export const filterRules: ConformanceRule[] = [
   },
   {
     wow: 'op and operator cannot be used together.',
-    source: 'wow-api FilterExpression.kt FilterExpressionTypeDeserializer',
+    source: 'wow-spi FilterExpressionJson.kt FilterExpressionTypeDeserializer',
     byConstruction:
       'The builders emit `op` only; the legacy `operator` spelling belongs to the deprecated Condition API and is never mixed into a FilterExpression.',
   },
   {
     wow: 'Nested filter expression must use op.',
-    source: 'wow-api FilterExpression.kt requireCanonicalFilterPayload',
+    source: 'wow-spi FilterExpressionJson.kt requireCanonicalFilterPayload',
     byConstruction: 'Every nested operand is built by the same builders.',
   },
   {
     wow: 'Filter expression properties must use op.',
-    source: 'wow-api FilterExpression.kt FilterExpressionTypeDeserializer',
+    source: 'wow-spi FilterExpressionJson.kt FilterExpressionTypeDeserializer',
     byConstruction: 'Same: there is no way to emit the legacy spelling.',
   },
   {
     wow: '$operator value must be a JSON scalar in filter payloads.',
-    source: 'wow-api FilterExpression.kt requireScalarEqualityValue',
+    source: 'wow-spi FilterExpressionJson.kt requireScalarEqualityValue',
     violate: () => filter.eq('a', [] as never),
     throws: 'Filter value must be a JSON scalar.',
   },
@@ -95,7 +95,7 @@ export const filterRules: ConformanceRule[] = [
   // ---- PredicateFilters -------------------------------------------------
   {
     wow: 'Filter value must be a JSON scalar.',
-    source: 'wow-api PredicateFilters.kt requireFilterLiteral',
+    source: 'wow-api FilterValues.kt requireFilterLiteral',
     violate: () => filter.eq('a', {} as never),
   },
   {
@@ -106,19 +106,19 @@ export const filterRules: ConformanceRule[] = [
   },
   {
     wow: 'Comparison filter value cannot be null.',
-    source: 'wow-api PredicateFilters.kt requireComparableFilterLiteral',
+    source: 'wow-api FilterValues.kt requireComparableFilterLiteral',
     violate: () => filter.gt('a', null as never),
     throws: 'Filter value must be a JSON scalar.',
   },
   {
     wow: '$operator values cannot be empty.',
-    source: 'wow-api PredicateFilters.kt requireFilterLiterals',
+    source: 'wow-api FilterValues.kt requireFilterLiterals',
     violate: () => filter.isIn('a', []),
     throws: 'IN values cannot be empty.',
   },
   {
     wow: '$operator values cannot contain null.',
-    source: 'wow-api PredicateFilters.kt requireFilterLiterals',
+    source: 'wow-api FilterValues.kt requireFilterLiterals',
     violate: () => filter.containsAll('a', [null as never]),
     throws: 'CONTAINS_ALL values cannot contain null.',
   },
@@ -126,7 +126,7 @@ export const filterRules: ConformanceRule[] = [
   // ---- RelativeTimeFilters ----------------------------------------------
   {
     wow: 'timeZone cannot be blank.',
-    source: 'wow-api RelativeTimeFilters.kt requireTimeZone',
+    source: 'wow-api RelativeTimeFilter.kt requireTimeZone',
     violate: () => filter.today('a', { timeZone: '  ' }),
   },
   {
@@ -137,13 +137,13 @@ export const filterRules: ConformanceRule[] = [
   },
   {
     wow: 'RECENT_DAYS days must be greater than zero.',
-    source: 'wow-api RelativeTimeFilters.kt RecentDaysFilter.init',
+    source: 'wow-api NowFilters.kt RecentDaysFilter.init',
     violate: () => filter.recentDays('a', 0),
     throws: 'RECENT_DAYS days must be a positive JVM Int.',
   },
   {
     wow: 'EARLIER_DAYS days must be greater than zero.',
-    source: 'wow-api RelativeTimeFilters.kt EarlierDaysFilter.init',
+    source: 'wow-api NowFilters.kt EarlierDaysFilter.init',
     violate: () => filter.earlierDays('a', 0),
     throws: 'EARLIER_DAYS days must be a positive JVM Int.',
   },
@@ -151,7 +151,7 @@ export const filterRules: ConformanceRule[] = [
     // Stands for the whole of Duration.parse's grammar, which
     // test/dsl/filter.test.ts holds to values the JVM judged.
     wow: '$operator offset must be an ISO-8601 duration such as PT0S or -PT30M.',
-    source: 'wow-api RelativeTimeFilters.kt requireOffset',
+    source: 'wow-api NowFilters.kt requireOffset',
     violate: () => filter.afterNow('a', '30 minutes'),
     throws:
       'AFTER_NOW offset must be an ISO-8601 duration such as PT0S or -PT30M.',
@@ -160,7 +160,7 @@ export const filterRules: ConformanceRule[] = [
     // The same message: requireOffset wraps whatever Duration.parse throws.
     wow: '$operator offset must be an ISO-8601 duration such as PT0S or -PT30M.',
     source:
-      'java.time Duration.parse overflow, from wow-api RelativeTimeFilters.kt requireOffset',
+      'java.time Duration.parse overflow, from wow-api NowFilters.kt requireOffset',
     serverOnly:
       'An offset in the grammar whose value overflows a Duration (more than about 2^63 seconds) is refused by the server only; no query needs one.',
   },
