@@ -278,21 +278,23 @@ class AttemptWatchTest {
 
     @Test
     fun `a decision's slot should time out at its own bound, and never when it has none`(): Unit = runBlocking {
-        val bounded = DecideSlot(TIMEOUT)
+        val bounded = DecideSlot(TIMEOUT) { now.get() }
         val unbounded = DecideSlot(kotlin.time.Duration.INFINITE)
         bounded.bounded.assert().isTrue()
         unbounded.bounded.assert().isFalse()
         val entered = CompletableDeferred<Unit>()
         val call = scope.async {
-            AttemptWatch.watched<Unit>(bounded, { now.get() }) {
+            AttemptWatch.watched<Unit>(bounded, bounded.nanos) {
                 entered.complete(Unit)
                 awaitCancellation()
             }
         }
         withTimeout(WITHIN) { entered.await() }
-        bounded.sweep(now.get() + TIMEOUT.inWholeNanoseconds - 1)
+        advance(TIMEOUT - 1.milliseconds)
+        bounded.sweep()
         call.isActive.assert().isTrue()
-        bounded.sweep(now.get() + TIMEOUT.inWholeNanoseconds)
+        advance(1.milliseconds)
+        bounded.sweep()
         withTimeout(WITHIN) { call.await() }.assert().isNull()
         // No bound: a sweep at any time ends nothing.
         unbounded.sweep(Long.MAX_VALUE)

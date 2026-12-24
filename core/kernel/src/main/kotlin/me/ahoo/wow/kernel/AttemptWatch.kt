@@ -240,7 +240,13 @@ class TimedOutAttempt : CancellationException("The attempt ran past its timeout.
  * command is answered `wow.command.decide-timeout` ([DecideTimeoutException]).
  */
 @InternalWowApi
-open class DecideSlot(val timeout: Duration) : AttemptSlot() {
+open class DecideSlot(
+    val timeout: Duration,
+    /**
+     * The monotonic clock decisions are timed by: [AttemptWatch.SYSTEM_NANOS]; a test's own to time them by hand.
+     */
+    val nanos: LongSupplier = AttemptWatch.SYSTEM_NANOS,
+) : AttemptSlot() {
     init {
         require(timeout.isPositive()) { "A decision's bound is positive, or infinite for none; not $timeout." }
     }
@@ -251,8 +257,8 @@ open class DecideSlot(val timeout: Duration) : AttemptSlot() {
     /** [timeout] in nanoseconds, as a sweep compares it; one no decision reaches when there is none. */
     private val timeoutNanos: Long = if (bounded) timeout.inWholeNanoseconds else Long.MAX_VALUE
 
-    /** Times out the decision running here if it has run its own [timeout] or longer by [now] ([System.nanoTime]). */
-    fun sweep(now: Long) {
+    /** Times out the decision running here if it has run its own [timeout] or longer by [now] ([nanos]). */
+    fun sweep(now: Long = nanos.asLong) {
         overdue(now, timeoutNanos)?.cancel(TimedOutAttempt())
     }
 }
