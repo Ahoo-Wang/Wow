@@ -22,6 +22,7 @@ import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.tck.containers.WowContainers
+import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -189,6 +190,19 @@ class SecondWindowTest {
             .isEqualTo(mapOf(latest.aggregateId to NineXChange(fromVersion = 2, streams = 3, latest)))
         assertThrows<MigrationException> { source.changedSince(aggregate, now, emptySet()) }.message.assert()
             .isEqualTo("9.x stream broken-1 has no createTime.")
+    }
+
+    @Test
+    fun `a second import refuses a stream whose tenantId is an ObjectId`() {
+        firstWindow()
+        val objectId = ObjectId("65f0c0c0c0c0c0c0c0c0c0c0")
+        val now = System.currentTimeMillis()
+        NineXMongoStore.insert(nineX, NineXExample.resource("order-stream-v1.json")) {
+            it.append("_id", "oid-tenant-stream").append("aggregateId", "oid-order").append("tenantId", objectId)
+                .append("commandId", "c-oid").append("requestId", "r-oid").append("createTime", now)
+        }
+        run("import").assert().describedAs("$output").isEqualTo(MigrateData.FAILED)
+        output.toString().assert().contains("oid-tenant-stream", "tenantId $objectId (ObjectId)")
     }
 
     private companion object {
