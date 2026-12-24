@@ -125,7 +125,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `stageValue` | function | A stage's number, or none where nothing measured it (`unmeasured`): the one way the package reads a stage's value, so the placeholder a stage with no number carries is never read as one (#7900). | — |
 | `stepValue` | function | A step's change, or none where nothing measured it (`unmeasured`): the one way the package reads a step's value, so the placeholder a step with no number carries is never read as one (#7900). | — |
 | `switchChartType` | function | Adapts an analysis config when switching to another chart type. | — |
-| `targetFieldOf` | function | The target field a source field is carried onto: the one referencing the same aggregate, else the one of the same name, of the same filter type. | — |
+| `targetFieldOf` | function | The target field a source field is carried onto: the sole field referencing the same aggregate, or the same-named one among several referencing it (none when several share the reference and none shares the name), else the one of the same name, of the same filter type. | — |
 | `temporalOf` | function | How this field keeps its time: its declaration, or the default. | — |
 | `timeFilterOf` | function | The board's time filter: its one date filter. | — |
 | `validateDataConfig` | function | Admission, dispatched by kind. | — |
