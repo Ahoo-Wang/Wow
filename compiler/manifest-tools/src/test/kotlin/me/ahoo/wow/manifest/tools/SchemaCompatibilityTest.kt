@@ -269,9 +269,21 @@ class SchemaCompatibilityTest {
                 STRING + ("x-wow-text" to emptyMap<String, Any?>()),
             ),
             row(
-                "class and set ignored",
+                "array class ignored",
+                mapOf("type" to "array", "x-wow-class" to "a.B"),
+                mapOf("type" to "array", "x-wow-class" to "a.C"),
+            ),
+            row(
+                "set uniqueness imposed",
                 mapOf("type" to "array", "x-wow-class" to "a.B"),
                 mapOf("type" to "array", "x-wow-class" to "a.C", "uniqueItems" to true),
+                "BREAKING s: uniqueItems true imposed",
+            ),
+            row(
+                "set uniqueness lifted",
+                mapOf("type" to "array", "uniqueItems" to true),
+                mapOf("type" to "array"),
+                "ADDITIVE s: uniqueItems true lifted",
             ),
             row(
                 "query alias removed",

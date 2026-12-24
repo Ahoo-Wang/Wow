@@ -91,7 +91,8 @@ import me.ahoo.wow.manifest.tools.schema.WireTypes
  * | an upper bound (`maxLength`, `maxItems`, `maxProperties`, `maximum`, `exclusiveMaximum`) lowered / raised | breaking / additive |
  * | a number's range narrowed / widened ([WireTypes.rangeOf]: its `format`, else a `Double`'s or any integer's; a `Short`'s, a `Byte`'s, a `Year`'s or an unsigned number's by its `x-wow-class`) | breaking / additive |
  * | a number's range changed to one neither holds the other of | breaking |
- * | a plain string's parsed class (`x-wow-class`, [WireTypes.parsedOf]) changed to one that does not read what was written, for an input or a stored record; to one its readers do not read, for an output | breaking (stored: unreadable) |
+ * | a string's parsed class (`x-wow-class` or `format`, [WireTypes.parsedOf]) changed to one that does not read what was written, for an input or a stored record; to one its readers do not read, for an output | breaking (stored: unreadable) |
+ * | a list turned into a set (`uniqueItems` imposed) / a set turned into a list (`uniqueItems` lifted) | breaking (stored: unreadable) / additive (output: breaking) |
  * | a map's key (`propertyNames`) changed | as the same change of a value, at `{key}` |
  * | a map's key said where the baseline says nothing of it, or no longer said | additive |
  * | a number's range spelt another way (`number` and `number` of `format: double`) | none |
@@ -127,11 +128,10 @@ import me.ahoo.wow.manifest.tools.schema.WireTypes
  * Annotations (`description`, `title`, `default`, …), `x-wow-index` and `x-wow-text` are not contract and are
  * ignored: what a field can be searched by is the capability descriptor's, which a store's mapping decides as much as
  * the marker. So is `x-wow-class`, the class a value is written from, as a keyword (a class renamed with its shape
- * kept is no change): it decides only the class a plain string is parsed into ([WireTypes.parsedOf], compared in
- * every direction) and the range of a number written in a format that holds more than it reads, a
- * `Short`'s, a `Byte`'s or a `Year`'s (an `int32`), or an unsigned number's (the narrowest signed format that holds
- * it) ([WireTypes.rangeOf]), which the ranges compare. So is `uniqueItems`, which says the class is a
- * set: a reader takes the array either way, and the writer never repeats an item.
+ * kept is no change): it decides only the class a string is parsed into ([WireTypes.parsedOf], compared in every
+ * direction) and the range of a number written in a format that holds more than it reads, a `Short`'s, a `Byte`'s or a
+ * `Year`'s (an `int32`), or an unsigned number's (the narrowest signed format that holds it) ([WireTypes.rangeOf]),
+ * which the ranges compare. `uniqueItems`, which says the class is a set, is compared by [compareUniqueItems].
  */
 /** A property's write-only mark removed, to its readers: recorded beside their breaks (`AggregateCompatibility`). */
 internal const val WRITE_ONLY_REMOVED = "field no longer write-only: its readers get it"
@@ -275,6 +275,7 @@ internal class SchemaCompatibility(
                 additionalPairOf(old, new, baselineDefs, currentDefs, baselineSource, currentSource, path)
                     ?.let { (o, n) -> compare("$path{}", o, n, null) }
                 compareKeys(path, old, new)
+                compareUniqueItems(path, old, new)
                 ALTERNATIVES.forEach { compareAlternatives(path, old, new, it) }
                 compareMembers(path, old, new, queryPath)
                 compareKeywords(path, old, new)
@@ -312,50 +313,6 @@ internal class SchemaCompatibility(
                     widened(path, "type widened from ${oldTypes.sorted()} to ${newTypes.sorted()}")
             }
         }
-
-        /**
-         * A string read into another platform class than the one its writer wrote it from (#8431, #9834): a
-         * `LocalDateTime`, a `ZoneId` or a `Locale` is written as a plain string whose class only `x-wow-class` names
-         * ([WireTypes.parsedOf]), so a `String` turned `LocalDateTime`, or an `OffsetDateTime` turned `LocalDateTime`,
-         * changes no type and no format a reader compares, while Wow's JSON refuses to parse a value the class it reads
-         * into does not take. For what is read (an input, a stored record) the new class must take what the old one
-         * did ([refused]); for an output the old readers' class must take what the new writer writes ([breaking]). A
-         * class a format names is read as that format's values, whichever class wrote them (an `OffsetDateTime` and an
-         * `Instant` alike), and a format changed or imposed is reported as such ([compareKeywords]).
-         */
-        private fun compareParsed(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            if (!isString(old, baselineDefs, baselineSource, path)) return
-            if (!isString(new, currentDefs, currentSource, path)) return
-            if (direction == SchemaDirection.OUTPUT) comparedWritten(path, old, new) else comparedRead(path, old, new)
-        }
-
-        /**
-         * An output's string: the old readers' class takes what the new class writes. Readers of an enumeration's
-         * constants are [compareEnums]'s, whichever class reads them.
-         */
-        private fun comparedWritten(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            if (ENUM in old) return
-            val read = WireTypes.parsedOf(old) ?: return
-            val written = WireTypes.parsedOf(new)
-            if (takes(read, written) || old[WireTypes.FORMAT] != null) return
-            breaking(path, "written from ${written ?: "a string"}, where its readers read $read")
-        }
-
-        /**
-         * An input's or a stored record's string: the new class takes what the old one took. A new class of listed
-         * constants is [compareEnums]'s, whichever class reads them.
-         */
-        private fun comparedRead(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            if (ENUM in new) return
-            val read = WireTypes.parsedOf(new) ?: return
-            val written = WireTypes.parsedOf(old)
-            if (takes(read, written) || new[WireTypes.FORMAT] != null) return
-            val wrote = if (direction == SchemaDirection.STORED) "written" else "sent"
-            refused(path, "read as $read, where ${written ?: "a string"} was $wrote")
-        }
-
-        private fun isString(schema: Map<String, Any?>, defs: Map<String, Any?>, source: String, path: String) =
-            ownOrObjectTypes(schema, defs, source, path)?.minus("null") == setOf("string")
 
         private fun compareEnums(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
             val oldValues = requireList(old, ENUM, baselineSource, path)
@@ -581,7 +538,7 @@ internal class SchemaCompatibility(
 
         val HANDLED = setOf(
             REF, TYPE, ENUM, PROPERTIES, REQUIRED, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, PROPERTY_NAMES, ALL_OF,
-            QueryKeywords.ALIAS_KEYWORD,
+            QueryKeywords.ALIAS_KEYWORD, WireTypes.UNIQUE_ITEMS,
         ) + ALTERNATIVES
         val IGNORED: Set<String> = SchemaShapes.IGNORED
 

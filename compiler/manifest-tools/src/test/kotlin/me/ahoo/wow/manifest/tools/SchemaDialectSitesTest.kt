@@ -56,7 +56,7 @@ class SchemaDialectSitesTest {
     fun `the compatibility check ignores and reads as query semantics the keywords it spelled out`() {
         SchemaCompatibility.IGNORED.assert().containsExactlyInAnyOrderElementsOf(
             SchemaShapes.ANNOTATIONS + setOf(
-                "\$schema", "\$id", "\$defs", "x-wow-index", "x-wow-text", "x-wow-class", "uniqueItems",
+                "\$schema", "\$id", "\$defs", "x-wow-index", "x-wow-text", "x-wow-class",
                 "x-wow-given-up", "x-wow-json-alias", "x-wow-json-reader",
             ),
         )

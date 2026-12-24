@@ -169,6 +169,52 @@ class ScheduledCommandCompatibilityTest {
     }
 
     @Test
+    fun `turning a scheduled command's list into a set or retyping a same-format string should be UNREADABLE`() {
+        val listOfStrings = mapOf("type" to "array", "items" to STRING)
+        val setOfStrings = listOfStrings + ("uniqueItems" to true)
+        val before = scheduledBaseline.def(
+            "shop.AddItem",
+            schema(
+                "productId" to STRING,
+                "tags" to listOfStrings,
+                "opensAt" to mapOf("type" to "string", "format" to "time", "x-wow-class" to "java.time.LocalTime"),
+                "span" to mapOf("type" to "string", "format" to "duration"),
+                "link" to mapOf("type" to "string", "format" to "uri"),
+                required = listOf("productId"),
+            ) + (CLASS_KEYWORD to "shop.AddItem"),
+        )
+        val after = scheduledBaseline.def(
+            "shop.AddItem",
+            schema(
+                "productId" to STRING,
+                "tags" to setOfStrings,
+                "opensAt" to mapOf("type" to "string", "format" to "time"),
+                "span" to mapOf("type" to "string", "format" to "duration", "x-wow-class" to "java.time.Period"),
+                "link" to mapOf("type" to "string", "format" to "uri", "x-wow-class" to "java.net.URL"),
+                required = listOf("productId"),
+            ) + (CLASS_KEYWORD to "shop.AddItem"),
+        )
+        ManifestCompatibility.compare(before, after).unreadable.map { it.path }.assert().containsExactlyInAnyOrder(
+            "$cmdPath.schema.tags",
+            "$cmdPath.schema.opensAt",
+            "$cmdPath.schema.span",
+            "$cmdPath.schema.link",
+        )
+        // Set turned back into a List: stored timers never repeated an item, so still readable.
+        val setToList = before.def(
+            "shop.AddItem",
+            schema("productId" to STRING, "tags" to listOfStrings, required = listOf("productId")) +
+                (CLASS_KEYWORD to "shop.AddItem"),
+        )
+        val setBaseline = before.def(
+            "shop.AddItem",
+            schema("productId" to STRING, "tags" to setOfStrings, required = listOf("productId")) +
+                (CLASS_KEYWORD to "shop.AddItem"),
+        )
+        ManifestCompatibility.compare(setBaseline, setToList).unreadable.assert().isEmpty()
+    }
+
+    @Test
     @Suppress("LongMethod")
     fun `removing a field, adding an optional field or tightening a constraint on a scheduled command should not be UNREADABLE`() {
         val fieldRemoved = scheduledBaseline.def(
