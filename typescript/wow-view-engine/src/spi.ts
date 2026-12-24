@@ -145,6 +145,10 @@ export {
   ledgerOf,
   sameCaller,
 } from './runtime/ledgerFeed.js';
+export {
+  type InstanceAbilities,
+  instanceAbilities,
+} from './runtime/permissions.js';
 export { type RecordSource } from './runtime/source.js';
 export {
   scopeRefusal,
