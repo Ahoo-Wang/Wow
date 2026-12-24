@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import org.bson.Document
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 
 /**
@@ -125,6 +126,7 @@ class MongoConfirmationConflictsTest {
 
     @Test
     fun `the first confirmation of a key meets no other write of its document`(): Unit = runBlocking {
+        assumeFalse(MongoLogFixture.sharded, "A mongos does not report shard writeConflicts in serverStatus.")
         conflicts(confirmers = 1).assert().isEqualTo(0)
         // The control: the same commands with a second writer of each key, as before #10714, are counted.
         conflicts(confirmers = 2).assert().isGreaterThan(0)
