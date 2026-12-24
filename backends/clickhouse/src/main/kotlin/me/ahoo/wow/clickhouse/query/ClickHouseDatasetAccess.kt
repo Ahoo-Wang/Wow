@@ -36,6 +36,7 @@ import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
 
 /**
@@ -78,9 +79,23 @@ internal class ClickHouseDatasetAccess(
     private val source =
         "${quoteIdentifier(database)}.${quoteIdentifier(ClickHouseSinkSchema.stateOf(bound.aggregate))} FINAL"
 
-    /** Reads `_state`'s columns, again once their time to live has passed, before a query compiles a restriction. */
+    /** Reads `_state`'s metadata and requires it to support `FINAL` before a query uses it. */
     suspend fun load() {
-        state.table()
+        requireFinalSupport(state.table())
+    }
+
+    /** Whether the dataset reads the bound aggregate's `_state_flat` view (which wraps `_state FINAL`). */
+    fun readsStateFlat(): Boolean {
+        val binding = storage ?: return false
+        return binding.database == database && binding.table == ClickHouseSinkSchema.stateFlatOf(bound.aggregate)
+    }
+
+    private fun requireFinalSupport(stateTable: ClickHouseTable) {
+        stateTable.finalProblem()?.let { reason ->
+            throw QuerySchemaValidationException(
+                "Dataset [${dataset.name}] cannot read access state table ${stateTable.qualifiedName} with FINAL: $reason.",
+            )
+        }
     }
 
     /** Discards cached `_state` metadata so the next [load] checks ClickHouse immediately. */

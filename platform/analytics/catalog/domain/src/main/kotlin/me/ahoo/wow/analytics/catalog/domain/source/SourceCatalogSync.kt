@@ -186,6 +186,12 @@ internal object SourceCatalogSync {
         return candidates.filter { CatalogTrust.isWithinLivenessWindow(it.row.writtenAt, newestAt) }
     }
 
+    /** Whether [table]'s physical identity, engine, read mode/problem, columns, or missing flag changed from [state]. */
+    fun tableChanged(state: SourceState, table: WarehouseTable): Boolean =
+        state.missing ||
+            listOf(state.tableUuid, state.tableEngine, state.tableReadMode, state.tableReadProblem, state.columns) !=
+            listOf(table.uuid, table.tableEngine, table.readMode, table.readProblem, table.columns)
+
     @Suppress("LongParameterList")
     private suspend fun holdCurrent(
         state: SourceState,
@@ -216,8 +222,17 @@ internal object SourceCatalogSync {
             SourceSensitivity.claimed(extraRows.flatMap { it.sensitive }, table.columns),
         )
         val events = buildList {
-            if (table.columns != state.columns || state.missing) {
-                add(SourceTableChanged(table.uuid, table.tableEngine, table.columns, reopened = false))
+            if (tableChanged(state, table)) {
+                add(
+                    SourceTableChanged(
+                        table.uuid,
+                        table.tableEngine,
+                        table.columns,
+                        reopened = false,
+                        tableReadMode = table.readMode,
+                        tableReadProblem = table.readProblem,
+                    ),
+                )
             }
             if (reasons != state.refusals || governedBy != state.governedBy || tightened.isNotEmpty()) {
                 add(WowEnrichmentRefused(reasons, governedBy, tightened))
@@ -302,12 +317,18 @@ internal object SourceCatalogSync {
             state.enrichment?.copy(writtenAt = "") == enrichmentOf(row).copy(writtenAt = "") &&
             listOf(
                 state.tableUuid,
+                state.tableEngine,
+                state.tableReadMode,
+                state.tableReadProblem,
                 state.columns,
                 state.declaredPaths,
                 state.describedColumns,
                 state.supersededFingerprints,
             ) == listOf(
                 table.uuid,
+                table.tableEngine,
+                table.readMode,
+                table.readProblem,
                 table.columns,
                 row.declaredPaths,
                 row.columns,
@@ -353,6 +374,8 @@ internal object SourceCatalogSync {
             declaredPaths = row.declaredPaths,
             describedColumns = row.columns,
             supersededFingerprints = context.superseded,
+            tableReadMode = table.readMode,
+            tableReadProblem = table.readProblem,
         )
         val hasRefusal = context.refusals.isNotEmpty() || context.governedBy.isNotEmpty() || tightened.isNotEmpty()
         return if (!hasRefusal) {

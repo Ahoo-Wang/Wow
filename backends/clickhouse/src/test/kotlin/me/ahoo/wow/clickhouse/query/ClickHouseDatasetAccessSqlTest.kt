@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.clickhouse.query
 
+import com.clickhouse.client.api.Client
+import io.mockk.mockk
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -44,6 +47,7 @@ import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
 
 /**
@@ -179,6 +183,155 @@ class ClickHouseDatasetAccessSqlTest {
             sql(EqualFilter(QueryField("department"), null))
         }.message.assert().contains("[null]")
     }
+
+    @Test
+    fun `load refuses semi-join access when _state does not support FINAL safely`() {
+        val stateCols = STATE.columns.values.map { it.column }
+        val unsupportedState = ClickHouseTable(
+            database = "wow",
+            name = "bi__document__state",
+            engine = "Distributed",
+            columns = stateCols,
+            engineFull = "Distributed('c', 'wow', 'bi__document__state_local', rand())",
+            localEngine = "ReplicatedReplacingMergeTree",
+            localSortingKey = "tenant_id, aggregate_id",
+        )
+        val unsupportedAccess = ClickHouseDatasetAccess(
+            BOUND,
+            "wow",
+            ClickHouseTableMetadata(Duration.ofMinutes(1)) { unsupportedState },
+        )
+        assertThrows<QuerySchemaValidationException> { runBlocking { unsupportedAccess.load() } }
+            .message.assert().contains("bi__document__state", "rand()")
+
+        val nonMergingState = ClickHouseTable(
+            database = "wow",
+            name = "bi__document__state",
+            engine = "MergeTree",
+            columns = stateCols,
+        )
+        val nonMergingAccess = ClickHouseDatasetAccess(
+            BOUND,
+            "wow",
+            ClickHouseTableMetadata(Duration.ofMinutes(1)) { nonMergingState },
+        )
+        assertThrows<QuerySchemaValidationException> { runBlocking { nonMergingAccess.load() } }
+            .message.assert().contains("bi__document__state", "MergeTree")
+    }
+
+    @Test
+    fun `inlined _state_flat query still validates backing _state FINAL support`() {
+        val stateCols = STATE.columns.values.map { it.column }
+        val stateFlatDataset = QueryDataset.of(AggregateType("bi", "document_flat")) {
+            tenant("tenant_id")
+            identity("aggregate_id")
+            access("bi.document", "aggregate_id")
+            storage(WowJson.mapper.readTree("""{"table":"bi__document__state_flat"}""") as ObjectNode)
+            field("tenant_id") {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+            field("aggregate_id") {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+        }
+        val stateFlatTable = ClickHouseTable(
+            database = "wow",
+            name = "bi__document__state_flat",
+            engine = "View",
+            columns = stateCols,
+        )
+        val unsupportedState = ClickHouseTable(
+            database = "wow",
+            name = "bi__document__state",
+            engine = "Distributed",
+            columns = stateCols,
+            engineFull = "Distributed('c', 'wow', 'bi__document__state_local')",
+            localEngine = "ReplicatedReplacingMergeTree",
+            localSortingKey = "tenant_id, aggregate_id",
+        )
+        val storage = ClickHouseDatasetStorage.of(stateFlatDataset, "wow")
+        val access = ClickHouseDatasetAccess(
+            dataset = stateFlatDataset,
+            database = "wow",
+            state = ClickHouseTableMetadata(Duration.ofMinutes(1)) { unsupportedState },
+            storage = storage,
+        )
+        access.hasInlinedAccess(stateFlatTable).assert().isTrue()
+        access.readsStateFlat().assert().isTrue()
+
+        val backend = ClickHouseDatasetQueryBackend(
+            dataset = stateFlatDataset,
+            storage = storage,
+            executor = ClickHouseExecutor(mockk<Client>(relaxed = true)),
+            metadata = ClickHouseTableMetadata(Duration.ofMinutes(1)) { stateFlatTable },
+            access = access,
+        )
+        val admitted = QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), ClickHouseQueryFixtures.SCHEMA)
+        val failure = assertThrows<QuerySchemaValidationException> {
+            runBlocking { backend.stream(admitted).toList() }
+        }
+        failure.violation.assert().isNull()
+        failure.message.assert().contains("bi__document__state", "has no sharding key")
+    }
+
+    @Test
+    fun `unbound and cross-database _state_flat datasets validate backing _state in storage database`() {
+        val stateCols = STATE.columns.values.map { it.column }
+        val viewTable = ClickHouseTable("other_db", "bi__document__state_flat", "View", stateCols)
+        val unboundDataset = unboundStateFlatDataset("other_db", "bi__document__state_flat")
+        val storage = ClickHouseDatasetStorage.of(unboundDataset, "wow")
+        storage.database.assert().isEqualTo("other_db")
+
+        fun adapterWith(loader: suspend () -> ClickHouseTable) = ClickHouseQuerySchemaAdapter(
+            dataset = unboundDataset,
+            storage = storage,
+            metadata = ClickHouseTableMetadata(Duration.ZERO) { viewTable },
+            backingState = ClickHouseTableMetadata(Duration.ZERO, load = loader),
+        )
+
+        val unsupportedBacking = distributedState("other_db", stateCols, "rand()")
+        assertThrows<QuerySchemaValidationException> {
+            ClickHouseQueryFixtures.schema(adapterWith { unsupportedBacking }, unboundDataset)
+        }.message.assert().contains("bi__document__state_flat", "bi__document__state", "rand()")
+
+        assertThrows<QuerySchemaValidationException> {
+            ClickHouseQueryFixtures.schema(
+                adapterWith { throw ClickHouseTableMissingException("other_db", "bi__document__state") },
+                unboundDataset,
+            )
+        }.message.assert().contains("bi__document__state_flat", "bi__document__state", "does not exist")
+
+        val alignedBacking = distributedState("other_db", stateCols, "sipHash64(tenant_id, aggregate_id)")
+        ClickHouseQueryFixtures.schema(adapterWith { alignedBacking }, unboundDataset).assert().isNotNull()
+    }
+
+    private fun unboundStateFlatDataset(database: String, table: String) =
+        QueryDataset.of(AggregateType("bi", "sales_flat")) {
+            tenant("tenant_id")
+            identity("aggregate_id")
+            storage(WowJson.mapper.readTree("""{"table":"$database.$table"}""") as ObjectNode)
+            field("tenant_id") {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+            field("aggregate_id") {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+        }
+
+    private fun distributedState(database: String, columns: List<ClickHouseColumn>, shardingKey: String) =
+        ClickHouseTable(
+            database = database,
+            name = "bi__document__state",
+            engine = "Distributed",
+            columns = columns,
+            engineFull = "Distributed('c', '$database', 'bi__document__state_local', $shardingKey)",
+            localEngine = "ReplicatedReplacingMergeTree",
+            localSortingKey = "tenant_id, aggregate_id",
+        )
 
     private fun sql(
         predicate: FilterExpression,

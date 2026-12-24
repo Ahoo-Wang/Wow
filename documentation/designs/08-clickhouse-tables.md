@@ -67,3 +67,10 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 - 代价：不改变答案的性能设置（如 `max_block_size`）也不收，写进 ClickHouse 用户的 settings profile
 - 守住：`ClickHouseDatasetSettingsTest` `ClickHouseDatasetSettingsServerTest`
 - 来历：D634 #9827
+
+### `Distributed` 表带 `FINAL` 要求分片键对齐本地排序键
+
+ClickHouse 的 `FINAL` 在每个分片内按本地表的排序键合并。因此 Sink、数据集查询后端与分析目录共用同一条判定（`DistributedFinal`）：`Distributed` 表的本地表在当前节点可查且为合并引擎（如 `ReplacingMergeTree`）时，分片键必须是纯确定性表达式且只引用本地排序键的列，才按 `FINAL` 读；本地表为普通存储引擎（如 `MergeTree`）时直接读；其余 `Distributed` 表（本地表不可查、套在非普通存储引擎上、无分片键、含非确定性表达式或引用排序键之外的列）以及底层 `_state` 不满足条件的 `_state_flat` 一律拒绝。
+
+- 没取：对任意 `Distributed` 表照常拼 `FINAL` 或跳过本地表核对，分片键与排序键不一致时合并结果不完整
+- 守住：`ClickHouseTableSupportsFinalTest` `ClickHouseSinkEngineTest` `DistributedSourceDatasetIntegrationTest`

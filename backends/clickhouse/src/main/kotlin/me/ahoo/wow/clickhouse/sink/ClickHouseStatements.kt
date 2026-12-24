@@ -21,6 +21,7 @@ import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
+import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
@@ -159,28 +160,29 @@ internal class ClientStatements(
     }
 
     override suspend fun engine(database: String, name: String): ClickHouseEngine? = dispatcher.clickhouse {
-        localOf(database, name)?.let { it.row.engine().copy(table = it.table, cluster = it.cluster) }
-    }
-
-    /** A table as it keeps its rows: the local [table] on [cluster] of a `Distributed` one, else the table itself. */
-    private class LocalTable(val row: TableRow, val table: String? = null, val cluster: String? = null)
-
-    private fun localOf(database: String, name: String): LocalTable? {
-        val found = tableOf(database, name) ?: return null
-        if (found.engine != DISTRIBUTED) {
-            return LocalTable(found)
+        val found = tableOf(database, name) ?: return@clickhouse null
+        if (found.engine != DistributedFinal.DISTRIBUTED) {
+            return@clickhouse found.engine()
         }
-        // A Distributed table in front of a local one: Distributed('<cluster>', <database>, <table>[, <sharding key>]).
-        val (cluster, localDatabase, localTable) =
-            ClickHouseEngine.arguments(DISTRIBUTED, found.engineFull).takeIf { it.size >= DISTRIBUTED_ARGUMENTS }
-                ?: return null
-        val localDb = unquoted(localDatabase)
-        val localName = unquoted(localTable)
-        val local = tableOf(localDb, localName) ?: return null
-        return LocalTable(
-            local,
+        val args = DistributedFinal.arguments(found.engineFull)
+        val shardingKey = DistributedFinal.shardingKey(found.engineFull)
+        val target = DistributedFinal.localTarget(database, found.engineFull)
+        val local = target?.let { (localDb, localName) -> tableOf(localDb, localName) }
+        if (args == null || target == null || local == null) {
+            return@clickhouse ClickHouseEngine(
+                engine = DistributedFinal.DISTRIBUTED,
+                version = null,
+                sortingKey = "",
+                partitionKey = "",
+                ttl = null,
+                shardingKey = shardingKey,
+            )
+        }
+        val (localDb, localName) = target
+        local.engine().copy(
             table = "${ClickHouseSql.identifier(localDb)}.${ClickHouseSql.identifier(localName)}",
-            cluster = cluster,
+            cluster = args[0],
+            shardingKey = shardingKey,
         )
     }
 
@@ -363,9 +365,6 @@ internal class ClientStatements(
         )
     }
 
-    /** An identifier as an engine's argument writes it: bare, or in backquotes or single quotes. */
-    private fun unquoted(identifier: String): String = identifier.trim().removeSurrounding("`").removeSurrounding("'")
-
     companion object {
         const val DEDUPLICATE_VIEWS: String = "deduplicate_blocks_in_dependent_materialized_views"
         const val INSERT_DISTRIBUTED_SYNC: String = "insert_distributed_sync"
@@ -374,10 +373,6 @@ internal class ClientStatements(
         const val SKIP_UNKNOWN_FIELDS: String = "input_format_skip_unknown_fields"
         const val IGNORE_UNKNOWN_TUPLE_KEYS: String = "input_format_json_ignore_unknown_keys_in_named_tuple"
         private const val MATERIALIZED = "MATERIALIZED"
-        private const val DISTRIBUTED = "Distributed"
-
-        /** The cluster, the database and the table a `Distributed` engine names first. */
-        private const val DISTRIBUTED_ARGUMENTS = 3
 
         /** Maximum `(tenant_id, aggregate_id)` pairs queried per `SELECT ... FINAL` round-trip. */
         internal const val STATE_READ_BATCH: Int = 64

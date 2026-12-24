@@ -23,6 +23,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.CaseFolding
@@ -53,16 +54,17 @@ sealed interface DatasetCompilation {
  * protection, its lineage.
  *
  * The view reads each source as its rows are now: a source whose engine merges rows (`ReplacingMergeTree` and the
- * others that collapse, aggregate or sum) through `FINAL`, selecting the columns the dataset reads of it by name, so
- * that a column the table computes (`MATERIALIZED`, which `SELECT *` leaves out) is read as any other; a left join keeps empty right sides `NULL`
- * (`join_use_nulls`); a value inside a JSON text column through `JSONExtractString`, inside a `JSON` column through
- * its subcolumn. Every name is quoted and every text literal escaped, so nothing of a definition is spliced in.
+ * others that collapse, aggregate or sum), or a `Distributed` table over a merging local engine whose sharding key
+ * names columns of the local sorting key only, through `FINAL`, selecting the columns the dataset reads of it by name,
+ * so that a column the table computes (`MATERIALIZED`, which `SELECT *` leaves out) is read as any other; a left join
+ * keeps empty right sides `NULL` (`join_use_nulls`); a value inside a JSON text column through `JSONExtractString`,
+ * inside a `JSON` column through its subcolumn. Every name is quoted and every text literal escaped, so nothing of a
+ * definition is spliced in.
  */
 object DatasetCompiler {
     /** The database the views are created in unless the service names another. */
     const val DEFAULT_DATABASE: String = "wow_datasets"
 
-    private val MERGING = Regex("(Replacing|Collapsing|VersionedCollapsing|Aggregating|Summing|Coalescing)MergeTree")
     private val UNSAFE = Regex("[^a-z0-9_]")
     private const val DIGEST_LENGTH = 10
 
@@ -391,7 +393,7 @@ object DatasetCompiler {
 
     private fun source(source: BoundSource, read: List<String>): String {
         val table = "${quote(source.state.database)}.${quote(source.state.table)}"
-        return if (MERGING.containsMatchIn(source.state.tableEngine)) {
+        return if (source.state.effectiveReadMode() == TableReadMode.FINAL) {
             val columns = read.takeIf { it.isNotEmpty() }?.joinToString(", ") { quote(it) } ?: "*"
             "(SELECT $columns FROM $table FINAL) AS ${quote(source.alias)}"
         } else {

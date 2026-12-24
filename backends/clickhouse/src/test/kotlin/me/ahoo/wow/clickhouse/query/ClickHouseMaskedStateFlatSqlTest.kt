@@ -163,10 +163,16 @@ class ClickHouseMaskedStateFlatSqlTest {
 
     @Test
     fun `bound _state_flat falls back to semi-join under active mask and keeps direct pushdown when unmasked`() {
+        val backingStateTable = ClickHouseTable(
+            database = "wow",
+            name = "shop__order__state",
+            engine = "ReplacingMergeTree",
+            columns = stateFlatTable.columns.values.map { it.column },
+        )
         val access = ClickHouseDatasetAccess(
             dataset = dataset,
             database = "wow",
-            state = ClickHouseTableMetadata(Duration.ofMinutes(1)) { stateFlatTable },
+            state = ClickHouseTableMetadata(Duration.ofMinutes(1)) { backingStateTable },
             storage = ClickHouseDatasetStorage.of(dataset, "wow"),
         )
         runBlocking { access.load() }

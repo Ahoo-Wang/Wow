@@ -18,6 +18,7 @@ import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 
 /**
  * The warehouse's metadata, the base of the data-source catalog: the tables and views of the
@@ -157,18 +158,24 @@ data class WarehouseTableInfo(
     val tableEngine: String,
     val modifiedAt: String,
     val columns: String = "",
+    val readState: String = "",
 )
 
 /** The [database] and the name of a [table] of the warehouse. */
 data class WarehouseTableName(val database: String, val table: String)
 
-/** [database]'s table [name] as the warehouse has it now: its [uuid], its [tableEngine] and its [columns], in order. */
+/**
+ * [database]'s table [name] as the warehouse has it now: its [uuid], its [tableEngine], its [columns] in order, and
+ * how a dataset view reads it ([readMode], with [readProblem] when [TableReadMode.UNSUPPORTED]).
+ */
 data class WarehouseTable(
     val database: String,
     val name: String,
     val uuid: String,
     val tableEngine: String,
     val columns: List<SourceColumn>,
+    val readMode: TableReadMode? = null,
+    val readProblem: String? = null,
 )
 
 /**
