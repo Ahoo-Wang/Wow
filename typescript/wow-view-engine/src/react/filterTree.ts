@@ -19,24 +19,28 @@
  * (`MetricCondition`).
  */
 
-import type {
-  FieldDefinition,
-  FieldGroupDefinition,
-  FilterGroupOperator,
-  FilterLeaf,
-  FilterNode,
-  FilterOperatorName,
-  FilterTree,
-  Issue,
+import {
+  FilterOperators,
+  overlaid,
+  type FieldDefinition,
+  type FieldGroupDefinition,
+  type FilterGroupOperator,
+  type FilterLeaf,
+  type FilterNode,
+  type FilterOperatorName,
+  type FilterTree,
+  type Issue,
 } from '../model/index.js';
 import {
   conditions,
   insertAt,
+  isDateTimeFilterValue,
   negateAt,
   nodeAt,
   operatorsOf,
   removeConditionAt,
   updateAt,
+  writeValue,
   type EditorDescriptor,
   type FieldKindRegistry,
   type FilterPath,
@@ -78,18 +82,40 @@ function reseedValue(
   const kind = kinds.get(field.kind);
   if (!kind) return next;
 
+  // Moving a date range to a single-bound operator keeps only the edge that
+  // operator asks for (`to ?? from` for `LTE`, `from` for `GTE`) and omits
+  // `to` so the former end neither overrides an `LTE` edit nor invalidates a
+  // later `GTE` day (#10842).
+  let candidate = next;
+  if (
+    (next.operator === FilterOperators.LTE ||
+      next.operator === FilterOperators.GTE) &&
+    isDateTimeFilterValue(next.value) &&
+    next.value.type === 'absolute' &&
+    'to' in next.value
+  ) {
+    const narrowed =
+      next.operator === FilterOperators.LTE
+        ? overlaid(next.value, {
+            from: next.value.to ?? next.value.from,
+            to: undefined,
+          })
+        : overlaid(next.value, { to: undefined });
+    candidate = { ...next, value: writeValue(narrowed) };
+  }
+
   const admitted = kind.validate({
-    value: next.value,
-    operator: next.operator,
+    value: candidate.value,
+    operator: candidate.operator,
     field,
     kinds,
     path: [],
   });
-  if (!admitted.some(found => found.severity === 'error')) return next;
+  if (!admitted.some(found => found.severity === 'error')) return candidate;
 
   return {
-    ...next,
-    value: kind.emptyValue(next.operator, field) as FilterLeaf['value'],
+    ...candidate,
+    value: kind.emptyValue(candidate.operator, field) as FilterLeaf['value'],
   };
 }
 

@@ -16,6 +16,7 @@ import {
   AggregationDateUnit,
   AggregationGroupType,
   FilterOperator,
+  WindowFunction,
 } from '@ahoo-wang/wow-client/dsl';
 import type {
   ToolCallContext,
@@ -447,6 +448,123 @@ describe('view_explore', () => {
         ).toEqual({ answers: [answer, answer], opened });
       },
     );
+  });
+
+  it('drops per-group top N when splitting a group (#10771)', async () => {
+    const base = ordersDefinition();
+    const ordersDef = ordersDefinition({
+      fields: [
+        ...base.fields,
+        { name: 'channel', label: 'Channel', kind: 'string' },
+      ],
+      analysis: {
+        ...base.analysis!,
+        having: true,
+        windows: [WindowFunction.RANK],
+        fields: [
+          ...base.analysis!.fields,
+          {
+            field: 'status',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+          {
+            field: 'channel',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+        ],
+      },
+      views: [
+        {
+          id: 'top-per-wh',
+          title: 'Top status per WH',
+          config: analysisConfig({
+            groups: [
+              {
+                alias: 'warehouse',
+                field: 'warehouse',
+                type: AggregationGroupType.TERMS,
+              },
+              {
+                alias: 'status',
+                field: 'status',
+                type: AggregationGroupType.TERMS,
+              },
+            ],
+            top: { within: 'warehouse', metric: 'orders', count: 3 },
+            chart: {
+              type: 'bar',
+              cartesian: {
+                x: 'warehouse',
+                splitBy: 'status',
+                series: [{ metric: 'orders' }],
+              },
+            },
+          }),
+        },
+      ],
+    });
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: ordersDef,
+          source: memorySource([
+            {
+              id: 'o1',
+              warehouse: 'CN',
+              status: 'PAID',
+              channel: 'WEB',
+              amount: 100,
+              createdAt: 1_700_000_000_000,
+            },
+          ]),
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const rt = await engine.open('system:orders:top-per-wh');
+    if (rt.kind !== 'analysis') throw new Error('expected analysis');
+    const followSpy = vi.fn();
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'analysis',
+      targetId: 'ana-top',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: rt,
+      explore: {
+        canBack: false,
+        canReturnToDashboard: false,
+        follow: followSpy,
+      },
+    });
+    const tools = createViewEngineTools({ registry, profile: 'analyst' });
+    const query = tools.find(t => t.name === 'view_query')!;
+    const explore = tools.find(t => t.name === 'view_explore')!;
+
+    await query.execute({ targetId: 'ana-top', refresh: true }, callCtx());
+    const split = (await explore.execute(
+      {
+        action: 'split_by',
+        row: { warehouse: 'CN', status: 'PAID' },
+        splitField: 'channel',
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+
+    expect(split.ok).toBe(true);
+    expect(followSpy).toHaveBeenCalledTimes(1);
+    const followed = followSpy.mock.calls[0]?.[0] as AnalysisViewConfig;
+    expect(followed.top).toBeUndefined();
+    expect('top' in followed).toBe(false);
+    const opened = engine.create('orders', {
+      title: 'Split',
+      audience: 'personal',
+      config: followed,
+    });
+    expect(opened.getSnapshot().issues).toEqual([]);
+    engine.dispose();
   });
 });
 

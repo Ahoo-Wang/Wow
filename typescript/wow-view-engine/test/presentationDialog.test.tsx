@@ -247,6 +247,58 @@ describe('PresentationDialog', () => {
     expect(look(board, 'mine')).toEqual({ layout: 'chart' });
   });
 
+  it('puts back the look the panel had when it opened, on Escape', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const board = await openBoard(
+      dashboardConfig({ panels: [owned({ layout: 'chart' })] }),
+    );
+    render(<Harness board={board} panelId="mine" />);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('radio', { name: 'pie' }));
+    expect(look(board, 'mine')).toMatchObject({ chart: { type: 'pie' } });
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(look(board, 'mine')).toEqual({ layout: 'chart' });
+  });
+
+  it('puts back the look the panel had when it opened, on a press outside', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const board = await openBoard(
+      dashboardConfig({ panels: [owned({ layout: 'chart' })] }),
+    );
+    render(<Harness board={board} panelId="mine" />);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('radio', { name: 'pie' }));
+    expect(look(board, 'mine')).toMatchObject({ chart: { type: 'pie' } });
+
+    const backdrop = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-overlay"]',
+    );
+    expect(backdrop).not.toBeNull();
+    await user.click(backdrop!);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(look(board, 'mine')).toEqual({ layout: 'chart' });
+  });
+
+  it('keeps the changed look on Done', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const board = await openBoard(
+      dashboardConfig({ panels: [owned({ layout: 'chart' })] }),
+    );
+    render(<Harness board={board} panelId="mine" />);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('radio', { name: 'pie' }));
+    expect(look(board, 'mine')).toMatchObject({ chart: { type: 'pie' } });
+
+    await user.click(within(dialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(look(board, 'mine')).toMatchObject({
+      layout: 'chart',
+      chart: { type: 'pie' },
+    });
+  });
+
   it('opens the options over a first answer still on its way; a look asks nothing, the totals row asks its whole', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     const source = testSource({

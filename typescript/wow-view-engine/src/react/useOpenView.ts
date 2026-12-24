@@ -64,8 +64,8 @@ export interface OpenViewState {
   /**
    * What the view refused of the `scopeFilter` asked for, on the first open
    * as after it. A host that narrows to a field the definition does not admit
-   * keeps the result it had — un-narrowed on an open — so the refusal has to
-   * reach the screen rather than be dropped here.
+   * asks nothing on an open — or keeps the scope it had later — so the refusal
+   * has to reach the screen rather than be dropped here.
    */
   scopeFilterIssues: Issue[];
   /**

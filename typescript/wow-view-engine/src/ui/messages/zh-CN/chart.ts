@@ -76,7 +76,6 @@ export const chartZhCN = {
   'label.chart.slot.region': '地区',
   'label.chart.slot.map': '地图',
   'label.chart.slot.streams': '每条河流是',
-  'label.chart.axis-on': '把{name}画成一根轴',
   'label.chart.gauge.min': '刻度起点',
   'label.chart.gauge.max': '刻度终点',
   'label.chart.gauge.auto': '自动',
@@ -283,7 +282,10 @@ export const chartZhCN = {
   'label.chart.pie.not-above-zero-one': '1 组不是正数，没有画出',
   'label.chart.gauge.above': '数值超出刻度终点',
   'label.chart.gauge.below': '数值低于刻度起点',
+  'label.chart.gauge.target-above': '目标超出刻度终点',
+  'label.chart.gauge.target-below': '目标低于刻度起点',
   'label.chart.gauge.reached': '达成目标的 {share}',
+  'label.chart.quarter': 'Q{quarter}',
   'label.chart.legend.more': '还有 {count} 个',
   'label.chart.legend.less': '收起',
   'label.chart.legend.toggle': '显示的系列：按一项隐藏或显示它',
@@ -297,6 +299,7 @@ export const chartZhCN = {
     '{count} 处没有数值，按 0 画；结果可能不完整',
   'label.chart.themeRiver.uncertain-one':
     '1 处没有数值，按 0 画；结果可能不完整',
+  'label.chart.themeRiver.negative': '河流图画不出负数',
   'label.chart.funnel.key':
     '每段的百分比相对第一段，段与段之间是较上一段的流失',
   'label.chart.funnel.overall': '总转化 {share}（{last} / {first}）',

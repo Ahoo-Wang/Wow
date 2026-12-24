@@ -12,7 +12,6 @@
  */
 
 import type { LeaveGuard } from '../../react/index.js';
-import type { ViewMessages } from '../kit/messages.js';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -31,13 +30,6 @@ import { useKindWord } from '../kit/kinds.js';
 export interface LeaveDialogProps {
   /** The headless guard from `useWorkbench`; this only draws its question. */
   leave: LeaveGuard;
-  /**
-   * The wording in force around the workbench. The dialog is rendered by the
-   * shell *outside* the `ViewSurface` that carries the provider, so without
-   * this a host's `messages` override reaches every component inside the
-   * surface and not the one dialog that interrupts them.
-   */
-  messages?: ViewMessages;
 }
 
 /**
@@ -52,8 +44,8 @@ export interface LeaveDialogProps {
  * good, so Base UI keeps it open under an outside click and holds focus on
  * the two answers — staying is a decision, not the absence of one.
  */
-export function LeaveDialog({ leave, messages: wording }: LeaveDialogProps) {
-  const messages = useViewMessages(wording);
+export function LeaveDialog({ leave }: LeaveDialogProps) {
+  const messages = useViewMessages();
   const word = useKindWord();
   return (
     <AlertDialog

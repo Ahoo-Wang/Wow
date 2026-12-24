@@ -1958,6 +1958,7 @@ const enCatalogue: {
     'dashboard.click.board-filter-unknown': string;
     'dashboard.click.board-filter-mismatch': string;
     'dashboard.click.board-source-unknown': string;
+    'dashboard.click.board-fixed-not-carried': string;
     'label.filters.bar': string;
     'label.filters.required': string;
     'label.filters.clear': string;
@@ -2505,6 +2506,7 @@ const enCatalogue: {
     'label.chart.gap.statistic-not-additive': string;
     'label.chart.axis.min-ignored': string;
     'label.chart.axis.max-ignored': string;
+    'label.chart.axis.marks-outside': string;
     'label.chart.log-refused': string;
     'label.chart.reference-outside': string;
     'label.chart.reference-outside.unnamed': string;
@@ -2665,7 +2667,6 @@ const enCatalogue: {
     'label.chart.slot.region': string;
     'label.chart.slot.map': string;
     'label.chart.slot.streams': string;
-    'label.chart.axis-on': string;
     'label.chart.gauge.min': string;
     'label.chart.gauge.max': string;
     'label.chart.gauge.auto': string;
@@ -2852,7 +2853,10 @@ const enCatalogue: {
     'label.chart.pie.not-above-zero-one': string;
     'label.chart.gauge.above': string;
     'label.chart.gauge.below': string;
+    'label.chart.gauge.target-above': string;
+    'label.chart.gauge.target-below': string;
     'label.chart.gauge.reached': string;
+    'label.chart.quarter': string;
     'label.chart.legend.more': string;
     'label.chart.legend.less': string;
     'label.chart.legend.toggle': string;
@@ -2864,6 +2868,7 @@ const enCatalogue: {
     'label.chart.map.omitted-one': string;
     'label.chart.themeRiver.uncertain': string;
     'label.chart.themeRiver.uncertain-one': string;
+    'label.chart.themeRiver.negative': string;
     'label.chart.funnel.key': string;
     'label.chart.funnel.overall': string;
     'label.chart.funnel.largest-drop': string;
@@ -3155,6 +3160,8 @@ const enCatalogue: {
     'label.wording.save': string;
     'label.wording.saved': string;
     'label.wording.failed': string;
+    'label.wording.failed.unavailable': string;
+    'label.wording.failed.conflict': string;
     'label.manage.view-group': string;
     'label.manage.set-default': string;
     'label.manage.unset-default': string;
@@ -3599,6 +3606,7 @@ const enCatalogue: {
     'label.date.time-cleared': string;
     'label.date.time-hour': string;
     'label.date.time-minute': string;
+    'label.date.time-range': string;
     'label.date.time-hint': string;
     'label.date.calendar-previous': string;
     'label.date.calendar-next': string;
@@ -3699,6 +3707,7 @@ const enCatalogue: {
     'label.value.mixed-currencies': string;
     'label.export.currency-column': string;
     'label.analysis.missing-group': string;
+    'label.value.blank': string;
     'label.chart.ongoing': string;
     'label.summary.of': string;
     'label.analysis.row-count': string;
@@ -3992,19 +4001,12 @@ const enCatalogue: {
 // @public
 export interface EntityBinding extends EntityBindingOptions {
     // (undocumented)
-    readonly aggregateName: string;
-    // (undocumented)
-    readonly contextName: string;
-    // (undocumented)
     readonly entityKey: string;
 }
 
 // @public
 export interface EntityBindingOptions {
-    actions?: RecordActions;
-    detail?: RecordDetailOptions;
     renderChip?(id: string, context: EntityChipContext): ReactNode;
-    route?(id: string, context?: EntityRouteContext): string;
 }
 
 // @public
@@ -4015,14 +4017,6 @@ export interface EntityChipContext {
     readonly label?: string;
     // (undocumented)
     readonly row?: RecordRow;
-}
-
-// @public
-export interface EntityRouteContext {
-    // (undocumented)
-    readonly row?: RecordRow;
-    // (undocumented)
-    readonly tenantId?: string;
 }
 
 // @public
@@ -4721,7 +4715,6 @@ export function LeaveDialog(input: LeaveDialogProps): JSX.Element;
 // @public
 export interface LeaveDialogProps {
     leave: LeaveGuard;
-    messages?: ViewMessages;
 }
 
 // @public

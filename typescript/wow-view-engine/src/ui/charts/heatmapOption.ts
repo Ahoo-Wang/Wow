@@ -275,3 +275,16 @@ export function heatmapLabelsFit(
   const along = (height - 8 - 44 - 40) / Math.max(1, data.ys.length);
   return widest + 6 <= across && along >= 16;
 }
+
+/** Whether the heatmap asked for a log colour scale that its cells refuse. */
+export function heatmapLogRefused(
+  data: HeatmapData,
+  spec: ChartSpec | undefined,
+): boolean {
+  return (
+    spec?.heatmap?.scale === 'log' &&
+    !logScaleFits(
+      data.cells.flat().filter((cell): cell is number => cell !== null),
+    )
+  );
+}

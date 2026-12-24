@@ -12,10 +12,17 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
+import { setOwnKey } from '../core/ownKeys.js';
 import { CHART_TYPES } from '@ahoo-wang/wow-view-engine/spi';
 import { WindowFunctions } from './wire.js';
-import type { FieldDefinition, TextResolver } from '@ahoo-wang/wow-view-engine';
+import type {
+  AnalysisViewConfig,
+  FieldDefinition,
+  RecordData,
+  TextResolver,
+} from '@ahoo-wang/wow-view-engine';
 import {
+  analysisCellValue,
   analysisScope,
   fitCharts,
   limitBounds,
@@ -38,13 +45,52 @@ import {
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { projectAnalysisView } from './projectedView.js';
 import { questionsOf, type WithholdsPath } from './withheldConditions.js';
-import { REDACTED_VALUE, redactObjectFields } from './redact.js';
+import {
+  REDACTED_VALUE,
+  redactObjectFields,
+  type RedactMatcher,
+} from './redact.js';
 import { resolveAnalysisConfigLabels } from './resolveLabels.js';
 import {
   containsMarkerValue,
   resolveJsonText,
   toToolJsonObject,
 } from './text.js';
+
+/** The column aliases named by an analysis projection (or its question when columns are omitted in a mock). */
+export function namedAnalysisColumns(
+  view: Pick<AnalysisProjection, 'columns'>,
+  config: Pick<AnalysisViewConfig, 'groups' | 'metrics'>,
+): ReadonlySet<string> {
+  return new Set(
+    view.columns.length > 0
+      ? view.columns.map(column => column.alias)
+      : [
+          ...config.groups.map(group => group.alias),
+          ...config.metrics.map(metric => metric.alias),
+        ],
+  );
+}
+
+/**
+ * Reads an analysis row (bucket row, `totals`, or `overall`) for the
+ * assistant: keeping only columns named by the question (dropping internal
+ * companions such as `<alias>__records` and `<alias>__currency*`), reading
+ * each cell through `analysisCellValue` so a sum over no records reads as
+ * `0` just as the table and charts show it, and redacting withheld aliases.
+ */
+export function analysisRowShown(
+  row: RecordData,
+  named: ReadonlySet<string>,
+  withholdsAlias: RedactMatcher,
+): ToolJsonObject {
+  const shown: Record<string, unknown> = {};
+  for (const key of Object.keys(row)) {
+    if (!named.has(key)) continue;
+    setOwnKey(shown, key, analysisCellValue(row, key));
+  }
+  return redactObjectFields(shown, withholdsAlias);
+}
 
 function buildAnalysisCapability(
   cap: NonNullable<AnalysisViewRuntime['definition']['analysis']>,
@@ -341,6 +387,9 @@ export function buildAnalysisInspect({
 
   const arePeriodsWithheld = withholdsPeriods(answer);
   const drawnIssues = drawnResultIssues(snap);
+  const namedColumns = resultView
+    ? namedAnalysisColumns(resultView, asked)
+    : undefined;
   const result =
     include.has('data') && resultView
       ? {
@@ -363,10 +412,18 @@ export function buildAnalysisInspect({
           atLimit: resultView.atLimit ?? null,
           narrowed: resultView.narrowed === true,
           totals: resultView.totals
-            ? redactObjectFields(resultView.totals, projected.withholdsAlias)
+            ? analysisRowShown(
+                resultView.totals,
+                namedColumns!,
+                projected.withholdsAlias,
+              )
             : null,
           overall: resultView.overall
-            ? redactObjectFields(resultView.overall, projected.withholdsAlias)
+            ? analysisRowShown(
+                resultView.overall,
+                namedColumns!,
+                projected.withholdsAlias,
+              )
             : null,
           resultIssues: drawnIssues.map(found =>
             toToolJsonObject({
@@ -377,7 +434,9 @@ export function buildAnalysisInspect({
           ),
           rows: resultView.rows
             .slice(0, rowLimit)
-            .map(row => redactObjectFields(row, projected.withholdsAlias)),
+            .map(row =>
+              analysisRowShown(row, namedColumns!, projected.withholdsAlias),
+            ),
         }
       : undefined;
 

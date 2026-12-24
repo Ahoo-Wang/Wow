@@ -25,6 +25,47 @@ import type {
 } from './contract.js';
 import { inspectWowToolResult } from './resultFormat.js';
 
+/** Supported built-in localization locales for Wow tools. */
+export type ToolLocale = 'zh-CN' | 'en';
+
+/** Resolves a tool's display title with custom override > built-in locale > default precedence. */
+export function resolveToolTitle(
+  toolName: string,
+  defaultTitle: string,
+  locale: ToolLocale,
+  zhCnTitles: Readonly<Record<string, string>>,
+  toolTitles?: Readonly<Partial<Record<string, string>>>,
+): string {
+  const custom =
+    toolTitles && Object.prototype.hasOwnProperty.call(toolTitles, toolName)
+      ? toolTitles[toolName]?.trim()
+      : '';
+  if (custom) return custom;
+  return locale === 'zh-CN'
+    ? (zhCnTitles[toolName] ?? defaultTitle)
+    : defaultTitle;
+}
+
+/** Applies locale and per-tool custom title overrides to a tool list. */
+export function localizeTools(
+  tools: readonly WowTool[],
+  locale: ToolLocale,
+  zhCnTitles: Readonly<Record<string, string>>,
+  toolTitles?: Readonly<Partial<Record<string, string>>>,
+): readonly WowTool[] {
+  if (locale === 'en' && !toolTitles) return tools;
+  return tools.map(tool => {
+    const title = resolveToolTitle(
+      tool.name,
+      tool.title,
+      locale,
+      zhCnTitles,
+      toolTitles,
+    );
+    return title === tool.title ? tool : { ...tool, title };
+  });
+}
+
 /**
  * Structured telemetry event emitted by {@link runWowToolWithApproval} on every
  * execution, refusal, cancellation, or thrown error exit path.
@@ -139,7 +180,7 @@ export type ToolApprovalRunResult =
       readonly reason: string;
     };
 
-function normalizeConfirmDecision(decision: ToolConfirmDecision): {
+export function normalizeConfirmDecision(decision: ToolConfirmDecision): {
   readonly allowed: boolean;
   readonly reason?: string;
 } {
@@ -167,20 +208,6 @@ function reasonOrFallback(
   return trimmed ? trimmed : fallback;
 }
 
-function abortedResult(
-  risk: ToolRisk,
-  prompt: ToolConfirmationPrompt | null,
-): Extract<ToolApprovalRunResult, { readonly status: 'refused' }> {
-  return {
-    status: 'refused',
-    refusedBy: 'aborted',
-    risk,
-    approval: null,
-    prompt,
-    reason: 'Tool invocation was aborted.',
-  };
-}
-
 /**
  * Lets `tool` forget the confirmation it captured for a call whose prompt was
  * not approved. A failure to forget is not the call's outcome, so it is not
@@ -198,7 +225,10 @@ async function discardConfirmation<Args extends ToolJsonObject>(
   }
 }
 
-function extractThrownErrorCode(error: unknown, aborted: boolean): string {
+export function extractThrownErrorCode(
+  error: unknown,
+  aborted: boolean,
+): string {
   if (aborted) return 'aborted';
   if (error !== null && typeof error === 'object' && 'code' in error) {
     const code = (error as { readonly code?: unknown }).code;
@@ -210,7 +240,7 @@ function extractThrownErrorCode(error: unknown, aborted: boolean): string {
   return 'execution_failed';
 }
 
-function safeObserve(
+export function safeObserve(
   observer: WowToolObserver | undefined,
   now: () => number,
   startedAt: number,
@@ -220,9 +250,13 @@ function safeObserve(
   const elapsed = now() - startedAt;
   const durationMs = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0;
   try {
-    observer({
-      ...event,
-      durationMs,
+    void Promise.resolve(
+      observer({
+        ...event,
+        durationMs,
+      }),
+    ).catch(() => {
+      // Ignore async observer rejections so telemetry never breaks tool execution.
     });
   } catch {
     // Ignore observer failures so telemetry never breaks tool execution.
@@ -282,25 +316,51 @@ export async function runWowToolWithApproval<
   let currentRisk: ToolRisk = resolveToolRisk(tool);
   let currentApproval: ToolApprovalOutcome | null = null;
 
+  const refuse = (
+    refusedBy: Extract<
+      ToolApprovalRunResult,
+      { readonly status: 'refused' }
+    >['refusedBy'],
+    errorCode: string,
+    reason: string,
+    prompt: ToolConfirmationPrompt | null = null,
+    approval: 'declined' | 'expired' | null = null,
+  ): ToolApprovalRunResult => {
+    safeObserve(observer, now, startedAt, {
+      toolName: tool.name,
+      risk: currentRisk,
+      approval,
+      ok: false,
+      errorCode,
+    });
+    return {
+      status: 'refused',
+      refusedBy,
+      risk: currentRisk,
+      approval,
+      prompt,
+      reason,
+    };
+  };
+
+  const abort = (
+    prompt: ToolConfirmationPrompt | null = null,
+  ): ToolApprovalRunResult =>
+    refuse('aborted', 'aborted', 'Tool invocation was aborted.', prompt);
+
   /** What asking the user threw: nobody approved, so the tool is not run. */
   const notAsked = async (
     error: unknown,
     prompt: ToolConfirmationPrompt | null,
   ): Promise<ToolApprovalRunResult> => {
     await discardConfirmation(tool, args, ctx);
-    if (ctx.signal.aborted)
-      return finishRefused(abortedResult(currentRisk, prompt), 'aborted');
+    if (ctx.signal.aborted) return abort(prompt);
     const why = error instanceof Error ? error.message : undefined;
-    return finishRefused(
-      {
-        status: 'refused',
-        refusedBy: 'host',
-        risk: currentRisk,
-        approval: null,
-        prompt,
-        reason: `The user could not be asked to confirm: ${reasonOrFallback(why, 'the confirmation failed')}`,
-      },
+    return refuse(
+      'host',
       'confirmation_failed',
+      `The user could not be asked to confirm: ${reasonOrFallback(why, 'the confirmation failed')}`,
+      prompt,
     );
   };
 
@@ -324,46 +384,39 @@ export async function runWowToolWithApproval<
     return { ...ran, ...outcome };
   };
 
-  const finishRefused = (
-    result: Extract<ToolApprovalRunResult, { readonly status: 'refused' }>,
-    errorCode: string,
-  ): ToolApprovalRunResult => {
-    safeObserve(observer, now, startedAt, {
-      toolName: tool.name,
-      risk: result.risk,
-      approval: result.approval,
-      ok: false,
-      errorCode,
+  const executeApproved = async (
+    approval: 'confirmed' | 'auto_approved',
+    prompt: ToolConfirmationPrompt | null,
+  ): Promise<ToolApprovalRunResult> => {
+    const confirmedAt = now();
+    currentApproval = approval;
+    const output = await tool.execute(args, { ...ctx, confirmedAt });
+    return finishExecuted({
+      status: 'executed',
+      risk: currentRisk,
+      approval,
+      confirmedAt,
+      prompt,
+      output,
     });
-    return result;
   };
 
   try {
-    if (ctx.signal.aborted) {
-      return finishRefused(abortedResult(currentRisk, null), 'aborted');
-    }
+    if (ctx.signal.aborted) return abort();
 
     if (policy.hostGate !== undefined) {
       const hostDecision = normalizeConfirmDecision(
         await policy.hostGate(args, ctx),
       );
-      if (ctx.signal.aborted) {
-        return finishRefused(abortedResult(currentRisk, null), 'aborted');
-      }
+      if (ctx.signal.aborted) return abort();
       if (!hostDecision.allowed) {
-        return finishRefused(
-          {
-            status: 'refused',
-            refusedBy: 'host',
-            risk: currentRisk,
-            approval: null,
-            prompt: null,
-            reason: reasonOrFallback(
-              hostDecision.reason,
-              'Tool invocation was refused by host policy.',
-            ),
-          },
+        return refuse(
+          'host',
           'host_refused',
+          reasonOrFallback(
+            hostDecision.reason,
+            'Tool invocation was refused by host policy.',
+          ),
         );
       }
     }
@@ -372,23 +425,15 @@ export async function runWowToolWithApproval<
       const precheckDecision = normalizeConfirmDecision(
         await tool.precheck(args, { signal: ctx.signal }),
       );
-      if (ctx.signal.aborted) {
-        return finishRefused(abortedResult(currentRisk, null), 'aborted');
-      }
+      if (ctx.signal.aborted) return abort();
       if (!precheckDecision.allowed) {
-        return finishRefused(
-          {
-            status: 'refused',
-            refusedBy: 'precheck',
-            risk: currentRisk,
-            approval: null,
-            prompt: null,
-            reason: reasonOrFallback(
-              precheckDecision.reason,
-              'Tool precheck refused execution.',
-            ),
-          },
+        return refuse(
+          'precheck',
           'precheck_refused',
+          reasonOrFallback(
+            precheckDecision.reason,
+            'Tool precheck refused execution.',
+          ),
         );
       }
     }
@@ -414,7 +459,7 @@ export async function runWowToolWithApproval<
       currentRisk = resolveToolRisk(tool, prompt);
       if (ctx.signal.aborted) {
         await discardConfirmation(tool, args, ctx);
-        return finishRefused(abortedResult(currentRisk, prompt), 'aborted');
+        return abort(prompt);
       }
     }
 
@@ -424,33 +469,17 @@ export async function runWowToolWithApproval<
       mode === 'turbo' ||
       (mode === 'auto' && currentRisk !== 'destructive')
     ) {
-      const confirmedAt = now();
-      currentApproval = 'auto_approved';
-      const output = await tool.execute(args, { ...ctx, confirmedAt });
-      return finishExecuted({
-        status: 'executed',
-        risk: currentRisk,
-        approval: 'auto_approved',
-        confirmedAt,
-        prompt,
-        output,
-      });
+      return await executeApproved('auto_approved', prompt);
     }
 
     if (policy.requestApproval === undefined) {
       await discardConfirmation(tool, args, ctx);
-      return finishRefused(
-        {
-          status: 'refused',
-          // The host gave nobody to ask: no user declined anything.
-          refusedBy: 'host',
-          risk: currentRisk,
-          approval: null,
-          prompt,
-          reason:
-            'User confirmation is required, but no approval handler was configured.',
-        },
+      // The host gave nobody to ask: no user declined anything.
+      return refuse(
+        'host',
         'confirmation_required',
+        'User confirmation is required, but no approval handler was configured.',
+        prompt,
       );
     }
 
@@ -471,53 +500,27 @@ export async function runWowToolWithApproval<
     if (userDecision.outcome !== 'confirmed' || ctx.signal.aborted) {
       await discardConfirmation(tool, args, ctx);
     }
-    if (ctx.signal.aborted) {
-      return finishRefused(abortedResult(currentRisk, prompt), 'aborted');
-    }
+    if (ctx.signal.aborted) return abort(prompt);
 
     if (userDecision.outcome === 'confirmed') {
-      const confirmedAt = now();
-      currentApproval = 'confirmed';
-      const output = await tool.execute(args, { ...ctx, confirmedAt });
-      return finishExecuted({
-        status: 'executed',
-        risk: currentRisk,
-        approval: 'confirmed',
-        confirmedAt,
-        prompt,
-        output,
-      });
+      return await executeApproved('confirmed', prompt);
     }
 
     if (userDecision.outcome === 'expired') {
-      return finishRefused(
-        {
-          status: 'refused',
-          refusedBy: 'expired',
-          risk: currentRisk,
-          approval: 'expired',
-          prompt,
-          reason: reasonOrFallback(
-            userDecision.reason,
-            'User confirmation expired.',
-          ),
-        },
+      return refuse(
+        'expired',
+        'expired',
+        reasonOrFallback(userDecision.reason, 'User confirmation expired.'),
+        prompt,
         'expired',
       );
     }
 
-    return finishRefused(
-      {
-        status: 'refused',
-        refusedBy: 'user',
-        risk: currentRisk,
-        approval: 'declined',
-        prompt,
-        reason: reasonOrFallback(
-          userDecision.reason,
-          'User declined tool execution.',
-        ),
-      },
+    return refuse(
+      'user',
+      'declined',
+      reasonOrFallback(userDecision.reason, 'User declined tool execution.'),
+      prompt,
       'declined',
     );
   } catch (error) {

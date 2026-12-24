@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useSortable } from '@dnd-kit/react/sortable';
 import { CircleSlashIcon, PinIcon } from 'lucide-react';
 import type { SummaryFunction } from '../../model/index.js';
@@ -122,6 +122,10 @@ interface ColumnRowProps {
   place: { index: number; total: number };
   /** Moves the row, from the arrow keys on its handle or from its menu. */
   onMove(move: HandleMove): void;
+  /** Control to focus once this row arrives in a new region after pin or toggle. */
+  focusControl?: 'toggle' | 'pin';
+  /** Clears the pending focus target once focus has been restored. */
+  onFocused?(): void;
   /** True while the library is carrying this row, so the arrows are its. */
   dragging?: boolean;
   elementRef?(element: HTMLElement | null): void;
@@ -217,6 +221,8 @@ export function ColumnRow({
   onWidth,
   place,
   onMove,
+  focusControl,
+  onFocused,
   dragging,
   elementRef,
   handleRef,
@@ -226,6 +232,14 @@ export function ColumnRow({
   const noteId = useId();
   const widthErrorId = useId();
   const [widthInvalid, setWidthInvalid] = useState(false);
+  const toggleRef = useRef<HTMLElement | null>(null);
+  const pinRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!focusControl) return;
+    const target = focusControl === 'pin' ? pinRef.current : toggleRef.current;
+    target?.focus();
+    onFocused?.();
+  }, [focusControl, onFocused]);
   const label = row.label;
   // On a summary-only row the checkbox does not show or hide a column —
   // there is no column — so it is named after the one thing it holds.
@@ -294,6 +308,9 @@ export function ColumnRow({
         />
 
         <Checkbox
+          ref={node => {
+            toggleRef.current = node;
+          }}
           id={checkboxId}
           checked={row.visible}
           // The key stays: it is what says which record a row is (D13), so
@@ -369,6 +386,9 @@ export function ColumnRow({
             cap is not drawing this pin right now (D17-4), so that clause
             stays in the name where it is the whole of the news. */}
         <IconButton
+          ref={node => {
+            pinRef.current = node;
+          }}
           type="button"
           label={pinLabel}
           variant="ghost"

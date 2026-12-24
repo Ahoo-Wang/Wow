@@ -62,7 +62,9 @@ export function DatasetAccessStrip({
     ...joinMasks.map(entry =>
       messages.label('label.dataset.access.join-mask', {
         source: entry.source,
-        columns: entry.columns.map(labelFor).join(', '),
+        columns: entry.columns
+          .map(labelFor)
+          .join(messages.label('label.filter.join')),
       }),
     ),
   ];

@@ -14,8 +14,6 @@
 import type { RouteParameterManifest } from '@ahoo-wang/wow-client';
 import type { ToolJsonValue, ToolSchemaObject } from '../core/contract.js';
 import { setOwnKey } from '../core/ownKeys.js';
-import { snapshotKeyOf } from '../core/snapshots.js';
-import { isPlainObject } from './descriptorValidation.js';
 import { normalizeModelName } from './registryErrors.js';
 
 export interface RouteConfirmationSnapshot {
@@ -95,34 +93,13 @@ export function failRoute(
   };
 }
 
-export function parseScalarRecord(
-  raw: unknown,
-  label: string,
-):
-  | {
-      readonly ok: true;
-      readonly record: Record<string, string | number | boolean> | undefined;
-    }
-  | { readonly ok: false; readonly message: string } {
-  if (raw === undefined) return { ok: true, record: undefined };
-  if (!isPlainObject(raw)) {
-    return { ok: false, message: `"${label}" must be a plain JSON object.` };
-  }
+export function ownScalarRecord(
+  raw: Record<string, string | number | boolean> | undefined,
+): Record<string, string | number | boolean> | undefined {
+  if (raw === undefined) return undefined;
   const out: Record<string, string | number | boolean> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (
-      typeof v !== 'string' &&
-      typeof v !== 'number' &&
-      typeof v !== 'boolean'
-    ) {
-      return {
-        ok: false,
-        message: `"${label}.${k}" must be a string, number, or boolean.`,
-      };
-    }
-    setOwnKey(out, k, v);
-  }
-  return { ok: true, record: out };
+  for (const [k, v] of Object.entries(raw)) setOwnKey(out, k, v);
+  return out;
 }
 
 /**
@@ -154,19 +131,6 @@ export function normalizeRouteName(context: string, route: string): string {
     return trimmedRoute.slice(colonPrefix.length);
   }
   return normalizeModelName(trimmedContext, trimmedRoute);
-}
-
-export function routeSnapshotKey(
-  ctx: { readonly turnId?: string; readonly callId?: string },
-  service: string,
-  context: string,
-  route: string,
-  payloadFingerprint: string,
-): string {
-  return snapshotKeyOf(
-    ctx,
-    `${service}:${context}:${route}:${payloadFingerprint}`,
-  );
 }
 
 /**

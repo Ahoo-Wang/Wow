@@ -23,14 +23,17 @@ import {
   defineConfirmedTool,
   type ConfirmedPlanOutcome,
 } from '../core/confirmedTool.js';
-import { buildCsvExport, isBuiltExport } from './exploreExport.js';
+import {
+  buildCsvExport,
+  isBuiltExport,
+  staleExportError,
+} from './exploreExport.js';
 import { isClosedKanbanEntry } from './inspectRecord.js';
 import {
   deliverExport,
   exportPayloadOf,
   type BuiltExport,
 } from './exportFile.js';
-import { stableFingerprint } from '../core/snapshots.js';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import { buildTextResolver } from './text.js';
 import type { ToolLocale } from './titles.js';
@@ -261,6 +264,14 @@ export function createViewExportTool(deps: ExportViewDeps): WowTool {
       ) {
         return { allowed: false, reason: 'scope must be "all" or "selected".' };
       }
+      const stale = staleExportError(
+        resolved.entry,
+        typeof args.panelId === 'string' ? args.panelId : undefined,
+        args.scope === 'selected' ? 'selected' : 'all',
+      );
+      if (stale) {
+        return { allowed: false, reason: String(stale.message) };
+      }
       return { allowed: true };
     },
     plan: async (args, ctx): Promise<ConfirmedPlanOutcome<BuiltExportPlan>> => {
@@ -284,10 +295,6 @@ export function createViewExportTool(deps: ExportViewDeps): WowTool {
         },
       };
     },
-    fallbackKey: (args, _plan, ctx) =>
-      `${ctx.turnId ?? ''}#export#${stableFingerprint(args)}`,
-    fallbackKeyWithoutPlan: (args, ctx) =>
-      `${ctx.turnId ?? ''}#export#${stableFingerprint(args)}`,
     freeze: plan => ({ payload: exportPayloadOf(plan.built) }),
     callerEpochOf: plan => plan.callerEpoch,
     liveCallerEpoch: callerEpochFor,

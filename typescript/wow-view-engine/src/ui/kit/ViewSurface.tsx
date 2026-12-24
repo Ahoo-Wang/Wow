@@ -17,6 +17,7 @@ import { useReferenceLabels } from '../../react/useReferenceLabels.js';
 import type { ReferenceLabelReader } from '../../runtime/referenceLabels.js';
 import { TooltipProvider } from '../components/tooltip.js';
 import { useCalendarYear } from './calendarClock.js';
+import { useMediaQuery } from './mediaQuery.js';
 import type { DisplayContext } from '../../runtime/reading/display.js';
 import { CURRENT_YEAR } from './displayTime.js';
 import {
@@ -274,23 +275,6 @@ function useResolvedTheme(
 
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
-function darkMedia(): MediaQueryList | null {
-  return typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function'
-    ? window.matchMedia(DARK_QUERY)
-    : null;
-}
-
-function subscribeToSystem(change: () => void): () => void {
-  const list = darkMedia();
-  list?.addEventListener('change', change);
-  return () => list?.removeEventListener('change', change);
-}
-
-function systemMode(): 'light' | 'dark' {
-  return darkMedia()?.matches ? 'dark' : 'light';
-}
-
 /**
  * The mode `colorMode` pins the root to, `system` answered from the reader's
  * `prefers-color-scheme` and followed live.
@@ -306,11 +290,7 @@ function systemMode(): 'light' | 'dark' {
 function usePinnedMode(
   colorMode: ColorMode | undefined,
 ): 'light' | 'dark' | undefined {
-  const system = React.useSyncExternalStore(
-    subscribeToSystem,
-    systemMode,
-    () => 'light' as const,
-  );
+  const system = useMediaQuery(DARK_QUERY) ? 'dark' : 'light';
   return colorMode === 'system' ? system : colorMode;
 }
 

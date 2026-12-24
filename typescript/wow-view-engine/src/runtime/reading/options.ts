@@ -43,8 +43,9 @@ export function optionLabel(
   value: unknown,
   options: readonly FieldOption[],
   say: (value: string) => string = SAID,
+  join = ', ',
 ): string | undefined {
-  return optionLabels(value, options, say)?.join(', ');
+  return optionLabels(value, options, say)?.join(join);
 }
 
 /** A label as it is written: where no surface says how it is shown. */

@@ -535,4 +535,44 @@ describe('createPendingActionHandle edge paths', () => {
     });
     expect(controller.stop).toHaveBeenCalledTimes(1);
   });
+
+  it('answers valid and fieldErrors from the values prefill just wrote (#9920)', async () => {
+    const pending = makePending({
+      action: {
+        id: 'update',
+        label: 'Update Order',
+        form: {
+          status: {
+            label: 'Status',
+            required: true,
+            check: value => (value === 'BAD' ? 'Unsupported status' : true),
+          },
+          note: { label: 'Note', required: false },
+        },
+        run: () => Promise.resolve(),
+      },
+      input: { status: '', note: '' },
+      missing: ['status'],
+      invalid: {},
+    });
+    // Simulate React state update (controller.pending still holds pre-fill snapshot synchronously)
+    const controller = makeController(pending, {
+      fillInput: vi.fn(),
+    });
+    const { refs } = makeRefs(controller);
+    const handle = createPendingActionHandle('action:update:row', refs);
+
+    const filled = await handle.prefill({ values: { status: 'PAID' } });
+    expect(filled.applied).toEqual([{ path: 'status', value: 'PAID' }]);
+    expect(filled.valid).toBe(true);
+    expect(filled.fieldErrors).toEqual({});
+
+    const bad = await handle.prefill({ values: { status: 'BAD' } });
+    expect(bad.valid).toBe(false);
+    expect(bad.fieldErrors).toEqual({ status: 'Unsupported status' });
+
+    const stillMissing = await handle.prefill({ values: { note: 'hello' } });
+    expect(stillMissing.valid).toBe(false);
+    expect(stillMissing.fieldErrors).toEqual({ status: 'Required' });
+  });
 });

@@ -34,12 +34,6 @@ import type { ViewConfig, ViewKind } from './config.js';
  */
 export type ViewScope = 'system' | 'shared' | 'personal';
 
-export const VIEW_SCOPES: readonly ViewScope[] = [
-  'system',
-  'shared',
-  'personal',
-];
-
 /** Who a view is for. A system view is a shared view; see `ViewScope`. */
 export type ViewAudience = 'personal' | 'shared';
 

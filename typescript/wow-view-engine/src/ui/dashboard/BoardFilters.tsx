@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TriangleAlertIcon, XIcon } from 'lucide-react';
 import type { FilterSummaryItem } from '../../filter/index.js';
 import {
@@ -105,6 +105,27 @@ export function useBoardFilters({
   );
   const edit = dashboard.edit;
   const building = editing && edit !== null;
+  // Auto-connect toasts belong to the building session that raised them:
+  // leaving building mode (or switching boards) dismisses them and invalidates
+  // their undo callback so they can never unbind panels saved since (#9943).
+  const sessionRef = useRef(0);
+  const buildingRef = useRef(building);
+  const toastIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    buildingRef.current = building;
+    if (building) return;
+    sessionRef.current += 1;
+    for (const id of toastIdsRef.current) toasts.close(id);
+    toastIdsRef.current.clear();
+  }, [building, toasts]);
+  useEffect(() => {
+    const ids = toastIdsRef.current;
+    return () => {
+      sessionRef.current += 1;
+      for (const id of ids) toasts.close(id);
+      ids.clear();
+    };
+  }, [edit, toasts]);
   const filter = building
     ? (dashboard.filterFields.find(field => field.name === wiringOf) ?? null)
     : null;
@@ -121,7 +142,9 @@ export function useBoardFilters({
         // A search reaches each record view's search box whatever it is
         // called (`bindPanel`), so the toast names no field.
         const search = filterTypeOf(filter.kind) === 'search';
-        toasts.add({
+        const started = sessionRef.current;
+        let toastId = '';
+        toastId = toasts.add({
           title: messages.label(
             search
               ? 'label.filters.auto-wired-search'
@@ -129,14 +152,21 @@ export function useBoardFilters({
             { count: connected.length, field: label },
           ),
           timeout: 10_000,
+          onClose: () => {
+            toastIdsRef.current.delete(toastId);
+          },
           actionProps: {
             children: messages.label('label.filters.only-picked'),
             // Declining auto-connect puts the panels back as they were: not
             // a wire taken off by hand, so none of them reads whole for it.
-            onClick: () =>
-              edit?.unbindPanels(filter.name, connected, { byHand: false }),
+            onClick: () => {
+              if (sessionRef.current !== started || !buildingRef.current)
+                return;
+              edit?.unbindPanels(filter.name, connected, { byHand: false });
+            },
           },
         });
+        toastIdsRef.current.add(toastId);
       }),
   };
 

@@ -12,7 +12,11 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
-import { boardWidth, filterTypeOf } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  boardFindings,
+  boardWidth,
+  filterTypeOf,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisViewConfig,
   AnalysisViewRuntime,
@@ -31,7 +35,11 @@ import { projectDashboardView, withheldInAnswer } from './projectedView.js';
 import { withheldPaths } from './withheldConditions.js';
 import { safePanelTitle, safeViewTitle } from './withheldTitles.js';
 import { answerOnPanel } from './withheldBoard.js';
-import { analysisMarks } from './inspectAnalysis.js';
+import {
+  analysisMarks,
+  analysisRowShown,
+  namedAnalysisColumns,
+} from './inspectAnalysis.js';
 import { isClosedKanban, LANES_WITHHELD } from './inspectRecord.js';
 import {
   chartInsightsShown,
@@ -42,6 +50,7 @@ import { REDACTED_VALUE, redactObjectFields } from './redact.js';
 import {
   formatBoundedList,
   resolveJsonText,
+  summarizeIssues,
   toolError,
   toToolJson,
   toToolJsonObject,
@@ -117,12 +126,13 @@ function summarizeLoadedPanel(
     const draft = childSnap.draft as AnalysisViewConfig;
     const analysis = childRuntime as AnalysisViewRuntime;
     const { config, withholdsAlias } = withheldInAnswer(analysis);
+    const namedColumns = namedAnalysisColumns(view, config);
     const chart = view.chart;
     const totals = view.totals
-      ? redactObjectFields(view.totals, withholdsAlias)
+      ? analysisRowShown(view.totals, namedColumns, withholdsAlias)
       : undefined;
     const overall = view.overall
-      ? redactObjectFields(view.overall, withholdsAlias)
+      ? analysisRowShown(view.overall, namedColumns, withholdsAlias)
       : undefined;
     const answer = answerOnPanel(binding, panelId, analysis);
     const marks = analysisMarks(view, withholdsAlias, answer);
@@ -165,7 +175,7 @@ function summarizeLoadedPanel(
       ...(overall ? { overall } : {}),
       topRows: view.rows
         .slice(0, MAX_PANEL_ANALYSIS_ROWS)
-        .map(row => redactObjectFields(row, withholdsAlias)),
+        .map(row => analysisRowShown(row, namedColumns, withholdsAlias)),
     });
   }
 
@@ -281,11 +291,22 @@ function buildDashboardPanelDetail(
     const dataPanelIds = snap.panels
       .filter(entry => entry.runtime !== null && entry.runtime !== undefined)
       .map(entry => entry.id);
+    const detailIssues =
+      targetPanel.panel.kind === 'view' && snap.resolving
+        ? []
+        : summarizeIssues(
+            targetPanel.issues.length > 0
+              ? targetPanel.issues
+              : targetPanel.panel.kind === 'view'
+                ? boardFindings(snap)
+                : [],
+          );
     return toolError(
       'unsupported',
       `Panel "${panelId}" does not have an active data runtime.`,
       {
         panelId,
+        ...(detailIssues.length > 0 ? { issues: detailIssues } : {}),
         ...(dataPanelIds.length > 0
           ? { availableDataPanels: dataPanelIds }
           : {}),
@@ -380,6 +401,7 @@ export function buildDashboardInspect({
     ? snap.panels.map(panelState => {
         const panel = panelState.panel;
         if (panel.kind !== 'view') {
+          const panelIssues = summarizeIssues(panelState.issues);
           return toToolJsonObject({
             id: panel.id,
             kind: panel.kind,
@@ -395,18 +417,27 @@ export function buildDashboardInspect({
             grouping: null,
             clickKind: 'follow_up',
             contentPreview: contentPreviewOf(panel),
+            ...(panelIssues.length > 0 ? { issues: panelIssues } : {}),
           });
         }
 
         const childSnap = panelState.runtime?.getSnapshot();
         const status = panelState.waiting
           ? 'waiting_inactive_tab'
-          : panelState.issues.some(found => found.severity === 'error') ||
-              childSnap?.query.status === 'error'
-            ? 'error'
-            : childSnap?.query.status === 'loading'
+          : !panelState.runtime
+            ? snap.resolving
               ? 'loading'
-              : 'ready';
+              : 'error'
+            : panelState.issues.some(found => found.severity === 'error') ||
+                childSnap?.query.status === 'error'
+              ? 'error'
+              : childSnap?.query.status === 'loading'
+                ? 'loading'
+                : 'ready';
+        const panelIssues =
+          !panelState.runtime && status === 'loading'
+            ? []
+            : summarizeIssues(panelState.issues);
         const mode = 'owned' in panel && panel.owned ? 'owned' : 'saved';
         const definitionId =
           'owned' in panel && panel.owned
@@ -463,10 +494,13 @@ export function buildDashboardInspect({
             dashboardField: bindingEntry.dashboardField,
             panelField: bindingEntry.panelField,
           })),
+          ...(panelIssues.length > 0 ? { issues: panelIssues } : {}),
           ...(dataSummary ? { dataSummary } : {}),
         });
       })
     : undefined;
+
+  const issues = summarizeIssues(boardFindings(snap));
 
   const panelDetail = panelId
     ? buildDashboardPanelDetail(
@@ -494,6 +528,7 @@ export function buildDashboardInspect({
     timeGrouping,
     filters,
     fixedScopeSummary,
+    ...(issues.length > 0 ? { issues } : {}),
     ...(panels ? { panels } : {}),
     ...(panelDetail ? { panelDetail } : {}),
   };

@@ -80,6 +80,8 @@ interface ClickSettingsProps {
    * follow-up menu opens nothing, and the default says so.
    */
   routed: boolean;
+  /** Whether this dashboard has a fixed scope that stays behind on board clicks (#10574). */
+  hasFixed?: boolean;
 }
 
 /**
@@ -101,6 +103,7 @@ export function ClickSettings({
   onClose,
   finalFocus,
   routed,
+  hasFixed = false,
 }: ClickSettingsProps) {
   return (
     <Dialog open={open} onOpenChange={next => !next && onClose()}>
@@ -117,6 +120,7 @@ export function ClickSettings({
             panel={panel}
             name={name}
             routed={routed}
+            hasFixed={hasFixed}
             onDone={onClose}
           />
         )}
@@ -131,6 +135,7 @@ function ClickForm({
   panel,
   name,
   routed,
+  hasFixed,
   onDone,
 }: {
   engine: ViewEngine;
@@ -138,6 +143,7 @@ function ClickForm({
   panel: DashboardPanelView;
   name: string;
   routed: boolean;
+  hasFixed: boolean;
   onDone(): void;
 }) {
   const messages = useViewMessages();
@@ -276,6 +282,7 @@ function ClickForm({
             read={read}
             gaps={tried ? gaps : NO_GAPS}
             viewTitle={viewTitle}
+            hasFixed={hasFixed}
             onPick={what => setPicker({ open: true, for: what })}
             ids={ids}
           />
@@ -320,6 +327,7 @@ function GoFields({
   read,
   gaps,
   viewTitle,
+  hasFixed,
   onPick,
   ids,
 }: {
@@ -332,6 +340,7 @@ function GoFields({
   /** What is missing, once 完成 was pressed without it. */
   gaps: ReturnType<typeof clickDraftGaps>;
   viewTitle: string | undefined;
+  hasFixed: boolean;
   onPick(what: PickFor): void;
   ids: string;
 }) {
@@ -376,14 +385,15 @@ function GoFields({
           tab={draft.tab}
           onTab={tab => change({ tab })}
           missing={gaps.board}
+          hasFixed={hasFixed}
           onPick={() => onPick('board')}
           ids={ids}
         />
       ) : goKind === 'view' ? (
         <Field data-invalid={gaps.view || undefined}>
-          {view && (
+          {view && viewTitle !== undefined && (
             <span data-slot="click-view" className="fve:text-sm">
-              {viewTitle === undefined ? view : messages.say(viewTitle)}
+              {messages.say(viewTitle)}
             </span>
           )}
           <Button

@@ -20,9 +20,13 @@
  * host draws it with its own components: a shadcn `Sidebar`, a top bar.
  */
 
-import { useMemo } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { systemInstanceId } from '../model/index.js';
 import type { ViewLocation } from '../runtime/routes.js';
+import {
+  registeredDefinitions,
+  subscribeDefinitions,
+} from '../runtime/viewChanges.js';
 import { useSay } from './kit/MessagesProvider.js';
 import { useEngine } from '../react/engineContext.js';
 import { useBindings, useViewRouter } from './workbench/ViewEngineProvider.js';
@@ -96,9 +100,14 @@ export function useViewNavigation(): readonly ViewNavigationItem[] {
   const bindingOf = useBindings();
   const location = useViewRouter()?.location;
   const say = useSay();
+  const definitions = useSyncExternalStore(
+    useCallback(listener => subscribeDefinitions(engine, listener), [engine]),
+    () => registeredDefinitions(engine),
+    () => registeredDefinitions(engine),
+  );
   return useMemo(() => {
     const items: ViewNavigationItem[] = [];
-    for (const definition of engine.definitions.values()) {
+    for (const definition of definitions) {
       const route = bindingOf(definition.id)?.route;
       if (!route) continue;
       const path = route(null);
@@ -121,5 +130,5 @@ export function useViewNavigation(): readonly ViewNavigationItem[] {
       });
     }
     return items;
-  }, [engine, bindingOf, location, say]);
+  }, [definitions, bindingOf, location, say]);
 }

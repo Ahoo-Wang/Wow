@@ -14,11 +14,8 @@
 import { describe, expect, it } from 'vitest';
 import type { CommandFormOpener, WowTool } from '../../src/core/contract.js';
 import { createWowClientTools } from '../../src/client.js';
-import {
-  localizeClientTools,
-  resolveClientToolTitle,
-  ZH_CN_CLIENT_TOOL_TITLES,
-} from '../../src/client/titles.js';
+import { localizeTools, resolveToolTitle } from '../../src/core/approval.js';
+import { ZH_CN_CLIENT_TOOL_TITLES } from '../../src/client/titles.js';
 import { testFetcher } from '../fixtures/fetchStub.js';
 import { TEST_MANIFEST } from './fixtures.js';
 
@@ -111,13 +108,24 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
     });
 
     // Prototype properties must never act as custom title overrides
-    expect(resolveClientToolTitle('toString', 'Default Title', 'en', {})).toBe(
-      'Default Title',
-    );
+    expect(
+      resolveToolTitle(
+        'toString',
+        'Default Title',
+        'en',
+        ZH_CN_CLIENT_TOOL_TITLES,
+        {},
+      ),
+    ).toBe('Default Title');
     // Unknown tool names fall back to defaultTitle even in zh-CN
-    expect(resolveClientToolTitle('custom_tool', 'Custom Tool', 'zh-CN')).toBe(
-      'Custom Tool',
-    );
+    expect(
+      resolveToolTitle(
+        'custom_tool',
+        'Custom Tool',
+        'zh-CN',
+        ZH_CN_CLIENT_TOOL_TITLES,
+      ),
+    ).toBe('Custom Tool');
 
     const syntheticTool: WowTool = {
       name: 'custom_tool',
@@ -128,7 +136,11 @@ describe('createWowClientTools localization & toolTitles overrides', () => {
       parameters: { type: 'object' },
       execute: () => ({ ok: true }),
     };
-    const untouched = localizeClientTools([syntheticTool], 'zh-CN');
+    const untouched = localizeTools(
+      [syntheticTool],
+      'zh-CN',
+      ZH_CN_CLIENT_TOOL_TITLES,
+    );
     expect(untouched[0]).toBe(syntheticTool);
   });
 

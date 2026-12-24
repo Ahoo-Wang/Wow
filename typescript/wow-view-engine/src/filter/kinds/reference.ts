@@ -14,6 +14,7 @@
 import { filter, type FilterExpression } from '@ahoo-wang/wow-client/dsl';
 import { issue, readValue, type FieldKind } from '../fieldKind.js';
 import { OPERATOR_TEXT } from '../operatorWords.js';
+import { namedLabels, shownEntries } from './options.js';
 import {
   isReferenceFilterValue,
   type ReferenceFilterValue,
@@ -106,10 +107,13 @@ export const referenceFieldKind: FieldKind = {
     if (!isReferenceFilterValue(leaf.value))
       return { text: field.label, value: { kind: 'blank' } };
     const items = readValue<ReferenceFilterValue>(leaf.value).items;
-    const labels = items.map(item => item.label);
+    const values = items.map(item => item.id);
+    const labels = items.map(item =>
+      item.label === '' ? undefined : item.label,
+    );
     return {
-      text: `${field.label} ${OPERATOR_TEXT[leaf.operator]} ${labels.join(', ')}`,
-      value: { kind: 'list', values: items.map(item => item.id), labels },
+      text: `${field.label} ${OPERATOR_TEXT[leaf.operator]} ${shownEntries(values, labels)}`,
+      value: { kind: 'list', values, ...namedLabels(labels) },
     };
   },
 };

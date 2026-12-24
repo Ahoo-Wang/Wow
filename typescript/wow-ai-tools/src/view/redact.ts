@@ -27,11 +27,10 @@ import {
   matchesPatternSegments,
   redactValueTree,
   splitPathSegments,
+  walkRedacted,
   type CompiledSensitivePaths,
 } from '../core/redact.js';
-import { setOwnKey } from '../core/ownKeys.js';
 import type { FormFieldDescriptor } from './types.js';
-import { toToolJson } from './text.js';
 
 export {
   REDACTED_VALUE,
@@ -289,78 +288,23 @@ export function maskedOrNull(raw: unknown): ToolJsonValue {
 export type RedactMatcher = (path: string) => boolean;
 
 /**
- * `raw` at `path` as a tool may show it: a value at a withheld field (by
- * `FieldDefinition.sensitivity`, access `maskedColumns`/`joinMasks`, path, or
- * a secret-like name) masked; an object walked key by key and an array element
- * by element, an element read at its array's path; an own `__proto__` key kept
- * as an ordinary key.
+ * Redacts withheld entries in a nested record or detail object, inside arrays
+ * too: a value at a withheld field (by `FieldDefinition.sensitivity`, access
+ * `maskedColumns`/`joinMasks`, path, or a secret-like name) is masked via
+ * {@link maskedOrNull}; array elements read at their array's path; an own
+ * `__proto__` or `constructor` key is kept as an ordinary key; a leaf at the
+ * depth bound keeps its value while deeper containers stop at `[depth_limit]`.
  */
-function redactAt(
-  raw: unknown,
-  path: string,
-  matcher: RedactMatcher,
-  depth: number,
-): ToolJsonValue {
-  if (matcher(path)) return maskedOrNull(raw);
-  if (Array.isArray(raw)) {
-    return redactList(raw, path, matcher, depth);
-  }
-  return redactInside(raw, path, matcher, depth + 1);
-}
-
-/** A list's items, each at the list's path; a map's pairs by their own key. */
-function redactList(
-  list: readonly unknown[],
-  path: string,
-  matcher: RedactMatcher,
-  depth: number,
-): ToolJsonValue {
-  const pairs = credentialPairs(list);
-  return list.map((item, at) =>
-    pairs.has(at)
-      ? [(item as readonly [string, unknown])[0], REDACTED_VALUE]
-      : redactInside(item, path, matcher, depth + 1),
-  );
-}
-
-function redactInside(
-  raw: unknown,
-  path: string,
-  matcher: RedactMatcher,
-  depth: number,
-): ToolJsonValue {
-  const nested =
-    Array.isArray(raw) ||
-    (raw !== null && typeof raw === 'object' && !(raw instanceof Date));
-  // The bound is on going deeper: a leaf at it keeps its value.
-  if (nested && depth > MAX_REDACT_DEPTH) return '[depth_limit]';
-  if (Array.isArray(raw)) {
-    return redactList(raw, path, matcher, depth);
-  }
-  if (typeof raw === 'string' && holdsCredentialJson(raw))
-    return REDACTED_VALUE;
-  if (raw !== null && typeof raw === 'object' && !(raw instanceof Date)) {
-    const out: Record<string, ToolJsonValue> = {};
-    for (const [key, entry] of Object.entries(raw)) {
-      const full = path === '' ? key : `${path}.${key}`;
-      setOwnKey(
-        out,
-        key,
-        holdsNamedCredential(raw as Record<string, unknown>, key)
-          ? maskedOrNull(entry)
-          : redactAt(entry, full, matcher, depth),
-      );
-    }
-    return out;
-  }
-  return toToolJson(raw);
-}
-
-/** Redacts withheld entries in a nested record or detail object, inside arrays too. */
 export function redactObjectFields(
   record: Readonly<Record<string, unknown>>,
   matcher: RedactMatcher,
   prefix = '',
 ): ToolJsonObject {
-  return redactInside(record, prefix, matcher, 0) as ToolJsonObject;
+  return walkRedacted(record, prefix === '' ? [] : [prefix], {
+    keepLeafAtDepthLimit: true,
+    placeholder: REDACTED_VALUE,
+    maskValue: maskedOrNull,
+    isKeySensitive: (obj, key, _entry, full) =>
+      holdsNamedCredential(obj, key) || matcher(full.join('.')),
+  }) as ToolJsonObject;
 }

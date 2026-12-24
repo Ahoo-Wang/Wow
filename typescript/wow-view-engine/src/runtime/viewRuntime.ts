@@ -48,7 +48,12 @@ import {
   isForbiddenQuery,
 } from './failure/queryFailure.js';
 import { RefreshTimer } from './refreshTimer.js';
-import { IDLE, ScopeHold } from './scopeHold.js';
+import {
+  IDLE,
+  ScopeHold,
+  scopeQueryPatch,
+  shouldRunAfterRenarrow,
+} from './scopeHold.js';
 import {
   isRequestSuperseded,
   RequestQueueFullError,
@@ -427,9 +432,13 @@ export class DataViewRuntime<
     this.store.setState({
       issues: this.admit(this.state.draft),
       ...this.startOver(),
-      ...(held ? { query: IDLE } : {}),
+      ...scopeQueryPatch(this.appliedAdmitted, held),
     });
     if (this.appliedAdmitted) this.execute();
+    else {
+      this.runner.cancel(this.id);
+      this.labelReads?.abort();
+    }
     return this.refusedScopeFilter;
   }
 
@@ -519,12 +528,15 @@ export class DataViewRuntime<
    */
   private renarrow(): void {
     if (this.disposed || !this.capabilities) return;
+    const wasAdmitted = this.appliedAdmitted;
     try {
       const { definition, limits } = this.capabilities.effective();
       this.refusal = null;
       this.context.definition = definition;
       this.context.limits = limits;
-      this.renameFields(definition.narrowing?.renamed ?? {});
+      // Read under paths a new narrowing renames aliases to (#3519).
+      const patch = readState(this.state, definition.narrowing?.renamed ?? {});
+      if (patch) this.store.setState(patch);
     } catch (error) {
       this.refusal = toIssue(error, 'view.definition.invalid');
     }
@@ -533,16 +545,10 @@ export class DataViewRuntime<
     this.store.setState({ issues: this.admit(this.state.draft) });
     this.store.retime();
     if (this.hold.refused) this.setScopeFilter(this.hold.refused);
-  }
-
-  /**
-   * The configs the view holds, read under the paths a new narrowing
-   * renames aliases to (#3519): what it applied, what it drafts and what
-   * it was saved as, so a view asks by the names the source answers by.
-   */
-  private renameFields(renamed: Readonly<Record<string, string>>): void {
-    const patch = readState(this.state, renamed);
-    if (patch) this.store.setState(patch);
+    else if (
+      shouldRunAfterRenarrow(wasAdmitted, this.appliedAdmitted, this.state)
+    )
+      this.execute();
   }
 
   private unavailableOf(draft: C, issues = this.admit(draft)): Issue[] {
@@ -604,7 +610,7 @@ export class DataViewRuntime<
    * judgement in this class goes through here, so the draft, the applied
    * config and an injected condition are all held to one rule.
    */
-  private admit(
+  protected admit(
     config: C,
     scope: FilterTree | null = this.injectedScope,
   ): Issue[] {
@@ -690,14 +696,9 @@ export class DataViewRuntime<
   ): void {
     // A superseded request is the normal outcome of typing; it is not an error.
     if (!this.isCurrent(requestId)) return;
-    if (isRequestSuperseded(error)) {
-      this.store.setState({ query: IDLE });
-      return;
-    }
-    if (error instanceof RequestQueueFullError) {
-      this.failed(requestId, own, config, error);
-      return;
-    }
+    if (isRequestSuperseded(error)) return this.store.setState({ query: IDLE });
+    if (error instanceof RequestQueueFullError)
+      return this.failed(requestId, own, config, error);
     // The query stays in flight until the body is read, and a newer
     // request that started meanwhile wins. A kind may take the failure
     // back first (`recovers`): then nobody is told of it.
@@ -707,14 +708,7 @@ export class DataViewRuntime<
       // narrows this view like any other (`renarrow`), and what it asked
       // with then waits to be fixed (Q2); the refusal is said either way,
       // at the condition its path names.
-      if (
-        this.capabilities &&
-        checksDescriptorAgain({
-          reason: failure.reason,
-          ...(failure.violation ? { code: failure.violation.code } : {}),
-          ...(failure.status === undefined ? {} : { status: failure.status }),
-        })
-      )
+      if (this.capabilities && checksDescriptorAgain(failure.violation?.code))
         void this.capabilities.recheck(failure.violation?.code);
       if (!this.isCurrent(requestId)) return;
       if (this.recovers(failure)) {

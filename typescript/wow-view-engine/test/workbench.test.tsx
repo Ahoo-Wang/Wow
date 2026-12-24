@@ -854,19 +854,19 @@ function Guarded({
 }: {
   state: LeaveGuardState | null;
   options?: LeaveGuardOptions;
-  /** The wording the dialog is handed; the guard itself resolves none. */
+  /** The wording the surface carries; the guard itself resolves none. */
   messages?: ViewMessages;
 }) {
   const guard: LeaveGuard = useLeaveGuard(state, options);
   const [left, setLeft] = useState(false);
   return (
-    <ViewSurface>
+    <ViewSurface messages={messages}>
       <button type="button" onClick={() => guard.request(() => setLeft(true))}>
         Open another
       </button>
       <span data-testid="where">{left ? 'gone' : 'here'}</span>
       <span data-testid="asking">{guard.asking ? 'asking' : 'quiet'}</span>
-      <LeaveDialog leave={guard} messages={messages} />
+      <LeaveDialog leave={guard} />
     </ViewSurface>
   );
 }
@@ -1003,12 +1003,10 @@ describe('useLeaveGuard', () => {
   });
 
   /**
-   * The dialog is rendered by the shell, which sits outside the surface that
-   * carries the wording — so the labels it resolves are the ones in force
-   * *there*. Handed the workbench's own `messages`, the one dialog that
-   * interrupts everything else says what the rest of the surface says.
+   * The dialog sits inside the surface that carries the wording, so a host's
+   * `messages` override reaches it as it reaches everything else in the shell.
    */
-  it('says it in the wording it was handed', async () => {
+  it('says it in the surface wording', async () => {
     render(
       <Guarded
         state={{ dirty: true, write: null }}

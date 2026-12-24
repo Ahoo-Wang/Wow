@@ -17,7 +17,8 @@ import {
   FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
-import { drillConditions, drillGroups } from '../src/analysis/index.js';
+import { drillGroups } from '../src/analysis/index.js';
+import { drillConditions } from './fixtures/drill.js';
 import { builtinFieldKindRegistry } from '../src/filter/index.js';
 import type { AnalysisGroup, FieldDefinition } from '../src/model/index.js';
 import { analysisConfig } from './fixtures.js';

@@ -49,6 +49,9 @@ export interface ValueCandidateSource {
   search(query: string, options?: ReadOptions): Promise<ValueCandidates>;
 }
 
+/** Maximum cached candidate search answers kept per view runtime (#9904). */
+const DEFAULT_MAX_CANDIDATE_ANSWERS = 128;
+
 /**
  * Every candidate source of one data view, and what they have answered.
  *
@@ -68,6 +71,7 @@ export interface ValueCandidateSource {
 export class ValueCandidateSources {
   private readonly sources = new Map<string, ValueCandidateSource | null>();
   private readonly answers = new Map<string, ValueCandidates>();
+  private readonly maxAnswers: number;
   private generation = 0;
   /** The scope the answers in hand were asked under (`scoped`). */
   private askedUnder: FilterTree | null = null;
@@ -75,7 +79,13 @@ export class ValueCandidateSources {
   constructor(
     private readonly context: KernelContext,
     private readonly scope: () => FilterTree | null,
-  ) {}
+    maxAnswers = DEFAULT_MAX_CANDIDATE_ANSWERS,
+  ) {
+    this.maxAnswers = Math.max(
+      1,
+      Math.floor(maxAnswers) || DEFAULT_MAX_CANDIDATE_ANSWERS,
+    );
+  }
 
   /** The source of `field`, or `null` when its values are not offered. */
   of(name: string): ValueCandidateSource | null {
@@ -111,7 +121,7 @@ export class ValueCandidateSources {
     const scope = this.scoped();
     const text = query.trim();
     if (!text) return this.ask(field, '', scope, signal);
-    const whole = this.answers.get(keyOf(field.name, ''));
+    const whole = this.readAnswer(keyOf(field.name, ''));
     const narrowable = valueCandidateNarrowing(field, kinds) !== null;
     if (whole?.complete || !narrowable) {
       const all = whole ?? (await this.ask(field, '', scope, signal));
@@ -145,7 +155,7 @@ export class ValueCandidateSources {
     signal?: AbortSignal,
   ): Promise<ValueCandidates> {
     const key = keyOf(field.name, text);
-    const known = this.answers.get(key);
+    const known = this.readAnswer(key);
     if (known) return known;
     const { definition, kinds, limits, environment, source } = this.context;
     const config = withScopeFilter<AnalysisViewConfig>(
@@ -183,8 +193,25 @@ export class ValueCandidateSources {
       });
     signal?.throwIfAborted();
     const answer = readValueCandidates(definition, config, rows, limits);
-    if (generation === this.generation) this.answers.set(key, answer);
+    if (generation === this.generation) this.rememberAnswer(key, answer);
     return answer;
+  }
+
+  private readAnswer(key: string): ValueCandidates | undefined {
+    const entry = this.answers.get(key);
+    if (entry === undefined) return undefined;
+    this.answers.delete(key);
+    this.answers.set(key, entry);
+    return entry;
+  }
+
+  private rememberAnswer(key: string, answer: ValueCandidates): void {
+    if (this.answers.has(key)) this.answers.delete(key);
+    else if (this.answers.size >= this.maxAnswers) {
+      const oldest = this.answers.keys().next().value;
+      if (oldest !== undefined) this.answers.delete(oldest);
+    }
+    this.answers.set(key, answer);
   }
 }
 

@@ -14,7 +14,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   bucketRange,
-  drillConditions,
   drillFilter,
   drillGroups,
   focusOn,
@@ -22,6 +21,7 @@ import {
   narrowsTo,
   splitBy,
 } from '../src/analysis/index.js';
+import { drillConditions } from './fixtures/drill.js';
 import { bucketStart } from '../src/analysis/buckets.js';
 import {
   builtinFieldKindRegistry,
@@ -150,6 +150,23 @@ describe('bucketRange', () => {
     });
   });
 
+  // Amman falls back from 01:00 +03:00 to 00:00 +02:00 on 29 October 2021:
+  // midnight itself repeats east of Greenwich, so the 28th ends at the first
+  // reading (21:00Z) and the 29th runs 25 hours from 21:00Z to 22:00Z (#10811).
+  it('ends and starts days at the first reading of a repeated midnight east of Greenwich', () => {
+    const oct28 = Date.parse('2021-10-27T21:00:00.000Z');
+    const oct29 = Date.parse('2021-10-28T21:00:00.000Z');
+    const oct30 = Date.parse('2021-10-29T22:00:00.000Z');
+    expect(bucketRange(AggregationDateUnit.DAY, oct28, 'Asia/Amman')).toEqual({
+      from: oct28,
+      to: oct29,
+    });
+    expect(bucketRange(AggregationDateUnit.DAY, oct29, 'Asia/Amman')).toEqual({
+      from: oct29,
+      to: oct30,
+    });
+  });
+
   // #6903: the next day's midnight is skipped, so the day lasts until the
   // transition, the first instant of the next.
   it.each([
@@ -262,6 +279,13 @@ describe('bucketStart', () => {
     );
   });
 
+  it('starts a day whose midnight repeats east of Greenwich at the first reading (#10811)', () => {
+    const firstMidnightHour = Date.parse('2021-10-28T21:30:00.000Z');
+    expect(
+      bucketStart(AggregationDateUnit.DAY, firstMidnightHour, 'Asia/Amman'),
+    ).toBe(Date.parse('2021-10-28T21:00:00.000Z'));
+  });
+
   it('is where bucketRange starts from', () => {
     for (const unit of [
       AggregationDateUnit.DAY,
@@ -274,6 +298,26 @@ describe('bucketStart', () => {
       expect(to).toBeGreaterThan(at);
       expect(bucketStart(unit, to, NEW_YORK)).toBe(to);
     }
+  });
+
+  it('keeps year 0001 instead of reading it as 1901 (#10568)', () => {
+    // 0001-01-03 is Wednesday of ISO week 1 (Monday was 0001-01-01);
+    // Date.UTC(1, ...) maps year 1 to 1901 (where 1901-01-03 was Thursday).
+    const at0001 = Date.parse('0001-01-03T12:00:00.000Z');
+    const dayStart = Date.parse('0001-01-03T00:00:00.000Z');
+    const weekStart = Date.parse('0001-01-01T00:00:00.000Z');
+    expect(bucketStart(AggregationDateUnit.DAY, at0001, 'UTC')).toBe(dayStart);
+    expect(bucketRange(AggregationDateUnit.DAY, dayStart, 'UTC')).toEqual({
+      from: dayStart,
+      to: Date.parse('0001-01-04T00:00:00.000Z'),
+    });
+    expect(bucketStart(AggregationDateUnit.WEEK, at0001, 'UTC')).toBe(
+      weekStart,
+    );
+    expect(bucketRange(AggregationDateUnit.WEEK, weekStart, 'UTC')).toEqual({
+      from: weekStart,
+      to: Date.parse('0001-01-08T00:00:00.000Z'),
+    });
   });
 });
 

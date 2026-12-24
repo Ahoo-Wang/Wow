@@ -874,7 +874,11 @@ describe('wow_aggregate numeric metric top-level field schema & safe normalizati
       )) as ToolJsonObject;
       expect(badRes.ok).toBe(false);
       expect(badRes.code).toBe('validation_failed');
-      expect(String(badRes.message)).toContain('non-empty string field path');
+      if (typeof badField === 'string') {
+        expect(String(badRes.message)).toContain('non-empty string field path');
+      } else {
+        expect(String(badRes.message)).toContain('metrics[0].field');
+      }
     }
 
     // 3. Normalized confidential/non-aggregatable field is rejected client-side by descriptor validation

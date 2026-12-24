@@ -20,7 +20,6 @@ import {
 } from '../../../model/index.js';
 import {
   DURATION_COMPARISONS,
-  isDurationFilterValue,
   writeValue,
   type ComparisonOperatorName,
   type DurationFilterValue,
@@ -53,15 +52,17 @@ export function DurationValue({
     value !== null && typeof value === 'object' && !Array.isArray(value)
       ? value
       : {};
-  const whole = (patch: Partial<DurationFilterValue>): FilterValue =>
-    writeValue({
+  const set = typeof current.from === 'string' && current.from.length > 0;
+  const whole = (patch: Partial<DurationFilterValue>): FilterValue => {
+    const base = {
       from: current.from ?? '',
       comparison: current.comparison ?? ComparisonOperators.GT,
-      value: current.value ?? 0,
       unit: current.unit ?? DateDiffUnits.HOUR,
+      ...(current.value === undefined ? {} : { value: current.value }),
       ...patch,
-    } satisfies DurationFilterValue);
-  const set = isDurationFilterValue(value);
+    };
+    return writeValue(base);
+  };
   return (
     <div className="fve:flex fve:min-w-0 fve:flex-wrap fve:items-center fve:gap-2">
       <ChoiceValue
@@ -71,7 +72,7 @@ export function DurationValue({
         value={current.from || null}
         placeholder={messages.label('label.filter.duration-pick')}
         items={[...times]}
-        onChange={from => onChange(whole({ from }))}
+        onChange={from => onChange(whole({ from, value: current.value ?? 0 }))}
       />
       <ChoiceValue
         label={messages.label('label.filter.duration-comparison')}
@@ -93,7 +94,17 @@ export function DurationValue({
         invalid={invalid}
         value={current.value}
         onNumber={amount => {
-          if (amount !== null) onChange(whole({ value: amount }));
+          if (amount !== null) {
+            onChange(whole({ value: amount }));
+          } else {
+            onChange(
+              writeValue({
+                from: current.from ?? '',
+                comparison: current.comparison ?? ComparisonOperators.GT,
+                unit: current.unit ?? DateDiffUnits.HOUR,
+              }),
+            );
+          }
         }}
       />
       <ChoiceValue

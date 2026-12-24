@@ -36,7 +36,7 @@ import {
   withoutHidden,
   type CartesianPlan,
 } from './cartesianPlan.js';
-import { zeroBasedAxes } from './cartesianBounds.js';
+import { axesOutside, zeroBasedAxes } from './cartesianBounds.js';
 import { missingParts } from './cartesianStacks.js';
 import { zooms, type ZoomWindow } from './cartesianZoom.js';
 import { ChartLegend } from './ChartLegend.js';
@@ -67,6 +67,7 @@ export function Cartesian({
   spec,
   className,
   label,
+  change,
   column,
   seriesName,
   toneOf,
@@ -139,6 +140,7 @@ export function Cartesian({
       cartesianPlan(data, {
         spec,
         label,
+        change,
         column,
         seriesName,
         toneOf,
@@ -159,6 +161,7 @@ export function Cartesian({
       data,
       spec,
       label,
+      change,
       column,
       seriesName,
       toneOf,
@@ -191,15 +194,7 @@ export function Cartesian({
       ...(missingParts(plan.stacks, data.points).some(parts => parts.size > 0)
         ? [messages.label('label.chart.stack.missing-part')]
         : []),
-      ...zeroBasedAxes(
-        spec?.cartesian?.yAxis,
-        plan.series,
-        plan.stacked,
-      ).ignored.map(({ side, bound }) =>
-        messages.label(`label.chart.axis.${bound}-ignored`, {
-          axis: messages.label(`label.chart.axis.${side}`),
-        }),
-      ),
+      ...axisBoundNotes(messages, plan, spec),
       ...plan.logRefused.map(side =>
         messages.label('label.chart.log-refused', {
           axis: messages.label(`label.chart.axis.${side}`),
@@ -413,6 +408,28 @@ function litCount(data: CartesianData, lit: Lit): number {
   return count;
 }
 
+/** Notes for ignored zero-based bounds (#9935) and marks cut by bounds in use (#10670). */
+function axisBoundNotes(
+  messages: MessageFormatters,
+  plan: CartesianPlan,
+  spec: ChartSpec | undefined,
+): string[] {
+  const yAxis = spec?.cartesian?.yAxis;
+  return [
+    ...zeroBasedAxes(yAxis, plan.series, plan.stacked).ignored.map(
+      ({ side, bound }) =>
+        messages.label(`label.chart.axis.${bound}-ignored`, {
+          axis: messages.label(`label.chart.axis.${side}`),
+        }),
+    ),
+    ...axesOutside(plan, yAxis, spec?.cartesian?.referenceBands).map(side =>
+      messages.label('label.chart.axis.marks-outside', {
+        axis: messages.label(`label.chart.axis.${side}`),
+      }),
+    ),
+  ];
+}
+
 /**
  * Why a constant reference line is not visible on the plot: its value stands
  * outside the axis bounds drawn for that side (#8123).
@@ -430,7 +447,7 @@ function referenceOutsideNote(
     shares
       ? specTick(value, 'percent', locale)
       : formatNumber(value, undefined, locale);
-  const value = formatNumber(line.value, undefined, locale);
+  const value = bound(line.value);
   const name = line.label?.trim();
   return name
     ? messages.label('label.chart.reference-outside', {

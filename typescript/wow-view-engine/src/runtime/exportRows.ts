@@ -242,23 +242,15 @@ async function fetchPage(
   exact?: boolean;
   next: RecordPageTarget | null;
 }> {
-  // Each read is called off by its own controller, so one export's reads all
-  // follow the caller's one signal and none outlives the export.
-  const controller = new AbortController();
-  const unlink = follow(signal, controller);
   try {
     if ('cursor' in target) {
-      const page = await context.source.cursor(query, {
-        signal: controller.signal,
-      });
+      const page = await context.source.cursor(query, { signal });
       return {
         list: page.list,
         next: page.nextCursor === null ? null : { cursor: page.nextCursor },
       };
     }
-    const page = await context.source.paged(query, {
-      signal: controller.signal,
-    });
+    const page = await context.source.paged(query, { signal });
     // A short page is the last one. A full page may still be the last, and
     // the next request answers that; asking once more is cheaper than the
     // row a wrong guess would drop.
@@ -276,8 +268,6 @@ async function fetchPage(
     // read that failed while the export still wanted it fails (#5502).
     stopIfCancelled(signal);
     throw error;
-  } finally {
-    unlink();
   }
 }
 
@@ -297,19 +287,4 @@ function done(
 
 function stopIfCancelled(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new ExportCancelledError();
-}
-
-/** Aborts `controller` when `signal` does, and unsubscribes when it is over. */
-function follow(
-  signal: AbortSignal | undefined,
-  controller: AbortController,
-): () => void {
-  if (!signal) return () => {};
-  if (signal.aborted) {
-    controller.abort();
-    return () => {};
-  }
-  const onAbort = () => controller.abort();
-  signal.addEventListener('abort', onAbort, { once: true });
-  return () => signal.removeEventListener('abort', onAbort);
 }

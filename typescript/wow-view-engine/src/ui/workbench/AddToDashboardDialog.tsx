@@ -301,6 +301,7 @@ export function AddToDashboardDialog({
     setShown(open);
     if (open) {
       setListing(null);
+      setAdding(null);
       setFailed(null);
       setOpening({});
     }
@@ -339,16 +340,19 @@ export function AddToDashboardDialog({
     boards,
   );
 
-  // A direct add is answered in the dialog open now, as on `main`: the header
-  // stops its menu while the add is out.
+  // A direct add's refusal is still said in a dialog opened around it
+  // (`addToDashboardAcross.test.tsx`), while a landing from an opening closed
+  // since leaves the new opening open, as `held` does (#9952).
   const add = (board: DashboardChoice) => {
+    const started = opening;
     setAdding(board.id);
     setFailed(null);
     forget(board.id);
     void commands.addToDashboard(board.id).then(saved => {
-      setAdding(null);
+      const here = live.current === started;
+      if (here) setAdding(null);
       if (!saved) return setFailed(board.id);
-      onOpenChange(false);
+      if (here) onOpenChange(false);
       onAdded(board);
     });
   };

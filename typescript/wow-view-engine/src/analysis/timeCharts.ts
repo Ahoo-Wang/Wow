@@ -34,6 +34,7 @@ import {
   hasAnyCurrency,
   hasDistinctCurrencies,
   registerChartCurrencies,
+  registerThemeRiverMeta,
 } from './chartCurrencies.js';
 import { amountCurrency } from './currency.js';
 import { bucketReach } from './metricWindow.js';
@@ -138,8 +139,9 @@ export interface ThemeRiverData {
    * Which points `uncertain` counts: `guessed[time][stream]` is set where
    * the river drew a 0 it had no number for, a folded 「其他」 that adds
    * one in included — so the words beside the river (its tooltip, its
-   * reading table) can say 「—」 there instead of a 0 nothing measured
-   * (#7949). Absent when no point was guessed.
+   * reading table) can say 「—」 where nothing was measured and show the
+   * measured sum marked partial where a folded 「其他」 mixes measured and
+   * guessed streams (#7949, #9940). Absent when no point was guessed.
    */
   guessed?: boolean[][];
   /**
@@ -189,13 +191,17 @@ export function shapeThemeRiver(
   const totals = new Map<string, { value: unknown; total: number }>();
   const cells = new Map<string, Measured>();
   const read = metricReader(config, numericMetrics);
+  let negative = false;
   for (const row of rows) {
     const key = seriesKey(row[spec.splitBy]);
     const value = read(row, spec.value);
     const entry = totals.get(key) ?? { value: row[spec.splitBy], total: 0 };
     // What ranks a stream is what it measured: a point with no number
     // weighs nothing, as it is drawn.
-    if (value !== UNMEASURED) entry.total += value;
+    if (value !== UNMEASURED) {
+      if (value < 0) negative = true;
+      entry.total += value;
+    }
     totals.set(key, entry);
     cells.set(`${seriesKey(row[spec.x])}\u0000${key}`, value);
   }
@@ -221,25 +227,28 @@ export function shapeThemeRiver(
     if (guessed) uncertain += 1;
     return { value: 0, guessed };
   };
-  const points = times.map(time => [
-    ...kept.map(([key, entry]) => at(time, key, entry.value)),
-    ...(folds
-      ? [
-          rest.reduce(
-            (sum, [key, entry]) => {
-              const point = at(time, key, entry.value);
-              return {
-                value: sum.value + point.value,
-                guessed: sum.guessed || point.guessed,
-              };
-            },
-            { value: 0, guessed: false },
-          ),
-        ]
-      : []),
-  ]);
+  const partial: boolean[] = [];
+  const points = times.map(time => {
+    const row = kept.map(([key, entry]) => at(time, key, entry.value));
+    if (folds) {
+      const folded = rest.reduce(
+        (sum, [key, entry]) => {
+          const point = at(time, key, entry.value);
+          return {
+            value: sum.value + point.value,
+            guessed: sum.guessed || point.guessed,
+            measured: sum.measured || !point.guessed,
+          };
+        },
+        { value: 0, guessed: false, measured: false },
+      );
+      partial.push(folded.guessed && folded.measured);
+      row.push({ value: folded.value, guessed: folded.guessed });
+    }
+    return row;
+  });
   const values = points.map(row => row.map(point => point.value));
-  return {
+  const data: ThemeRiverData = {
     type: 'themeRiver',
     times,
     streams: [
@@ -252,4 +261,12 @@ export function shapeThemeRiver(
       ? { guessed: points.map(row => row.map(point => point.guessed)) }
       : {}),
   };
+  const hasPartial = partial.some(Boolean);
+  if (hasPartial || negative) {
+    registerThemeRiverMeta(data, {
+      ...(hasPartial ? { partial } : {}),
+      ...(negative ? { negative: true as const } : {}),
+    });
+  }
+  return data;
 }

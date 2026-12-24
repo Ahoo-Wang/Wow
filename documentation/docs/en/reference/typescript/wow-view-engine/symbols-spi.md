@@ -55,10 +55,12 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `URL_PLACEHOLDER` | const | `{{ name }}`, spaces inside the braces allowed; the name has none. | — |
 | `actionState` | function | What one action says about one record now. | — |
 | `actionsOver` | function | `list` as it is taken over the records of `runtime`: an action that needs a field is refused where the view, as it runs now, does not hand it out. | — |
+| `analysisCellValue` | function | `row[alias]` as a surface that shows it as text reads it: a null the source answered for a bucket with no records, in a metric that adds, is its known 0, as every chart reads it (`answeredEmpty`); everything else — a group key, a null the projection wrote, a metric that does not add — is the value the row holds. | — |
 | `analysisScope` | function | — | — |
 | `asksFirst` | function | Whether pressing the action at `place` opens a dialog before anything is sent: a selection always does (how many, and which will not take it), a form to fill does, and a record's own press does where the action asks first. | — |
 | `asksForWhole` | function | Reports whether `config` asks for whole-series totals or shares. | — |
 | `bindingsOf` | function | A panel's bindings, read as the untrusted thing a stored config is. | — |
+| `boardFindings` | function | What a board says about itself, above its panels (A-07): every finding on the draft that no panel carries. | — |
 | `boardWidth` | function | The width a config lays its board out at. | — |
 | `callerStays` | function | Whether whoever is asking `engine` now still is, asked again later (`ViewEngine.forgetCaller`). | — |
 | `choiceOf` | function | The choice an action's form is, or `null` for a form to fill (or none). | — |
@@ -71,7 +73,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `drillFilter` | function | The filter a drilled view opens under: the analysis view's own conditions with the row's added, flattened into one "all of" group when the analysis filter was one — so the record view opens in simple mode wherever the analysis view was in it — and nested under it otherwise. | — |
 | `drillGap` | function | — | — |
 | `drillGroups` | function | The groups of one pressed row, dimension by dimension, in the config's order: what a menu names the group pressed by, where one dimension may read better as its value than as its conditions — a month is 「2026年9月」, not the two instants that bound it. | — |
-| `drillRecordConditions` | function | The conditions a record view opens drilled groups under — the groups of `drillGroups` or `drillSpan` — as `drillConditions` says them, each as its field takes it. | — |
+| `drillRecordConditions` | function | The conditions a record view opens drilled groups under — the groups of `drillGroups` or `drillSpan` — each as its field takes it, or `null` when no condition can say it. | — |
 | `drillSpan` | function | Resolves the time span covered by a drilled analysis bucket. | — |
 | `epochUnitOf` | function | The unit this field's epoch numbers count in, where it is not the default milliseconds — `undefined` for milliseconds and for a field that keeps no epoch at all. | — |
 | `expressionFieldsOf` | function | Every field an expression reads, in the order it reads them. | — |

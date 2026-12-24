@@ -40,6 +40,10 @@ export const manageMessages = {
   'label.wording.save': 'Save wording',
   'label.wording.saved': 'Saved. Views opened from now on read the new words.',
   'label.wording.failed': 'The wording could not be saved. Try again.',
+  'label.wording.failed.unavailable':
+    'The wording may have been saved, but no answer came back. Save again to retry the same request.',
+  'label.wording.failed.conflict':
+    'Somebody saved newer wording first. Reload to read it before saving again.',
   // What is to become of a view, as against where it sits in the list — the
   // latter is the handle a row is dragged by, which needs no group of its own.
   // Named after the view, as a panel's menu is: a manager is a list of these

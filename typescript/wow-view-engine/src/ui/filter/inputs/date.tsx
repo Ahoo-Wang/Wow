@@ -75,6 +75,7 @@ export function DateValue({
   invalid,
   range,
   withTime,
+  edge,
   required = false,
   oneDay = false,
   blank,
@@ -82,6 +83,7 @@ export function DateValue({
 }: ValueProps & {
   range: boolean;
   withTime: boolean;
+  edge?: 'start' | 'end';
   required?: boolean;
   oneDay?: boolean;
   blank?: string;
@@ -181,6 +183,7 @@ export function DateValue({
           invalid={invalid}
           range={range && !oneDay}
           withTime={withTime && !oneDay}
+          edge={edge}
           oneDay={oneDay}
         />
       )}

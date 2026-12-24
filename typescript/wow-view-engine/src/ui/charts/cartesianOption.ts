@@ -31,15 +31,12 @@ import { zeroBasedAxes } from './cartesianBounds.js';
 import { LABEL_DISTANCE, TITLE_GAP_UNDER } from './cartesianFit.js';
 import {
   carriedExtremes,
-  carriedTexts,
   derivedSeries,
   extremeIndexes,
   extremeMarks,
-  ongoingLabelText,
   ongoingSeries,
   referenceSeries,
 } from './cartesianMarks.js';
-import { measureText } from './measure.js';
 import { cartesianTooltip } from './cartesianTooltip.js';
 import { LARGE_FROM, SLIDER_ROOM, zoomOption } from './cartesianZoom.js';
 import { brushOption } from './cartesianBrush.js';
@@ -270,39 +267,11 @@ export function optionOf(
     ),
   }));
 
-  // What is drawn over the marks: reference lines and target bands, and
-  // the derived lines (`cartesianMarks`).
+  // What is drawn over the marks: reference lines and target bands,
+  // derived lines, and any period still under way (`cartesianMarks`).
   const references = referenceSeries(plan, theme, axisIndex);
-  const ongoingLabel = ongoingLabelText(plan);
-  const hasOngoingLabel = ongoingLabel !== undefined && ongoingLabel !== '';
-  const hasTopMarks =
-    plan.outerTexts.some(text => text !== '') ||
-    plan.series.some(entry => plan.extremesOf(entry) !== undefined);
   const derived = derivedSeries(plan, theme, axisIndex);
-
-  // The widest value label past a mark's end is the room the value side
-  // keeps on a chart lying on its side; when an ongoing-band caption is also
-  // present it sits past the value labels so the two never collide.
-  const widestLabel = Math.max(
-    0,
-    // Measured at the chart's text size, a step over the label's: the room
-    // keeps a little to spare.
-    ...[...plan.outerTexts, ...carriedTexts(plan)].map(text =>
-      measureText(text, theme.text.family, theme.text.size),
-    ),
-  );
-  const ongoingWidth = hasOngoingLabel
-    ? measureText(ongoingLabel, theme.text.family, theme.text.size)
-    : 0;
-  const labelLine = theme.text.labelSize + 2;
-  const ongoingDistance = horizontal
-    ? widestLabel > 0
-      ? Math.ceil(widestLabel) + LABEL_DISTANCE + 6
-      : LABEL_DISTANCE
-    : hasTopMarks
-      ? LABEL_DISTANCE + labelLine + 4
-      : LABEL_DISTANCE;
-  const ongoing = ongoingSeries(plan, theme, axisIndex, ongoingDistance);
+  const ongoing = ongoingSeries(plan, theme, axisIndex);
 
   return {
     // A long axis is read, not watched: zoomed, every refit of its names
@@ -313,32 +282,13 @@ export function optionOf(
     textStyle: chartText(theme),
     // The labels and the axis titles stay inside the chart's own box: a
     // tick is centred on its mark, and the last one used to hang half its
-    // width past the edge (「2026年9月22E」). Neither does a value label
-    // cross it: the library keeps only the axes' text in the box, so the
-    // value side keeps room for the widest label beyond the longest mark —
-    // on its side, 「59.6万」 over the longest bar lost its 「万」 to the
-    // frame and read 「59.6」 (2026-09-23 audit P0-5); upright, a line of
-    // text over the tallest (and more, `cartesianFit`, where they stand).
+    // width past the edge (「2026年9月22E」). Extra room for outer value
+    // labels, reference captions and an ongoing-period caption is fitted
+    // before the first paint by `cartesianFit`.
     grid: {
       left: 4,
-      right: horizontal
-        ? Math.max(
-            16,
-            hasOngoingLabel
-              ? ongoingDistance + Math.ceil(ongoingWidth) + 4
-              : Math.ceil(widestLabel) + LABEL_DISTANCE + 4,
-          )
-        : 16,
-      // A line of text over the tallest mark: a value label or the word by
-      // the highest point, plus a separate row above it for the ongoing-band
-      // caption when both are shown.
-      top: horizontal
-        ? 16
-        : hasTopMarks && hasOngoingLabel
-          ? 24 + labelLine + 4
-          : hasTopMarks || hasOngoingLabel
-            ? 24
-            : 16,
+      right: 16,
+      top: 16,
       // Under the plot, room for the zoom's slider where there is one.
       bottom: zoom ? 4 + SLIDER_ROOM : 4,
       outerBoundsMode: 'same',

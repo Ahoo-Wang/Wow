@@ -52,7 +52,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `analysis.alias.duplicate` | The display name {alias} is used twice. |
 | `analysis.alias.invalid` | {alias} is not a usable display name. |
 | `analysis.alias.not-a-segment` | {alias} cannot contain a dot. |
-| `analysis.alias.reserved` | {alias} uses a reserved prefix. |
+| `analysis.alias.reserved` | {alias} uses a reserved name. |
 | `analysis.any.undeclared` | {field} cannot be shown as a sample value. |
 | `analysis.capability.missing` | {definition} does not offer an analysis view any more. |
 | `analysis.column.duplicate` | This result lists {alias} twice. |
@@ -274,6 +274,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `dashboard.click.board-dimension-unknown` | The click carries {field} to another dashboard, which this panel no longer groups by; pressing it opens the follow-up menu. |
 | `dashboard.click.board-filter-mismatch` | “{filter}” on the dashboard a press opens cannot take {field}; pressing it opens the follow-up menu. |
 | `dashboard.click.board-filter-unknown` | The dashboard a press opens no longer has the filter “{filter}”; pressing it opens the follow-up menu. |
+| `dashboard.click.board-fixed-not-carried` | This dashboard’s fixed scope does not carry over when opening another dashboard. |
 | `dashboard.click.board-gone` | The dashboard a press opens was deleted, or you may not open it; pressing it opens the follow-up menu. |
 | `dashboard.click.board-not-a-board` | What the click opens is not a dashboard; pressing it opens the follow-up menu. |
 | `dashboard.click.board-source-unknown` | The click carries this dashboard’s filter “{filter}” to another dashboard, but this dashboard no longer has it; pressing it opens the follow-up menu. |

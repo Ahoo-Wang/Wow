@@ -73,7 +73,7 @@ export function cartesianTooltip(
       ...(change
         ? {
             note: changeText(change, delta =>
-              label(entry.metric, delta, undefined, currency),
+              signedDelta(entry.metric, delta, currency),
             ),
           }
         : {}),
@@ -196,9 +196,20 @@ export function cartesianTooltip(
     return {
       note: context.words.changeFrom(
         line.kind,
-        changeText(change, amount => label(line.metric, amount)),
+        changeText(change, amount => signedDelta(line.metric, amount)),
       ),
     };
+  }
+
+  /** A signed difference in its column's own terms (points for percentages). */
+  function signedDelta(
+    alias: string | undefined,
+    delta: number,
+    currency?: string,
+  ): string {
+    return context.change
+      ? context.change(alias, delta, currency)
+      : `${delta > 0 ? '+' : ''}${label(alias, delta, undefined, currency)}`;
   }
 
   /** A change as the tooltip writes it: the share, or — from 0 — the amount. */
@@ -207,7 +218,7 @@ export function cartesianTooltip(
     amount: (delta: number) => string,
   ): string {
     return change.ratio === null
-      ? `${change.delta > 0 ? '+' : ''}${amount(change.delta)}`
+      ? amount(change.delta)
       : formatChange(change.ratio, locale);
   }
 }

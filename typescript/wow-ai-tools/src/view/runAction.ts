@@ -351,18 +351,6 @@ function partlyDone(
   return warnings;
 }
 
-function actionEffectKey(plan: ResolvedActionPlan): string {
-  return `effect#${stableFingerprint({
-    targetId: plan.targetId,
-    runtimeId: plan.runtimeId,
-    actionId: plan.actionId,
-    place: plan.place,
-    rowKeys: plan.resolvedRowKeys,
-    moveToLane: plan.moveToLane ?? null,
-    choice: plan.choice?.value ?? null,
-  })}`;
-}
-
 /** Creates the fail-closed `view_run_action` write tool with policy whitelisting and anti-TOCTOU confirmation. */
 export function createViewRunActionTool(deps: RunActionDeps): WowTool {
   const now = deps.now ?? Date.now;
@@ -401,7 +389,6 @@ export function createViewRunActionTool(deps: RunActionDeps): WowTool {
           ),
     plan: (args): ConfirmedPlanOutcome<ResolvedActionPlan> =>
       buildActionPlan(deps, args, new Date(now())),
-    fallbackKey: (_args, plan) => actionEffectKey(plan),
     freeze: plan => ({
       targetId: plan.targetId,
       runtimeId: plan.runtimeId,

@@ -39,6 +39,9 @@ export const manageZhCN = {
   'label.wording.save': '保存措辞',
   'label.wording.saved': '已保存。之后打开的视图使用新的措辞。',
   'label.wording.failed': '措辞没能保存，请重试。',
+  'label.wording.failed.unavailable':
+    '措辞可能已经保存，但没有收到回应。再次保存会用同一个请求重试。',
+  'label.wording.failed.conflict': '别人先保存了更新的措辞。重新加载后再保存。',
   'label.manage.view-group': '「{title}」的操作',
   'label.manage.set-default': '设为默认',
   'label.manage.unset-default': '取消默认',

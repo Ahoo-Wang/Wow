@@ -82,8 +82,10 @@ function describeMetadata(
 
 /** The id a metadata filter carries, however the editor collected it. */
 function idOf(value: unknown): string {
-  if (typeof value === 'string') return value;
-  return String(readValue<ReferenceFilterValue>(value).items[0]?.id ?? '');
+  if (typeof value === 'string') return value.trim();
+  return String(
+    readValue<ReferenceFilterValue>(value).items[0]?.id ?? '',
+  ).trim();
 }
 
 /**
@@ -213,7 +215,9 @@ function createIdMetadataKind(
 
     compile({ leaf }) {
       return leaf.operator === multiple
-        ? compileMultiple(readValue<string[]>(leaf.value))
+        ? compileMultiple(
+            readValue<string[]>(leaf.value).map(entry => entry.trim()),
+          )
         : compileSingle(idOf(leaf.value));
     },
 

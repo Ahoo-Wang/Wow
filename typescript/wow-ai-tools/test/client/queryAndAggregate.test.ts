@@ -1263,4 +1263,61 @@ describe('wow_aggregate', () => {
     ).toMatchObject({ ok: false, code: 'forbidden' });
     expect(guardedRequests).toHaveLength(0);
   });
+
+  it('writes active queryLimits.maxSize and maxTraceCommits as schema maximums (#10567)', async () => {
+    const defaultQuery = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    }).find(t => t.name === 'wow_query')!;
+    const defaultProps = defaultQuery.parameters.properties as Record<
+      string,
+      { properties?: Record<string, { maximum?: number }> }
+    >;
+    expect(defaultProps.pagination.properties?.size.maximum).toBe(100);
+    expect(defaultProps.stateOptions.properties?.limit.maximum).toBe(50);
+
+    const raisedDescriptor = {
+      ...TEST_DESCRIPTOR,
+      limits: {
+        ...TEST_DESCRIPTOR.limits,
+        maxListSize: 500,
+        maxPageSize: 500,
+      },
+    };
+    let sentLimit: unknown;
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query')) {
+        return jsonResponse(raisedDescriptor);
+      }
+      if (req.method === 'POST' && req.url.endsWith('/query')) {
+        const body = req.body as Record<string, unknown>;
+        sentLimit = body.limit;
+        return jsonResponse({ list: [], limited: false });
+      }
+      return jsonResponse({});
+    });
+
+    const raisedQuery = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+      queryLimits: { maxSize: 500, maxTraceCommits: 120 },
+    }).find(t => t.name === 'wow_query')!;
+    const raisedProps = raisedQuery.parameters.properties as Record<
+      string,
+      { properties?: Record<string, { maximum?: number }> }
+    >;
+    expect(raisedProps.pagination.properties?.size.maximum).toBe(500);
+    expect(raisedProps.stateOptions.properties?.limit.maximum).toBe(120);
+
+    const answer = await raisedQuery.execute(
+      {
+        target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        mode: 'list',
+        pagination: { size: 500 },
+      },
+      { signal: new AbortController().signal },
+    );
+    expect(answer).toMatchObject({ ok: true });
+    expect(sentLimit).toBe(500);
+  });
 });

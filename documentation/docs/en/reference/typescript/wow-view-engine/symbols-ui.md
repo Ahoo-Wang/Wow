@@ -62,9 +62,8 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports, with its kind and the first 
 | `EmbeddedViewProps` | interface | — | [Workbenches and Embeds](./components#api-EmbeddedView) |
 | `EmptyWayOut` | type | The one way out of a query that matched nothing, by what was asked. | — |
 | `EntityBinding` | interface | One bound entity (`context.aggregate`) registered with `createWowViewApp` or `ViewHost`. | — |
-| `EntityBindingOptions` | interface | What a host says once of one aggregate (`context.aggregate`). | — |
+| `EntityBindingOptions` | interface | What a host says once of one aggregate (`context.aggregate`): how a `DataWorkbench` (or `DatasetWorkbench`) draws a record cell that refers to it. | — |
 | `EntityChipContext` | interface | Context handed to `EntityBindingOptions.renderChip`. | — |
-| `EntityRouteContext` | interface | Context handed to `EntityBindingOptions.route`. | — |
 | `ExportOffer` | interface | What a surface hands over to offer an export of its result — the run itself, plus the two things only the surface can say about the file. | — |
 | `ExportWindowOptions` | interface | Props of the export window: the offer, and the columns the file will hold. | — |
 | `ExportedFile` | interface | One file an export produced, as it was handed over. | — |
@@ -165,7 +164,7 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports, with its kind and the first 
 | `WowViewAppStoreOption` | type | Declarative store configuration accepted by `createWowViewApp`. | — |
 | `WowViewStoreTier` | type | Storage tier resolved for a `WowViewApp`. | — |
 | `bind` | function | Binds a definition's behaviour in the host (host-integration.md 4). | [Host Wiring](./host#api-bind) |
-| `bindEntity` | function | Says once what a host has for one aggregate (`{context}.{aggregate}`): the chip a `DataWorkbench` draws in every record cell that refers to it, and a route, a detail and row actions, which the engine keeps for the host to read and does not draw. | — |
+| `bindEntity` | function | Says once how a host draws one aggregate (`{context}.{aggregate}`): the chip a `DataWorkbench` draws in every record cell that refers to it. | — |
 | `cellText` | function | One cell as text, for somewhere a React node cannot go — a CSV file, a copied selection, a title attribute. | — |
 | `cellValue` | function | One value as its field reads it. | — |
 | `createWowViewApp` | function | One-stop L2 application factory: replaces manual `ViewEngine` + `DatasetClient` + `DatasetResources` + `ViewStore` glue with a single declarative call. | — |

@@ -904,4 +904,69 @@ describe('a type switch keeps the metric', () => {
     );
     expect(card.metric?.metric).toBe('orders');
   });
+
+  it('keeps a metric card valid with a trend when a date group is added over an untrendable comparison (#10775)', () => {
+    const compared: ChartSpec = {
+      type: 'metric',
+      metric: {
+        metric: 'total',
+        compare: { metric: 'average', mode: 'delta' },
+      },
+    };
+    const fitted = fitChartSlots(compared, [MONTH], [TOTAL, AVERAGE]);
+    expect(issuesOf(fitted, [MONTH], [TOTAL, AVERAGE])).toEqual([]);
+    expect(fitted.type).toBe('metric');
+    expect(fitted.metric?.trend?.x).toBe('month');
+    expect(fitted.metric?.compare).toBeUndefined();
+
+    // A trendable comparison stays alongside the trend.
+    const trendableCompare: ChartSpec = {
+      type: 'metric',
+      metric: {
+        metric: 'total',
+        compare: { metric: 'orders', mode: 'delta' },
+      },
+    };
+    const kept = fitChartSlots(trendableCompare, [MONTH], [COUNT, TOTAL]);
+    expect(issuesOf(kept, [MONTH], [COUNT, TOTAL])).toEqual([]);
+    expect(kept.metric?.compare).toEqual({ metric: 'orders', mode: 'delta' });
+    expect(kept.metric?.trend?.x).toBe('month');
+  });
+
+  it('tops up radar and parallel axes to three when dropping a metric leaves fewer (#10775)', () => {
+    const metric = (alias: string): AnalysisMetric => ({
+      alias,
+      type: AggregationMetricType.COUNT,
+    });
+    const a = metric('a');
+    const b = metric('b');
+    const c = metric('c');
+    const d = metric('d');
+    const e = metric('e');
+
+    const radar: ChartSpec = {
+      type: 'radar',
+      radar: { category: 'wh', metrics: ['a', 'b', 'c'] },
+    };
+    const fittedRadar = fitChartSlots(radar, [WAREHOUSE], [a, b, d]);
+    expect(issuesOf(fittedRadar, [WAREHOUSE], [a, b, d])).toEqual([]);
+    expect(fittedRadar.radar?.metrics).toEqual(['a', 'b', 'd']);
+
+    // Tops up only to three rather than pulling in every remaining quantity.
+    const toppedToThree = fitChartSlots(radar, [WAREHOUSE], [a, b, d, e]);
+    expect(issuesOf(toppedToThree, [WAREHOUSE], [a, b, d, e])).toEqual([]);
+    expect(toppedToThree.radar?.metrics).toEqual(['a', 'b', 'd']);
+
+    // Already three surviving axes stay as chosen.
+    const keptThree = fitChartSlots(radar, [WAREHOUSE], [a, b, c, d]);
+    expect(keptThree.radar?.metrics).toEqual(['a', 'b', 'c']);
+
+    const parallel: ChartSpec = {
+      type: 'parallel',
+      parallel: { category: 'wh', metrics: ['a', 'b', 'c'] },
+    };
+    const fittedParallel = fitChartSlots(parallel, [WAREHOUSE], [a, b, d]);
+    expect(issuesOf(fittedParallel, [WAREHOUSE], [a, b, d])).toEqual([]);
+    expect(fittedParallel.parallel?.metrics).toEqual(['a', 'b', 'd']);
+  });
 });

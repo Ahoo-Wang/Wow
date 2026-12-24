@@ -61,6 +61,7 @@ import { unknownDefinition } from './unknownDefinition.js';
 import { applyOutputBudget } from '../core/budget.js';
 import {
   admitsUnshown,
+  questionsOf,
   shownAcross,
   whyNotCarried,
   withheldPaths,
@@ -123,13 +124,14 @@ async function handleCrossDatasetDrill(
       : unknownDefinition(host, targetDefId, message, extra);
   }
   const snap = analysisRuntime.getSnapshot();
+  const config = questionsOf(snap)[0];
   const isShown = shownAcross(analysisRuntime.definition, targetDef);
   const mapped = crossDatasetDrillConditions(
-    snap.applied,
+    config,
     analysisRuntime.definition.fields.filter(
       field =>
         !isShown(field.name) ||
-        snap.applied.groups.every(
+        config.groups.every(
           group => group.field !== field.name || row[group.alias] == null,
         ),
     ),
@@ -193,7 +195,7 @@ async function handleCrossDatasetDrill(
     config: drilledConfig,
     scopeFilter: carried.scope,
   });
-  const filteredElements = (snap.applied.elements ?? [])
+  const filteredElements = (config.elements ?? [])
     .filter(element => element.filter && !isEmptyFilter(element.filter))
     .map(element => element.path);
   const warnings = [
@@ -261,8 +263,9 @@ export function carryFilterAndScope(
       ),
     };
   }
+  const snap = runtime.getSnapshot();
   const own = mapFilterAcross(
-    runtime.getSnapshot().applied.filter,
+    (snap.result?.own ?? questionsOf(snap)[0]).filter,
     sourceFields,
     target.fields,
     admits,
@@ -288,7 +291,8 @@ async function handleSplitByAction(params: {
 }): Promise<ToolJsonObject> {
   const { entry, analysisRuntime, args, conditions, resolver } = params;
   const snap = analysisRuntime.getSnapshot();
-  const config = snap.applied;
+  const config = questionsOf(snap)[0];
+  const own = snap.result?.own ?? config;
   const def = analysisRuntime.definition;
   const cap = def.analysis;
   if (!cap) {
@@ -345,9 +349,10 @@ async function handleSplitByAction(params: {
   );
   const moments = momentMetrics(config.metrics, scope.fields);
   const patched: AnalysisViewConfig = {
-    ...config,
-    ...splitBy(config, conditions, nextGroup, moments),
+    ...own,
+    ...splitBy(own, conditions, nextGroup, moments),
   };
+  delete patched.top;
   if (!entry.binding.explore?.follow) {
     return toolError(
       'unsupported',
@@ -381,7 +386,8 @@ export async function handleAnalysisDrillAction(
 ): Promise<ToolJsonObject> {
   const row = isRecordObject(args.row) ? (args.row as RecordData) : null;
   const snap = analysisRuntime.getSnapshot();
-  const config = snap.applied;
+  const config = questionsOf(snap)[0];
+  const own = snap.result?.own ?? config;
   const groupAliases = config.groups.map(g => g.alias);
   if (!row) {
     return toolError(
@@ -523,8 +529,8 @@ export async function handleAnalysisDrillAction(
 
   if (action === 'focus_group') {
     const patched: AnalysisViewConfig = {
-      ...config,
-      ...focusOn(config, conditions),
+      ...own,
+      ...focusOn(own, conditions),
     };
     if (!entry.binding.explore?.follow) {
       return toolError(

@@ -26,11 +26,12 @@ import {
 } from '../../src/core/budget.js';
 import {
   buildFieldLookup,
-  parseModelTarget,
   validateFilterExpression,
   validateProjection,
   validateSortList,
 } from '../../src/client/descriptorValidation.js';
+import { WOW_QUERY_PARAMETERS } from '../../src/client/querySchema.js';
+import { validateToolArgs } from '../../src/client/schemaIssues.js';
 import { isSensitiveKey } from '../../src/core/sensitiveKey.js';
 import {
   confidentialPathsOf,
@@ -343,7 +344,13 @@ describe('tools/descriptorValidation', () => {
   });
 
   it('validates sort lists, projections, and model targets', () => {
-    expect(validateSortList('bad', TEST_DESCRIPTOR, lookup).ok).toBe(false);
+    const base = {
+      target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+      mode: 'list',
+    };
+    expect(
+      validateToolArgs({ ...base, sort: 'bad' }, WOW_QUERY_PARAMETERS),
+    ).toBeDefined();
     expect(
       validateSortList(
         [
@@ -357,12 +364,17 @@ describe('tools/descriptorValidation', () => {
       ).ok,
     ).toBe(false);
     expect(
+      validateToolArgs(
+        {
+          ...base,
+          sort: ['bad-entry', { field: 'state.name', direction: 'UP' }],
+        },
+        WOW_QUERY_PARAMETERS,
+      ),
+    ).toBeDefined();
+    expect(
       validateSortList(
-        [
-          'bad-entry',
-          { field: '', direction: 'asc' },
-          { field: 'state.name', direction: 'UP' },
-        ],
+        [{ field: '', direction: 'asc' }],
         TEST_DESCRIPTOR,
         lookup,
       ).ok,
@@ -375,9 +387,21 @@ describe('tools/descriptorValidation', () => {
       ).ok,
     ).toBe(false);
 
-    expect(validateProjection('bad', lookup).ok).toBe(false);
-    expect(validateProjection({ include: [123] }, lookup).ok).toBe(false);
-    expect(validateProjection({ exclude: [123] }, lookup).ok).toBe(false);
+    expect(
+      validateToolArgs({ ...base, projection: 'bad' }, WOW_QUERY_PARAMETERS),
+    ).toBeDefined();
+    expect(
+      validateToolArgs(
+        { ...base, projection: { include: [123] } },
+        WOW_QUERY_PARAMETERS,
+      ),
+    ).toBeDefined();
+    expect(
+      validateToolArgs(
+        { ...base, projection: { exclude: [123] } },
+        WOW_QUERY_PARAMETERS,
+      ),
+    ).toBeDefined();
     expect(validateProjection({ exclude: ['state.ssn'] }, lookup)).toEqual({
       ok: true,
       projection: { exclude: ['state.ssn'] },
@@ -389,16 +413,15 @@ describe('tools/descriptorValidation', () => {
       ],
     });
 
-    expect(parseModelTarget(null).ok).toBe(false);
-    expect(parseModelTarget({ kind: 'bad', context: 'c', name: 'n' }).ok).toBe(
-      false,
-    );
     expect(
-      parseModelTarget({ kind: 'snapshot', context: '', name: 'n' }).ok,
-    ).toBe(false);
+      validateToolArgs({ ...base, target: null }, WOW_QUERY_PARAMETERS),
+    ).toBeDefined();
     expect(
-      parseModelTarget({ kind: 'snapshot', context: 'c', name: '' }).ok,
-    ).toBe(false);
+      validateToolArgs(
+        { ...base, target: { kind: 'bad', context: 'c', name: 'n' } },
+        WOW_QUERY_PARAMETERS,
+      ),
+    ).toBeDefined();
   });
 });
 

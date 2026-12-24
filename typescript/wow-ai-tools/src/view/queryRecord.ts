@@ -54,7 +54,7 @@ import {
   formatBoundedList,
   formatUnknownArg,
   isRecordObject,
-  normalizeSortDirection,
+  parseSort,
   toolError,
   toToolJsonObject,
 } from './text.js';
@@ -239,36 +239,13 @@ function parseRecordSort(
     sortableFields.length > 0
       ? `Set sort to [{ field: "<sortableField>", direction: "asc" | "desc" }] (sortable fields: ${formatBoundedList(sortableFields)}).`
       : 'Set sort to [{ field: "<fieldName>", direction: "asc" | "desc" }].';
-  const extra = {
-    ...(sortableFields.length > 0 ? { sortableFields } : {}),
-    hint: sortHint,
-  };
-  const nextSort: RecordSort[] = [];
-  for (const item of rawSort) {
-    if (!isRecordObject(item) || typeof item.field !== 'string') {
-      return {
-        ok: false,
-        error: toolError(
-          'invalid_arguments',
-          'Each sort entry must be an object { field, direction }.',
-          extra,
-        ),
-      };
-    }
-    const dir = normalizeSortDirection(item.direction);
-    if (!dir) {
-      return {
-        ok: false,
-        error: toolError(
-          'invalid_arguments',
-          'Invalid sort direction; expected "asc" or "desc".',
-          extra,
-        ),
-      };
-    }
-    nextSort.push({ field: item.field, direction: dir });
-  }
-  return { ok: true, sort: nextSort };
+  return parseSort(rawSort, {
+    extra: {
+      ...(sortableFields.length > 0 ? { sortableFields } : {}),
+      hint: sortHint,
+    },
+    build: (field, direction) => ({ field, direction }),
+  });
 }
 
 async function handleRecordDetailArg(

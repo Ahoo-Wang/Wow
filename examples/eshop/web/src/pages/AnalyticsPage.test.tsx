@@ -368,7 +368,7 @@ describe("eShop analytics view-engine integration", () => {
     expect(document.documentElement.getAttribute("data-fve-preset")).toBeNull();
   });
 
-  it("wires bindEntity routes and the role-gated shipOrder action", async () => {
+  it("wires bindEntity link chips and the role-gated shipOrder action", async () => {
     const services = salesServices("missing");
     const employeeClients = shopClients(ERIN, services.transport);
     const employeeApp = createEshopAnalyticsApp(ERIN, employeeClients);
@@ -381,14 +381,26 @@ describe("eShop analytics view-engine integration", () => {
     const productEntity = employeeApp.entities.find(
       (entity) => entity.entityKey === "eshop-catalog.product",
     );
-    expect(orderEntity?.route?.("ord-101")).toBe("/orders/ord-101");
-    expect(productEntity?.route?.("mug-1")).toBe("/admin?product=mug-1");
-
-    const shipForEmployee = orderEntity?.actions?.find(
-      (action) => action.id === "shipOrder",
+    const orderChip = render(<>{orderEntity?.renderChip?.("ord-101", {})}</>);
+    expect(orderChip.getByRole("link", { name: "ord-101" })).toHaveAttribute(
+      "href",
+      "/orders/ord-101",
     );
-    const shipForBuyer = buyerApp.entities
-      .find((entity) => entity.entityKey === "eshop-ordering.order")
+    orderChip.unmount();
+    const productChip = render(
+      <>{productEntity?.renderChip?.("mug-1", { label: "Mug" })}</>,
+    );
+    expect(productChip.getByRole("link", { name: "Mug" })).toHaveAttribute(
+      "href",
+      "/admin?product=mug-1",
+    );
+    productChip.unmount();
+
+    const shipForEmployee = employeeApp.bindings
+      .find((binding) => binding.definitionId === "eshop-ordering.sales")
+      ?.actions?.find((action) => action.id === "shipOrder");
+    const shipForBuyer = buyerApp.bindings
+      .find((binding) => binding.definitionId === "eshop-ordering.sales")
       ?.actions?.find((action) => action.id === "shipOrder");
 
     const paidRow = { key: "ord-101", data: { status: "PAID" } };

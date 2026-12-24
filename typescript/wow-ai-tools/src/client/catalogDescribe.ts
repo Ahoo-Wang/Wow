@@ -33,14 +33,18 @@ import {
 } from './errorHints.js';
 import { resolveManifestSchema } from './manifestSchema.js';
 import type { ListedModel, ResolvedManifestCommand } from './registryErrors.js';
-import { findManifestCommand } from './registryPolicies.js';
+import {
+  catalogRouteEntry,
+  commandsOf,
+  findManifestCommand,
+  routeAccessSubject,
+} from './registryPolicies.js';
 import {
   buildDegradedItem,
   formatClientError,
   isAccessAllowed,
   isCommandAllowed,
   isDegradableCatalogError,
-  isRouteAllowed,
   modelAccessSubject,
   type ServiceRegistry,
   summarizeDescriptor,
@@ -292,38 +296,22 @@ export async function describeCatalogCommand(
       lookup.match.command.internal === true
     ) {
       const visibleNames: string[] = [];
-      for (const ctx of manifest.contexts) {
-        for (const agg of ctx.aggregates) {
-          for (const cmd of agg.commands) {
-            if (cmd.internal === true) continue;
-            const fullName = cmd.system
-              ? cmd.name
-              : `${ctx.name}.${agg.name}.${cmd.name}`;
-            if (
-              isAccessAllowed(
-                options.canAccess,
-                commandAccessSubject(
-                  resolved.name,
-                  ctx.name,
-                  fullName,
-                  agg.name,
-                ),
-              )
-            ) {
-              visibleNames.push(fullName);
-            }
-          }
-        }
-        for (const cmd of ctx.commands ?? []) {
-          if (cmd.internal === true) continue;
-          if (
-            isAccessAllowed(
-              options.canAccess,
-              commandAccessSubject(resolved.name, ctx.name, cmd.name),
-            )
-          ) {
-            visibleNames.push(cmd.name);
-          }
+      for (const { context, aggregate, command, fullName } of commandsOf(
+        manifest,
+      )) {
+        if (command.internal === true) continue;
+        if (
+          isAccessAllowed(
+            options.canAccess,
+            commandAccessSubject(
+              resolved.name,
+              context.name,
+              fullName,
+              aggregate?.name,
+            ),
+          )
+        ) {
+          visibleNames.push(fullName);
         }
       }
       const suggestions = suggestClosestNames(input.command, visibleNames);
@@ -452,45 +440,39 @@ export async function listCatalogRoutes(
         if (input.context && ctx.name !== input.context) continue;
         for (const route of ctx.routes ?? []) {
           if (
-            !isAccessAllowed(options.canAccess, {
-              kind: 'route',
-              service: serviceName,
-              context: ctx.name,
-              name: route.name,
-              id: `${ctx.name}:${route.name}`,
-              method: route.route.method,
-            })
+            !isAccessAllowed(
+              options.canAccess,
+              routeAccessSubject(serviceName, ctx.name, route),
+            )
           ) {
             continue;
           }
           items.push(
-            toToolJsonValue({
-              service: serviceName,
-              context: ctx.name,
-              name: route.name,
-              method: route.route.method,
-              path: route.route.path,
-              description: route.description,
-              deprecated: route.deprecated === true,
-              parameters: route.parameters ?? [],
-              requestSchema:
-                route.request === undefined
-                  ? undefined
-                  : resolveManifestSchema(
-                      route.request,
-                      manifest.$defs,
-                      'input',
-                    ),
-              responseSchema:
-                route.response === undefined
-                  ? undefined
-                  : resolveManifestSchema(
-                      route.response,
-                      manifest.$defs,
-                      'output',
-                    ),
-              allowed: isRouteAllowed(ctx.name, route, options.routePolicy),
-            }) as ToolJsonObject,
+            catalogRouteEntry(
+              serviceName,
+              ctx.name,
+              route,
+              options.routePolicy,
+              {
+                parameters: route.parameters ?? [],
+                requestSchema:
+                  route.request === undefined
+                    ? undefined
+                    : resolveManifestSchema(
+                        route.request,
+                        manifest.$defs,
+                        'input',
+                      ),
+                responseSchema:
+                  route.response === undefined
+                    ? undefined
+                    : resolveManifestSchema(
+                        route.response,
+                        manifest.$defs,
+                        'output',
+                      ),
+              },
+            ),
           );
         }
       }

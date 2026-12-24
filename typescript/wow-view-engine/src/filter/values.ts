@@ -26,10 +26,6 @@ import {
   type FieldDefinition,
 } from '../model/index.js';
 
-export type StringFilterValue = string | string[];
-
-export type NumberFilterValue = NumberValue | NumberValue[] | NumberRange;
-
 /**
  * One number of a `number` condition: a `number`, or a number's exact text
  * (`isExactNumberText`), as a source that reads the field exactly sent it

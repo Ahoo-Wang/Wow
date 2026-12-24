@@ -19,7 +19,6 @@ import { bandText } from '../src/ui/kit/band.js';
 import {
   cellText,
   csvCell,
-  csvCellText,
   heldReading,
   valueText,
   columnTitle,
@@ -610,7 +609,7 @@ describe('cellText of an array of objects', () => {
     expect(cellText(events, body, words(zhCN), context)).toBe(
       '准备重试、重试失败、UNLISTED',
     );
-    expect(csvCellText(events, body, words(en), context)).toBe(
+    expect(csvCell(events, body, words(en), context).text).toBe(
       '准备重试, 重试失败, UNLISTED',
     );
   });
@@ -649,7 +648,7 @@ describe('cellText of an array of objects', () => {
   });
 });
 
-describe('csvCellText', () => {
+describe('csvCell', () => {
   const context = { locale: 'en-GB', timeZone: 'UTC' };
   const words: MessageFormatters = {
     label: key => formatMessage(en, key),
@@ -659,17 +658,17 @@ describe('csvCellText', () => {
   };
 
   it('writes a plain number as the number it is, for a spreadsheet to sum', () => {
-    expect(csvCellText(534897, { kind: 'number' }, words, context)).toBe(
+    expect(csvCell(534897, { kind: 'number' }, words, context).text).toBe(
       '534897',
     );
-    expect(csvCellText(Number.NaN, { kind: 'number' }, words, context)).toBe(
+    expect(csvCell(Number.NaN, { kind: 'number' }, words, context).text).toBe(
       '',
     );
   });
 
   it('keeps a format the field declares, and reads everything else as the screen does', () => {
     expect(
-      csvCellText(
+      csvCell(
         1234.5,
         {
           kind: 'number',
@@ -677,7 +676,7 @@ describe('csvCellText', () => {
         },
         words,
         context,
-      ),
+      ).text,
     ).toBe(
       cellText(
         1234.5,
@@ -689,7 +688,7 @@ describe('csvCellText', () => {
         context,
       ),
     );
-    expect(csvCellText(true, { kind: 'boolean' }, words, context)).toBe(
+    expect(csvCell(true, { kind: 'boolean' }, words, context).text).toBe(
       cellText(true, { kind: 'boolean' }, words, context),
     );
   });
@@ -726,7 +725,7 @@ describe('csvCellText', () => {
   ];
 
   it.each(READ)('writes %s as the screen reads it', (_what, value, field) => {
-    const file = csvCellText(value, field, words, context);
+    const file = csvCell(value, field, words, context).text;
     expect(file).toBe(cellText(value, field, words, context));
     expect(file).not.toBe(String(value));
   });
@@ -737,7 +736,7 @@ describe('csvCellText', () => {
       label: key => formatMessage(zhCN, key),
     };
     const tags = { kind: 'array', options: PRIORITY };
-    expect(csvCellText([1, 2], tags, chinese, context)).toBe('Low、High');
+    expect(csvCell([1, 2], tags, chinese, context).text).toBe('Low、High');
     expect(cellText([1, 2], tags, chinese, context)).toBe('Low、High');
   });
 

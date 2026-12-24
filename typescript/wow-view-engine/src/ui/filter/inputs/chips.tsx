@@ -12,23 +12,19 @@
  */
 
 import { useState } from 'react';
-import { Combobox as ComboboxPrimitive } from '@base-ui/react';
-import { XIcon } from 'lucide-react';
 import type { FilterValue } from '../../../model/index.js';
-import { Button } from '../../components/button.js';
 import {
   Combobox,
-  ComboboxChip,
   ComboboxEmpty,
   ComboboxItem,
   ComboboxList,
   ComboboxValue,
 } from '../../components/combobox.js';
-import { IconTooltip } from '../../kit/IconButton.js';
 import { useViewMessages } from '../../kit/MessagesProvider.js';
 import { PillChips, PillChipsInput } from '../../kit/pills.js';
 import { ComboboxContent } from '../../kit/popups.js';
 import { isPlainEnter } from '../enter.js';
+import { ValueChip } from './shared.js';
 
 /**
  * A list of typed values that grows, as chips on Base UI's `Combobox`.
@@ -143,31 +139,7 @@ export function ValueChips<T extends string | number>({
         {(selected: T[]) => (
           <PillChips aria-label={label}>
             {selected.map(item => (
-              <ComboboxChip
-                key={item}
-                aria-label={String(item)}
-                className="fve:max-w-full"
-                showRemove={false}
-              >
-                <span className="fve:min-w-0 fve:truncate">{String(item)}</span>
-                {/* The registry's chip draws its ✕ with no name; the
-                    primitive's own remove part, named after the value and
-                    said on hover like every icon button here (D12). */}
-                <IconTooltip
-                  label={messages.label('label.filter.remove-value', {
-                    value: String(item),
-                  })}
-                  render={
-                    <ComboboxPrimitive.ChipRemove
-                      data-slot="combobox-chip-remove"
-                      className="fve:-ml-1 fve:opacity-50 fve:hover:opacity-100"
-                      render={<Button variant="ghost" size="icon-xs" />}
-                    />
-                  }
-                >
-                  <XIcon className="fve:pointer-events-none" />
-                </IconTooltip>
-              </ComboboxChip>
+              <ValueChip key={item} label={String(item)} />
             ))}
             <PillChipsInput
               aria-label={messages.label('label.filter.new-value-of', {

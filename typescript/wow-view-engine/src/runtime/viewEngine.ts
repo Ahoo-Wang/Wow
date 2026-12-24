@@ -50,7 +50,12 @@ import {
 } from './dashboardRuntime.js';
 import type { WriteState } from './write.js';
 import type { ConflictChoice, WriteTarget } from './writeLedger.js';
-import type { ViewChangeListener } from './viewChanges.js';
+import {
+  clearDefinitions,
+  initDefinitions,
+  notifyDefinitions,
+  type ViewChangeListener,
+} from './viewChanges.js';
 import { resolveDefault } from './preferences.js';
 import type { RecordAction } from './actions.js';
 import { publishCopy } from './publish.js';
@@ -119,6 +124,7 @@ export class ViewEngine {
     this.runner = this.internals.runner;
     this.capabilities = this.internals.capabilities;
     this.labels = this.internals.labels;
+    initDefinitions(this, this.internals.resources.definitions);
   }
 
   /**
@@ -152,6 +158,7 @@ export class ViewEngine {
    */
   register(resource: ViewResource): void {
     this.internals.resources.register(resource);
+    notifyDefinitions(this, this.internals.resources.definitions);
     for (const runtime of this.internals.runtimes.all())
       if (runtime instanceof DashboardViewRuntime) runtime.retryReferences();
   }
@@ -163,7 +170,9 @@ export class ViewEngine {
    * of a resource never registered does. `false` when there was none.
    */
   unregister(definitionId: string): boolean {
-    return this.internals.resources.unregister(definitionId);
+    const removed = this.internals.resources.unregister(definitionId);
+    if (removed) notifyDefinitions(this, this.internals.resources.definitions);
+    return removed;
   }
 
   /**
@@ -579,5 +588,6 @@ export class ViewEngine {
     // Nothing more will be written through it, so nothing more is announced:
     // a host that forgot to unsubscribe leaves no listener behind here.
     this.internals.changes.clear();
+    clearDefinitions(this);
   }
 }

@@ -28,18 +28,7 @@ import {
   supportsMissingKey,
   validateFilterExpression,
 } from './descriptorValidation.js';
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
-const VALID_GROUP_TYPES: ReadonlySet<string> = new Set<string>(
-  Object.values(AggregationGroupType),
-);
-
-const VALID_METRIC_TYPES: ReadonlySet<string> = new Set<string>(
-  Object.values(AggregationMetricType),
-);
+import { isNonBlankString } from './fieldLookup.js';
 
 /** Result of minimal client-side shape validation for `wow_aggregate` inputs. */
 export type AggregateInputValidationResult =
@@ -82,7 +71,7 @@ function normalizeNumericMetrics(
       );
       return rawMetric;
     }
-    if (!isNonEmptyString(rawMetric.field)) {
+    if (!isNonBlankString(rawMetric.field)) {
       issues.push(`metrics[${i}].field must be a non-empty string field path.`);
       hints.add(
         'Example numeric metric: { "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }.',
@@ -107,10 +96,8 @@ function normalizeNumericMetrics(
 }
 
 /**
- * Minimal client-side JSON shape preflight for `wow_aggregate` inputs plus
- * ergonomic normalization of numeric metrics with a top-level `field`.
- * All semantic grammar, expression, window, having, and capability validation
- * is delegated to the authoritative Wow server (RFC 9457 `ProblemDetails`).
+ * Blank-string checks and ergonomic normalization of numeric metrics with a
+ * top-level `field` after `WOW_AGGREGATE_PARAMETERS` schema validation.
  */
 export function validateAggregationInputs(
   rawElements: unknown,
@@ -121,120 +108,42 @@ export function validateAggregationInputs(
 ): AggregateInputValidationResult {
   const issues: string[] = [];
   const hintSet = new Set<string>();
-  let elements: AggregationElement[] | undefined;
+  const elements = Array.isArray(rawElements)
+    ? (rawElements as AggregationElement[])
+    : undefined;
+  void rawHaving;
 
-  if (rawElements !== undefined) {
-    if (!Array.isArray(rawElements)) {
-      issues.push('"elements" must be an array of { path, filter? } objects.');
+  for (let i = 0; i < (elements?.length ?? 0); i += 1) {
+    if (!isNonBlankString(elements![i]?.path)) {
+      issues.push(`elements[${i}].path must be a non-empty string.`);
       hintSet.add(
         'Pass elements as [{ "path": "<arrayField>", "filter"?: ... }].',
       );
-    } else {
-      elements = [];
-      for (let i = 0; i < rawElements.length; i += 1) {
-        const entry = rawElements[i];
-        if (!isPlainObject(entry) || !isNonEmptyString(entry.path)) {
-          issues.push(
-            `elements[${i}] must be an object with a non-empty string "path".`,
-          );
-          hintSet.add(
-            'Pass elements as [{ "path": "<arrayField>", "filter"?: ... }].',
-          );
-          continue;
-        }
-        const extraKeys = Object.keys(entry).filter(
-          key => key !== 'path' && key !== 'filter',
-        );
-        if (extraKeys.length > 0) {
-          issues.push(
-            `elements[${i}] contains unsupported property "${extraKeys.join('", "')}". Only "path" and "filter" are allowed.`,
-          );
-          hintSet.add(
-            'Pass elements as [{ "path": "<arrayField>", "filter"?: ... }] (allowed keys: path, filter).',
-          );
-          continue;
-        }
-        if (entry.filter !== undefined && !isPlainObject(entry.filter)) {
-          issues.push(`elements[${i}].filter must be a filter object.`);
-          continue;
-        }
-        elements.push(entry as unknown as AggregationElement);
-      }
     }
   }
-
-  if (rawGroupBy !== undefined) {
-    if (!Array.isArray(rawGroupBy)) {
-      issues.push('"groupBy" must be an array of group specification objects.');
-    } else {
-      for (let i = 0; i < rawGroupBy.length; i += 1) {
-        const entry = rawGroupBy[i];
-        if (!isPlainObject(entry) || !isNonEmptyString(entry.type)) {
-          issues.push(
-            `groupBy[${i}] must be an object with a non-empty string "type".`,
-          );
-          hintSet.add(
-            'Use lowercase kebab-case groupBy[].type (e.g. "terms", "date-histogram", "histogram").',
-          );
-        } else if (!VALID_GROUP_TYPES.has(entry.type)) {
-          issues.push(
-            `groupBy[${i}].type "${entry.type}" is not a supported group type.`,
-          );
-          hintSet.add(
-            `Supported groupBy[].type values: ${[...VALID_GROUP_TYPES].join(', ')}.`,
-          );
-        }
+  if (Array.isArray(rawGroupBy)) {
+    for (let i = 0; i < rawGroupBy.length; i += 1) {
+      if (!isNonBlankString((rawGroupBy[i] as { alias?: unknown })?.alias)) {
+        issues.push(`groupBy[${i}].alias must be a non-empty string.`);
       }
     }
-  }
-
-  if (!Array.isArray(rawMetrics) || rawMetrics.length === 0) {
-    issues.push('"metrics" must be a non-empty array of metric objects.');
-    hintSet.add(
-      'Pass at least one metric, e.g. [{ "type": "count", "alias": "count" }].',
-    );
   }
   const { metrics: normalizedMetrics, warnings } = normalizeNumericMetrics(
-    Array.isArray(rawMetrics) ? rawMetrics : [],
+    rawMetrics,
     issues,
     hintSet,
   );
   for (let i = 0; i < normalizedMetrics.length; i += 1) {
-    const entry = normalizedMetrics[i];
-    if (!isPlainObject(entry) || !isNonEmptyString(entry.type)) {
-      issues.push(
-        `metrics[${i}] must be an object with a non-empty string "type".`,
-      );
-      hintSet.add(
-        'Use lowercase kebab-case metrics[].type (e.g. "count", "numeric", "distinct-count", "derived").',
-      );
-    } else if (!VALID_METRIC_TYPES.has(entry.type)) {
-      issues.push(
-        `metrics[${i}].type "${entry.type}" is not a supported metric type.`,
-      );
-      hintSet.add(
-        `Supported metrics[].type values: ${[...VALID_METRIC_TYPES].join(', ')}.`,
-      );
-    } else if (!isNonEmptyString(entry.alias)) {
-      issues.push(`metrics[${i}] is missing a non-empty string "alias".`);
+    if (
+      !isNonBlankString((normalizedMetrics[i] as { alias?: unknown })?.alias)
+    ) {
+      issues.push(`metrics[${i}].alias must be a non-empty string.`);
     }
   }
-
-  if (rawHaving !== undefined && !isPlainObject(rawHaving)) {
-    issues.push('"having" must be a JSON object.');
-  }
-
-  if (rawSort !== undefined) {
-    if (!Array.isArray(rawSort)) {
-      issues.push('"sort" must be an array of { field, direction } objects.');
-    } else {
-      for (let i = 0; i < rawSort.length; i += 1) {
-        const entry = rawSort[i];
-        if (!isPlainObject(entry) || !isNonEmptyString(entry.field)) {
-          issues.push(
-            `sort[${i}] must be an object with a non-empty string "field".`,
-          );
-        }
+  if (Array.isArray(rawSort)) {
+    for (let i = 0; i < rawSort.length; i += 1) {
+      if (!isNonBlankString((rawSort[i] as { field?: unknown })?.field)) {
+        issues.push(`sort[${i}].field must be a non-empty string.`);
       }
     }
   }
@@ -247,7 +156,7 @@ export function validateAggregationInputs(
         hintSet.size > 0
           ? [...hintSet]
           : [
-              'Check elements[], groupBy[], metrics[], having, and sort[] JSON shapes against the tool schema.',
+              'Pass non-empty strings for elements[].path, groupBy[].alias, metrics[].alias, and sort[].field.',
             ],
     };
   }

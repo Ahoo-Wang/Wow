@@ -28,6 +28,7 @@ import type { ViewStore } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import { createViewToolRegistry } from '../../src/view/index.js';
 import { createViewManageTool } from '../../src/view/manageView.js';
+import { resolveManageEffect } from '../../src/view/manageViewConfirm.js';
 import { executeManageAction } from '../../src/view/manageViewExec.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
@@ -616,14 +617,27 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
       throw new Error('expected registered surfaces');
     }
     const signal = new AbortController().signal;
+    const runEffect = async (
+      action: string,
+      args: Record<string, unknown>,
+      entry: typeof dashSurface.entry | undefined,
+    ) => {
+      const resolved = await resolveManageEffect(
+        dashEngine,
+        entry ?? null,
+        { action, ...args } as never,
+        signal,
+        {},
+      );
+      if (!resolved.ok) return resolved;
+      return executeManageAction(resolved.effect, entry, dashEngine, signal);
+    };
 
     // 1. duplicate on dashboard panel -> copyPanelView (shared scope)
-    const copiedPanel = await executeManageAction(
+    const copiedPanel = await runEffect(
       'duplicate',
       { panelId: 'p-ref', title: 'Shared Panel Copy', audience: 'shared' },
       dashSurface.entry,
-      dashEngine,
-      signal,
     );
     expect(copiedPanel).toEqual(
       expect.objectContaining({
@@ -635,12 +649,10 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
     );
 
     // 2. duplicate by instanceId with omitted title -> default `${title} (Copy)`
-    const dupDefaultTitle = await executeManageAction(
+    const dupDefaultTitle = await runEffect(
       'duplicate',
       { instanceId: savedOnDashEngine.id },
       undefined,
-      dashEngine,
-      signal,
     );
     expect(dupDefaultTitle).toEqual(
       expect.objectContaining({
@@ -653,34 +665,28 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
 
     // 3. save_owned_view validation & success (personal and shared)
     expect(
-      await executeManageAction(
+      await runEffect(
         'save_owned_view',
         { title: 'Missing Panel' },
         dashSurface.entry,
-        dashEngine,
-        signal,
       ),
     ).toEqual(
       expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
     );
     expect(
-      await executeManageAction(
+      await runEffect(
         'save_owned_view',
         { panelId: 'p-owned' },
         dashSurface.entry,
-        dashEngine,
-        signal,
       ),
     ).toEqual(
       expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
     );
 
-    const savedOwned = await executeManageAction(
+    const savedOwned = await runEffect(
       'save_owned_view',
       { panelId: 'p-owned', title: 'Promoted Analysis', audience: 'shared' },
       dashSurface.entry,
-      dashEngine,
-      signal,
     );
     expect(savedOwned).toEqual(
       expect.objectContaining({
@@ -693,12 +699,10 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
     );
 
     // Promote a second owned panel as personal
-    const savedOwnedPersonal = await executeManageAction(
+    const savedOwnedPersonal = await runEffect(
       'save_owned_view',
       { panelId: 'p-owned-2', title: 'Personal Analysis' },
       dashSurface.entry,
-      dashEngine,
-      signal,
     );
     expect(savedOwnedPersonal).toEqual(
       expect.objectContaining({
@@ -710,12 +714,10 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
     );
 
     // 4. save_as with shared audience
-    const savedShared = await executeManageAction(
+    const savedShared = await runEffect(
       'save_as',
       { title: 'Team Orders', audience: 'shared' },
       recSurface.entry,
-      dashEngine,
-      signal,
     );
     expect(savedShared).toEqual(
       expect.objectContaining({
@@ -726,12 +728,10 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
     );
 
     // 5. add_to_dashboard using dashboardId (empty dashboardId and removed boardId alias are rejected)
-    const addedByDashboardId = await executeManageAction(
+    const addedByDashboardId = await runEffect(
       'add_to_dashboard',
       { dashboardId: savedDash.id, instanceId: savedOnDashEngine.id },
       undefined,
-      dashEngine,
-      signal,
     );
     expect(addedByDashboardId).toEqual({
       ok: true,
@@ -740,35 +740,29 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
       instanceId: savedOnDashEngine.id,
     });
     expect(
-      await executeManageAction(
+      await runEffect(
         'add_to_dashboard',
         { dashboardId: '', instanceId: savedOnDashEngine.id },
         undefined,
-        dashEngine,
-        signal,
       ),
     ).toEqual(
       expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
     );
     expect(
-      await executeManageAction(
+      await runEffect(
         'add_to_dashboard',
         { boardId: savedDash.id, instanceId: savedOnDashEngine.id },
         undefined,
-        dashEngine,
-        signal,
       ),
     ).toEqual(
       expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
     );
 
     // 6. Surface fallbacks for change_audience (personal), publish_as_system, and set_default
-    const changedToPersonal = await executeManageAction(
+    const changedToPersonal = await runEffect(
       'change_audience',
       { audience: 'personal' },
       recSurface.entry,
-      dashEngine,
-      signal,
     );
     expect(changedToPersonal).toEqual(
       expect.objectContaining({
@@ -779,12 +773,10 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
       }),
     );
 
-    const publishedFromSurface = await executeManageAction(
+    const publishedFromSurface = await runEffect(
       'publish_as_system',
       {},
       recSurface.entry,
-      dashEngine,
-      signal,
     );
     expect(publishedFromSurface).toEqual(
       expect.objectContaining({
@@ -794,12 +786,10 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
       }),
     );
 
-    const setDefaultFromSurface = await executeManageAction(
+    const setDefaultFromSurface = await runEffect(
       'set_default',
       {},
       recSurface.entry,
-      dashEngine,
-      signal,
     );
     expect(setDefaultFromSurface).toEqual({
       ok: true,
@@ -809,25 +799,17 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
     });
 
     // 7. Guard errors for missing entry / missing arguments / unsupported action
+    expect(await runEffect('save', {}, undefined)).toEqual(
+      expect.objectContaining({ ok: false, code: 'not_found' }),
+    );
+    expect(await runEffect('save_as', { title: 'X' }, undefined)).toEqual(
+      expect.objectContaining({ ok: false, code: 'not_found' }),
+    );
     expect(
-      await executeManageAction('save', {}, undefined, dashEngine, signal),
-    ).toEqual(expect.objectContaining({ ok: false, code: 'not_found' }));
-    expect(
-      await executeManageAction(
-        'save_as',
-        { title: 'X' },
-        undefined,
-        dashEngine,
-        signal,
-      ),
-    ).toEqual(expect.objectContaining({ ok: false, code: 'not_found' }));
-    expect(
-      await executeManageAction(
+      await runEffect(
         'save_as',
         { title: 123 as unknown as string },
         recSurface.entry,
-        dashEngine,
-        signal,
       ),
     ).toEqual(
       expect.objectContaining({
@@ -837,63 +819,29 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
       }),
     );
     expect(
-      await executeManageAction(
+      await runEffect(
         'rename',
         { instanceId: savedOnDashEngine.id },
         undefined,
-        dashEngine,
-        signal,
       ),
     ).toEqual(
       expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
     );
     expect(
-      await executeManageAction(
-        'change_audience',
-        { audience: 'shared' },
-        undefined,
-        dashEngine,
-        signal,
-      ),
+      await runEffect('change_audience', { audience: 'shared' }, undefined),
     ).toEqual(
       expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
     );
-    expect(
-      await executeManageAction(
-        'publish_as_system',
-        {},
-        undefined,
-        dashEngine,
-        signal,
-      ),
-    ).toEqual(
+    expect(await runEffect('publish_as_system', {}, undefined)).toEqual(
       expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
     );
-    expect(
-      await executeManageAction(
-        'set_default',
-        {},
-        undefined,
-        dashEngine,
-        signal,
-      ),
-    ).toEqual(
+    expect(await runEffect('set_default', {}, undefined)).toEqual(
       expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
     );
-    expect(
-      await executeManageAction('delete', {}, undefined, dashEngine, signal),
-    ).toEqual(
+    expect(await runEffect('delete', {}, undefined)).toEqual(
       expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
     );
-    expect(
-      await executeManageAction(
-        'bogus_action',
-        {},
-        undefined,
-        dashEngine,
-        signal,
-      ),
-    ).toEqual(
+    expect(await runEffect('bogus_action', {}, undefined)).toEqual(
       expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
     );
   });
@@ -964,24 +912,27 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
     expect(engine.pendingWrites().size).toBe(1);
 
     const pendingId = () => [...engine.pendingWrites().keys()][0];
-    const badRes = await executeManageAction(
-      'resolve_conflict',
-      { writeId: pendingId() },
-      undefined,
-      engine,
-      signal,
-    );
+    const runResolve = async (args: Record<string, unknown>) => {
+      const resolved = await resolveManageEffect(
+        engine,
+        null,
+        { action: 'resolve_conflict', ...args } as never,
+        signal,
+        {},
+      );
+      if (!resolved.ok) return resolved;
+      return executeManageAction(resolved.effect, undefined, engine, signal);
+    };
+
+    const badRes = await runResolve({ writeId: pendingId() });
     expect(badRes).toEqual(
       expect.objectContaining({ ok: false, code: 'invalid_arguments' }),
     );
 
-    const retryRes = await executeManageAction(
-      'resolve_conflict',
-      { conflictResolution: 'retry', writeId: pendingId() },
-      undefined,
-      engine,
-      signal,
-    );
+    const retryRes = await runResolve({
+      conflictResolution: 'retry',
+      writeId: pendingId(),
+    });
     expect(retryRes).toEqual({
       ok: true,
       action: 'resolve_conflict',
@@ -994,13 +945,10 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
     await expect(engine.rename(saved.id, 'Abandon Title')).rejects.toThrow();
     expect(engine.pendingWrites().size).toBe(1);
 
-    const abandonRes = await executeManageAction(
-      'resolve_conflict',
-      { conflictResolution: 'abandon', writeId: pendingId() },
-      undefined,
-      engine,
-      signal,
-    );
+    const abandonRes = await runResolve({
+      conflictResolution: 'abandon',
+      writeId: pendingId(),
+    });
     expect(abandonRes).toEqual({
       ok: true,
       action: 'resolve_conflict',
@@ -1013,13 +961,10 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
     await expect(engine.rename(saved.id, 'Reload Title')).rejects.toThrow();
     expect(engine.pendingWrites().size).toBe(1);
 
-    const reloadRes = await executeManageAction(
-      'resolve_conflict',
-      { conflictResolution: 'reload', writeId: pendingId() },
-      undefined,
-      engine,
-      signal,
-    );
+    const reloadRes = await runResolve({
+      conflictResolution: 'reload',
+      writeId: pendingId(),
+    });
     expect(reloadRes).toEqual({
       ok: true,
       action: 'resolve_conflict',
@@ -1038,13 +983,10 @@ describe('executeManageAction branch coverage (manageViewExec)', () => {
     conflictSpy.mockRestore();
     expect(engine.pendingWrites().size).toBe(1);
 
-    const overwriteRes = await executeManageAction(
-      'resolve_conflict',
-      { conflictResolution: 'overwrite', writeId: pendingId() },
-      undefined,
-      engine,
-      signal,
-    );
+    const overwriteRes = await runResolve({
+      conflictResolution: 'overwrite',
+      writeId: pendingId(),
+    });
     expect(overwriteRes).toEqual({
       ok: true,
       action: 'resolve_conflict',

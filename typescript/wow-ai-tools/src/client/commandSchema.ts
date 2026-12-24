@@ -12,11 +12,7 @@
  */
 
 import { WaitPlan } from '@ahoo-wang/wow-client';
-import type {
-  ToolConfirmDecision,
-  ToolSchemaObject,
-} from '../core/contract.js';
-import { snapshotKeyOf } from '../core/snapshots.js';
+import type { ToolSchemaObject } from '../core/contract.js';
 
 export type WaitOptionName = 'default' | 'accepted' | 'committed' | 'snapshot';
 export type CommandResolvedMode = 'open_form' | 'direct_execute';
@@ -35,13 +31,6 @@ export interface CommandConfirmationSnapshot {
   readonly shown: string;
   readonly shownAt: number;
 }
-
-export const VALID_WAITS: ReadonlySet<string> = new Set<WaitOptionName>([
-  'default',
-  'accepted',
-  'committed',
-  'snapshot',
-]);
 
 export const WOW_COMMAND_PARAMETERS: ToolSchemaObject = {
   type: 'object',
@@ -102,13 +91,6 @@ export const WOW_COMMAND_PARAMETERS: ToolSchemaObject = {
   },
 };
 
-export function normalizeConfirmDecision(decision: ToolConfirmDecision): {
-  readonly allowed: boolean;
-  readonly reason?: string;
-} {
-  return typeof decision === 'boolean' ? { allowed: decision } : decision;
-}
-
 export function resolveWaitPlan(
   waitName: WaitOptionName,
   defaultWait?: WaitPlan,
@@ -117,19 +99,6 @@ export function resolveWaitPlan(
   if (waitName === 'committed') return WaitPlan.COMMITTED;
   if (waitName === 'snapshot') return WaitPlan.SNAPSHOT;
   return defaultWait ?? WaitPlan.DEFAULT;
-}
-
-export function commandSnapshotKey(
-  ctx: { readonly turnId?: string; readonly callId?: string },
-  service: string,
-  command: string,
-  aggregateId: string | undefined,
-  bodyFingerprint: string,
-): string {
-  return snapshotKeyOf(
-    ctx,
-    `${service}:${command}:${aggregateId ?? ''}:${bodyFingerprint}`,
-  );
 }
 
 /**

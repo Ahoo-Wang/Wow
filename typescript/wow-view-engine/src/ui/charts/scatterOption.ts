@@ -18,6 +18,7 @@ import type { AxisSpec, ChartSpec } from '../../model/index.js';
 import { typedOr } from '../kit/estimated.js';
 import { logScaleFits } from '../../analysis/logScale.js';
 import { allWhole, logBounds, sideTitle, specTick } from './axis.js';
+import { activeBounds, hasBound, outsideBounds } from './cartesianBounds.js';
 import type { ColumnTitle, ValueLabel } from './family.js';
 import { colorOf, pinnedColor } from './palette.js';
 import { emphasized, type ChartTheme, chartText } from './theme.js';
@@ -313,4 +314,23 @@ export function scatterLogRefused(
       scatterAxis(spec, which)?.scale === 'log' &&
       !scatterLogOn(data, spec, which),
   );
+}
+
+/**
+ * The axes where a bound in use cuts at least one drawn scatter point (#10670).
+ */
+export function scatterAxesOutside(
+  data: ScatterData,
+  spec: ChartSpec | undefined,
+): ('x' | 'y')[] {
+  return (['x', 'y'] as const).filter(which => {
+    const bounds = activeBounds(
+      scatterAxis(spec, which),
+      scatterLogOn(data, spec, which),
+    );
+    return (
+      hasBound(bounds) &&
+      data.points.some(point => outsideBounds(point[which], bounds))
+    );
+  });
 }

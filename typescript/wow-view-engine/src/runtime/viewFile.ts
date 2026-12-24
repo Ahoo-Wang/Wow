@@ -298,12 +298,24 @@ export function plainFile(
       words,
       cell(value, column, row) {
         const given = 'field' in column ? mayHold(row, column) : value;
-        const read =
-          'field' in column
-            ? valueCell(given, column, context)
-            : (amountCell(value, column, row, words, context.locale) ??
-              textCell(value, missingText(value, column, words)) ??
-              textCell(value, displayValue(value, column, context)));
+        let read: CsvCell | undefined;
+        if ('field' in column) {
+          read = valueCell(given, column, context);
+        } else {
+          const shown =
+            missingText(value, column, words) ??
+            displayValue(value, column, context);
+          read =
+            amountCell(value, column, row, words, context.locale) ??
+            textCell(
+              value,
+              shown !== undefined && shown !== ''
+                ? shown
+                : column.role === 'group' && value === ''
+                  ? words.label('label.value.blank')
+                  : undefined,
+            );
+        }
         const cell = read ?? {
           value: given,
           text: textOf(given, column),

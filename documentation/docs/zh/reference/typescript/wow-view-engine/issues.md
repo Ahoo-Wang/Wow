@@ -52,7 +52,7 @@ export type IssuePath = (string | number)[];
 | `analysis.alias.duplicate` | 显示名 {alias} 用了两次。 |
 | `analysis.alias.invalid` | {alias} 不是可用的显示名。 |
 | `analysis.alias.not-a-segment` | {alias} 不能带点号。 |
-| `analysis.alias.reserved` | {alias} 用了保留前缀。 |
+| `analysis.alias.reserved` | {alias} 用了保留名。 |
 | `analysis.any.undeclared` | 「{field}」不能作为样本值显示。 |
 | `analysis.capability.missing` | {definition} 不再提供分析视图。 |
 | `analysis.column.duplicate` | 这个结果里「{alias}」出现了两次。 |
@@ -274,6 +274,7 @@ export type IssuePath = (string | number)[];
 | `dashboard.click.board-dimension-unknown` | 点击要把 {field} 带到另一块仪表盘，这个面板已不按它分组，点一组会打开追问菜单。 |
 | `dashboard.click.board-filter-mismatch` | 点击时要打开的仪表盘上的「{filter}」收不了 {field} 的值，点一组会打开追问菜单。 |
 | `dashboard.click.board-filter-unknown` | 点击时要打开的仪表盘上已没有筛选「{filter}」，点一组会打开追问菜单。 |
+| `dashboard.click.board-fixed-not-carried` | 打开另一块仪表盘时，这个仪表盘的固定范围不会一并带过去。 |
 | `dashboard.click.board-gone` | 点击时要打开的仪表盘已被删除，或你没有权限打开它，点一组会打开追问菜单。 |
 | `dashboard.click.board-not-a-board` | 点击时要打开的不是一块仪表盘，点一组会打开追问菜单。 |
 | `dashboard.click.board-source-unknown` | 点击要把这个仪表盘的筛选「{filter}」带到另一块仪表盘，但这个仪表盘上已没有它，点一组会打开追问菜单。 |

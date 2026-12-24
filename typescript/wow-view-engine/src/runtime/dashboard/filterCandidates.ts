@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { dequal } from 'dequal';
 import type { DataViewDefinition, FilterTree } from '../../model/index.js';
 import type { ValueCandidates } from '../../analysis/index.js';
 import type {
@@ -31,6 +32,11 @@ interface CandidateTarget {
   scope: () => FilterTree | null;
 }
 
+interface ScopedCandidateSource {
+  scope: () => FilterTree | null;
+  source: ValueCandidateSource;
+}
+
 /** Builds the candidate sources of one definition under one scope. */
 export type CandidateSourceFactory = (
   definition: DataViewDefinition,
@@ -41,9 +47,10 @@ export type CandidateSourceFactory = (
  * What a text filter offers to pick from (「值从哪来：接上的字段」):
  * the values of every field it is wired to, counted from the data the way a
  * text condition's are (`ValueCandidateSources`, #1768), one list across the
- * board. A field wired on two panels of the same data is asked once; the same
- * value in two datasets is one entry, its counts added — the records the
- * filter would find across the board.
+ * board. Within one definition and field, each distinct scope is asked once
+ * (an unscoped panel alone when present), keeping the larger count and
+ * `complete: false` when scopes are combined; across different definitions,
+ * counts add — the records the filter would find across the board.
  *
  * A source is handed out once per filter for as long as it asks the same
  * fields, so an editor may key an effect on it; the answers belong to the
@@ -65,41 +72,52 @@ export class FilterCandidates {
   ): ValueCandidateSource | null {
     const make = this.make;
     if (!make) return null;
-    const unique = new Map<string, CandidateTarget>();
-    for (const target of targets)
-      unique.set(`${target.definition.id}\u0000${target.field}`, target);
-    const key = [...unique.entries()]
-      .map(([at, target]) => `${at}\u0000${target.panelId}`)
+    const byField = new Map<string, CandidateTarget[]>();
+    for (const target of targets) {
+      const fieldKey = `${target.definition.id}\u0000${target.field}`;
+      const list = byField.get(fieldKey);
+      if (list) list.push(target);
+      else byField.set(fieldKey, [target]);
+    }
+    const key = [...byField.entries()]
+      .map(
+        ([fieldKey, group]) =>
+          `${fieldKey}\u0000${group.map(target => target.panelId).join('\u0002')}`,
+      )
       .join('\u0001');
     const held = this.merged.get(name);
     if (held?.key === key) return held.source;
 
-    const offered = [...unique.values()].flatMap(target => {
-      const at = `${target.panelId}\u0000${target.definition.id}`;
-      let sources = this.panels.get(at);
-      if (!sources) {
-        try {
-          sources = make(target.definition, target.scope);
-        } catch (error) {
-          // A definition the engine will not build a source for offers no
-          // values; the panel itself says why (#9890).
-          if (!isViewCommandError(error)) throw error;
-          return [];
+    const groups: ScopedCandidateSource[][] = [];
+    for (const group of byField.values()) {
+      const offered = group.flatMap(target => {
+        const at = `${target.panelId}\u0000${target.definition.id}`;
+        let sources = this.panels.get(at);
+        if (!sources) {
+          try {
+            sources = make(target.definition, target.scope);
+          } catch (error) {
+            // A definition the engine will not build a source for offers no
+            // values; the panel itself says why (#9890).
+            if (!isViewCommandError(error)) throw error;
+            return [];
+          }
+          this.panels.set(at, sources);
         }
-        this.panels.set(at, sources);
-      }
-      const source = sources.of(target.field);
-      return source ? [source] : [];
-    });
+        const source = sources.of(target.field);
+        return source ? [{ scope: target.scope, source }] : [];
+      });
+      if (offered.length > 0) groups.push(offered);
+    }
     const source: ValueCandidateSource | null =
-      offered.length === 0
+      groups.length === 0
         ? null
         : {
             field: name,
             search: async (query, signal) =>
               mergeAnswers(
                 await Promise.all(
-                  offered.map(each => each.search(query, signal)),
+                  groups.map(group => searchFieldGroup(group, query, signal)),
                 ),
               ),
           };
@@ -113,16 +131,64 @@ export class FilterCandidates {
   }
 }
 
-/** Several answers as one: the same value once, its counts added. */
+/**
+ * Searches one `(definition, field)` across its wired panels: asks an unscoped
+ * panel alone when one exists, otherwise asks each distinct scope once and
+ * merges overlapping scopes with the larger count and `complete: false`.
+ */
+async function searchFieldGroup(
+  group: readonly ScopedCandidateSource[],
+  query: string,
+  options?: Parameters<ValueCandidateSource['search']>[1],
+): Promise<ValueCandidates> {
+  const evaluated = group.map(entry => ({
+    scope: entry.scope(),
+    source: entry.source,
+  }));
+  const unscoped = evaluated.find(entry => entry.scope === null);
+  if (unscoped) return unscoped.source.search(query, options);
+
+  const distinct: typeof evaluated = [];
+  for (const entry of evaluated) {
+    if (!distinct.some(seen => dequal(seen.scope, entry.scope))) {
+      distinct.push(entry);
+    }
+  }
+  const answers = await Promise.all(
+    distinct.map(entry => entry.source.search(query, options)),
+  );
+  if (answers.length === 1) return answers[0];
+  return mergeScopeAnswers(answers);
+}
+
+/** Answers from distinct scopes on one field: keep the larger count, never complete. */
+function mergeScopeAnswers(
+  answers: readonly ValueCandidates[],
+): ValueCandidates {
+  const counts = new Map<string, number>();
+  for (const answer of answers)
+    for (const { value, count } of answer.values)
+      counts.set(value, Math.max(counts.get(value) ?? 0, count));
+  return { values: sortCounts(counts), complete: false };
+}
+
+/** Several answers across distinct fields as one: the same value once, its counts added. */
 function mergeAnswers(answers: readonly ValueCandidates[]): ValueCandidates {
+  if (answers.length === 1) return answers[0];
   const counts = new Map<string, number>();
   for (const answer of answers)
     for (const { value, count } of answer.values)
       counts.set(value, (counts.get(value) ?? 0) + count);
-  const values = [...counts.entries()]
+  return {
+    values: sortCounts(counts),
+    complete: answers.every(answer => answer.complete),
+  };
+}
+
+function sortCounts(counts: ReadonlyMap<string, number>) {
+  return [...counts.entries()]
     .map(([value, count]) => ({ value, count }))
     .sort((a, b) =>
       a.count !== b.count ? b.count - a.count : a.value < b.value ? -1 : 1,
     );
-  return { values, complete: answers.every(answer => answer.complete) };
 }

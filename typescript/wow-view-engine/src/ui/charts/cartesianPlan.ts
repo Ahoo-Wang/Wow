@@ -23,6 +23,7 @@ import { logScaleFits } from '../../analysis/logScale.js';
 import { allWhole, axisId, categoryTick, formatShare } from './axis.js';
 import { LARGE_FROM } from './cartesianZoom.js';
 import type {
+  ChangeAmount,
   ColumnTitle,
   FilledNote,
   SeriesName,
@@ -42,7 +43,6 @@ import {
   type DrawnDerived,
   type DrawnSeries,
 } from './cartesianSeries.js';
-
 import { hasBound, zeroBasedAxes } from './cartesianBounds.js';
 import { stackPlan, stacksOf } from './cartesianStacks.js';
 
@@ -52,6 +52,7 @@ export { drawnSeries, withoutHidden, type DrawnSeries };
 export interface CartesianContext {
   spec?: ChartSpec;
   label: ValueLabel;
+  change?: ChangeAmount;
   column: ColumnTitle;
   /**
    * What a pivoted series is called (`useSeriesName`): 「新客：是」 for a

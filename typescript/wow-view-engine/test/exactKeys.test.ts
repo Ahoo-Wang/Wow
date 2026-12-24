@@ -19,7 +19,7 @@ import {
   FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { drillConditions } from '../src/analysis/index.js';
+import { drillConditions } from './fixtures/drill.js';
 import { measure, UNMEASURED } from '../src/analysis/chartRows.js';
 import { compileSummaries } from '../src/record/compile.js';
 import { pageSummaries, projectSummaries } from '../src/record/summaries.js';

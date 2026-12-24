@@ -65,7 +65,6 @@
     "typescript/wow-generator/src/manifest/schemaTypes.ts": 947,
     "typescript/wow-view-engine/src/analysis/drill.ts": 681,
     "typescript/wow-view-engine/src/analysis/metricCard.ts": 664,
-    "typescript/wow-view-engine/src/filter/time.ts": 601,
     "typescript/wow-view-engine/src/index.ts": 638,
     "typescript/wow-view-engine/src/model/field.ts": 654,
     "typescript/wow-view-engine/src/react/useAnalysisEditor.ts": 652,

@@ -19,6 +19,7 @@
  * development read-watching, and headless `actionHarness.formFor`.
  */
 
+import { Activity } from 'react';
 import {
   act,
   cleanup,
@@ -694,5 +695,94 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
       ((name: string) => void) | undefined
     >();
     expectTypeOf<ActionHarness['formFor']>().toBeFunction();
+  });
+
+  it('re-runs in-flight optionsFor after Activity hide, settle, and show while keeping unmount silent (#9920)', async () => {
+    const first = deferred<readonly FieldOption[]>();
+    const second = deferred<readonly FieldOption[]>();
+    const signals: AbortSignal[] = [];
+    const resolver = vi.fn(
+      (_rows: readonly RecordRow[], ctx: ActionFormOptionsContext) => {
+        signals.push(ctx.signal);
+        return signals.length === 1 ? first.promise : second.promise;
+      },
+    );
+    const list = actions([
+      {
+        id: 'rollback',
+        label: 'Rollback',
+        form: {
+          version: {
+            label: 'Version',
+            optionsFor: resolver,
+          },
+        },
+        run: vi.fn(),
+      },
+    ]);
+    const row: RecordRow = {
+      key: 'ds-sales',
+      data: DATASET_DOCS[0],
+    };
+    const table: RecordActionTable = {
+      rows: [row],
+      selection: [],
+      selectedRows: [],
+      select: vi.fn(),
+      refresh: vi.fn(),
+    };
+    let latest!: RecordActionsController;
+    function Probe() {
+      latest = useRecordActions({ actions: list, table });
+      return null;
+    }
+
+    const { rerender, unmount } = render(
+      <Activity mode="visible">
+        <Probe />
+      </Activity>,
+    );
+    act(() => latest.start('rollback', 'row', row));
+    await waitFor(() => expect(resolver).toHaveBeenCalledTimes(1));
+    expect(latest.pending?.fieldOptions?.version).toEqual({
+      status: 'loading',
+    });
+
+    // Hide via <Activity>: aborts in-flight resolver.
+    rerender(
+      <Activity mode="hidden">
+        <Probe />
+      </Activity>,
+    );
+    expect(signals[0]?.aborted).toBe(true);
+
+    // Settle the aborted first request while hidden.
+    await act(async () => {
+      first.resolve([{ value: 1, label: 'v1' }]);
+      await Promise.resolve();
+    });
+
+    // Show again: must re-run optionsFor instead of remaining stuck in loading.
+    rerender(
+      <Activity mode="visible">
+        <Probe />
+      </Activity>,
+    );
+    await waitFor(() => expect(resolver).toHaveBeenCalledTimes(2));
+    expect(signals[1]?.aborted).toBe(false);
+
+    await act(async () => {
+      second.resolve([{ value: 2, label: 'v2' }]);
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(latest.pending?.fieldOptions?.version).toEqual({
+        status: 'ready',
+        options: [{ value: 2, label: 'v2' }],
+      }),
+    );
+
+    // Unmounting aborts any new in-flight request silently.
+    unmount();
   });
 });

@@ -14,10 +14,11 @@
 import { useId } from 'react';
 import { EqualNotIcon, XIcon } from 'lucide-react';
 import { cn } from 'cn';
-import type {
-  FieldOption,
-  FilterLeaf,
-  FilterOperatorName,
+import {
+  FilterOperators,
+  type FieldOption,
+  type FilterLeaf,
+  type FilterOperatorName,
 } from '../../model/index.js';
 import {
   filterIndexes,
@@ -45,7 +46,7 @@ import {
 import { FilterValueEditor } from './FilterValueEditor.js';
 import { PendingDot, PENDING_AT_CORNER } from '../kit/PendingDot.js';
 import { PillSelectTrigger } from '../kit/pills.js';
-import { UnsupportedValue } from './inputs/unsupported.js';
+import { rawValueText, UnsupportedValue } from './inputs/unsupported.js';
 import type { GroupBlock } from './GroupBlock.js';
 import { NestedPredicate } from './NestedPredicate.js';
 import { useConditionFocus } from './conditionFocus.js';
@@ -436,12 +437,14 @@ export function ConditionPill({
         <div data-slot="filter-value" className="fve:min-w-0 fve:flex-1">
           {/* `field` is defined wherever `editor` is — the descriptor comes
             from its kind — and is named so the fallback can say which kind
-            asked for an input nobody wrote. */}
-          {editor && field && (
+            asked for an input nobody wrote. When the definition dropped the
+            field altogether, keep the stored value readable inside the pill. */}
+          {editor && field ? (
             <FilterValueEditor
               editor={editor}
               kind={field.kind}
               value={leaf.value}
+              edge={leaf.operator === FilterOperators.LTE ? 'end' : undefined}
               // The field's title, as the other three names on this row use:
               // an identifier on screen is a word the interface never says
               // anywhere else.
@@ -473,6 +476,16 @@ export function ConditionPill({
               }
               onChange={value => filter.updateLeaf(path, { value })}
             />
+          ) : (
+            !field &&
+            rawValueText(leaf.value) !== '' && (
+              <span
+                data-slot="filter-unknown-value"
+                className="fve:text-muted-foreground fve:block fve:truncate fve:px-1"
+              >
+                {rawValueText(leaf.value)}
+              </span>
+            )
           )}
         </div>
         {negate}

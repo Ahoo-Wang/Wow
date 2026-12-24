@@ -65,9 +65,10 @@ interface BesideCompile {
  * of any question are (`groups` none). Over a source that offers no count,
  * or without the room, there is none, and the `null` stays no number. Its
  * condition weighs as the sum's does, so the filter nodes the source admits
- * (`nodes`) are room too: a question it answers is not refused for the counts
- * asked beside it. For its currency companions it may be: they carry the
- * metric's condition as well, and are asked whatever that weighs (#9910). A
+ * (`nodes`) are room too: a question it answers is not refused for the
+ * currency companions or record counts asked beside it. A companion whose
+ * three metrics would exceed either the remaining filter-node budget or
+ * `maxMetrics` is omitted, and `currencyIssues` flags its metric unchecked. A
  * policy on small groups counts on its own beside every metric and is told by
  * no descriptor, so there it may be for the counts too (kernels.md).
  */
@@ -80,18 +81,24 @@ export function askedBeside(
   const capability = definition.analysis;
   const maxMetrics = capability?.limits?.maxMetrics;
   const { companions } = currencyCompanions(definition, config);
-  const metrics = compileCompanionMetrics(
-    config,
-    companions,
-    compile.compileTree,
-    compile.prefix,
-  );
+  const metrics: AggregationMetric[] = [];
+  const money = new Set<string>();
+  let left = compile.left;
   const room = () => hiddenMetricRoom(config, metrics.length, maxMetrics);
-  if (capability?.count && answersForNone(groups)) {
-    let left = metrics.reduce(
-      (sum, one) => sum - metricNodes(one),
-      compile.left,
+  for (const companion of companions) {
+    const compiled = compileCompanionMetrics(
+      config,
+      [companion],
+      compile.compileTree,
+      compile.prefix,
     );
+    const weight = compiled.reduce((sum, one) => sum + metricNodes(one), 0);
+    if (weight > left || room() < compiled.length) continue;
+    left -= weight;
+    metrics.push(...compiled);
+    money.add(companion.metric);
+  }
+  if (capability?.count && answersForNone(groups)) {
     for (const count of recordCounts(config).hidden) {
       const compiledCount = compile.compileMetric(count);
       const weight = metricNodes(compiledCount);
@@ -101,7 +108,7 @@ export function askedBeside(
     }
   }
   return {
-    money: new Set(companions.map(companion => companion.metric)),
+    money,
     metrics,
     room: room(),
   };

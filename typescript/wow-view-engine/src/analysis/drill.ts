@@ -74,29 +74,6 @@ export interface DrillContext {
 }
 
 /**
- * The conditions that select the records behind one row of an analysis
- * result, or `null` when no condition can say it.
- *
- * Over the root, one or two per group. Over one level of expanded elements
- * (D38) the row is a count of elements, and a record view sees root
- * documents: the row's conditions are asked of one element of the array —
- * one element match holding the level's own gate and every group, so a
- * record is one with an element that is this group, not one whose elements
- * are this group between them. Over elements of elements there is no such
- * sentence yet (`drillGap`).
- */
-export function drillConditions(
-  config: AnalysisViewConfig,
-  fields: readonly FieldDefinition[],
-  kinds: FieldKindRegistry,
-  row: RecordData,
-  context: DrillContext,
-): FilterNode[] | null {
-  const drilled = drillGroups(config, fields, kinds, row, context);
-  return drilled && drillRecordConditions(config, fields, kinds, drilled);
-}
-
-/**
  * Why a group of this result, which can be named, cannot be followed to the
  * records behind it: its counting unit is an element of an element, and a
  * condition over root documents reaches one level of an array only.
@@ -111,11 +88,18 @@ export function drillGap(
 
 /**
  * The conditions a record view opens drilled groups under — the groups of
- * `drillGroups` or `drillSpan` — as `drillConditions` says them, each as its
- * field takes it. `null` over elements of elements, over an array the
- * definition does not let a condition match into, and where a field takes its
- * condition in no way (`asTaken`): a view opened under it would be refused, so
- * the follow-up is not one to offer (#10512).
+ * `drillGroups` or `drillSpan` — each as its field takes it, or `null` when
+ * no condition can say it.
+ *
+ * Over the root, one or two per group. Over one level of expanded elements
+ * (D38) the row is a count of elements, and a record view sees root
+ * documents: the row's conditions are asked of one element of the array —
+ * one element match holding the level's own gate and every group, so a
+ * record is one with an element that is this group, not one whose elements
+ * are this group between them. `null` over elements of elements (`drillGap`),
+ * over an array the definition does not let a condition match into, and where
+ * a field takes its condition in no way (`asTaken`): a view opened under it
+ * would be refused, so the follow-up is not one to offer (#10512).
  */
 export function drillRecordConditions(
   config: AnalysisViewConfig,
@@ -473,12 +457,14 @@ export function splitBy(
   moments?: ReadonlySet<string>,
 ): Pick<
   AnalysisViewConfig,
-  'filter' | 'filterMode' | 'groups' | 'sort' | 'table' | 'chart'
+  'filter' | 'filterMode' | 'groups' | 'top' | 'sort' | 'table' | 'chart'
 > {
   const groups = [group];
   return {
     ...focusOn(config, conditions),
     groups,
+    // One dimension is left, so a per-group top N has nothing to rank within (#10771).
+    top: undefined,
     // The sort named the dimensions that are gone; the table's columns and
     // the chart's slots follow the new shape.
     sort: [],

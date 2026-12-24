@@ -363,9 +363,10 @@ export async function sortingLine() {
     builtinFieldKindRegistry,
     CONTEXT,
   );
-  const { list, total } = await retailSource(
+  const { list } = await retailSource(
     definition.source as RetailSourceKey,
-  ).paged({ filter, pagination: { index: 1, size: 1_000 } });
+  ).cursor({ filter });
+  const total = list.length;
   const warehouses = [
     ...new Set(
       list.map(

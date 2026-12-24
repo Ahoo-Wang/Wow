@@ -103,7 +103,10 @@ export function clickInForce(
 ): Pick<DashboardPanelState, 'click' | 'clickFinding'> {
   const said =
     issues.find(
-      found => found.path[0] === 'panels' && found.path[2] === 'click',
+      found =>
+        found.severity !== 'note' &&
+        found.path[0] === 'panels' &&
+        found.path[2] === 'click',
     ) ?? null;
   const click = said ? null : clickOf(panel);
   return {
@@ -205,14 +208,11 @@ export function panelIssues(
 ): Issue[] {
   const snapshot = runtime.getSnapshot();
   // What its own config and drawn result say beside running (`drawnIssues`,
-  // #10820): warnings and notes — including `chart.as-table` judged over the
-  // result on screen rather than an unapplied draft — less what the board
-  // already reported in `own`.
-  const caveats = drawnIssues(snapshot).filter(
-    found =>
-      (found.severity === 'note' || found.severity === 'warning') &&
-      notOwned(own, found),
-  );
+  // #10820): errors, warnings and notes — including `chart.as-table` judged
+  // over the result on screen rather than an unapplied draft — less what
+  // the board already reported in `own`. Passing errors on lets the card
+  // draw the reason in place of stale rows when a descriptor narrows (#10671).
+  const caveats = drawnIssues(snapshot).filter(found => notOwned(own, found));
   return [...own, ...atPanel(index, caveats)];
 }
 

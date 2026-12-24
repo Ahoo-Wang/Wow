@@ -86,6 +86,14 @@ describe('an action on the entity a record names', () => {
     });
   });
 
+  it('is refused with the same reason when the row lacks a field it needs (#10671)', () => {
+    const over = actionsOver([block], { definition: definition() })!;
+    const missingTenant = { key: 'o-2', data: { customer: 'c-1' } };
+    const state = actionState(over[0]!, missingTenant, now);
+    expect(state).toMatchObject(WITHHELD);
+    expect(state.reason).toContain('label.action.target-withheld');
+  });
+
   it('is judged by the masks the source has now', () => {
     const runtime = { definition: definition() };
     const [over] = actionsOver([block], runtime)!;
@@ -178,10 +186,14 @@ describe('what an action needs', () => {
     const needing = [
       { id: 'move', label: 'Move', needs: ['tenant.id'], run: vi.fn() },
     ];
+    const nestedRow = {
+      key: 'o-1',
+      data: { customer: 'c-1', tenant: { id: 't-1' } },
+    };
     const [taken] = actionsOver(needing, { definition: declared })!;
-    expect(actionState(taken!, row, now).available).toBe(true);
+    expect(actionState(taken!, nestedRow, now).available).toBe(true);
     const [refused] = actionsOver(needing, { definition: closed })!;
-    expect(actionState(refused!, row, now)).toMatchObject(WITHHELD);
+    expect(actionState(refused!, nestedRow, now)).toMatchObject(WITHHELD);
   });
 
   it('reads a frozen action of the host without throwing', () => {

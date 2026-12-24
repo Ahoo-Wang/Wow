@@ -12,15 +12,12 @@
  */
 
 import { useState, type ReactNode } from 'react';
-import { Combobox as ComboboxPrimitive } from '@base-ui/react';
-import { XIcon } from 'lucide-react';
 import type { FilterValue } from '../../../model/index.js';
 import type { ValueCandidateSource } from '../../../runtime/index.js';
 import { useValueCandidates } from '../../../react/useValueCandidates.js';
 import { Button } from '../../components/button.js';
 import {
   Combobox,
-  ComboboxChip,
   ComboboxEmpty,
   ComboboxItem,
   ComboboxList,
@@ -29,7 +26,6 @@ import {
 } from '../../components/combobox.js';
 import { Spinner } from '../../components/spinner.js';
 import { formatNumber } from '../../../runtime/reading/numbers.js';
-import { IconTooltip } from '../../kit/IconButton.js';
 import { useViewMessages } from '../../kit/MessagesProvider.js';
 import { ComboboxContent } from '../../kit/popups.js';
 import {
@@ -39,7 +35,12 @@ import {
 } from '../../kit/pills.js';
 import { useSurfaceDisplay } from '../../kit/ViewSurface.js';
 import { isPlainEnter } from '../enter.js';
-import { scalarText, type ValueProps } from './shared.js';
+import {
+  scalarText,
+  VALUE_LIST,
+  ValueChip,
+  type ValueProps,
+} from './shared.js';
 
 /**
  * A text value typed, or picked from the values the data holds.
@@ -301,28 +302,7 @@ function SuggestedList({
           {(selected: string[]) => (
             <>
               {selected.map(entry => (
-                <ComboboxChip
-                  key={entry}
-                  aria-label={entry}
-                  className="fve:max-w-full"
-                  showRemove={false}
-                >
-                  <span className="fve:min-w-0 fve:truncate">{entry}</span>
-                  <IconTooltip
-                    label={messages.label('label.filter.remove-value', {
-                      value: entry,
-                    })}
-                    render={
-                      <ComboboxPrimitive.ChipRemove
-                        data-slot="combobox-chip-remove"
-                        className="fve:-ml-1 fve:opacity-50 fve:hover:opacity-100"
-                        render={<Button variant="ghost" size="icon-xs" />}
-                      />
-                    }
-                  >
-                    <XIcon className="fve:pointer-events-none" />
-                  </IconTooltip>
-                </ComboboxChip>
+                <ValueChip key={entry} label={entry} />
               ))}
               <PillChipsInput
                 aria-label={label}
@@ -356,12 +336,3 @@ function SuggestedList({
     </Combobox>
   );
 }
-
-/**
- * The list is as wide as its longest value, at least as wide as the box it
- * drops from and at most a readable line: a condition's value box is
- * narrow, and a list held to its width cut every processor name to its
- * first three letters.
- */
-const VALUE_LIST =
-  'fve:w-max fve:min-w-(--anchor-width) fve:max-w-[min(28rem,var(--available-width))]';

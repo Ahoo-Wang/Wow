@@ -33,7 +33,12 @@ import {
 import { dateValueRefusal } from './filterMembers.js';
 import { misplacedFilterRefusal } from './misplacedFilter.js';
 import { isDateField } from './normalizeDateValue.js';
-import { isRecordObject, toolError, toToolJsonObject } from './text.js';
+import {
+  isRecordObject,
+  summarizeIssues,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
 import { readOwnedPanel } from './ownedPanelFilters.js';
 import type { DashboardSurfaceBinding } from './types.js';
 
@@ -547,48 +552,46 @@ export function handleDraftEdit(
     runtime.setBuilding(building);
     return toToolJsonObject({ ok: true, action, building });
   }
+  let result: ToolJsonObject;
   if (action === 'revert') {
     runtime.revert();
-    return toToolJsonObject({
+    result = toToolJsonObject({
       ok: true,
       action,
       dirty: runtime.getSnapshot().dirty,
     });
-  }
-  if (action === 'undo') {
-    const step = runtime.undo();
-    return toToolJsonObject({
+  } else if (action === 'undo' || action === 'redo') {
+    const step = action === 'undo' ? runtime.undo() : runtime.redo();
+    result = toToolJsonObject({
       ok: true,
       action,
-      undone: step !== null,
+      [action === 'undo' ? 'undone' : 'redone']: step !== null,
       history: runtime.getSnapshot().history,
     });
-  }
-  if (action === 'redo') {
-    const step = runtime.redo();
-    return toToolJsonObject({
-      ok: true,
-      action,
-      redone: step !== null,
-      history: runtime.getSnapshot().history,
-    });
-  }
-  if (!runtime.getSnapshot().building) runtime.setBuilding(true);
-  if (action === 'set_width') {
-    if (args.width !== 'fixed' && args.width !== 'full') {
-      return toolError(
-        'invalid_arguments',
-        'action="set_width" requires width="fixed" or "full".',
-      );
+  } else {
+    if (!runtime.getSnapshot().building) runtime.setBuilding(true);
+    if (action === 'set_width') {
+      if (args.width !== 'fixed' && args.width !== 'full') {
+        return toolError(
+          'invalid_arguments',
+          'action="set_width" requires width="fixed" or "full".',
+        );
+      }
+      runtime.setWidth(args.width);
+      result = toToolJsonObject({ ok: true, action, width: args.width });
+    } else if (action === 'manage_tab') {
+      result = handleTabDraftEdit(binding, args);
+    } else if (action === 'manage_filter') {
+      result = handleFilterDraftEdit(binding, args);
+    } else {
+      result =
+        handlePanelDraftEdit(binding, action, args, urls) ??
+        toolError('invalid_arguments', `Unsupported edit action "${action}".`);
     }
-    runtime.setWidth(args.width);
-    return toToolJsonObject({ ok: true, action, width: args.width });
   }
-
-  if (action === 'manage_tab') return handleTabDraftEdit(binding, args);
-  if (action === 'manage_filter') return handleFilterDraftEdit(binding, args);
-  return (
-    handlePanelDraftEdit(binding, action, args, urls) ??
-    toolError('invalid_arguments', `Unsupported edit action "${action}".`)
+  if (result.ok !== true) return result;
+  const issues = summarizeIssues(
+    runtime.getSnapshot().issues.filter(found => found.severity === 'error'),
   );
+  return issues.length > 0 ? { ...result, issues } : result;
 }

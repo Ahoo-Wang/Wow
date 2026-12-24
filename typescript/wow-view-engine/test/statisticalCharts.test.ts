@@ -678,6 +678,8 @@ describe('the radar and parallel axes', () => {
       category: 'warehouse',
       metrics: ['orders', 'total', 'average'],
     });
+    // Surviving axes stay in the spec's order (once each), topped up to three
+    // from the remaining metrics so the chart stays valid (#10775).
     expect(
       fitChartSlots(
         {
@@ -690,7 +692,10 @@ describe('the radar and parallel axes', () => {
         [WAREHOUSE],
         three,
       ).parallel,
-    ).toEqual({ category: 'warehouse', metrics: ['average', 'orders'] });
+    ).toEqual({
+      category: 'warehouse',
+      metrics: ['average', 'orders', 'total'],
+    });
     const radar: ChartSpec = {
       type: 'radar',
       radar: { category: 'warehouse', metrics: ['total', 'average', 'orders'] },
@@ -833,5 +838,45 @@ describe('the radar and parallel axes', () => {
     expect(
       data?.type === 'parallel' && data.profiles.map(p => p.group),
     ).toEqual([Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 2)]);
+  });
+
+  it('cuts a radar over dates to the first eight of the view sort before sorting forward in time (#10671)', () => {
+    // 12 days sorted newest-first (day 12 down to day 1), with day 11 missing a metric.
+    const rows = Array.from({ length: 12 }, (_, index) => {
+      const dayNum = 12 - index;
+      return {
+        day: Date.UTC(2026, 0, dayNum),
+        orders: dayNum,
+        total: dayNum === 11 ? null : dayNum * 10,
+        average: dayNum,
+      };
+    });
+    const data = shapeChart(
+      config(
+        {
+          type: 'radar',
+          radar: {
+            category: 'day',
+            metrics: ['orders', 'total', 'average'],
+          },
+        },
+        [DAY],
+        three,
+      ),
+      rows,
+    );
+    // Day 11 is omitted for missing total; first 8 valid from newest-first are days 12, 10, 9, 8, 7, 6, 5, 4,
+    // then ordered forward in time (4..10, 12).
+    expect(data).toMatchObject({ type: 'radar', omitted: 4 });
+    expect(data?.type === 'radar' && data.profiles.map(p => p.group)).toEqual([
+      Date.UTC(2026, 0, 4),
+      Date.UTC(2026, 0, 5),
+      Date.UTC(2026, 0, 6),
+      Date.UTC(2026, 0, 7),
+      Date.UTC(2026, 0, 8),
+      Date.UTC(2026, 0, 9),
+      Date.UTC(2026, 0, 10),
+      Date.UTC(2026, 0, 12),
+    ]);
   });
 });

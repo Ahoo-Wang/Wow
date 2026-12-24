@@ -35,7 +35,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
@@ -1183,5 +1183,52 @@ describe('one live region on a board', () => {
     expect(
       screen.getByRole('region', { name: 'Wiring notices' }).dataset.slot,
     ).toBe('dashboard-toasts');
+  });
+});
+
+describe('refused filter values on the filter bar (#10671)', () => {
+  it('shows why a value was refused and marks the control invalid until an accepted value lands', async () => {
+    const user = userEvent.setup();
+    const { runtime } = setup();
+    const filters = await bar();
+    const region = within(filters).getByRole('group', { name: 'Region' });
+
+    const original = runtime().setFilterValue.bind(runtime());
+    const spy = vi
+      .spyOn(runtime(), 'setFilterValue')
+      .mockImplementation((name, value) => {
+        if (Array.isArray(value) && value.includes('BAD')) {
+          return [
+            {
+              code: 'filter.value.range-inverted',
+              severity: 'error',
+              path: ['filters', name],
+              params: {},
+            },
+          ];
+        }
+        return original(name, value);
+      });
+
+    const input = within(region).getByRole('combobox', { name: 'Region' });
+    await user.type(input, 'BAD{Enter}');
+
+    await waitFor(() => {
+      const reason = region.querySelector(
+        '[data-slot="dashboard-filter-reason"]',
+      );
+      expect(reason?.textContent).not.toBe('');
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+    });
+
+    await user.clear(input);
+    await user.type(input, 'CN{Enter}');
+    await waitFor(() => {
+      expect(
+        region.querySelector('[data-slot="dashboard-filter-reason"]'),
+      ).toBeNull();
+      expect(input.getAttribute('aria-invalid')).not.toBe('true');
+    });
+    spy.mockRestore();
   });
 });

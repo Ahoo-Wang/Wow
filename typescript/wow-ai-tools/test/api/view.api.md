@@ -179,6 +179,8 @@ export interface DashboardInspectOutput extends ViewInspectBase {
         readonly canRedo: boolean;
     };
     // (undocumented)
+    readonly issues?: readonly ToolJsonObject[];
+    // (undocumented)
     readonly kind: 'dashboard';
     // (undocumented)
     readonly panelDetail?: ToolJsonObject;
@@ -637,6 +639,10 @@ export interface RecordInspectOutput extends ViewInspectBase {
             readonly rowKey: RecordKey;
             readonly actions: readonly WorkbenchActionDescriptor[];
         }[];
+        readonly detail?: {
+            readonly rowKey: RecordKey;
+            readonly actions: readonly WorkbenchActionDescriptor[];
+        };
     };
     // (undocumented)
     readonly detail?: {
@@ -663,6 +669,8 @@ export interface RecordInspectOutput extends ViewInspectBase {
         }[];
         readonly paging: RecordInspectPaging | null;
         readonly summaries: Readonly<Record<string, ToolJsonValue>> | null;
+        readonly issues: readonly ToolJsonObject[];
+        readonly resultIssues: readonly ToolJsonObject[];
         readonly kanban?: {
             readonly laneField: string;
             readonly withheld?: string;
@@ -1254,7 +1262,6 @@ interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
     readonly precheck?: (args: Args, ctx?: ToolPrecheckContext) => ToolConfirmDecision | Promise<ToolConfirmDecision>;
     readonly risk?: ToolRisk;
     readonly safety: ToolSafety;
-    readonly timeoutMs?: number;
     readonly title: string;
 }
 

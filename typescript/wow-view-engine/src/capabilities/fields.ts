@@ -258,6 +258,7 @@ function withDuration(
 ): ReadonlySet<string> {
   if (
     scope !== undefined ||
+    described.comparable === false ||
     !includesValue(
       context.descriptor.record.rootOperators,
       FilterOperators.EXPRESSION,

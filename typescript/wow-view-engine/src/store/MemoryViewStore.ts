@@ -34,6 +34,7 @@ import {
   reservedRefusal,
   readCursor,
   reasonOf,
+  rememberOutcome,
   revisionRefusal,
   samePreferences,
   shows,
@@ -79,8 +80,8 @@ export interface MemoryViewStoreOptions {
  * The store reads it when it is made, again before every write, and again
  * whenever `subscribe` says another writer changed it, so every write is
  * checked against what is stored now rather than what this store last saw
- * (see `MemoryViewStore`). `load` answers `undefined` for nothing readable,
- * and the store then keeps what it holds.
+ * (see `MemoryViewStore`). Once `load` returns stored state, constructor seeds
+ * are ignored on reload; `undefined` keeps what the store was constructed with.
  *
  * `save` throws when the state could not be kept — storage full, blocked,
  * refused. The store then undoes the write in memory and rejects it with a
@@ -150,9 +151,8 @@ export interface MemoryState {
 export class MemoryViewStore implements ViewStore {
   private readonly instances = new Map<string, ViewInstance>();
   private readonly preferences = new Map<string, ViewPreferences>();
-  /** Outcome per logical instance write, so a retry is idempotent. */
+  /** Bounded outcomes per logical write, so recent retries are idempotent. */
   private readonly outcomes = new Map<string, ViewInstance | null>();
-  /** The same rule for preferences, whose outcome is no instance. */
   private readonly preferenceOutcomes = new Map<string, ViewPreferences>();
   private readonly snapshot?: MemorySnapshot;
   private unsubscribe?: () => void;
@@ -390,7 +390,7 @@ export class MemoryViewStore implements ViewStore {
     this.instances.delete(id);
     const refused = this.persist(() => this.instances.set(id, current));
     if (refused) return Promise.reject(refused);
-    this.outcomes.set(context.requestId, null);
+    rememberOutcome(this.outcomes, context.requestId, null);
     return Promise.resolve();
   }
 
@@ -438,7 +438,7 @@ export class MemoryViewStore implements ViewStore {
     // What is stored already records nothing (`ViewPreferences.onSet`):
     // answered as it is, its revision unmoved.
     if (held && samePreferences(held, preferences)) {
-      this.preferenceOutcomes.set(context.requestId, held);
+      rememberOutcome(this.preferenceOutcomes, context.requestId, held);
       return Promise.resolve(copy(held));
     }
 
@@ -457,7 +457,7 @@ export class MemoryViewStore implements ViewStore {
         : this.preferences.delete(definitionId),
     );
     if (unkept) return Promise.reject(unkept);
-    this.preferenceOutcomes.set(context.requestId, next);
+    rememberOutcome(this.preferenceOutcomes, context.requestId, next);
     return Promise.resolve(copy(next));
   }
 
@@ -500,7 +500,7 @@ export class MemoryViewStore implements ViewStore {
     const changed = change(current);
     if (changed instanceof ViewStoreError) return Promise.reject(changed);
     if (changed === null) {
-      this.outcomes.set(context.requestId, current);
+      rememberOutcome(this.outcomes, context.requestId, current);
       return Promise.resolve(copy(current));
     }
     const next: ViewInstance = {
@@ -549,7 +549,7 @@ export class MemoryViewStore implements ViewStore {
   ): Promise<ViewInstance> {
     const refused = this.persist(undo);
     if (refused) return Promise.reject(refused);
-    this.outcomes.set(context.requestId, instance);
+    rememberOutcome(this.outcomes, context.requestId, instance);
     return Promise.resolve(copy(instance));
   }
 

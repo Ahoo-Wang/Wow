@@ -54,9 +54,22 @@ export function Gauge({
       ),
     [data, spec, label, locale, animate, reached, estimated],
   );
-  const notes = data.beyond
-    ? [messages.label(`label.chart.gauge.${data.beyond}`)]
-    : [];
+  const targetBeyond =
+    data.target === undefined
+      ? undefined
+      : data.target > data.max
+        ? 'above'
+        : data.target < data.min
+          ? 'below'
+          : undefined;
+  const notes = [
+    ...(data.beyond
+      ? [messages.label(`label.chart.gauge.${data.beyond}`)]
+      : []),
+    ...(targetBeyond
+      ? [messages.label(`label.chart.gauge.target-${targetBeyond}`)]
+      : []),
+  ];
   return (
     <EChart
       name={name}
@@ -69,6 +82,7 @@ export function Gauge({
         'data-chart': 'gauge',
         'data-marks': data.value === null ? 0 : 1,
         ...(data.beyond ? { 'data-beyond': data.beyond } : {}),
+        ...(targetBeyond ? { 'data-target-beyond': targetBeyond } : {}),
       }}
     />
   );

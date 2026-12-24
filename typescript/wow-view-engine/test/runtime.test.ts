@@ -16,6 +16,7 @@ import {
   DeletionState,
   FilterOperator,
   AggregationFunction,
+  QueryErrorCodes,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it, vi } from 'vitest';
 import type { DataViewRuntime } from '../src/runtime/viewRuntime.js';
@@ -515,7 +516,21 @@ describe('DataViewRuntime paging and selection', () => {
     const source = testSource({
       cursor: vi.fn((query: CursorQuery) => {
         if (query.cursor === 'c2' && expired)
-          return Promise.reject(new Error('Invalid cursor.'));
+          return Promise.reject(
+            Object.assign(new Error('Invalid cursor.'), {
+              problem: {
+                code: 'wow.query.malformed',
+                detail: 'Invalid cursor.',
+                violations: [
+                  {
+                    path: 'cursor',
+                    message: 'Invalid cursor.',
+                    code: QueryErrorCodes.INVALID_CURSOR,
+                  },
+                ],
+              },
+            }),
+          );
         return Promise.resolve(
           query.cursor === 'c2'
             ? { list: rows.slice(2), nextCursor: null }

@@ -12,7 +12,6 @@
  */
 
 import type {
-  ToolConfirmDecision,
   ToolJsonObject,
   ToolSchemaObject,
   WowTool,
@@ -35,16 +34,11 @@ import type { ViewManagePolicy, ViewToolRegistry } from './types.js';
 import {
   allowedAudiencesOf,
   executeManageAction,
-  hintForManagePrecheckDenial,
   validateAudienceArg,
   VIEW_MANAGE_ACTIONS,
 } from './manageViewExec.js';
 import { stableFingerprint } from '../core/snapshots.js';
-import {
-  boundArguments,
-  resolveManageEffect,
-  type ManageEffect,
-} from './manageViewConfirm.js';
+import { resolveManageEffect, type ManageEffect } from './manageViewConfirm.js';
 import { promptFacts } from './manageViewFacts.js';
 import { effectRefusal } from './manageViewPolicy.js';
 import { ABORTED_HINT, buildTextResolver, toolError } from './text.js';
@@ -131,22 +125,78 @@ function findEngineAndSurface(
   return { entry, engine };
 }
 
+type PolicyCheckDecision =
+  | { readonly allowed: true }
+  | { readonly allowed: false; readonly reason: string; readonly hint: string };
+
+function invalidAudienceHint(
+  allowedAudiences: readonly ViewAudience[],
+  allowSystem: boolean,
+): string {
+  const parts: string[] = [];
+  if (allowedAudiences.length > 0) {
+    parts.push(
+      `Retry with audience: "${allowedAudiences[0]}" (allowed audiences: ${allowedAudiences.join(', ')}).`,
+    );
+  }
+  if (allowSystem) {
+    parts.push('To publish a system view, use action: "publish_as_system".');
+  }
+  return (
+    parts.join(' ') ||
+    'No view audiences are enabled by viewManagePolicy; do not retry and inform the user.'
+  );
+}
+
 function checkPolicyAndPermissions(
   deps: ManageViewDeps,
   args: ToolJsonObject,
-): ToolConfirmDecision {
+): PolicyCheckDecision {
   const action = typeof args.action === 'string' ? args.action : '';
   const policy = deps.policy;
-  const allowPersonal = policy.allowSavePersonal !== false;
-  const allowShared = policy.allowSaveShared === true;
+  const allowedAudiences = allowedAudiencesOf(policy);
+  const allowPersonal = allowedAudiences.includes('personal');
+  const allowShared = allowedAudiences.includes('shared');
   const allowSystem = policy.allowPublishSystem === true;
   const allowDelete = policy.allowDelete === true;
+  const deny = (
+    reason: string,
+    hint = `Action "${action}" is blocked by policy or permissions; do not retry the same call and inform the user.`,
+  ): PolicyCheckDecision => ({ allowed: false, reason, hint });
+  const denySystem = (reason: string) =>
+    deny(
+      reason,
+      allowedAudiences.length > 0
+        ? `System view writes are disabled by policy (do not retry as system). Call view_manage(action: "save_as", title: "<new title>", audience: "${allowedAudiences[0]}") instead (allowed audiences: ${allowedAudiences.join(', ')}).`
+        : `Action "${action}" is blocked by policy; do not retry and inform the user.`,
+    );
+  const denyShared = (reason: string, saving: boolean) =>
+    deny(
+      reason,
+      allowPersonal
+        ? saving
+          ? 'Saving shared views is disabled by policy (do not retry action: "save" on a shared view). Call view_manage(action: "save_as", title: "<new title>", audience: "personal") instead (allowed audiences: personal).'
+          : 'Shared views are disabled by policy (do not retry with audience: "shared"). Retry with audience: "personal" instead (allowed audiences: personal).'
+        : `Action "${action}" is blocked by viewManagePolicy.allowSaveShared; do not retry and inform the user.`,
+    );
+  const denyPersonal = (reason: string, saving: boolean) =>
+    deny(
+      reason,
+      allowShared
+        ? saving
+          ? 'Saving personal views is disabled by policy (do not retry action: "save" on a personal view). Retry with action: "save_as" and audience: "shared" (allowed audiences: shared).'
+          : 'Personal views are disabled by policy (do not retry with audience: "personal"). Retry with audience: "shared" instead (allowed audiences: shared).'
+        : undefined,
+    );
   const targetId =
     typeof args.targetId === 'string' ? args.targetId : undefined;
   const { entry, engine } = findEngineAndSurface(deps.registry, targetId);
 
   if (!engine) {
-    return { allowed: false, reason: 'No ViewEngine is registered.' };
+    return deny(
+      'No ViewEngine is registered.',
+      'Register a ViewEngine in host context or mount a view surface before calling view_manage.',
+    );
   }
 
   const defId =
@@ -160,97 +210,95 @@ function checkPolicyAndPermissions(
 
   if (action === 'delete') {
     if (!allowDelete) {
-      return {
-        allowed: false,
-        reason: 'Deleting views is disabled by viewManagePolicy.allowDelete.',
-      };
+      return deny(
+        'Deleting views is disabled by viewManagePolicy.allowDelete.',
+      );
     }
     const id = typeof args.instanceId === 'string' ? args.instanceId : '';
-    if (!id) return { allowed: false, reason: 'delete requires instanceId.' };
+    if (!id) {
+      return deny(
+        'delete requires instanceId.',
+        'Call view_inspect(include: ["views"]) to list saved view IDs, then pass instanceId.',
+      );
+    }
     if (id.startsWith('system:')) {
-      return {
-        allowed: false,
-        reason: 'Code-declared system views cannot be deleted.',
-      };
+      return deny('Code-declared system views cannot be deleted.');
     }
     return { allowed: true };
   }
 
   if (action === 'publish_as_system') {
     if (!allowSystem) {
-      return {
-        allowed: false,
-        reason:
-          'Publishing system views is disabled by viewManagePolicy.allowPublishSystem.',
-      };
+      return denySystem(
+        'Publishing system views is disabled by viewManagePolicy.allowPublishSystem.',
+      );
     }
     return { allowed: true };
   }
 
   if (action === 'change_audience') {
     if (!audienceCheck.ok) {
-      return { allowed: false, reason: audienceCheck.reason };
+      return deny(
+        audienceCheck.reason,
+        invalidAudienceHint(allowedAudiences, allowSystem),
+      );
     }
     if (audience === 'shared' && !allowShared) {
-      return {
-        allowed: false,
-        reason:
-          'Sharing views is disabled by viewManagePolicy.allowSaveShared.',
-      };
+      return denyShared(
+        'Sharing views is disabled by viewManagePolicy.allowSaveShared.',
+        false,
+      );
     }
     if (audience === 'personal' && !allowPersonal) {
-      return {
-        allowed: false,
-        reason:
-          'Personal view updates are disabled by viewManagePolicy.allowSavePersonal.',
-      };
+      return denyPersonal(
+        'Personal view updates are disabled by viewManagePolicy.allowSavePersonal.',
+        false,
+      );
     }
     return { allowed: true };
   }
 
   if (action === 'save') {
     if (!entry) {
-      return {
-        allowed: false,
-        reason: 'save requires an active view surface.',
-      };
+      return deny(
+        'save requires an active view surface.',
+        'Mount/focus a view surface or pass a valid targetId from view_inspect.',
+      );
     }
     const snap = entry.binding.runtime.getSnapshot();
     if (snap.saved?.revision === CODE_REVISION) {
-      return {
-        allowed: false,
-        reason:
-          'Code-declared system views are read-only; use action="save_as" instead.',
-      };
+      const audienceArg = allowPersonal
+        ? ', audience: "personal"'
+        : allowShared
+          ? ', audience: "shared"'
+          : '';
+      return deny(
+        'Code-declared system views are read-only; use action="save_as" instead.',
+        `Call view_manage(action: "save_as", title: "<new title>"${audienceArg}) to save a copy instead.`,
+      );
     }
     if (snap.scope === 'system' && !allowSystem) {
-      return {
-        allowed: false,
-        reason: 'Saving stored system views is disabled by policy.',
-      };
+      return denySystem('Saving stored system views is disabled by policy.');
     }
     if (snap.scope === 'shared' && !allowShared) {
-      return {
-        allowed: false,
-        reason:
-          'Saving shared views is disabled by viewManagePolicy.allowSaveShared.',
-      };
+      return denyShared(
+        'Saving shared views is disabled by viewManagePolicy.allowSaveShared.',
+        true,
+      );
     }
     if (snap.scope === 'personal' && !allowPersonal) {
-      return {
-        allowed: false,
-        reason:
-          'Saving personal views is disabled by viewManagePolicy.allowSavePersonal.',
-      };
+      return denyPersonal(
+        'Saving personal views is disabled by viewManagePolicy.allowSavePersonal.',
+        true,
+      );
     }
     if (perms && !snap.saved) {
       const canCreate =
         snap.scope === 'shared' ? perms.createShared : perms.createPersonal;
       if (!canCreate) {
-        return {
-          allowed: false,
-          reason: `Current user lacks permission to create ${snap.scope} views.`,
-        };
+        return deny(
+          `Current user lacks permission to create ${snap.scope} views.`,
+        );
       }
     }
     return { allowed: true };
@@ -262,30 +310,30 @@ function checkPolicyAndPermissions(
     action === 'save_owned_view'
   ) {
     if (!audienceCheck.ok) {
-      return { allowed: false, reason: audienceCheck.reason };
+      return deny(
+        audienceCheck.reason,
+        invalidAudienceHint(allowedAudiences, allowSystem),
+      );
     }
     if (audience === 'shared' && !allowShared) {
-      return {
-        allowed: false,
-        reason:
-          'Creating shared views is disabled by viewManagePolicy.allowSaveShared.',
-      };
+      return denyShared(
+        'Creating shared views is disabled by viewManagePolicy.allowSaveShared.',
+        false,
+      );
     }
     if (audience === 'personal' && !allowPersonal) {
-      return {
-        allowed: false,
-        reason:
-          'Creating personal views is disabled by viewManagePolicy.allowSavePersonal.',
-      };
+      return denyPersonal(
+        'Creating personal views is disabled by viewManagePolicy.allowSavePersonal.',
+        false,
+      );
     }
     if (action === 'save_as' && perms) {
       const canCreate =
         audience === 'shared' ? perms.createShared : perms.createPersonal;
       if (!canCreate) {
-        return {
-          allowed: false,
-          reason: `Current user lacks permission to create ${audience} views.`,
-        };
+        return deny(
+          `Current user lacks permission to create ${audience} views.`,
+        );
       }
     }
     return { allowed: true };
@@ -298,18 +346,15 @@ function checkPolicyAndPermissions(
     action === 'resolve_conflict'
   ) {
     if (!allowPersonal && !allowShared) {
-      return {
-        allowed: false,
-        reason: 'View management writes are disabled by policy.',
-      };
+      return deny('View management writes are disabled by policy.');
     }
     return { allowed: true };
   }
 
-  return {
-    allowed: false,
-    reason: `Unsupported view_manage action "${action}".`,
-  };
+  return deny(
+    `Unsupported view_manage action "${action}".`,
+    `Use one of the supported actions: ${VIEW_MANAGE_ACTIONS.join(', ')}.`,
+  );
 }
 
 interface ResolvedManagePlan {
@@ -421,7 +466,9 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
       'Call view_inspect to inspect the latest view state and request fresh user confirmation before retrying.',
     precheck: async (args, ctx) => {
       const decision = checkPolicyAndPermissions(deps, args);
-      if (typeof decision === 'object' && !decision.allowed) return decision;
+      if (!decision.allowed) {
+        return { allowed: false, reason: decision.reason };
+      }
       // What the call writes is read before the user is asked: the policy
       // holds the audience of the work it changes, not only its arguments.
       const signal = ctx?.signal ?? new AbortController().signal;
@@ -433,18 +480,10 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
     },
     afterConfirmedAt: args => {
       const precheck = checkPolicyAndPermissions(deps, args);
-      if (
-        precheck === false ||
-        (typeof precheck === 'object' && !precheck.allowed)
-      ) {
-        const actionName = typeof args.action === 'string' ? args.action : '';
-        const reason =
-          typeof precheck === 'object' && precheck.reason
-            ? precheck.reason
-            : 'Operation denied by policy.';
-        return toolError('forbidden', reason, {
+      if (!precheck.allowed) {
+        return toolError('forbidden', precheck.reason, {
           allowedAudiences: allowedAudiencesOf(deps.policy),
-          hint: hintForManagePrecheckDenial(actionName, reason, deps.policy),
+          hint: precheck.hint,
         });
       }
       return undefined;
@@ -468,7 +507,6 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
       }
       return resolved;
     },
-    fallbackKey: (_args, plan) => `effect#${plan.fingerprint}`,
     freeze: plan => plan.fingerprint,
     callerEpochOf: plan =>
       typeof plan.engine.callerEpoch === 'number'
@@ -501,8 +539,7 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
     execute: async (_args, ctx, plan) => {
       try {
         return await executeManageAction(
-          plan.effect.action,
-          boundArguments(plan.effect),
+          plan.effect,
           plan.entry ?? undefined,
           plan.engine,
           ctx.signal,

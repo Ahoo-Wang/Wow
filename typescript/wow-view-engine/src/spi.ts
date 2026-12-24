@@ -24,6 +24,7 @@ export {
   type AnalysisScopeElement,
   analysisScope,
 } from './analysis/capability.js';
+export { analysisCellValue } from './analysis/chartRows.js';
 export { fitChartSlots } from './analysis/chartSlots.js';
 export { switchChartType } from './analysis/chartSwitch.js';
 export { asksForWhole } from './analysis/compile.js';
@@ -127,6 +128,7 @@ export {
 } from './runtime/actions.js';
 export { type SettledAction, settleAction } from './runtime/settleAction.js';
 export { actionsOver } from './runtime/actionNeeds.js';
+export { boardFindings } from './runtime/dashboard/panels.js';
 export {
   type KernelContext,
   drawnResultIssues,

@@ -15,20 +15,12 @@ import {
   isFieldlessKind,
   DEFAULT_RUNTIME_LIMITS,
   type DataViewDefinition,
-  type RecordCapability,
   type RecordViewConfig,
   type RuntimeLimits,
-  type ViewDefinition,
   nearestPageSize,
 } from '../model/index.js';
 import { emptyFilter } from '../filter/index.js';
 import { defaultKanbanSpec } from './kanban.js';
-
-export function recordCapabilityOf(
-  definition: ViewDefinition,
-): RecordCapability | undefined {
-  return definition.kind === 'data' ? definition.record : undefined;
-}
 
 /**
  * A complete starting config, because `create` takes a config rather than

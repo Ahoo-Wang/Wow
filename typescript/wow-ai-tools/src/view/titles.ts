@@ -17,11 +17,15 @@ import {
   type ToolConfirmationPrompt,
   type WowTool,
 } from '../core/contract.js';
+import {
+  localizeTools,
+  resolveToolTitle,
+  type ToolLocale,
+} from '../core/approval.js';
 import type { ViewScope } from '@ahoo-wang/wow-view-engine';
 import type { FormMode, WorkbenchActionPlace } from './types.js';
 
-/** Supported built-in localization locales for view-engine tools. */
-export type ToolLocale = 'zh-CN' | 'en';
+export type { ToolLocale };
 
 const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
 
@@ -105,20 +109,13 @@ export function resolveViewEngineToolTitle(
   locale: ToolLocale,
   toolTitles?: Readonly<Partial<Record<string, string>>>,
 ): string {
-  if (
-    toolTitles &&
-    Object.prototype.hasOwnProperty.call(toolTitles, toolName)
-  ) {
-    const custom = toolTitles[toolName];
-    if (typeof custom === 'string') {
-      const trimmed = custom.trim();
-      if (trimmed !== '') return trimmed;
-    }
-  }
-  if (locale === 'zh-CN') {
-    return ZH_CN_VIEW_ENGINE_TOOL_TITLES[toolName] ?? defaultTitle;
-  }
-  return defaultTitle;
+  return resolveToolTitle(
+    toolName,
+    defaultTitle,
+    locale,
+    ZH_CN_VIEW_ENGINE_TOOL_TITLES,
+    toolTitles,
+  );
 }
 
 /** Applies locale and per-tool custom title overrides to a view-engine tool list. */
@@ -127,16 +124,12 @@ export function localizeViewEngineTools(
   locale: ToolLocale,
   toolTitles?: Readonly<Partial<Record<string, string>>>,
 ): readonly WowTool[] {
-  if (locale === 'en' && !toolTitles) return tools;
-  return tools.map(tool => {
-    const title = resolveViewEngineToolTitle(
-      tool.name,
-      tool.title,
-      locale,
-      toolTitles,
-    );
-    return title === tool.title ? tool : { ...tool, title };
-  });
+  return localizeTools(
+    tools,
+    locale,
+    ZH_CN_VIEW_ENGINE_TOOL_TITLES,
+    toolTitles,
+  );
 }
 
 /**

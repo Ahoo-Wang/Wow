@@ -466,4 +466,30 @@ describe('a view runtime offers value candidates', () => {
     ).rejects.toThrow('The values of warehouse cannot be asked for');
     starved.dispose();
   });
+
+  it('bounds cached search answers with LRU eviction (#9904)', async () => {
+    const { source, aggregate } = answering(() =>
+      Array.from({ length: 51 }, (_, at) => ({ value: `W${at}`, count: 1 })),
+    );
+    const runtime = openOn(source);
+    const warehouse = runtime.valueCandidates('warehouse')!;
+
+    for (let i = 0; i < 128; i += 1) await warehouse.search(`q${i}`);
+    expect(aggregate).toHaveBeenCalledTimes(128);
+
+    // Touch q0 so it stays hot; q1 is now the oldest entry.
+    await warehouse.search('q0');
+    expect(aggregate).toHaveBeenCalledTimes(128);
+
+    // Push one more distinct search past the 128-entry cap: evicts q1.
+    await warehouse.search('q128');
+    expect(aggregate).toHaveBeenCalledTimes(129);
+
+    // q0 is still cached, q1 must be fetched again.
+    await warehouse.search('q0');
+    expect(aggregate).toHaveBeenCalledTimes(129);
+    await warehouse.search('q1');
+    expect(aggregate).toHaveBeenCalledTimes(130);
+    runtime.dispose();
+  });
 });

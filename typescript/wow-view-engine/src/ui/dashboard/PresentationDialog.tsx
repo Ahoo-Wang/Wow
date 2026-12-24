@@ -97,8 +97,39 @@ export function PresentationDialog({
   onOpenChange,
   finalFocus,
 }: PresentationDialogProps) {
+  // What the panel looked like when the dialog opened: Cancel, Escape and a
+  // press outside all put it back; only Done keeps the changed look (#9943).
+  const [opened, setOpened] = useState<{
+    id: string;
+    initial: PanelPresentation | null;
+  } | null>(() =>
+    panel ? { id: panel.id, initial: presentationOf(panel) } : null,
+  );
+  const openId = panel?.id ?? null;
+  if (openId !== (opened?.id ?? null)) {
+    setOpened(panel ? { id: panel.id, initial: presentationOf(panel) } : null);
+  }
+  const initial =
+    opened && panel && opened.id === panel.id
+      ? opened.initial
+      : panel
+        ? presentationOf(panel)
+        : null;
+  const cancel = () => {
+    if (
+      panel &&
+      panel.panel.kind === 'view' &&
+      !sameJson(presentationOf(panel), initial)
+    )
+      editing.setPresentation(panel.id, initial);
+    onOpenChange(false);
+  };
+
   return (
-    <Dialog open={panel !== null} onOpenChange={onOpenChange}>
+    <Dialog
+      open={panel !== null}
+      onOpenChange={next => (next ? onOpenChange(true) : cancel())}
+    >
       <DialogContent
         {...(finalFocus ? { finalFocus } : {})}
         data-slot="panel-presentation-dialog"
@@ -110,7 +141,7 @@ export function PresentationDialog({
             panel={panel}
             name={name}
             editing={editing}
-            onClose={() => onOpenChange(false)}
+            onDone={() => onOpenChange(false)}
           />
         )}
       </DialogContent>
@@ -118,27 +149,25 @@ export function PresentationDialog({
   );
 }
 
+function presentationOf(panel: DashboardPanelView): PanelPresentation | null {
+  return panel.panel.kind === 'view'
+    ? (panel.panel.presentation ?? null)
+    : null;
+}
+
 function PresentationForm({
   panel,
   name,
   editing,
-  onClose,
+  onDone,
 }: {
   panel: DashboardPanelView;
   name: string;
   editing: Pick<DashboardEditing, 'setPresentation'>;
-  onClose(): void;
+  onDone(): void;
 }) {
   const messages = useViewMessages();
-  // What the panel looked like when the dialog opened: Cancel's answer.
-  const [initial] = useState(() =>
-    panel.panel.kind === 'view' ? (panel.panel.presentation ?? null) : null,
-  );
   const runtime = isAnalysisRuntime(panel.runtime) ? panel.runtime : null;
-  const cancel = () => {
-    editing.setPresentation(panel.id, initial);
-    onClose();
-  };
 
   return (
     <>
@@ -174,16 +203,10 @@ function PresentationForm({
           {messages.label('label.panel.presentation.reset')}
         </Button>
         <div className="fve:flex fve:gap-2">
-          <DialogClose
-            render={<Button variant="outline" />}
-            onClick={event => {
-              event.preventDefault();
-              cancel();
-            }}
-          >
+          <DialogClose render={<Button variant="outline" />}>
             {messages.label('label.dialog.cancel')}
           </DialogClose>
-          <Button data-slot="panel-presentation-done" onClick={onClose}>
+          <Button data-slot="panel-presentation-done" onClick={onDone}>
             {messages.label('label.panel.presentation.done')}
           </Button>
         </div>

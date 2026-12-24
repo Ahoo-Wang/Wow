@@ -222,6 +222,7 @@ dashboard.binding.panel-unknown
 dashboard.click.board-dimension-unknown
 dashboard.click.board-filter-mismatch
 dashboard.click.board-filter-unknown
+dashboard.click.board-fixed-not-carried
 dashboard.click.board-gone
 dashboard.click.board-not-a-board
 dashboard.click.board-source-unknown
@@ -668,7 +669,6 @@ label.chart.against.previous.hint
 label.chart.axis-max
 label.chart.axis-min
 label.chart.axis-of
-label.chart.axis-on
 label.chart.axis-scale
 label.chart.axis-scale.linear
 label.chart.axis-scale.log
@@ -676,6 +676,7 @@ label.chart.axis-scale.not-positive
 label.chart.axis-title
 label.chart.axis-title.none
 label.chart.axis.left
+label.chart.axis.marks-outside
 label.chart.axis.max-ignored
 label.chart.axis.min-ignored
 label.chart.axis.right
@@ -808,6 +809,8 @@ label.chart.gauge.below
 label.chart.gauge.max
 label.chart.gauge.min
 label.chart.gauge.reached
+label.chart.gauge.target-above
+label.chart.gauge.target-below
 label.chart.group.others
 label.chart.group.suits
 label.chart.headline
@@ -893,6 +896,7 @@ label.chart.pie.not-above-zero
 label.chart.pie.not-above-zero-one
 label.chart.pie.omitted
 label.chart.pie.omitted-one
+label.chart.quarter
 label.chart.radar.omitted
 label.chart.radar.omitted-one
 label.chart.reading
@@ -1003,6 +1007,7 @@ label.chart.target
 label.chart.target-value
 label.chart.target.of
 label.chart.target.reached
+label.chart.themeRiver.negative
 label.chart.themeRiver.uncertain
 label.chart.themeRiver.uncertain-one
 label.chart.total
@@ -1357,6 +1362,7 @@ label.date.time-from
 label.date.time-hint
 label.date.time-hour
 label.date.time-minute
+label.date.time-range
 label.date.time-remove
 label.date.time-removed
 label.date.time-to
@@ -2133,6 +2139,7 @@ label.unknown.hint
 label.unknown.hint.keeps
 label.unknown.leave
 label.unknown.retry
+label.value.blank
 label.value.fields
 label.value.fields-one
 label.value.items
@@ -2161,6 +2168,8 @@ label.view.warnings-count
 label.view.warnings-count-one
 label.wording.description
 label.wording.failed
+label.wording.failed.conflict
+label.wording.failed.unavailable
 label.wording.field.down
 label.wording.field.label
 label.wording.field.shown
