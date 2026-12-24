@@ -167,7 +167,7 @@ class AccessStamping(
         SubscriptionFilter(context, this.models.keys.mapTo(LinkedHashSet()) { it.name }),
         FunctionKind.SYSTEM,
         ::stamp,
-        retried = { walking?.stampRetried(it) },
+        afterRetry = { walking?.stampRetried(it) },
     )
 
     private suspend fun stamp(entry: SubscribedEntry) {

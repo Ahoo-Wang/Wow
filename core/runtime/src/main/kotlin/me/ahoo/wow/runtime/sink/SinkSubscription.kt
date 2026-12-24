@@ -112,8 +112,8 @@ internal class SinkSubscription(
     private val published: Boolean = false,
     private val clock: Clock = Clock.systemUTC(),
     private val history: SinkHistory? = null,
-    /** What it does once a retry handled what a parking held back ([Subscription.retried]): a Sink that stamps, so. */
-    retried: (suspend (AggregateRef) -> Unit)? = null,
+    /** What it does once a retry handled what a parking held back ([Subscription.afterRetry]): a Sink that stamps. */
+    afterRetry: (suspend (AggregateRef) -> Unit)? = null,
 ) {
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
@@ -155,7 +155,7 @@ internal class SinkSubscription(
             decoder = EntryDecoder.stateEvents(reader, decodeEvents = false),
             takesEventless = everyCommit,
             externalSink = externalSink,
-            retried = retried,
+            afterRetry = afterRetry,
             handler = ::write,
         )
     } else {
@@ -169,7 +169,7 @@ internal class SinkSubscription(
             decoder = EntryDecoder.stateEvents(reader, decodeEvents = false),
             takesEventless = everyCommit,
             externalSink = externalSink,
-            retried = retried,
+            afterRetry = afterRetry,
             runHandler = ::writeRun,
             handler = ::write,
         )

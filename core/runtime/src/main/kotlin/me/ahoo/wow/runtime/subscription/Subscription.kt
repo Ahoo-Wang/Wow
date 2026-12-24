@@ -143,7 +143,7 @@ class Subscription private constructor(
      * parking goes: it may have read them long before. One that fails leaves the aggregate parked, as an entry's
      * failure does. Nothing when not given.
      */
-    internal val retried: (suspend (AggregateRef) -> Unit)? = null,
+    internal val afterRetry: (suspend (AggregateRef) -> Unit)? = null,
 ) {
     /**
      * With a [handler] that reports nothing of what it did: a saga, which reports what it derived, is made with [saga].
@@ -322,7 +322,7 @@ class Subscription private constructor(
             retry: HandlerRetry? = null,
             takesEventless: Boolean = false,
             externalSink: ExternalSink = ExternalSink(),
-            retried: (suspend (AggregateRef) -> Unit)? = null,
+            afterRetry: (suspend (AggregateRef) -> Unit)? = null,
             runHandler: RunHandler,
             handler: suspend (SubscribedEntry) -> Unit,
         ): Subscription {
@@ -331,7 +331,7 @@ class Subscription private constructor(
                 name, filter, startFrom, decoder, models, FunctionKind.SYSTEM,
                 handler = null, unitHandler = handler, maxRun = maxRun, runHandler = runHandler,
                 minRunInterval = minRunInterval, paced = paced, context = context, retry = retry,
-                takesEventless = takesEventless, externalSink = externalSink, retried = retried,
+                takesEventless = takesEventless, externalSink = externalSink, afterRetry = afterRetry,
             )
         }
 
@@ -346,7 +346,7 @@ class Subscription private constructor(
             decoder: EntryDecoder,
             takesEventless: Boolean,
             externalSink: ExternalSink = ExternalSink(),
-            retried: (suspend (AggregateRef) -> Unit)? = null,
+            afterRetry: (suspend (AggregateRef) -> Unit)? = null,
             handler: suspend (SubscribedEntry) -> Unit,
         ): Subscription = Subscription(
             name,
@@ -359,7 +359,7 @@ class Subscription private constructor(
             unitHandler = handler,
             takesEventless = takesEventless,
             externalSink = externalSink,
-            retried = retried,
+            afterRetry = afterRetry,
         )
 
         /**
@@ -371,7 +371,7 @@ class Subscription private constructor(
             filter: SubscriptionFilter,
             kind: FunctionKind,
             handler: suspend (SubscribedEntry) -> Unit,
-            retried: (suspend (AggregateRef) -> Unit)? = null,
+            afterRetry: (suspend (AggregateRef) -> Unit)? = null,
         ): Subscription = Subscription(
             name,
             filter,
@@ -382,7 +382,7 @@ class Subscription private constructor(
             handler = null,
             unitHandler = handler,
             takesEventless = true,
-            retried = retried,
+            afterRetry = afterRetry,
         )
 
         /**

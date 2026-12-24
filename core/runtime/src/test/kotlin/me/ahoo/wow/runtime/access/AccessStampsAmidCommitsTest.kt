@@ -59,6 +59,7 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -234,7 +235,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                 snapshots,
             ),
             masks = null,
-            retried = { walking.stampRetried(it, index) },
+            afterRetry = { walking.stampRetried(it, index) },
         ).subscription
         private var commands = 0
 
@@ -685,6 +686,9 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             service.logStamps.assert().hasSize(1)
             service.index.stamps.assert().containsExactly(listOf("d-1@4"))
             service.holds("d-1", "eng", "eng", "eng", "eng")
+            // Counted as what a parking held back, not as the walk's.
+            observed.filterIsInstance<ObservedEvent.AccessStamped>().map { it.cause }.assert()
+                .containsExactly(Cause.CATCH_UP, Cause.CATCH_UP, Cause.CATCH_UP)
         }
 
     @Test

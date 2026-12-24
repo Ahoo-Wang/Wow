@@ -345,7 +345,7 @@ class ParkedRetryRunTest {
                 if (entry.version == 2 && failing.get()) error("x-2 is broken")
                 handled.record(entry)
             },
-            retried = { ref ->
+            afterRetry = { ref ->
                 after += inner.parked(ID, ref)
                 if (after.size == 1) error("what comes after it is broken")
             },
@@ -399,7 +399,7 @@ class ParkedRetryRunTest {
                 if (entry.version == 2 && failing.get()) error("x-2 is broken")
                 handled.record(entry)
             },
-            retried = { ref ->
+            afterRetry = { ref ->
                 after += handled.versionsOf("x")
                 if (after.size == 1) {
                     meanwhile()

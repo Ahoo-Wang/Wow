@@ -98,11 +98,11 @@ internal class EntryHandling(
 
     /**
      * Runs what the subscription does once a retry handled its aggregate's entries, [last] the last of them
-     * ([Subscription.retried]), attempted as [last] is handled, and observed as no handling of it.
+     * ([Subscription.afterRetry]), attempted as [last] is handled, and observed as no handling of it.
      */
     suspend fun afterRetry(last: SourcedEntry, slot: AttemptSlot): Result<HandledEntry> {
-        val work = subscription.retried ?: return Result.success(HandledEntry.NOTHING)
-        return retried(last, slot, parkedRetry = true, work)
+        val work = subscription.afterRetry ?: return Result.success(HandledEntry.NOTHING)
+        return retried(last, slot, work = work)
     }
 
     /** The observation of a handling of [sourced], in the trace the entry carries; its caller ends it. */
@@ -168,7 +168,7 @@ internal class EntryHandling(
     private suspend fun retried(
         sourced: SourcedEntry,
         slot: AttemptSlot,
-        parkedRetry: Boolean,
+        parkedRetry: Boolean = false,
         /** What each attempt does for the aggregate in place of handling [sourced]; null: it handles it. */
         work: (suspend (AggregateRef) -> Unit)? = null,
     ): Result<HandledEntry> {

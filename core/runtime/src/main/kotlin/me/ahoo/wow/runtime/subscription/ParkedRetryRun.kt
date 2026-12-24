@@ -23,8 +23,8 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 /**
  * The retry of a parked aggregate in its lane, which [SubscriptionWorker.retry] queues there: it streams the
  * aggregate's entries from where it is parked, handles them in order without materializing the whole history
- * ([RetryWalk]), does what the subscription does after them ([Subscription.retried]), and resolves the ledger entry, or
- * parks the aggregate again from the entry that still fails. The park state is the worker's ([parking]), read and
+ * ([RetryWalk]), does what the subscription does after them ([Subscription.afterRetry]), and resolves the ledger entry,
+ * or parks the aggregate again from the entry that still fails. The park state is the worker's ([parking]), read and
  * changed under the worker's monitor ([lock]), as the worker's own paths do.
  */
 internal class ParkedRetryRun(
@@ -180,9 +180,9 @@ internal class ParkedRetryRun(
         }
 
         /**
-         * Does what the subscription does once the entries read are handled ([Subscription.retried]), the parking still
-         * on the ledger, so a retry cut short before does it when it runs again; nothing when a read on found no other.
-         * Its failure stops the retry at the last entry.
+         * Does what the subscription does once the entries read are handled ([Subscription.afterRetry]), the parking
+         * still on the ledger, so a retry cut short before does it when it runs again; nothing when a read on found no
+         * other. Its failure stops the retry at the last entry.
          */
         suspend fun ended(): RetryStopped? {
             val entry = last?.takeIf { owing } ?: return null

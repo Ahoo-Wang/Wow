@@ -341,8 +341,9 @@ class AccessWalking(
         val stamps = log as? AccessStamps ?: return null
         val started = time.markNow()
         val fold: (() -> CachedState) -> CachedState = if (skipped) ({ replaying(ref, it) }) else ({ it() })
-        val held = HashSet<Map<String, Any?>?>()
-        val streams = log.read(ref).onEach { held += it.access }
+        // What the log's streams hold, when it is the copy of a retry.
+        val held = if (copy === log) HashSet<Map<String, Any?>?>() else null
+        val streams = log.read(ref).onEach { held?.add(it.access) }
         val replayed = gate.replay(ref) { kernel.replay(model, ref, streams, fold) } ?: return null
         val deriveAccess = {
             AccessValues.ofStream(kernel.accessOf(model, replayed.state.state), replayed.state.scope)
@@ -353,7 +354,7 @@ class AccessWalking(
         val stamp = AccessStamp(ref, access, head, 1, head + 1)
         val written = when {
             copy != null && copy !== log -> copy.stampAllIn(listOf(stamp), options.stampBatch)
-            copy != null && held.singleOrNull() == access -> 0
+            held?.singleOrNull() == access -> 0
             else -> stamps.stampIn(stamp, options.stampBatch)
         }
         when {
@@ -369,10 +370,10 @@ class AccessWalking(
     /**
      * Stamps the history of [ref] as [stampCurrent] does, in [copy] alone, the one a subscription that stamps writes (the
      * log for `wow.access`, its own index for a Sink): what that does once a retry handled the entries a parking held
-     * back ([Subscription.retried][me.ahoo.wow.runtime.subscription.Subscription.retried]). Its checkpoint passed them
-     * ([AccessWalkWriters]), so a walk may have stamped [copy] since the retry read them. A commit that comes meanwhile
-     * waits in the aggregate's lane, and is then compared with what this left. An aggregate whose own data fails it (a
-     * history that no longer replays, a stamp the store refuses) is parked as the walk parks it ([skips]).
+     * back ([Subscription.afterRetry][me.ahoo.wow.runtime.subscription.Subscription.afterRetry]). Its checkpoint passed
+     * them ([AccessWalkWriters]), so a walk may have stamped [copy] since the retry read them. A commit that comes
+     * meanwhile waits in the aggregate's lane, and is then compared with what this left. An aggregate whose own data
+     * fails it (a history that no longer replays, a stamp the store refuses) is parked as the walk parks it ([skips]).
      */
     internal suspend fun stampRetried(ref: AggregateRef, copy: AccessStamps? = logOf(ref.type) as? AccessStamps) {
         val model = models[ref.type] ?: return

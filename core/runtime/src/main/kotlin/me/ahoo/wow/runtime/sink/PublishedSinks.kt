@@ -97,7 +97,7 @@ class PublishedSinks @InternalWowApi constructor(
                     history = (sink as? MarkingSink)?.let { marking ->
                         SinkHistory(name, marking, context.logGroups.first { type in it.types }.log)
                     },
-                    retried = walking?.let { walks -> { ref -> walks.stampRetried(ref, stamps) } },
+                    afterRetry = walking?.let { walks -> { ref -> walks.stampRetried(ref, stamps) } },
                 ).subscription
             }
 
