@@ -6788,9 +6788,6 @@ interface ScatterSpec {
 }
 
 // @public
-export function scopeEquals(field: string, value: FilterValue): FilterTree;
-
-// @public
 type SearchModeName = SearchMode;
 
 // @public
@@ -9282,21 +9279,19 @@ export interface WowViewAppReady extends DatasetRefresh {
 }
 
 // @public
-export type WowViewAppStoreOption = 'ephemeral' | 'local' | 'auto' | {
+export type WowViewAppStoreOption = 'ephemeral' | 'local' | {
     readonly kind: 'ephemeral';
     readonly seed?: readonly ViewInstance[];
 } | {
     readonly kind: 'local';
     readonly namespace?: string;
-    readonly portable?: boolean;
     readonly seed?: readonly ViewInstance[];
     readonly storage?: LocalStorageSnapshotOptions['storage'];
     readonly events?: LocalStorageSnapshotOptions['events'];
 } | {
     readonly kind: 'auto';
-    readonly remote?: CapabilityAwareViewStore;
+    readonly remote: CapabilityAwareViewStore;
     readonly namespace?: string;
-    readonly portable?: boolean;
     readonly fallback?: 'local' | 'ephemeral';
     readonly storage?: LocalStorageSnapshotOptions['storage'];
     readonly events?: LocalStorageSnapshotOptions['events'];

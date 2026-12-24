@@ -21,7 +21,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ephemeralViewStore,
+  MemoryViewStore,
   ViewStoreError,
   type CapabilityAwareViewStore,
   type ViewStore,
@@ -102,7 +102,7 @@ async function server(
   capabilities?: () => Promise<ViewStoreCapabilitiesSnapshot>,
   more: Partial<ViewStore> = {},
 ) {
-  const backing = ephemeralViewStore();
+  const backing = new MemoryViewStore();
   const personal = await backing.create(view('Mine', 'personal'), {
     requestId: 'seed-1',
   });
@@ -510,8 +510,8 @@ describe('the store `auto` chooses', () => {
     expect(map.size).toBe(0);
   });
 
-  it('is the browser’s, and nothing is asked, where no remote is given', async () => {
-    const { app, fetch } = appOver('auto');
+  it('is the browser’s, and nothing is asked, for local', async () => {
+    const { app, fetch } = appOver('local');
     expect(await app.ready()).toEqual({
       storeTier: 'local',
       capabilities: null,

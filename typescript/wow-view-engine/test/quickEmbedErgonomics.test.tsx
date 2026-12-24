@@ -33,12 +33,7 @@ import {
   type FilterLeaf,
   type FilterTree,
 } from '../src/index.js';
-import {
-  EmbeddedView,
-  QuickAnalysis,
-  QuickTable,
-  scopeEquals,
-} from '../src/ui/embed.js';
+import { EmbeddedView, QuickAnalysis, QuickTable } from '../src/ui/embed.js';
 import {
   normalizeScopeFilter,
   unknownScopeFields,
@@ -174,14 +169,7 @@ function createDatasetFetcher(
   return { fetch: fetchFn } as unknown as Fetcher;
 }
 
-describe('scopeFilter shorthand and scopeEquals (#9596)', () => {
-  it('scopeEquals builds a single-leaf AND FilterTree', () => {
-    expect(scopeEquals('customer_id', 'C-1')).toEqual({
-      op: 'and',
-      children: [{ field: 'customer_id', operator: 'eq', value: 'C-1' }],
-    });
-  });
-
+describe('scopeFilter shorthand (#9596)', () => {
   it('normalizeScopeFilter handles null, FilterTree, FilterLeaf, and equality records', () => {
     expect(normalizeScopeFilter(null)).toBeNull();
     expect(normalizeScopeFilter(undefined)).toBeNull();

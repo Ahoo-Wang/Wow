@@ -174,7 +174,6 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports, with its kind and the first 
 | `formatIssue` | function | One issue as a sentence. | — |
 | `formatMessage` | function | One entry with its params filled in. | — |
 | `registerChartMap` | function | Offers a map to every map chart on the page, by name; a second one of the same name takes its place. | — |
-| `scopeEquals` | function | Builds a single-leaf equality `FilterTree` for `scopeFilter`, equivalent to `{ op: 'and', children: [{ field, operator: 'eq', value }] }`. | — |
 | `useColorMode` | function | The page's mode and a way to pick one, for the host's own switch (a menu in its top bar): what the `ViewHost` above paints. | — |
 | `useDashboardExtensions` | function | The board's extensions (`DashboardEditExtensions`) as the default workbench fills them: 「新建分析」 opens the dialog a board-owned analysis is made in, 「改这里的展示」 the visualization panel for one panel's look, 「恢复为视图的样子」 puts the view's own look back, 「另存为视图」 the save-as dialog that promotes an owned analysis, 「复制为共享视图并替换」 the same dialog copying a personal view for a shared board, and the tab bar. | — |
 | `useSay` | function | How a definition's keys (`text(key)`) are said here: in the wording in force — the nearest provider's `messages`, merged over the ones above — else in the words the engine was built with, else as the key itself. | — |
