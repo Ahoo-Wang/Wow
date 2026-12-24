@@ -98,7 +98,7 @@ MongoDB 是 Wow 服务的默认存储（[选择存储](./choosing-storage)）。
 
 ### 尾随停在没有块持有的序号上 {#a-tail-that-waits-at-a-sequence-no-block-holds}
 
-如果持有该流的日志集合未登记在 `wow_log_aggregate` 中，或者某条日志记录在损坏或不完整的恢复中丢失，就会出现没有未封口块持有的缺失序号。分区的每个尾随都会停在这样的序号之前。没有未封口的块持有它，所以不会再有追加落在那里，而尾随从不越过缺失的序号。节点等待约十秒后告警，之后每分钟告警一次，告警里写明分区和序号：
+如果持有该流的日志集合未登记在 `wow_log_aggregate` 中，或者某条日志记录在损坏或不完整的恢复中丢失，就会出现没有未封口块持有的缺失序号。分区的每个尾随都会停在这样的序号之前。没有未封口的块持有它，所以不会再有追加落在那里，而尾随从不越过缺失的序号。节点等待约十秒后告警，之后每分钟告警一次，告警里写明分区和序号；等待满一分钟后，节点的 `subscriptions` 健康检查也会将该订阅报告为 `DEGRADED`，并在 `waiting` 下列出该分区（[健康](./observability#health)）：
 
 ```text
 The tail of partition 3 of shop has waited at sequence 1041, which no open block holds, for 10 graces: …

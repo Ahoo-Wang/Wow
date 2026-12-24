@@ -64,7 +64,9 @@ import org.junit.jupiter.params.provider.EnumSource
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -86,6 +88,10 @@ class TopicReadHealthTest : NodeHealthFixtures() {
     /** The [topics] whose broker refuses the reads of some, as an ACL does, or does not say how far some reach. */
     private class RefusingSource(private val topics: InMemoryTopics) : PartitionedSource by topics {
         val unreadable = CopyOnWriteArraySet<String>()
+
+        /** How far each partition's end stands past its last record, as a transaction's control record leaves it. */
+        @Volatile
+        var past = 0L
 
         /** The topics' partitions whose read has begun: from then on only their next message can be refused. */
         val begun: MutableSet<Pair<String, Int>> = ConcurrentHashMap.newKeySet()
@@ -110,7 +116,9 @@ class TopicReadHealthTest : NodeHealthFixtures() {
 
         override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
             undescribed[topic]?.invoke()
-            return topics.offsets(topic, partitions)
+            return topics.offsets(topic, partitions).mapValues {
+                PartitionOffsets.of(it.value.start, it.value.end + past)
+            }
         }
     }
 
@@ -355,6 +363,24 @@ class TopicReadHealthTest : NodeHealthFixtures() {
         topics.send(reader.topic, TopicMessage.of("no-ref", LATER_FORMAT.toByteArray(), partition = 0))
 
         eventually { health.sampled(reader).details["lag"] == 0L }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Reader::class)
+    fun `a topic whose head stays one ahead of the last record stays UP and is never waiting (#10643)`(
+        reader: Reader,
+    ): Unit = runBlocking {
+        val now = AtomicLong(1_000_000L)
+        val node = startedNode()
+        val options = HealthOptions(storeDownAfter = Duration.ZERO)
+        val health = healthOf(node, options) { sampler -> NodeHealth(node, sampler, options, nanos = now::get) }
+        source.past = 1L
+
+        health.sampled(reader).status.assert().isEqualTo(HealthStatus.UP)
+        now.addAndGet(2.minutes.inWholeNanoseconds)
+        val after = health.sampled(reader)
+        after.status.assert().isEqualTo(HealthStatus.UP)
+        after.details.containsKey("waiting").assert().isFalse()
     }
 
     private companion object {

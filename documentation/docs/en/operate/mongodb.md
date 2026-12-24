@@ -98,7 +98,7 @@ The backend's integration tests run on a replica set of three every night: appen
 
 ### A tail that waits at a sequence no block holds {#a-tail-that-waits-at-a-sequence-no-block-holds}
 
-A missing sequence that no open block holds can occur if a log collection holding the stream is not listed in `wow_log_aggregate`, or if a log entry was lost in a damaged or incomplete restore. Every tail of the partition stops before such a sequence. No open block holds it, so no append can land there any more, and a tail never steps over a missing sequence. The node warns after about ten seconds of waiting, and once a minute after that, naming the partition and the sequence:
+A missing sequence that no open block holds can occur if a log collection holding the stream is not listed in `wow_log_aggregate`, or if a log entry was lost in a damaged or incomplete restore. Every tail of the partition stops before such a sequence. No open block holds it, so no append can land there any more, and a tail never steps over a missing sequence. The node warns after about ten seconds of waiting, and once a minute after that, naming the partition and the sequence; after a minute of waiting, the node's `subscriptions` health also reports the subscription `DEGRADED`, naming the partition under `waiting` ([Health](./observability#health)):
 
 ```text
 The tail of partition 3 of shop has waited at sequence 1041, which no open block holds, for 10 graces: …

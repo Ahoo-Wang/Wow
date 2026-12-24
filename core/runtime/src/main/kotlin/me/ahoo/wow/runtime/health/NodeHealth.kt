@@ -74,8 +74,9 @@ import kotlin.time.Duration.Companion.seconds
  * - `subscriptions`: each subscription of each runtime, by its group and name, from the node's last sample
  *   ([NodeSampler]): its lag behind the head of its log or topic in the partitions it runs here, its parked entries
  *   (the service's, from the ledgers: each context's `snapshot` its own), the partitions it has paused
- *   ([SubscriptionPauses], each runtime's systemic pauses), those it stalled in, and those it cannot read
- *   ([SubscriptionsHealth]). Never `DOWN`: a subscription that falls behind does not stop the node from serving.
+ *   ([SubscriptionPauses], each runtime's systemic pauses), those it stalled in, those it cannot read, and those it
+ *   waits idle behind a log head in ([SubscriptionsHealth]). Never `DOWN`: a subscription that falls behind does not
+ *   stop the node from serving.
  * - `executor`: the commands in flight against `wow.executor.max-in-flight`, and per context the
  *   executor's commands and the appends queued; `DEGRADED` at [HealthOptions.executorSaturation].
  * - `liveness`: see [liveness].
@@ -223,6 +224,7 @@ class NodeHealth(
             probe(store.activity) { store.leases.members(group.service) }
         }
         stores.placed.forEach { placed -> probe(placed.activity) { placed.activity.recorded { placed.store.probe() } } }
+        subscriptionsHealth.sampled(node.runtimes, sample)
         lastSample = sample
         ownership()
     }
