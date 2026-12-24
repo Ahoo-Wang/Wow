@@ -79,7 +79,6 @@ value en
 value formatIssue
 value formatMessage
 value registerChartMap
-value scopeEquals
 value useSay
 value useSurfaceDisplay
 value useViewExpansion

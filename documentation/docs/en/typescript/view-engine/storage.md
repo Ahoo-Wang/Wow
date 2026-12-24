@@ -216,7 +216,7 @@ The service's own code stays in `detail.code`; `WowViewStoreErrorCodes` names th
 
 | `store` | Where the views are kept |
 | --- | --- |
-| `'local'` (the default), `{ kind: 'local', ... }`, `'auto'` | This browser; nothing is asked of a server |
+| `'local'` (the default), `{ kind: 'local', ... }` | This browser; nothing is asked of a server |
 | `'ephemeral'`, `{ kind: 'ephemeral', seed }` | Memory, until the page is left |
 | A store such as a `WowViewStore` | That store, and never another: when its server says it has no view store, `ready()` and every call fail with `UNAVAILABLE` |
 | `{ kind: 'auto', remote, fallback }` | `remote`, or `fallback` (`'local'`, or `'ephemeral'`) where the server says it has no view store |

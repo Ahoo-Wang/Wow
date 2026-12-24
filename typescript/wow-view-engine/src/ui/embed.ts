@@ -25,7 +25,7 @@ export {
   type QuickDatasetProps,
 } from './QuickAnalysis.js';
 export { QuickTable, type QuickTableProps } from './QuickTable.js';
-export { scopeEquals, type QuickScopeFilter } from './embed/scopeFilter.js';
+export { type QuickScopeFilter } from './embed/scopeFilter.js';
 export type { QuickDatasetTarget } from './embed/useQuickDataset.js';
 export { EmbeddedView, type EmbeddedViewProps } from './EmbeddedView.js';
 export type {

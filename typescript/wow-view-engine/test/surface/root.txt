@@ -151,7 +151,6 @@ type  EditorInput
 type  ElementTitleView
 type  EnumLabelExtractor
 type  EnumOptionsFromDescriptorOptions
-type  EphemeralViewStoreOptions
 type  EpochTemporal
 type  EpochTimeUnit
 value ExportCancelledError
@@ -441,7 +440,6 @@ value defineView
 value emptyDashboardConfig
 value emptyPreferences
 value enumOptionsFromDescriptor
-value ephemeralViewStore
 value hasAsked
 value hasResult
 value inRows

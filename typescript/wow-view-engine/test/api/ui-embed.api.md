@@ -5819,9 +5819,6 @@ interface ScatterSpec {
 }
 
 // @public
-export function scopeEquals(field: string, value: FilterValue): FilterTree;
-
-// @public
 type SearchModeName = SearchMode;
 
 // @public

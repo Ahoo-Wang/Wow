@@ -593,10 +593,6 @@ export {
 } from './runtime/referenceLabels.js';
 // store — the `ViewStore` port, the in-memory one and its local snapshot.
 export {
-  type EphemeralViewStoreOptions,
-  ephemeralViewStore,
-} from './store/ephemeralViewStore.js';
-export {
   type LocalViewStore,
   type LocalViewStoreOptions,
   type ViewBundleImportOptions,
