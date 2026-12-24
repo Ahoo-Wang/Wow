@@ -34,6 +34,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `DrillGap` | type | Why a group of this result, which can be named, cannot be followed to the records behind it: its counting unit is an element of an element, and a condition over root documents reaches one level of an array only. | — |
 | `DrilledGroup` | interface | One dimension of a pressed row, and the conditions that select it. | — |
 | `FileColumn` | type | A column of a view, record or analysis, as its rows are read. | — |
+| `InstanceAbilities` | interface | What may be done to one instance, and — when nothing may — why not. | — |
 | `KernelContext` | interface | Everything an execution needs besides the config itself. | — |
 | `LedgerFeed` | class | What the UI follows of one ledger's writes (#8104): who is told they changed, and a snapshot nothing changes. | — |
 | `MAX_HEADING_LENGTH` | const | Characters one heading panel may hold: a section title, one line. | — |
@@ -88,6 +89,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `groupFor` | function | Builds a default analysis group specification for `field`. | — |
 | `hiddenMetrics` | function | Every hidden metric the chart asks the source for: the computed lines of a cartesian chart and a metric card's same period a year earlier. | — |
 | `initialInput` | function | What a form opens with: each field's `initial`, where it has one. | — |
+| `instanceAbilities` | function | What may be done to one instance: the store's answer for its id, with a system view read-only whatever that answer is — it lives in code or in the backend's configuration, and no store write can reach it — unless it is one the store keeps (`stored`), its id is not a code view's (`system:`), and the host grants `editSystem`. | — |
 | `isBlankLeafValue` | function | Reports whether a filter leaf value is effectively blank. | — |
 | `isDateTimeFilterValue` | function | Reports whether `value` is a structured date-time filter value. | — |
 | `isEmptyFilter` | function | Whether a tree asks nothing: well-formed groups all the way down and not one leaf. | — |

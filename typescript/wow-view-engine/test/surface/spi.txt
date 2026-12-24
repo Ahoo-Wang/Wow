@@ -20,6 +20,7 @@ type  DescribeFilterOptions
 type  DrillGap
 type  DrilledGroup
 type  FileColumn
+type  InstanceAbilities
 type  KernelContext
 value LedgerFeed
 value MAX_HEADING_LENGTH
@@ -74,6 +75,7 @@ value groupFieldsOf
 value groupFor
 value hiddenMetrics
 value initialInput
+value instanceAbilities
 value isBlankLeafValue
 value isDateTimeFilterValue
 value isEmptyFilter

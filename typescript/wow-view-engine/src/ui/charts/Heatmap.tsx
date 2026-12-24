@@ -14,12 +14,11 @@
 import { useCallback, useMemo } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import { valueLabelsOn, type HeatmapData } from '../../analysis/index.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { categoryFit } from './cartesianFit.js';
 import { chartNotes } from './ChartNotes.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { EChart } from './EChart.js';
 import { faded, type Lit } from './highlight.js';
 import type { FamilyProps } from './family.js';
 import {
@@ -127,30 +126,21 @@ export function Heatmap({
     },
     [data, spec, label, labelled],
   );
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      ((click: ChartClick) => {
-        const heatmap = spec?.heatmap;
-        const [x, y] = Array.isArray(click.value)
-          ? (click.value as number[])
-          : [];
-        if (click.componentType !== 'series' || !heatmap) return;
-        if (x === undefined || y === undefined) return;
-        onPick(
-          { [heatmap.x]: data.xs[x], [heatmap.y]: data.ys[y] },
-          pointAnchor(click.event?.event ?? { clientX: 0, clientY: 0 }),
-        );
-      }),
-    [onPick, data, spec],
-  );
   return (
     <EChart
       name={name}
       className={className}
       option={option}
       adapt={adapt}
-      onClick={onClick}
+      onPick={onPick}
+      rowAt={click => {
+        const [x, y] = Array.isArray(click.value)
+          ? (click.value as number[])
+          : [];
+        return heatmap && x !== undefined && y !== undefined
+          ? { [heatmap.x]: data.xs[x], [heatmap.y]: data.ys[y] }
+          : undefined;
+      }}
       notes={notes}
       legend={chartNotes(notes, 'heatmap-notes')}
       data={{

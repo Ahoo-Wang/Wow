@@ -220,7 +220,7 @@ export function RecordDetail({
                   className="fve:size-3.5 fve:shrink-0 fve:text-muted-foreground"
                 />
                 <SheetDescription className="fve:truncate">
-                  {layer.section}
+                  {messages.say(layer.section)}
                 </SheetDescription>
               </div>
             ) : title !== undefined ? (

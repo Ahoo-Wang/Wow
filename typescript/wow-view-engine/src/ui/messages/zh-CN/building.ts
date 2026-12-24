@@ -69,11 +69,11 @@ export const buildingZhCN = {
   'label.panel.save-owned.saved': '已另存为视图「{title}」，这块面板改为显示它',
   'label.panel.copy-shared.heading': '复制为共享视图并替换',
   'label.panel.copy-shared.description':
-    '「{view}」是个人视图，这块共享仪表盘的其他读者在这个面板里什么也看不到。它会复制成「{definition}」的一个共享视图并立即保存，这块面板改为显示副本，样子与筛选都和现在一样；你的个人视图保持不变。按「完成」保存仪表盘。',
+    '「{view}」是个人视图，这块共享仪表盘的其他读者在这个面板里什么也看不到。它会复制成「{definition}」的一个共享视图并立即保存，这块面板改为显示副本，样子与筛选都和现在一样；你的个人视图保持不变。按「保存」保存仪表盘。',
   'label.panel.copy-shared.submit': '复制并替换',
   'label.panel.copy-system.heading': '复制为系统视图并替换',
   'label.panel.copy-system.description':
-    '「{view}」不是系统视图，其他租户的读者在这块系统仪表盘的这个面板里什么也看不到。它会复制成「{definition}」的一个系统视图并立即保存，这块面板改为显示副本，样子与筛选都和现在一样；原来的视图保持不变。按「完成」保存仪表盘。',
+    '「{view}」不是系统视图，其他租户的读者在这块系统仪表盘的这个面板里什么也看不到。它会复制成「{definition}」的一个系统视图并立即保存，这块面板改为显示副本，样子与筛选都和现在一样；原来的视图保持不变。按「保存」保存仪表盘。',
   'label.panel.copy-system.saved':
     '已复制为系统视图「{title}」，这块面板改为显示它',
   'label.panel.copy-shared.saved':

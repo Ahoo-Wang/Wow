@@ -1834,6 +1834,29 @@ interface HierarchySpec {
 export function initialInput(action: RecordAction): ActionInput;
 
 // @public
+export interface InstanceAbilities extends Required<InstancePermissions> {
+    readOnly: boolean;
+}
+
+// @public
+export function instanceAbilities(summary: {
+    id: string;
+    scope?: ViewScope;
+    stored?: boolean;
+}, permissions: ViewPermissions): InstanceAbilities;
+
+// @public (undocumented)
+interface InstancePermissions {
+    changeAudience?: boolean;
+    // (undocumented)
+    delete: boolean;
+    // (undocumented)
+    rename: boolean;
+    // (undocumented)
+    save: boolean;
+}
+
+// @public
 export function isBlankLeafValue(value: unknown, operator: FilterOperatorName, field: FieldDefinition, kind: FieldKind, kinds: FieldKindRegistry): boolean;
 
 // @public
@@ -3129,6 +3152,23 @@ interface ViewInstance {
     stored?: true;
     // (undocumented)
     title: string;
+}
+
+// @public
+interface ViewPermissions {
+    // (undocumented)
+    createPersonal: boolean;
+    // (undocumented)
+    createShared: boolean;
+    editDatasetWording?: boolean;
+    editSystem?: boolean;
+    // (undocumented)
+    instance(id: string): InstancePermissions;
+    local?: boolean;
+    // (undocumented)
+    reorder: boolean;
+    // (undocumented)
+    setDefault: boolean;
 }
 
 // @public

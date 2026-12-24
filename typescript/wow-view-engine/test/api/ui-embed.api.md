@@ -1642,6 +1642,12 @@ const enCatalogue: {
     'label.write.action.changeAudience': string;
     'label.write.action.delete': string;
     'label.write.action.preferences': string;
+    'label.write.noun.save': string;
+    'label.write.noun.create': string;
+    'label.write.noun.rename': string;
+    'label.write.noun.changeAudience': string;
+    'label.write.noun.delete': string;
+    'label.write.noun.preferences': string;
     'label.image.failed': string;
     'label.image.link': string;
     'label.dataset.picker': string;

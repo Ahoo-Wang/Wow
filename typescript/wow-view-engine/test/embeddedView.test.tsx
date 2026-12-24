@@ -334,7 +334,7 @@ describe('EmbeddedView', () => {
 
     expect(
       await screen.findByText(
-        'This view is of another kind (dashboard), so this page cannot show it.',
+        'This view is of another kind (Dashboard), so this page cannot show it.',
       ),
     ).toBeDefined();
     expect(document.querySelector('[data-slot="dashboard-grid"]')).toBeNull();
