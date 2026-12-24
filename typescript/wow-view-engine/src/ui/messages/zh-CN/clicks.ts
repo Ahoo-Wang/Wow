@@ -126,4 +126,6 @@ export const clicksZhCN = {
     '点击时要打开的仪表盘上的「{filter}」收不了 {field} 的值，点一组会打开追问菜单。',
   'dashboard.click.board-source-unknown':
     '点击要把这个仪表盘的筛选「{filter}」带到另一块仪表盘，但这个仪表盘上已没有它，点一组会打开追问菜单。',
+  'dashboard.click.board-fixed-not-carried':
+    '打开另一块仪表盘时，这个仪表盘的固定范围不会一并带过去。',
 } satisfies Record<keyof typeof clicksMessages, string>;

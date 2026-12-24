@@ -50,6 +50,7 @@ import { analysisConfig, dashboardConfig, recordConfig } from './fixtures.js';
 import {
   AggregationDateUnit,
   AggregationGroupType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 
 const region: DashboardField = {
@@ -631,5 +632,45 @@ describe('a mapping from one of this board’s filters (D23 Q17, 2026-09-23)', (
     expect(fillUrl('/orders/{{constructor}}/{{toString}}', {})).toBe(
       '/orders//',
     );
+  });
+
+  it('notes that this board’s fixed scope stays behind when a click opens another board (#10574)', () => {
+    const click = { kind: 'dashboard', instanceId: 'regional', values: {} };
+    const target = panel(click);
+    const withFixed = dashboardConfig({
+      fields: [region, created],
+      panels: [target],
+      fixed: {
+        op: 'and',
+        children: [
+          { field: 'region', operator: FilterOperator.NE, value: 'EU' },
+        ],
+      },
+    });
+    expect(
+      validatePanelClick(target, ['panels', 0], withFixed, byWarehouse),
+    ).toEqual([
+      {
+        code: 'dashboard.click.board-fixed-not-carried',
+        severity: 'note',
+        path: ['panels', 0, 'click'],
+      },
+    ]);
+    // Without a fixed scope (or with an empty one), no note is emitted.
+    expect(
+      validatePanelClick(target, ['panels', 0], board(target), byWarehouse),
+    ).toEqual([]);
+    expect(
+      validatePanelClick(
+        target,
+        ['panels', 0],
+        dashboardConfig({
+          fields: [region, created],
+          panels: [target],
+          fixed: { op: 'and', children: [] },
+        }),
+        byWarehouse,
+      ),
+    ).toEqual([]);
   });
 });

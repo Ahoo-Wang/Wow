@@ -222,6 +222,7 @@ dashboard.binding.panel-unknown
 dashboard.click.board-dimension-unknown
 dashboard.click.board-filter-mismatch
 dashboard.click.board-filter-unknown
+dashboard.click.board-fixed-not-carried
 dashboard.click.board-gone
 dashboard.click.board-not-a-board
 dashboard.click.board-source-unknown

@@ -103,7 +103,10 @@ export function clickInForce(
 ): Pick<DashboardPanelState, 'click' | 'clickFinding'> {
   const said =
     issues.find(
-      found => found.path[0] === 'panels' && found.path[2] === 'click',
+      found =>
+        found.severity !== 'note' &&
+        found.path[0] === 'panels' &&
+        found.path[2] === 'click',
     ) ?? null;
   const click = said ? null : clickOf(panel);
   return {
