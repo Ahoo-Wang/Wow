@@ -124,6 +124,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
      * the model, each still held to its schema by a masked value's walk (`DeclaredOnly`, #7827).
      */
     internal val unqueried: Map<String, QueryFieldDeclaration> = emptyMap(),
+    internal val bigInteger: Boolean? = null, // [QueryValueSchema.bigInteger]; null when nothing says of it.
 ) {
     /** This QueryFieldDeclaration with the given values replaced; for Wow's own query rewriting. */
     @InternalWowApi
@@ -194,6 +195,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         text: DeclarationValue<Boolean> = this.text,
         closed: DeclarationValue<Set<String>> = this.closed,
         unqueried: Map<String, QueryFieldDeclaration> = this.unqueried,
+        bigInteger: Boolean? = this.bigInteger,
     ): QueryFieldDeclaration = QueryFieldDeclaration(
         title,
         description,
@@ -216,6 +218,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         closed,
         removed,
         unqueried,
+        bigInteger,
     )
 
     override fun toString(): String =
@@ -323,12 +326,8 @@ internal fun QueryFieldDeclaration.merge(
     kind = kind.merge(higher.kind, field, "kind", rejectDifferent),
     properties = mergeProperties(higher, field, rejectDifferent),
     items = items.replaceStructure(higher.items, field, "items", rejectDifferent),
-    additionalProperties = additionalProperties.replaceStructure(
-        higher.additionalProperties,
-        field,
-        "additionalProperties",
-        rejectDifferent
-    ),
+    additionalProperties = additionalProperties
+        .replaceStructure(higher.additionalProperties, field, "additionalProperties", rejectDifferent),
     alternatives = alternatives.merge(higher.alternatives, field, "alternatives", rejectDifferent).let { merged ->
         if (higher.alternatives is DeclarationValue.Set && alternatives is DeclarationValue.Set) {
             DeclarationValue.Set(preserveAlternativeMasks(alternatives.value, higher.alternatives.value, field))
@@ -343,6 +342,7 @@ internal fun QueryFieldDeclaration.merge(
     deprecated = deprecated.merge(higher.deprecated, field, "deprecated", rejectDifferent),
     text = text.merge(higher.text, field, "text", rejectDifferent),
     closed = closed.mergeClosed(higher.closed),
+    bigInteger = bigInteger ?: higher.bigInteger,
 ).copyRemoving(removed + higher.removed, unqueried = mergeUnqueried(higher, field, rejectDifferent))
 
 /** The properties no query path takes of this declaration and [higher]'s, one of both names merged as a field is. */

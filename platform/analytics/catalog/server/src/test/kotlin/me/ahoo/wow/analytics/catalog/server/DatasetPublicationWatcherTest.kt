@@ -192,6 +192,18 @@ class DatasetPublicationWatcherTest {
             datasets[AggregateType("shop", "orders")]!!.unavailable.assert().isNull()
         }
 
+    /** Published before the catalog recorded the types of its source columns, by an earlier release candidate (#10400). */
+    @Test
+    fun `a version that does not say which types it read should be unavailable until the next one is published`(): Unit =
+        runBlocking {
+            rows = listOf(row("orders", 1, at = now, recorded = false))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[AggregateType("shop", "orders")]!!.unavailable.assert().isEqualTo("needs revision")
+            rows = listOf(row("orders", 2, at = now))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[AggregateType("shop", "orders")]!!.unavailable.assert().isNull()
+        }
+
     @Test
     fun `a tenantless dataset without identity should be served without a tenant`() {
         val artifact = artifact("regions", 1).copy(
@@ -395,6 +407,7 @@ class DatasetPublicationWatcherTest {
         title = "Orders",
         // The catalog's binder refuses a sensitive identity, and so does the node (#7810).
         identity = "note",
+        sourceColumns = emptyList(),
     )
 
     private fun row(
@@ -407,12 +420,15 @@ class DatasetPublicationWatcherTest {
         catalogHosted: Boolean = true,
         tags: Set<String> = emptySet(),
         stableChannelVersion: Int? = null,
+        recorded: Boolean = true,
     ): Snapshot<DatasetState> {
         val definition =
             DatasetDefinition(listOf(DatasetSource("o", "s")), "o", listOf(DatasetColumn("phone", from = "o.p")))
         val state = DatasetState().apply {
             onSourcing(DatasetDrafted(context, name, definition, listOf("s")))
-            (1..version).forEach { onSourcing(DatasetPublished(artifact(name, it, context), definition)) }
+            (1..version).map { artifact(name, it, context) }
+                .map { if (recorded) it else it.copy(sourceColumns = null) }
+                .forEach { onSourcing(DatasetPublished(it, definition)) }
             if (!catalogHosted || tags.isNotEmpty()) {
                 onSourcing(
                     DatasetDistributionConfigured(

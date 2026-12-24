@@ -15,9 +15,11 @@ package me.ahoo.wow.clickhouse
 
 import com.clickhouse.client.api.ServerException
 import me.ahoo.wow.clickhouse.query.ClickHouseStreamException
+import me.ahoo.wow.clickhouse.sink.UnheldNumberException
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.FailureDescription
 import me.ahoo.wow.spi.subscription.FailureDescription.Companion.code
+import me.ahoo.wow.spi.subscription.FailureDescription.Companion.name
 import me.ahoo.wow.spi.subscription.FailureDescription.Companion.phrase
 
 /** The words of ClickHouse's descriptions. */
@@ -25,6 +27,8 @@ internal enum class ClickHousePhrase {
     CLICKHOUSE_SERVER_ERROR,
     CODE,
     HTTP_STATUS,
+    STATE_PROPERTY,
+    HAS_A_NUMBER_CLICKHOUSE_DOES_NOT_HOLD,
 }
 
 /**
@@ -37,6 +41,9 @@ internal enum class ClickHousePhrase {
  * A [ServerException] without a code ([ServerException.CODE_UNKNOWN], an HTTP error the server's headers did not
  * explain) is described by its HTTP status; a statement that failed after its first rows were sent
  * ([ClickHouseStreamException]) by the code its text starts with, when it does.
+ *
+ * The Sink's own refusal of a number ClickHouse does not hold ([UnheldNumberException]) is described by the state's
+ * property, left out when it is no name a description takes, and never by the number.
  *
  * Found by `ServiceLoader`, from this module's `META-INF/services/me.ahoo.wow.spi.subscription.FailureDescriber`.
  */
@@ -53,6 +60,11 @@ internal class ClickHouseFailureDescriber : FailureDescriber {
         }
         is ClickHouseStreamException -> failure.code?.let(::withCode)
             ?: FailureDescription.of(phrase(ClickHousePhrase.CLICKHOUSE_SERVER_ERROR))
+        is UnheldNumberException -> listOfNotNull(
+            phrase(ClickHousePhrase.STATE_PROPERTY),
+            runCatching { name(failure.property) }.getOrNull(),
+            phrase(ClickHousePhrase.HAS_A_NUMBER_CLICKHOUSE_DOES_NOT_HOLD),
+        ).let { FailureDescription.of(*it.toTypedArray()) }
         else -> null
     }
 

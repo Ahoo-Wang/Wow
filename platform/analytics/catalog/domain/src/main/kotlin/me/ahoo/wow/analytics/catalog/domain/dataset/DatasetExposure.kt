@@ -18,28 +18,56 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.domain.source.SourceSensitivity
 
-/** Whether a published version still protects what it serves as its sources ask today. */
+/** Whether a published version still protects what it serves as its sources ask today, and still reads what they hold. */
 internal object DatasetExposure {
     /**
      * Why serving [published] gives a value or a row that a publication of its definition today, [compiled], would
      * not; empty when it gives none: a definition that does not compile today, an approver a publication takes now and
      * did not then, rows read, scoped or governed otherwise (the view reads another tenant column of its source, or
-     * reads it through `FINAL` now), and a field less protected than it is now. What says nothing of the protection (a
-     * title, a description) is no reason.
+     * reads it through `FINAL` now), a field less protected than it is now, and a source column of another type
+     * ([retyped]). What says nothing of these (a title, a description) is no reason.
      */
     fun of(published: DatasetArtifact, compiled: DatasetCompilation): List<String> = when (compiled) {
         is DatasetCompilation.Invalid -> compiled.problems
         is DatasetCompilation.Compiled -> of(published, compiled.artifact)
+    } + retyped(published, compiled)
+
+    /**
+     * Why no channel and no application may be pinned to [published] ([of]), and what to do: a rollback publishes its
+     * definition as another version, where that compiles. Publishing the working definition changes no earlier version.
+     */
+    fun unpinnable(published: DatasetArtifact, compiled: DatasetCompilation): List<String> {
+        val problems = of(published, compiled)
+        return if (problems.isEmpty() || compiled is DatasetCompilation.Invalid) problems else problems + SWITCH_BACK
     }
 
     /**
      * Whether [published] may no longer be served, for what [compiled] says of its definition today: it protects less
-     * ([of]), or the definition does not compile for another reason than what is not there for now, a source gone or
-     * under review ([DatasetCompilation.Invalid.absent]), which says nothing of its protection.
+     * or reads a source column of another type ([of]), or the definition does not compile for another reason than what is
+     * not there for now, a source gone or under review ([DatasetCompilation.Invalid.absent]), which says nothing of its
+     * protection.
      */
     fun exposed(published: DatasetArtifact, compiled: DatasetCompilation): Boolean = when (compiled) {
-        is DatasetCompilation.Invalid -> !compiled.absent
-        is DatasetCompilation.Compiled -> of(published, compiled.artifact).isNotEmpty()
+        is DatasetCompilation.Invalid -> !compiled.absent || retyped(published, compiled).isNotEmpty()
+        is DatasetCompilation.Compiled -> of(published, compiled).isNotEmpty()
+    }
+
+    /**
+     * The source columns [published] reads that have another type now than when it was published, `Nullable` included:
+     * ClickHouse casts what a view made for the former type gives, or computes with it, mostly without an error, and
+     * which it does is not guessed. All of a version that does not say which types they had. A column that is not there
+     * now has no type to compare, and fails the view itself.
+     */
+    fun retyped(published: DatasetArtifact, compiled: DatasetCompilation): List<String> {
+        val read = published.sourceColumns ?: return listOf(UNRECORDED)
+        val now = when (compiled) {
+            is DatasetCompilation.Invalid -> compiled.sourceColumns
+            is DatasetCompilation.Compiled -> compiled.artifact.sourceColumns.orEmpty()
+        }.associate { it.name to it.type }
+        return read.filter { column -> now[column.name].let { it != null && it != column.type } }.map {
+            "The source column ${it.name} was ${it.type} when version ${published.version} was published and is " +
+                "${now[it.name]} now."
+        }
     }
 
     /**
@@ -65,6 +93,8 @@ internal object DatasetExposure {
     }
 
     private fun ending(field: DatasetField): String = " AS ${DatasetCompiler.quote(field.name)}"
+
+    private const val SWITCH_BACK = "Switch the dataset back to it (RollbackDataset), and pin the version that gives."
 
     private val SHOWN_BY_TEXT = Regex("^( *)toString\\((.*)\\)(?= AS `[^`]*`$)")
 

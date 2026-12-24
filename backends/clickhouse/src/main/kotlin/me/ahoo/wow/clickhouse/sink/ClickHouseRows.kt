@@ -22,7 +22,6 @@ import me.ahoo.wow.spi.state.StateEventRecord
 import tools.jackson.core.JacksonException
 import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonToken
-import tools.jackson.core.ObjectReadContext
 import tools.jackson.core.ObjectWriteContext
 import tools.jackson.core.StreamWriteFeature
 import tools.jackson.core.json.JsonFactory
@@ -54,7 +53,7 @@ import java.time.format.DateTimeFormatter
  * | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | the operator; empty and false when none |
  * | `events` | each event's `(name, revision, body)`, the body as JSON text; in the history only |
  * | `state`, `schema_fingerprint` | the state as JSON text and its schema's fingerprint; empty without the state |
- * | `state_numbers` | the exact text of each top-level number of the state, which `_state_flat` reads decimals from |
+ * | `state_numbers` | the exact text of each top-level number of the state, which `_state_flat` reads exact numbers from |
  * | `access_as_of` | the version the access attributes are of ([StateEventRecord.accessVersion]); 0 when the record has none |
  * | `access_is_stamp` | false: a commit's row, not an access stamp's ([ClickHouseAccessStamps]); in `_state` only |
  *
@@ -213,7 +212,7 @@ internal object ClickHouseRows {
 
     private fun topLevelNumbersOf(text: String): Map<String, String> {
         val numbers = LinkedHashMap<String, String>()
-        STREAMING_FACTORY.createParser(ObjectReadContext.empty(), text).use { parser ->
+        WowJson.mapper.createParser(text).use { parser ->
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 return emptyMap()
             }
@@ -239,7 +238,7 @@ internal object ClickHouseRows {
     private fun textOf(event: StateEventPayload): String = event.bodyText ?: textOf(event.body)
 
     /** [state]'s state as the codec's text it was made from, or its tree written. */
-    private fun textOf(state: PublishedState): String = state.stateText ?: textOf(state.state)
+    fun textOf(state: PublishedState): String = state.stateText ?: textOf(state.state)
 
     /** Zero-allocation [OutputStream] that counts written bytes. */
     private class CountingOutputStream : OutputStream() {

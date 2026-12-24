@@ -161,14 +161,14 @@ abstract class EventQueryFixtures internal constructor() {
                         "x-wow-sensitive" to mapOf("level" to "display"),
                         "x-wow-mask" to mapOf("keepPrefix" to 1),
                     ),
-                    "amount" to mapOf("type" to "integer"),
+                    "amount" to INT,
                 ),
             ),
             "tck.ItemAdded" to mapOf(
                 "type" to "object",
-                "properties" to mapOf("sku" to mapOf("type" to "string"), "qty" to mapOf("type" to "integer")),
+                "properties" to mapOf("sku" to mapOf("type" to "string"), "qty" to INT),
             ),
-            "tck.OrderPaid" to mapOf("type" to "object", "properties" to mapOf("amount" to mapOf("type" to "integer"))),
+            "tck.OrderPaid" to mapOf("type" to "object", "properties" to mapOf("amount" to INT)),
             // `meta.tag` a string in one, and below a free object in the other (#10159, #10196).
             "tck.ItemLabelled" to mapOf(
                 "type" to "object",
@@ -358,6 +358,9 @@ abstract class EventQueryFixtures internal constructor() {
         const val CONTEXT_SUFFIX = 12
         const val MAX_LIST = 100
         val EVENTS = QueryField("events")
+
+        /** An `Int`, as the build writes its schema. */
+        val INT = mapOf("type" to "integer", "format" to "int32")
 
         /** The body paths only `ItemAdded` declares ([undeclaredStreams]). */
         val SKU = QueryField("body.sku")

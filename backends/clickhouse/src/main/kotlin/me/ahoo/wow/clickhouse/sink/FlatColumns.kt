@@ -16,7 +16,7 @@ package me.ahoo.wow.clickhouse.sink
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.SchemaProperties
 import me.ahoo.wow.manifest.SchemaProperty
-import java.util.Currency
+import java.math.BigDecimal
 
 /**
  * A flat column of the state: its [name], its ClickHouse [type] as `system.columns` reads it, the [expression] it is
@@ -44,17 +44,19 @@ data class FlatColumn(
  * | Schema | Column | Read from |
  * | --- | --- | --- |
  * | `string` (an enum too) | `String` | `JSONExtractString(state, …)` |
- * | `integer` | `Int64` | `JSONExtract(state, …, 'Int64')` |
- * | `number` with `x-wow-decimal` or `x-wow-money` | `Decimal(38, scale)` | `toDecimal128OrZero(state_numbers[…], scale)` |
- * | other `number` | `Float64` | `JSONExtract(state, …, 'Float64')` |
+ * | `integer` of `format` `int32` or `int64` | `Int64` | `JSONExtract(state, …, 'Int64')` |
+ * | other `integer` (`bigint`) | `Int256` | `toInt256OrZero(state_numbers[…])` |
+ * | `number` of `format` `decimal` | `Decimal(76, 38)` | `toDecimal256OrZero(state_numbers[…], 38)` |
+ * | other `number` (a double) | `Float64` | `JSONExtract(state, …, 'Float64')` |
  * | `boolean` | `Bool` | `JSONExtract(state, …, 'Bool')` |
  *
  * A type that admits `null` makes the column `Nullable`; in any other, a property the state's JSON leaves out reads as
- * the type's empty value. A decimal's scale is the keyword's `scale`, else the currency's default digits for a money,
- * else [DEFAULT_SCALE].
+ * the type's empty value.
  *
- * Decimals are read from the record's `state_numbers`, the exact text of each top-level number:
- * ClickHouse's JSON functions parse numbers as `Float64` (`12.30` becomes `12.3`, 27 digits become `1.23e26`).
+ * An exact number's column follows its `format` alone, never the scale it is shown with (`x-wow-decimal`,
+ * `x-wow-money`), and is read from the record's `state_numbers`, the exact text of each top-level number: ClickHouse's
+ * JSON functions parse numbers as `Float64` (27 digits become `1.23e26`). The Sink writes no value its column does not
+ * hold ([HeldNumbers]), so its 0 is a 0, or a property left out.
  *
  * **Its name** is the property's, with the prefix `state_` exactly when the name is Wow's ([isWows]) or would be without
  * the `state_` it starts with: `version` is `state_version`, `state_version` is `state_state_version`, and `state_note`
@@ -62,12 +64,18 @@ data class FlatColumn(
  * column, and two properties never share a name.
  */
 internal object FlatColumns {
-    /** The scale of a decimal that declares none and whose currency, if it is a money, is another field. */
-    const val DEFAULT_SCALE: Int = 18
-    private const val DECIMAL_PRECISION = 38
+    /**
+     * The widest `Decimal`, half of its digits fraction digits: a quotient of `MathContext.DECIMAL128` fits. Of the other
+     * half the Sink fills [DECIMAL_WHOLE_DIGITS]: 2^32 numbers of 29 whole digits add up to less than 2^255 / 10^38.
+     */
+    const val DECIMAL_SCALE: Int = 38
+    const val DECIMAL: String = "Decimal(76, $DECIMAL_SCALE)"
+    const val DECIMAL_WHOLE_DIGITS: Int = 29
+
+    /** The widest signed integer: far wider than what arrives ([HeldNumbers]), so taking more later refills no table. */
+    const val BIG_INTEGER: String = "Int256"
     private const val PREFIX = "state_"
-    private const val DECIMAL = "x-wow-decimal"
-    private const val MONEY = "x-wow-money"
+    private const val FORMAT = "format"
 
     /** What every column Wow adds to `_state` from now on starts with, so that none takes a property's name. */
     private const val WOW_PREFIX = "wow_"
@@ -79,6 +87,16 @@ internal object FlatColumns {
     /** The flat columns of the state [schema] describes, its references into [defs]. */
     fun of(schema: Map<String, Any?>?, defs: Map<String, Any?>): List<FlatColumn> =
         schema?.let { SchemaProperties.of(it, defs) }.orEmpty().mapNotNull(::columnOf)
+
+    /**
+     * Whether a [DECIMAL] column holds [number] with its every digit, and the sum of 2^32 such numbers too. ClickHouse
+     * does not say when it does not: it cuts what is past the scale, reads a number of too many whole digits as 0 or
+     * `NULL`, and wraps a sum past 256 bits around.
+     */
+    fun holds(number: BigDecimal): Boolean {
+        val exact = number.stripTrailingZeros()
+        return exact.scale() <= DECIMAL_SCALE && exact.precision().toLong() - exact.scale() <= DECIMAL_WHOLE_DIGITS
+    }
 
     /** The name of the column of [property]. */
     private fun nameOf(property: String): String {
@@ -94,11 +112,19 @@ internal object FlatColumns {
         val key = ClickHouseSql.literal(property.name)
         val nullable = property.nullable
         val (base, expression) = when (property.scalar) {
-            "number" -> scaleOf(property)?.let { scale -> decimalOf(key, scale, nullable) }
-                ?: extracted(key, "Float64", nullable)
+            "number" -> if (property[FORMAT] == "decimal") {
+                DECIMAL to "toDecimal256${absent(nullable)}(state_numbers[$key], $DECIMAL_SCALE)"
+            } else {
+                extracted(key, "Float64", nullable)
+            }
 
             "string" -> if (nullable) extracted(key, "String", true) else "String" to "JSONExtractString(state, $key)"
-            "integer" -> extracted(key, "Int64", nullable)
+            "integer" -> if (property[FORMAT] in SchemaProperties.LONG_FORMATS) {
+                extracted(key, "Int64", nullable)
+            } else {
+                BIG_INTEGER to "toInt256${absent(nullable)}(state_numbers[$key])"
+            }
+
             "boolean" -> extracted(key, "Bool", nullable)
             else -> return null
         }
@@ -111,25 +137,11 @@ internal object FlatColumns {
         )
     }
 
-    private fun decimalOf(key: String, scale: Int, nullable: Boolean): Pair<String, String> {
-        val function = if (nullable) "toDecimal128OrNull" else "toDecimal128OrZero"
-        return "Decimal($DECIMAL_PRECISION, $scale)" to "$function(state_numbers[$key], $scale)"
-    }
+    /** The end of a parsing function's name: what it reads of a property the state's JSON leaves out. */
+    private fun absent(nullable: Boolean): String = if (nullable) "OrNull" else "OrZero"
 
     private fun extracted(key: String, type: String, nullable: Boolean): Pair<String, String> =
         type to "JSONExtract(state, $key, '${nullableOf(type, nullable)}')"
 
     private fun nullableOf(type: String, nullable: Boolean): String = if (nullable) "Nullable($type)" else type
-
-    /** The scale of the decimal or the money [property] is, as the first of its schemas that says either says it. */
-    private fun scaleOf(property: SchemaProperty): Int? {
-        val semantic = property.saying(DECIMAL, MONEY) ?: return null
-        (semantic[DECIMAL] as? Map<*, *>)?.let { decimal ->
-            return (decimal["scale"] as? Number)?.toInt() ?: DEFAULT_SCALE
-        }
-        val money = semantic[MONEY] as? Map<*, *> ?: return null
-        (money["scale"] as? Number)?.let { return it.toInt() }
-        val currency = money["currency"] as? String ?: return DEFAULT_SCALE
-        return Currency.getInstance(currency).defaultFractionDigits.takeIf { it >= 0 } ?: DEFAULT_SCALE
-    }
 }

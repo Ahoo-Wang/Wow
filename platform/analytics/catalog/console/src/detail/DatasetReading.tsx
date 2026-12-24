@@ -327,7 +327,9 @@ export function DatasetReading({
             t("serving"),
             state.current > 0 ? t("version", { version: state.current }) : null,
           ],
-          // Only a dataset that needs revision may have stopped serving.
+          // A dataset that needs revision may have stopped serving. So may a
+          // published one whose version does not say which types its source
+          // columns had, which nothing here tells yet (#10657).
           ...(state.status === "NEEDS_REVISION"
             ? [
                 [t("stillServing"), yesNo(state.stillServing)] as [

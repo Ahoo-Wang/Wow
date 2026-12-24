@@ -16,7 +16,10 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 
-/** SQL rendering helpers for collection `unnest` (`LEFT ARRAY JOIN`) and pre-aggregated `rollup` subqueries. */
+/**
+ * SQL rendering helpers for collection `unnest` (`LEFT ARRAY JOIN`), pre-aggregated `rollup` subqueries, and the values
+ * an expression computes with.
+ */
 internal object DatasetCompilerSql {
     fun unnestClause(unnest: BoundUnnest, dataset: BoundDataset): String {
         val parentExpr = if (unnest.parentAlias in dataset.unnestsByAlias) {
@@ -32,6 +35,20 @@ internal object DatasetCompilerSql {
         }
         return "LEFT ARRAY JOIN $extract AS ${DatasetCompiler.quote(unnest.alias)}"
     }
+
+    /**
+     * [sql], the text of [expression], as an operator or a function computes with it: a decimal of more than 38 digits
+     * ([DatasetValueTypes.wideScale]) as the double nearest it, as every value the query language computes is.
+     * ClickHouse itself multiplies and divides two such decimals past their 256 bits without an error (10.5 * 2 of
+     * `Decimal(76, 38)`s is -2.16), and turns one into another double than its nearest. Read as JSON, as a state's
+     * number is, its text is the nearest; with an exponent, as the JSON functions read a whole number past 64 bits as 0.
+     */
+    fun value(expression: DatasetExpression, sql: String, dataset: BoundDataset): String =
+        if (DatasetValueTypes.wideScale(expression, dataset) == null) {
+            sql
+        } else {
+            "JSONExtractFloat(concat(toString($sql), 'e0'))"
+        }
 
     fun rollupSource(
         rollup: BoundRollup,

@@ -120,9 +120,17 @@ private fun QueryValueSchema.proves(capability: QueryCapability, kind: Property.
     }
 }
 
-/** The field kinds [capability] needs: the Catalog's strict table ([storageFamilies]) in Elasticsearch kinds. */
+/**
+ * The field kinds [capability] needs: the Catalog's strict table ([storageFamilies]) in Elasticsearch kinds. None for an
+ * integer that may be past a `Long`: no kind holds every one, and an index leaves out the values its field does not
+ * hold (`index.mapping.ignore_malformed`), so a range, a sort or a sum would miss their records without a word.
+ */
 internal fun QueryValueSchema.storageKinds(capability: QueryCapability): List<Set<Property.Kind>> =
-    storageFamilies(capability).map { families -> families.flatMapTo(linkedSetOf()) { it.kinds } }
+    if (bigInteger) {
+        emptyList()
+    } else {
+        storageFamilies(capability).map { families -> families.flatMapTo(linkedSetOf()) { it.kinds } }
+    }
 
 /** The Elasticsearch field kinds that store each storage family. */
 internal val QueryStorageFamily.kinds: Set<Property.Kind>
