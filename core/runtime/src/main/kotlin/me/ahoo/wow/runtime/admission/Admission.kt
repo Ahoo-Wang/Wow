@@ -111,9 +111,9 @@ inline fun <reified C : Any> CommandAction.commandIs(): Boolean = commandIs(C::c
  * that the command is allowed whatever the others say, and there is no abstaining. An authorizer of one concern (the
  * service identities' calls, the commands no caller may forge) allows the actions outside it.
  *
- * A denial is returned, not thrown. An authorizer that throws, or runs out of time, gave no answer: the command does not
- * run, a port answers its caller the failure, and a command a relaying service wrote to the context's topic is retried,
- * then parked ([me.ahoo.wow.runtime.command.CommandIntake]).
+ * A denial is returned, not thrown. An authorizer that throws, or runs out of a time limit of its own, gave no answer:
+ * the command does not run, a port answers its caller the failure, and a command a relaying service wrote to the
+ * context's topic is retried, then parked ([me.ahoo.wow.runtime.command.CommandIntake]).
  *
  * Wow's operational commands ([CommandAction.isOperational]: a context's jobs, an aggregate type's snapshot rebuild,
  * the failure ledger's actions and read) are allowed on the public port and the operator's routes only when one of the

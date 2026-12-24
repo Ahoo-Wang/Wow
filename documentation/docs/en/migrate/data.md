@@ -336,7 +336,7 @@ Once the import is done and the tail follows 9.x, run `compare` and `snapshot`. 
 3. Run `compare` and review the result (step 5). After a full comparison during the dual run, it compares only what changed since, unless it says why it compares in full.
 4. Run `snapshot` (step 6). After a walk during the dual run, it writes only the instances the log changed since.
 5. Activate every V10 node: `POST /wow/node/activate` on its internal port, with `Wow-Service: <the node's service>` and a JSON body naming who activates it and why (`by`, `reason`). The node joins its lease groups and starts its subscriptions, retries and jobs, admitting commands from when it starts to join; the activation ends the write stop. Its subscriptions start reading once the node has started every partition it takes, so the imported history does not slow the activation down: the projections catch up on it afterwards, at most [`wow.subscription.max-catch-ups`](../reference/configuration) (2) partitions of the node at a time, so the commands it admits meanwhile keep the store, and the `subscriptions` health shows their lag until they have. `GET /wow/node/standby` answers a node's status. A node left on standby keeps refusing commands and takes no partition.
-6. Switch traffic to V10, and move every external consumer of 9.x topics to the V10 published streams.
+6. Switch traffic to V10, move every external consumer of 9.x topics to the V10 published streams, and remove `wow.node.standby` from the configuration before scaling out or the next release ([Standby for a migration's cut-over](../operate/topology#standby-for-a-migrations-cut-over)).
 
 ## Roll back
 

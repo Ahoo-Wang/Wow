@@ -87,7 +87,7 @@ export const devStore = new MemoryViewStore({
 });
 ```
 
-`local: true` tells the engine that nobody else reads these views: it shares none, refuses every change of audience, saves a copy without asking who it is for, and offers no link to a saved view. A write the browser refuses, such as a full quota, fails as `UNAVAILABLE`. Tabs do not overwrite each other: the store reads the document again before every write, merges into what another tab stored, and refuses a write another tab has moved past. The ops console keeps its operators' views this way by default (`wow.console.view-store.enabled: false`), until `wow.console.view-store.enabled: true` points it at `view-store-service`.
+`local: true` tells the engine that nobody else reads these views: it shares none, refuses every change of audience, saves a copy without asking who it is for, and offers no link to a saved view. A write the browser refuses, such as a full quota, fails as `UNAVAILABLE`. Tabs do not overwrite each other: the store reads the document again before every write, merges into what another tab stored, and refuses a write another tab has moved past. The ops console keeps its operators' views this way by default (`wow.console.view-store.enabled: false`). Setting `wow.console.view-store.enabled: true` alone only makes the console ask its own origin for `/view-store/**`, which nobody serves until a gateway routes it to `view-store-service` or `wow.console.view-store.upstream-url` enables the server-side relay ([The Ops Service and Console](../../operate/ops-console#work-with-the-console)).
 
 ## On Wow's view store {#wowviewstore-views-on-a-wow-service}
 
