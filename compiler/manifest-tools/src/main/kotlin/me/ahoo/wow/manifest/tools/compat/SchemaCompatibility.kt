@@ -410,6 +410,7 @@ internal class SchemaCompatibility(
             (newProperties.keys - oldProperties.keys - renamedTo).forEach { name ->
                 added("$path.$name", newProperties[name], name in newRequired, unwrapped, name in held)
             }
+            compareFormerNames(path, old, new, oldProperties, newProperties, newRequired)
         }
 
         /** A property's value on both sides; an [event]'s records are not read into one the class computes now. */
@@ -423,7 +424,7 @@ internal class SchemaCompatibility(
 
         /** The [properties] of [new], an [event]'s, that take over a field [required] before, which every record holds. */
         private fun heldBefore(new: Map<String, Any?>, properties: Map<String, Any?>, required: Set<String>) =
-            StoredNames.takenOver(SchemaShapes.parts(new, currentDefs), properties, currentDefs)
+            StoredNames.takenOver(SchemaShapes.parts(new, currentDefs), properties)
                 .filterKeys { event && it in required }.values.toSet()
 
         /**

@@ -105,6 +105,10 @@ internal object HistoryRows {
     private fun told(card: Map<String, Any?>): Manifest = HISTORY
         .def("shop.Card", card)
         .def("shop.Wallet", schema("kind" to mapOf("const" to "wallet"), required = listOf("kind")))
+
+    /** `label`, renamed `title` earlier, whose former name the records still hold. */
+    private val RENAMED = HISTORY.event("label" to null, "title" to STRING, names = readAs("title", "label"))
+
     private val KIND = "kind" to mapOf("const" to "card")
     private val TOLD_CARD = schema(KIND, "number" to STRING, "holder" to STRING, required = listOf("kind", "number"))
     private val CARD_LESS = schema(KIND, "number" to STRING, required = listOf("kind", "number"))
@@ -211,6 +215,20 @@ internal object HistoryRows {
             HISTORY.event("label" to mapOf("type" to "string", "format" to "uuid")),
             "$EVENT.schema.label",
             "format uuid imposed",
+        ),
+        Row(
+            "a required field no longer read from its former name, which its class gives up",
+            HISTORY.event("label" to null, "title" to STRING, required = REQUIRED + "title", names = givenUp("label")),
+            "$EVENT.schema.title",
+            "required field no longer read from 'label' (@JsonAlias): its records stored at revision 2",
+            baseline = RENAMED,
+        ),
+        Row(
+            "a former name held again, in another shape",
+            HISTORY.event("label" to INTEGER, "title" to STRING),
+            "$EVENT.schema.label",
+            REVISED,
+            baseline = RENAMED,
         ),
         Row(
             "a nested value's field made required",
@@ -400,6 +418,61 @@ internal object HistoryRows {
             "@JsonIgnoreProperties(value = [\"note\"], allowGetters = true)",
         ),
         Row(
+            "a field renamed, its former name kept as a computed one",
+            HISTORY.event(
+                "label" to STRING + ("readOnly" to true),
+                "title" to STRING,
+                names = readAs("title", "label"),
+            ),
+            "$EVENT.schema.label",
+            "computes field 'label' now and reads nothing into it",
+        ),
+        Row(
+            "a former name its property lists no more",
+            HISTORY.event("label" to null, "title" to STRING),
+            "$EVENT.schema.label",
+            "@JsonAlias(\"label\") on the property that takes the value over, or @JsonIgnoreProperties(\"label\")",
+            baseline = RENAMED,
+        ),
+        Row(
+            "a former name of a nested value's property, listed no more",
+            HISTORY.def("shop.Line", schema("sku" to STRING, "count" to INT64, required = listOf("sku"))),
+            "$EVENT.schema.line.qty",
+            "@JsonIgnoreProperties(\"qty\")",
+            baseline = HISTORY.def(
+                "shop.Line",
+                schema("sku" to STRING, "count" to INT64, required = listOf("sku")) + readAs("count", "qty"),
+            ),
+        ),
+        Row(
+            "a former name that is computed now",
+            HISTORY.event("label" to STRING + ("readOnly" to true), "title" to STRING),
+            "$EVENT.schema.label",
+            "@JsonIgnoreProperties(value = [\"label\"], allowGetters = true)",
+            baseline = RENAMED,
+        ),
+        Row(
+            "a former name with a dot, listed no more",
+            HISTORY.event("label" to null, "title" to STRING),
+            "$EVENT.schema.label.by",
+            "no path tells a field whose name holds '.', '[' or '{' from one inside another",
+            baseline = HISTORY.event("label" to null, "title" to STRING, names = readAs("title", "label.by")),
+        ),
+        Row(
+            "a former name moved to a property that does not take what was stored",
+            HISTORY.event("label" to null, "title" to STRING, "size" to INTEGER, names = readAs("size", "label")),
+            "$EVENT.schema.label",
+            "size (@JsonAlias) reads the field now, and not every value stored there",
+            baseline = RENAMED,
+        ),
+        Row(
+            "a former name moved to a property the records hold beside it",
+            HISTORY.event("label" to null, "title" to STRING, names = readAs("note", "label")),
+            "$EVENT.schema.label",
+            "records hold 'label' beside 'note'",
+            baseline = RENAMED,
+        ),
+        Row(
             "a field that became computed, of another type",
             HISTORY.event("note" to INTEGER + ("readOnly" to true)),
             "$EVENT.schema.note",
@@ -500,6 +573,20 @@ internal object HistoryRows {
             HISTORY.event("label" to mapOf("type" to "string", "x-wow-class" to "shop.Sku")),
             "$EVENT.schema.label",
             "",
+        ),
+        Row(
+            "a former name its property lists no more, given up by the class",
+            HISTORY.event("label" to null, "title" to STRING, names = givenUp("label")),
+            "$EVENT.schema.label",
+            "",
+            baseline = RENAMED,
+        ),
+        Row(
+            "a former name its property still lists",
+            RENAMED,
+            "$EVENT.schema.label",
+            "",
+            baseline = RENAMED,
         ),
         Row(
             "a string named as a String",

@@ -47,7 +47,7 @@ internal class StoredPlace(
 
     /** The property that reads each name the object takes over ([StoredNames.takenOver]). */
     val takenOver: Map<String, String> by lazy {
-        StoredNames.takenOver(SchemaShapes.parts(resolved, defs), properties, defs)
+        StoredNames.takenOver(SchemaShapes.parts(resolved, defs), properties)
     }
 
     /** Whether the object computes the property [name], which nothing reads back. */

@@ -23,6 +23,7 @@ import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.introspect.BeanPropertyDefinition
+import tools.jackson.databind.util.IgnorePropertiesUtil
 import java.lang.reflect.Member
 import java.lang.reflect.Modifier
 import kotlin.reflect.KMutableProperty
@@ -53,7 +54,9 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  * read any member back, a member's own marks refuse it only where a round trip of an instance shows it lost (#10024).
  *
  * What `@JsonAppend` writes beside the properties is refused as well, where no any-setter reads it: the class's schema
- * then takes any name, so a field it loses could not be told from one it reads (#10338).
+ * then takes any name, so a field it loses could not be told from one it reads (#10338). So is a name one property reads
+ * by its `@JsonAlias` where the class has a property of it, computed or not, gives it up or does not include it: such a
+ * property is written beside the value it would replace, and of the rest Jackson 3.1 reads the value and 3.2 does not.
  *
  * A member assigned after construction is held to the state's check as well (#10001), by a round trip of an instance
  * where the build can make one and with that check's exemptions: one Jackson does not see, one its class's
@@ -91,7 +94,7 @@ internal object UnheldEventMembers {
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
         return model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> Judged(writing, reading, owner).unheld() + appendedOf(owner) }
+            .flatMap { owner -> Judged(writing, reading, owner).let { it.unheld() + it.aliased() } + appendedOf(owner) }
             .map { (type, name, why) -> Found(label, type, name, why) }
             .plus(UnheldStateMembers.unheldOf(label, model, partly = true, warn))
             .distinctBy { it.type to it.name }
@@ -147,6 +150,18 @@ internal object UnheldEventMembers {
             }
             val names = internalNamesOf(member, members, ownDefinitions)
             whyUnheld(member, ownDefinitions, names)?.let { Triple(member.declaring, member.name, it) }
+        }
+
+        /** The names a property lists as its `@JsonAlias` and the object, as its holder has it, does not leave to it. */
+        fun aliased(): List<Triple<Class<*>, String, Why>> {
+            // A computed one also as an unwrapped value writes it in its owner's place: an alias takes no prefix.
+            val own = reads.findProperties().map { it.name } +
+                owner.properties.filter { it.read == null }.map { it.name }
+            val taken = JacksonReads.ignored(reads) + owner.holderReadIgnored + own
+            val included = IgnorePropertiesUtil.combineNamesToInclude(includedNames, owner.holderIncluded)
+            return JacksonReads.aliases(reads).values.flatten()
+                .filter { IgnorePropertiesUtil.shouldIgnore(it, taken, included) }
+                .map { Triple(type.rawClass, it, Why.ALIASED) }
         }
 
         private fun whyUnheld(member: Carried, ownDefinitions: List<BeanPropertyDefinition>, names: Set<String>): Why? {

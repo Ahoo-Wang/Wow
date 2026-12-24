@@ -13,7 +13,6 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.manifest.tools.probe.JacksonReads
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -54,12 +53,12 @@ internal object StoredNames {
 
     /**
      * The property that reads each name an object of [parts] and [properties], its schema's, takes over ([JSON_ALIAS]):
-     * a name one of its own properties reads is that one's, whatever another lists, and one it only computes is not.
+     * a name it has a property of, a computed one too, is that one's, whatever another lists.
      */
-    fun takenOver(parts: List<Map<*, *>>, properties: Map<String, Any?>, defs: Map<String, Any?>): Map<String, String> =
+    fun takenOver(parts: List<Map<*, *>>, properties: Map<String, Any?>): Map<String, String> =
         parts.flatMap { (it[JSON_ALIAS] as? Map<*, *>).orEmpty().entries }
             .filter { (property) -> "$property" in properties }
             .flatMap { (property, names) -> (names as? List<*>).orEmpty().map { "$it" to "$property" } }
-            .filter { (name) -> name !in properties || isReadOnly(properties[name], defs) }
+            .filter { (name) -> name !in properties }
             .toMap()
 }

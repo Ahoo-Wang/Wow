@@ -24,7 +24,9 @@ import tools.jackson.databind.module.SimpleModule
  * of the values an event stored before its class lost the field (#10338), and Jackson leaves it out of every object it
  * reads, a request's as well: a value type that an event and a command share would drop what a caller sends, which is
  * refused without the name. A property the class computes and gives up (`allowGetters`) is one it has: a caller may hand
- * back what it read.
+ * back what it read. So is its type id, which `visible = true` hands to the class, and which it names for having no
+ * property of it. A class that takes any name (`@JsonAnySetter`) still leaves out the ones it gives up: it would keep
+ * the value a caller sends, and store it, where the read of what is stored leaves it out.
  */
 internal object GivenUpNames : ValueDeserializerModifier() {
     val MODULE: SimpleModule = SimpleModule("wow-given-up-names").setDeserializerModifier(this)
@@ -36,8 +38,11 @@ internal object GivenUpNames : ValueDeserializerModifier() {
     ): BeanDeserializerBuilder {
         val ignored = config.getDefaultPropertyIgnorals(beanDesc.beanClass, beanDesc.classInfo)
             ?.findIgnoredForDeserialization().orEmpty()
-        if (ignored.isEmpty()) return builder
-        return Unknown(builder, ignored - beanDesc.get().findProperties().map { it.name }.toSet())
+        if (ignored.isEmpty() || builder.anySetter != null) return builder
+        val typeId = config.annotationIntrospector.findPolymorphicTypeInfo(config, beanDesc.classInfo)
+            ?.takeIf { it.idVisible }?.propertyName
+        val had = beanDesc.get().findProperties().map { it.name } + listOfNotNull(typeId)
+        return Unknown(builder, ignored - had.toSet())
     }
 
     /** [source] with the ignored [names] no longer known to it. */

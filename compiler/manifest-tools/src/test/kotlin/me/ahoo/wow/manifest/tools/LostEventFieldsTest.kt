@@ -14,22 +14,31 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAlias
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.eventFragment
 import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.EventTombstone
 import me.ahoo.wow.manifest.tools.compat.EventTombstones
+import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers.Why
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonPOJOBuilder
 import java.time.ZoneId
 
 data class LostLine(val sku: String, val qty: Int = 1)
@@ -50,6 +59,9 @@ data class LostNoteField(
 
 @JsonIgnoreProperties("note")
 data class LostNoteNamed(val sku: String, val line: LostLine? = null)
+
+@JsonIgnoreProperties("note")
+data class LostNoteRenamedNamed(val sku: String, val remark: String = "", val line: LostLine? = null)
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class LostNoteUnknown(val sku: String, val line: LostLine? = null)
@@ -72,19 +84,82 @@ data class LostNoteCountedNamed(val sku: String, val line: LostLine? = null) {
     val note: Int get() = sku.length
 }
 
-/** Jackson reads a name into the property that lists it, whether the class gives it up or not. */
+data class LostNoteZone(val sku: String, @JsonAlias("note") val remark: ZoneId? = null, val line: LostLine? = null)
+
+/** Renamed, its former name kept for its callers alone: a getter Wow's JSON does not write. */
+data class LostNoteIgnored(val sku: String, @JsonAlias("note") val remark: String = "", val line: LostLine? = null) {
+    @get:JsonIgnore
+    val note: String get() = remark
+}
+
+/** Renamed, its former name kept for the event's readers too. */
+data class LostNoteKept(val sku: String, @JsonAlias("note") val remark: String = "", val line: LostLine? = null) {
+    val note: String get() = remark
+}
+
+interface LostNoted {
+    val remark: String
+    val note: String get() = remark
+}
+
+data class LostNoteInherited(val sku: String, @JsonAlias("note") override val remark: String = "") : LostNoted
+
 @JsonIgnoreProperties("note")
-data class LostNoteBoth(val sku: String, @JsonAlias("note") val remark: ZoneId? = null, val line: LostLine? = null)
+data class LostNoteBoth(val sku: String, @JsonAlias("note") val remark: String = "")
+
+@JsonIncludeProperties("sku", "remark")
+data class LostNoteIncluded(val sku: String, @JsonAlias("note") val remark: String = "")
+data class LostNoteHolding(@field:JsonIgnoreProperties("note") val held: LostPairAlias)
+
+/** Set after construction, through which Jackson reads a name the class computes itself. */
+class LostNoteAssigned(val sku: String) {
+    @JsonAlias("note")
+    var remark: String = ""
+    val note: String get() = "of $remark"
+}
+
+/** Jackson reads a name into the constructor's property that lists it before the class's own of that name. */
+class LostNoteOwn(val sku: String, @JsonAlias("note") val remark: String = "") {
+    var note: String = ""
+}
+
+/** A Java record, which Jackson 3.1 reads no name into that it ignores on an accessor. */
+@JvmRecord
+data class LostNoteRecord(val sku: String, @JsonAlias("note") val remark: String = "") {
+    @JsonIgnore
+    fun getNote() = remark
+}
+
+data class LostNoteLine(val sku: String, @JsonAlias("line_note") val remark: String = "") {
+    val note: String get() = "of $remark"
+}
+
+data class LostNotePrefixed(@JsonUnwrapped(prefix = "line_") val line: LostNoteLine)
+
+/** Read through a builder, which lists no other name. */
+@JsonDeserialize(builder = LostNoteBuilt.Builder::class)
+class LostNoteBuilt(val sku: String, @JsonAlias("note") val remark: String) {
+    @JsonPOJOBuilder(withPrefix = "")
+    class Builder {
+        private var sku = ""
+        private var remark = ""
+        fun sku(value: String) = apply { sku = value }
+        fun remark(value: String) = apply { remark = value }
+        fun build() = LostNoteBuilt(sku, remark)
+    }
+}
 
 data class LostNeed(val sku: String, val note: String)
 data class LostNeedAlias(val sku: String, @JsonAlias("note") val remark: String)
-
-/** Renamed, its former name kept for its readers. */
 data class LostNeedKept(val sku: String, @JsonAlias("note") val remark: String) {
     val note: String get() = remark
 }
 
-/** [LostNeedKept] as a baseline of before #10338 has it, which tells no alias. */
+@JsonIgnoreProperties("note")
+data class LostNeedGiven(val sku: String, val remark: String)
+
+@JsonIgnoreProperties("note")
+data class LostNeedCaption(val sku: String, @JsonAlias("remark") val caption: String)
 data class LostNeedUntold(val sku: String, val remark: String) {
     val note: String get() = remark
 }
@@ -181,7 +256,8 @@ class LostEventFieldsTest {
         LostNoteComputedNamed::class.java to mapOf("x-wow-given-up" to listOf("note")),
         LostNoteAlias::class.java to mapOf("x-wow-json-alias" to mapOf("remark" to listOf("note"))),
         LostNoteField::class.java to mapOf("x-wow-json-alias" to mapOf("remark" to listOf("note"))),
-        LostNeedKept::class.java to mapOf("x-wow-json-alias" to mapOf("remark" to listOf("note"))),
+        LostNoteIgnored::class.java to mapOf("x-wow-json-alias" to mapOf("remark" to listOf("note"))),
+        LostNoteBuilt::class.java to emptyMap(),
     ).map { (type, said) ->
         dynamicTest(type.simpleName) {
             defOf(completed(type), type).filterKeys { it in WORDS }.assert().isEqualTo(said)
@@ -205,7 +281,7 @@ class LostEventFieldsTest {
                 "@JsonIgnoreProperties(value = [\"note\"], allowGetters = true)",
             ),
             Triple(
-                LostNote::class.java to LostNoteBoth::class.java,
+                LostNote::class.java to LostNoteZone::class.java,
                 "note",
                 "remark (@JsonAlias) reads the field now, and not every value stored there",
             ),
@@ -239,20 +315,13 @@ class LostEventFieldsTest {
     @TestFactory
     fun `a field its class names, or that nothing is lost with, should pass`(): List<DynamicTest> = listOf(
         LostNote::class.java to LostNoteNamed::class.java,
-        LostNote::class.java to LostNoteAlias::class.java,
-        LostNote::class.java to LostNoteField::class.java,
         LostNote::class.java to LostNoteComputedNamed::class.java,
         LostNote::class.java to LostNoteLineNamed::class.java,
         LostPaid::class.java to LostPaidNamed::class.java,
         LostPrefixed::class.java to LostPrefixedNamed::class.java,
-        LostPrefixed::class.java to LostPrefixedAlias::class.java,
         LostNote::class.java to LostNoteCountedNamed::class.java,
-        LostNeed::class.java to LostNeedAlias::class.java,
-        LostNeed::class.java to LostNeedKept::class.java,
-        // Read as before: what the class computes under the former name is no loss of this build's, kept or dropped.
-        LostNeedKept::class.java to LostNeedKept::class.java,
-        LostNeedKept::class.java to LostNeedAlias::class.java,
-        LostNeedUntold::class.java to LostNeedKept::class.java,
+        LostNoteAlias::class.java to LostNoteAlias::class.java,
+        LostNoteAlias::class.java to LostNoteRenamedNamed::class.java,
         // Nothing ever read a computed property back.
         LostNoteComputed::class.java to LostNoteGone::class.java,
         LostNoteGone::class.java to LostNote::class.java,
@@ -261,16 +330,73 @@ class LostEventFieldsTest {
         dynamicTest("${before.simpleName} to ${after.simpleName}") { lost(before, after).assert().isEmpty() }
     }
 
+    @TestFactory
+    fun `a field another property takes over should pass, and be read into it`(): List<DynamicTest> = listOf(
+        LostNote("s", note = "gift") to LostNoteAlias("s", remark = "gift"),
+        LostNote("s", note = "gift") to LostNoteField("s", remark = "gift"),
+        LostNote("s", note = "gift") to LostNoteIgnored("s", remark = "gift"),
+        LostNeed("s", note = "gift") to LostNeedAlias("s", remark = "gift"),
+        LostPrefixed(2, LostLine("s", 3)) to LostPrefixedAlias(2, LostLineAlias("s", 3)),
+    ).map { (stored, read) ->
+        dynamicTest("${stored.javaClass.simpleName} to ${read.javaClass.simpleName}") {
+            lost(stored.javaClass, read.javaClass).assert().isEmpty()
+            WowJson.mapper.readValue(WowJson.mapper.writeValueAsString(stored), read.javaClass).assert().isEqualTo(read)
+        }
+    }
+
+    @TestFactory
+    fun `an alias on a name its class has itself, gives up or does not include should fail the build`(): List<DynamicTest> =
+        listOf(
+            LostNoteKept::class.java to "LostNoteKept#note",
+            LostNeedKept::class.java to "LostNeedKept#note",
+            LostNoteInherited::class.java to "LostNoteInherited#note",
+            LostNoteBoth::class.java to "LostNoteBoth#note",
+            LostNoteIncluded::class.java to "LostNoteIncluded#note",
+            LostNoteAssigned::class.java to "LostNoteAssigned#note",
+            LostNoteOwn::class.java to "LostNoteOwn#note",
+            LostNoteRecord::class.java to "LostNoteRecord#note",
+            LostNoteHolding::class.java to "LostPairAlias#note",
+            LostNotePrefixed::class.java to "LostNoteLine#line_note",
+        ).map { (event, at) ->
+            dynamicTest(event.simpleName) {
+                assertThrows<IllegalStateException> { completed(event) }.message.assert()
+                    .contains("(${event.name}): ${event.packageName}.$at (${Why.ALIASED.text})")
+            }
+        }
+
+    @TestFactory
+    fun `a required field no longer read from a former name should be refused, given up or not`(): List<DynamicTest> =
+        listOf(
+            LostNeedGiven::class.java to "remark",
+            // Its value is another property's now, which does not take the former name with it.
+            LostNeedCaption::class.java to "caption",
+        ).map { (after, at) ->
+            dynamicTest(after.simpleName) {
+                val change = lost(LostNeedAlias::class.java, after).single()
+                change.path.substringAfter(".schema.").assert().isEqualTo(at)
+                change.description.assert().contains("required field no longer read from 'note' (@JsonAlias)")
+                val stored = WowJson.mapper.writeValueAsString(LostNeed("s", note = "gift"))
+                WowJson.mapper.readValue(stored, LostNeedAlias::class.java).remark.assert().isEqualTo("gift")
+                assertThrows<JacksonException> { WowJson.mapper.readValue(stored, after) }
+            }
+        }
+
     @Test
-    fun `a value another property takes over is read, and one given up is left out while the property is written`() {
+    fun `a required field should not count as held under a name its class computes`() {
+        val untold = completed(LostNeedUntold::class.java)
+        val alias = "x-wow-json-alias" to mapOf("remark" to listOf("note"))
+        val key = untold.defs.entries.single { it.value == defOf(untold, LostNeedUntold::class.java) }.key
+        val told = untold.copyWith(defs = untold.defs + (key to defOf(untold, LostNeedUntold::class.java) + alias))
+        ManifestCompatibility.compare(completed(LostNeed::class.java), told).unreadable
+            .map { it.path.substringAfter(".schema.") }.assert().containsExactlyInAnyOrder("note", "remark")
+    }
+
+    @Test
+    fun `a value given up is left out while the property is written, and of two values one property reads one is lost`() {
         val stored = WowJson.mapper.writeValueAsString(LostNote("s", note = "gift"))
-        WowJson.mapper.readValue(stored, LostNoteAlias::class.java).remark.assert().isEqualTo("gift")
         WowJson.mapper.readValue(stored, LostNoteNamed::class.java).assert().isEqualTo(LostNoteNamed("s"))
         val computed = WowJson.mapper.readValue(stored, LostNoteComputedNamed::class.java)
         WowJson.mapper.writeValueAsString(computed).assert().contains("\"note\":\"of s\"")
-        val prefixed = WowJson.mapper.writeValueAsString(LostPrefixed(2, LostLine("s", 3)))
-        WowJson.mapper.readValue(prefixed, LostPrefixedAlias::class.java).assert()
-            .isEqualTo(LostPrefixedAlias(2, LostLineAlias("s", 3)))
         // Of two values one property reads, the later one alone is kept.
         val pair = WowJson.mapper.writeValueAsString(LostPair("s", note = "gift", remark = "blue"))
         WowJson.mapper.readValue(pair, LostPairAlias::class.java).assert().isEqualTo(LostPairAlias("s", "blue"))
@@ -295,6 +421,20 @@ class LostEventFieldsTest {
                     .isEqualTo(recorded)
             }
         }
+
+    @Test
+    fun `a former name should be recorded once its property lists it no more, with what that one read`() {
+        val aliased = Baseline.of(completed(LostNoteAlias::class.java), 10)
+        fun recorded(type: Class<*>) = EventTombstones.next(aliased, completed(type)).values.singleOrNull()?.fields
+        recorded(LostNoteAlias::class.java).assert().isNull()
+        recorded(LostNoteRenamedNamed::class.java)!!.mapValues { (_, schema) -> (schema as Map<*, *>)["type"] }.assert()
+            .isEqualTo(mapOf("note" to "string"))
+        // Its own schema, once recorded, says more than the property's that read it.
+        val own = EventTombstone(1, mapOf("note" to mapOf("type" to "string", "maxLength" to 9)))
+        val held = aliased.copy(eventTombstones = mapOf("shop.plan.Noted" to own))
+        EventTombstones.next(held, completed(LostNoteRenamedNamed::class.java)).values.single().fields.assert()
+            .isEqualTo(own.fields)
+    }
 
     private companion object {
         val WORDS = setOf("x-wow-given-up", "x-wow-json-alias")

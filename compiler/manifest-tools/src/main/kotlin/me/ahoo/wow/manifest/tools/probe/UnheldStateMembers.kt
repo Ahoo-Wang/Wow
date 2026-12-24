@@ -72,6 +72,12 @@ internal object UnheldStateMembers {
                 "transient getter, or unpaired @JsonAnyGetter)",
         ),
         APPENDED("written by @JsonAppend and not read back: hold it in a property, or drop it"),
+        ALIASED(
+            "listed in another property's @JsonAlias, while its class has a property of that name, computed or not, " +
+                "gives it up or does not include it, so a value stored under it is left out, or read in place of the " +
+                "property's own: drop the alias, or have the class not name it itself (a getter kept for callers is " +
+                "marked @JsonIgnore)",
+        ),
         UNSEEN("not seen by Jackson (for example a private var or field with no setter/creator reading it back)"),
         UNPROBED(
             "not seen by Jackson: no property of its class reaches it, nor any setter, creator or any-setter of the " +

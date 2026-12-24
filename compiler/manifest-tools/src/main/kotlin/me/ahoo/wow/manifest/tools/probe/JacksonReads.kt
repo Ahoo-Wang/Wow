@@ -61,10 +61,18 @@ internal object JacksonReads {
         mapper.deserializationConfig().getDefaultPropertyIgnorals(description.beanClass, description.classInfo)
             ?.findIgnoredForDeserialization().orEmpty()
 
-    /** The other names Wow's JSON reads each property of [description], one for reading, from (`@JsonAlias`). */
-    fun aliases(description: BeanDescription): Map<String, List<String>> = description.findProperties().filter(::reads)
-        .associate { property -> property.name to property.findAliases().map { it.simpleName } - property.name }
-        .filterValues { it.isNotEmpty() }
+    /**
+     * The other names each property of [description], one for reading, is read from (`@JsonAlias`): none for a class
+     * read through a builder, whose own names count. One the class computes, gives up or does not include is among them,
+     * though Wow's JSON may not read it: [UnheldEventMembers] refuses an event's.
+     */
+    fun aliases(description: BeanDescription, mapper: JsonMapper = WowJson.mapper): Map<String, List<String>> {
+        val config = mapper.deserializationConfig()
+        if (config.annotationIntrospector.findPOJOBuilder(config, description.classInfo) != null) return emptyMap()
+        return description.findProperties().filter(::reads)
+            .associate { property -> property.name to property.findAliases().map { it.simpleName } - property.name }
+            .filterValues { it.isNotEmpty() }
+    }
 
     /** Whether Wow's JSON writes [property], of a description for writing: Jackson leaves it a getter or a field. */
     fun writes(property: BeanPropertyDefinition): Boolean = property.couldSerialize()

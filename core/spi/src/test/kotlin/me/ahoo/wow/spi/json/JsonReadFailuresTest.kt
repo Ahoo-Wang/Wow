@@ -13,8 +13,12 @@
 
 package me.ahoo.wow.spi.json
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.json.JsonReadFailure.Reason
@@ -220,6 +224,43 @@ class JsonReadFailuresTest {
         }
         // What the caller read hands back the computed one.
         reader.readValue<Relabelling>(WowJson.mapper.writeValueAsString(read)).assert().isEqualTo(read)
+    }
+
+    /** A type id handed to the class, which has no property of it and names it, as a class of the domain does. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind", visible = true)
+    @JsonSubTypes(JsonSubTypes.Type(Card::class, name = "card"), JsonSubTypes.Type(Cash::class, name = "cash"))
+    sealed interface Payment
+
+    @JsonIgnoreProperties("kind", "holder")
+    data class Card(val number: String) : Payment
+
+    @JsonIgnoreProperties("kind")
+    data class Cash(val note: String) : Payment
+
+    data class Paying(val pay: Payment)
+
+    @Test
+    fun `a type id a class names as one it has no property of should be read in a request, and no other such name`() {
+        val reader = failures.requestReader.forType(Paying::class.java)
+            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+        listOf(Paying(Card("1")), Paying(Cash("n"))).forEach { paying ->
+            reader.readValue<Paying>(WowJson.mapper.writeValueAsString(paying)).assert().isEqualTo(paying)
+        }
+        val given = """{"pay":{"kind":"card","number":"1","holder":"h"}}"""
+        val failure = assertThrows<JacksonException> { reader.readValue<Paying>(given) }
+        failures.of(WowJson.mapper.readTree(given), Paying::class.java, failure)!!.path.assert().isEqualTo("pay.holder")
+    }
+
+    @JsonIgnoreProperties("note")
+    data class Open(val sku: String, @get:JsonAnyGetter @param:JsonAnySetter val extra: Map<String, Any?> = emptyMap())
+
+    @Test
+    fun `a name a class of any names gives up should not be read from a request, as it is not from the log`() {
+        val given = """{"sku":"s","note":"gift","size":1}"""
+        val read = failures.requestReader.forType(Open::class.java)
+            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue<Open>(given)
+        read.assert().isEqualTo(Open("s", mapOf("size" to 1)))
+        WowJson.mapper.readValue(WowJson.mapper.writeValueAsString(read), Open::class.java).assert().isEqualTo(read)
     }
 
     @Test

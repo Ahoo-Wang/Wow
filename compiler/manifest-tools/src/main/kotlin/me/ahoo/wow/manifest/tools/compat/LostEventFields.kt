@@ -31,11 +31,12 @@ import me.ahoo.wow.manifest.tools.schema.StoredNames
 
 /**
  * The fields the stored records of an event may hold that its class no longer reads, at the same revision (#10338):
- * removed or renamed in place, now computed, or among the other names of an object that closed. Wow's JSON leaves out a
- * name a class does not have, so every state replayed from the log would lose the value without a word. Each is
- * [ChangeKind.UNREADABLE], the ones the baseline already records included ([tombstone]), unless the class that reads
- * the object says what becomes of it ([StoredNames]): another property takes the value over, and reads what was
- * stored, or the class gives it up. Said once on a value type, it holds in every event that holds the type.
+ * removed or renamed in place, now computed, a former name (`@JsonAlias`) no property lists any more, or among the other
+ * names of an object that closed. Wow's JSON leaves out a name a class does not have, so every state replayed from the
+ * log would lose the value without a word. Each is [ChangeKind.UNREADABLE], the ones the baseline already records
+ * included ([tombstone]), unless the class that reads the object says what becomes of it ([StoredNames]): another
+ * property takes the value over, and reads what was stored, or the class gives it up. Said once on a value type, it
+ * holds in every event that holds the type.
  *
  * A property takes one value over: where the records hold two under its names, one is lost ([EventReading.beside]). The
  * baseline's class tells it, so of a field recorded before, nothing does.
@@ -74,6 +75,31 @@ internal fun Changes.lostEventFields(
         .map { (field, at) ->
             ManifestChange(ChangeKind.UNREADABLE, at, field.text(baseline.revision, lost), lostField = true)
         }
+}
+
+/**
+ * What an [event][SchemaCompatibility.Comparison.event]'s records hold under a former name of a property of [old] (`@JsonAlias`), where the property of [new]
+ * that reads the values of that one lists it no more: a [required] one is not in every record then, and a property that
+ * has the name now reads what was written for the other. That the value is lost is [lostEventFields]' to say.
+ */
+internal fun SchemaCompatibility.Comparison.compareFormerNames(
+    path: String,
+    old: Map<String, Any?>,
+    new: Map<String, Any?>,
+    oldProperties: Map<String, Any?>,
+    newProperties: Map<String, Any?>,
+    required: Set<String>,
+) {
+    if (!event) return
+    val now = StoredNames.takenOver(SchemaShapes.parts(new, schemas.currentDefs), newProperties)
+    StoredNames.takenOver(SchemaShapes.parts(old, schemas.baselineDefs), oldProperties).forEach { (name, reader) ->
+        val heir = now[reader] ?: reader
+        if (now[name] == heir) return@forEach
+        if (heir in required) refused("$path.$heir", "required field no longer read from '$name' (@JsonAlias)")
+        if (name in newProperties && !isReadOnly(newProperties[name], schemas.currentDefs)) {
+            compare("$path.$name", oldProperties[reader], newProperties[name], null)
+        }
+    }
 }
 
 /**
@@ -176,15 +202,15 @@ private class EventReading(private val schema: String, private val comparator: S
 
     /**
      * The names an object of [stored], the places of the body that was, held beside another one whose value the same
-     * property reads now. Not one that property read before, nor one the class computes, now as then: of those, the
-     * records read as they did.
+     * property reads now: its own properties', a computed one's too, and the former names of each, which stand for one
+     * value with it.
      */
     fun beside(stored: List<StoredPlace>): List<Lost> = placesTakingOver.flatMap { place ->
         val now = place.value
         now.takenOver.entries.groupBy({ it.value }, { it.key }).flatMap { (property, others) ->
             stored.filter { it.mayBe(now) }.flatMap { was ->
-                val read = others.filterNot { was.takenOver[it] == property || it in now.properties && was.computes(it) }
-                val held = (listOf(property) + read).filter { it in was.properties }
+                val held = (listOf(property) + others).filter { it in was.properties || it in was.takenOver }
+                    .distinctBy { was.takenOver[it] ?: it }
                 held.drop(1).map { name ->
                     val fate = "records hold '$name' beside '${held.first()}', and $property (@JsonAlias) keeps one of " +
                         "the two values, the other lost without a word"
@@ -211,7 +237,6 @@ private class EventReading(private val schema: String, private val comparator: S
         return when {
             // Below a value that is no object any more, which the comparison refused.
             (properties.keys + "").any { isUnder(name, it) } -> emptyList()
-            // Before what the class gives up: Jackson reads a name into the property that lists it all the same.
             reader != null -> takenOver(place, reader, at, key, schema, fields)
             name in place.givenUp -> emptyList()
             place.value.computes(name) ->

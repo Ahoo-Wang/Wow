@@ -34,6 +34,7 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.resolve
+import me.ahoo.wow.manifest.tools.schema.StoredNames
 import java.io.File
 
 /**
@@ -153,7 +154,7 @@ internal object EventTombstones {
      * - carries forward prior tombstones of events kept (or renamed via `@Alias`) at the same revision, including
      *   across a schema generator revision change without comparing schemas of different generator revisions (#8944);
      * - adds newly removed fields (top-level and nested) with their snapshotted schemas and reachable `$defs` when on
-     *   the same schema generator revision;
+     *   the same schema generator revision, and each former name (`@JsonAlias`) its property lists no more;
      * - clears a field's tombstone once the event holds a live non-`readOnly` field at that path again (while keeping
      *   tombstones for any sub-fields that were absent in a re-added object);
      * - clears all tombstones of an event whose revision changed, or that was retired/removed.
@@ -402,17 +403,28 @@ internal object EventTombstones {
     ) {
         val oldProps = objectProperties(old, oldDefs)
         val newProps = objectProperties(new, newDefs)
-        oldProps.forEach { (name, oldProp) ->
+        val reads = { name: String -> name in newProps && !isReadOnly(newProps[name], newDefs) }
+        val remove = { name: String, schema: Any?, known: Boolean ->
             val propPath = join(prefix, name)
+            if (propPath !in fields || !known) fields[propPath] = snapshot(schema, oldDefs, tombstoneDefs)
+            if (name.any { it in PATH_MARKS } && !isTold(schema, oldDefs)) closed[propPath] = Untold.NAME
+        }
+        oldProps.forEach { (name, oldProp) ->
             val computed = isReadOnly(oldProp, oldDefs)
-            if (name !in newProps || isReadOnly(newProps[name], newDefs) && !computed) {
+            if (name !in newProps || !reads(name) && !computed) {
                 // What a removed computed property last was says nothing of a value stored before it was computed.
-                if (propPath !in fields || !computed) fields[propPath] = snapshot(oldProp, oldDefs, tombstoneDefs)
-                if (name.any { it in PATH_MARKS } && !isTold(oldProp, oldDefs)) closed[propPath] = Untold.NAME
+                remove(name, oldProp, computed)
             } else {
+                val propPath = join(prefix, name)
                 recordRemoved(propPath, oldProp, newProps[name], oldDefs, newDefs, fields, tombstoneDefs, closed, seen)
             }
         }
+        // A former name (`@JsonAlias`) its property lists no more: the records may hold it, with a value that property
+        // read, which says less of it than what is recorded.
+        val readNow = StoredNames.takenOver(SchemaShapes.parts(new, newDefs), newProps)
+        StoredNames.takenOver(SchemaShapes.parts(old, oldDefs), oldProps)
+            .filter { (name, reader) -> readNow[name] != reader && !reads(name) }
+            .forEach { (name, reader) -> remove(name, oldProps[reader], true) }
     }
 
     private fun recordRemovedContainers(
