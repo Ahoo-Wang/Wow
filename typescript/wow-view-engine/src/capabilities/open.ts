@@ -324,6 +324,9 @@ function unionAnalysis(
     merged.dateDiffUnits = union(one.dateDiffUnits, other.dateDiffUnits);
   }
   if (one.having || other.having) merged.having = true;
+  if (one.rootGroups !== false && (one.rootGroups || other.rootGroups))
+    merged.rootGroups = true;
+  if (merged.limits === undefined && other.limits) merged.limits = other.limits;
   return merged;
 }
 

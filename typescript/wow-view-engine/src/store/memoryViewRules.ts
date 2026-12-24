@@ -385,3 +385,20 @@ export function checkSeeds(
         `Preferences are seeded at a count ('0', '1', …): those of ${definitionId} are at ${held.revision}.`,
       );
 }
+
+/** Most recent write outcomes kept per replay map for idempotent retries (#9931). */
+const MAX_REPLAY_OUTCOMES = 512;
+
+/** Records a write outcome under `requestId`, evicting the oldest entry past the cap. */
+export function rememberOutcome<T>(
+  map: Map<string, T>,
+  requestId: string,
+  outcome: T,
+): void {
+  map.delete(requestId);
+  map.set(requestId, outcome);
+  if (map.size > MAX_REPLAY_OUTCOMES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}

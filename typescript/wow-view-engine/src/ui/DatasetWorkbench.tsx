@@ -137,6 +137,9 @@ function useSyncDatasetsToSurfaceHost({
           ...(missing.length > 0 ? { missing: missingServices(missing) } : {}),
         }),
     });
+    return () => {
+      surfaceHost.setHostContext({ listDatasets: undefined });
+    };
   }, [surfaceHost, datasets, missing]);
 }
 
