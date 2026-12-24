@@ -103,14 +103,15 @@ class PeerProblem(
     /**
      * Whether this answer says what came of an earlier attempt of its command, sent under the same request id: only one
      * from where the command was handled does (#10749), a [result] past [Stage.ACCEPTED], a 403 too, as the request id is
-     * looked up there. Admission refuses a command before that, at `ACCEPTED`, and an edge, a gateway or a route that
+     * looked up there; so does one of a command a saga derived from it, at whatever hop, as the commit it was derived
+     * from stands. Admission refuses a command before that, at `ACCEPTED`, and an edge, a gateway or a route that
      * threw answers without a result: whatever its status, such an answer speaks of this attempt alone, but for
      * [FrameworkCodes.COMMAND_REQUEST_VOIDED], which says that no attempt commits. A [retry] of the same request leaves
      * the outcome open. The TypeScript client holds the same table of answers (`settled-commands.json`).
      */
     internal val tellsOutcome: Boolean
         get() = code == FrameworkCodes.COMMAND_REQUEST_VOIDED ||
-            (retry != RetryAdvice.SAME_REQUEST && result?.status in ENDED && result?.hop?.stage in HANDLED)
+            (retry != RetryAdvice.SAME_REQUEST && result?.status in ENDED && result?.let(::pastAdmission) == true)
 
     /**
      * Whether a query answered so is run again: a retry may get past it, a query repeating nothing; but a state read
@@ -163,6 +164,10 @@ class PeerProblem(
         /** The ends of a command, and the stages it is handled at, that this client knows: a newer peer's say nothing. */
         private val ENDED = setOf(CommandResult.Status.REJECTED, CommandResult.Status.FAILED)
         private val HANDLED = setOf(Stage.COMMITTED, Stage.HANDLED)
+
+        /** Whether [result] is of a command that was past admission, or of one derived from its commit. */
+        private fun pastAdmission(result: CommandResult): Boolean =
+            result.hop.stage in HANDLED || result.commandId != result.correlationId
 
         /** The problem of the catalog [code] the client's transport met itself, said as [detail], from [cause]. */
         fun of(code: String, detail: String, cause: Throwable): PeerProblem {

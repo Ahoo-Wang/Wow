@@ -444,8 +444,9 @@ data class ForwardCommand(
 
 /**
  * The owner's reply to a [ForwardCommand]: the [result] its execution reached at COMMITTED (a commit, a duplicate,
- * no change, a rejection or a failure), followed by the later hops it [reached] at once (the next
- * HANDLED hop of a command that changed nothing, or of a duplicate whose subscription is past it).
+ * no change, a rejection or a failure), or at ACCEPTED when the owner could not read the body, followed by the later
+ * hops it [reached] at once (the next HANDLED hop of a command that changed nothing, or of a duplicate whose
+ * subscription is past it).
  * Hops reached later are signalled to the wait's origin.
  *
  * A node that does not take the command answers [refused] instead, with one of the [Refusal] codes; the sender then

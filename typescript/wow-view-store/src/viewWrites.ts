@@ -230,13 +230,12 @@ export class ViewWrites {
     try {
       return (await this.host.read(id, signal)).instance;
     } catch (thrown) {
-      if (!(thrown instanceof Failure) || thrown.code === 'UNAVAILABLE')
-        throw thrown;
+      if (!(thrown instanceof Failure)) throw thrown;
       const { cause, detail } = thrown.held();
       throw new ViewStoreError('UNAVAILABLE', thrown.message, {
         cause,
         detail,
-        reachable: true,
+        ...(thrown.reached ? { reachable: true } : {}),
       });
     }
   }

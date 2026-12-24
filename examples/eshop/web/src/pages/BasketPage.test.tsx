@@ -414,6 +414,33 @@ describe("the basket", () => {
         }),
       }),
     ],
+    // The stream's head is out once the command is accepted: what comes after is its last result.
+    [
+      "a stream that ends in a refusal at admission",
+      "wow.command.malformed",
+      {
+        events: [
+          result({
+            status: CommandResultStatus.REJECTED,
+            hop: { stage: Stage.ACCEPTED, context: "eshop-basket" },
+            error: { code: "wow.command.malformed", message: "Not read" },
+          }),
+        ],
+      },
+    ],
+    [
+      "a stream that ends unknown",
+      "wow.command.unknown",
+      {
+        events: [
+          result({
+            status: CommandResultStatus.FAILED,
+            hop: CHECKOUT_TO_PAID[0].hop,
+            error: { code: "wow.command.unknown", message: "Not known" },
+          }),
+        ],
+      },
+    ],
   ])("keeps the request of a lost checkout when %s answers (#10541, #10749)", async (_who, code, answer) => {
     const lost = hops(3)
       .map((event) => `event:${event.hop.stage.toLowerCase()}\ndata:${JSON.stringify(event)}\n\n`)

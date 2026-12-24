@@ -109,6 +109,10 @@ describe('the V10 store reads a failure', () => {
     [403, refusedAt(Stage.COMMITTED, 'wow.aggregate.forbidden'), undefined],
     // Unknown by its code already.
     [503, { code: 'wow.command.unknown' }, undefined],
+    // Nothing took a busy node's, nor a rate limit's, CoSec's among them.
+    [429, { code: 'wow.command.busy' }, true],
+    [429, { code: 'wow.request.rate-limited', retry: 'new-request' }, true],
+    [429, { code: 'TOO_MANY_REQUESTS' }, true],
   ])(
     'says when a %i %j says nothing of an earlier attempt (#10541, #10749)',
     async (status, members, undecided) => {

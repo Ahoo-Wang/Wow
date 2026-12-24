@@ -603,6 +603,7 @@ describe('the V10 WowViewStore', () => {
       [401, { code: 'wow.auth.unauthenticated' }],
       [403, { code: 'BLOCKED' }],
       [404, { code: 'view-store.not-found', retry: 'none' }],
+      [429, { code: 'wow.request.rate-limited', retry: 'new-request' }],
     ])(
       'is unknown, never a refusal, when both reads back are answered %i %j (#10541)',
       async (status, members) => {
@@ -618,9 +619,17 @@ describe('the V10 WowViewStore', () => {
           issue: { code: 'view.write.unavailable.server' },
         });
 
+        // It landed: a refusal of the retry at admission does not end it.
+        const refusal = refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden');
+        fake.failNext(/create-view$/, () =>
+          Response.json(refusal, { status: 403 }),
+        );
+        const refused = await failedWrite(engine.retryWrite(unread.handle));
+        expect(refused.state.kind).toBe('unknown');
+
         // Answered as the duplicate it is: one view, under one request id.
         await engine.retryWrite(unread.handle);
-        expect(creates()).toHaveLength(2);
+        expect(creates()).toHaveLength(3);
         expect(new Set(creates()).size).toBe(1);
         expect((await storeOf().list('boards')).items).toHaveLength(1);
       },
@@ -833,6 +842,26 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
       expect(creates()).toHaveLength(3);
       expect(new Set(creates()).size).toBe(1);
       expect((await storeOf().list('boards')).items).toHaveLength(1);
+    },
+  );
+
+  it.each(['wow.command.busy', 'TOO_MANY_REQUESTS'])(
+    'has the engine take a refusal at admission for the end of a create answered 429 %s, which nothing took (#10749)',
+    async code => {
+      const fake = installFake();
+      const { engine, board } = boardUnsaved(fake);
+      const answerNext = (status: number, members: object) =>
+        fake.failNext(/create-view$/, () => Response.json(members, { status }));
+      answerNext(429, { code });
+      const busy = await failedWrite(engine.save(board));
+      expect(busy.state.kind).toBe('unknown');
+
+      answerNext(403, refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden'));
+      const refused = await failedWrite(engine.retryWrite(busy.handle));
+      expect(refused.state).toMatchObject({
+        kind: 'rejected',
+        issue: { code: 'view.write.forbidden' },
+      });
     },
   );
 

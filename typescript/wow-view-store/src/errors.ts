@@ -154,10 +154,10 @@ export class Failure {
    * What {@link toStoreError} holds, for an error of another code: the
    * request's own failure as `cause`, the problem's code as `detail` (a
    * host tells `view-store.app-required` from `view-store.invalid` by it),
-   * for `UNAVAILABLE` whether the server answered (`reachable`), and for a
-   * refusal whether it says nothing of an earlier attempt of the write
-   * (`undecided`), as wow-client's `settlesCommand` tells: a gateway's, the
-   * door's and one at admission do not.
+   * for `UNAVAILABLE` whether the server answered (`reachable`), and whether
+   * it says nothing of an earlier attempt of the write (`undecided`): for a
+   * refusal as wow-client's `settlesCommand` tells, a gateway's, the door's
+   * and one at admission; for `UNAVAILABLE` a 429, whose attempt nothing took.
    */
   held(): {
     cause: unknown;
@@ -170,11 +170,15 @@ export class Failure {
       cause: this.cause,
       ...(code === undefined ? {} : { detail: { code } }),
     };
-    if (this.code === 'UNAVAILABLE')
-      return this.reached ? { ...held, reachable: true } : held;
-    return settlesCommand(this.rejection ?? this.problem)
-      ? held
-      : { ...held, undecided: true };
+    const unavailable = this.code === 'UNAVAILABLE';
+    const undecided = unavailable
+      ? this.problem?.status === 429
+      : !settlesCommand(this.rejection ?? this.problem);
+    return {
+      ...held,
+      ...(unavailable && this.reached ? { reachable: true } : {}),
+      ...(undecided ? { undecided: true } : {}),
+    };
   }
 }
 

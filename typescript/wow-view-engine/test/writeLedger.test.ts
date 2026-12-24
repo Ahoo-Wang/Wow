@@ -290,6 +290,51 @@ describe('WriteLedger unknown outcomes', () => {
     },
   );
 
+  it('is unknown over a refusal only after an attempt that may have landed, which one nothing took is not (#10749)', async () => {
+    const { ledger, store } = harness();
+    const lost = new ViewStoreError('UNAVAILABLE', 'Timeout');
+    const busy = new ViewStoreError('UNAVAILABLE', 'Too many requests', {
+      reachable: true,
+      undecided: true,
+    });
+    const refused = new ViewStoreError('FORBIDDEN', 'No', { undecided: true });
+    const settled = new ViewStoreError('INVALID', 'Bad title');
+    const intent = 'first-save';
+    const create = { action: 'create', input: mine, intent } as const;
+    /** How a create and its retries end that meet `answers`, one after the other. */
+    const kindsOver = async (...answers: ViewStoreError[]) => {
+      store.create.mockRejectedValueOnce(answers[0]);
+      const { handle, state } = await expectWriteError(
+        ledger.dispatch(create, undefined),
+      );
+      const kinds = [state.kind];
+      for (const answer of answers.slice(1)) {
+        store.create.mockRejectedValueOnce(answer);
+        const again = await expectWriteError(ledger.retryWrite(handle));
+        kinds.push(again.state.kind);
+      }
+      ledger.abandonWrite(handle);
+      return kinds;
+    };
+    expect(await kindsOver(busy, refused)).toEqual(['unknown', 'rejected']);
+    expect(await kindsOver(lost, busy, refused)).toEqual([
+      'unknown',
+      'unknown',
+      'unknown',
+    ]);
+    expect(await kindsOver(busy, lost, refused)).toEqual([
+      'unknown',
+      'unknown',
+      'unknown',
+    ]);
+    // Once an answer settled the lost one, a refusal speaks for the write.
+    expect(await kindsOver(lost, settled, refused)).toEqual([
+      'unknown',
+      'rejected',
+      'rejected',
+    ]);
+  });
+
   it('is refused at once by what is not the store, as nothing came before it', async () => {
     const { ledger, store } = harness();
     const refused = new ViewStoreError('INVALID', 'No', { undecided: true });

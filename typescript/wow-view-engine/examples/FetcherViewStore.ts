@@ -365,6 +365,11 @@ async function toStoreError(error: unknown): Promise<ViewStoreError> {
     case 400:
     case 422:
       return new ViewStoreError('INVALID', response.statusText, undecided);
+    case 429:
+      // A rate limit: nothing took the write, so it leaves none open.
+      return new ViewStoreError('UNAVAILABLE', response.statusText, {
+        undecided: true,
+      });
     default:
       // 5xx and anything unrecognised: reached, outcome unknown.
       return new ViewStoreError('UNAVAILABLE', response.statusText);

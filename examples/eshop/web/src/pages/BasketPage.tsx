@@ -14,9 +14,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
+  FrameworkErrorCodes,
   isWowProblemError,
   requestIdOf,
   settlesCommand,
+  Stage,
 } from "@ahoo-wang/wow-client";
 import { MinusIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import type { BasketItem } from "@/generated/basket/eshop-basket";
@@ -140,7 +142,7 @@ export function BasketPage() {
     let reached: CheckoutProgress | undefined;
     return act(async () => {
       try {
-        await checkout(
+        const { failure } = await checkout(
           clients,
           (next) => {
             reached = next;
@@ -149,6 +151,13 @@ export function BasketPage() {
           signal,
           requestId,
         );
+        // A stream's last result may leave the checkout before unknown too: a
+        // refusal at admission, or one that does not know the outcome itself.
+        if (
+          failure?.hop.stage === Stage.ACCEPTED ||
+          failure?.error?.code === FrameworkErrorCodes.COMMAND_UNKNOWN
+        )
+          setUnknownCheckout(requestId);
       } catch (error) {
         if (signal.aborted) return;
         const sent = requestIdOf(error);

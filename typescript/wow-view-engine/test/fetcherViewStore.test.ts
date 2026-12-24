@@ -507,13 +507,15 @@ describe('FetcherViewStore as the engine sees it', () => {
   });
 
   it.each([
-    [400, {}, 'unknown'],
-    [401, {}, 'unknown'],
-    [409, {}, 'unknown'],
-    [422, { 'Idempotency-Key': 'req-1' }, 'rejected'],
+    ['lost', 400, {}, 'unknown'],
+    ['lost', 401, {}, 'unknown'],
+    ['lost', 409, {}, 'unknown'],
+    ['lost', 422, { 'Idempotency-Key': 'req-1' }, 'rejected'],
+    // Nothing took a 429: the refusal after it speaks for the save.
+    ['rate-limited', 403, {}, 'rejected'],
   ])(
-    'keeps a lost save under its key over a %i with %j: %s (#10749)',
-    async (status, headers, kind) => {
+    'keeps a %s save under its key over a %i with %j: %s (#10749)',
+    async (first, status, headers, kind) => {
       let ids = 0;
       const engine = new ViewEngine({
         resources: resourcesOf([ordersDefinition()], () => testSource()),
@@ -523,7 +525,9 @@ describe('FetcherViewStore as the engine sees it', () => {
       });
       const runtime = await engine.open('orders-1');
       runtime.edit({ pageSize: 50 });
-      fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      if (first === 'lost')
+        fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      else fetchMock.mockResolvedValueOnce(reply({}, { status: 429 }));
       const lost = await failedWrite(engine.save(runtime));
       expect(lost.state.kind).toBe('unknown');
 

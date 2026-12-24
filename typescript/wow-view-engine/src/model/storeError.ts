@@ -80,12 +80,12 @@ export class ViewStoreError extends Error {
    */
   readonly reachable?: true;
   /**
-   * With a refusal of a write (any code but `UNAVAILABLE`): it was given
-   * before the backend looked the request id up, by a gateway in front of it,
-   * by its door (a sign-in that ran out) or by a check at its admission. It
-   * refuses this attempt and says nothing of an earlier one under the same
-   * request id, so a retry of a write whose outcome is unknown leaves it
-   * unknown rather than refused.
+   * What this attempt of a write was answered says nothing of an earlier one
+   * under the same request id: it was refused before the backend looked that
+   * id up, by a gateway in front of it, by its door (a sign-in that ran out) or
+   * by a check at its admission; or, with `UNAVAILABLE`, nothing took it (a
+   * rate limit, a busy node). A retry refused so leaves the write unknown
+   * where an attempt before it may have been carried out.
    */
   readonly undecided?: true;
   /**

@@ -141,7 +141,8 @@ import kotlin.time.Duration.Companion.seconds
  *    takes the receipt, handles the command again: a rejection is decided again, on the state its aggregate's later
  *    commands of the topic were held from unless a commit reached it another way (then it may commit, and sends a
  *    receipt only when the record asked for a commit's), and a commit, which the log holds, is answered as a
- *    duplicate, sending its receipt. A skip drops the receipt: the sender's saga never hears of the command.
+ *    duplicate, sending its receipt, unless admission, which runs before the log is asked, refuses it by now (#10852).
+ *    A skip drops the receipt: the sender's saga never hears of the command.
  *
  * An aggregate type or command type the context does not know is the sender's mistake, or a contract the sender has
  * and this service does not yet: it is not this aggregate's failure, and parking it would hold its
