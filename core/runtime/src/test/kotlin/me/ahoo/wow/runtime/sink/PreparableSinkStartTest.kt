@@ -149,7 +149,7 @@ class PreparableSinkStartTest {
 
                 // Let several checkpoint flush intervals pass: sink saves nothing and parks nothing.
                 delay(80)
-                checkpoints.load(group, SINK_SUB, 0).assert().isNull()
+                checkpoints.loadCheckpoint(group, SINK_SUB, 0).assert().isNull()
                 sink.written.assert().isEmpty()
                 ledger.parked(SubscriptionId("shop", SINK_SUB), AggregateRef(orderType, "t1", "order-1"))
                     .assert()
@@ -161,7 +161,7 @@ class PreparableSinkStartTest {
                 eventually { runtime.paused().none { it.subscription == SINK_SUB } }
                 append(log, orderType, "order-2", 1)
                 eventually { sink.written.map { it.ref.id } == listOf("order-1", "order-2") }
-                eventually { (checkpoints.load(group, SINK_SUB, 0) ?: 0L) >= 4L }
+                eventually { (checkpoints.loadCheckpoint(group, SINK_SUB, 0)?.position ?: 0L) >= 4L }
             } finally {
                 runtime.stop()
             }
@@ -196,7 +196,7 @@ class PreparableSinkStartTest {
             append(log, orderType, "during-down", 1)
             delay(60)
             runtime1.stop()
-            checkpoints.load(group, SINK_SUB, 0).assert().isNull()
+            checkpoints.loadCheckpoint(group, SINK_SUB, 0).assert().isNull()
             sink1.written.assert().isEmpty()
 
             // Second node restarts: still no saved checkpoint, so start: end moves to current frontier (3).
@@ -212,9 +212,9 @@ class PreparableSinkStartTest {
             runtime2.start(setOf(0))
             try {
                 eventually { runtime2.paused().any { it.subscription == SINK_SUB } }
-                checkpoints.load(group, SINK_SUB, 0).assert().isNull()
+                checkpoints.loadCheckpoint(group, SINK_SUB, 0).assert().isNull()
                 sink2.allowPrepare.set(true)
-                eventually { checkpoints.load(group, SINK_SUB, 0) == 3L }
+                eventually { checkpoints.loadCheckpoint(group, SINK_SUB, 0)?.position == 3L }
                 append(log, orderType, "after-start-1", 1)
                 append(log, orderType, "after-start-2", 1)
                 eventually { sink2.written.size == 2 }
@@ -255,14 +255,14 @@ class PreparableSinkStartTest {
                         runtimeB.paused().any { it.subscription == SINK_SUB && it.partition == 1 }
                 }
                 delay(60)
-                checkpoints.load(group, SINK_SUB, 0).assert().isNull()
-                checkpoints.load(group, SINK_SUB, 1).assert().isNull()
+                checkpoints.loadCheckpoint(group, SINK_SUB, 0).assert().isNull()
+                checkpoints.loadCheckpoint(group, SINK_SUB, 1).assert().isNull()
 
                 // Node A prepares first: partition 0 writes while partition 1 stays paused and unsaved.
                 sinkA.allowPrepare.set(true)
                 eventually { sinkA.written.size == p0Orders.size }
                 sinkA.written.map { it.ref.id }.assert().containsExactlyInAnyOrderElementsOf(p0Orders)
-                checkpoints.load(group, SINK_SUB, 1).assert().isNull()
+                checkpoints.loadCheckpoint(group, SINK_SUB, 1).assert().isNull()
                 sinkB.written.assert().isEmpty()
 
                 // Node B prepares next: partition 1 writes every entry without skipping.
@@ -270,8 +270,8 @@ class PreparableSinkStartTest {
                 eventually { sinkB.written.size == p1Orders.size }
                 sinkB.written.map { it.ref.id }.assert().containsExactlyInAnyOrderElementsOf(p1Orders)
                 eventually {
-                    (checkpoints.load(group, SINK_SUB, 0) ?: 0L) > 0L &&
-                        (checkpoints.load(group, SINK_SUB, 1) ?: 0L) > 0L
+                    (checkpoints.loadCheckpoint(group, SINK_SUB, 0)?.position ?: 0L) > 0L &&
+                        (checkpoints.loadCheckpoint(group, SINK_SUB, 1)?.position ?: 0L) > 0L
                 }
             } finally {
                 runtimeA.stop()
@@ -299,13 +299,13 @@ class PreparableSinkStartTest {
         runtime.start(setOf(0))
         try {
             eventually { runtime.paused().any { it.subscription == SINK_SUB } }
-            checkpoints.load(group, SINK_SUB, 0).assert().isNull()
+            checkpoints.loadCheckpoint(group, SINK_SUB, 0).assert().isNull()
 
             // Commits arrive while prepare() is still failing (no restart).
             append(log, orderType, "during-outage-1", 1)
             append(log, orderType, "during-outage-2", 1)
             delay(60)
-            checkpoints.load(group, SINK_SUB, 0).assert().isNull()
+            checkpoints.loadCheckpoint(group, SINK_SUB, 0).assert().isNull()
             sink.written.assert().isEmpty()
 
             // Once prepare() succeeds, the start computed when the partition started (1) is persisted and both
@@ -313,7 +313,7 @@ class PreparableSinkStartTest {
             sink.allowPrepare.set(true)
             eventually { sink.written.size == 2 }
             sink.written.map { it.ref.id }.assert().containsExactlyInAnyOrder("during-outage-1", "during-outage-2")
-            eventually { checkpoints.load(group, SINK_SUB, 0) == 3L }
+            eventually { checkpoints.loadCheckpoint(group, SINK_SUB, 0)?.position == 3L }
         } finally {
             runtime.stop()
         }
@@ -356,7 +356,7 @@ class PreparableSinkStartTest {
         runtime.start(setOf(0))
         try {
             // Wait until the prepared sink has saved its initial checkpoint (0) and joined the shared tail.
-            eventually { checkpoints.load(group, SINK_SUB, 0) == 0L }
+            eventually { checkpoints.loadCheckpoint(group, SINK_SUB, 0)?.position == 0L }
 
             // Trigger a systemic write pause on order-1, then overflow maxInFlight=2 so fanOut detaches the worker
             // and launches catchUp while the partition is already paused on writes.
