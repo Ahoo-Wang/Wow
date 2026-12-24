@@ -25,6 +25,8 @@ import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.cfg.MapperConfig
 import tools.jackson.databind.deser.ValueDeserializerModifier
 import tools.jackson.databind.deser.bean.BeanDeserializer
+import tools.jackson.databind.deser.bean.BeanDeserializerBase
+import tools.jackson.databind.deser.bean.BeanPropertyMap
 import tools.jackson.databind.introspect.Annotated
 import tools.jackson.databind.introspect.AnnotatedClass
 import tools.jackson.databind.introspect.AnnotatedMember
@@ -38,7 +40,8 @@ import tools.jackson.databind.util.NameTransformer
  * class does not have: a class lists it for the stored events that hold it (#10338), and no caller is told by leaving
  * it out. The class keeps its list, so that nothing else takes the value: a `@JsonAnySetter`, or a property under a
  * `@JsonAlias`. A listed name that is a property of the class, read or computed, or of a `@JsonUnwrapped` member, or
- * that holds its type id, stays as Jackson reads it.
+ * that holds its type id, stays as Jackson reads it, and so does one that a property of a superclass has as its
+ * `@JsonAlias`.
  */
 internal object GivenUpNames : SimpleModule("wow-given-up-names") {
     /** Describes a class with every property it has: some of Jackson's minors leave out one it lists as ignored. */
@@ -112,9 +115,12 @@ internal object GivenUpNames : SimpleModule("wow-given-up-names") {
             return if (reader is Refusing && typeId in names) Refusing(reader, names - setOfNotNull(typeId)) else reader
         }
 
-        // Where the property that holds the class lists names of its own.
+        // Where the property that holds the class lists names of its own, or has them read in any case.
         override fun withByNameInclusion(ignorable: Set<String>?, includable: Set<String>?): BeanDeserializer =
             Refusing(super.withByNameInclusion(ignorable, includable), names)
+
+        override fun withBeanProperties(props: BeanPropertyMap): BeanDeserializerBase =
+            Refusing(super.withBeanProperties(props) as BeanDeserializer, names)
 
         // Unwrapped, it is given no name but its own; Jackson unwraps no reader of another class than its own.
         override fun unwrappingDeserializer(

@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
@@ -278,6 +279,10 @@ class JsonReadFailuresTest {
 
     data class Holding(@field:JsonIgnoreProperties("extra") val held: GivingUp)
 
+    data class HoldingAnyCase(
+        @field:JsonFormat(with = [JsonFormat.Feature.ACCEPT_CASE_INSENSITIVE_PROPERTIES]) val held: GivingUp,
+    )
+
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind", visible = true)
     @JsonIgnoreProperties("kind", "note")
     sealed interface Told {
@@ -309,6 +314,7 @@ class JsonReadFailuresTest {
         Triple(UnwrappingGivingUp::class.java, """{"sku":"a","amount":1,"note":"n"}""", "note"),
         Triple(UnwrappingGivenUp::class.java, """{"sku":"a","pay_status":"paid","note":"n"}""", "note"),
         Triple(Holding::class.java, """{"held":{"price":2,"note":"n"}}""", "held.note"),
+        Triple(HoldingAnyCase::class.java, """{"held":{"price":2,"note":"n"}}""", "held.note"),
         Triple(Told::class.java, """{"kind":"card","number":"1","note":"n"}""", "note"),
         Triple(HoldingTold::class.java, """{"pay":{"kind":"card","number":"1","note":"n"}}""", "pay.note"),
         Triple(InheritedGivingUp::class.java, """{"sku":"a","note":"n"}""", "note"),
