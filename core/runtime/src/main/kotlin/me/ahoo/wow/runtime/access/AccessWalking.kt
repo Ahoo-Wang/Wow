@@ -271,10 +271,11 @@ class AccessWalking(
 
     /**
      * One run: claims, then the walks this node leads, for at most an interval; whether one of them is left for this
-     * node to walk on at once, so that its next run comes without waiting an interval.
+     * node to walk on at once, so that its next run comes without waiting an interval. A type whose log store is down
+     * holds back neither the claims nor the walks of the others: the first failure is thrown once they are done.
      */
     suspend fun maintain(): Boolean {
-        claims.refresh()
+        val failures = claims.refresh()
         skips?.refresh()
         val deadline = time.markNow() + options.interval
         var walking = false
@@ -283,11 +284,11 @@ class AccessWalking(
             if (deadline.hasPassedNow()) {
                 break
             }
-            if (!writers.ready(type, walk)) {
-                continue
+            failures.attempt(type) {
+                walking = (writers.ready(type, walk) && walk(type, walk, deadline)) || walking
             }
-            walking = walk(type, walk, deadline) || walking
         }
+        failures.throwFirst()
         return walking
     }
 

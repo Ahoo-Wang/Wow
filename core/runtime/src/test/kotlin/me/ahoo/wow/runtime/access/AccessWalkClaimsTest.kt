@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.runtime.access
 
+import ch.qos.logback.classic.Level
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.testLeaseGroup
 import me.ahoo.wow.spi.access.AccessWalk
 import org.junit.jupiter.api.Test
@@ -65,5 +68,26 @@ class AccessWalkClaimsTest {
         // Completed on its first page, which held nothing: its cursor stays at the start, and it is the same claim.
         claims.recorded(type, AccessWalk("b", mapOf(0 to 3L), completed = true))
         claimed.size.assert().isEqualTo(5)
+    }
+
+    @Test
+    fun `a node of another schema is warned of once a walk of this one is known, not before`(): Unit = runBlocking {
+        val leases = InMemoryLeaseStore()
+        val group = testLeaseGroup("g")
+        val schemas = mapOf(type to "a")
+        val membership = AccessMembership(group, "n-1", schemas, leases, 30.seconds, { "here" })
+        val claims = AccessWalkClaims(schemas, { null }, membership)
+        val other = setOf("${type.name}@${AccessSchema.hashOf("b")}")
+        leases.heartbeat(group.service, "n-2", "n-2", 30.seconds, other, "${group.name}#access")
+        LoggedEvents.of<AccessWalking>().use { logged ->
+            val warnings = { logged.events.count { it.level == Level.WARN } }
+            // A heartbeat looks before the node's first run read a walk.
+            repeat(2) { claims.look().assert().containsExactly(type) }
+            warnings().assert().isEqualTo(0)
+
+            claims.recorded(type, AccessWalk("a", mapOf(0 to 3L), completed = true))
+            repeat(2) { claims.look().assert().containsExactly(type) }
+            warnings().assert().isEqualTo(1)
+        }
     }
 }

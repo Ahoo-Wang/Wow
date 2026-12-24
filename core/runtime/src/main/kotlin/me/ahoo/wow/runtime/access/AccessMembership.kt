@@ -37,7 +37,7 @@ import kotlin.time.TimeSource
  * A run is bounded by the interval, a single store call in it is not.
  *
  * A node that stops leaves its membership to expire, as one that crashed does: it stays a member for two thirds of
- * [ttl] at least, in which every other node looks at the members ([keep]), so each sees one that was up for a moment.
+ * [ttl] at least, in which every other node looks at the members ([keep]) and, as a rule, sees one up for a moment.
  */
 internal class AccessMembership(
     private val group: LeaseGroup,

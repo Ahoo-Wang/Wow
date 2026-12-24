@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.access
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -152,23 +151,22 @@ internal class AccessWalkClaims(
     }
 
     /**
-     * Reads the walk of each type, claiming it for this node's schema as the class says. A walk of this node's schema,
-     * completed or not, is not final while a member of another schema serves the type: that node may append streams of
-     * its schema's attributes. Once a run, or a heartbeat meanwhile ([look]), has seen one, the type stays [pending], and
-     * the first run that sees none left claims the walk again over the log's new heads: a walk still under way stops at
-     * its next page, since the new one covers all it had left. It rests on a node of this schema that saw the other and
-     * still runs then: every node up all the while saw it ([AccessMembership]), and one that starts later reads that
-     * claim: until it is [settled], it reads a completed walk too. So a walk under way is not left to complete first,
-     * though it starts over each time while nodes of another schema keep coming back, and stays [pending]: until it
-     * completed, the crossing would be known to this node alone.
+     * Reads the walk of each type, claiming it for this node's schema as the class says; returns what failed, by type.
      *
-     * A type whose log store fails holds back no other type's claim: the first failure is thrown once all are done.
+     * No node of an older schema is to run once the walk of a newer one has begun. One that does all the same is seen
+     * as a rule, by a run or by a heartbeat meanwhile ([look]): the type stays [pending], and the first run that sees
+     * none left claims the walk again over the log's new heads, also while it is under way. So the walk starts over at
+     * each return, and does not complete while such nodes keep coming.
+     *
+     * That rests on what a node of this schema saw and still knows, so it is not sure. What is sure rests on the log's
+     * record alone: once those nodes are gone, a raised access revision, whose nodes claim the walk in place of the one
+     * recorded ([claim]).
      */
-    suspend fun refresh() {
+    suspend fun refresh(): WalkFailures {
+        val failures = WalkFailures()
         val settles = (since ?: time.markNow().also { since = it }).elapsedNow() >= settling
-        val failed = LinkedHashMap<AggregateType, Exception>()
         schemas.forEach { (type, schema) ->
-            attempt(type, failed) {
+            failures.attempt(type) {
                 if (ownWalk(type)?.completed != true) {
                     claim(type, schema)
                 } else if (unsettled(type)) {
@@ -177,31 +175,13 @@ internal class AccessWalkClaims(
             }
         }
         val mixed = look()
-        crossed.filterKeys { it !in mixed && it !in failed }.forEach { (type, crossing) ->
-            attempt(type, failed) { reclaim(type, crossing) }
+        crossed.filterKeys { it !in mixed }.forEach { (type, crossing) ->
+            failures.attempt(type) { reclaim(type, crossing) }
         }
-        failed.values.firstOrNull()?.let { throw it }
-        if (settles) {
+        if (settles && failures.none) {
             settled = true
         }
-    }
-
-    /** Runs [work] on [type], keeping its failure in [failed]. */
-    private suspend fun attempt(
-        type: AggregateType,
-        failed: MutableMap<AggregateType, Exception>,
-        work: suspend () -> Unit,
-    ) {
-        try {
-            work()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Thrown once the other types are done ([refresh]).
-            failure: Exception,
-        ) {
-            failed[type] = failure
-        }
+        return failures
     }
 
     /**
@@ -219,8 +199,19 @@ internal class AccessWalkClaims(
         }
         mixed.forEach { (type, schema) ->
             val walk = walks[type]
-            if ((walk == null || walk.schema == schema) && crossed.put(type, Crossing(walk?.heads)) == null) {
-                onChanged(type)
+            if (walk == null || walk.schema == schema) {
+                val before = crossed.put(type, Crossing(walk?.heads))
+                if (before == null) {
+                    onChanged(type)
+                }
+                // Once a crossing: when it is first seen with this schema's walk known.
+                if (walk != null && before?.heads == null) {
+                    logger.warn {
+                        "A node of another access schema serves $type, whose walk is recorded for this node's " +
+                            "[$schema]. Nodes of the older schema have to stop and stay away; what to do when one " +
+                            "ran after the walk had begun: $PAGE"
+                    }
+                }
             }
         }
         return mixed.keys
@@ -305,6 +296,9 @@ internal class AccessWalkClaims(
     private companion object {
         /** The walks' own: an operator's filter names it. */
         val logger = KotlinLogging.logger(AccessWalking::class.java.name)
+
+        /** The operations page that says what to do when a node of an older access schema ran. */
+        const val PAGE = "https://wow.ahoo.me/operate/replay#access-attributes"
 
         /** The partitions' frontiers a claim reads at once. */
         const val FRONTIER_READS = 8
