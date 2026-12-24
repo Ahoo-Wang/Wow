@@ -37,13 +37,15 @@ import { drawnChart } from '../analysis/drawnChart.js';
 import { carriedBeside } from '../analysis/askedBeside.js';
 import { hiddenMetrics } from '../analysis/serverLines.js';
 import { foldsSplit } from '../analysis/splitOther.js';
-import type {
-  AnalysisGroup,
-  AnalysisViewConfig,
-  ChartSpec,
-  ChartType,
-  DataViewDefinition,
-  RecordData,
+import {
+  canonicalJson,
+  type AnalysisGroup,
+  type AnalysisMetric,
+  type AnalysisViewConfig,
+  type ChartSpec,
+  type ChartType,
+  type DataViewDefinition,
+  type RecordData,
 } from '../model/index.js';
 import { hasAsked, type ViewRuntime } from '../runtime/index.js';
 import type { AnalysisFieldOption } from './analysisFields.js';
@@ -154,16 +156,18 @@ export interface AnalysisResultController {
 }
 
 /**
- * The draft's aliases, the same arrays while their text is the same: the
- * editor hands fresh ones on every render, and a chart refitted anew each
- * time would redraw (its zoom reset) while a dimension waits for Apply.
+ * The draft's groups and metrics, the same arrays while their content is the
+ * same: the editor may hand fresh ones on a render, and a chart refitted anew
+ * each time would redraw (its zoom reset) while a dimension waits for Apply.
  */
-function useSteadyAliases(aliases: {
-  groups: readonly string[];
-  metrics: readonly string[];
-}): readonly [readonly string[], readonly string[]] {
-  const key = JSON.stringify([aliases.groups, aliases.metrics]);
-  return useMemo(() => JSON.parse(key) as [string[], string[]], [key]);
+function useSteadyShape(
+  analysis: Pick<AnalysisResultInput, 'groups' | 'metrics'>,
+): readonly [readonly AnalysisGroup[], readonly AnalysisMetric[]] {
+  const key = canonicalJson([analysis.groups, analysis.metrics]);
+  return useMemo(
+    () => JSON.parse(key) as [AnalysisGroup[], AnalysisMetric[]],
+    [key],
+  );
 }
 
 /**
@@ -233,7 +237,7 @@ export function useAnalysisResult(
   // or refitted to the shape that ran while a dimension or a metric waits
   // for Apply. The sentences beside the result judge the same chart
   // (`drawnResultIssues`).
-  const [draftGroups, draftMetrics] = useSteadyAliases(analysis.aliases);
+  const [draftGroups, draftMetrics] = useSteadyShape(analysis);
   const chart = useMemo(
     () =>
       question

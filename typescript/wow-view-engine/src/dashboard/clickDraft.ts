@@ -134,6 +134,7 @@ export interface MappingSources {
   groups: readonly PressableGroup[];
   fields: readonly FieldDefinition[] | null;
   own: readonly DashboardField[];
+  timeZone?: string;
 }
 
 /**
@@ -143,10 +144,10 @@ export interface MappingSources {
  */
 export function boardValueSources(
   filter: DashboardField,
-  { groups, fields, own }: MappingSources,
+  { groups, fields, own, timeZone }: MappingSources,
 ): DashboardValueSource[] {
   return [
-    ...boardValueChoices(filter, groups, fields).map(group => ({
+    ...boardValueChoices(filter, groups, fields, timeZone).map(group => ({
       dimension: group.field,
     })),
     ...boardFilterChoices(filter, own).map(field => ({ filter: field.name })),

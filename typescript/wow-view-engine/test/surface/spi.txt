@@ -45,6 +45,7 @@ value analysisScope
 value asksFirst
 value asksForWhole
 value bindingsOf
+value boardFindings
 value boardWidth
 value callerStays
 value choiceOf

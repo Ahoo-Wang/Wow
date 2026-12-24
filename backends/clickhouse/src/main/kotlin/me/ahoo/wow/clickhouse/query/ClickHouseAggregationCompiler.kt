@@ -32,7 +32,6 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryViolation
 import java.math.BigDecimal
-import java.math.RoundingMode
 import java.time.Duration
 
 /**
@@ -258,7 +257,7 @@ internal class ClickHouseAggregationCompiler(
         val condition = metric.filter.takeUnless { it == MatchAllFilter }?.let(filters::compile)
         return when (metric) {
             is AggregationMetric.Count -> condition?.let { "countIf($it)" } ?: "count()"
-            is AggregationMetric.Numeric -> aggregate(metric.function.native(), metric.input(), condition)
+            is AggregationMetric.Numeric -> numeric(metric, condition)
             is AggregationMetric.DistinctCount -> {
                 val input = metric.expression.nativeInput()
                 condition?.let { "uniqExactIf($input, $it)" } ?: "uniqExact($input)"
@@ -273,6 +272,29 @@ internal class ClickHouseAggregationCompiler(
             is AggregationMetric.Derived -> throw QueryExecutionException(
                 "A derived metric is computed by the outer query."
             )
+        }
+    }
+
+    /** The [TypedColumn.wideDecimal] this aggregates, or null. */
+    private fun AggregationMetric.Numeric.wideDecimal(): TypedColumn? =
+        (expression as? AggregationExpression.Field)?.let { filters.columnOf(it.field) }?.takeIf { it.wideDecimal }
+
+    /**
+     * A Numeric [metric], as ClickHouse computes it; but of a column it does not turn into its nearest double
+     * ([TypedColumn.double]), AVG is the exact sum by the count of values, and STDDEV and VARIANCE are of each value's
+     * double.
+     */
+    private fun numeric(metric: AggregationMetric.Numeric, condition: String?): String {
+        val wide = metric.wideDecimal()
+        val function = metric.function
+        return when {
+            wide == null || function in EXACT_FUNCTIONS -> aggregate(function.native(), metric.input(), condition)
+            function == AggregationFunction.AVG -> {
+                val input = metric.input()
+                val values = condition?.let { "countIf(isNotNull($input) AND $it)" } ?: "count($input)"
+                "${wide.double(aggregate("sum", input, condition))} / $values"
+            }
+            else -> aggregate(function.native(), filters.expression(metric.expression), condition)
         }
     }
 
@@ -388,7 +410,8 @@ internal class ClickHouseAggregationCompiler(
             when (val metric = query.metrics[index]) {
                 // A derived metric has no inner column: its arithmetic is inlined.
                 is AggregationMetric.Derived -> derived(metric.expression)
-                else -> "toFloat64(${metricNames[index]})"
+                else -> (metric as? AggregationMetric.Numeric)?.takeIf { it.function in EXACT_FUNCTIONS }
+                    ?.wideDecimal()?.double(metricNames[index]) ?: "toFloat64(${metricNames[index]})"
             }
         }
         is DerivedExpression.Constant -> expression.value.sqlLiteral()
@@ -422,64 +445,23 @@ internal class ClickHouseAggregationCompiler(
 
     /**
      * The metric [alias] [operator] [text], the operand. A floating metric meets the operand's double. An exact metric
-     * meets the number its text spells ([exactHavingOperand], #9037); it holds [ExactKind] (signed integer, `UInt256`,
-     * or a `Decimal` scale), so the operand is first rounded to its scale toward the operator's side: `> 1.5` of a
-     * count is `> 1`, and `>= 1.5` is `>= 2`; an operand no value of the metric equals is equal to none. Rounded, the
-     * operand has the metric's own type and scale: ClickHouse never scales the metric up to compare, which past 76
-     * digits overflows and answers wrong, and a `UInt256` metric compares in `UInt256` rather than `Int256` so values at
-     * or above 2^255 stay exact (#8015).
+     * meets the number its text spells ([exactHavingOperand], #9037), rounded to the digits of its [ExactKind]
+     * ([towards]), so with its own type and scale: a `UInt256` metric compares in `UInt256` rather than `Int256`, so
+     * values at or above 2^255 stay exact (#8015).
      */
     private fun compared(alias: String, operator: ComparisonOperator, text: BigDecimal): String {
         val metric = quoteIdentifier(alias)
         val sign = ClickHouseFilterCompiler.comparison(operator)
-        val operand = text.toDouble()
-        val kind = exactKind(alias) ?: return "$metric $sign ${operand.sqlLiteral()}"
-        val exact = text.exactHavingOperand()
-        val scale = if (kind is ExactKind.Decimal) kind.scale else 0
-        val floor = exact.setScale(scale, RoundingMode.FLOOR)
-        val ceiling = exact.setScale(scale, RoundingMode.CEILING)
-        val held = floor.compareTo(exact) == 0
-        if (kind is ExactKind.UnsignedInt256) {
-            return compareUnsignedInt256(metric, operator, sign, floor, ceiling, held)
-        }
-        return when (operator) {
-            ComparisonOperator.GT, ComparisonOperator.LTE -> "$metric $sign ${floor.exactOperand(operand)}"
-            ComparisonOperator.GTE, ComparisonOperator.LT -> "$metric $sign ${ceiling.exactOperand(operand)}"
-            ComparisonOperator.EQ -> if (held) "$metric $sign ${floor.exactOperand(operand)}" else "0"
-            ComparisonOperator.NE -> if (held) "$metric $sign ${floor.exactOperand(operand)}" else "isNotNull($metric)"
-        }
-    }
-
-    /** Exact HAVING comparison for a `UInt256` metric (range `[0, 2^256 - 1]`). */
-    private fun compareUnsignedInt256(
-        metric: String,
-        operator: ComparisonOperator,
-        sign: String,
-        floor: BigDecimal,
-        ceiling: BigDecimal,
-        held: Boolean,
-    ): String {
-        val bound = when (operator) {
-            ComparisonOperator.GTE, ComparisonOperator.LT -> ceiling
-            else -> floor
-        }
-        if (bound.signum() < 0) {
-            return when (operator) {
-                ComparisonOperator.GT, ComparisonOperator.GTE, ComparisonOperator.NE -> "isNotNull($metric)"
-                ComparisonOperator.LT, ComparisonOperator.LTE, ComparisonOperator.EQ -> "0"
-            }
-        }
-        if (bound.unscaledValue().bitLength() > MAX_BITS) {
-            return when (operator) {
-                ComparisonOperator.LT, ComparisonOperator.LTE, ComparisonOperator.NE -> "isNotNull($metric)"
-                ComparisonOperator.GT, ComparisonOperator.GTE, ComparisonOperator.EQ -> "0"
-            }
-        }
-        val literal = "toUInt256('${bound.toPlainString()}')"
-        return when (operator) {
-            ComparisonOperator.EQ -> if (held) "$metric $sign $literal" else "0"
-            ComparisonOperator.NE -> if (held) "$metric $sign $literal" else "isNotNull($metric)"
-            else -> "$metric $sign $literal"
+        val double = text.toDouble()
+        val kind = exactKind(alias) ?: return "$metric $sign ${double.sqlLiteral()}"
+        val operand = text.exactHavingOperand().towards(operator, if (kind is ExactKind.Decimal) kind.scale else 0)
+            ?: return answered(metric, operator, above = false)
+        if (kind !is ExactKind.UnsignedInt256) return "$metric $sign ${operand.exactOperand(double)}"
+        val beyond = operand.signum() < 0 || operand.unscaledValue().bitLength() > MAX_BITS
+        return if (beyond) {
+            answered(metric, operator, above = operand.signum() > 0)
+        } else {
+            "$metric $sign toUInt256('${operand.toPlainString()}')"
         }
     }
 

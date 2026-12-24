@@ -14,10 +14,11 @@
 import { useId } from 'react';
 import { EqualNotIcon, XIcon } from 'lucide-react';
 import { cn } from 'cn';
-import type {
-  FieldOption,
-  FilterLeaf,
-  FilterOperatorName,
+import {
+  FilterOperators,
+  type FieldOption,
+  type FilterLeaf,
+  type FilterOperatorName,
 } from '../../model/index.js';
 import {
   filterIndexes,
@@ -442,6 +443,7 @@ export function ConditionPill({
               editor={editor}
               kind={field.kind}
               value={leaf.value}
+              edge={leaf.operator === FilterOperators.LTE ? 'end' : undefined}
               // The field's title, as the other three names on this row use:
               // an identifier on screen is a word the interface never says
               // anywhere else.

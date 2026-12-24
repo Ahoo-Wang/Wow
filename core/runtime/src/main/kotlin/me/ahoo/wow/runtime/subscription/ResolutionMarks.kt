@@ -24,16 +24,16 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * ([SubscriptionRuntime.parkedStanding]).
  *
  * Such a read says nothing of what a worker resolved after it: an operator's skip or retry may resolve the entry
- * between the read and the park, which would then hold the aggregate's later entries back by a parking the ledger no
- * longer holds, and complete them unhandled, the checkpoint moving past them (#9781). A read takes a mark first
- * ([begin]); a worker records each parking it resolves while one is open ([resolved]), under its monitor; and a park
- * from the read is dropped, under the same monitor, when that parking was resolved after the read's mark
- * ([resolvedSince]): a parking written after the one resolved is applied. The marks are dropped once no read is
- * open: while reads overlap they are kept, one for each resolution made meanwhile.
+ * between the read and the park, which would then hold the aggregate's next entry back by a parking the ledger no
+ * longer holds, and put it back ([WorkerParkCoordinator.putBack]): what the skip discarded would be handled after all,
+ * and what the retry handled again (#9781). A read takes a mark first ([begin]); a worker records each parking it
+ * resolves while one is open ([resolved]), under its monitor; and a park from the read is dropped, under the same
+ * monitor, when that parking was resolved after the read's mark ([resolvedSince]): a parking written after the one
+ * resolved is applied. The marks are dropped once no read is open: while reads overlap they are kept, one for each
+ * resolution made meanwhile.
  *
  * Only this runtime's own workers' resolutions are marked: one by another node, or by a writer of the ledger alone,
- * is not fenced here. Its park is held by the ledger entry it no longer has, and the due scan replays it
- * ([SubscriptionWorker.replayResolvedElsewhere]).
+ * is not fenced here. Its park is put back so, and replayed ([SubscriptionWorker.replayResolvedElsewhere]).
  *
  * Thread-safe; its lock is taken under a worker's monitor and takes nothing else.
  */

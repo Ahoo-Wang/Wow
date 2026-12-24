@@ -601,4 +601,22 @@ describe('EmbedBaseProps colorMode="host" alignment (#9597)', () => {
     ).toBeNull();
     engine.dispose();
   });
+
+  it('describes an unreachable server as unreachable rather than a server error (#10678)', async () => {
+    const fetcher = {
+      fetch: vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
+    } as unknown as Fetcher;
+
+    const { container } = render(
+      <QuickTable fetcher={fetcher} dataset="retail.sales" />,
+    );
+
+    const alert = await waitFor(() => {
+      const node = container.querySelector('[role="alert"]');
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(alert.textContent).toMatch(/could not be reached|Could not reach/i);
+    expect(alert.textContent).not.toContain('Failed to fetch');
+  });
 });

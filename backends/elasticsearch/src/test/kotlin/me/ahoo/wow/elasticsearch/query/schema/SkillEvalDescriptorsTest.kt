@@ -162,7 +162,7 @@ class SkillEvalDescriptorsTest {
                 snapshot(
                     AggregateType("shop", "cart"),
                     state(
-                        properties = mapOf("status" to string(), "itemCount" to mapOf("type" to "integer")),
+                        properties = mapOf("status" to string(), "itemCount" to mapOf("type" to "integer", INT32)),
                         required = listOf("status", "itemCount"),
                     ),
                     """{ "status": { "type": "keyword" }, "itemCount": { "type": "integer" } }""",
@@ -219,8 +219,8 @@ class SkillEvalDescriptorsTest {
                 "channel" to nullable("string") + ("enum" to listOf("APP", "MINI_PROGRAM", "WEB")),
                 "warehouse" to nullable("string") + (if (drifted) sensitive("display") else emptyMap()),
                 "paidAmount" to nullable("number"),
-                "createdAt" to mapOf("type" to "integer", TEMPORAL),
-                "paidAt" to nullable("integer") + TEMPORAL,
+                "createdAt" to mapOf("type" to "integer", INT64, TEMPORAL),
+                "paidAt" to nullable("integer") + INT64 + TEMPORAL,
                 "buyer" to mapOf(
                     "type" to listOf("object", "null"),
                     "properties" to mapOf(
@@ -237,7 +237,7 @@ class SkillEvalDescriptorsTest {
                         properties = mapOf(
                             "sku" to nullable("string"),
                             "title" to nullable("string"),
-                            "qty" to nullable("integer"),
+                            "qty" to nullable("integer") + INT32,
                         ),
                     ),
                 ),
@@ -393,6 +393,8 @@ class SkillEvalDescriptorsTest {
         const val UNMAPPED_STATE = """"state": { "type": "object", "dynamic": false }"""
         const val UNMAPPED_BODY = """"body": { "type": "object", "dynamic": false }"""
         val TIERS = listOf("T1", "T2", "T3", "T4")
+        val INT32 = "format" to "int32"
+        val INT64 = "format" to "int64"
         val TEMPORAL = "x-wow-temporal" to mapOf("unit" to "milliseconds")
         val SKILLS: Path = Path.of("..", "..", "skills")
         val DESCRIPTOR_BLOCK = Regex("```json\\n(\\{.*?\\n})\\n```", RegexOption.DOT_MATCHES_ALL)

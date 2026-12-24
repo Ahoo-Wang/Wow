@@ -51,7 +51,7 @@ import { narrowDefinition } from '../src/capabilities/index.js';
 import { numericOf, semanticText } from '../src/capabilities/semantic.js';
 import { currencyIssues } from '../src/analysis/currency.js';
 import { rowCurrency } from '../src/analysis/columns.js';
-import { cellText, csvCellText } from '../src/ui/kit/display.js';
+import { cellText, csvCell } from '../src/ui/kit/display.js';
 import { formatNumber } from '../src/runtime/reading/numbers.js';
 import { inRowCurrency } from '../src/ui/kit/currency.js';
 import { analysisCellText } from '../src/ui/analysis/tableColumns.js';
@@ -460,15 +460,15 @@ describe('record views of row-currency money', () => {
       numeric: { type: 'money', scale: 2, currencyField: 'currency' },
       currencyPath: 'currency',
     };
-    expect(csvCellText(1204.5, column, en, EN)).toBe('1204.5');
+    expect(csvCell(1204.5, column, en, EN).text).toBe('1204.5');
     // A format the author wrote stays the file's too.
     expect(
-      csvCellText(
+      csvCell(
         1204.5,
         { numberFormat: { style: 'currency', currency: 'USD' } },
         en,
         EN,
-      ),
+      ).text,
     ).toBe('$1,204.50');
     const text = serializeCsv(
       [{ amount: 1204.5, currency: 'USD' }],
@@ -482,7 +482,7 @@ describe('record views of row-currency money', () => {
         },
       ],
       (value, one) =>
-        one.currencyOf ? String(value) : csvCellText(value, one, en, EN),
+        one.currencyOf ? String(value) : csvCell(value, one, en, EN).text,
     );
     expect(text).toContain('Amount,Amount (currency)\r\n1204.5,USD\r\n');
   });

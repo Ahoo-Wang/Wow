@@ -57,6 +57,7 @@ private fun StringBuilder.render(value: QueryValueSchema) {
     append(",v=").append(value.variant).append(",a=").append(value.aliases).append(",dep=").append(value.deprecated)
     append(",txt=").append(value.text).append(",dn=").append(value.declaredNames?.sorted())
     append(",rm=").append(value.removedNames.sorted())
+    if (value.bigInteger) append(",big")
     value.properties.forEach { (name, child) ->
         append(",p:").append(name).append('=')
         render(child)

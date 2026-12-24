@@ -24,8 +24,7 @@ import type {
 } from './types.js';
 import {
   findSensitiveNestedPaths,
-  isFormPathDeclaredSensitive,
-  isSensitiveFormField,
+  isSensitiveFieldOnForm,
   isSensitivePrefillPathTarget,
 } from './redact.js';
 import {
@@ -191,8 +190,7 @@ function partitionPrefillValues(
         field.visible &&
         !field.readOnly &&
         !field.disabled &&
-        !isSensitiveFormField(field) &&
-        !isFormPathDeclaredSensitive(field.path, snap.sensitivePaths),
+        !isSensitiveFieldOnForm(field, snap.sensitivePaths),
     )
     .map(field => field.path);
   const dirtySet = new Set(snap.dirtyFields);
@@ -232,10 +230,7 @@ function partitionPrefillValues(
       }
       continue;
     }
-    if (
-      isSensitiveFormField(field) ||
-      isFormPathDeclaredSensitive(field.path, snap.sensitivePaths)
-    ) {
+    if (isSensitiveFieldOnForm(field, snap.sensitivePaths)) {
       preRejected.push({
         path,
         reason: 'sensitive',

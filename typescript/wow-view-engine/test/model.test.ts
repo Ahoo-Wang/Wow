@@ -36,15 +36,11 @@ import {
   type ViewInstance,
   type ViewKind,
 } from '../src/index.js';
-import {
-  BUILTIN_FIELD_KIND_IDS,
-  SUMMARY_FUNCTIONS,
-} from '../src/model/field.js';
+import { SUMMARY_FUNCTIONS } from '../src/model/field.js';
 import { CHART_FAMILY } from '../src/model/chart.js';
 import {
   CODE_REVISION,
   VIEW_AUDIENCES,
-  VIEW_SCOPES,
   audienceOf,
   isSystemScope,
   toSummary,
@@ -68,13 +64,9 @@ const filterBase: Pick<DataViewConfigBase, 'filter' | 'filterMode'> = {
 };
 
 describe('model constants', () => {
-  it('describes every view kind, scope and chart type exactly once', () => {
+  it('describes every view kind and chart type exactly once', () => {
     expect(VIEW_KINDS).toEqual(['record', 'analysis', 'dashboard']);
-    expect(VIEW_SCOPES).toEqual(['system', 'shared', 'personal']);
     expect(new Set(CHART_TYPES).size).toBe(CHART_TYPES.length);
-    expect(new Set(BUILTIN_FIELD_KIND_IDS).size).toBe(
-      BUILTIN_FIELD_KIND_IDS.length,
-    );
     expect(SUMMARY_FUNCTIONS).toContain(AggregationFunction.SUM);
   });
 
@@ -154,15 +146,15 @@ describe('model constants', () => {
 describe('scope answers two questions', () => {
   it('puts a system view in front of everyone, never in a group of its own', () => {
     expect(VIEW_AUDIENCES).toEqual(['personal', 'shared']);
-    expect(VIEW_SCOPES.map(audienceOf)).toEqual([
-      'shared',
-      'shared',
-      'personal',
-    ]);
+    expect((['system', 'shared', 'personal'] as const).map(audienceOf)).toEqual(
+      ['shared', 'shared', 'personal'],
+    );
   });
 
   it('names only the system scope as the one a user did not configure', () => {
-    expect(VIEW_SCOPES.filter(isSystemScope)).toEqual(['system']);
+    expect(
+      (['system', 'shared', 'personal'] as const).filter(isSystemScope),
+    ).toEqual(['system']);
   });
 });
 

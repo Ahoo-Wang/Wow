@@ -32,7 +32,6 @@ import { dequal } from 'dequal';
 import {
   filterTypeOf,
   AggregationGroupTypes,
-  FilterOperators,
   type DashboardField,
   type DashboardFilters,
   type DashboardViewConfig,
@@ -43,23 +42,26 @@ import {
   type IssuePath,
   type RecordData,
 } from '../../model/index.js';
+import { issue, type FieldKindRegistry } from '../../filter/index.js';
 import {
-  isDateTimeFilterValue,
-  isReferenceFilterValue,
-  issue,
-  resolveDateTimeRange,
-  type FieldKindRegistry,
-} from '../../filter/index.js';
-import { dayIn } from '../../filter/time.js';
-import { carriedOnto, kept, labelsOf, tree, uncarried } from './carry.js';
+  carriedOnto,
+  filterValueOf,
+  groupTexts,
+  kept,
+  labelsOf,
+  tree,
+  uncarried,
+  within,
+} from './carry.js';
 import { drillGroups, type DrilledGroup } from '../../analysis/index.js';
-import { bucketOf, drillSpan } from '../../analysis/drill.js';
+import { drillSpan } from '../../analysis/drill.js';
 import { groupsOnto } from '../../analysis/drillValue.js';
 import {
   bindingsOf,
   crossFilterChoices,
   defaultFilters,
   fillUrl,
+  filterTakesGroup,
   filterValueIssues,
   filtersOf,
   isViewPanel,
@@ -135,8 +137,8 @@ interface Pressed {
   panel: DashboardViewPanel;
   index: number;
   groups: DrilledGroup[];
-  /** The fields of the panel's view, which name the groups. */
   fields: DataViewRuntime['fields'];
+  timeZone: string;
 }
 
 /**
@@ -219,8 +221,10 @@ export class PanelPresses {
    */
   spanFilters(panelId: string): DashboardField[] {
     const found = this.panelOf(panelId);
-    const ran = this.host.child(panelId)?.getSnapshot().result?.config;
-    if (!found || ran?.kind !== 'analysis' || ran.elements?.length) return [];
+    const child = this.host.child(panelId);
+    const ran = child?.getSnapshot().result?.config;
+    if (!found || !child || ran?.kind !== 'analysis' || ran.elements?.length)
+      return [];
     const dates = ran.groups.filter(
       group => group.type === AggregationGroupTypes.DATE_HISTOGRAM,
     );
@@ -228,11 +232,14 @@ export class PanelPresses {
       filtersOf(this.host.applied()),
       found.panel,
       dates,
+      child.environment.timeZone,
     )
       .map(choice => choice.filter)
       .filter(
         filter =>
-          filterTypeOf(filter.kind) === 'date' && !this.host.held(filter.name),
+          filterTypeOf(filter.kind) === 'date' &&
+          filter.oneDay !== true &&
+          !this.host.held(filter.name),
       );
   }
 
@@ -272,7 +279,9 @@ export class PanelPresses {
         entry.group.field === field &&
         entry.group.type === AggregationGroupTypes.DATE_HISTOGRAM,
     );
-    const value = spanned ? filterValueOf('date', spanned) : null;
+    const value = spanned
+      ? filterValueOf(filter, spanned, child.environment.timeZone)
+      : null;
     if (value === null) return { kind: 'no-value', filter };
     return this.host.press(name, value, panelId).length > 0
       ? { kind: 'no-value', filter }
@@ -431,11 +440,17 @@ export class PanelPresses {
     pressed: Pressed,
   ): FilterValue | null {
     const type = filterTypeOf(filter.kind);
-    const drilled = pressed.groups.find(
-      entry =>
-        entry.group.field === field && takesGroup(type, entry.group.type),
-    );
-    return drilled ? filterValueOf(type, drilled) : null;
+    const drilled =
+      pressed.groups.find(
+        entry =>
+          entry.group.field === field &&
+          filterTakesGroup(filter, entry.group, pressed.timeZone),
+      ) ??
+      pressed.groups.find(
+        entry =>
+          entry.group.field === field && takesGroup(type, entry.group.type),
+      );
+    return drilled ? filterValueOf(filter, drilled, pressed.timeZone) : null;
   }
 
   /** The filter a panel's press sets, and the field it is wired through. */
@@ -475,11 +490,12 @@ export class PanelPresses {
     // board filter narrows (`pressableGroups`): its press is the menu's.
     if (!found || !child || ran?.kind !== 'analysis' || ran.elements?.length)
       return null;
+    const { timeZone } = child.environment;
     const groups = drillGroups(ran, child.fields, this.host.kinds, row, {
-      timeZone: child.environment.timeZone,
+      timeZone,
       labelOf: (remote, id) => child.labels.text(remote, id),
     });
-    return groups ? { ...found, groups, fields: child.fields } : null;
+    return groups ? { ...found, groups, fields: child.fields, timeZone } : null;
   }
 
   /** The group's value in the filter's shape, or `null` for none. */
@@ -497,104 +513,3 @@ export class PanelPresses {
 /** Why a press opens nothing: it would leave behind what it stands under. */
 const notCarried = (at: IssuePath, fields: string): Issue =>
   issue('dashboard.click.scope-not-carried', at, { fields });
-
-/**
- * One dimension's value as the filter holds it (D22 I): a date bucket as
- * the window its conditions already are, a yes-or-no as itself, an id as
- * the one item a reference holds, text and numbers as a list of one — the
- * shape each filter type's operator takes (`filterOperatorOf`). The group
- * of records with no value is none: a filter cannot hold 「空」.
- */
-function filterValueOf(
-  type: ReturnType<typeof filterTypeOf>,
-  drilled: DrilledGroup,
-): FilterValue | null {
-  const [condition] = drilled.conditions;
-  if (!condition || condition.operator === FilterOperators.IS_NULL) return null;
-  const value = drilled.value;
-  switch (type) {
-    case 'date':
-      return condition.value;
-    case 'boolean':
-      return typeof value === 'boolean' ? value : null;
-    case 'id':
-      return isReferenceFilterValue(condition.value)
-        ? condition.value
-        : {
-            items: [{ id: value as string | number, label: String(value) }],
-          };
-    default:
-      return typeof value === 'string' || typeof value === 'number'
-        ? [value]
-        : null;
-  }
-}
-
-/** Whether an absolute date filter value lies inside another in `timeZone` (#7987). */
-function within(
-  inner: FilterValue,
-  outer: FilterValue | undefined,
-  timeZone: string,
-  asDays = false,
-): boolean {
-  const a = absoluteWindow(inner, timeZone);
-  const b = absoluteWindow(outer, timeZone);
-  if (a === null || b === null) return false;
-  if (asDays)
-    return (
-      dayIn(a.iso.from, a.zone) >= dayIn(b.iso.from, b.zone) &&
-      dayIn(a.iso.to, a.zone) <= dayIn(b.iso.to, b.zone)
-    );
-  return a.from >= b.from && a.to <= b.to;
-}
-
-function absoluteWindow(
-  value: FilterValue | undefined,
-  timeZone: string,
-): {
-  from: number;
-  to: number;
-  iso: { from: string; to: string };
-  zone: string;
-} | null {
-  if (!isDateTimeFilterValue(value) || value.type !== 'absolute') return null;
-  // An absolute window reads no clock, so the moment is never asked. A
-  // held one has passed the board's validator, which refuses a zone no
-  // runtime knows before it could be read in it here.
-  const range = resolveDateTimeRange(value, new Date(0), timeZone);
-  const from = Date.parse(range.from);
-  // An open end is no window to lie inside.
-  const to = range.to === undefined ? NaN : Date.parse(range.to);
-  if (Number.isNaN(from) || Number.isNaN(to) || range.to === undefined)
-    return null;
-  return {
-    from,
-    to,
-    iso: { from: range.from, to: range.to },
-    zone: value.timeZone ?? timeZone,
-  };
-}
-
-/**
- * What a URL template's `{{field}}` takes from the group pressed, by the
- * field each dimension buckets: a date bucket as the instant it starts (in
- * the panel's time zone via `bucketOf`), a value as itself; the records with
- * no value as nothing.
- */
-function groupTexts(
-  groups: readonly DrilledGroup[],
-  timeZone: string,
-): Record<string, string> {
-  const texts: Record<string, string> = {};
-  for (const { group, value, conditions } of groups) {
-    // A condition without a value asks for the records that have none.
-    if (group.field === undefined || conditions[0]?.value === null) continue;
-    const instant =
-      group.type === AggregationGroupTypes.DATE_HISTOGRAM
-        ? bucketOf(group, value, { timeZone })?.from
-        : undefined;
-    texts[group.field] =
-      instant === undefined ? String(value) : new Date(instant).toISOString();
-  }
-  return texts;
-}

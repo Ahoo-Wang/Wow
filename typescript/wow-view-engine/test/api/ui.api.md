@@ -2836,6 +2836,7 @@ const enCatalogue: {
     'label.chart.gap.statistic-not-additive': string;
     'label.chart.axis.min-ignored': string;
     'label.chart.axis.max-ignored': string;
+    'label.chart.axis.marks-outside': string;
     'label.chart.log-refused': string;
     'label.chart.reference-outside': string;
     'label.chart.reference-outside.unnamed': string;
@@ -4770,11 +4771,15 @@ type FilterSummaryValue =
 | {
     kind: 'blank';
 }
-/** One value, as the field holds it; `label` when the kind resolved one. */
+/**
+* One value, as the field holds it; `label` when the kind resolved one,
+* and for a date the zone its condition names (see `range`).
+*/
 | {
     kind: 'text';
     value: string | number | boolean;
     label?: string;
+    timeZone?: string;
 }
 /**
 * Several values, and the label the definition gave each one — positional,
@@ -4794,11 +4799,16 @@ type FilterSummaryValue =
 * Two bounds in the field's own units. Both are required: one bound is not
 * a range, it is the condition that actually compiles — an absolute
 * `BETWEEN` with no upper edge compiles to `GTE`, and it says `GTE`.
+*
+* `timeZone` is the zone a date's condition names, when it names one the
+* runtime knows: the query reads the bounds on that clock and the date
+* control shows them on it, so they are read out on it too.
 */
 | {
     kind: 'range';
     from: string | number;
     to: string | number;
+    timeZone?: string;
 }
 /**
 * A distance from the evaluation moment, and what the condition makes of

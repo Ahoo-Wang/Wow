@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
@@ -23,6 +24,8 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
@@ -32,11 +35,14 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode.REFERENCE_ONLY
+import me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
+import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
@@ -57,8 +63,9 @@ import kotlin.time.Duration.Companion.days
 
 /**
  * A dataset that needs revision goes on serving its published version, whose view holds in every row here, only while
- * that version protects no less than its definition would today: what a source protects more now, or reads or scopes
- * otherwise, ends it at once, and a source gone or under review, or a value protected less, does not.
+ * that version protects no less than its definition would today and its source columns have the types they had: what a
+ * source protects more now, or reads or scopes otherwise, or holds in another type, ends it at once, and a source gone or
+ * under review, or a value protected less, does not.
  */
 class DatasetRevisionServingTest {
     private class Row(
@@ -77,10 +84,12 @@ class DatasetRevisionServingTest {
         tenant: String = "tenant",
         reviewed: Boolean = true,
         document: SensitivityLevel? = null,
+        amounts: String = "Decimal(18, 2)",
         columns: (String) -> Boolean = { true },
     ): SourceState = DatasetFixtures.analyst(
         "orders",
-        (ORDERS.columns + SourceColumn("document", "String")).filter { columns(it.name) },
+        (ORDERS.columns + SourceColumn("document", "String")).filter { columns(it.name) }
+            .map { if (it.name == "amount") it.copy(type = amounts) else it },
         tenant = tenant,
         owner = "owner",
         sensitivity = listOf(
@@ -116,6 +125,13 @@ class DatasetRevisionServingTest {
         onSourcing(SourceTableChanged(tableUuid, tableEngine, native))
     }
 
+    /** The members, their schema declaring no value inside their state any more. */
+    private fun undeclaredMembers(): SourceState =
+        DatasetFixtures.members().apply { onSourcing(WowEnrichmentLost(emptyList())) }
+
+    private val exact = mapOf(ORDERS_ID to orders(amounts = WIDE))
+    private val floating = mapOf(ORDERS_ID to orders(amounts = "Float64"))
+    private val nullable = mapOf(ORDERS_ID to orders(amounts = "Nullable(Decimal(18, 2))"))
     private val labelled = DEFINITION.copy(
         columns = DEFINITION.columns + DatasetColumn("label", expression = "upper(r.name)"),
     )
@@ -296,12 +312,22 @@ class DatasetRevisionServingTest {
             measured.copy(filters = emptyList()),
             now = mapOf(ORDERS_ID to orders { it != "amount" }),
         ),
+        Row("a column of another type, marked as before", false, now = mapOf(MEMBERS_ID to nativeMembers())),
+        Row("a filtered number of another type", false, filtered, mapOf(ORDERS_ID to orders()), now = floating),
+        Row("a number that may be null now", false, now = nullable),
         Row(
-            "a value read another way, marked as before",
-            true,
-            retyped = true,
-            now = mapOf(MEMBERS_ID to nativeMembers()),
+            "a number of another type, another source under review",
+            false,
+            before = floating,
+            now = exact + (REGIONS_ID to regions(reviewed = false)),
         ),
+        Row(
+            "a number of another type, a value its source no longer declares beside it",
+            false,
+            before = exact,
+            now = floating + (MEMBERS_ID to undeclaredMembers()),
+        ),
+        Row("a value its source no longer declares", true, now = mapOf(MEMBERS_ID to undeclaredMembers())),
         Row(
             "a shown value unmarked since",
             true,
@@ -347,5 +373,67 @@ class DatasetRevisionServingTest {
                 }
             }
         }
+    }
+
+    /** Which of them the former view reads wrong is not guessed: ClickHouse casts most without an error (#10400). */
+    @TestFactory
+    fun `a source column of another type should end the serving until its type is back or the dataset is published`() =
+        listOf("Float64" to WIDE, WIDE to "Float64", "Int64" to "Nullable(Int64)", "Decimal(9, 2)" to "Decimal(9, 4)")
+            .map { (was, now) -> dynamicTest("$was to $now") { retyped(was, now) } }
+
+    private fun retyped(was: String, now: String) {
+        val catalog = SOURCES.toMutableMap<String, SourceState?>()
+        fun becomes(type: String) = catalog.put(ORDERS_ID, orders(amounts = type))
+        val problem = "The source column $ORDERS_ID/amount was $was when version 1 was published and is $now now."
+        becomes(was)
+        aggregateSpec(
+            datasetModel(
+                datasetSources = DatasetSources { catalog[it] },
+                knownAggregates = KnownAggregates { _, _ -> false },
+                datasetWarehouse = MemoryDatasetWarehouse(),
+                datasetPolicy = DatasetPolicy(database = "bi", retention = 7.days),
+            ),
+            id = "shop.orders",
+            tenantId = AnalyticsCatalogContext.TENANT_ID,
+        ) {
+            givenCommands(DraftDataset("shop", "orders", DEFINITION), PublishDataset)
+            whenCommand(PublishDataset) { expectUnchanged() }
+            becomes(now)
+            // The view's own columns are the same: only what it reads is of another type.
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetNeedsRevision::class)
+                expectState {
+                    problems.first().assert().isEqualTo("$problem $PUBLISH_AGAIN")
+                    serving().assert().isNull()
+                }
+            }
+            whenCommand(RecompileDataset) { expectUnchanged() }
+            becomes(was)
+            whenCommand(RecompileDataset) {
+                expectEvents(DatasetRevisionCleared(1))
+                expectState { serving()!!.version.assert().isEqualTo(1) }
+            }
+            becomes(now)
+            whenCommand(PublishDataset) {
+                expectEventTypes(DatasetPublished::class)
+                expectState { serving()!!.version.assert().isEqualTo(2) }
+            }
+            whenCommand(RecompileDataset) { expectUnchanged() }
+            // Published again already, and the first version is refused all the same: what it says to do is what works.
+            whenCommand(PromoteDatasetChannel("canary", 1)) {
+                expectRejected(DatasetRejections.DEFINITION_INVALID) {
+                    message.assert().contains("$problem Switch the dataset back to it").doesNotContain(PUBLISH_AGAIN)
+                }
+            }
+            whenCommand(RollbackDataset(1)) {
+                expectEventTypes(DatasetPublished::class)
+                expectState { serving()!!.version.assert().isEqualTo(3) }
+            }
+            whenCommand(PromoteDatasetChannel("canary", 3)) { expectEventTypes(DatasetChannelPromoted::class) }
+        }
+    }
+
+    private companion object {
+        const val WIDE = "Decimal(76, 38)"
     }
 }

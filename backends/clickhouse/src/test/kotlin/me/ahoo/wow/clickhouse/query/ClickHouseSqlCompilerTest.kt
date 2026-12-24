@@ -99,17 +99,25 @@ class ClickHouseSqlCompilerTest {
         where(EqualFilter(PAID, true)).assert().isEqualTo("`paid` = {p0:Bool}")
         where(NotEqualFilter(CITY, "x")).assert().isEqualTo("`city` != {p0:String}")
         where(NotEqualFilter(NOTE, "x")).assert().isEqualTo("(`note` != {p0:String} OR isNull(`note`))")
-        // A number is bound as it was given, never narrowed to its column's width or scale (#6321).
-        statement(GreaterThanFilter(AMOUNT, BigDecimal("1.255"))).let {
-            it.sql.assert().isEqualTo("`amount` > {p0:Decimal(76, 3)}")
-            it.parameters["p0"].assert().isEqualTo("1.255")
+        // A number compares as it was given (#6321): what is at least 1.255 is at least 1.26 of the column's cents.
+        statement(GreaterThanOrEqualFilter(AMOUNT, BigDecimal("1.255"))).let {
+            it.sql.assert().isEqualTo("`amount` >= {p0:Decimal(18, 2)}")
+            it.parameters["p0"].assert().isEqualTo("1.26")
         }
         statement(GreaterThanFilter(AMOUNT, 2)).parameters["p0"].assert().isEqualTo("2")
-        // In the column's own type while that holds it, so a key's index is kept; widened only past it.
+        val between = BigDecimal("1.255")
+        where(InFilter(AMOUNT, listOf(between, 2))).assert().isEqualTo("`amount` IN ({p0:Decimal(18, 2)})")
+        where(InFilter(AMOUNT, listOf(between))).assert().isEqualTo("0")
+        where(NotInFilter(AMOUNT, listOf(between))).assert().isEqualTo("isNotNull(`amount`)")
+        // The column widens for an operand of more whole digits, which ClickHouse fails to turn into its type.
+        where(InFilter(AMOUNT, listOf(2, BigDecimal("1e16")))).assert()
+            .isEqualTo("toDecimal256(`amount`, 2) IN ({p0:Decimal(18, 2)}, {p1:Decimal(76, 2)})")
+        // In the column's own type, so a key's index is kept.
         where(GreaterThanFilter(AMOUNT, 2)).assert().isEqualTo("`amount` > {p0:Decimal(18, 2)}")
         where(GreaterThanOrEqualFilter(QUANTITY, 1)).assert().isEqualTo("`quantity` >= {p0:Int256}")
         where(LessThanOrEqualFilter(QUANTITY, 1)).assert().isEqualTo("`quantity` <= {p0:Int256}")
-        where(BetweenFilter(QUANTITY, 1, 2)).assert().isEqualTo("`quantity` BETWEEN {p0:Int256} AND {p1:Int256}")
+        where(BetweenFilter(QUANTITY, 1, 2)).assert()
+            .isEqualTo("(`quantity` >= {p0:Int256} AND `quantity` <= {p1:Int256})")
         where(InFilter(CITY, listOf("a", "b"))).assert().isEqualTo("`city` IN ({p0:String}, {p1:String})")
         where(NotInFilter(CITY, listOf("a"))).assert().isEqualTo("`city` NOT IN ({p0:String})")
         where(NotInFilter(NOTE, listOf("a"))).assert().isEqualTo("(`note` NOT IN ({p0:String}) OR isNull(`note`))")

@@ -226,11 +226,12 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
                 ref: AggregateRef,
                 partition: Int,
                 parking: Long?,
+                revision: Long?,
             ): ParkedAggregate? {
                 if (failResolve.get()) {
                     error("crashed before resolve")
                 }
-                return innerLedger.resolve(subscription, ref, partition, parking)
+                return innerLedger.resolve(subscription, ref, partition, parking, revision)
             }
         }
         val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(ledger = ledger) }
@@ -323,7 +324,7 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
     }
 
     @Test
-    fun `a replay of a parking resolved elsewhere advances no ledger entry after an unrecorded command (#7816)`():
+    fun `a replay of a parking resolved elsewhere moves the one put back past an unrecorded command (#7816)`():
         Unit = runBlocking {
         val innerLedger = stockBackends.backends(STOCK).ledger
         val reparks = AtomicInteger()
@@ -355,11 +356,11 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         restock("c-s")
         eventually { handled(node) == 3L }
 
-        // Resolved elsewhere, then replayed via retry(): c-r is rejected (unrecorded), c-s commits, no ledger write.
+        // Resolved elsewhere, then put back and replayed via retry(): c-r is rejected (unrecorded), c-s commits.
         items.failCommand = null
         innerLedger.resolveAnywhere(intakeId, ref)
         node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
-        reparks.get().assert().isEqualTo(0)
+        reparks.get().assert().isEqualTo(1)
         innerLedger.parked(intakeId, ref).assert().isNull()
         requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
     }
@@ -406,11 +407,12 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
                     ref: AggregateRef,
                     partition: Int,
                     parking: Long?,
+                    revision: Long?,
                 ): ParkedAggregate? {
                     if (failResolve.get()) {
                         error("crashed before resolve")
                     }
-                    return innerLedger.resolve(subscription, ref, partition, parking)
+                    return innerLedger.resolve(subscription, ref, partition, parking, revision)
                 }
             }
             val backends = BackendFactory { context ->

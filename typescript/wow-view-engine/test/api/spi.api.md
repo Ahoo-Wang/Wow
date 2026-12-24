@@ -526,6 +526,12 @@ interface AxisSpec {
 export function bindingsOf(panel: DashboardViewPanel): PanelBinding[];
 
 // @public
+export function boardFindings(state: {
+    issues: readonly Issue[];
+    panels: readonly Pick<DashboardPanelState, 'issues'>[];
+}): Issue[];
+
+// @public
 export function boardWidth(config: {
     width?: unknown;
 }): DashboardWidth;
@@ -889,6 +895,18 @@ type DashboardContentPanel = DashboardPanelBase & ({
 });
 
 // @public
+interface DashboardDefinition {
+    // (undocumented)
+    id: string;
+    // (undocumented)
+    kind: 'dashboard';
+    // (undocumented)
+    title: string;
+    // (undocumented)
+    views?: SystemView[];
+}
+
+// @public
 interface DashboardField {
     default?: FilterValue;
     kind: FieldKindId;
@@ -927,6 +945,23 @@ interface DashboardPanelBase {
     tab?: string;
     // (undocumented)
     title?: string;
+}
+
+// @public
+interface DashboardPanelState {
+    click: PanelClick | null;
+    clickFinding: Issue | null;
+    fields: readonly FieldDefinition[];
+    grouping: PanelGrouping;
+    // (undocumented)
+    id: string;
+    issues: Issue[];
+    // (undocumented)
+    panel: DashboardPanel;
+    reach: Readonly<Record<string, FilterReach>>;
+    runtime: ViewRuntime<DataViewConfig> | null;
+    tab: string | null;
+    waiting: boolean;
 }
 
 // @public
@@ -1060,6 +1095,9 @@ interface DefinitionDescribed {
     open?: OpenCapabilities;
     version: string;
 }
+
+// @public
+type DefinitionFor<C extends ViewConfig> = C extends DashboardViewConfig ? DashboardDefinition : DataViewDefinition;
 
 // @public
 interface DefinitionNarrowing {
@@ -1463,6 +1501,16 @@ type FilterNode = FilterGroup | FilterLeaf;
 type FilterOperatorName = FilterOperator;
 
 // @public
+type FilterReach = {
+    wired: true;
+    field: string;
+    auto: boolean;
+} | {
+    wired: false;
+    why: 'no-field' | 'unwired';
+};
+
+// @public
 export function filtersOf(config: DashboardViewConfig): DashboardField[];
 
 // @public
@@ -1499,11 +1547,15 @@ type FilterSummaryValue =
 | {
     kind: 'blank';
 }
-/** One value, as the field holds it; `label` when the kind resolved one. */
+/**
+* One value, as the field holds it; `label` when the kind resolved one,
+* and for a date the zone its condition names (see `range`).
+*/
 | {
     kind: 'text';
     value: string | number | boolean;
     label?: string;
+    timeZone?: string;
 }
 /**
 * Several values, and the label the definition gave each one — positional,
@@ -1523,11 +1575,16 @@ type FilterSummaryValue =
 * Two bounds in the field's own units. Both are required: one bound is not
 * a range, it is the condition that actually compiles — an absolute
 * `BETWEEN` with no upper edge compiles to `GTE`, and it says `GTE`.
+*
+* `timeZone` is the zone a date's condition names, when it names one the
+* runtime knows: the query reads the bounds on that clock and the date
+* control shows them on it, so they are read out on it too.
 */
 | {
     kind: 'range';
     from: string | number;
     to: string | number;
+    timeZone?: string;
 }
 /**
 * A distance from the evaluation moment, and what the condition makes of
@@ -2046,6 +2103,19 @@ interface OpenCapabilities {
 export function operatorsOf(field: FieldDefinition, kind: FieldKind): FilterOperatorName[];
 
 // @public
+interface OptionSource {
+    resolve(ids: (string | number)[], options?: SourceOptions): Promise<FieldOption[]>;
+    // (undocumented)
+    search(input: {
+        query: string;
+        cursor?: string;
+    }, options?: SourceOptions): Promise<{
+        items: FieldOption[];
+        nextCursor: string | null;
+    }>;
+}
+
+// @public
 interface OwnedView {
     // (undocumented)
     config: AnalysisViewConfig;
@@ -2121,6 +2191,9 @@ type PanelClick =
     kind: 'url';
     url: string;
 };
+
+// @public
+type PanelGrouping = 'taken' | 'kept' | null;
 
 // @public
 interface PanelLayout {
@@ -2268,6 +2341,9 @@ type QueryOperation = 'query' | 'summaries' | 'totals' | 'split' | 'record' | 'k
 export type QueryReadOperation = Exclude<QueryOperation, 'labels'>;
 
 // @public
+type QueryStatus = 'idle' | 'loading' | 'success' | 'error';
+
+// @public
 interface RadarData {
     metrics: string[];
     omitted: number;
@@ -2285,6 +2361,12 @@ interface RadarSpec {
 // @public
 export function readInstant(value: unknown,
 unit?: EpochTimeUnit): DateInstant | undefined;
+
+// @public
+interface ReadOptions {
+    // (undocumented)
+    readonly signal?: AbortSignal;
+}
 
 // @public
 interface RecordAction {
@@ -2935,7 +3017,27 @@ export function validateDataConfig(context: Pick<KernelContext, 'definition' | '
 export function validateKanban(definition: DataViewDefinition, config: RecordViewConfig): Issue[];
 
 // @public
+interface ValueCandidate {
+    // (undocumented)
+    count: number;
+    // (undocumented)
+    value: string;
+}
+
+// @public
 export function valueCandidateField(definition: DataViewDefinition, name: string, kinds: FieldKindRegistry): FieldDefinition | null;
+
+// @public
+interface ValueCandidates {
+    complete: boolean;
+    values: ValueCandidate[];
+}
+
+// @public
+interface ValueCandidateSource {
+    readonly field: string;
+    search(query: string, options?: ReadOptions): Promise<ValueCandidates>;
+}
 
 // @public
 type ValueFormat = 'auto' | 'percent' | 'compact';
@@ -3032,6 +3134,92 @@ interface ViewPreferences {
     order: string[];
     // (undocumented)
     revision: string;
+}
+
+// @public
+interface ViewQueryState {
+    conditionsChanged?: true;
+    // (undocumented)
+    error?: Issue;
+    // (undocumented)
+    requestId?: string;
+    // (undocumented)
+    status: QueryStatus;
+}
+
+// @public
+interface ViewResult<C> {
+    config: C;
+    // (undocumented)
+    data: ProjectedView;
+    elapsedMs: number;
+    own: C;
+    // (undocumented)
+    receivedAt: number;
+}
+
+// @public
+interface ViewRuntime<C extends ViewConfig = ViewConfig> {
+    apply(only?: {
+        filter: FilterTree;
+    }): void;
+    // (undocumented)
+    readonly definition: DefinitionFor<C>;
+    // (undocumented)
+    dispose(): void;
+    readonly disposed: boolean;
+    edit(patch: Partial<C>): void;
+    readonly environment: RuntimeEnvironment;
+    readonly fields: readonly FieldDefinition[];
+    // (undocumented)
+    getSnapshot(): ViewRuntimeState<C>;
+    readonly id: string;
+    // (undocumented)
+    readonly kind: C['kind'];
+    readonly kinds: FieldKindRegistry;
+    readonly labels: ReferenceLabelReader;
+    readonly limits: RuntimeLimits;
+    optionSource(remote: string): OptionSource | null;
+    refresh(): void;
+    readonly refusedScopeFilter: Issue[];
+    removeUnavailable(): void;
+    revert(): void;
+    readonly scopeFilter: FilterTree | null;
+    setAutoApply(on: boolean): void;
+    setAutoRefresh(on: boolean): void;
+    setEditing(active: boolean): void;
+    setScopeFilter(tree: FilterTree | null): Issue[];
+    // (undocumented)
+    subscribe(listener: () => void): () => void;
+    unavailable(): Issue[];
+    valueCandidates(field: string): ValueCandidateSource | null;
+}
+
+// @public
+interface ViewRuntimeState<C> {
+    // (undocumented)
+    applied: C;
+    autoApply: boolean;
+    // (undocumented)
+    dirty: boolean;
+    // (undocumented)
+    draft: C;
+    // (undocumented)
+    editing: boolean;
+    issues: Issue[];
+    nextRefreshAt: number | null;
+    // (undocumented)
+    query: ViewQueryState;
+    // (undocumented)
+    result: ViewResult<C> | null;
+    saved: ViewInstance | null;
+    // (undocumented)
+    scope: ViewScope;
+    selection: RecordKey[];
+    // (undocumented)
+    title: string;
+    // (undocumented)
+    write: WriteState | null;
 }
 
 // @public

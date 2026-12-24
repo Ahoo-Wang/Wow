@@ -80,10 +80,10 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.ledger.FailureLedger` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.DueCursor` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.ParkedAggregate` | class | `wow-spi` |
-| `me.ahoo.wow.spi.ledger.ParkedRetrySpec` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.amended` | fun | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.amendByRevision` | fun | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.ParkedAmendment` | interface | `wow-spi` |
+| `me.ahoo.wow.spi.ledger.ParkedRetrySpec` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.CommittedRequest` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.AggregateTail` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.SnapshotTail` | class | `wow-spi` |

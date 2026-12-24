@@ -127,6 +127,7 @@ export {
 } from './runtime/actions.js';
 export { type SettledAction, settleAction } from './runtime/settleAction.js';
 export { actionsOver } from './runtime/actionNeeds.js';
+export { boardFindings } from './runtime/dashboard/panels.js';
 export {
   type KernelContext,
   drawnResultIssues,

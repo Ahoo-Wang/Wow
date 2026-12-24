@@ -108,7 +108,7 @@ class ClickHouseAccessWalkIntegrationTest {
             val flat = row("SELECT * FROM $database.shop__order__state_flat WHERE aggregate_id = 'order-1'")
             flat.getString("access").assert().isEqualTo(AccessValues.text(legalAccess))
             flat.getLong("version").assert().isEqualTo(1)
-            flat.getBigDecimal("total").assert().isEqualTo(BigDecimal("42.50"))
+            flat.getBigDecimal("total").assert().isEqualByComparingTo(BigDecimal("42.50"))
             flat.getString("owner_id").assert().isEqualTo("owner-1")
             flat.getString("status").assert().isEqualTo("CREATED")
 

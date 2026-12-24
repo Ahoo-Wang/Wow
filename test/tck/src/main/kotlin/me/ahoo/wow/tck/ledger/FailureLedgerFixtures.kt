@@ -25,5 +25,7 @@ internal fun classified(amendment: ParkedAmendment): Boolean = when (amendment) 
     is ParkedAmendment.ClaimRequest, is ParkedAmendment.Restate,
     -> true
 
-    is ParkedAmendment.MarkRecoverable, is ParkedAmendment.ApplyRetrySpec, is ParkedAmendment.Request -> false
+    is ParkedAmendment.MarkRecoverable, is ParkedAmendment.ApplyRetrySpec, is ParkedAmendment.Request,
+    ParkedAmendment.Hold,
+    -> false
 }

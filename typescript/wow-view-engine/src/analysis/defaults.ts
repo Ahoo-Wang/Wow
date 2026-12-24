@@ -283,19 +283,13 @@ export function metricOfSummary(
 }
 
 /**
- * The first metric a set of aggregation capabilities can express, in a
- * fixed order: the count, then the first field that can be summed, counted
- * distinctly, taken a percentile of, or sampled. The same rule seeds a
- * fresh definition and an analysis whose expansion left nothing to measure
- * (`withElements`), over whichever fields that unit holds.
- *
- * `validateDefinition` only accepts a capability that can produce one of
- * these, so a definition that was admitted always has a usable default.
+ * The first metric a set of aggregation capabilities can express, or `null`
+ * when the unit declares none (`count: false` and no field offering a metric).
  */
-export function firstMetric(
+export function firstMetricOrNull(
   count: boolean,
   fields: readonly AggregationFieldCapability[],
-): AnalysisMetric {
+): AnalysisMetric | null {
   if (count) return { type: AggregationMetricTypes.COUNT, alias: 'count' };
 
   const numeric = fields.find(entry => entry.functions.length > 0);
@@ -342,7 +336,24 @@ export function firstMetric(
       aliasOf(edge.field, 'last'),
     );
 
-  throw new Error('analysis capability declares no usable metric');
+  return null;
+}
+
+/**
+ * The first metric a set of aggregation capabilities can express, in a
+ * fixed order: the count, then the first field that can be summed, counted
+ * distinctly, taken a percentile of, or sampled.
+ *
+ * `validateDefinition` only accepts a capability whose root scope can produce
+ * one of these, so a definition that was admitted always has a usable default.
+ */
+export function firstMetric(
+  count: boolean,
+  fields: readonly AggregationFieldCapability[],
+): AnalysisMetric {
+  const metric = firstMetricOrNull(count, fields);
+  if (!metric) throw new Error('analysis capability declares no usable metric');
+  return metric;
 }
 
 /**

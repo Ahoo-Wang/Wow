@@ -57,6 +57,12 @@ class QueryValueSchema @InternalWowApi constructor(
     declaredNames: Set<String>? = null,
     removedNames: Set<String> = emptySet(),
     unqueried: Map<String, QueryValueSchema> = emptyMap(),
+    /**
+     * Whether this integer may be past a `Long`, a `BigInteger` or a `ULong` (the Manifest's `format: bigint`, or an
+     * integer of no format): a storage whose index holds 64 bits serves no operation there that reads its value.
+     */
+    @property:InternalWowApi
+    val bigInteger: Boolean = false,
 ) {
     /**
      * This object's properties whose names no query path takes (`名字`, `a.b`), by their schemas: no field of the

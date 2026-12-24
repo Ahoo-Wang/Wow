@@ -180,13 +180,29 @@ class DatasetState {
     }
 
     /**
-     * The artifact queries read on the catalog's default (`stable`) channel, or null when none is published, the
-     * dataset is retired, or it needs revision and serves its published version no more ([stillServing]).
+     * The artifact queries read on the catalog's default (`stable`) channel, or null when none is published or it is not
+     * served ([serves]).
      */
-    fun serving(): DatasetArtifact? = resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf {
-        status == DatasetStatus.PUBLISHED || status == DatasetStatus.NEEDS_REVISION && stillServing
-    }
+    fun serving(): DatasetArtifact? = resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf(::serves)
+
+    /**
+     * Whether queries read [artifact] where a channel or an application gets it: not of a dataset that is retired, or
+     * needs revision and serves its published version no more ([stillServing]), nor one that does not say which types
+     * its source columns had ([UNRECORDED]), whichever they have now.
+     */
+    fun serves(artifact: DatasetArtifact): Boolean = artifact.sourceColumns != null &&
+        (status == DatasetStatus.PUBLISHED || status == DatasetStatus.NEEDS_REVISION && stillServing)
+
+    /** Why queries do not read [artifact], which [serves] refuses. */
+    fun problemsOf(artifact: DatasetArtifact): List<String> =
+        if (artifact.sourceColumns == null) listOf("$UNRECORDED $PUBLISH_AGAIN") else problems
 }
+
+/** Why no query reads a version without [DatasetArtifact.sourceColumns], the ones an earlier release candidate published. */
+internal const val UNRECORDED: String = "It was published before a version recorded the types of the source columns it reads."
+
+/** What to do of a dataset whose version is served no more for the types of its source columns; it mends no pin to it. */
+internal const val PUBLISH_AGAIN: String = "Publish the dataset again."
 
 /** The versions [distribution]'s channels and app overrides give. */
 internal fun pinnedVersions(distribution: DatasetDistribution): Set<Int> =

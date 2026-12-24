@@ -34,7 +34,11 @@ import {
 } from './serverLines.js';
 import { narrowsGroups } from './top.js';
 import { carriedBeside } from './askedBeside.js';
-import { measuresExactText, projectedNull } from './chartRows.js';
+import {
+  absenceReader,
+  measuresExactText,
+  projectedNull,
+} from './chartRows.js';
 import {
   companionAliases,
   currenciesAcross,
@@ -140,10 +144,10 @@ function derivedKey(
  * order a reader fixes them: the chart's shape first, then the question,
  * then what came back.
  *
- * `server` is the line Wow computed over every group (D87), by x: then
- * neither 「只保留」 nor a cut is a reason, a running line has no holes (a
- * bucket without records adds nothing), and a moving average has one only
- * where a point is not a row — Wow's frame counts rows, not buckets.
+ * `server` is the line Wow computed over every group (D87), by x: neither
+ * 「只保留」 nor a cut is a reason; a running line draws across missing
+ * buckets (holding its last value only when known empty, `readServerLine`),
+ * and a moving average needs a row at every point.
  */
 export function derivedGap(
   config: AnalysisViewConfig,
@@ -490,8 +494,11 @@ export function deriveLines(
 ): { lines: DerivedLine[]; gaps: CartesianGap[] } {
   const lines: DerivedLine[] = [];
   const gaps: CartesianGap[] = [];
-  const x = config.chart.cartesian?.x;
-  for (const derived of config.chart.cartesian?.derived ?? []) {
+  const spec = config.chart.cartesian;
+  if (!spec?.derived?.length) return { lines, gaps };
+  const absent = absenceReader(config, rows);
+  const empty = (at: unknown) => absent({ [spec.x]: at });
+  for (const derived of spec.derived) {
     const window =
       derived.kind === 'moving-average'
         ? movingWindow(config, derived)
@@ -499,13 +506,11 @@ export function deriveLines(
     // A line of a metric that is a number reads its exact text (#9149, #9152).
     const of = config.metrics.find(metric => metric.alias === derived.metric);
     const server =
-      derived.kind === 'trend' ||
-      x === undefined ||
-      hasEmptyBucket(config, rows, derived)
+      derived.kind === 'trend' || hasEmptyBucket(config, rows, derived)
         ? undefined
         : servedLine(
             rows,
-            x,
+            spec.x,
             derived,
             window,
             measuresExactText(of, numericMetrics),
@@ -533,7 +538,7 @@ export function deriveLines(
       continue;
     }
     const values = server
-      ? readServerLine(data, server, derived.kind, window ?? 0)
+      ? readServerLine(data, server, derived.kind, window ?? 0, empty)
       : derivedValues(
           data.points.map(point => point.values[derived.metric] as number),
           derived.kind,
@@ -552,16 +557,16 @@ export function deriveLines(
 }
 
 /**
- * A line Wow computed, at each point: a point no row stands for is a bucket
- * without records, where a running line holds its last value (it adds
- * nothing); a moving average has no number before its window fills, as
- * when the kernel computes it.
+ * A line Wow computed: a running line holds its last value only where a
+ * missing bucket is known empty (`absenceReader`), else `null` (#10769);
+ * a moving average is `null` until its window fills.
  */
 function readServerLine(
   data: CartesianData,
   server: ReadonlyMap<unknown, number | null>,
   kind: DerivedKind,
   window: number,
+  knownEmpty: (x: unknown) => boolean,
 ): (number | null)[] {
   let last: number | null = 0;
   return data.points.map((point, index) => {
@@ -569,6 +574,7 @@ function readServerLine(
     if (kind === 'moving-average')
       return index + 1 >= window ? (server.get(point.x) ?? null) : null;
     if (server.has(point.x)) last = server.get(point.x) ?? null;
+    else if (!knownEmpty(point.x)) last = null;
     return last;
   });
 }

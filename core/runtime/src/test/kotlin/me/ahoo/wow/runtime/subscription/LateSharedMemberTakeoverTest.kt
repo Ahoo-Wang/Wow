@@ -110,6 +110,7 @@ class LateSharedMemberTakeoverTest {
             ref: AggregateRef,
             partition: Int,
             parking: Long?,
+            revision: Long?,
         ): ParkedAggregate? {
             if (subscription == onCId) {
                 beforeMemberResolve.getAndSet(null)?.invoke()
@@ -117,7 +118,7 @@ class LateSharedMemberTakeoverTest {
             if (subscription == sharedId) {
                 beforeSharedResolve.getAndSet(null)?.invoke()
             }
-            return ledger.resolve(subscription, ref, partition, parking)
+            return ledger.resolve(subscription, ref, partition, parking, revision)
         }
     }
 

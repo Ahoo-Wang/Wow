@@ -48,7 +48,8 @@ import java.time.Duration
  *   the clocks of the nodes that commit them), and every [reconcileInterval] all of them, which also catches a
  *   dataset that is gone. A version published is queryable on every node within [interval] and one read.
  * - A dataset that serves a version is put under its name, its version's view as its table; one retired is
- *   removed; one that needs revision is put [unavailable][QueryDataset.unavailable], its queries answered
+ *   removed; one whose version is served no more ([DatasetState.serves]), as it needs revision or does not say which
+ *   types its source columns had, is put [unavailable][QueryDataset.unavailable], its queries answered
  *   `wow.query.dataset-unavailable`, and why is logged. A dataset of the same name from a dataset file takes precedence: it is left in place.
  * - A failed read is logged and tried again at the next one; the datasets keep the versions they have, so queries
  *   go on while the catalog's store is down. A publication this node refuses (for example, a dataset named after one
@@ -148,11 +149,11 @@ class DatasetPublicationWatcher(
                 false
             }
         }
-        // Needing revision, a dataset that serves its published version no more is served unavailable.
-        val revision = state.status == DatasetStatus.NEEDS_REVISION && state.serving() == null
+        // A dataset not retired that serves its published version no more is served unavailable.
+        val revision = state.status != DatasetStatus.RETIRED && state.serving() == null
         val serving = state.serving()
             ?: state.resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf { revision }
-        // A dataset that needs revision is served unavailable: a version of its own, never one a publication has.
+        // Served unavailable as a version of its own, never one a publication has.
         val version = serving?.version?.let { if (revision) -it else it }
         val target = version?.let { AppliedPublication(it, state.distribution.targets.tags) }
         return when {
@@ -172,7 +173,7 @@ class DatasetPublicationWatcher(
                 serving = serving,
                 target = checkNotNull(target),
                 revision = revision,
-                problems = state.problems,
+                problems = state.problemsOf(serving),
                 eventTime = row.lastEventTime,
                 now = now,
                 measured = measured,

@@ -55,7 +55,27 @@ internal sealed interface DatasetExpression {
         enum class Kind { NUMBER, STRING, BOOLEAN, NULL }
     }
 
-    data class Call(val function: String, val arguments: List<DatasetExpression>) : DatasetExpression
+    data class Call(val function: String, val arguments: List<DatasetExpression>) : DatasetExpression {
+        /** Whether it writes a number in another type digit by digit, and so reads it as it is, not its nearest double. */
+        val converts: Boolean get() = function in EXACT_CONVERSIONS
+
+        /**
+         * The arguments one of which is its value (`ifNull(a, 0)`; of `if(c, a, b)` the last two): it computes nothing,
+         * and gives an exact number as exact. `nullIf(a, b)` compares its two and gives the first, so it chooses only
+         * where that is no literal. Empty for a function that computes its value.
+         */
+        val choices: List<DatasetExpression> get() = when (function) {
+            "nullIf" -> if (arguments.firstOrNull()?.refs().isNullOrEmpty()) emptyList() else arguments
+            "ifNull", "coalesce", "greatest", "least" -> arguments
+            "if", "multiIf" -> arguments.filterIndexed { index, _ -> index % 2 == 1 || index == arguments.lastIndex }
+            else -> emptyList()
+        }
+
+        private companion object {
+            val EXACT_CONVERSIONS =
+                setOf("toString", "toInt32", "toInt64", "toUInt32", "toUInt64", "toDecimal64", "concat")
+        }
+    }
 
     data class Unary(val operator: String, val operand: DatasetExpression) : DatasetExpression
 

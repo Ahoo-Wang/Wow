@@ -141,6 +141,18 @@ export function validateDashboard(
   kinds: FieldKindRegistry,
   options: ValidateDashboardOptions = {},
 ): Issue[] {
+  return validateDashboardInZone(config, scope, refs, kinds, options);
+}
+
+/** Internal admission with the board's active zone for click checks (#10620). */
+export function validateDashboardInZone(
+  config: DashboardViewConfig,
+  scope: ViewScope,
+  refs: PanelReferences,
+  kinds: FieldKindRegistry,
+  options: ValidateDashboardOptions = {},
+  timeZone?: string,
+): Issue[] {
   const limits = { ...DEFAULT_RUNTIME_LIMITS, ...options.limits };
   const columns = DASHBOARD_GRID_COLUMNS;
   // A config arrives from a store. When its skeleton is not a dashboard's,
@@ -179,7 +191,14 @@ export function validateDashboard(
   );
 
   const ids = new Set<string>();
-  const context: ViewPanelContext = { config, scope, refs, kinds, limits };
+  const context: ViewPanelContext = {
+    config,
+    scope,
+    refs,
+    kinds,
+    limits,
+    timeZone,
+  };
   const lookup = options.lookup;
   config.panels.forEach((panel, index) => {
     const path: IssuePath = ['panels', index];
@@ -259,6 +278,7 @@ interface ViewPanelContext {
   refs: PanelReferences;
   kinds: FieldKindRegistry;
   limits: RuntimeLimits;
+  timeZone?: string;
 }
 
 /**
@@ -349,7 +369,7 @@ function panelView(
 function validateViewPanel(
   panel: DashboardViewPanel,
   path: IssuePath,
-  { config, scope, refs, kinds, limits }: ViewPanelContext,
+  { config, scope, refs, kinds, limits, timeZone }: ViewPanelContext,
   lookup: ValidateDashboardOptions['lookup'],
 ): Issue[] {
   const { view, issues } = panelView(panel, path, refs, lookup);
@@ -358,7 +378,9 @@ function validateViewPanel(
     issues.push(shape([...path, 'ignoresTime'], 'true'));
   issues.push(...validatePresentation(panel, path));
   issues.push(...validateOpens(panel, path, view, lookup));
-  issues.push(...validatePanelClick(panel, path, config, view, refs, lookup));
+  issues.push(
+    ...validatePanelClick(panel, path, config, view, refs, lookup, timeZone),
+  );
   if (!view) return issues;
 
   const { definition, fields } = view;

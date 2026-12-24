@@ -184,12 +184,6 @@ function checkPolicyAndPermissions(
           'Publishing system views is disabled by viewManagePolicy.allowPublishSystem.',
       };
     }
-    if (perms && !perms.editSystem) {
-      return {
-        allowed: false,
-        reason: 'Current user lacks editSystem permission.',
-      };
-    }
     return { allowed: true };
   }
 
@@ -284,7 +278,7 @@ function checkPolicyAndPermissions(
           'Creating personal views is disabled by viewManagePolicy.allowSavePersonal.',
       };
     }
-    if (perms) {
+    if (action === 'save_as' && perms) {
       const canCreate =
         audience === 'shared' ? perms.createShared : perms.createPersonal;
       if (!canCreate) {
@@ -433,7 +427,7 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
       const signal = ctx?.signal ?? new AbortController().signal;
       const resolved = await resolve(args, signal);
       const refused = resolved.ok
-        ? effectRefusal(resolved.plan.effect, deps.policy)
+        ? effectRefusal(resolved.plan.effect, deps.policy, resolved.plan.engine)
         : undefined;
       return refused ? { allowed: false, reason: refused.reason } : decision;
     },
@@ -459,7 +453,11 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
       const resolved = await resolve(args, ctx.signal);
       if (!resolved.ok) return resolved;
       if (phase === 'confirmation') {
-        const refused = effectRefusal(resolved.plan.effect, deps.policy);
+        const refused = effectRefusal(
+          resolved.plan.effect,
+          deps.policy,
+          resolved.plan.engine,
+        );
         if (refused) {
           return {
             ok: false,
@@ -490,7 +488,7 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
     unavailablePrompt: reason =>
       buildManageViewUnavailablePrompt(locale, reason),
     afterTake: plan => {
-      const refused = effectRefusal(plan.effect, deps.policy);
+      const refused = effectRefusal(plan.effect, deps.policy, plan.engine);
       return refused
         ? toolError('forbidden', refused.reason, {
             allowedAudiences: allowedAudiencesOf(deps.policy),

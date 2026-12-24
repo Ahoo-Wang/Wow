@@ -21,12 +21,12 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  drillConditions,
   drillFilter,
   drillGroups,
   focusOn,
   narrowsTo,
 } from '../src/analysis/index.js';
+import { drillConditions } from './fixtures/drill.js';
 import { drillRecordConditions, drillSpan } from '../src/analysis/drill.js';
 import {
   builtinFieldKindRegistry,

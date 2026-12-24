@@ -22,16 +22,33 @@ import {
 import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
-import type {
-  EditorDescriptor,
-  FilterValue,
-  OptionSource,
+import {
+  builtinFieldKindRegistry,
+  type EditorDescriptor,
+  type FilterOperatorName,
+  type FilterTree,
+  type FilterValue,
+  type OptionSource,
 } from '../src/index.js';
+import {
+  describeFilter,
+  resolveDateTimeBound,
+  resolveDateTimeRange,
+  validateFilter,
+  type DateTimeFilterValue,
+} from '../src/filter/index.js';
 import { SurfaceCalendar } from '../src/ui/filter/inputs/calendar.js';
-import { formatMessage, ViewSurface, zhCN } from '../src/ui/index.js';
+import {
+  formatMessage,
+  useSurfaceDisplay,
+  useViewMessages,
+  ViewSurface,
+  zhCN,
+} from '../src/ui/index.js';
+import { summaryText } from '../src/ui/kit/summary.js';
 import { en } from '../src/ui/messages/en.js';
 import { pinClock } from './fixtures/clock.js';
-import { DeletionState } from '@ahoo-wang/wow-client/dsl';
+import { DeletionState, FilterOperator } from '@ahoo-wang/wow-client/dsl';
 import { FilterValueEditor } from '../src/ui/filter/FilterValueEditor.js';
 
 afterEach(cleanup);
@@ -1046,6 +1063,452 @@ describe('FilterValueEditor', () => {
     );
 
     expect(last(changes)).toBeNull();
+  });
+});
+
+/**
+ * A condition made by pressing or brushing a date in a chart holds two
+ * instants and the zone the chart was cut in, and a reader in another zone
+ * edits it. The kernel reads what is written without an offset in the
+ * condition's own zone, so the control shows and writes it there too: read
+ * on the surface's clock, a change of one end moved both by the hours
+ * between the two zones, and nothing said so (#10673).
+ */
+describe('a date that names its own zone, edited from another', () => {
+  // September in Shanghai, as a press on that month writes it.
+  const SEPTEMBER = {
+    type: 'absolute',
+    from: '2026-08-31T16:00:00.000Z',
+    to: '2026-09-30T15:59:59.999Z',
+    timeZone: 'Asia/Shanghai',
+  } as const;
+
+  const HOST = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  const PAID = [{ name: 'paidAt', label: 'Paid', kind: 'datetime' }];
+  const paidWhere = (
+    operator: FilterOperatorName,
+    value: unknown,
+  ): FilterTree => ({
+    op: 'and',
+    children: [{ field: 'paidAt', operator, value: value as FilterValue }],
+  });
+
+  /** The condition as the applied bar words it. */
+  function Applied({ range, value }: { range?: boolean; value: FilterValue }) {
+    const messages = useViewMessages();
+    const display = useSurfaceDisplay();
+    const items = describeFilter(
+      PAID,
+      paidWhere(range ? FilterOperator.BETWEEN : FilterOperator.GTE, value),
+      builtinFieldKindRegistry,
+    );
+    return (
+      <p data-testid="applied">
+        {items.map(item => summaryText(item, messages, display))}
+      </p>
+    );
+  }
+
+  /** The editor on a surface in London, and the value it last wrote. */
+  const inLondon = (editor: EditorDescriptor, initial: DateTimeFilterValue) =>
+    onSurface('Europe/London', editor, initial);
+
+  function onSurface(
+    zone: string | undefined,
+    editor: EditorDescriptor,
+    initial: DateTimeFilterValue,
+  ) {
+    let written = initial;
+    function Host() {
+      const [value, setValue] = useState(initial);
+      return (
+        <ViewSurface timeZone={zone}>
+          <FilterValueEditor
+            kind="datetime"
+            editor={editor}
+            value={value as unknown as FilterValue}
+            label="Paid"
+            onChange={next => {
+              written = next as unknown as DateTimeFilterValue;
+              setValue(written);
+            }}
+          />
+          <Applied
+            range={editor.range}
+            value={value as unknown as FilterValue}
+          />
+        </ViewSurface>
+      );
+    }
+    render(<Host />);
+    return {
+      user: userEvent.setup(),
+      trigger: screen.getByRole('button', { name: /^Paid: / }),
+      /** What the query asks for, run by the same reader or by another. */
+      asked: (reader = zone ?? HOST) =>
+        resolveDateTimeRange(written, new Date(0), reader),
+      written: () => written,
+      applied: () => screen.getByTestId('applied').textContent,
+    };
+  }
+
+  const box = async (name: string) =>
+    (await screen.findByRole('textbox', { name })) as HTMLInputElement;
+
+  it('shows and writes both ends of a range on the clock of its zone', async () => {
+    const paid = inLondon(
+      { input: 'dateRange', range: true, withTime: true },
+      SEPTEMBER,
+    );
+    expect(paid.trigger.textContent).toMatch(
+      /Sep 1, 2026, 12:00\sAM – Sep 30, 2026, 11:59:59\sPM/,
+    );
+
+    await paid.user.click(paid.trigger);
+    const hour = await box('From time hour');
+    expect(hour.value).toBe('00');
+    expect((await box('To time hour')).value).toBe('23');
+    expect((await box('To time minute')).value).toBe('59');
+
+    await paid.user.clear(hour);
+    await paid.user.type(hour, '08');
+    // Eight o'clock in Shanghai, and the end in the minute it was in.
+    expect(paid.asked().from).toBe('2026-09-01T00:00:00.000Z');
+    expect(paid.asked().to?.slice(0, 16)).toBe('2026-09-30T15:59');
+    expect(paid.trigger.textContent).toMatch(/Sep 1, 2026, 8:00\sAM – Sep 30/);
+  });
+
+  it('shows and writes one date on the clock of its zone', async () => {
+    const paid = inLondon(
+      { input: 'date', withTime: true },
+      {
+        type: 'absolute',
+        from: SEPTEMBER.from,
+        timeZone: SEPTEMBER.timeZone,
+      },
+    );
+    expect(paid.trigger.textContent).toMatch(/Sep 1, 2026, 12:00\sAM/);
+
+    await paid.user.click(paid.trigger);
+    const minute = await box('Time minute');
+    await paid.user.clear(minute);
+    await paid.user.type(minute, '30');
+    expect(
+      resolveDateTimeBound(
+        paid.written(),
+        new Date(0),
+        'Europe/London',
+        'start',
+      ),
+    ).toBe('2026-08-31T16:30:00.000Z');
+  });
+
+  it('shows and keeps the days of its zone on a field without a time', async () => {
+    const paid = inLondon(
+      { input: 'dateRange', range: true, withTime: false },
+      SEPTEMBER,
+    );
+    expect(paid.trigger.textContent).toBe(
+      'Sep 1, 2026 – Sep 30, 2026 China Time',
+    );
+
+    await paid.user.click(paid.trigger);
+    await paid.user.click(
+      await screen.findByRole('button', { name: /September 10/ }),
+    );
+    expect(paid.asked()).toEqual({
+      from: SEPTEMBER.from,
+      to: '2026-09-10T15:59:59.999Z',
+    });
+
+    await paid.user.click(screen.getByRole('button', { name: /September 1,/ }));
+    expect(paid.asked().to).toBe('2026-09-01T15:59:59.999Z');
+    expect(paid.trigger.textContent).toBe('Sep 1, 2026 China Time');
+  });
+
+  /**
+   * A field without a time shows days alone: a time of day left on the end
+   * nobody touched cut hours off the first or the last of them, and nothing
+   * on the control said so.
+   */
+  it.each([
+    {
+      // Hours brushed in a chart.
+      held: 'its zone named',
+      from: '2026-09-01T01:00:00.000Z',
+      to: '2026-09-03T03:59:59.999Z',
+      timeZone: 'Asia/Shanghai',
+      picks: [/September 10/, /September 1,/],
+      days: { from: '2026-09-01', to: '2026-09-01' },
+      asked: {
+        from: '2026-08-31T16:00:00.000Z',
+        to: '2026-09-01T15:59:59.999Z',
+      },
+      shown: 'Sep 1, 2026',
+    },
+    {
+      held: 'no zone named',
+      from: '2026-09-02T00:00:00.000Z',
+      to: '2026-09-03T00:00:00.000Z',
+      picks: [/September 1,/],
+      days: { from: '2026-09-01', to: '2026-09-03' },
+      asked: {
+        from: '2026-08-31T16:00:00.000Z',
+        to: '2026-09-03T15:59:59.999Z',
+      },
+      shown: 'Sep 1, 2026 – Sep 3, 2026',
+    },
+  ])(
+    'asks for the whole days it shows on a field without a time, $held',
+    async ({ from, to, timeZone, picks, days, asked, shown }) => {
+      const paid = onSurface(
+        'Asia/Shanghai',
+        { input: 'dateRange', range: true, withTime: false },
+        { type: 'absolute', from, to, timeZone },
+      );
+      await paid.user.click(paid.trigger);
+      for (const name of picks)
+        await paid.user.click(await screen.findByRole('button', { name }));
+      expect(paid.written()).toEqual({ type: 'absolute', ...days, timeZone });
+      expect(paid.asked()).toEqual(asked);
+      expect(paid.trigger.textContent).toBe(shown);
+    },
+  );
+
+  /**
+   * The boxes hold hours and minutes, and a chart's period ends on its last
+   * millisecond: written back from the boxes alone, the end lost its last
+   * minute to a change of the start (#9962).
+   */
+  it('keeps the seconds of a time nobody changed', async () => {
+    const paid = inLondon(
+      { input: 'dateRange', range: true, withTime: true },
+      SEPTEMBER,
+    );
+    await paid.user.click(paid.trigger);
+    const hour = await box('From time hour');
+    await paid.user.clear(hour);
+    await paid.user.type(hour, '08');
+    // Through the end's boxes and out again, with nothing typed in them.
+    const end = await box('To time hour');
+    await paid.user.click(end);
+    await paid.user.tab();
+    expect(document.activeElement).toBe(await box('To time minute'));
+    await paid.user.click(hour);
+    expect(paid.asked()).toEqual({
+      from: '2026-09-01T00:00:00.000Z',
+      to: SEPTEMBER.to,
+    });
+    expect(paid.trigger.textContent).toMatch(/Sep 30, 2026, 11:59:59\sPM/);
+
+    // Another day keeps the time it ends at, to the last millisecond.
+    await paid.user.click(screen.getByRole('button', { name: /September 10/ }));
+    expect(paid.asked().to).toBe('2026-09-10T15:59:59.999Z');
+
+    // The time that is typed is the whole of it.
+    await paid.user.clear(end);
+    await paid.user.type(end, '22');
+    expect(paid.asked()).toEqual({
+      from: '2026-09-01T00:00:00.000Z',
+      to: '2026-09-10T14:59:00.000Z',
+    });
+  });
+
+  it('keeps the seconds of a time written without an offset', async () => {
+    const paid = inLondon(
+      { input: 'dateRange', range: true, withTime: true },
+      {
+        type: 'absolute',
+        from: '2026-09-01T08:00',
+        to: '2026-09-10T18:45:30.250',
+      },
+    );
+    await paid.user.click(paid.trigger);
+    const hour = await box('From time hour');
+    await paid.user.clear(hour);
+    await paid.user.type(hour, '09');
+    expect(paid.written()).toEqual({
+      type: 'absolute',
+      from: '2026-09-01T09:00',
+      to: '2026-09-10T18:45:30.250',
+    });
+  });
+
+  /**
+   * A wall clock cannot say which of the two it is in the hour a clock set
+   * back reads twice, so an end written back from the boxes moved by that
+   * hour: the button read the same before and after, and the query did not.
+   */
+  it.each([
+    {
+      // From the second 01:00 of the night the clock goes back.
+      day: 'a start in New York',
+      timeZone: 'America/New_York',
+      from: '2026-11-01T06:00:00.000Z',
+      to: '2026-11-01T11:59:59.999Z',
+      box: 'To time hour',
+      asked: { to: '2026-11-01T13:59:00.000Z' },
+    },
+    {
+      // The 4th of April as a press on that day writes it: 25 hours, whose
+      // last one is the second 23:00.
+      day: 'an end in Santiago',
+      timeZone: 'America/Santiago',
+      from: '2026-04-04T03:00:00.000Z',
+      to: '2026-04-05T03:59:59.999Z',
+      box: 'From time hour',
+      asked: { from: '2026-04-04T11:00:00.000Z' },
+    },
+  ])(
+    'leaves $day at its instant while the other is edited',
+    async ({ timeZone, from, to, box: edited, asked }) => {
+      const paid = inLondon(
+        { input: 'dateRange', range: true, withTime: true },
+        { type: 'absolute', from, to, timeZone },
+      );
+      await paid.user.click(paid.trigger);
+      const hour = await box(edited);
+      await paid.user.clear(hour);
+      await paid.user.type(hour, '08');
+      expect(paid.asked()).toEqual({ from, to, ...asked });
+    },
+  );
+
+  /**
+   * A view the assistant suggests, or a host's own config, may hold two
+   * instants and no zone. With one end edited, that end is a time on a clock
+   * and the other still one moment for everybody: the zone the boxes were
+   * read in goes beside them, or each reader would ask for a range of another
+   * length, turned around for some.
+   */
+  it.each([
+    { hour: '09', from: '2026-09-01T01:00:00.000Z', issues: [] },
+    // Past the end: refused, not sent as a query that matches nothing.
+    {
+      hour: '13',
+      from: '2026-09-01T05:00:00.000Z',
+      issues: ['filter.value.inverted-range'],
+    },
+  ])(
+    'asks one range of every reader where it named no zone, its hour set to $hour',
+    async ({ hour: typed, from, issues }) => {
+      const paid = onSurface(
+        'Asia/Shanghai',
+        { input: 'dateRange', range: true, withTime: true },
+        {
+          type: 'absolute',
+          from: '2026-09-01T00:00:00.000Z',
+          to: '2026-09-01T03:59:59.999Z',
+        },
+      );
+      await paid.user.click(paid.trigger);
+      const hour = await box('From time hour');
+      await paid.user.clear(hour);
+      await paid.user.type(hour, typed);
+      expect(
+        validateFilter(
+          PAID,
+          paidWhere(FilterOperator.BETWEEN, paid.written()),
+          builtinFieldKindRegistry,
+        ).map(({ code }) => code),
+      ).toEqual(issues);
+      for (const reader of [
+        'Asia/Shanghai',
+        'Europe/London',
+        'America/New_York',
+      ])
+        expect(paid.asked(reader)).toEqual({
+          from,
+          to: '2026-09-01T03:59:59.999Z',
+        });
+    },
+  );
+
+  it('is on the host’s clock where the surface names no zone, and does not name it', async () => {
+    const paid = onSurface(
+      undefined,
+      { input: 'dateRange', range: true, withTime: true },
+      {
+        type: 'absolute',
+        from: '2026-09-01T00:00:00.000Z',
+        to: '2026-09-10T03:59:59.999Z',
+      },
+    );
+    await paid.user.click(paid.trigger);
+    const hour = await box('From time hour');
+    await paid.user.clear(hour);
+    await paid.user.type(hour, '08');
+    expect(paid.written()).toMatchObject({ timeZone: HOST });
+    expect(paid.trigger.textContent).toMatch(/\s[AP]M$/);
+  });
+
+  it('reads in the applied bar on the clock its button reads it on', async () => {
+    // Three hours brushed in a chart cut in Shanghai.
+    const paid = inLondon(
+      { input: 'dateRange', range: true, withTime: true },
+      {
+        type: 'absolute',
+        from: '2026-09-01T01:00:00.000Z',
+        to: '2026-09-01T03:59:59.999Z',
+        timeZone: 'Asia/Shanghai',
+      },
+    );
+    const shown = () => paid.trigger.textContent?.replace(' – ', ' ~ ');
+    expect(shown()).toMatch(/ 9:00\sAM ~ .* 11:59:59\sAM China Time$/);
+    expect(paid.applied()).toBe(`Paid between ${shown()}`);
+
+    // One end a time on that clock now, the other the instant it was.
+    await paid.user.click(paid.trigger);
+    const hour = await box('From time hour');
+    await paid.user.clear(hour);
+    await paid.user.type(hour, '10');
+    expect(shown()).toMatch(/ 10:00\sAM ~ .* 11:59:59\sAM China Time$/);
+    expect(paid.applied()).toBe(`Paid between ${shown()}`);
+  });
+
+  it('reads one date in the applied bar on that clock too', () => {
+    const paid = inLondon(
+      { input: 'date', withTime: true },
+      {
+        type: 'absolute',
+        from: '2026-09-01T01:00:00.000Z',
+        timeZone: 'Asia/Shanghai',
+      },
+    );
+    expect(paid.trigger.textContent).toMatch(/ 9:00\sAM China Time$/);
+    expect(paid.applied()).toContain(paid.trigger.textContent);
+  });
+
+  /**
+   * The rows beside a condition read on the surface's clock, so nine o'clock
+   * in Shanghai stood over rows of two o'clock that do meet it, and nothing
+   * said whose nine o'clock it was.
+   */
+  it('names its clock where that is not the one the rows are read on', () => {
+    const range = { input: 'dateRange', range: true, withTime: true } as const;
+    // One period is said as the period, and names the clock it is one on.
+    expect(inLondon(range, SEPTEMBER).applied()).toBe(
+      'Paid in September 2026 China Time',
+    );
+    cleanup();
+
+    const own = onSurface('Asia/Shanghai', range, SEPTEMBER);
+    expect(own.trigger.textContent).toMatch(/ 11:59:59\sPM$/);
+    expect(own.applied()).toBe('Paid in September 2026');
+  });
+
+  it('is still drawn, on the clock of the surface, where no one knows its zone', async () => {
+    const paid = inLondon(
+      { input: 'dateRange', range: true, withTime: true },
+      { ...SEPTEMBER, timeZone: 'Asia/Atlantis' },
+    );
+    expect(paid.trigger.textContent).toMatch(
+      /Aug 31, 2026, 5:00\sPM – Sep 30, 2026, 4:59:59\sPM$/,
+    );
+    expect(paid.applied()).toMatch(/Aug 31, 2026, 5:00\sPM ~ Sep 30/);
+    await paid.user.click(paid.trigger);
+    expect((await box('From time hour')).value).toBe('17');
   });
 });
 

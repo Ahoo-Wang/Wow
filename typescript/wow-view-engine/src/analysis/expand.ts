@@ -27,7 +27,7 @@ import {
 import { filterFields } from '../filter/index.js';
 import { analysisScope, type AnalysisScope } from './capability.js';
 import { withoutDangling } from './dangling.js';
-import { firstMetric } from './defaults.js';
+import { firstMetricOrNull } from './defaults.js';
 import { momentMetrics } from './metricFormat.js';
 
 /**
@@ -89,10 +89,19 @@ export function withElements(
       },
     },
   );
+  const fallback =
+    derivable.length > 0
+      ? null
+      : firstMetricOrNull(capability.count, [...scope.aggregations.values()]);
+  // An unvalidated or narrowed element level under `count: false` may offer no
+  // metric: return empty metrics for admission (`analysis.metrics.empty`)
+  // instead of throwing from a button press (#10777).
   const next: AnalysisViewConfig['metrics'] =
     derivable.length > 0
       ? derivable
-      : [firstMetric(capability.count, [...scope.aggregations.values()])];
+      : fallback
+        ? [fallback]
+        : ([] as unknown as AnalysisViewConfig['metrics']);
   // What came through, not what is there: a metric the fallback stands in
   // for under the same alias (a conditioned `count`) still left.
   const stays = new Set(derivable.map(metric => metric.alias));

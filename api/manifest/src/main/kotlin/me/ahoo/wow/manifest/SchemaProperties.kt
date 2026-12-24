@@ -29,6 +29,9 @@ import me.ahoo.wow.manifest.SensitiveSchemas.list
  */
 @InternalWowApi
 object SchemaProperties {
+    /** The `format` of the integers a `Long` holds: one of another, or of none, may be past it. */
+    val LONG_FORMATS: Set<String> = setOf("int32", "int64")
+
     /**
      * The properties of the object [schema] describes, its references into [defs]: its own first, then its reference's
      * and its parts', each in the order written. Empty for an object that lists none, null for a schema that says no
@@ -104,10 +107,7 @@ class SchemaProperty internal constructor(
     val writeOnly: Boolean = objectWriteOnly || declared.any { SensitiveSchemas.writeOnly(it, defs) }
 
     /** What it says of [keyword]: beside its reference before in the definition. */
-    operator fun get(keyword: String): Any? = saying(keyword)?.get(keyword)
-
-    /** The first of its schemas that says one of [keywords], beside a reference before in the definition. */
-    fun saying(vararg keywords: String): Map<*, *>? = layers.firstOrNull { layer -> keywords.any { it in layer } }
+    operator fun get(keyword: String): Any? = layers.firstOrNull { keyword in it }?.get(keyword)
 
     private companion object {
         const val NULL = "null"

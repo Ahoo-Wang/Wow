@@ -102,6 +102,8 @@ export interface RecordInspectOutput extends ViewInspectBase {
     }[];
     readonly paging: RecordInspectPaging | null;
     readonly summaries: Readonly<Record<string, ToolJsonValue>> | null;
+    readonly issues: readonly ToolJsonObject[];
+    readonly resultIssues: readonly ToolJsonObject[];
     readonly kanban?: {
       readonly laneField: string;
       /** Why `lanes` is empty: the lane field is sensitive. */
@@ -165,6 +167,7 @@ export interface AnalysisInspectOutput extends ViewInspectBase {
   readonly insights?: ToolJsonObject;
   readonly result?: {
     readonly columns: readonly ToolJsonObject[];
+    /** The groups the answer holds, those cut from `rows` included. */
     readonly rowCount: number;
     readonly truncated: boolean;
     readonly atLimit: number | null;
@@ -198,6 +201,7 @@ export interface DashboardInspectOutput extends ViewInspectBase {
   } | null;
   readonly filters: readonly ToolJsonObject[];
   readonly fixedScopeSummary: readonly string[];
+  readonly issues?: readonly ToolJsonObject[];
   readonly panels?: readonly ToolJsonObject[];
   readonly panelDetail?: ToolJsonObject;
 }

@@ -162,6 +162,7 @@ export function ComboboxContent({
   ...props
 }: React.ComponentProps<typeof VendoredComboboxContent>) {
   const surfaceStyle = useSurfaceType(style);
+  const layerStyle = useSurfaceType(POPUP_LAYER);
   const surface = useSurfaceAttributes();
   if (usePageHidden()) return null;
   return (
@@ -173,7 +174,7 @@ export function ComboboxContent({
         alignOffset={alignOffset}
         anchor={anchor}
         className={POSITIONER_CLASS}
-        style={POPUP_LAYER}
+        style={layerStyle}
       >
         <ComboboxPrimitive.Popup
           data-slot="combobox-content"
@@ -284,7 +285,7 @@ export function SheetContent({
     <DialogPortal>
       <DialogOverlay
         className={cn('fve-root', SHEET_OVERLAY_CLASS)}
-        style={POPUP_LAYER}
+        style={useSurfaceType(POPUP_LAYER)}
         {...surface}
       />
       <DialogPrimitive.Popup
@@ -366,13 +367,14 @@ export function DropdownMenuContent({
 }: MenuContentProps & { handsBack?: boolean }) {
   const kept = useKeptFocus(finalFocus, props.ref, handsBack);
   const surfaceStyle = useSurfaceType(style);
+  const layerStyle = useSurfaceType(POPUP_LAYER);
   const surface = useSurfaceAttributes();
   if (usePageHidden()) return null;
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
         className={MENU_POSITIONER_CLASS}
-        style={POPUP_LAYER}
+        style={layerStyle}
         align={align}
         alignOffset={alignOffset}
         side={side}
@@ -430,6 +432,7 @@ export function PopoverContent({
 }: React.ComponentProps<typeof VendoredPopoverContent>) {
   const kept = useKeptFocus(finalFocus, props.ref);
   const surfaceStyle = useSurfaceType(style);
+  const layerStyle = useSurfaceType(POPUP_LAYER);
   const surface = useSurfaceAttributes();
   if (usePageHidden()) return null;
   return (
@@ -440,7 +443,7 @@ export function PopoverContent({
         side={side}
         sideOffset={sideOffset}
         className={POSITIONER_CLASS}
-        style={POPUP_LAYER}
+        style={layerStyle}
       >
         <PopoverPrimitive.Popup
           data-slot="popover-content"
@@ -469,6 +472,7 @@ export function SelectContent({
 }: React.ComponentProps<typeof VendoredSelectContent>) {
   const kept = useKeptFocus(finalFocus, props.ref);
   const surfaceStyle = useSurfaceType(style);
+  const layerStyle = useSurfaceType(POPUP_LAYER);
   const surface = useSurfaceAttributes();
   if (usePageHidden()) return null;
   // The popup adds a `<style>` of its own (the list's scrollbar hidden
@@ -484,7 +488,7 @@ export function SelectContent({
           alignOffset={alignOffset}
           alignItemWithTrigger={alignItemWithTrigger}
           className={POSITIONER_CLASS}
-          style={POPUP_LAYER}
+          style={layerStyle}
         >
           <SelectPrimitive.Popup
             data-slot="select-content"
@@ -516,6 +520,7 @@ export function TooltipContent({
   ...props
 }: React.ComponentProps<typeof VendoredTooltipContent>) {
   const surfaceStyle = useSurfaceType(style);
+  const layerStyle = useSurfaceType(POPUP_LAYER);
   const surface = useSurfaceAttributes();
   if (usePageHidden()) return null;
   return (
@@ -526,7 +531,7 @@ export function TooltipContent({
         side={side}
         sideOffset={sideOffset}
         className={POSITIONER_CLASS}
-        style={POPUP_LAYER}
+        style={layerStyle}
       >
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"

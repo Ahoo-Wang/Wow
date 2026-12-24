@@ -417,14 +417,10 @@ function lowered(
   };
 }
 
-/** Whether an analysis can start from anything: the count, or one metric of one field. */
+/** Whether a fresh root analysis can start from anything: the count, or one root metric (#10777). */
 export function constructible(capability: AnalysisCapability): boolean {
   if (capability.count) return true;
-  const offers = [
-    ...capability.fields,
-    ...(capability.elements ?? []).flatMap(element => element.aggregations),
-  ];
-  return offers.some(
+  return capability.fields.some(
     field =>
       field.functions.length > 0 ||
       field.any === true ||

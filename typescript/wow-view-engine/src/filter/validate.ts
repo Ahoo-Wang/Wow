@@ -393,15 +393,3 @@ export function isBlankFilter(
   }
   return true;
 }
-
-/** True when every leaf of the tree is usable as it stands. */
-export function isExecutableFilter(
-  fields: readonly FieldDefinition[],
-  tree: FilterTree,
-  kinds: FieldKindRegistry,
-  options: ValidateFilterOptions = {},
-): boolean {
-  return !validateFilter(fields, tree, kinds, options).some(
-    found => found.severity === 'error',
-  );
-}

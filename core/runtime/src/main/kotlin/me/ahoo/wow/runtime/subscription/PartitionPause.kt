@@ -290,7 +290,7 @@ internal class PartitionPause(
         observer.observed(ObservedEvent.PartitionResumed(group, subscription, partition, pausedMillis))
     }
 
-    /** Waits until the partition runs: what writes the failure ledger, which may sit on what failed, waits for it. */
+    /** Waits until the partition runs, as a park and a repark do: the failure ledger may sit on what failed. */
     suspend fun awaitRunning() {
         while (true) {
             val current = synchronized(this) { pause } ?: return

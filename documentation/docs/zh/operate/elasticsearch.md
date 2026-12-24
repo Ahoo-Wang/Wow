@@ -59,7 +59,7 @@ wow:
 - **节点运行中被删除的索引**会让下一次写入失败，而不是以猜测的映射被重新建出。在 `wow_snapshot_table` 中有记录的快照索引不会被重新建出：它的表在记录之下被删除了，在提高它的代数之前不再对外服务（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。其他索引在 `ddl: auto` 下由再下一次写入重新建出（空的），并记录一条指名该别名的警告。
 - **与别名同名的具体索引**（而非写入别名）会被存储拒绝并指名：删除它，再从日志重新填充（[重建](#rebuild)）。
 
-`--1` 为以后的版本在同一个别名之后重新索引留出余地；10.0 中没有任何东西会移动它。这样的重新索引需要在别名移到新索引之前，把每个文档都放进新索引，并让别名只指向它：事件检索 Sink 的盖章经由写索引按 ID 更新每个文档，会略过写索引不持有的版本（[事件检索](#event-search)）。`ddl: auto` 和 `validate` 拒绝指向多个索引的别名；在 `ddl: none` 下没有任何检查。若节点的账号不能建索引，就用能建索引的账号以 `ddl: auto` 建出这一对一次。或者手工建出：`<name>--1`，带上 `ddl: auto` 会给它的映射，以及 `"aliases": {"<name>": {"is_write_index": true}}`。
+`--1` 为以后的版本在同一个别名之后重新索引留出余地；10.0 中没有任何东西会移动它。这样的重新索引需要在别名移到新索引之前，把每个文档都放进新索引，并让别名只指向它：事件检索 Sink 的盖章按 ID 读取每个文档，经由指向多个索引的别名时，Elasticsearch 会拒绝这种读取；索引不持有的版本会被略过（[事件检索](#event-search)）。`ddl: auto` 和 `validate` 拒绝指向多个索引的别名；在 `ddl: none` 下没有任何检查，经由这种别名的盖章会失败。若节点的账号不能建索引，就用能建索引的账号以 `ddl: auto` 建出这一对一次。或者手工建出：`<name>--1`，带上 `ddl: auto` 会给它的映射，以及 `"aliases": {"<name>": {"is_write_index": true}}`。
 
 ### 服务器不再应答 {#a-server-that-stops-answering}
 
@@ -98,7 +98,7 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 `query.snapshot.store` 指向 Elasticsearch 存储的聚合，它的快照查询就从那里提供，使用与任何后端相同的[查询语言](../reference/query-language)和能力描述符。存储的查询在它的查询舱壁下运行：`wow.stores.<name>.query.max-concurrent`，默认为写连接池每个路由连接数的四分之一，至少为 2；有 `query-client` 时则是它的整个连接池。超出的查询会短暂等待，然后以 429 `wow.query.busy` 回答。
 
-**投影省下什么。** 快照里的数字按写入时的样子读回，小数位数也不变。Elasticsearch 只给出文档的一部分时，会把其中的小数变成双精度，所以投影只要保留状态的任何字段，查询就从它那里读取完整的快照，再由节点裁剪：一页 100 份、每份 8 KB 的快照，在这条连接上约为 860 KB，无论显示的字段多么少。只含状态以外字段的投影（例如 `aggregateId` 和 `version`）把状态留在 Elasticsearch 里，同样一页约 10 KB。`events` 查询对提交的事件也是如此。提交里的数字按提交时的样子读回，直到它的访问属性被重新盖章：那时 Elasticsearch 会重写整个文档，其中的小数变成双精度（[#10647](https://github.com/Ahoo-Wang/Wow/issues/10647)）。
+**投影省下什么。** 快照里的数字按写入时的样子读回，小数位数也不变。Elasticsearch 只给出文档的一部分时，会把其中的小数变成双精度，所以投影只要保留状态的任何字段，查询就从它那里读取完整的快照，再由节点裁剪：一页 100 份、每份 8 KB 的快照，在这条连接上约为 860 KB，无论显示的字段多么少。只含状态以外字段的投影（例如 `aggregateId` 和 `version`）把状态留在 Elasticsearch 里，同样一页约 10 KB。`events` 查询对提交的事件也是如此，其中的数字按提交时的样子读回，访问属性重新盖章之后也一样。
 
 **内存放不下的应答。** 客户端把每个应答都放在内存里，不接受超过 100 MiB 的应答，约合 10,000 份 10 KB 的快照；Elasticsearch 也会拒绝它自己的内存放不下的检索（它的熔断器）。列表每个请求至多要 10,000 条记录。放不下时，它改要其中的十分之一再问一次，最少到一条，之后一直用这个大小，所以快照再大，列表也能完整返回。`cursor` 的一页也是如此。可续读的流每一块都从头这样做，所以快照超过约 200 KB 时，把 `wow.query.stream.chunk-size` 设小一些。
 
@@ -114,6 +114,8 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 状态和事件 body 中的字符串字段映射为带 `ignore_above: 8191` 的 `keyword`，以免超过 Lucene 32,766 字节词项上限的值导致写入失败。超过 8,191 个字符的字符串仍保存在 `_source` 中，快照加载和列表行均可原样读回，根层级的 `exists` 与 `isNull` 过滤也仍通过 `_ignored` 识别它；但它不会被索引，也没有 doc value：等值、范围、字面匹配、排序、`TERMS` 分组、表达式以及基于 doc value 的 `ANY`、`FIRST` 和 `LAST` 聚合都会跳过它。
 
 状态和事件 body 中的日期字符串映射为 `date`，它保留到毫秒。过滤不受影响，因为查询在每种存储上都按毫秒比较日期。排序会受影响：同一毫秒内的两个时刻视为相等，只有排序的下一个字段能区分先后。Wow 不使用能保留其余小数位的 `date_nanos`，因为它只能表示大约 1970 年到 2262 年的日期。其他日期（例如 1965 年的生日，或用 9999 年表示的无限期）会留在 `_source` 中而没有索引（`index.mapping.ignore_malformed`），过滤和排序会漏掉它们，且不报错。
+
+状态或事件 body 中可能超出 `Long` 的整数，即 `BigInteger`、`ULong` 和 schema 没写 `format` 的整数，只能做存在性过滤：不能按值匹配，没有范围、排序和聚合。Elasticsearch 没有哪种字段装得下所有这样的整数。索引把它映射为 `long`，超出的值像上面的日期那样留在 `_source` 中而没有索引，按这个字段查询会漏掉它的记录，且不报错。描述符不列出这个字段的其他算子，用到它们的查询会被拒绝（`unsupported-capability`）。请在聚合自己的存储上查询它，或者把它存成 `Long` 或 `String`。
 
 ### 读到自己的写入 {#reading-your-own-write}
 
@@ -160,13 +162,13 @@ curl -X POST "$ELASTICSEARCH_URL/_update_by_query/<node>:<id>/_rethrottle?reques
 
 ## 事件检索 {#event-search}
 
-事件检索 Sink 把每次提交写成 `[<prefix>_]wow_events__<context>__<aggregate>` 中的一个文档：`events` 模型的记录、它的系统字段，以及作为嵌套数组 `events` 的事件，每个事件带着提交时的名字、修订号和 body。文档的 ID 是提交的标识，即租户、聚合 ID 和版本，所以再次写入同一次提交不会改变任何东西。body 字段根据 Manifest 的事件 schema 建立映射；两个事件以不同类型声明的字段不建立映射。body 中的 [`@Sensitive`](../guide/queries#where-masking-stops) 值按原样写入索引：`events` 查询在返回时脱敏，直接读索引的人读到的是原始值，所以索引的权限就是边界。
+事件检索 Sink 把每次提交写成 `[<prefix>_]wow_events__<context>__<aggregate>` 中的一个文档：`events` 模型的记录、它的系统字段，以及作为嵌套数组 `events` 的事件，每个事件带着提交时的名字、修订号和 body。文档的 ID 是提交的标识，即租户、聚合 ID 和版本，所以再次写入同一次提交不会增加文档，也不改变其中的事件：只有它的访问属性可能换成更晚版本的。body 字段根据 Manifest 的事件 schema 建立映射；两个事件以不同类型声明的字段不建立映射。body 中的 [`@Sensitive`](../guide/queries#where-masking-stops) 值按原样写入索引：`events` 查询在返回时脱敏，直接读索引的人读到的是原始值，所以索引的权限就是边界。
 
 `query.events.store` 指向 Elasticsearch 存储的聚合，它的 `events` 查询从那个索引提供：事件条件是一个 nested 查询，`expand("events")` 聚合是一个 nested 聚合，不指明聚合的查询会检索索引，而不是扫描日志。索引显示的是 Sink 已写入的内容：一次提交在 Sink 写入并且索引刷新之后才可检索，刷新默认为一秒。
 
-Sink 让每个文档的访问属性保持为聚合当前的访问属性：一次提交改变了它们，Sink 就用新属性为这个聚合更早的文档盖章；访问遍历则随日志一起为这个索引盖章（[重建与重放](./replay#access-attributes)）。盖章按 ID 写每个文档，用一次实时读取文档的 update，正如命令加载时读取快照：它能写到每个写入已经返回的文档，包括还没有被刷新、尚不可检索的文档。在默认的 `refresh: none` 下它不要求刷新，所以无论 Sink 还是访问遍历，都不会给处在写入负载下的索引增加刷新，检索在刷新间隔之内看到盖章，正如看到任何写入。按 ID 的 update 只到达别名的写索引，写索引不持有的版本会被当作尚未写入而略过，所以事件别名只指向一个索引（[索引及其别名](#indices-and-aliases)）。
+Sink 让每个文档的访问属性保持为聚合当前的访问属性：一次提交改变了它们，Sink 就用新属性为这个聚合更早的文档盖章；访问遍历则随日志一起为这个索引盖章（[重建与重放](./replay#access-attributes)）。盖章按 ID 实时读取每个完整的文档，正如命令加载时读取快照，再把它写回，每次至多 200 个：它能写到每个写入已经返回的文档，包括还没有被刷新、尚不可检索的文档。每个文档都带着最新版本的访问属性，提交被重新读到、或盖章中途断了，也一样：Sink 查看提交之前的那个文档，提交自己的文档若已存在也一并查看；从它们断定不了更早的文档是否也带着这些属性时，就读取这段历史，给没带着的盖章。在默认的 `refresh: none` 下它不要求刷新，所以无论 Sink 还是访问遍历，都不会给处在写入负载下的索引增加刷新，检索在刷新间隔之内看到盖章，正如看到任何写入。索引不持有的版本会被当作尚未写入而略过。经由指向多个索引的别名按 ID 读取，Elasticsearch 会拒绝，所以事件别名只指向一个索引（[索引及其别名](#indices-and-aliases)）。
 
-Sink 所用的账号在事件索引上需要：`index`（或 `write`），用于它的写入和盖章的 update（`create_doc` 能写入，但会拒绝 update）；`read`，用于读取提交之前的那个流。在 `ddl: validate` 或 `auto` 下，它还需要 `view_index_metadata` 和集群权限 `monitor`，用来读取这一对索引和它的映射、等待它的主分片；在 `auto` 下还需要 `manage`，用来连同别名一起建出这一对（只有 `create_index` 会被拒绝）。在默认的 `refresh: none` 下它不需要 `maintenance`；在 `immediate` 下它的每个请求都会刷新索引，因而需要它。
+Sink 所用的账号在事件索引上需要：`index`（或 `write`），用于它的写入和盖章（`create_doc` 能写入，但会拒绝盖章）；`read`，用于读取提交之前的那个流、再次写入的提交自己的文档，以及要盖章的文档。它必须看到每个完整的文档，所以它在事件索引上的角色不使用字段级或文档级安全：盖章会把读到的内容写回。在 `ddl: validate` 或 `auto` 下，它还需要 `view_index_metadata` 和集群权限 `monitor`，用来读取这一对索引和它的映射、等待它的主分片；在 `auto` 下还需要 `manage`，用来连同别名一起建出这一对（只有 `create_index` 会被拒绝）。在默认的 `refresh: none` 下它不需要 `maintenance`；在 `immediate` 下它的每个请求都会刷新索引，因而需要它。
 
 每个 Sink 都作为名为 `wow.elasticsearch-sink.<aggregate>` 的订阅运行，所以它从检查点续读；它的新一代，即存储的 `sink.generation` 调到 n 之后的 `wow.elasticsearch-sink@<n>.<aggregate>`，从日志开头开始（[重建](#rebuild)）。宿主会自行启动这些 Sink，只有存储的这一项配置：对 `query.events.store` 指向的每个 Elasticsearch 存储，它把正好这些聚合的流写入该存储，不论服务是否发布它们。
 
@@ -214,7 +216,7 @@ wow:
 
 两种副本都来自日志。快照索引通过重建聚合的快照来重写（[重建与重放](./replay)）。被删除的快照索引是在记录之下被删除的表，任何重建都不向它写入：提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`）会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。事件索引由它的 Sink 的新一代重新填充，新一代从日志开头开始：
 
-1. 清空索引：删除它的具体索引 `<name>--1`，因为 Elasticsearch 不经由别名删除索引。
+1. 清空索引：删除它的具体索引 `<name>--1`，因为 Elasticsearch 不经由别名删除索引。若保留文档就重放，每次写入都可能重新读取聚合的整段历史。
 2. 把存储的 Sink 代数加一：`wow.stores.<name>.sink.generation`，默认 1。
 3. 滚动重启节点。
 

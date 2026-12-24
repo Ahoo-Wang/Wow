@@ -23,6 +23,7 @@ import { faded, type Lit } from './highlight.js';
 import type { FamilyProps } from './family.js';
 import { useChartMotion } from './motion.js';
 import {
+  scatterAxesOutside,
   scatterLogOn,
   scatterLogRefused,
   scatterOption,
@@ -91,6 +92,11 @@ export function ScatterPoints({
       : []),
     ...scatterLogRefused(data, spec).map(which =>
       messages.label('label.chart.log-refused', {
+        axis: messages.label(`label.chart.axis.${which}`),
+      }),
+    ),
+    ...scatterAxesOutside(data, spec).map(which =>
+      messages.label('label.chart.axis.marks-outside', {
         axis: messages.label(`label.chart.axis.${which}`),
       }),
     ),

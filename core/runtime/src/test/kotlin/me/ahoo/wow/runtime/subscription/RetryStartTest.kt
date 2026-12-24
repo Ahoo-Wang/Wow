@@ -208,7 +208,7 @@ class RetryStartTest {
     private suspend fun leftAsReadWhileItsLaneIsBusy(retries: Int = 0, request: LedgerRequest? = null) {
         parkedElsewhere(from = 3, versions = 4, retries = retries)
         request?.let { inner.amend(ID, cart("x"), ParkedAmendment.Request(it, null)).assert().isNotNull() }
-        val asRead = inner.parked(ID, cart("x"))
+        val asRead = checkNotNull(inner.parked(ID, cart("x")))
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val runtime = runtime(
@@ -225,8 +225,9 @@ class RetryStartTest {
         taken(runtime)
         scannedAgain()
 
-        // Were x2 to fail, it would park x anew: a retry claimed by now would be spent, and run nothing.
-        inner.parked(ID, cart("x")).assert().isEqualTo(asRead)
+        // Were x2 to fail, it would park x anew: a retry claimed by now would be spent, and run nothing. What x3 and
+        // x4 held back behind it changed is the revision alone.
+        inner.parked(ID, cart("x"))!!.copyWith(revision = asRead.revision).assert().isEqualTo(asRead)
 
         release.complete(Unit)
         eventually { inner.parked(ID, cart("x")) == null }
@@ -341,10 +342,12 @@ class RetryStartTest {
             runtime.start(setOf(0))
             inner.resolveAnywhere(ID, cart("x")).assert().isNotNull()
 
-            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.NOT_PARKED)
+            // Parked again as one resolved elsewhere is, it waits for the backlog as any retry does.
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.NOT_HERE)
+            inner.parked(ID, cart("x"))!!.fromVersion.assert().isEqualTo(2)
             handled.versionsOf("x").assert().isEmpty()
 
-            // The scan replays what the worker holds back once it is read, as for any parking resolved elsewhere.
+            // The scan replays it once the source is read up to it.
             gate.complete(Unit)
             eventually { handled.versionsOf("x").size == 3 }
             handled.versionsOf("x").assert().containsExactly(1, 2, 3)

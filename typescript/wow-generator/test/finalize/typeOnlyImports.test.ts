@@ -61,7 +61,7 @@ describe('applyTypeOnlyImports', () => {
         }
       `),
     ).toEqual([
-      "import { api, Base, ContentTypeValues } from '@ahoo-wang/fetcher-decorator';",
+      "import { Base, ContentTypeValues, api } from '@ahoo-wang/fetcher-decorator';",
     ]);
   });
 
@@ -114,7 +114,7 @@ describe('applyTypeOnlyImports', () => {
         }
         export interface Options { path: Request }
       `),
-    ).toEqual(["import type { path, Request } from './mod';"]);
+    ).toEqual(["import type { Request } from './mod';"]);
   });
 
   it('follows the local name of an aliased specifier', () => {
@@ -135,17 +135,24 @@ describe('applyTypeOnlyImports', () => {
     ).toEqual(["import type { Order as _Order } from './types';"]);
   });
 
-  it('leaves default and namespace imports as they are', () => {
-    expect(
-      importOf(`
-        import Default, { A } from './mod';
-        import * as ns from './ns';
-        export let a: A | Default | ns.T;
-      `),
-    ).toEqual([
-      "import Default, { A } from './mod';",
-      "import * as ns from './ns';",
-    ]);
+  it('fails on default, namespace, or side-effect imports', () => {
+    for (const source of [
+      `import Default, { A } from './mod';\nexport let a: A | Default;`,
+      `import * as ns from './ns';\nexport let a: ns.T;`,
+      `import './side-effect';\nexport const x = 1;`,
+    ]) {
+      const file = project.createSourceFile(
+        `/src-${++directories}/non-named.ts`,
+        source,
+      );
+      try {
+        expect(() => applyTypeOnlyImports([file])).toThrow(
+          /Expected only named imports/,
+        );
+      } finally {
+        project.removeSourceFile(file);
+      }
+    }
   });
 
   it('plans every file before rewriting any of them', () => {
@@ -174,12 +181,12 @@ describe('applyTypeOnlyImports', () => {
     expect(once).toContain("import { type A, b } from './mod';");
   });
 
-  it('prunes unused named imports and removes empty import declarations when pruneUnused is set', () => {
+  it('prunes unused named imports and removes empty import declarations', () => {
     const file = project.createSourceFile(
       `/src-${++directories}/pruned.ts`,
       `import { UnusedA, UnusedB } from './unused';\nimport { UsedType, UnusedC, usedVal } from './mixed';\n\nexport const v: UsedType = usedVal;\n`,
     );
-    applyTypeOnlyImports([file], { pruneUnused: true, sort: true });
+    applyTypeOnlyImports([file]);
     expect(file.getFullText()).toBe(
       `import { type UsedType, usedVal } from './mixed';\n\nexport const v: UsedType = usedVal;\n`,
     );
@@ -191,7 +198,7 @@ describe('applyTypeOnlyImports', () => {
       `/src-${++directories}/sorted.ts`,
       `import { b, A } from './local.js';\nimport { z, Alpha } from '@scope/pkg';\n\nexport const x: A = b(z, Alpha);\n`,
     );
-    applyTypeOnlyImports([file], { pruneUnused: true, sort: true });
+    applyTypeOnlyImports([file]);
     expect(file.getFullText()).toBe(
       `import { Alpha, z } from '@scope/pkg';\nimport { type A, b } from './local.js';\n\nexport const x: A = b(z, Alpha);\n`,
     );
@@ -201,7 +208,7 @@ describe('applyTypeOnlyImports', () => {
       `/src-${++directories}/index.ts`,
       `export * from './types.js';\nexport * from './basket/index.js';\nexport * from './client.js';\n`,
     );
-    applyTypeOnlyImports([barrel], { pruneUnused: true, sort: true });
+    applyTypeOnlyImports([barrel]);
     expect(barrel.getFullText()).toBe(
       `export * from './basket/index.js';\nexport * from './client.js';\nexport * from './types.js';\n`,
     );
@@ -213,23 +220,8 @@ describe('applyTypeOnlyImports', () => {
       `/src-${++directories}/all-unused.ts`,
       `import { Unused } from './mod';\n\nexport const x = 1;\n`,
     );
-    applyTypeOnlyImports([file], { pruneUnused: true, sort: true });
+    applyTypeOnlyImports([file]);
     expect(file.getFullText()).toBe(`export const x = 1;\n`);
-    project.removeSourceFile(file);
-  });
-
-  it('prunes unused imports in place when pruneUnused is set without sorting', () => {
-    const file = project.createSourceFile(
-      `/src-${++directories}/in-place.ts`,
-      `import { UnusedOnly } from './dead';\nimport { Unused, UsedType, usedVal } from './z';\nimport { Keep } from './a';\n\nexport const x: UsedType = usedVal;\nexport let y: Keep;\n`,
-    );
-    applyTypeOnlyImports([file], { pruneUnused: true });
-    expect(
-      file.getImportDeclarations().map(declaration => declaration.getText()),
-    ).toEqual([
-      "import { type UsedType, usedVal } from './z';",
-      "import type { Keep } from './a';",
-    ]);
     project.removeSourceFile(file);
   });
 
@@ -238,7 +230,7 @@ describe('applyTypeOnlyImports', () => {
       `/src-${++directories}/ties.ts`,
       `import { Foo as b, Foo as A } from './mod.js';\nimport { Bar } from './Mod.js';\nimport { Baz } from './mod.js';\n\nexport type T = A | b | Bar | Baz;\n`,
     );
-    applyTypeOnlyImports([file], { pruneUnused: true, sort: true });
+    applyTypeOnlyImports([file]);
     expect(
       file.getImportDeclarations().map(declaration => declaration.getText()),
     ).toEqual([

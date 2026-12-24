@@ -245,10 +245,13 @@ describe('the screen over a listing that misses an upstream', () => {
       </ViewSurfaceHostContext.Provider>,
     );
     await screen.findByRole('alert');
-    expect(await told.listDatasets!()).toEqual({
-      datasets: [{ id: 'crm.members', title: 'members of catalog' }],
-      missing: ['ordering'],
-    });
+    // Handed on in an effect, which may run after the alert is drawn.
+    await waitFor(async () =>
+      expect(await told.listDatasets!()).toEqual({
+        datasets: [{ id: 'crm.members', title: 'members of catalog' }],
+        missing: ['ordering'],
+      }),
+    );
   });
 });
 

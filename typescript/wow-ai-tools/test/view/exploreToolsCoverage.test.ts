@@ -41,6 +41,7 @@ import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/view/index.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 function callCtx(aborted = false): ToolCallContext {
@@ -501,7 +502,9 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
     expect(noAnaCsv.code).toBe('not_found');
 
     // Run analysis query and export with custom filename
-    await emptyAna.apply();
+    await waitForRuntimeQueryOutcome(emptyAna, () => emptyAna.apply(), {
+      signal: callCtx().signal,
+    });
     const anaCsv = (await explore.execute(
       { action: 'export_csv', export: { filename: 'custom-wh.csv' } },
       callCtx(),
@@ -549,9 +552,15 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
       expect(r?.kind).toBe('record');
     });
     const analysisPanel = dash.panelRuntime(pAnalysisId) as AnalysisViewRuntime;
-    await analysisPanel.apply();
+    await waitForRuntimeQueryOutcome(
+      analysisPanel,
+      () => analysisPanel.apply(),
+      { signal: callCtx().signal },
+    );
     const recordPanel = dash.panelRuntime(pRecordId) as RecordViewRuntime;
-    await recordPanel.apply();
+    await waitForRuntimeQueryOutcome(recordPanel, () => recordPanel.apply(), {
+      signal: callCtx().signal,
+    });
 
     // Dashboard export_csv on analysis panel
     const dashAnaCsv = (await explore.execute(
@@ -971,6 +980,96 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
     defSpy.mockRestore();
     unregNoCap();
     engine.close(noCapRt);
+
+    engine.dispose();
+  });
+
+  it('hands on page scopeFilter when navigating within the same definition and warns when crossing definitions (#10681)', async () => {
+    const def = ordersDefinition();
+    const engine = new ViewEngine({
+      resources: [{ definition: def, source: memorySource([]) }],
+      store: new MemoryViewStore(),
+    });
+    const runtime = (await engine.open(
+      'system:orders:all',
+    )) as RecordViewRuntime;
+    const scope = {
+      op: 'and' as const,
+      children: [{ field: 'warehouse', operator: 'eq' as const, value: 'CN' }],
+    };
+    runtime.setScopeFilter(scope);
+
+    const navigate = vi.fn();
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec-scoped',
+      surfaceRole: 'embed',
+      runtime,
+      engine,
+      explore: { canBack: false, canReturnToDashboard: false, navigate },
+    });
+    const explore = createViewEngineTools({ registry }).find(
+      t => t.name === 'view_explore',
+    )!;
+
+    // Same definition keeps scopeFilter without warning
+    const sameDef = (await explore.execute(
+      {
+        action: 'open_view',
+        navigation: { definitionId: 'orders', instanceId: 'system:orders:all' },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(sameDef.ok).toBe(true);
+    expect(sameDef.warnings).toBeUndefined();
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'view',
+        definitionId: 'orders',
+        instanceId: 'system:orders:all',
+        scopeFilter: scope,
+      }),
+    );
+
+    // Different definition leaves scopeFilter null and warns
+    navigate.mockClear();
+    const otherDef = (await explore.execute(
+      {
+        action: 'navigate',
+        navigation: {
+          definitionId: 'customers',
+          instanceId: 'system:customers:all',
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(otherDef.ok).toBe(true);
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'view',
+        definitionId: 'customers',
+        instanceId: 'system:customers:all',
+        scopeFilter: null,
+      }),
+    );
+    expect(otherDef.warnings).toEqual([expect.stringMatching(/scope/i)]);
+
+    // Different definition with no scopeFilter emits no warning
+    runtime.setScopeFilter(null);
+    navigate.mockClear();
+    const noScopeOther = (await explore.execute(
+      {
+        action: 'navigate',
+        navigation: {
+          definitionId: 'customers',
+          instanceId: 'system:customers:all',
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(noScopeOther.ok).toBe(true);
+    expect(noScopeOther.warnings).toBeUndefined();
 
     engine.dispose();
   });

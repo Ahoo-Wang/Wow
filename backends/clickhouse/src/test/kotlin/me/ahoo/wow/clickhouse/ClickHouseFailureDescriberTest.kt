@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse
 import com.clickhouse.client.api.ServerException
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.clickhouse.query.ClickHouseStreamException
+import me.ahoo.wow.clickhouse.sink.UnheldNumberException
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import org.junit.jupiter.api.Test
 import java.sql.SQLException
@@ -63,6 +64,13 @@ class ClickHouseFailureDescriberTest {
         told(ClickHouseStreamException("Code: 159. DB::Exception: Timeout exceeded: alice@example.com")).assert()
             .isEqualTo("clickhouse server error code 159")
         told(ClickHouseStreamException("not a row: alice@example.com")).assert().isEqualTo("clickhouse server error")
+    }
+
+    @Test
+    fun `a number ClickHouse does not hold should be its property, when that is a name`() {
+        told(UnheldNumberException("supply")).assert()
+            .isEqualTo("state property 'supply' has a number clickhouse does not hold")
+        told(UnheldNumberException("供应量")).assert().isEqualTo("state property has a number clickhouse does not hold")
     }
 
     @Test

@@ -17,7 +17,7 @@ import {
   AggregationGroupType,
   FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
-import { drillConditions } from '../src/analysis/index.js';
+import { drillConditions } from './fixtures/drill.js';
 import {
   crossDatasetDrillConditions,
   drillSpan,

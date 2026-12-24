@@ -89,6 +89,30 @@ export function EmptyResult({
   );
 }
 
+/**
+ * What every record layout — table, cards and kanban — draws when no result
+ * has landed because the source refuses an unfiltered query (Q3).
+ */
+export function FilterRequiredEmpty({
+  emptyWayOut,
+  onEmptyAction,
+}: {
+  emptyWayOut: EmptyWayOut;
+  onEmptyAction?(): void;
+}) {
+  const messages = useViewMessages();
+  return (
+    <EmptyResult
+      title={messages.label('label.record.filter-required')}
+      description={messages.label('label.record.filter-required-hint')}
+      wayOut="add"
+      {...(emptyWayOut === 'add' && onEmptyAction
+        ? { onAction: onEmptyAction }
+        : {})}
+    />
+  );
+}
+
 const HINT: Record<EmptyWayOut, MessageKey> = {
   restore: 'label.record.empty-hint',
   clear: 'label.record.empty-hint',

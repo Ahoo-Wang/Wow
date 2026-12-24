@@ -22,6 +22,7 @@ import { stageValue } from '@ahoo-wang/wow-view-engine/spi';
 import { stepValue } from '@ahoo-wang/wow-view-engine/spi';
 import { maskMetricLabel, type WithholdsPath } from './withheldConditions.js';
 import { toToolJson, toToolJsonObject } from './text.js';
+import { AggregationGroupTypes } from './wire.js';
 
 const MAX_ITEMS = 10;
 
@@ -31,6 +32,7 @@ function extractCartesianInsights(chart: CartesianData): ToolJsonObject {
     chart: chart.chart,
     pointCount: chart.points.length,
     timeline: chart.timeline ?? false,
+    seriesCount: chart.series.length,
     series: chart.series.slice(0, MAX_ITEMS).map(series => ({
       key: series.key,
       label: maskMetricLabel(series.label),
@@ -84,14 +86,32 @@ function extractHeatmapInsights(chart: HeatmapData): ToolJsonObject {
   });
 }
 
+/** What the engine marks a chart with where it is not the whole answer. */
+const MARKS = [
+  'omitted',
+  'unmeasured',
+  'uncertain',
+  'unfinished',
+  'totalUnmeasured',
+] as const;
+
 /**
  * Extracts a compact, token-efficient insight summary from a shaped
- * `ChartData` object without duplicating raw `rows` or full `chart.points`.
+ * `ChartData` object without duplicating raw `rows` or full `chart.points`,
+ * with every mark of {@link MARKS} the chart carries, whatever its family.
  */
 export function extractChartInsights(
   chart: ChartData | undefined,
 ): ToolJsonObject | undefined {
   if (!chart) return undefined;
+  const marked = chart as Partial<Record<(typeof MARKS)[number], unknown>>;
+  return toToolJsonObject({
+    ...Object.fromEntries(MARKS.map(mark => [mark, marked[mark]])),
+    ...familyInsights(chart),
+  });
+}
+
+function familyInsights(chart: ChartData): ToolJsonObject {
   switch (chart.type) {
     case 'metric':
       return toToolJsonObject({
@@ -118,6 +138,7 @@ export function extractChartInsights(
             ? maskMetricLabel(chart.stages[chart.largestDrop]?.label ?? '') ||
               null
             : null,
+        stageCount: chart.stages.length,
         stages: chart.stages.slice(0, MAX_ITEMS).map(stage => ({
           label: maskMetricLabel(stage.label),
           value: stageValue(stage),
@@ -270,21 +291,98 @@ export function extractChartInsights(
   }
 }
 
+/** The question a board panel's answer ran as (`answerOnPanel`). */
+export interface BoardAnswer {
+  readonly config: AnalysisViewConfig;
+  /** The fields the board withholds a value on in its scope. */
+  readonly withheld: ReadonlySet<string>;
+}
+
 /**
  * The insights a tool may show of an analysis's chart: none, only that they
  * are withheld, where a group or metric of the chart is over a withheld field,
- * since categories, series and values would show it.
+ * since categories, series and values would show it; and, of a board's answer
+ * over withheld dates, not those {@link toldByRange}, for the caller to say so.
  */
 export function chartInsightsShown(
   chart: ChartData | undefined,
   config: AnalysisViewConfig,
   withholdsAlias: WithholdsPath,
+  answer: BoardAnswer | undefined,
 ): ToolJsonObject | undefined {
-  if (!chart) return undefined;
-  return chartShowsSensitive(config, withholdsAlias)
-    ? toToolJsonObject({ type: chart.type, withheld: WITHHELD })
-    : extractChartInsights(chart);
+  const insights = extractChartInsights(chart);
+  if (!chart || !insights) return undefined;
+  if (chartShowsSensitive(config, withholdsAlias))
+    return toToolJsonObject({ type: chart.type, withheld: WITHHELD });
+  const left = answer ? toldByRange(chart, answer) : [];
+  return Object.fromEntries(
+    Object.entries(insights).filter(([name]) => !left.includes(name)),
+  );
 }
+
+/**
+ * The insights left out of `chart` where the range of a date is withheld, as
+ * they are read off the range and not the rows: which period a headline is,
+ * which are cut short or under way, and, as an axis runs out to the ends of its
+ * range, how many it has and what is read along it. Two stay though the range
+ * may move them, for they are the card itself: its headline, and what that is
+ * compared with (`compare`), which says when the two do not match.
+ */
+function toldByRange(chart: ChartData, answer: BoardAnswer): readonly string[] {
+  const { chart: spec } = answer.config;
+  const dates = withheldDates(answer);
+  const along = (axis: string | undefined, ...names: readonly string[]) =>
+    axis !== undefined && dates.includes(axis) ? names : [];
+  switch (chart.type) {
+    case 'cartesian':
+      return along(
+        spec.cartesian?.x,
+        'pointCount',
+        'timeline',
+        'extremes',
+        'references',
+        'derivedSummaries',
+        'unfinished',
+        'partial',
+        'gaps',
+      );
+    case 'heatmap':
+      return [
+        ...along(spec.heatmap?.x, 'xCount'),
+        ...along(spec.heatmap?.y, 'yCount'),
+      ];
+    default:
+      return dates.length > 0 ? ['period', 'trendPoints', 'unfinished'] : [];
+  }
+}
+
+/** The dates an answer groups by whose range the board withholds, by alias. */
+function withheldDates({ config, withheld }: BoardAnswer): readonly string[] {
+  return config.groups
+    .filter(
+      group =>
+        group.type === AggregationGroupTypes.DATE_HISTOGRAM &&
+        withheld.has(group.field),
+    )
+    .map(group => group.alias);
+}
+
+/**
+ * Whether the periods of an answer's dates are withheld: they are read off the
+ * conditions on the date grouped by, so they tell one that a board withholds. A
+ * condition on another field says nothing of them.
+ */
+export function withholdsPeriods(answer: BoardAnswer | undefined): boolean {
+  return answer !== undefined && withheldDates(answer).length > 0;
+}
+
+/**
+ * What is said in place of the periods {@link withholdsPeriods} holds back:
+ * also those under a condition the board no longer sets, as nothing says any
+ * more whether the filter that set it is a shown one.
+ */
+export const PERIODS_WITHHELD =
+  'The dates this answer ran under are withheld, or may be now that the board has moved on: a headline and what it is compared with may be one period, not the whole, a period may be cut short or under way, and what a chart reads along the dates is left out.';
 
 /** Why a chart's figures are not shown. */
 export const WITHHELD =

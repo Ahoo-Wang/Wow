@@ -28,7 +28,7 @@ import {
   formatTick,
   specTick,
 } from '../src/ui/charts/axis.js';
-import { cellText, csvCellText, valueText } from '../src/ui/kit/display.js';
+import { cellText, csvCell, valueText } from '../src/ui/kit/display.js';
 import { cellValue } from '../src/ui/record/cells.js';
 import { numberFormatOf } from '../src/model/index.js';
 import { compactFormat, formatPoints } from '../src/ui/kit/numbers.js';
@@ -245,7 +245,7 @@ describe('a number a source sent as its exact text', () => {
   it('writes a number with no declared format to a file as the number it is', () => {
     // `534,897` in a CSV is a string no column sums.
     expect(
-      csvCellText(9_007_199_254_740_993n, { kind: 'number' }, words, display),
+      csvCell(9_007_199_254_740_993n, { kind: 'number' }, words, display).text,
     ).toBe('9007199254740993');
     // The source's semantics (`numeric`) leave the digits raw, as a number.
     const numeric = { type: 'money', scale: 2, currency: 'CNY' } as const;
@@ -254,11 +254,13 @@ describe('a number a source sent as its exact text', () => {
       numeric,
       numberFormat: numberFormatOf({ numeric }),
     };
-    expect(csvCellText('1234567.50', money, words, display)).toBe('1234567.50');
-    expect(csvCellText(1234567.5, money, words, display)).toBe('1234567.5');
+    expect(csvCell('1234567.50', money, words, display).text).toBe(
+      '1234567.50',
+    );
+    expect(csvCell(1234567.5, money, words, display).text).toBe('1234567.5');
     // The author's own format is what the file says.
     const grouped = { kind: 'number', numberFormat: {} };
-    expect(csvCellText('9007199254740993', grouped, words, display)).toBe(
+    expect(csvCell('9007199254740993', grouped, words, display).text).toBe(
       '9,007,199,254,740,993',
     );
   });

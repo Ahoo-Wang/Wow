@@ -19,9 +19,11 @@
  * destructive; and a default is never set to another definition's view.
  */
 import { describe, expect, it, vi } from 'vitest';
+import type { DashboardRuntime } from '@ahoo-wang/wow-view-engine';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import type { ViewManagePolicy } from '../../src/view/index.js';
 import { createViewManageTool } from '../../src/view/manageView.js';
+import { analysisConfig } from '../fixtures.js';
 import { ctx, fixture, POLICY, type Fixture } from './manageFixture.js';
 
 /** The default audiences: personal work only, deleting allowed. */
@@ -506,5 +508,106 @@ describe('view_manage marks a write over work other people see destructive', () 
       ctx({ callId: 'c' }),
     );
     expect(prompt.risk).toBe('destructive');
+  });
+});
+
+describe('view_manage judges creation permissions by the new view definition (#10681)', () => {
+  async function setupBoardWithOwnedPanel(
+    ordersAllowed: boolean,
+    dashAllowed: boolean,
+  ) {
+    const f = await fixture();
+    const dash = (await f.engine.open('system:dash:main')) as DashboardRuntime;
+    dash.setBuilding(true);
+    const panelId = dash.addPanel({
+      kind: 'view',
+      owned: { definitionId: 'orders', config: analysisConfig() },
+      title: 'Owned Orders',
+    })!;
+    dash.setBuilding(false);
+    f.registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'B',
+      surfaceRole: 'workbench',
+      engine: f.engine,
+      runtime: dash,
+    });
+    const origPermissions = f.engine.permissions.bind(f.engine);
+    vi.spyOn(f.engine, 'permissions').mockImplementation(defId => {
+      const ok = defId === 'orders' ? ordersAllowed : dashAllowed;
+      return {
+        ...origPermissions(defId),
+        createPersonal: ok,
+        createShared: ok,
+        editSystem: ok,
+      };
+    });
+    return { f, panelId };
+  }
+
+  it('allows save_owned_view, duplicate, and publish_as_system for orders when orders allows it and the board does not', async () => {
+    const { f, panelId } = await setupBoardWithOwnedPanel(true, false);
+
+    const saved = await gates(f, POLICY, {
+      action: 'save_owned_view',
+      targetId: 'B',
+      panelId,
+      title: 'Saved Owned Orders',
+      audience: 'personal',
+    });
+    expect(saved.precheck).toEqual({ allowed: true });
+    expect(saved.out.ok).toBe(true);
+
+    const dup = await gates(f, POLICY, {
+      action: 'duplicate',
+      targetId: 'B',
+      instanceId: f.mine.id,
+      title: 'Copied Orders',
+      audience: 'shared',
+    });
+    expect(dup.precheck).toEqual({ allowed: true });
+    expect(dup.out.ok).toBe(true);
+
+    const pub = await gates(f, POLICY, {
+      action: 'publish_as_system',
+      targetId: 'B',
+      instanceId: f.mine.id,
+    });
+    expect(pub.precheck).toEqual({ allowed: true });
+    expect(pub.out.ok).toBe(true);
+  });
+
+  it('refuses save_owned_view, duplicate, and publish_as_system when the target definition denies creation even if the board allows it', async () => {
+    const { f, panelId } = await setupBoardWithOwnedPanel(false, true);
+
+    const deniedCases: readonly ToolJsonObject[] = [
+      {
+        action: 'save_owned_view',
+        targetId: 'B',
+        panelId,
+        title: 'Denied Owned',
+        audience: 'personal',
+      },
+      {
+        action: 'duplicate',
+        targetId: 'B',
+        instanceId: f.mine.id,
+        title: 'Denied Copy',
+        audience: 'shared',
+      },
+      {
+        action: 'publish_as_system',
+        targetId: 'B',
+        instanceId: f.mine.id,
+      },
+    ];
+    for (const args of deniedCases) {
+      const res = await gates(f, POLICY, args);
+      expect(res.precheck).toEqual({
+        allowed: false,
+        reason: expect.stringMatching(/lacks/i),
+      });
+      expect(res.out).toMatchObject({ ok: false, code: 'forbidden' });
+    }
   });
 });

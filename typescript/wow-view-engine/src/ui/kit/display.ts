@@ -231,8 +231,9 @@ function isStructured(value: unknown): value is object {
 }
 
 /**
- * One cell as a CSV file holds it: the screen's reading (`cellText`), except
- * a number the screen reads as a number and no format was declared for, which
+ * One cell as a CSV file holds it (with whether its text is the number's own
+ * reading, `CsvCell.numeric`): the screen's reading (`cellText`), except a
+ * number the screen reads as a number and no format was declared for, which
  * is written as the number it is: a `number`, a `bigint` and a number's exact
  * text alike (`isExactNumberText`).
  *
@@ -245,16 +246,6 @@ function isStructured(value: unknown): value is object {
  * column of its own beside it (`currencyCsvText`) — a column of `¥1,204.50`
  * and `JP¥1,205` is text no spreadsheet adds up, nor tells apart.
  */
-export function csvCellText(
-  value: unknown,
-  field: DisplayField,
-  messages: MessageFormatters,
-  context: DisplayContext,
-): string {
-  return csvCell(value, field, messages, context).text;
-}
-
-/** One CSV cell with whether its text is the number's own reading (`CsvCell.numeric`). */
 export function csvCell(
   value: unknown,
   field: DisplayField,

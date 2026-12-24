@@ -14,7 +14,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   bucketRange,
-  drillConditions,
   drillFilter,
   drillGroups,
   focusOn,
@@ -22,6 +21,7 @@ import {
   narrowsTo,
   splitBy,
 } from '../src/analysis/index.js';
+import { drillConditions } from './fixtures/drill.js';
 import { bucketStart } from '../src/analysis/buckets.js';
 import {
   builtinFieldKindRegistry,
@@ -150,6 +150,23 @@ describe('bucketRange', () => {
     });
   });
 
+  // Amman falls back from 01:00 +03:00 to 00:00 +02:00 on 29 October 2021:
+  // midnight itself repeats east of Greenwich, so the 28th ends at the first
+  // reading (21:00Z) and the 29th runs 25 hours from 21:00Z to 22:00Z (#10811).
+  it('ends and starts days at the first reading of a repeated midnight east of Greenwich', () => {
+    const oct28 = Date.parse('2021-10-27T21:00:00.000Z');
+    const oct29 = Date.parse('2021-10-28T21:00:00.000Z');
+    const oct30 = Date.parse('2021-10-29T22:00:00.000Z');
+    expect(bucketRange(AggregationDateUnit.DAY, oct28, 'Asia/Amman')).toEqual({
+      from: oct28,
+      to: oct29,
+    });
+    expect(bucketRange(AggregationDateUnit.DAY, oct29, 'Asia/Amman')).toEqual({
+      from: oct29,
+      to: oct30,
+    });
+  });
+
   // #6903: the next day's midnight is skipped, so the day lasts until the
   // transition, the first instant of the next.
   it.each([
@@ -260,6 +277,13 @@ describe('bucketStart', () => {
     expect(bucketStart(AggregationDateUnit.MONTH, noon, SANTIAGO)).toBe(
       Date.parse('2025-09-01T04:00:00.000Z'),
     );
+  });
+
+  it('starts a day whose midnight repeats east of Greenwich at the first reading (#10811)', () => {
+    const firstMidnightHour = Date.parse('2021-10-28T21:30:00.000Z');
+    expect(
+      bucketStart(AggregationDateUnit.DAY, firstMidnightHour, 'Asia/Amman'),
+    ).toBe(Date.parse('2021-10-28T21:00:00.000Z'));
   });
 
   it('is where bucketRange starts from', () => {
