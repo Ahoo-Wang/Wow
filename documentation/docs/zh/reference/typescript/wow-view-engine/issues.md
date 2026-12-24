@@ -540,8 +540,8 @@ export type IssuePath = (string | number)[];
 | `runtime.query.failed.empty-body` | 服务端收到的是空查询：{reason} |
 | `runtime.query.failed.expensive-operator-disabled` | 服务端在这里不允许这种高代价的查询：{reason} |
 | `runtime.query.failed.filter-too-large` | 条件超出了服务端一次查询能接受的数量：{reason} |
-| `runtime.query.failed.first-last-requires-order-by` | 「{field}」的「首个值」「最后一个值」在这里要指定排序字段：这个位置没有事件时间可排。 |
-| `runtime.query.failed.first-last-requires-single-value` | 「首个值」「最后一个值」只能用于单值字段，「{field}」可能有多个值。 |
+| `runtime.query.failed.first-last-requires-order-by` | 「{field}」的「期初值」「期末值」在这里要指定排序字段：这个位置没有事件时间可排。 |
+| `runtime.query.failed.first-last-requires-single-value` | 「期初值」「期末值」只能用于单值字段，「{field}」可能有多个值。 |
 | `runtime.query.failed.identity-undefined` | 这份数据没有定义记录标识，不能逐页翻阅或按标识选取。 |
 | `runtime.query.failed.incomplete-projection` | 服务端这里给不出完整记录，请选择要显示的列。 |
 | `runtime.query.failed.invalid-cursor` | 这一页没法接着往下翻了，请从第一页重新开始。 |

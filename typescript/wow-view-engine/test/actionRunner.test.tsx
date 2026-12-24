@@ -10,6 +10,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { Activity } from 'react';
 import {
   act,
   cleanup,
@@ -40,7 +41,7 @@ import { failureReasons, useActionRunner } from '../src/react/actionRunner.js';
 import { ActionRefusedError } from '../src/runtime/actions.js';
 import { text } from '../src/index.js';
 import { BulkStatus } from '../src/ui/actions/BulkStatus.js';
-import { MessagesProvider } from '../src/ui/index.js';
+import { MessagesProvider, zhCN } from '../src/ui/index.js';
 import { nextTask } from './fixtures.js';
 
 afterEach(cleanup);
@@ -319,7 +320,7 @@ describe('an outcome nobody knows', () => {
       succeeded: ['d'],
       failed: [{ key: 'c', reason: 'Already refunded.' }],
       unknown: [
-        { key: 'a', reason: 'Failed to fetch' },
+        { key: 'a', reason: text('view.write.unavailable') },
         { key: 'b', reason: 'Request timed out' },
       ],
       kept: ['c'],
@@ -891,8 +892,15 @@ describe('BulkStatus, one record and a stop', () => {
       'warning',
     ],
     [
-      { unknown: [{ key: 'SO-1002', reason: 'Failed to fetch' }] },
-      'Ship · SO-1002: outcome unknown, refresh to check first',
+      { unknown: [{ key: 'SO-1002', reason: 'Subscription parked.' }] },
+      'Ship · SO-1002: outcome unknown, refresh to check first: Subscription parked.',
+      'warning',
+    ],
+    [
+      {
+        unknown: [{ key: 'SO-1002', reason: text('view.write.unavailable') }],
+      },
+      'Ship · SO-1002: outcome unknown, refresh to check first: The server could not be reached.',
       'warning',
     ],
   ] as const)(
@@ -935,16 +943,87 @@ describe('BulkStatus, one record and a stop', () => {
           outcome: settled({
             succeeded: ['a'],
             unknown: [
-              { key: 'b', reason: 'Failed to fetch' },
-              { key: 'c', reason: 'Failed to fetch' },
+              { key: 'b', reason: text('view.write.unavailable') },
+              { key: 'c', reason: text('view.write.unavailable') },
             ],
           }),
         })}
       />,
     );
     expect(screen.getByRole('status').textContent).toContain(
-      'Ship · 1 done · 2 with outcome unknown, refresh to check first',
+      'Ship · 1 done · 2 with outcome unknown, refresh to check first · The server could not be reached. (2)',
     );
+  });
+
+  it('shows the unknown reason in Chinese too (#10671)', () => {
+    render(
+      <MessagesProvider messages={zhCN}>
+        <BulkStatus
+          command={command({
+            outcome: settled({
+              unknown: [
+                { key: 'SO-1002', reason: text('view.write.unavailable') },
+              ],
+            }),
+          })}
+        />
+      </MessagesProvider>,
+    );
+    expect(screen.getByRole('status').textContent).toContain(
+      'SO-1002 结果未知，先刷新核对：无法连接服务端。',
+    );
+  });
+
+  it('delivers a settled bulk run whole after Activity hide, settle, and show, while keeping unmount silent (#9920)', async () => {
+    let latest!: ActionRunner;
+    function Probe() {
+      latest = useActionRunner({ concurrency: 1 });
+      return null;
+    }
+
+    const run = gated();
+    const picked = selection(['a', 'b']);
+    const { rerender, unmount } = render(
+      <Activity mode="visible">
+        <Probe />
+      </Activity>,
+    );
+    act(() => latest.run(picked, run.command));
+    expect(latest.running).not.toBeNull();
+
+    // Hide via <Activity>: stops starting new records, in-flight settles while hidden.
+    rerender(
+      <Activity mode="hidden">
+        <Probe />
+      </Activity>,
+    );
+    await run.settle('a');
+    expect(picked.select).not.toHaveBeenCalled();
+    expect(picked.refresh).not.toHaveBeenCalled();
+
+    // Show again: settled outcome, selection, and refresh run whole, and runner is free.
+    rerender(
+      <Activity mode="visible">
+        <Probe />
+      </Activity>,
+    );
+    expect(latest.running).toBeNull();
+    expect(latest.outcome).toMatchObject({
+      succeeded: ['a'],
+      skipped: ['b'],
+      kept: ['b'],
+    });
+    expect(picked.select).toHaveBeenCalledWith(['b']);
+    expect(picked.refresh).toHaveBeenCalledTimes(1);
+
+    // True unmount while in flight still reports nothing.
+    const second = gated();
+    const secondPicked = selection(['x', 'y']);
+    act(() => latest.run(secondPicked, second.command));
+    unmount();
+    await second.settle('x');
+    expect(secondPicked.select).not.toHaveBeenCalled();
+    expect(secondPicked.refresh).not.toHaveBeenCalled();
   });
 
   it('keeps Stop pressable while stopping, to stop waiting', async () => {
