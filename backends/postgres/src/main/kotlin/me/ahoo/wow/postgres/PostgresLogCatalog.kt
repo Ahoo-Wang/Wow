@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.query.PostgresQueryIndexes
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessWalk
 import org.postgresql.util.PSQLException
@@ -125,34 +126,60 @@ internal class PostgresLogCatalog(
         }
 
     /**
-     * Refuses to initialize or treat an empty counter table as a new log when any registered log table of [context]
-     * still holds stream entries (#8746): filling counters at sequence 0 under surviving entries would leave every
-     * append answering Unknown, head null and tails delivering nothing.
+     * Refuses to initialize or treat an empty counter table as a new log when any log table of [context] still holds
+     * stream entries (#8746): filling counters at sequence 0 under surviving entries would leave every append
+     * answering Unknown, head null and tails delivering nothing. The tables are those the database has ([logTables]),
+     * not those the registry lists: a restore that lost the counters may have lost the registry's rows too (#10550).
      */
     private fun checkNoSurvivingEntries(connection: Connection) {
-        if (!PostgresFormat.tableExists(connection, PostgresEventLogTables.REGISTRY)) return
-        val registered = connection.prepareStatement(tables.registered).use { query ->
-            query.setString(1, context)
-            query.executeQuery().use { rows -> rows.map { tables.aggregate(it.getString(1)) } }
-        }
-        for (table in registered) {
-            if (!PostgresFormat.tableExists(connection, table.base)) continue
-            connection.prepareStatement(table.highestEntry).use { query ->
-                query.executeQuery().use { rows ->
-                    if (rows.next()) {
-                        val partition = rows.getInt(1)
-                        val sequence = rows.getLong(2)
-                        error(
-                            "The log of $context has no partition counters (${tables.partitionsBase} is empty or " +
-                                "missing), while ${table.base} still holds entries (partition $partition up to " +
-                                "sequence $sequence): refusing to initialize counters at sequence 0. Restore " +
-                                "${tables.partitionsBase} with its log tables."
-                        )
-                    }
-                }
-            }
+        for (table in logTables(connection)) {
+            val (partition, sequence) = highestEntry(connection, table) ?: continue
+            error(
+                "The log of $context has no partition counters (${tables.partitionsBase} is empty or missing), while " +
+                    "$table still holds entries (partition $partition up to sequence $sequence): $refusedCounters"
+            )
         }
     }
+
+    /**
+     * The names of [context]'s log tables in the current schema, found by their shape
+     * ([PostgresIdentifiers.matchesContext]) whether or not the registry lists them. One it lists for another context
+     * is left out: cut and hashed within the context, the names of two long contexts' tables are of one shape. Without
+     * its row such a table cannot be told from this context's own, and counts as one.
+     */
+    private fun logTables(connection: Connection): List<String> {
+        val named = connection.prepareStatement(TABLES_NAMED).use { query ->
+            query.setString(1, PostgresIdentifiers.scanPrefix(PostgresEventLogTables.PREFIX, context))
+            query.executeQuery().use { rows -> rows.map { it.getString(1) } }
+        }.filter { PostgresIdentifiers.matchesContext(PostgresEventLogTables.PREFIX, context, it) }
+        if (named.isEmpty() || !PostgresFormat.tableExists(connection, PostgresEventLogTables.REGISTRY)) return named
+        return named.filter { table -> holderOf(connection, table).let { it == null || it.first == context } }
+    }
+
+    /**
+     * The highest stream position in [table], partition and sequence, null when it holds none; voids are ignored. A
+     * table PostgreSQL does not let this read as a log's, by its columns or its grants, may hold entries: it is
+     * refused. Any other failure is thrown as it is, a lock wait that ran out to be tried again.
+     */
+    private fun highestEntry(connection: Connection, table: String): Pair<Int, Long>? = try {
+        connection.prepareStatement(
+            "SELECT partition, sequence FROM ${PostgresQueryIndexes.quoteIdentifier(table)} WHERE partition >= 0 " +
+                "ORDER BY partition DESC, sequence DESC LIMIT 1",
+        ).use { query ->
+            query.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) to rows.getLong(2) else null }
+        }
+    } catch (failure: SQLException) {
+        if (failure.sqlState?.startsWith(ACCESS_RULE_VIOLATION_CLASS) != true) throw failure
+        throw IllegalStateException(
+            "The log of $context has no partition counters (${tables.partitionsBase} is empty or missing), and $table, " +
+                "a log table of it by its name, could not be read for entries (${failure.message}): $refusedCounters",
+            failure,
+        )
+    }
+
+    private val refusedCounters: String
+        get() = "refusing to initialize counters at sequence 0. Restore a complete backup, which holds " +
+            "${tables.partitionsBase} and ${PostgresEventLogTables.REGISTRY} with the log's tables."
 
     /**
      * Under a `ddl` that checks, makes sure of the table of each type the node serves ([served]) that the registry
@@ -242,7 +269,7 @@ internal class PostgresLogCatalog(
             register.setString(4, walk)
             register.executeUpdate()
         }
-        checkHeld(table, holderOf(connection, table))
+        checkHeld(table, holderOf(connection, table.base))
     }
 
     /** Refuses [table] unless [holder], who the registry says holds its name, is its own aggregate. */
@@ -266,7 +293,7 @@ internal class PostgresLogCatalog(
      */
     private fun ensureRecord(connection: Connection, table: AggregateLogTable): Boolean {
         if (!PostgresSchema.exists(connection, table.log, PostgresSchema.Kind.TABLE)) return false
-        val holder = holderOf(connection, table)
+        val holder = holderOf(connection, table.base)
         if (holder != null) {
             checkHeld(table, holder)
             return true
@@ -286,10 +313,10 @@ internal class PostgresLogCatalog(
         return true
     }
 
-    /** Who holds [table]'s name in the registry, context and aggregate; null when no record has it. */
-    private fun holderOf(connection: Connection, table: AggregateLogTable): Pair<String, String>? =
+    /** Who holds the name [table] in the registry, context and aggregate; null when no record has it. */
+    private fun holderOf(connection: Connection, table: String): Pair<String, String>? =
         connection.prepareStatement(tables.holder).use { query ->
-            query.setString(1, table.base)
+            query.setString(1, table)
             query.executeQuery().use { rows -> if (rows.next()) rows.getString(1) to rows.getString(2) else null }
         }
 
@@ -370,6 +397,15 @@ internal class PostgresLogCatalog(
 
         /** SQLSTATE `23505`: a unique constraint or unique index refused a duplicate key. */
         const val UNIQUE_VIOLATION = "23505"
+
+        /** SQLSTATE class `42`: a statement that does not fit the table it names, or that its grants do not allow. */
+        private const val ACCESS_RULE_VIOLATION_CLASS = "42"
+
+        /** The tables of the current schema whose names begin with a prefix, those the account may not read included. */
+        private const val TABLES_NAMED =
+            "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+                "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND starts_with(c.relname, ?) " +
+                "ORDER BY c.relname"
 
         private val VERSION_KEY_COLUMNS = AggregateLogTable.VERSION_KEY.toSet()
         private val REQUEST_KEY_COLUMNS = AggregateLogTable.REQUEST_KEY.toSet()

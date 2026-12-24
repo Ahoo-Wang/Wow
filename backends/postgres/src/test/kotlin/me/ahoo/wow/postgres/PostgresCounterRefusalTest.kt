@@ -193,7 +193,7 @@ class PostgresCounterRefusalTest {
     }
 
     @Test
-    fun `createSchema under ddl none skips surviving-entry scan when registry table does not exist`() {
+    fun `createSchema under ddl none finds no surviving entry when neither the registry nor a log table exists`() {
         val countRows = mockk<ResultSet>(relaxed = true) {
             every { next() } returns true
             every { getInt(1) } returns 0
@@ -201,17 +201,17 @@ class PostgresCounterRefusalTest {
         val countStmt = mockk<PreparedStatement>(relaxed = true) {
             every { executeQuery() } returns countRows
         }
-        val noRegistryRows = mockk<ResultSet>(relaxed = true) {
+        val noTableRows = mockk<ResultSet>(relaxed = true) {
             every { next() } returns false
         }
-        val registryCheckStmt = mockk<PreparedStatement>(relaxed = true) {
-            every { executeQuery() } returns noRegistryRows
+        val catalogStmt = mockk<PreparedStatement>(relaxed = true) {
+            every { executeQuery() } returns noTableRows
         }
         val connection = mockk<Connection>(relaxed = true) {
             answersSession()
             every { autoCommit } returns true
             every { prepareStatement(match { it.startsWith("SELECT count(*)") }) } returns countStmt
-            every { prepareStatement(match { "pg_class" in it }) } returns registryCheckStmt
+            every { prepareStatement(match { "pg_class" in it }) } returns catalogStmt
         }
         val dataSource = mockk<DataSource> {
             every { this@mockk.connection } returns connection
