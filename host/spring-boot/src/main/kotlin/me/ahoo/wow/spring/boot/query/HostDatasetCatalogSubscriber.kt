@@ -94,7 +94,8 @@ class HostDatasetCatalogSubscriber private constructor(
         clock = clock,
         eventStream = eventStream,
     )
-    private val lkg: DatasetCatalogLkgStore? = options.lkgPath?.let(::DatasetCatalogLkgStore)
+    private val lkg: DatasetCatalogLkgStore? =
+        options.lkgPath?.let { DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(it, options)) }
 
     // The datasets the files declare, kept: one the catalog's replaced comes back when the catalog's leaves (#9805).
     private val fileDatasets: Map<AggregateType, QueryDataset> = datasets.all.associateBy { it.name }
@@ -128,6 +129,10 @@ class HostDatasetCatalogSubscriber private constructor(
         private set
 
     @Volatile
+    var lkgSavedAt: Long? = null
+        private set
+
+    @Volatile
     var degraded: String? = null
         private set
 
@@ -158,13 +163,23 @@ class HostDatasetCatalogSubscriber private constructor(
 
     private fun handleColdStartOutage(failure: Exception) {
         degraded = DEGRADED_CATALOG_UNREACHABLE
-        val snapshot = lkg?.load()
+        val store = lkg
+        val snapshot = store?.load()
+        if (snapshot != null && snapshot.channel != options.channel) {
+            logger.warn(failure) {
+                "Analytics catalog unreachable at startup; ignoring LKG snapshot [${store.path}] saved for channel " +
+                    "'${snapshot.channel}', which does not match configured channel '${options.channel}' " +
+                    "(degraded=$DEGRADED_CATALOG_UNREACHABLE); retrying every ${options.pollInterval}."
+            }
+            return
+        }
         if (snapshot != null) {
             applySnapshot(snapshot)
             servingLkg = true
+            lkgSavedAt = snapshot.savedAt
             logger.warn(failure) {
                 "Analytics catalog unreachable at startup; serving ${applied.size} dataset(s) from LKG " +
-                    "[${options.lkgPath}] (degraded=$DEGRADED_CATALOG_UNREACHABLE)."
+                    "[${store.path}] savedAt=${snapshot.savedAt} (degraded=$DEGRADED_CATALOG_UNREACHABLE)."
             }
         } else {
             logger.warn(failure) {
@@ -184,6 +199,7 @@ class HostDatasetCatalogSubscriber private constructor(
             lastSuccess = now
             synced = true
             servingLkg = false
+            lkgSavedAt = null
             degraded = null
             if (unsaved) persistLkg(now)
             return@withLock 0
@@ -196,6 +212,7 @@ class HostDatasetCatalogSubscriber private constructor(
         lastSuccess = now
         synced = true
         servingLkg = false
+        lkgSavedAt = null
         degraded = null
         if (changes > 0 || full || unsaved) {
             persistLkg(now)

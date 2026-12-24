@@ -249,9 +249,7 @@ class DatasetPublicationWatcherTest {
             watcher.refused.getValue(ownAggregate).assert().contains("must not take the name of an aggregate")
             val health = AnalyticsCatalogConfiguration().datasetPublicationsHealthIndicator(watcher).health(true)!!
             health.status.assert().isEqualTo(org.springframework.boot.health.contributor.Status.UP)
-            health.details["refused"].assert().isEqualTo(
-                mapOf(ownAggregate.toString() to watcher.refused.getValue(ownAggregate)),
-            )
+            health.details["refused"].assert().isEqualTo(listOf(ownAggregate.toString()))
 
             // Incremental sync advances past the watermark and still applies later publications and retirements.
             now += 5_000

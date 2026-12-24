@@ -169,7 +169,17 @@ class DatasetCatalogHostIntegrationTest {
                     val dir = host.get("/wow/dataset?tag=retail", t1)
                     dir.status == OK && dir.body?.get("datasets")?.firstOrNull()?.get("title")?.asString() == "Orders v1"
                 }
-                Files.exists(lkgPath).assert().isTrue()
+                val resolvedLkg = DatasetCatalogLkgStore.pathFor(
+                    lkgPath,
+                    HostDatasetCatalogOptions(
+                        endpoint = baseUrl,
+                        app = "retail-web",
+                        tags = listOf("retail"),
+                        channel = "stable",
+                        lkgPath = lkgPath,
+                    ),
+                )
+                Files.exists(resolvedLkg).assert().isTrue()
 
                 val queried = host.post(
                     "/wow/dataset/shop/orders/query",
@@ -243,6 +253,9 @@ class DatasetCatalogHostIntegrationTest {
                 "wow.clickhouse.database" to database,
                 "wow.query.dataset.catalog.enabled" to true,
                 "wow.query.dataset.catalog.endpoint" to baseUrl,
+                "wow.query.dataset.catalog.app" to "retail-web",
+                "wow.query.dataset.catalog.tags" to "retail",
+                "wow.query.dataset.catalog.channel" to "stable",
                 "wow.query.dataset.catalog.poll-interval" to "30s",
                 "wow.query.dataset.catalog.request-timeout" to "300ms",
                 "wow.query.dataset.catalog.lkg-path" to lkgPath.toString(),
