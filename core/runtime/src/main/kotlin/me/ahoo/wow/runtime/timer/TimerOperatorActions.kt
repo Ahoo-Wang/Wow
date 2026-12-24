@@ -393,7 +393,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         )
         withContext(NonCancellable) {
             val written = runner.quietly("park the timer ${timer.id}") { runner.store.settle(listOf(parked)).single() }
-            if (written != false) keepEntry(entry, unanswered = written == null)
+            if (written != false) keepEntry(entry, parked.takeIf { written == null })
         }
         part.sending.remove(timer.id)
     }
@@ -403,20 +403,28 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * that read the PARKED timers before takes the entry off only at the revision it read ([release]). One that took it
      * off already left the timer without: the entry is recorded again, while a timer of the target is PARKED, or may be,
      * the write [unanswered]. A ledger that fails is tried until it answers, on the loop's scope, whoever owns the
-     * partition by then (#10898); only a node that stops before it does leaves it undone.
+     * partition by then (#10898); only a node that stops before it does leaves it undone. An operator may have settled
+     * the target by a later try: that one, finding the entry gone, writes [unanswered] again before it asks the store
+     * whether a timer is left, so none is PARKED behind the answer.
      */
-    private suspend fun keepEntry(entry: ParkedAggregate, unanswered: Boolean) {
+    private suspend fun keepEntry(entry: ParkedAggregate, unanswered: TimerChange?) {
         val action = "keep the ledger entry of the parked timers of ${entry.ref}"
-        val keep: suspend () -> Unit = {
+        suspend fun keep(timerLeft: suspend () -> Boolean) {
             while (
-                runner.ledger.amend(entry.subscription, entry.ref, ParkedAmendment.Hold) == null &&
-                (unanswered || runner.store.parked(entry.ref).isNotEmpty())
+                runner.ledger.amend(entry.subscription, entry.ref, ParkedAmendment.Hold) == null && timerLeft()
             ) {
                 runner.ledger.park(entry)
             }
         }
-        runner.quietly(action, keep)
-            ?: runner.scope.launch { retryForever(runner.options.retry, { action }, block = keep) }
+        runner.quietly(action) { keep { unanswered != null || runner.store.parked(entry.ref).isNotEmpty() } }
+            ?: runner.scope.launch {
+                retryForever(runner.options.retry, { action }) {
+                    keep {
+                        unanswered?.let { runner.store.settle(listOf(it)) }
+                        runner.store.parked(entry.ref).isNotEmpty()
+                    }
+                }
+            }
     }
 
     /** The ledger entry of [timer]'s target, parked with [reason] at [now]. */

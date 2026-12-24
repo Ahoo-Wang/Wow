@@ -14,6 +14,10 @@
 package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -26,6 +30,8 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -69,8 +75,9 @@ class LostLedgerAnswerTest {
     private var removed: ParkedAggregate? = null
     private val unseen = AtomicInteger()
 
-    /** Whether the next read that sees the ledger as it is fails. */
-    private val readFails = AtomicBoolean()
+    /** Run once, before the next read that sees the ledger as it is, and before a retry next reads the log. */
+    private val beforeRead = AtomicReference<(suspend () -> Unit)?>()
+    private val beforeLogRead = AtomicReference<(suspend () -> Unit)?>()
 
     /** While set, the scans wait for it. */
     private val scansWait = AtomicReference<CompletableDeferred<Unit>?>()
@@ -99,7 +106,7 @@ class LostLedgerAnswerTest {
 
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             removed?.takeIf { unseen.getAndDecrement() > 0 }?.let { return it }
-            check(!readFails.getAndSet(false)) { "The ledger did not answer the read." }
+            beforeRead.getAndSet(null)?.invoke()
             return inner.parked(subscription, ref)
         }
 
@@ -133,10 +140,17 @@ class LostLedgerAnswerTest {
         }
     }
 
+    private val entries = object : EventLog by log {
+        override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> = flow {
+            beforeLogRead.getAndSet(null)?.invoke()
+            emitAll(log.readEntries(ref, fromVersion, toVersion))
+        }
+    }
+
     /** A runtime whose scans run every [scan]: an hour for a test in which no scan may act. */
     private fun runtime(scan: Duration = 1.hours) = SubscriptionRuntime(
         testGroup("group"),
-        log,
+        entries,
         InMemoryCheckpointStore(),
         ledger,
         listOf(
@@ -183,6 +197,13 @@ class LostLedgerAnswerTest {
         val failure = runCatching { operatorSkips(parking) }.exceptionOrNull()
         checkNotNull(failure).message.assert().isEqualTo("The connection broke before the answer.")
         inner.parked(ID, X).assert().isNull()
+    }
+
+    /** The operator's skip of [parking], which the ledger does not apply: the operator is told it failed. */
+    private suspend fun SubscriptionRuntime.skipIsRefused(parking: ParkedAggregate) {
+        resolveMeets.set(Fate.REFUSED)
+        runCatching { operatorSkips(parking) }.isFailure.assert().isTrue()
+        inner.parked(ID, X)!!.failedAt.assert().isEqualTo(parking.failedAt)
     }
 
     /** `x`'s next event is handled as it comes, and alone of what `x` had by then: nothing holds the aggregate back. */
@@ -286,7 +307,7 @@ class LostLedgerAnswerTest {
 
             removed = parking
             unseen.set(reads.reads)
-            readFails.set(reads.fails)
+            if (reads.fails) beforeRead.set { error(UNREAD) }
             val retried = runCatching { runtime.retry(NAME, X) }
             retried.isFailure.assert().isEqualTo(reads.fails)
             retried.onSuccess { it.assert().isEqualTo(RetryOutcome.NOT_PARKED) }
@@ -308,10 +329,10 @@ class LostLedgerAnswerTest {
         passed(runtime)
         runtime.skipLosesItsAnswer(checkNotNull(inner.parked(ID, X)))
 
-        readFails.set(true)
+        beforeRead.set { error(UNREAD) }
         scansWait.set(null)
         scanning.complete(Unit)
-        eventually { !readFails.get() }
+        eventually { beforeRead.get() == null }
         afterScans()
 
         handlesOnly(runtime, version = 3)
@@ -321,9 +342,7 @@ class LostLedgerAnswerTest {
     fun `a skip the ledger refused discards nothing, though the entry goes later`(): Unit = runBlocking {
         val runtime = runtime()
         val parking = parked(runtime)
-        resolveMeets.set(Fate.REFUSED)
-        runCatching { runtime.operatorSkips(parking) }.isFailure.assert().isTrue()
-        inner.parked(ID, X)!!.failedAt.assert().isEqualTo(parking.failedAt)
+        runtime.skipIsRefused(parking)
         // The ledger is told of x3: the entry stands, so the skip did not take it off.
         appender.append("x")
         passed(runtime)
@@ -337,6 +356,75 @@ class LostLedgerAnswerTest {
         runtime.retry(NAME, X).assert().isEqualTo(RetryOutcome.RESOLVED)
         handled.versionsOf("x").assert().containsExactly(1, 2, 3, 4)
     }
+
+    /** How the ledger is told of `x2` while a retry is about: asked before it was queued, as it runs, or parked anew. */
+    enum class Told { ASKED_BEFORE, AS_IT_RUNS, BY_PARKING_ANEW }
+
+    @ParameterizedTest
+    @EnumSource(Told::class)
+    fun `a skip the ledger refused discards nothing it was told of since, though a retry failed`(told: Told): Unit =
+        runBlocking {
+            val runtime = runtime()
+            runtime.skipIsRefused(parked(runtime, held = 0))
+            val (asking, ask) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+            if (told == Told.ASKED_BEFORE) {
+                beforeHold.set {
+                    asking.complete(Unit)
+                    ask.await()
+                }
+                appender.append("x")
+                asking.await()
+            }
+            val (reading, read) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+            beforeLogRead.set {
+                reading.complete(Unit)
+                read.await()
+                error("The log did not answer.")
+            }
+            val retry = async { runCatching { runtime.retry(NAME, X) } }
+            reading.await()
+            if (told == Told.BY_PARKING_ANEW) inner.resolveAnywhere(ID, X)
+            if (told == Told.ASKED_BEFORE) ask.complete(Unit) else appender.append("x")
+            passed(runtime)
+            read.complete(Unit)
+            retry.await().isFailure.assert().isTrue()
+
+            inner.resolveAnywhere(ID, X)
+            appender.append("x")
+            passed(runtime)
+
+            inner.parked(ID, X)!!.fromVersion.assert().isEqualTo(1)
+            runtime.retry(NAME, X).assert().isEqualTo(RetryOutcome.RESOLVED)
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        }
+
+    @Test
+    fun `a retry that finds the entry gone replays it when the ledger answered since the refused skip`(): Unit =
+        runBlocking {
+            val runtime = runtime()
+            val parking = parked(runtime, held = 0)
+            runtime.skipIsRefused(parking)
+            val (asking, ask) = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+            beforeHold.set {
+                asking.complete(Unit)
+                ask.await()
+            }
+            appender.append("x")
+            asking.await()
+
+            // The retry is queued by reads that find the entry; as it runs, the ledger has been told of x2, and the
+            // entry then went.
+            removed = parking
+            unseen.set(RetryReads.GONE_AS_IT_RUNS.reads)
+            beforeRead.set {
+                ask.complete(Unit)
+                passed(runtime)
+                inner.resolveAnywhere(ID, X)
+            }
+            runtime.retry(NAME, X).assert().isEqualTo(RetryOutcome.RESOLVED)
+
+            handled.versionsOf("x").assert().containsExactly(1, 2)
+        }
 
     @ParameterizedTest
     @EnumSource(Fate::class)
@@ -389,6 +477,7 @@ class LostLedgerAnswerTest {
 
     private companion object {
         const val NAME = "skipping"
+        const val UNREAD = "The ledger did not answer the read."
         val SCAN = 5.milliseconds
         val ID = SubscriptionId("shop", NAME)
         val X = cart("x")

@@ -88,13 +88,13 @@ internal class ParkedRetryRun(
             }
             return finishResolved(pass, retried)
         } catch (cancelled: CancellationException) {
-            restoreParked(ref, item, pass.parked, pass.queued())
+            restoreParked(ref, item, pass.parked, unchanged = pass.parked === item.parked)
             // The lane was cancelled by a stop: the retry answers as stopped here, the aggregate still parked, so its
             // caller leaves the request for the partition's next owner (#9783).
             item.result.complete(RetryOutcome.NOT_HERE)
             throw cancelled
         } catch (failure: Exception) {
-            restoreParked(ref, item, pass.parked, pass.queued())
+            restoreParked(ref, item, pass.parked, unchanged = pass.parked === item.parked)
             item.result.completeExceptionally(failure)
             return null
         }
@@ -123,9 +123,6 @@ internal class ParkedRetryRun(
 
         /** The last entry it read. */
         private var last: SourcedEntry? = null
-
-        /** What held the aggregate back as its item was queued, while it runs from that parking still. */
-        fun queued(): ParkStates.Held? = item.held.takeIf { parked === item.parked }
 
         /**
          * [parked], by the failure time the ledger holds it at: another once it went from there behind this worker,
@@ -224,12 +221,16 @@ internal class ParkedRetryRun(
         var named = item.failedAt
         var current = ledger.parked(subscription.id, ref)
         if (current == null) {
-            val skippedThrough = item.held?.skippedThrough
-            if (skippedThrough != null || named != null && item.held == null) {
-                synchronized(lock) {
+            val ended = synchronized(lock) {
+                val held = parking.parkingOf(ref)
+                val ends = if (held == null) named != null else held.skippedThrough != null
+                if (ends) {
                     parking.resolved(ref)
-                    heldEntries.releaseLocked(ref, skippedThrough)
+                    heldEntries.releaseLocked(ref, held?.skippedThrough)
                 }
+                ends
+            }
+            if (ended) {
                 item.result.complete(RetryOutcome.NOT_PARKED)
                 return null
             }
@@ -323,8 +324,8 @@ internal class ParkedRetryRun(
         ref: AggregateRef,
         item: LaneItem.Retry,
         parked: ParkedAggregate,
-        queued: ParkStates.Held? = null,
-    ) = synchronized(lock) { parking.parkedAgain(ref, item.result, source.ordinalOf(parked), parked, queued) }
+        unchanged: Boolean = false,
+    ) = synchronized(lock) { parking.parkedAgain(ref, item.result, source.ordinalOf(parked), parked, unchanged) }
 }
 
 private val logger = KotlinLogging.logger {}

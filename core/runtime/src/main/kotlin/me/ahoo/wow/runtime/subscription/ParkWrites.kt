@@ -270,7 +270,7 @@ internal class ParkWrites(
         parked.copyWith(
             fromVersion = next.stream.version,
             fromPosition = source.sourcePosition(next),
-        ).also { repark(it, parked.partition, parked.failedAt) }
+        ).also { standing(it, parked.partition, parked.failedAt) }
 
     /**
      * Records in the ledger that [parked]'s aggregate can no longer be retried, only skipped: the source does not
@@ -309,21 +309,15 @@ internal class ParkWrites(
      * the ledger holds another parking of the aggregate in [from] (parked anew by another writer meanwhile), that one.
      */
     private suspend fun standing(entry: ParkedAggregate, from: Int, parking: Long): ParkedAggregate {
-        if (repark(entry, from, parking)) {
-            return entry
+        pause.awaitRunning()
+        return retryForever(readRetry, { "repark ${entry.ref} for $subscription" }) {
+            val another = if (ledger.repark(entry, from, parking)) null else ledger.parked(subscription, entry.ref)
+            another?.takeIf { it.partition == from && !it.isOf(entry) } ?: entry
         }
-        return ledger.parked(subscription, entry.ref)?.takeIf { it.partition == from && !it.isOf(entry) } ?: entry
     }
 
     /** Parks [entry]'s aggregate, tried again after an attempt that threw: whether the ledger parks it by [entry] now. */
     private suspend fun parks(entry: ParkedAggregate): Boolean = ledger.park(entry) || ledger.parkedBy(entry)
-
-    private suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long): Boolean {
-        pause.awaitRunning()
-        return retryForever(readRetry, { "repark ${entry.ref} for $subscription" }) {
-            ledger.repark(entry, from, parking)
-        }
-    }
 
     private companion object {
         /** Named as before the rename, so that the lines a retry writes keep their log category. */

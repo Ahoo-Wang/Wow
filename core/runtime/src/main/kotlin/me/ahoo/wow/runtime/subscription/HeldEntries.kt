@@ -75,15 +75,22 @@ internal class HeldEntries(private val worker: SubscriptionWorker) {
         val parking = worker.parking
         // Before the ledger is told: an entry held back later may have come after a retry's last read, and what the
         // ledger answers is about the parking held by now, not about one that lands after it.
-        val (count, tracked, holder) = synchronized(worker) {
-            Triple(entries.size, parking.tracks(ref), parking.holderOf(ref))
+        val count: Int
+        val tracked: Boolean
+        val holder: ParkStates.Held?
+        val parked: ParkStates.Held?
+        synchronized(worker) {
+            count = entries.size
+            tracked = parking.tracks(ref)
+            holder = parking.holderOf(ref)
+            parked = parking.parkingOf(ref)
         }
-        val stands = tracked && worker.writes.holds(ref)
         // Not parked here any more, its own retry handled what waits, or its own skip discarded it.
-        val done = !tracked || stands || holder?.let { worker.parkCoordinator.putBack(it) } != null
+        val done = !tracked || worker.writes.holds(ref) ||
+            holder?.let { worker.parkCoordinator.putBack(it) } != null
         val waits = synchronized(worker) {
-            // A skip asked before that went unanswered did not take the parking off: it discards nothing told of here.
-            if (stands) holder?.let(parking::stands)
+            // The ledger parks what completes here: a skip that went unanswered before discards none of it.
+            if (done) parked?.let(parking::stands)
             val released = waiting[ref] !== entries
             if (done && !released) {
                 entries.subList(0, count).apply { forEach(::completeLocked) }.clear()

@@ -54,7 +54,8 @@ internal class ParkedSkipRun(
             // one found gone, resolved behind this worker: what it held back is not discarded, but replayed (#10760).
             // Unless an earlier skip of it went unanswered (#10877): that one took it off.
             resolved = removed != null ||
-                synchronized(lock) { parking.skippedBefore(ref) } && !ledger.isParked(subscription.id, ref)
+                synchronized(lock) { parking.parkingOf(ref) }?.skippedThrough != null &&
+                !ledger.isParked(subscription.id, ref)
             Result.success(resolved)
         } catch (failure: Exception) {
             unanswered = true

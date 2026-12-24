@@ -28,6 +28,8 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -43,13 +45,23 @@ class ReparkRecoverabilityTest {
     private val appender = Appender(log)
     private val inner = InMemoryFailureLedger()
 
-    /** Whether the ledger applies the next repark, its answer lost. */
+    /** Whether the ledger applies the next repark, its answer lost; then, whether its next read fails too. */
     private val answerLost = AtomicBoolean(false)
+    private var readToo = false
+    private val readFails = AtomicBoolean(false)
     private val ledger = object : FailureLedger by inner {
         override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean =
             inner.repark(entry, from, parking).also {
-                if (answerLost.getAndSet(false)) error("The connection broke before the answer.")
+                if (answerLost.getAndSet(false)) {
+                    readFails.set(readToo)
+                    error("The connection broke before the answer.")
+                }
             }
+
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+            check(!readFails.getAndSet(false)) { "The connection broke again." }
+            return inner.parked(subscription, ref)
+        }
     }
     private val started = CopyOnWriteArrayList<SubscriptionRuntime>()
 
@@ -104,16 +116,20 @@ class ReparkRecoverabilityTest {
         reparkedAfter(runtime(subscription), ID, rejected).assert().isEqualTo(Recoverable.UNRECOVERABLE)
     }
 
-    @Test
-    fun `#10879 a repark whose answer was lost is marked unrecoverable all the same`(): Unit = runBlocking {
-        val subscription = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
-            failingAtTwo(entry.ref, entry.version)
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `#10879 a repark whose answer was lost is marked unrecoverable all the same`(twice: Boolean): Unit =
+        runBlocking {
+            val subscription = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
+                failingAtTwo(entry.ref, entry.version)
+            }
+            answerLost.set(true)
+            readToo = twice
+            reparkedAfter(runtime(subscription), ID, StorageRefusedException("The store refuses the value."))
+                .assert().isEqualTo(Recoverable.UNRECOVERABLE)
+            answerLost.get().assert().isFalse()
+            readFails.get().assert().isFalse()
         }
-        answerLost.set(true)
-        reparkedAfter(runtime(subscription), ID, StorageRefusedException("The store refuses the value."))
-            .assert().isEqualTo(Recoverable.UNRECOVERABLE)
-        answerLost.get().assert().isFalse()
-    }
 
     @Test
     fun `a retry that fails transiently again reparks its aggregate retryable, as before`(): Unit = runBlocking {

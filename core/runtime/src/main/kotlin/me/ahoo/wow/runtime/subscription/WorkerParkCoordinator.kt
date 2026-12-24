@@ -206,8 +206,7 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         failedAt: Long?,
         replay: Boolean = false,
     ): Pair<CompletableDeferred<RetryOutcome>, Any?> {
-        val held = worker.parking.heldOf(ref)
-        val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps, replay, failedAt, held)
+        val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps, replay, failedAt)
         worker.parking.retrying(ref, item.result, worker.source.ordinalOf(entry), entry.failedAt)
         return item.result to worker.enqueueLocked(ref, item, first = true)
     }

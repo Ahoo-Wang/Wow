@@ -26,6 +26,8 @@ import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
@@ -60,7 +62,7 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
     private val atParking = CompletableDeferred<Unit>()
     private val parkingWrite = CompletableDeferred<Unit>()
 
-    /** Whether a PARKED write's answer is lost: the write lands, then the call throws. */
+    /** Whether the next PARKED write's answer is lost: the write lands, then the call throws. */
     private var replyLost = false
 
     /** The store, its PARKED writes held at [parkingWrite]. */
@@ -72,13 +74,19 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
                 parkingWrite.await()
             }
             return store.settle(changes).also {
-                if (parking && replyLost) throw IllegalStateException("The reply was lost.")
+                if (parking && replyLost) {
+                    replyLost = false
+                    throw IllegalStateException("The reply was lost.")
+                }
             }
         }
     }
 
     /** While set, the ledger answers no parking: the outage that a broken connection may be the first sign of. */
     private var ledgerDown = false
+
+    /** How often a parking asked the ledger to keep its entry, down or not. */
+    private var keeping = 0
 
     /** The ledger as a parking's owner reaches it, down while [ledgerDown]. */
     private val failingLedger = object : FailureLedger by ledger {
@@ -90,7 +98,10 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
             subscription: SubscriptionId,
             ref: AggregateRef,
             amendment: ParkedAmendment,
-        ): ParkedAggregate? = up().amend(subscription, ref, amendment)
+        ): ParkedAggregate? {
+            keeping++
+            return up().amend(subscription, ref, amendment)
+        }
     }
 
     private suspend fun entry(): ParkedAggregate? = ledger.parked(parkedId, order("o-1"))
@@ -241,7 +252,36 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
             entry().assert().isNotNull()
         }
 
-    @Test
-    fun `#10898 a timer parked while the ledger goes down has its entry recorded again once it is back`(): Unit =
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `#10898 a timer parked while the ledger goes down has its entry recorded again once it is back`(lost: Boolean) {
+        replyLost = lost
         retryWhileParking(outage = true)
+    }
+
+    @Test
+    fun `#10898 an entry an operator settled once the ledger was back is not recorded again`(): Unit = runTimerTest {
+        // What makes it certain: the outage takes the PARKED write's answer and the first tries to keep the entry; the
+        // operator skips the target before the next one.
+        answers["new"] = IllegalStateException("down")
+        store.put(timer("new"))
+        val runner = TimerRunner(SHOP, heldParking, failingLedger, firer, loop(maxAttempts = 1)).also { runners += it }
+        runner.startPartition(0)
+        withTimeout(10.seconds) { atParking.await() }
+        ledgerDown = true
+        replyLost = true
+        parkingWrite.complete(Unit)
+        awaitUntil { keeping > 1 }
+        runner.stopPartition(0)
+        val tried = keeping
+        ledgerDown = false
+        runner.skip(order("o-1")).assert().isEqualTo(1)
+        entry().assert().isNull()
+
+        testScheduler.advanceTimeBy(1.hours)
+        testScheduler.runCurrent()
+        keeping.assert().isGreaterThan(tried)
+        status("new").status.assert().isEqualTo(TimerStatus.CANCELLED)
+        entry().assert().isNull()
+    }
 }
