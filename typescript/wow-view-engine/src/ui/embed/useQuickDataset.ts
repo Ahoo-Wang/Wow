@@ -125,6 +125,7 @@ export function useQuickDataset({
     let createdEngine: ViewEngine | null = null;
 
     const load = async () => {
+      let entryMissing: readonly string[] = [];
       try {
         const entry = await resolveDatasetEntry(fetcher, dataset, {
           ...(basePath === undefined ? {} : { basePath }),
@@ -147,6 +148,7 @@ export function useQuickDataset({
           });
           return;
         }
+        entryMissing = entry.missing ?? [];
 
         const client = new DatasetClient({
           fetcher,
@@ -191,7 +193,7 @@ export function useQuickDataset({
               definition: id,
               kind,
             }),
-            missing: [],
+            missing: entryMissing,
           });
           return;
         }
@@ -206,7 +208,7 @@ export function useQuickDataset({
           engine,
           instanceId: systemInstanceId(id, chosen.id),
           error: null,
-          missing: entry.missing ?? [],
+          missing: entryMissing,
         });
       } catch (error: unknown) {
         if (cancelled || controller.signal.aborted) return;
@@ -217,7 +219,7 @@ export function useQuickDataset({
           engine: null,
           instanceId: null,
           error: quickOpenIssue(error, failure),
-          missing: [],
+          missing: entryMissing,
         });
       }
     };
@@ -251,7 +253,7 @@ export function useQuickDataset({
       engine: null,
       instanceId: null,
       error: resolved.error,
-      missing: [],
+      missing: resolved.missing,
       retry,
     };
   }

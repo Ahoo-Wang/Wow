@@ -648,4 +648,37 @@ describe('a dataset resolved while another upstream is down (#10822)', () => {
     });
     expect(strip.textContent).toContain('ordering');
   });
+
+  it('keeps the missing-upstream notice above Unopenable when opening the fallback dataset fails', async () => {
+    const bff = datasetBff({ ordering: [ID], catalog: [ID] });
+    bff.down.add('ordering');
+    // Listing succeeds with missing: ['ordering'], but describing catalog's
+    // fallback dataset fails with 403 so QuickTable lands on Unopenable.
+    const baseFetch = (
+      bff.fetcher as unknown as {
+        fetch: (url: string, init?: RequestInit) => Promise<Response>;
+      }
+    ).fetch;
+    const failingFetcher = {
+      fetch: vi.fn((url: string, init?: RequestInit) => {
+        if (url === at('catalog') && (init?.method ?? 'GET') === 'GET') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ title: 'Forbidden', status: 403 }), {
+              status: 403,
+              headers: { 'Content-Type': 'application/problem+json' },
+            }),
+          );
+        }
+        return baseFetch(url, init);
+      }),
+    } as unknown as typeof bff.fetcher;
+
+    render(<QuickTable fetcher={failingFetcher} dataset={ID} />);
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+    const strip = document.querySelector<HTMLElement>(
+      '[data-slot="dataset-missing-strip"]',
+    );
+    expect(strip).not.toBeNull();
+    expect(strip!.textContent).toContain('ordering');
+  });
 });

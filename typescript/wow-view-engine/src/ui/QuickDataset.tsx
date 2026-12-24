@@ -105,6 +105,9 @@ export function QuickDataset({
         data-embed-size={rest.size ?? 'content'}
         data-kind={kind}
       >
+        {quick.missing.length > 0 && (
+          <DatasetMissingNotice missing={quick.missing} />
+        )}
         {quick.error && (
           <Unopenable
             issue={quick.error}

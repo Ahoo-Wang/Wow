@@ -290,4 +290,49 @@ describe('a dataset resolved from a listing that misses an upstream (#10822)', (
     expect(failed).toMatchObject({ ok: false });
     expect(failed.warnings).toEqual([expect.stringContaining('"ordering"')]);
   });
+
+  it('keeps the missing-upstream warning on post-findModel validation_failed answers in wow_query and wow_aggregate', async () => {
+    bff(PARTIAL_SAME_NAME);
+    const tools = toolsOf(services());
+    const target = { kind: 'dataset', context: 'shop', name: 'orders' };
+
+    const badQuery = result(
+      await tools.query.execute(
+        {
+          target,
+          mode: 'list',
+          filter: {
+            field: 'orderingOnlyField',
+            operator: 'eq',
+            value: 'x',
+          },
+        },
+        { signal },
+      ),
+    );
+    expect(badQuery).toMatchObject({ ok: false, code: 'validation_failed' });
+    expect(badQuery.warnings).toEqual([expect.stringContaining('"ordering"')]);
+
+    const badAggregate = result(
+      await tools.aggregate.execute(
+        {
+          target,
+          filter: {
+            field: 'orderingOnlyField',
+            operator: 'eq',
+            value: 'x',
+          },
+          metrics: [{ type: 'count', alias: 'total' }],
+        },
+        { signal },
+      ),
+    );
+    expect(badAggregate).toMatchObject({
+      ok: false,
+      code: 'validation_failed',
+    });
+    expect(badAggregate.warnings).toEqual([
+      expect.stringContaining('"ordering"'),
+    ]);
+  });
 });
