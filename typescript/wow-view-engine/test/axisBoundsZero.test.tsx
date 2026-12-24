@@ -367,6 +367,61 @@ describe('marks past an axis bound in use (#10670)', () => {
     expect(logIgnoredNonPos).toEqual([]);
   });
 
+  it('does not falsely warn when a stacked sum hits a bound with IEEE-754 float drift', async () => {
+    // 6/30 + 23/30 + 1/30 === 1.0000000000000002 in IEEE-754 (cartesianPlan.ts).
+    const percentStackData: CartesianData = {
+      type: 'cartesian',
+      chart: 'bar',
+      points: [{ x: 'a', values: { m: 6, n: 23, p: 1 } }],
+      series: [
+        { key: 'm', label: 'm', metric: 'm', value: 'm' },
+        { key: 'n', label: 'n', metric: 'n', value: 'n' },
+        { key: 'p', label: 'p', metric: 'p', value: 'p' },
+      ],
+    };
+    const percentNotes = await renderChart(percentStackData, {
+      type: 'bar',
+      cartesian: {
+        x: 'x',
+        percentStack: true,
+        series: [
+          { metric: 'm', stack: 'all' },
+          { metric: 'n', stack: 'all' },
+          { metric: 'p', stack: 'all' },
+        ],
+        yAxis: { left: { min: 0, max: 1 } },
+      },
+    });
+    expect(percentNotes).toEqual([]);
+    cleanup();
+
+    // 0.1 + 0.2 === 0.30000000000000004 and -0.1 + -0.2 === -0.30000000000000004.
+    const decimalStackData: CartesianData = {
+      type: 'cartesian',
+      chart: 'bar',
+      points: [
+        { x: 'a', values: { m: 0.1, n: 0.2 } },
+        { x: 'b', values: { m: -0.1, n: -0.2 } },
+      ],
+      series: [
+        { key: 'm', label: 'm', metric: 'm', value: 'm' },
+        { key: 'n', label: 'n', metric: 'n', value: 'n' },
+      ],
+    };
+    const decimalNotes = await renderChart(decimalStackData, {
+      type: 'bar',
+      cartesian: {
+        x: 'x',
+        series: [
+          { metric: 'm', stack: 'all' },
+          { metric: 'n', stack: 'all' },
+        ],
+        yAxis: { left: { min: -0.3, max: 0.3 } },
+      },
+    });
+    expect(decimalNotes).toEqual([]);
+  });
+
   it('says it in Chinese too', async () => {
     const notes = await renderChart(
       singleSeries('bar', [400, 1000]),

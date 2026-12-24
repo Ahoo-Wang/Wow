@@ -14,6 +14,7 @@
 import type { ChartSpec, ReferenceBand } from '../../model/index.js';
 import { axisId } from './axis.js';
 import type { CartesianPlan } from './cartesianPlan.js';
+import { exact } from './scale.js';
 
 type YAxes = NonNullable<ChartSpec['cartesian']>['yAxis'];
 
@@ -138,10 +139,10 @@ export function axesOutside(
         const sum = sums.get(stack) ?? { up: 0, down: 0 };
         if (value > 0) {
           sum.up += value;
-          if (outsideBounds(sum.up, bounds)) return true;
+          if (outsideBounds(exact(sum.up), bounds)) return true;
         } else if (value < 0) {
           sum.down += value;
-          if (outsideBounds(sum.down, bounds)) return true;
+          if (outsideBounds(exact(sum.down), bounds)) return true;
         }
         sums.set(stack, sum);
       }
