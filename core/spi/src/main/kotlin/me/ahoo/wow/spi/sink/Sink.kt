@@ -103,4 +103,11 @@ interface PreparableSink {
      * Empty when healthy.
      */
     fun preparationIssues(): Map<String, Any?> = emptyMap()
+
+    /**
+     * Non-readiness health issues of this sink to report under `sinks` in `/actuator/health/wow` (for example, a
+     * superseded flat view lacking columns expected by this version), keyed by detail name (counts, states, view/table
+     * and column names only; never raw failure messages or SQL statements). Empty when healthy.
+     */
+    fun healthIssues(): Map<String, Any?> = emptyMap()
 }

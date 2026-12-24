@@ -325,6 +325,8 @@ The sink neither checks nor changes a column's codec, so a table an earlier vers
 
 During a rolling upgrade, two versions of a service may write two state schemas at once. The flat view keeps the fingerprints of the definitions it was created with in its comment, after the format (`wow-sink-format:1 wow-sink-flat:<fingerprint>,…`), and a writer replaces it only with a newer one, so an older node that restarts does not undo a newer one's view.
 
+When a service rolls back to an earlier state schema (or a later release brings back the same flat columns as an earlier one) after a newer writer replaced `_state_flat` without a removed property or access attribute, the sink still leaves the view as it is. If the view lacks a column that this version's flat view expects, the `sinks` component of `/actuator/health/wow` reports `DEGRADED` naming the view and the missing columns (never failing readiness), and the node logs a warning holding the `CREATE OR REPLACE VIEW` statement with this version's fingerprint last. Run that statement once no node of the other version is running (add `ON CLUSTER '{cluster}'` on a cluster; do not drop the view instead). Health returns to `UP` after the sink's next check: at a restart, or with a write, at most every 15 minutes.
+
 ### Upgrade from a release candidate {#upgrade-from-a-release-candidate}
 
 - Before the first node of 10.0.0 starts, drop the tables and views that a pre-release's sink made, `wow_catalog` included. A dataset with `"lineage": "none"` over an old table is no longer refused for its protected values, and would serve them raw.
