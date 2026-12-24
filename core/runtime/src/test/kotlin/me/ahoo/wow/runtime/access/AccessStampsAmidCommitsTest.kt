@@ -634,6 +634,27 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         }
 
     @Test
+    fun `an aggregate a retry parks for the walk while the walk stamps it stays parked once the walk is completed`(): Unit =
+        runBlocking {
+            val service = Service()
+            service.walkedBefore("d-1")
+            // A retry of wow.access that read the entry before the walk, and whose stamp the log then refuses.
+            val read = service.entry("d-1", 2)
+            service.index.before += {
+                service.follow(read)
+                service.beforeLog += { throw StorageRefusedException("The stamp is refused.") }
+                service.walking.stampRetried(ref("d-1"))
+                service.walkSkips("d-1").assert().isTrue()
+            }
+            service.walking.maintain().assert().isFalse()
+            service.log.walk(type)!!.completed.assert().isTrue()
+            history(service.log, "d-1").assert().containsExactly(access("sales"), access("eng"))
+            service.walkSkips("d-1").assert().isTrue()
+            service.walking.retry(ref("d-1")).assert().isTrue()
+            service.holds("d-1", "eng", "eng")
+        }
+
+    @Test
     fun `a retry leaves the aggregate parked for the walk when it was, whose snapshot only the walk rewrites`(): Unit =
         runBlocking {
             val service = Service()
