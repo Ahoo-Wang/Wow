@@ -1974,6 +1974,7 @@ public final class me/ahoo/wow/spi/subscription/CheckpointGroup$Companion {
 }
 
 public abstract interface class me/ahoo/wow/spi/subscription/CheckpointStore {
+	public abstract fun begin (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun incarnations (Lme/ahoo/wow/spi/subscription/LeaseGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun list (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun list (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

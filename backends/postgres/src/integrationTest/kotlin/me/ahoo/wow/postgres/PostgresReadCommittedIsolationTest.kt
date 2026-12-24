@@ -18,6 +18,7 @@ import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -64,6 +65,28 @@ class PostgresReadCommittedIsolationTest {
         return pool to schema
     }
 
+    private suspend fun saveSideBySide(store: PostgresCheckpointStore, group: CheckpointGroup) {
+        coroutineScope {
+            (1..8).map { step ->
+                async(Dispatchers.IO) { store.saveAll(group, listOf(Checkpoint.of("sub", 0, step.toLong()))) }
+            }.awaitAll()
+        }
+        store.load(group, "sub", 0).assert().isEqualTo(8L)
+    }
+
+    /** First checkpoints of the same keys side by side: one wins, and every one is answered its rows. */
+    private suspend fun beginSideBySide(store: PostgresCheckpointStore, group: CheckpointGroup, level: String) {
+        val answers = coroutineScope {
+            (1..8).map { step ->
+                async(Dispatchers.IO) {
+                    store.begin(group, (1..4).map { Checkpoint.of("first", it, step.toLong()) }).toSet()
+                }
+            }.awaitAll()
+        }
+        answers.toSet().assert().describedAs(level).hasSize(1)
+        store.list(group, "first").toSet().assert().isEqualTo(answers.first())
+    }
+
     @Test
     fun `contended appends, group appends, checkpoints and leases succeed under REPEATABLE READ and SERIALIZABLE pools`(): Unit =
         runBlocking {
@@ -108,12 +131,8 @@ class PostgresReadCommittedIsolationTest {
                     // Batched checkpoints in explicit transactions pin READ COMMITTED.
                     val checkpoints = PostgresCheckpointStore(dataSource).also { it.createSchema() }
                     val group = CheckpointGroup.of(LeaseGroup.of("svc", "grp"))
-                    (1..8).map { step ->
-                        async(Dispatchers.IO) {
-                            checkpoints.saveAll(group, listOf(Checkpoint.of("sub", 0, step.toLong())))
-                        }
-                    }.awaitAll()
-                    checkpoints.load(group, "sub", 0).assert().isEqualTo(8L)
+                    saveSideBySide(checkpoints, group)
+                    beginSideBySide(checkpoints, group, sqlName)
 
                     // Lease store pins READ COMMITTED on its held connection and restores isolation on close.
                     PostgresLeaseStore(dataSource).also { it.createSchema() }.use { leases ->

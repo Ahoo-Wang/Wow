@@ -133,14 +133,14 @@
 
 有检查点就从检查点接着读，没有才看起点；检查点比日志的头还大（日志恢复过），拒绝启动。检查点不能往回拨，要重读就换名字（Sink 调高 `sink.generation`）：投影以新名字从头读，追平后把读流量切过去，再删旧的，所以读模型换形状不用迁移脚本。
 
-起点只管第一次读时已有的分区。主题后来加的分区，里面若有记录，都是新写的，从头读：回执会落进去，发布的流不会（[08](08-data-protocols.md) §8）。加的时候节点全停着，没有节点看到的，仍按各自的起点。主题删掉重建的，见 [§5](04-contexts-and-waits.md)。
+起点只管第一次读时已有的分区。主题后来加的分区，里面若有记录，都是新写的，从头读：回执会落进去，发布的流不会（[08](08-data-protocols.md) §8）。加的时候节点全停着，没有节点看到的，或看到的节点没存成第一批检查点就停了的，仍按各自的起点。主题删掉重建的，见 [§5](04-contexts-and-waits.md)。
 
 ### 没写起点的：投影从头；Saga 与反应器从服务接入那条流的地方
 
-投影要补齐历史；Saga 与反应器把旧事再做一遍，就是重发命令与通知，所以读自己的日志从末尾开始。读别的上下文：服务里还没有别的订阅读过那个分区，就从头，晚上线的服务也拿得到先前发布的；已经有读过的，就从末尾，后加的处理函数不重做旧事。Manifest 里写作 `JOIN`。`@OnEvent(start)` 与 `wow.subscriptions.[…].start` 可以另定。
+投影要补齐历史；Saga 与反应器把旧事再做一遍，就是重发命令与通知，所以读自己的日志从末尾开始。读别的上下文：服务里还没有别的订阅读过那个分区，就从头，晚上线的服务也拿得到先前发布的；已经有读过的，就从末尾，后加的处理函数不重做旧事。第一批检查点要么全存，要么不存（`CheckpointStore.begin`）：存一半就重启，没存上的会被当成后加的，悄悄丢了历史。Manifest 里写作 `JOIN`。`@OnEvent(start)` 与 `wow.subscriptions.[…].start` 可以另定。
 
 - 没取：读别的上下文一律从头：给已接入的服务加一个处理函数，就把整段历史再做一遍
-- 守住：`:manifest QueryRoutesTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest`
+- 守住：`:manifest QueryRoutesTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest` `:runtime FirstCheckpointAtomicityTest`
 - 来历：D154、D194、D347
 
 ## 4. 抄到别处：Sink

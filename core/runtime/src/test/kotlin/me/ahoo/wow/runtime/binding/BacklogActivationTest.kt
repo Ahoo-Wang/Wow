@@ -88,6 +88,9 @@ class BacklogActivationTest {
 
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) =
             pooled { checkpointStore.saveAll(group, checkpoints) }
+
+        override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> =
+            pooled { checkpointStore.begin(group, checkpoints) }
     }
     private val ledgerStore = InMemoryFailureLedger()
     private val ledger = object : FailureLedger by ledgerStore {

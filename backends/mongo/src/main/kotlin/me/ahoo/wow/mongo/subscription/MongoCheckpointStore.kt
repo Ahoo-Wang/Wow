@@ -16,6 +16,11 @@ package me.ahoo.wow.mongo.subscription
 import com.mongodb.ErrorCategory
 import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoException
+import com.mongodb.ReadConcern
+import com.mongodb.ReadPreference
+import com.mongodb.TransactionOptions
+import com.mongodb.WriteConcern
+import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.BulkWriteOptions
@@ -31,6 +36,7 @@ import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoTimeouts
+import me.ahoo.wow.mongo.MongoTopology
 import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.isDuplicateKey
@@ -45,6 +51,7 @@ import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import org.bson.Document
 import org.bson.conversions.Bson
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 
 /**
@@ -54,11 +61,12 @@ import kotlin.time.Duration
  *
  * A save is one conditional upsert whose filter admits only a lower stored position, so concurrent saves leave the
  * highest and a lower one changes nothing (see [conditionalUpsert]); under `ddl: none` the first save of a process
- * first makes sure of the key ([MongoUniqueKeys]). Calls run on [dispatcher], virtual threads by default.
+ * first makes sure of the key ([MongoUniqueKeys]). First checkpoints alone are written in a transaction ([begin]).
+ * Calls run on [dispatcher], virtual threads by default.
  */
 @InternalWowApi
 class MongoCheckpointStore(
-    client: MongoClient,
+    private val client: MongoClient,
     databaseName: String,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     /** How the store's collections and indexes are managed: created when missing by default. */
@@ -75,6 +83,26 @@ class MongoCheckpointStore(
 
     /** The key a record stands on, made sure of before the first record under `ddl: none`. */
     private val incarnationKeys = MongoUniqueKeys(listOf(INCARNATION_INDEX), ddl)
+
+    /**
+     * The transaction of a [begin]: its writes and its answer are a majority's, whatever the client's defaults, a read
+     * preference a transaction may not have among them. The timeout is one for every attempt and the commit; without
+     * one of its own the driver refuses the collection's.
+     */
+    private val beginning: TransactionOptions = TransactionOptions.builder()
+        .readPreference(ReadPreference.primary())
+        .readConcern(ReadConcern.MAJORITY)
+        .writeConcern(WriteConcern.MAJORITY)
+        .timeout(operationTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+        .build()
+
+    /**
+     * Whether the server is a standalone mongod, which has no transactions: asked at the first [begin] alone, and again
+     * by the next one when it could not be told.
+     */
+    private val standalone: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        MongoTopology.standalone(database.runCommand(Document("hello", 1)))
+    }
 
     /** Claims the collections' format and creates their key indexes when missing. */
     fun createSchema() {
@@ -95,14 +123,7 @@ class MongoCheckpointStore(
         }
 
     override suspend fun list(group: CheckpointGroup): List<Checkpoint> = dispatcher.mongo {
-        checkpoints.find(groupFilter(group)).mapClosing {
-            Checkpoint.of(
-                it.getString(SUBSCRIPTION),
-                it.getInteger(PARTITION),
-                it.getLong(POSITION),
-                it.getInteger(LEADER_EPOCH),
-            )
-        }
+        checkpoints.find(groupFilter(group)).mapClosing(::checkpointOf)
     }
 
     /** One read of the key's prefix (group, subscription), the key index's leading fields. */
@@ -172,16 +193,96 @@ class MongoCheckpointStore(
                 try {
                     write(upsert = true, merged)
                 } catch (failure: MongoBulkWriteException) {
-                    val refused =
-                        failure.writeErrors.filter { ErrorCategory.fromErrorCode(it.code) == ErrorCategory.DUPLICATE_KEY }
-                    if (refused.size != failure.writeErrors.size || failure.writeConcernError != null) {
+                    if (!failure.isDuplicateKeys()) {
                         throw failure
                     }
-                    write(upsert = false, refused.map { merged[it.index] })
+                    write(upsert = false, failure.writeErrors.map { merged[it.index] })
                 }
             }
         }
     }
+
+    /**
+     * One transaction ([beginning]): an upsert of each checkpoint that sets its fields only when it inserts, so one
+     * that stands is not written, then a read of those that stand. The key is made sure of before it, as a transaction
+     * may not list indexes. It runs behind a mongos as on a replica set: Wow does not shard this collection, so one
+     * shard commits it alone, and each upsert names its whole key.
+     *
+     * A key another node stores at the same time fails the transaction as a write conflict, which the driver runs
+     * again, or, once the other one has committed, on the unique key, which runs it again here: the next one sees what
+     * stands.
+     *
+     * A standalone mongod, which only development accepts, has no transactions: there the same writes may store some
+     * and fail on others.
+     */
+    override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
+        val first = Checkpoint.inKeyOrder(checkpoints)
+        if (first.isEmpty()) {
+            return emptyList()
+        }
+        val stored = this.checkpoints
+        return dispatcher.mongo {
+            keys.beforeWrite(stored)
+            keys.hinted(stored) { if (standalone) beginEach(group, first) else beginAtOnce(group, first) }
+        }
+    }
+
+    private fun beginAtOnce(group: CheckpointGroup, first: List<Checkpoint>): List<Checkpoint> {
+        val writes = first.map { firstWrite(group, it) }
+        var attempt = 1
+        while (true) {
+            try {
+                return client.startSession().use { session ->
+                    session.withTransaction(
+                        {
+                            checkpoints.bulkWrite(session, writes, UNORDERED)
+                            standing(checkpoints.find(session, keysFilter(group, first)), first)
+                        },
+                        beginning,
+                    )
+                }
+            } catch (failure: MongoBulkWriteException) {
+                if (!failure.isDuplicateKeys() || attempt >= BEGIN_ATTEMPTS) {
+                    throw failure
+                }
+                attempt++
+            }
+        }
+    }
+
+    private fun beginEach(group: CheckpointGroup, first: List<Checkpoint>): List<Checkpoint> {
+        try {
+            checkpoints.bulkWrite(first.map { firstWrite(group, it) }, UNORDERED)
+        } catch (failure: MongoBulkWriteException) {
+            // Another one stored it first: it stands.
+            if (!failure.isDuplicateKeys()) {
+                throw failure
+            }
+        }
+        return standing(checkpoints.find(keysFilter(group, first)), first)
+    }
+
+    /** The upsert of [first], a first checkpoint, naming its key as its hint: it writes nothing when one stands. */
+    private fun firstWrite(group: CheckpointGroup, first: Checkpoint): UpdateOneModel<Document> = UpdateOneModel(
+        keyFilter(group, first.subscription, first.partition),
+        Updates.combine(
+            listOfNotNull(
+                Updates.setOnInsert(POSITION, first.position),
+                first.leaderEpoch?.let { Updates.setOnInsert(LEADER_EPOCH, it) },
+            ),
+        ),
+        keyed(upsert = true),
+    )
+
+    /** Those of [found] whose key is one of [first]'s: [keysFilter] matches the other pairs of their parts too. */
+    private fun standing(found: FindIterable<Document>, first: List<Checkpoint>): List<Checkpoint> {
+        val asked = first.mapTo(HashSet()) { it.subscription to it.partition }
+        return found.mapClosing(::checkpointOf).filter { (it.subscription to it.partition) in asked }
+    }
+
+    /** Whether nothing but the unique key refused writes of this bulk. */
+    private fun MongoBulkWriteException.isDuplicateKeys(): Boolean = writeConcernError == null &&
+        writeErrors.all { ErrorCategory.fromErrorCode(it.code) == ErrorCategory.DUPLICATE_KEY }
 
     /**
      * One upsert that sets [at] only when it inserts: a document already there stays as it is, and one a concurrent
@@ -215,6 +316,23 @@ class MongoCheckpointStore(
     /** The checkpoints of [subscription] in [group]: the key's prefix. */
     internal fun subscriptionFilter(group: CheckpointGroup, subscription: String): Bson =
         Filters.and(groupFilter(group), Filters.eq(SUBSCRIPTION, subscription))
+
+    /**
+     * The checkpoints of [group] of any subscription and any partition of [first]: a range of the key each, where a
+     * filter of every pair would name them all, thousands for a growth of a large service.
+     */
+    private fun keysFilter(group: CheckpointGroup, first: List<Checkpoint>): Bson = Filters.and(
+        groupFilter(group),
+        Filters.`in`(SUBSCRIPTION, first.map { it.subscription }.distinct()),
+        Filters.`in`(PARTITION, first.map { it.partition }.distinct()),
+    )
+
+    private fun checkpointOf(stored: Document): Checkpoint = Checkpoint.of(
+        stored.getString(SUBSCRIPTION),
+        stored.getInteger(PARTITION),
+        stored.getLong(POSITION),
+        stored.getInteger(LEADER_EPOCH),
+    )
 
     /** The documents of [group], checkpoints or incarnations: its service and name. */
     private fun leaseFilter(group: LeaseGroup): Bson =
@@ -291,5 +409,8 @@ class MongoCheckpointStore(
 
         /** Each checkpoint of a [saveAll] is saved whatever happens to the others. */
         val UNORDERED: BulkWriteOptions = BulkWriteOptions().ordered(false)
+
+        /** The transactions of a [begin] that the unique key refuses: the first and two more. */
+        const val BEGIN_ATTEMPTS = 3
     }
 }

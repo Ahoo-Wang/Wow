@@ -19,6 +19,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -353,8 +354,133 @@ abstract class CheckpointStoreSpec {
         }
     }
 
+    @Test
+    fun `first checkpoints are stored with their epochs, and each one asked is answered`(): Unit = runBlocking {
+        val store = createStore()
+        // In no key order, 0 and an epoch among them.
+        val first = listOf(
+            Checkpoint.of("saga", 1, 0),
+            Checkpoint.of("projection", 0, 7, leaderEpoch = 3),
+            Checkpoint.of("saga", 0, 5),
+        )
+        store.begin(group, first).assert().containsExactlyInAnyOrderElementsOf(first)
+        store.list(group).assert().containsExactlyInAnyOrderElementsOf(first)
+        store.list(other()).assert().isEmpty()
+        // Checkpoints as any other from then on.
+        store.save(group, "saga", 1, 4, leaderEpoch = 1)
+        store.loadCheckpoint(group, "saga", 1).assert().isEqualTo(Checkpoint.of("saga", 1, 4, 1))
+    }
+
+    @Test
+    fun `a checkpoint that stands is left as it is by a first one, behind or ahead, and is the one answered`(): Unit =
+        runBlocking {
+            val store = createStore()
+            val standing = listOf(
+                Checkpoint.of("ahead", 0, 10, leaderEpoch = 4),
+                Checkpoint.of("behind", 0, 10, leaderEpoch = 4),
+                Checkpoint.of("same", 0, 10),
+            )
+            standing.forEach { store.save(group, it.subscription, it.partition, it.position, it.leaderEpoch) }
+            // Another group's of the same names tells nothing here.
+            store.save(other(), "new", 0, 99)
+            store.begin(
+                group,
+                listOf(
+                    Checkpoint.of("behind", 0, 3, leaderEpoch = 9),
+                    Checkpoint.of("ahead", 0, 50, leaderEpoch = 9),
+                    // The same position with an epoch: a save would record it.
+                    Checkpoint.of("same", 0, 10, leaderEpoch = 9),
+                    Checkpoint.of("new", 0, 2),
+                ),
+            ).assert().containsExactlyInAnyOrderElementsOf(standing + Checkpoint.of("new", 0, 2))
+            store.list(group).assert().containsExactlyInAnyOrderElementsOf(standing + Checkpoint.of("new", 0, 2))
+            store.load(other(), "new", 0).assert().isEqualTo(99L)
+            // Asked again, as after an answer lost: what stands, though every one asked is another.
+            store.begin(group, listOf(Checkpoint.of("new", 0, 8), Checkpoint.of("same", 0, 0)))
+                .assert().containsExactlyInAnyOrder(Checkpoint.of("new", 0, 2), Checkpoint.of("same", 0, 10))
+        }
+
+    @Test
+    fun `only the checkpoints asked are answered, though others share their subscriptions and partitions`(): Unit =
+        runBlocking {
+            val store = createStore()
+            store.save(group, "saga", 0, 1)
+            store.save(group, "projection", 1, 2)
+            store.save(group, "reactor", 0, 3)
+            val asked = listOf(Checkpoint.of("saga", 1, 0), Checkpoint.of("projection", 0, 0))
+            store.begin(group, asked).assert().containsExactlyInAnyOrderElementsOf(asked)
+        }
+
+    @Test
+    fun `no first checkpoint is answered with none, and one named twice is refused with nothing stored`(): Unit =
+        runBlocking {
+            val store = createStore()
+            store.begin(group, emptyList()).assert().isEmpty()
+            assertThrownBy<IllegalArgumentException> {
+                runBlocking {
+                    store.begin(
+                        group,
+                        listOf(Checkpoint.of("saga", 0, 0), Checkpoint.of("saga", 1, 0), Checkpoint.of("saga", 0, 9)),
+                    )
+                }
+            }
+            store.list(group).assert().isEmpty()
+        }
+
+    @Test
+    fun `the first checkpoints of many subscriptions over many partitions are stored at once`(): Unit = runBlocking {
+        // A growth of a large service: every subscription in every added partition.
+        val store = createStore()
+        val first = (1..FAN_OUT_SUBSCRIPTIONS).flatMap { subscription ->
+            (0 until FAN_OUT_PARTITIONS).map { Checkpoint.of("Saga$subscription.onOrder", it, 0) }
+        }
+        store.begin(group, first).assert().hasSameElementsAs(first).hasSize(first.size)
+        store.list(group).assert().hasSize(first.size)
+    }
+
+    @Test
+    fun `concurrent first checkpoints of the same keys are all answered the same, those of one of them`(): Unit =
+        runBlocking {
+            val store = createStore()
+            // Overlapping, in opposite orders: whichever stores a key first, every other one is answered it.
+            val answers = coroutineScope {
+                (1L..CONCURRENT_BEGINS).map { position ->
+                    async(Dispatchers.Default) {
+                        val first = (0 until BATCH_PARTITIONS).map { Checkpoint.of("saga", it, position) }
+                        store.begin(group, if (position % 2 == 0L) first else first.reversed())
+                    }
+                }.awaitAll()
+            }
+            val stored = store.list(group)
+            stored.map { it.partition }.assert().containsExactlyInAnyOrderElementsOf(0 until BATCH_PARTITIONS)
+            stored.map { it.position }.toSet().assert().hasSize(1)
+            answers.forEach { it.assert().containsExactlyInAnyOrderElementsOf(stored) }
+        }
+
+    @Test
+    fun `a first checkpoint beside saves of the same key never takes them back`(): Unit = runBlocking {
+        val store = createStore()
+        coroutineScope {
+            (1L..CONCURRENT_BEGINS).flatMap { position ->
+                listOf(
+                    async(Dispatchers.Default) { store.save(group, "saga", 0, position) },
+                    async(Dispatchers.Default) {
+                        // What stood when it was answered: a position one of the saves, or this one, stored.
+                        store.begin(group, listOf(Checkpoint.of("saga", 0, 0))).single().position
+                            .assert().isBetween(0L, CONCURRENT_BEGINS)
+                        Unit
+                    },
+                )
+            }.awaitAll()
+        }
+        store.load(group, "saga", 0).assert().isEqualTo(CONCURRENT_BEGINS)
+    }
+
     protected companion object {
         private const val BATCH_PARTITIONS = 4
+        private const val FAN_OUT_SUBSCRIPTIONS = 42
+        private const val FAN_OUT_PARTITIONS = 64
+        private const val CONCURRENT_BEGINS = 16L
         internal const val GROUP_SUFFIX = 12
         private const val CONCURRENT_SAVES = 64L
     }
