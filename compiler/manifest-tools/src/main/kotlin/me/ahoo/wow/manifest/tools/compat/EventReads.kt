@@ -142,7 +142,7 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
 
     /** The new property of a class read plainly that takes [name] over, and nothing else; null for none. */
     fun heirOf(name: String): String? = now.of(name).by.singleOrNull()?.takeIf { heir ->
-        plain && was.of(name).isOnly(name) && now.of(name).isOnly(heir) && heir !in was.names &&
+        plain && was.of(name).isOnly(name) && heir !in was.names && now.of(name).isOnly(heir) && now.of(heir).isOnly(heir) &&
             now.aliasOf(heir) == name && (heir !in now.required || name in was.required)
     }
 

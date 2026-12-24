@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -65,6 +66,19 @@ class EventReadsTest {
     data class Remark(val sku: String, val remark: String = "")
     data class RemarkOfNote(val sku: String, @JsonAlias("note") val remark: String = "")
     data class RemarkOfNoteField(val sku: String, @field:JsonAlias("note") val remark: String = "")
+
+    /** Its former name kept for its callers alone: a getter Jackson leaves out. */
+    data class RemarkOfNoteHidden(val sku: String, @JsonAlias("note") val remark: String = "") {
+        @get:JsonIgnore
+        val note: String get() = remark
+    }
+
+    @JvmRecord
+    data class RecordOfNoteHidden(val sku: String, @JsonAlias("note") val remark: String = "") {
+        @JsonIgnore
+        fun getNote() = remark
+    }
+
     data class RemarkOfNumber(val sku: String, @JsonAlias("note") val remark: Int = 0)
 
     class Trimmed : ValueDeserializer<String>() {
@@ -365,6 +379,7 @@ class EventReadsTest {
         row<Note, CountedAlias>(".note"),
         row<Note, InheritedAlias>(".note"),
         row<Note, IncludedAlias>(".note", ".remark"),
+        row<Note, RecordOfNoteHidden>(".note"),
         row<Remark, CountedAlias>(".note"),
         row<Assigned, AssignedAlias>(".note"),
         row<Counted, RemarkOfNote>(".note"),
@@ -397,6 +412,9 @@ class EventReadsTest {
         row<HoldsOwn, HoldsOwnNote>(".own.line.note"),
         row<Converted, ConvertedNote>(".lines[].note"),
         row<Built, BuiltNote>(".note"),
+        // On either side.
+        row<Listed, Note>(".note"),
+        row<Bare, ListedNote>(".note"),
         // Known to the older class already, which computes it.
         row<Counted, Note>(".note"),
     ).tests()
@@ -427,6 +445,7 @@ class EventReadsTest {
     fun `what passes should read what was stored`(): List<DynamicTest> = listOf(
         Note("s", "gift") to RemarkOfNote("s", "gift"),
         Note("s", "gift") to RemarkOfNoteField("s", "gift"),
+        Note("s", "gift") to RemarkOfNoteHidden("s", "gift"),
         Needed("s", "gift") to NeededAlias("s", "gift"),
         HeldNote(Note("s", "gift")) to HeldSame(Note("s", "gift")),
         Note("s", "gift") to Given("s"),

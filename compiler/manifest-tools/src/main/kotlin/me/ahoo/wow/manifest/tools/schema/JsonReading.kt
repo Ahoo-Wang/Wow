@@ -48,8 +48,11 @@ internal object JsonReading {
         val ignorals = config.getDefaultPropertyIgnorals(type, classInfo)
         val givenUp = ignorals?.findIgnoredForDeserialization().orEmpty()
         if (givenUp.isNotEmpty()) attributes.putArray(GIVEN_UP).let { givenUp.sorted().forEach(it::add) }
-        description.findProperties().filter(JacksonReads::reads).sortedBy { it.name }.forEach { property ->
-            val aliases = property.findAliases().map { it.simpleName }.distinct() - property.name
+        val properties = description.findProperties()
+        // Of a record Jackson keeps a property it ignores on an accessor, and reads its name into no other.
+        val unread = properties.filter { type.isRecord }.map { it.name }.toSet()
+        properties.filter(JacksonReads::reads).sortedBy { it.name }.forEach { property ->
+            val aliases = property.findAliases().map { it.simpleName }.toSet() - property.name - unread
             if (aliases.isNotEmpty()) {
                 attributes.withObjectProperty(ALIAS).putArray(property.name).let { aliases.sorted().forEach(it::add) }
             }
