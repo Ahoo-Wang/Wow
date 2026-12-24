@@ -12,13 +12,18 @@
  */
 
 import type { ReactNode } from 'react';
+import { Combobox as ComboboxPrimitive } from '@base-ui/react';
+import { XIcon } from 'lucide-react';
 import type { FilterValue } from '../../../model/index.js';
+import { Button } from '../../components/button.js';
+import { ComboboxChip } from '../../components/combobox.js';
 import {
   Select,
   SelectGroup,
   SelectItem,
   SelectValue,
 } from '../../components/select.js';
+import { IconTooltip } from '../../kit/IconButton.js';
 import { SelectContent } from '../../kit/popups.js';
 import { useSay, useViewMessages } from '../../kit/MessagesProvider.js';
 import { PillSelectTrigger, type ControlChromeProps } from '../../kit/pills.js';
@@ -164,4 +169,45 @@ export function scalarText(value: unknown): string {
     default:
       return '';
   }
+}
+
+/**
+ * The list is as wide as its longest value, at least as wide as the box it
+ * drops from and at most a readable line: a condition's value box is
+ * narrow, and a list held to its width cut every processor name to its
+ * first three letters.
+ */
+export const VALUE_LIST =
+  'fve:w-max fve:min-w-(--anchor-width) fve:max-w-[min(28rem,var(--available-width))]';
+
+/**
+ * A picked value in a multi-value combobox, with a remove button named after
+ * it and said on hover like every icon button here (D12).
+ */
+export function ValueChip({ label }: { label: string }) {
+  const messages = useViewMessages();
+  return (
+    <ComboboxChip
+      aria-label={label}
+      className="fve:max-w-full"
+      showRemove={false}
+    >
+      <span className="fve:min-w-0 fve:truncate">{label}</span>
+      {/* The registry's chip draws its ✕ with no name; the primitive's own
+          remove part, named after the value and said on hover like every icon
+          button here (D12). */}
+      <IconTooltip
+        label={messages.label('label.filter.remove-value', { value: label })}
+        render={
+          <ComboboxPrimitive.ChipRemove
+            data-slot="combobox-chip-remove"
+            className="fve:-ml-1 fve:opacity-50 fve:hover:opacity-100"
+            render={<Button variant="ghost" size="icon-xs" />}
+          />
+        }
+      >
+        <XIcon className="fve:pointer-events-none" />
+      </IconTooltip>
+    </ComboboxChip>
+  );
 }
