@@ -30,6 +30,7 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -82,8 +83,9 @@ class PostgresSynchronousCommitTest {
                 }
             }
             poolForSchema(roleSchema, user = role, pass = "secret").use { rolePool ->
-                assertLogRefused(rolePool, roleContext, Ddl.AUTO, expectedSource = "role")
-                assertLogRefused(rolePool, noneContext, Ddl.NONE, expectedSource = "role")
+                assertLogRefused(rolePool, roleContext, Ddl.AUTO, expectedSource = "Set by the role;")
+                assertLogRefused(rolePool, noneContext, Ddl.VALIDATE, expectedSource = "Set by the role;")
+                assertLogRefused(rolePool, noneContext, Ddl.NONE, expectedSource = "Set by the role;")
             }
         } finally {
             execAdmin(
@@ -110,8 +112,14 @@ class PostgresSynchronousCommitTest {
                 }
             }
             pool(dbUrl).use { dbPool ->
-                assertLogRefused(dbPool, PostgresFixture.newContext("db-off"), Ddl.AUTO, expectedSource = "database")
-                assertLogRefused(dbPool, dbNoneContext, Ddl.NONE, expectedSource = "database")
+                assertLogRefused(
+                    dbPool,
+                    PostgresFixture.newContext("db-off"),
+                    Ddl.AUTO,
+                    expectedSource = "Set by the database;",
+                )
+                assertLogRefused(dbPool, dbNoneContext, Ddl.VALIDATE, expectedSource = "Set by the database;")
+                assertLogRefused(dbPool, dbNoneContext, Ddl.NONE, expectedSource = "Set by the database;")
             }
         } finally {
             execAdmin(
@@ -138,9 +146,20 @@ class PostgresSynchronousCommitTest {
                     initOffPool,
                     PostgresFixture.newContext("pool-off"),
                     Ddl.AUTO,
-                    expectedSource = "connection",
+                    expectedSource = "Set by a SET on the connection;",
                 )
-                assertLogRefused(initOffPool, poolNoneContext, Ddl.NONE, expectedSource = "connection")
+                assertLogRefused(
+                    initOffPool,
+                    poolNoneContext,
+                    Ddl.VALIDATE,
+                    expectedSource = "Set by a SET on the connection;",
+                )
+                assertLogRefused(
+                    initOffPool,
+                    poolNoneContext,
+                    Ddl.NONE,
+                    expectedSource = "Set by a SET on the connection;",
+                )
             }
 
             // JDBC URL options setting synchronous_commit = off (pg_settings source = client)
@@ -151,9 +170,20 @@ class PostgresSynchronousCommitTest {
                     optionsOffPool,
                     PostgresFixture.newContext("options-off"),
                     Ddl.AUTO,
-                    expectedSource = "connection",
+                    expectedSource = "Set by the connection's start;",
                 )
-                assertLogRefused(optionsOffPool, poolNoneContext, Ddl.NONE, expectedSource = "connection")
+                assertLogRefused(
+                    optionsOffPool,
+                    poolNoneContext,
+                    Ddl.VALIDATE,
+                    expectedSource = "Set by the connection's start;",
+                )
+                assertLogRefused(
+                    optionsOffPool,
+                    poolNoneContext,
+                    Ddl.NONE,
+                    expectedSource = "Set by the connection's start;",
+                )
             }
         } finally {
             execAdmin("DROP SCHEMA IF EXISTS $poolSchema CASCADE")
@@ -183,10 +213,10 @@ class PostgresSynchronousCommitTest {
                 execAdmin("ALTER ROLE $role SET synchronous_commit = off")
                 rolePool.hikariPoolMXBean.softEvictConnections()
 
-                val refused = assertThrows<IllegalStateException> {
+                val refused = assertThrows<AsynchronousCommitException> {
                     runBlocking { log.append(stream(type, "while-off")) }
                 }
-                refused.message.assert().contains("synchronous_commit", "role")
+                refused.message.assert().contains("synchronous_commit", "Set by the role;")
 
                 // Reset role back to default and verify appends succeed again with nothing lost or written while off.
                 execAdmin("ALTER ROLE $role RESET synchronous_commit")
@@ -209,7 +239,7 @@ class PostgresSynchronousCommitTest {
             .use { serverOff ->
                 serverOff.start()
                 pool(serverOff.jdbcUrl, user = serverOff.username, pass = serverOff.password).use { ds ->
-                    assertLogRefused(ds, "server-off", Ddl.AUTO, expectedSource = "server")
+                    assertLogRefused(ds, "server-off", Ddl.AUTO, expectedSource = "Set by the server (")
                 }
             }
     }
@@ -241,10 +271,10 @@ class PostgresSynchronousCommitTest {
                 val config = StoreConfig.of("main", PostgresStoreProvider.TYPE, ddl = Ddl.NONE)
                 val store = PostgresStore(config, singlePool)
                 val log = store.log(context, 2)
-                val refused = assertThrows<IllegalStateException> {
+                val refused = assertThrows<AsynchronousCommitException> {
                     runBlocking { log.append(stream(AggregateType(context, "order"), "a-1")) }
                 }
-                refused.message.assert().contains("synchronous_commit", "connection")
+                refused.message.assert().contains("synchronous_commit", "Set by a SET on the connection;")
 
                 // The pool must have discarded the aborted connection and opened a fresh backend.
                 val freshPid = singlePool.connection.use { conn ->
@@ -371,11 +401,12 @@ class PostgresSynchronousCommitTest {
     private fun assertLogRefused(dataSource: DataSource, context: String, ddl: Ddl, expectedSource: String) {
         val store = PostgresStore(StoreConfig.of("main", PostgresStoreProvider.TYPE, ddl = ddl), dataSource)
         val log = store.log(context, 2)
-        val startFailure = assertThrows<IllegalStateException> { store.createSchemas() }
+        val startFailure = assertThrows<AsynchronousCommitException> { store.createSchemas() }
+        startFailure.assert().isInstanceOf(StorageUnavailableException::class.java)
         startFailure.message.assert()
             .contains("synchronous_commit", expectedSource)
         // Refusal repeats on subsequent writes too, writing nothing.
-        val appendFailure = assertThrows<IllegalStateException> {
+        val appendFailure = assertThrows<AsynchronousCommitException> {
             runBlocking { log.append(stream(AggregateType(context, "order"), "x-1")) }
         }
         appendFailure.message.assert()

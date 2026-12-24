@@ -66,6 +66,18 @@ class PostgresSynchronousCommitImportTest {
             run("import", "--config", targetConfig.toString()).assert().isEqualTo(MigrateData.FAILED)
             failed().assert().contains("synchronous_commit", "role")
 
+            // 3. Resuming an old checkpoint file without "stores" must NOT treat the refusal as a missing table.
+            val oldCheckpoint = directory.resolve("old.checkpoint.json")
+            Files.writeString(
+                oldCheckpoint,
+                """{"format":1,"aggregates":{"example-service.order":{"startedAt":1}}}""",
+            )
+            output.reset()
+            val resumeConfig = config(dbUrl, role, "secret", checkpoint = "old.checkpoint.json")
+            run("import", "--config", resumeConfig.toString()).assert().isEqualTo(MigrateData.FAILED)
+            failed().assert().contains("synchronous_commit", "role")
+            output.toString().assert().doesNotContain("name no stores")
+
             // Nothing was created in the target database.
             DriverManager.getConnection(dbUrl, postgres.username, postgres.password).use { conn ->
                 conn.createStatement().use { st ->

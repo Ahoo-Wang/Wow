@@ -23,10 +23,7 @@ import java.sql.SQLNonTransientConnectionException
 import java.sql.SQLTransientConnectionException
 import java.util.ServiceLoader
 
-/**
- * The raw JDBC failures of an application's handler, and a store's refusal of a connection whose commits do not wait for
- * the disk, which this module classifies wherever it is on the classpath.
- */
+/** The raw JDBC failures of an application's handler, which this module classifies wherever it is on the classpath. */
 class JdbcFailureClassifierTest {
     @Test
     fun `the module's classifier should be found on the classpath`() {
@@ -46,8 +43,6 @@ class JdbcFailureClassifierTest {
             SQLNonTransientConnectionException("refused"),
             SQLException("connection failure", "08006"),
             IllegalStateException("The projection failed.", SQLException("unable to connect", "08001")),
-            // A store's refusal: the setting is every aggregate's, so none of them parks for it.
-            AsynchronousCommitException("synchronous_commit is off."),
         ).forEach { classification.classify(it, null).assert().isEqualTo(FailureClass.SYSTEMIC) }
         listOf(
             SQLException("unique violation", "23505"),

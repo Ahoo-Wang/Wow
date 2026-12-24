@@ -200,7 +200,7 @@ internal class PostgresStore(
 
     /** [opened] for what nothing builds again once it is lost, as a log does a snapshot: [commits] judges from here on. */
     private fun <P : Any> facts(port: P, createSchema: () -> Unit): Opened<P> {
-        commits.holdsFacts = true
+        commits.requireDurable()
         return opened(port, createSchema)
     }
 

@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
+import me.ahoo.wow.postgres.AsynchronousCommitException
 import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -56,7 +57,7 @@ class AsynchronousCommitRefusalTest {
     fun `every call of the checkpoint table should refuse it, writing nothing`() {
         val table = PostgresCheckpointTable(off)
         fun refuses(name: String, call: () -> Unit) =
-            assertRefused(name, assertThrows<IllegalStateException>(name) { call() })
+            assertRefused(name, assertThrows<AsynchronousCommitException>(name) { call() })
 
         refuses("createSchema") { table.createSchema() }
         refuses("load") { table.load("m") }
@@ -78,11 +79,11 @@ class AsynchronousCommitRefusalTest {
 
         assertRefused(
             "findAll",
-            assertThrows<IllegalStateException> { ops.findAll(type, listOf(ReservationKeyRef(scope, digest))) },
+            assertThrows<AsynchronousCommitException> { ops.findAll(type, listOf(ReservationKeyRef(scope, digest))) },
         )
         assertRefused(
             "confirmAll",
-            assertThrows<IllegalStateException> {
+            assertThrows<AsynchronousCommitException> {
                 ops.confirmAll(type, listOf(ReservationConfirm(scope, digest, type.ref("t1", "o-1"))))
             },
         )
@@ -117,5 +118,12 @@ class AsynchronousCommitRefusalTest {
             "autocommit false",
         )
         verify(exactly = 1) { connection.close() }
+    }
+
+    @Test
+    fun `an asynchronous commit refusal is not retryable by migrate-data even as a cause`() {
+        val refusal = AsynchronousCommitException("synchronous_commit is off")
+        retryable(refusal).assert().isFalse()
+        retryable(MigrationException(refusal.message!!).apply { initCause(refusal) }).assert().isFalse()
     }
 }

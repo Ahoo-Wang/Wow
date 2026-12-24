@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.postgresql.PGConnection
 import org.slf4j.LoggerFactory
 import java.lang.ref.ReferenceQueue
@@ -81,7 +82,8 @@ object PostgresConnections {
 }
 
 /** A connection refused because its commits do not wait for the disk (`synchronous_commit` is `off`). */
-internal class AsynchronousCommitException(message: String) : IllegalStateException(message)
+@InternalWowApi
+class AsynchronousCommitException(message: String) : StorageUnavailableException(message)
 
 /**
  * What a store does about a connection whose `synchronous_commit` is `off`: PostgreSQL then answers a commit before its
@@ -90,13 +92,19 @@ internal class AsynchronousCommitException(message: String) : IllegalStateExcept
  * Any other value waits for the server's own disk: `local` and `remote_write` give up a standby's guarantee only.
  *
  * [holdsFacts] is false while the store has opened snapshots alone: their log builds them again, so nothing is asked.
+ * Opening any other port calls [requireDurable], moving it one way to true.
  */
 internal class CommitCheck(
     private val store: String?,
     private val development: Boolean,
-    @Volatile var holdsFacts: Boolean = true,
+    @Volatile private var holdsFacts: Boolean = true,
 ) {
     private val warned = AtomicBoolean()
+
+    /** Marks this store as holding facts that no log rebuilds: connections must commit durably from here on. */
+    fun requireDurable() {
+        holdsFacts = true
+    }
 
     /** Whether there is nothing to ask a connection: its answer would change nothing. */
     val exempt: Boolean get() = !holdsFacts || warned.get()

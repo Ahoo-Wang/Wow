@@ -31,6 +31,7 @@ import me.ahoo.wow.mongo.reservation.MongoReservationStore
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.mongo.subscription.MongoCheckpointStore
 import me.ahoo.wow.mongo.subscription.MongoLeaseStore
+import me.ahoo.wow.postgres.AsynchronousCommitException
 import me.ahoo.wow.postgres.PostgresEventLog
 import me.ahoo.wow.postgres.ledger.PostgresFailureLedger
 import me.ahoo.wow.postgres.reservation.PostgresReservationStore
@@ -554,6 +555,8 @@ internal class ConfiguredConnections(
         open()
     } catch (refused: MigrationException) {
         throw refused
+    } catch (refused: AsynchronousCommitException) {
+        throw MigrationException("${refused.message}").apply { initCause(refused) }
     } catch (refused: IllegalStateException) {
         throw MigrationException("${refused.message}").apply { initCause(refused) }
     }

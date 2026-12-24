@@ -24,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -90,6 +91,7 @@ class PostgresCommitCheckTest {
     private fun refusedBy(source: DataSource): AsynchronousCommitException {
         var reached = false
         val refused = assertThrows<AsynchronousCommitException> { source.autoCommitted { reached = true } }
+        refused.assert().isInstanceOf(StorageUnavailableException::class.java)
         reached.assert().isFalse()
         return refused
     }
@@ -212,7 +214,7 @@ class PostgresCommitCheckTest {
         pool.asked(times = 0)
         pool.shown.get().assert().isEqualTo(1)
 
-        commits.holdsFacts = true
+        commits.requireDurable()
         refusedBy(commits.over(pool))
         pool.asked(times = 1)
     }

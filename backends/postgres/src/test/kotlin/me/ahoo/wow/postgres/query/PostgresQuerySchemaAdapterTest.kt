@@ -28,6 +28,7 @@ import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.querySchema
+import me.ahoo.wow.spi.Ddl
 import org.junit.jupiter.api.Test
 import java.sql.Connection
 import javax.sql.DataSource
@@ -58,5 +59,23 @@ class PostgresQuerySchemaAdapterTest {
         }.assert().isNotNull()
         verify(exactly = 1) { connection.prepareStatement(match { "pg_attribute" in it }) }
         verify(exactly = 0) { connection.createStatement() }
+    }
+
+    @Test
+    fun `query index management, inspection and drop do not ask about synchronous_commit`() {
+        val connection = mockk<Connection>(relaxed = true) {
+            answersSession(commit = "off", source = "user")
+            every { autoCommit } returns true
+            every { transactionIsolation } returns Connection.TRANSACTION_READ_COMMITTED
+        }
+        val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
+        val table = "wow_snapshot__shop__order"
+
+        PostgresQueryIndexes.manage(dataSource, Ddl.AUTO, table, emptyList())
+        PostgresQueryIndexes.inspect(dataSource, Ddl.VALIDATE, table, emptyList())
+        PostgresQueryIndexes.dropUnplanned(dataSource, Ddl.AUTO, table, emptyList()).assert().isEmpty()
+
+        verify(exactly = 0) { connection.createStatement() }
+        verify(exactly = 0) { connection.abort(any()) }
     }
 }

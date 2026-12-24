@@ -24,16 +24,14 @@ import java.sql.SQLTransientConnectionException
  * say: a connection that failed ([SQLTransientConnectionException], [SQLNonTransientConnectionException], SQL state
  * class `08`) is [FailureClass.SYSTEMIC], the database down for every aggregate. Any other is left to the other
  * classifiers. The backend's own stores throw none of these: they turn theirs into the SPI's `Storage*` failures
- * ([PostgresFailures]), which the kernel classifies. Their one failure classified here is a connection refused for its
- * asynchronous commits ([AsynchronousCommitException]): every aggregate meets it until the setting is corrected.
+ * ([PostgresFailures]), which the kernel classifies.
  *
  * Found by `ServiceLoader`, from this module's `META-INF/services/me.ahoo.wow.spi.subscription.FailureClassifier`:
  * without the module, these failures are recoverable.
  */
 internal class JdbcFailureClassifier : FailureClassifier {
     override fun classify(failure: Throwable): FailureClass? = when (failure) {
-        is SQLTransientConnectionException, is SQLNonTransientConnectionException, is AsynchronousCommitException ->
-            FailureClass.SYSTEMIC
+        is SQLTransientConnectionException, is SQLNonTransientConnectionException -> FailureClass.SYSTEMIC
         is SQLException -> FailureClass.SYSTEMIC.takeIf { failure.sqlState?.startsWith(CONNECTION_EXCEPTION_CLASS) == true }
         else -> null
     }
