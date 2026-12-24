@@ -80,8 +80,8 @@ export function gaugeText(
  * its middle and — with a target — how much of it is reached under it and
  * a tick in the ink where the target stands. No needle: the fill is the
  * reading, and a needle over it said the same thing twice. The ends are
- * the kernel's (`shapeGauge`); a number past them fills the whole dial and
- * the chart says it is off the scale.
+ * the kernel's (`shapeGauge`); a number or a target past a pinned end stops
+ * at that end and the chart says it is off the scale.
  */
 export function gaugeOption(
   data: GaugeData,

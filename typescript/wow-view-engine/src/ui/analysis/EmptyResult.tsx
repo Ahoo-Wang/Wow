@@ -97,25 +97,28 @@ export function AnalysisEmpty({ wayOut, onAction }: AnalysisEmptyProps = {}) {
  * left the pie empty.
  */
 export function AnalysisUnmeasured({
-  count,
+  count = 0,
   notAboveZero = 0,
-}: {
-  count: number;
-  notAboveZero?: number;
-}) {
+  message,
+}:
+  | { count: number; notAboveZero?: number; message?: never }
+  | { message: string; count?: never; notAboveZero?: never }) {
   const messages = useViewMessages();
-  const said = [
-    ...(count > 0
-      ? [messages.label('label.chart.pie.omitted', { count })]
-      : []),
-    ...(notAboveZero > 0
-      ? [
-          messages.label('label.chart.pie.not-above-zero', {
-            count: notAboveZero,
-          }),
-        ]
-      : []),
-  ];
+  const said =
+    message !== undefined
+      ? [message]
+      : [
+          ...(count > 0
+            ? [messages.label('label.chart.pie.omitted', { count })]
+            : []),
+          ...(notAboveZero > 0
+            ? [
+                messages.label('label.chart.pie.not-above-zero', {
+                  count: notAboveZero,
+                }),
+              ]
+            : []),
+        ];
   return (
     <Empty data-slot="analysis-unmeasured">
       <EmptyHeader>

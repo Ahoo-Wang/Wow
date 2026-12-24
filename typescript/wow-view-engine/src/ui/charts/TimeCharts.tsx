@@ -70,6 +70,7 @@ export function TimeCharts({
         highlight,
         other,
         none: messages.label('label.summary.unavailable'),
+        measured: messages.label('label.chart.treemap.measured'),
         ongoing: (period: string) =>
           messages.label('label.chart.ongoing', { period }),
       };
