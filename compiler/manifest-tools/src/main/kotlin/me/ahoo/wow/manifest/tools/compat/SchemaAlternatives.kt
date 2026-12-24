@@ -21,6 +21,7 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ALL_OF
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.FALSE
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.NULL
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.NULL_SCHEMA
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ONE_OF
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.TYPE
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.covers
@@ -42,15 +43,30 @@ internal fun soleMember(schema: Map<String, Any?>): Any? {
 }
 
 /**
- * [schema] as it compares with [other]: a union of its [soleMember] when [other] is a union (`anyOf` or `oneOf`) and
- * [schema] is not, so that a polymorphic type that had one subtype and has several, or the other way round, compares
- * subtype by subtype (#8960); else [schema] as it is.
+ * [schema] as it compares with [other]:
+ * - a union of its [soleMember] when [other] is a union (`anyOf` or `oneOf`) and [schema] is not, so that a
+ *   polymorphic type that had one subtype and has several, or the other way round, compares subtype by subtype (#8960);
+ * - a union of `null` and its one non-null alternative's [soleMember] (with that alternative's annotations carried
+ *   onto the union, as [SchemaShapes.resolve] does for a multi-subtype nullable union) when [schema] is a nullable
+ *   one-subtype polymorphic type and [other] is a union or a one-subtype polymorphic type (#10799);
+ * - else [schema] as it is.
  */
-internal fun asUnionAgainst(schema: Map<String, Any?>, other: Map<String, Any?>): Map<String, Any?> {
-    // A union beside the `allOf` is a keyword of its own: no sole member.
-    val keyword = SchemaCompatibility.ALTERNATIVES.firstOrNull { it in other } ?: return schema
-    val member = soleMember(schema) ?: return schema
-    return schema - ALL_OF + (keyword to listOf(member))
+internal fun asUnionAgainst(
+    schema: Map<String, Any?>,
+    other: Map<String, Any?>,
+    defs: Map<String, Any?> = emptyMap(),
+    source: String = "",
+    path: String = "",
+): Map<String, Any?> {
+    val otherKeyword = SchemaCompatibility.ALTERNATIVES.firstOrNull { it in other }
+    soleMember(schema)?.let { member ->
+        val keyword = otherKeyword ?: return schema
+        return schema - ALL_OF + (keyword to listOf(member))
+    }
+    val (own, resolved) = loneNonNullAlternative(schema, defs, source, path) ?: return schema
+    val keyword = otherKeyword ?: own.takeIf { soleMember(other) != null } ?: return schema
+    val member = soleMember(resolved) ?: return schema
+    return (resolved - ALL_OF) + (schema - own) + (keyword to listOf(NULL_SCHEMA, member))
 }
 
 /**
@@ -67,15 +83,28 @@ internal fun asNullableAgainst(
     other: Map<String, Any?>,
 ): Map<String, Any?> {
     if (other === FALSE || SchemaCompatibility.ALTERNATIVES.any { it in other }) return schema
-    val keyword = SchemaCompatibility.ALTERNATIVES.singleOrNull { it in schema } ?: return schema
-    if (!schema.keys.all { it == keyword || SchemaShapes.annotates(it) }) return schema
-    val alternatives = requireList(schema, keyword, source, path) ?: return schema
-    val nonNull = alternatives.filterNot { types(resolve(it, defs, source = source, path = path)) == setOf(NULL) }
-    if (nonNull.size != 1 || alternatives.size == 1) return schema
-    val resolved = resolve(nonNull.single(), defs, source = source, path = path)
+    val (keyword, resolved) = loneNonNullAlternative(schema, defs, source, path) ?: return schema
     if (SchemaCompatibility.ALTERNATIVES.any { it in resolved }) return schema
     val types = ownOrObjectTypes(resolved, defs, source, path) ?: return schema
     return resolved + (schema - keyword) + (TYPE to (types + NULL).sorted())
+}
+
+/**
+ * The union keyword and resolved sole non-null alternative of [schema] when it is a union (`anyOf` or `oneOf`) of one
+ * alternative beside `null` with nothing beside the union but annotations; null for any other schema.
+ */
+private fun loneNonNullAlternative(
+    schema: Map<String, Any?>,
+    defs: Map<String, Any?>,
+    source: String,
+    path: String,
+): Pair<String, Map<String, Any?>>? {
+    val keyword = SchemaCompatibility.ALTERNATIVES.singleOrNull { it in schema } ?: return null
+    if (!schema.keys.all { it == keyword || SchemaShapes.annotates(it) }) return null
+    val alternatives = requireList(schema, keyword, source, path) ?: return null
+    val nonNull = alternatives.filterNot { types(resolve(it, defs, source = source, path = path)) == setOf(NULL) }
+    if (nonNull.size != 1 || alternatives.size == 1) return null
+    return keyword to resolve(nonNull.single(), defs, source = source, path = path)
 }
 
 /**
