@@ -129,7 +129,7 @@ internal class ProcessorHandling(
         failing = null
         called.forEach { handler ->
             failing = handler
-            val event = ownCopy(commit)
+            val event = ownCopy(handler, commit)
             val acting = event.ref.tenantId
             val rejectedCalls = LinkedHashMap<String, Command<*>>()
             val answering = CommandCalls { command ->
@@ -223,19 +223,25 @@ internal class ProcessorHandling(
     }
 
     /**
-     * [commit] as a node hands it to one handler: its state decoded from its JSON on the handler's first read
-     * (`SubscriptionBindings.stateEventOf`), and its events decoded from their JSON (#9863), so each handler reads a
-     * copy of its own, without what the JSON does not keep (`@JsonIgnore`, a computed field, a number's own class in a
-     * map). The model of a given aggregate decodes them, as a node decodes the log's records; a state or an event no
-     * given model is of is written to its JSON text and read back as its class with the same codec, as a node reads
-     * another context's published stream from its text (`PeerEvents.decode`). A commit without a state keeps none, its
-     * events still copied. A state or an event that cannot be written, or an event that cannot be read back, fails the
-     * specification ([survived]).
+     * [commit] as a node hands it to [handler]: its state decoded from its JSON on the handler's first read
+     * (`SubscriptionBindings.stateEventOf` / `SubscriptionBindings.publishedStateEventOf`), and its events decoded from
+     * their JSON (#9863), so each handler reads a copy of its own, without what the JSON does not keep (`@JsonIgnore`,
+     * a computed field, a number's own class in a map). A given aggregate's model decodes a commit of [handler]'s own
+     * context, even for `StateEvent<*>`, as a node decodes the log's records; otherwise the state is written to its
+     * JSON text and decoded into [handler]'s state type, or left as the JSON tree for a foreign `StateEvent<*>`
+     * handler (#10046) (an own-context `StateEvent<*>` without a given model still decodes as the state's class). A
+     * commit without a state keeps none, its events still copied. A state or an event that cannot be written, or an
+     * event that cannot be read back, fails the specification ([survived]).
      */
-    private fun ownCopy(commit: StateEvent<*>): StateEvent<*> {
+    private fun ownCopy(handler: ProcessorBinding<*>, commit: StateEvent<*>): StateEvent<*> {
         val state = commit.state
-        val model = models().firstOrNull {
-            it.type == commit.ref.type && (state == null || it.stateType.isInstance(state))
+        val foreign = handler.context != null && handler.context != commit.ref.type.context
+        val model = if (foreign) {
+            null
+        } else {
+            models().firstOrNull {
+                it.type == commit.ref.type && (state == null || it.stateType.isInstance(state))
+            }
         }
         val events = commit.events.map { ownCopy(model, it) }
         // Written now, read on the handler's first read: what the state is at this commit, not after a later one.
@@ -243,10 +249,20 @@ internal class ProcessorHandling(
             { null }
         } else {
             val text = survived("state", state) { codec.stateText(state) }
-            if (model != null) {
-                { codec.decodeState(model, text) }
-            } else {
-                { codec.decodeTree(codec.mapper.readTree(text), state.javaClass) }
+            val stateType = handler.stateType
+            when {
+                model != null -> {
+                    { codec.decodeState(model, text) }
+                }
+                stateType != null -> {
+                    { codec.decodeTree(codec.mapper.readTree(text), stateType) }
+                }
+                foreign -> {
+                    { codec.mapper.readTree(text) }
+                }
+                else -> {
+                    { codec.decodeTree(codec.mapper.readTree(text), state.javaClass) }
+                }
             }
         }
         return StateEvent.deferred(

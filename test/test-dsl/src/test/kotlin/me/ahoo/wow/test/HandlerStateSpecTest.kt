@@ -14,6 +14,8 @@
 package me.ahoo.wow.test
 
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -27,6 +29,8 @@ import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.aggregate
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.exc.InvalidDefinitionException
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -44,14 +48,35 @@ class HandlerStateSpecTest {
         var note: String = ""
     }
 
-    class Order(val id: String) {
-        var total = 0
+    class Order(val id: String) : OrderSummary {
+        override var total = 0
         var paid = 0
 
         /** What is left to ship: kept in memory only, so a state decoded from its JSON has none. */
         @get:JsonIgnore
         var unshipped = 0
     }
+
+    /** An interface without polymorphic type info, implemented by [Order] and [ConcreteSummary]. */
+    interface OrderSummary {
+        val total: Int
+    }
+
+    data class ConcreteSummary(override val total: Int) : OrderSummary
+
+    /** A polymorphic interface whose JSON carries its subtype, so a node can decode it. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(PolymorphicOrderSummary::class, name = "order"))
+    sealed interface PolymorphicSummary {
+        val total: Int
+    }
+
+    data class PolymorphicOrderSummary(override val total: Int) : PolymorphicSummary
+
+    /** A concrete supertype and its subtype: decoding into the supertype drops the subtype. */
+    open class BaseSummary(val total: Int)
+
+    class DetailedSummary(total: Int, val note: String) : BaseSummary(total)
 
     private val orderModel: AggregateModel<Order> = aggregate("shop", "order") {
         initial { Order(it.id) }
@@ -323,5 +348,167 @@ class HandlerStateSpecTest {
             whenEvent(Paid(1))
         }
         seen.assert().containsExactly(1)
+    }
+
+    @Test
+    fun `a state no given model is of should decode into the handler's state type, not the spec's class (#10046)`() {
+        // An unannotated interface fails on read, as on a node, rather than receiving the concrete class.
+        val iface = ProcessorBinding.project(
+            "PeerSummary",
+            "onSummary",
+            OrderSummary::class.java,
+            context = "billing",
+        ) { event: StateEvent<OrderSummary>, _ ->
+            event.state.total
+        }
+        projectionSpec(listOf(iface)) {
+            whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), ConcreteSummary(10), Paid(1))) {
+                expectError<InvalidDefinitionException>()
+            }
+        }
+        // With polymorphic type info on the handler's state type, the node and spec both rebuild the subtype.
+        val polySeen = CopyOnWriteArrayList<PolymorphicSummary>()
+        val poly = ProcessorBinding.project(
+            "PolyView",
+            "onSummary",
+            PolymorphicSummary::class.java,
+            context = "billing",
+        ) { event: StateEvent<PolymorphicSummary>, _ ->
+            polySeen += event.state
+        }
+        projectionSpec(listOf(poly)) {
+            whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), PolymorphicOrderSummary(25), Paid(1)))
+        }
+        polySeen.single().assert().isEqualTo(PolymorphicOrderSummary(25))
+
+        // A concrete supertype decodes as that supertype, not the concrete subclass the test passed.
+        val superSeen = CopyOnWriteArrayList<BaseSummary>()
+        val superHandler = ProcessorBinding.project(
+            "SuperView",
+            "onSummary",
+            BaseSummary::class.java,
+        ) { event: StateEvent<BaseSummary>, _ ->
+            superSeen += event.state
+        }
+        projectionSpec(listOf(superHandler)) {
+            whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), DetailedSummary(30, "extra"), Paid(1)))
+        }
+        superSeen.single().javaClass.assert().isEqualTo(BaseSummary::class.java)
+        superSeen.single().total.assert().isEqualTo(30)
+    }
+
+    @Test
+    fun `a foreign handler should ignore a given model of the producer, while an own-context handler uses it (#10046)`() {
+        // Even when the producer's model is given in the spec, a foreign handler decodes into its own state type.
+        val foreignIface = ProcessorBinding.project(
+            "ForeignSummary",
+            "onOrder",
+            OrderSummary::class.java,
+            aggregates = listOf("shop.order"),
+            context = "billing",
+        ) { event: StateEvent<OrderSummary>, _ ->
+            event.state.total
+        }
+        projectionSpec(listOf(foreignIface)) {
+            givenAggregate(orderModel, "order-1", Placed(10))
+            whenEvent(Paid(1)) {
+                expectError<InvalidDefinitionException>()
+            }
+        }
+        // An own-context handler reading a given model's aggregate still decodes by that model into Order.
+        val ownIfaceSeen = CopyOnWriteArrayList<OrderSummary>()
+        val ownIface = ProcessorBinding.project(
+            "OwnSummary",
+            "onOrder",
+            OrderSummary::class.java,
+            context = "shop",
+        ) { event: StateEvent<OrderSummary>, _ ->
+            ownIfaceSeen += event.state
+        }
+        projectionSpec(listOf(ownIface)) {
+            givenAggregate(orderModel, "order-1", Placed(10))
+            whenEvent(Paid(1))
+        }
+        ownIfaceSeen.single().assert().isInstanceOf(Order::class.java)
+        ownIfaceSeen.single().total.assert().isEqualTo(10)
+    }
+
+    @Test
+    fun `a foreign StateEvent wildcard handler should get the state as a JsonNode tree (#10046)`() {
+        // Foreign context without a given model: JsonNode tree.
+        val foreignSeen = CopyOnWriteArrayList<Any?>()
+        val foreignAny = ProcessorBinding.project<Any>(
+            "ForeignAny",
+            "onPeer",
+            null,
+            aggregates = listOf("peer.order"),
+            context = "billing",
+        ) { event, _ ->
+            foreignSeen += event.state
+        }
+        projectionSpec(listOf(foreignAny)) {
+            whenEvent(stateEvent(peer.ref(DEFAULT_TENANT, "order-1"), PeerView(linkedSetOf("b", "a")), Paid(1)))
+        }
+        val foreignTree = foreignSeen.single()
+        foreignTree.assert().isInstanceOf(JsonNode::class.java)
+        (foreignTree as JsonNode).path("tags").toString().assert().isEqualTo("""["b","a"]""")
+
+        // Foreign context even when the spec gave the producer's aggregate model: still JsonNode tree.
+        val foreignModelSeen = CopyOnWriteArrayList<Any?>()
+        val foreignModelAny = ProcessorBinding.project<Any>(
+            "ForeignOrderAny",
+            "onOrder",
+            null,
+            aggregates = listOf("shop.order"),
+            context = "billing",
+        ) { event, _ ->
+            foreignModelSeen += event.state
+        }
+        projectionSpec(listOf(foreignModelAny)) {
+            givenAggregate(orderModel, "order-1", Placed(10))
+            whenEvent(Paid(3))
+        }
+        val foreignModelTree = foreignModelSeen.single()
+        foreignModelTree.assert().isInstanceOf(JsonNode::class.java)
+        (foreignModelTree as JsonNode).path("paid").asInt().assert().isEqualTo(3)
+    }
+
+    @Test
+    fun `an own-context StateEvent wildcard handler should get the aggregate state, not a JsonNode (#10046)`() {
+        // Own context with a given model: decoded by its model into Order, even for StateEvent<*>.
+        val ownModelSeen = CopyOnWriteArrayList<Any?>()
+        val ownAny = ProcessorBinding.project<Any>(
+            "OwnAny",
+            "onAny",
+            null,
+            context = "shop",
+        ) { event, _ ->
+            ownModelSeen += event.state
+        }
+        projectionSpec(listOf(ownAny)) {
+            givenAggregate(orderModel, "order-1", Placed(10))
+            whenEvent(Paid(2))
+        }
+        val ownModelState = ownModelSeen.single()
+        ownModelState.assert().isInstanceOf(Order::class.java)
+        (ownModelState as Order).paid.assert().isEqualTo(2)
+
+        // Own context without a given model: decoded as Order, not JsonNode.
+        val ownNoModelSeen = CopyOnWriteArrayList<Any?>()
+        val ownNoModelAny = ProcessorBinding.project<Any>(
+            "OwnNoModel",
+            "onAny",
+            null,
+            context = "shop",
+        ) { event, _ ->
+            ownNoModelSeen += event.state
+        }
+        val orderRef = orderModel.type.ref(DEFAULT_TENANT, "order-2")
+        val orderState = Order("order-2").apply { total = 7 }
+        projectionSpec(listOf(ownNoModelAny)) {
+            whenEvent(stateEvent(orderRef, orderState, Paid(1)))
+        }
+        ownNoModelSeen.single().assert().isInstanceOf(Order::class.java)
+        (ownNoModelSeen.single() as Order).total.assert().isEqualTo(7)
     }
 }
