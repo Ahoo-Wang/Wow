@@ -306,10 +306,7 @@ sealed class ObservedEvent {
             /** A snapshot store's rebuild control plane ([me.ahoo.wow.spi.snapshot.SnapshotRebuildStore]). */
             SNAPSHOT_REBUILD("snapshot-rebuild"),
 
-            /**
-             * A snapshot store's load of an aggregate's snapshot ([me.ahoo.wow.spi.snapshot.SnapshotStore.load]), a cache
-             * of its log: when it fails, the state is replayed from the log instead.
-             */
+            /** A load of an aggregate's snapshot, a cache of its log: when it fails, the log is replayed instead. */
             SNAPSHOT_LOAD("snapshot-load"),
         }
 
@@ -341,8 +338,8 @@ sealed class ObservedEvent {
     }
 
     /**
-     * A cache-miss snapshot load of [type] finished in [durationNanos] nanoseconds with [outcome]: found a snapshot,
-     * found none, timed out at `wow.snapshot.load-timeout`, was skipped by the store's gate, or failed.
+     * A cache-miss snapshot load of [type] finished in [durationNanos] nanoseconds with [outcome]: found a snapshot, or
+     * one to discard, or none, timed out at `wow.snapshot.load-timeout`, was skipped by the store's gate, or failed.
      */
     class SnapshotLoaded @InternalWowApi constructor(
         val type: AggregateType,
@@ -359,6 +356,9 @@ sealed class ObservedEvent {
         enum class Outcome(val value: String) {
             /** A snapshot was returned by the store. */
             HIT("hit"),
+
+            /** A snapshot was returned that this node does not go on from, by its state revision or its fingerprint. */
+            DISCARDED("discarded"),
 
             /** The store answered with no snapshot for the aggregate. */
             MISS("miss"),

@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.kernel
 
-import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.firstOrNull
@@ -152,13 +151,15 @@ class Kernel(
      * aggregate is changed by the default rule ([me.ahoo.wow.api.access.ScopeAccess]).
      */
     policies: WritePolicies = WritePolicies.NONE,
+    /** Told each aggregate whose snapshot a read gave up and a rewrite may mend; it neither waits nor throws. */
+    discarded: (AggregateRef) -> Unit = {},
 ) {
     /** The log with its command and `/state` reads bounded by [KernelOptions.logReadTimeout] (#8923). */
     private val boundedLog: EventLog = BoundedEventLog(log, options.logReadTimeout)
 
     /** Where a state comes from on a cache miss, and how streams fold into it. */
     private val source =
-        StateSourcing(boundedLog, codec, observer, snapshots, snapshotTailReaders, options.snapshotLoadTimeout)
+        StateSourcing(boundedLog, codec, observer, snapshots, snapshotTailReaders, options, discarded)
 
     /** The reads of a committed state at a version or a time, and of its history. */
     internal val history = StateHistory(source, boundedLog, codec)
@@ -481,9 +482,8 @@ class Kernel(
      * streams after it up to [version] when it fits, as on a cache miss, else the log replayed up to [version]. A
      * snapshot past [version], of another aggregate or not fitting is passed over. The state cache is not touched.
      *
-     * The log is folded as it is read, never held whole, and at most [maxReplay] streams are folded:
-     * a read that needs more, counted from the snapshot when it fits, else from version 1, is refused before it
-     * reads the log.
+     * The log is folded as it is read, never held whole, and at most [maxReplay] streams are folded: a read that needs
+     * more, counted from the snapshot when it fits, else from version 1, is refused before it reads the log.
      *
      * @return the state at [version] with the metadata the kernel keeps beside it (scope, deleted mark, schedules); null
      *   when the log does not hold [version].
@@ -530,9 +530,12 @@ class Kernel(
     /**
      * [store] as a cache-miss load reads it: a snapshot that fails to load, or gives no answer within
      * [KernelOptions.snapshotLoadTimeout], is none, so the state is replayed from the log; each failure is counted
-     * (`wow.store.fallbacks`), the first logged as a warning.
+     * (`wow.store.fallbacks`), the first logged as a warning. [modelOf] tells a snapshot this node discards from a hit.
      */
-    fun tolerant(store: SnapshotStore): SnapshotStore = TolerantSnapshots(store, observer, options.snapshotLoadTimeout)
+    fun tolerant(store: SnapshotStore, modelOf: (AggregateType) -> AggregateModel<*>?): SnapshotStore =
+        TolerantSnapshots(store, observer, options.snapshotLoadTimeout) { snapshot ->
+            modelOf(snapshot.ref.type)?.let { codec.misfitOf(it, snapshot) } != null
+        }
 
     /** The declared access attributes of [state], a state of [model], in their stored form ([EventCodec.accessOf]). */
     fun accessOf(model: AggregateModel<*>, state: Any): Map<String, Any?> = codec.accessOf(model, state)
@@ -654,13 +657,10 @@ class Kernel(
     @InternalWowApi
     companion object {
         /**
-         * The requests kept per cached aggregate by default: at most 384 bytes each. A full ring
-         * of 256 took 3 KB, and on a node that served sustained traffic the rings crowded the states out of the cache
-         * by its bytes.
+         * The requests kept per cached aggregate by default: at most 384 bytes each. A full ring of 256 took 3 KB, and
+         * on a node that served sustained traffic the rings crowded the states out of the cache by its bytes.
          */
         const val DEFAULT_RECENT_REQUESTS: Int = 32
-
-        private val logger = KotlinLogging.logger {}
     }
 }
 

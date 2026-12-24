@@ -423,7 +423,7 @@ class OtelObserverTest {
             .containsExactly("failed", "skipped", "timed-out", "unsupported")
         telemetry.meters.find(WowMetrics.SNAPSHOT_LOAD_DURATION.name).timers()
             .mapNotNull { it.id.getTag(WowMetrics.OUTCOME) }.toSortedSet().assert()
-            .containsExactly("failed", "hit", "miss", "skipped", "timed-out")
+            .containsExactly("discarded", "failed", "hit", "miss", "skipped", "timed-out")
         tags(WowMetrics.FATAL_ERRORS.name, WowMetrics.KIND).assert().containsExactly(
             "append-queue",
             "executor",

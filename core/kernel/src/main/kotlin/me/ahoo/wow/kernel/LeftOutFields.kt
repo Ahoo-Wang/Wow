@@ -122,7 +122,9 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
 
         private const val WITHOUT = " without "
         private const val SEPARATOR = ", "
-        private val MANY = setOf("*")
+
+        /** What a mark holds in place of its names once there were more than [MAX_NAMES]. */
+        val MANY = setOf("*")
         private val logger = KotlinLogging.logger {}
 
         /** The name of [field], which [owner] lacks, in [event]. */

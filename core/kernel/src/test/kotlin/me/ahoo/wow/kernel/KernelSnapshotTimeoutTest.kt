@@ -121,7 +121,7 @@ class KernelSnapshotTimeoutTest {
     @Test
     fun `a load that answers within its timeout is the cache's`() = runTest {
         val store = HeldStore().apply { held = false }
-        kernel(store).tolerant(store).load(ref).assert().isNull()
+        kernel(store).tolerant(store) { cartModel }.load(ref).assert().isNull()
         currentTime.assert().isZero()
         fallbacks.assert().isEmpty()
     }
@@ -129,7 +129,7 @@ class KernelSnapshotTimeoutTest {
     @Test
     fun `a timed-out load and a failed one are one outage's, warned once, until a load answers`() = runTest {
         val store = HeldStore()
-        val tolerant = kernel(store).tolerant(store)
+        val tolerant = kernel(store).tolerant(store) { cartModel }
         val logged = loggedLoads {
             tolerant.load(ref).assert().isNull()
             store.failing = true
@@ -153,7 +153,7 @@ class KernelSnapshotTimeoutTest {
     @Test
     fun `a caller giving up on a load is no timeout of the load`() = runTest {
         val store = HeldStore()
-        val tolerant = kernel(store, timeout = 2.seconds).tolerant(store)
+        val tolerant = kernel(store, timeout = 2.seconds).tolerant(store) { cartModel }
         assertThrows<TimeoutCancellationException> { withTimeout(1.seconds) { tolerant.load(ref) } }
         store.cancelled.assert().isEqualTo(1)
         fallbacks.assert().isEmpty()

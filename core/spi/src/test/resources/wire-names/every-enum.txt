@@ -225,6 +225,7 @@ me.ahoo.wow.spi.observation.ObservedEvent$SignalDropped$Reason.EXPIRED=expired
 me.ahoo.wow.spi.observation.ObservedEvent$SignalDropped$Reason.REFUSED=refused
 me.ahoo.wow.spi.observation.ObservedEvent$SignalDropped$Reason.FAILED=failed
 me.ahoo.wow.spi.observation.ObservedEvent$SnapshotLoaded$Outcome.HIT=hit
+me.ahoo.wow.spi.observation.ObservedEvent$SnapshotLoaded$Outcome.DISCARDED=discarded
 me.ahoo.wow.spi.observation.ObservedEvent$SnapshotLoaded$Outcome.MISS=miss
 me.ahoo.wow.spi.observation.ObservedEvent$SnapshotLoaded$Outcome.TIMED_OUT=timed-out
 me.ahoo.wow.spi.observation.ObservedEvent$SnapshotLoaded$Outcome.SKIPPED=skipped

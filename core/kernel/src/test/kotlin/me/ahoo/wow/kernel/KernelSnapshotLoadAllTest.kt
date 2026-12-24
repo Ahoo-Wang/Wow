@@ -51,7 +51,7 @@ class KernelSnapshotLoadAllTest {
             snapshots = store,
             observer = observer,
             options = KernelOptions(snapshotLoadTimeout = 2.seconds),
-        ).tolerant(store)
+        ).tolerant(store) { null }
 
     private fun throwing(failure: Exception) = object : SnapshotStore by InMemorySnapshotStore() {
         override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> = throw failure
