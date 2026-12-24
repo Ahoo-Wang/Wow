@@ -287,14 +287,12 @@ async function answered(
       })) as ToolJsonObject;
   const inspect = (targetId: string, more: ToolJsonObject = {}) =>
     call('view_inspect', { targetId, rowLimit: 50, ...more });
-  /** The answer as the view tells it, and as the board's panel while it is read. */
-  const shown = async () => {
-    const { ok, panelDetail } = await inspect('board', { panelId: 'p0' });
-    return [
+  /** The answer as the view and as the board's panel tells it. */
+  const shown = async () =>
+    [
       await inspect('view'),
-      ...(ok ? [panelDetail as ToolJsonObject] : []),
-    ];
-  };
+      (await inspect('board', { panelId: 'p0' })).panelDetail as ToolJsonObject,
+    ] as const;
   return {
     runtime: alone,
     binding,
@@ -304,15 +302,15 @@ async function answered(
     told: async () => ({
       seen: await shown(),
       summary: (
-        (await inspect('board', { include: ['panels', 'data'] })).panels as
-          readonly ToolJsonObject[] | undefined
-      )?.[0].dataSummary as ToolJsonObject | undefined,
+        (await inspect('board', { include: ['panels', 'data'] }))
+          .panels as readonly ToolJsonObject[]
+      )[0].dataSummary as ToolJsonObject,
       file: await call('view_explore', {
         targetId: 'view',
         action: 'export_csv',
       }),
     }),
-    /** The source describes itself, by other names: the board is to be opened again. */
+    /** The source describes itself, by other names. */
     rename: async () => {
       described.resolve(RENAMED());
       await Promise.all(
@@ -322,8 +320,6 @@ async function answered(
             .toMatchObject({ buyer: 'customer', amount: 'price' }),
         ),
       );
-      expect(await inspect('board')).toMatchObject({ code: 'conflict' });
-      expect(await shown()).toHaveLength(1);
     },
     /** The definition no longer names `name`, which the answer on hand does. */
     drop: (name: string) => {
@@ -384,6 +380,16 @@ describe('a field its source has renamed since the answer', () => {
       rowsOf({ g: 'A', orders: 2 }),
     );
     await rename();
+    expect((await call('view_inspect', { targetId: 'board' })).filters).toEqual(
+      [expect.objectContaining({ withheld: 'is wired to a sensitive field' })],
+    );
+    const press = () =>
+      call('dashboard_control', {
+        targetId: 'board',
+        action: 'cross_filter',
+        panelId: 'p0',
+        row: { g: 'A' },
+      });
     for (const [status, next] of LEFT) {
       await ask(by('warehouse', 'w'), status, next);
       const answer = await told();
@@ -397,37 +403,12 @@ describe('a field its source has renamed since the answer', () => {
           row: { g: REDACTED_VALUE },
         }),
       ).toMatchObject({ code: 'forbidden' });
-    }
-  });
-
-  it('keeps its group withheld on a board opened since', async () => {
-    const described = deferred<ReturnType<typeof read>>();
-    described.resolve(RENAMED());
-    const { ask, call, shown } = await answered(
-      orders(analysisConfig(by('buyer'))),
-      rowsOf({ g: 'A', orders: 2 }),
-      undefined,
-      described,
-    );
-    expect((await call('view_inspect', { targetId: 'board' })).filters).toEqual(
-      [expect.objectContaining({ withheld: 'is wired to a sensitive field' })],
-    );
-    const press = () =>
-      call('dashboard_control', {
-        targetId: 'board',
-        action: 'cross_filter',
-        panelId: 'p0',
-        row: { g: 'A' },
-      });
-    expect(await press()).toMatchObject({ code: 'forbidden' });
-    for (const [status, next] of LEFT) {
-      await ask(by('warehouse', 'w'), status, next);
-      const seen = await shown();
-      expect(seen).toHaveLength(2);
-      for (const { result } of seen)
-        expect(result).toMatchObject({ rows: [{ g: REDACTED_VALUE }] });
       expect(await press()).toMatchObject({ code: 'forbidden' });
     }
+    // The answer names the field as it is now, and the board's wire as it was.
+    const { aggregate } = rowsOf({ g: 'A', orders: 2 });
+    await ask(by('customer'), 'success', aggregate as never);
+    expect(await press()).toMatchObject({ code: 'forbidden' });
     const setUp = (dimension: string) =>
       call('dashboard_control', {
         targetId: 'board',
@@ -522,8 +503,10 @@ describe('a field its source has renamed since the answer', () => {
     );
     await rename();
     const cells = { id: 'o-1', buyer: REDACTED_VALUE, amount: 3 };
-    for (const { rows } of (await told()).seen)
+    const { seen, summary } = await told();
+    for (const { rows } of seen)
       expect(rows).toMatchObject({ items: [{ cells }] });
+    expect(summary.sampleRows).toEqual([cells]);
   });
 });
 
@@ -556,8 +539,7 @@ describe('a name the definition does not know', () => {
     const { seen, summary } = await told();
     for (const { rows } of seen)
       expect(rows).toMatchObject({ items: [{ cells: SHOWN }] });
-    expect(seen).toHaveLength(2);
-    expect(summary?.sampleRows).toEqual([SHOWN]);
+    expect(summary.sampleRows).toEqual([SHOWN]);
     Object.assign(binding, {
       detail: { openKey: 'o-1', status: 'success', record: RECORD },
     });

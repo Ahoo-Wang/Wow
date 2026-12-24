@@ -32,8 +32,7 @@ import {
 } from '../../dashboard/index.js';
 import { withCanonicalPanelFields } from '../../dashboard/panelFieldNames.js';
 import { withCanonicalNames } from '../../capabilities/index.js';
-import { readBy } from '../definitionInForce.js';
-import type { PanelChild, PanelView } from './children.js';
+import type { PanelView } from './children.js';
 import type { DashboardRuntimeState } from './contract.js';
 
 /** Reads one board config under the paths; itself when nothing is renamed. */
@@ -43,33 +42,21 @@ export type BoardReading = (config: DashboardViewConfig) => DashboardViewConfig;
  * The reading of a board whose panels' views `viewOf` knows so far: under
  * the paths they rename aliases to, then with the board's time filter
  * wired to each panel it reaches on its own (`withTimeBindings`) — a panel
- * whose view is not known yet is wired once it is. What `board` was read by
- * is noted (`readBy`).
+ * whose view is not known yet is wired once it is.
  */
 export function canonicalBoard(
   viewOf: (panel: DataPanelSource) => PanelView | null,
-  board: object,
 ): BoardReading {
   const timeOf = panelTime(viewOf);
-  const renamedOf = (panel: DataPanelSource) => {
-    const definition = viewOf(panel)?.definition;
-    if (definition) readBy(board, definition);
-    return definition?.narrowing?.renamed;
-  };
   return config =>
     withTimeBindings(
-      withCanonicalPanelFields(config, renamedOf, canonicalOwned),
+      withCanonicalPanelFields(
+        config,
+        panel => viewOf(panel)?.definition.narrowing?.renamed,
+        canonicalOwned,
+      ),
       timeOf,
     );
-}
-
-/** Notes the other names a panel of `board` follows its source to, and keeps. */
-export function noteFollowed(
-  board: object,
-  child: PanelChild | undefined,
-): void {
-  const definition = child?.runtime.definition;
-  if (definition?.narrowing?.renamed) readBy(board, definition);
 }
 
 /**

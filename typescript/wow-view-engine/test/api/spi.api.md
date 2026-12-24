@@ -1151,9 +1151,6 @@ export function definitionOnceDescribed(engine: {
 }, id: string): Promise<ViewDefinition | undefined>;
 
 // @public
-export function definitionsReadBy(board: object): readonly DataViewDefinition[];
-
-// @public
 type DerivedFormat = {
     style: 'number';
     decimals?: number;

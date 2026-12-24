@@ -187,27 +187,25 @@ function maskedOnEitherSide(
   };
 }
 
-/** The path of every withheld field in `fields`, an entry's under its array's. */
-function withheldIn(fields: readonly FieldDefinition[], under = ''): string[] {
-  return fields.flatMap(field => [
-    ...(isWithheldField(field) ? [`${under}${field.name}`] : []),
-    ...withheldIn(field.elements ?? [], `${under}${field.name}.`),
+/** The path of every field in `fields`, an entry's under its array's. */
+function pathsOf(fields: readonly FieldDefinition[], under = ''): string[] {
+  return fields.flatMap(({ name, elements = [] }) => [
+    `${under}${name}`,
+    ...pathsOf(elements, `${under}${name}.`),
   ]);
 }
 
 /**
- * Every name of each field the descriptor marks as withheld and no field in
- * `fields` is withheld by: one they do not name, which a record may hold inside
- * a field they do name, or one they name where the descriptor has none, such as
- * an entry's field at the root.
+ * Every name of each field the descriptor marks as withheld and `fields` do
+ * not name: a record holds it all the same, inside a field they do name.
  */
-function withheldBeside(
+function withheldUnnamed(
   descriptor: QueryModelDescriptor,
   fields: readonly FieldDefinition[],
 ): string[] {
-  const held = new Set(withheldIn(fields));
+  const named = new Set(pathsOf(fields));
   return descriptor.fields
-    .filter(field => isWithheldField(field) && !held.has(field.path))
+    .filter(field => isWithheldField(field) && !named.has(field.path))
     .flatMap(field => [field.path, ...(field.aliases ?? [])]);
 }
 
@@ -278,7 +276,7 @@ export function narrowDefinition(
   }
   const access = maskedOnEitherSide(declared.access, descriptor.access);
   if (access) next.access = access;
-  const withheld = withheldBeside(descriptor, fields);
+  const withheld = withheldUnnamed(descriptor, fields);
   next.narrowing = {
     version: descriptor.version,
     findings,

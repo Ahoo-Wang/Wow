@@ -32,7 +32,6 @@ import type {
 } from './types.js';
 import {
   audienceOf,
-  boardWriteRefusal,
   idArg,
   INSTANCE_HINT,
   refusal,
@@ -379,8 +378,6 @@ export async function resolveManageEffect(
   const action = typeof args.action === 'string' ? args.action : '';
   const targetId = entry?.targetId ?? null;
   const done = (effect: ManageEffect) => ({ ok: true as const, effect });
-  const anew = boardWriteRefusal(engine, entry, action, args);
-  if (anew) return anew;
 
   switch (action) {
     case 'save': {

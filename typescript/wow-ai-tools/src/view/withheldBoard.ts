@@ -161,8 +161,8 @@ export function shownOffBoard(
 export function maskBoardFilterValues(
   runtime: DashboardRuntime,
   engine: ViewEngine,
-  withholds: Withholds = withheldOnBoard(runtime, engine),
 ): Record<string, ToolJsonValue> {
+  const withholds = withheldOnBoard(runtime, engine);
   const fields = new Map(runtime.fields.map(field => [field.name, field]));
   return Object.fromEntries(
     Object.entries(runtime.getSnapshot().filters.values).map(

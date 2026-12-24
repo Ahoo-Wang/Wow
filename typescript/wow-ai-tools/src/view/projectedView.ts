@@ -26,7 +26,6 @@ import {
   rootSearch,
   searchFieldOf,
 } from '@ahoo-wang/wow-view-engine/spi';
-import { isDescribedAnew } from './describedAnew.js';
 import { hiddenFilterReason, withheldFilterReason } from './lookupModes.js';
 import { REDACTED_VALUE } from './redact.js';
 import type { SurfaceToolBinding } from './types.js';
@@ -269,9 +268,6 @@ export function projectAnalysisView(
   };
 }
 
-const DESCRIBED_ANEW =
-  'is on a dashboard whose data has described itself anew since it was opened';
-
 /**
  * Projects a `DashboardRuntime` into a {@link ProjectedDashboardView}.
  * @experimental
@@ -282,9 +278,8 @@ export function projectDashboardView(
 ): ProjectedDashboardView {
   const snap = runtime.getSnapshot();
   const draft = snap.draft;
-  const anew = isDescribedAnew(runtime, engine) ? DESCRIBED_ANEW : null;
-  const withholds = anew ? () => true : withheldOnBoard(runtime, engine);
-  const filterValues = maskBoardFilterValues(runtime, engine, withholds);
+  const withholds = withheldOnBoard(runtime, engine);
+  const filterValues = maskBoardFilterValues(runtime, engine);
   const runtimeFieldsByName = new Map(
     runtime.fields.map(field => [field.name, field]),
   );
@@ -293,9 +288,8 @@ export function projectDashboardView(
     return {
       name: field.name,
       value: filterValues[field.name] ?? null,
-      withheldReason:
-        anew ?? withheldFilterReason(runtimeField, runtime, engine),
-      hiddenReason: anew ?? hiddenFilterReason(runtimeField, runtime, engine),
+      withheldReason: withheldFilterReason(runtimeField, runtime, engine),
+      hiddenReason: hiddenFilterReason(runtimeField, runtime, engine),
     };
   });
   const fixedScopeSummary = conditionLines(

@@ -64,7 +64,6 @@ value countLeaves
 value currencyPathOf
 value definitionInForce
 value definitionOnceDescribed
-value definitionsReadBy
 value describeFilter
 value drawnResultIssues
 value drillFilter

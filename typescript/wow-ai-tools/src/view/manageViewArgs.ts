@@ -12,15 +12,9 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import type {
-  ViewAudience,
-  ViewEngine,
-  ViewScope,
-} from '@ahoo-wang/wow-view-engine';
-import { describedAnewRefusal } from './describedAnew.js';
+import type { ViewAudience, ViewScope } from '@ahoo-wang/wow-view-engine';
 import { validateAudienceArg } from './manageViewExec.js';
 import type { ShownWrite } from './manageViewWrite.js';
-import type { SurfaceRegistrationEntry } from './types.js';
 
 export interface ShownPanel {
   readonly id: string;
@@ -210,34 +204,4 @@ export function audienceOf(args: ToolJsonObject): Resolved<ViewAudience> {
         checked.reason,
         'Pass audience "personal" or "shared".',
       );
-}
-
-/**
- * The refusal of a call that writes what a surface, or a panel of it, holds as
- * it is open, or adds to a board that is open, where the board has to be opened
- * again first.
- */
-export function boardWriteRefusal(
-  engine: ViewEngine,
-  entry: SurfaceRegistrationEntry | null,
-  action: string,
-  args: ToolJsonObject,
-): ManageRefusal | undefined {
-  const isOpen =
-    action === 'save' ||
-    action === 'save_as' ||
-    action === 'save_owned_view' ||
-    (action === 'duplicate' && args.panelId !== undefined);
-  const written =
-    action === 'add_to_dashboard'
-      ? engine
-          .openRuntimes()
-          .filter(each => each.getSnapshot().saved?.id === args.dashboardId)
-      : entry && isOpen
-        ? [entry.binding.runtime]
-        : [];
-  const [refused] = written.flatMap(
-    each => describedAnewRefusal(each, engine) ?? [],
-  );
-  return refused as (ToolJsonObject & ManageRefusal) | undefined;
 }

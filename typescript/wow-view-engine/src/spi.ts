@@ -149,7 +149,6 @@ export { boardFindings } from './runtime/dashboard/panels.js';
 export {
   definitionInForce,
   definitionOnceDescribed,
-  definitionsReadBy,
 } from './runtime/definitionInForce.js';
 export {
   type KernelContext,

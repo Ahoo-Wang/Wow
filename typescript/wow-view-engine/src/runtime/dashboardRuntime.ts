@@ -35,7 +35,6 @@ import {
   canonicalBoard,
   canonicalSaved,
   canonicalState,
-  noteFollowed,
   panelTime,
   type BoardReading,
 } from './dashboard/canonical.js';
@@ -146,14 +145,14 @@ export class DashboardViewRuntime
     this.kinds = options.kinds;
     this.limits = options.limits;
     this.environment = options.environment;
-    // Both talk back only through the runtime's own re-sync: of the draft as a
-    // reference settles, of the clock and a panel's issues as a child notifies.
+    // Both talk back only through the runtime's own re-sync: a reference
+    // settling re-judges the draft, and a child notifying re-times the board
+    // and rebuilds its panel's issues.
     this.references = new PanelReferenceLoads(options.resolve, () =>
       this.settled(),
     );
-    this.canonical = canonicalBoard(panel => this.viewOf(panel), this);
+    this.canonical = canonicalBoard(panel => this.viewOf(panel));
     this.children = new PanelChildren(options.createPanelRuntime, panelId => {
-      noteFollowed(this, this.children.get(panelId));
       this.store.retime();
       this.refreshPanelIssues(panelId);
     });

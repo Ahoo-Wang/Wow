@@ -28,7 +28,6 @@ import { SourceCapabilities } from '../src/runtime/capabilities.js';
 import {
   definitionInForce,
   definitionOnceDescribed,
-  definitionsReadBy,
 } from '../src/runtime/definitionInForce.js';
 import { recordSource } from '../src/runtime/source.js';
 import { searchFieldOf } from '../src/filter/search.js';
@@ -466,55 +465,6 @@ describe('a registered definition, read for a view nobody opened', () => {
     // Of an object that only holds definitions, as a host's test may give.
     const definitions = new Map([['orders', declared]]);
     expect(definitionInForce({ definitions }, 'orders')).toBe(declared);
-  });
-});
-
-describe('what an open board has been read by', () => {
-  it('is noted, and what its panels have followed to other names', async () => {
-    const base = ordersDefinition();
-    const buyer = { name: 'buyer', label: 'Buyer', kind: 'string' };
-    const { engine, describe, clock } = harness({
-      definitions: [ordersDefinition({ fields: [...base.fields, buyer] })],
-      instances: [
-        {
-          ...pending,
-          id: 'board',
-          definitionId: 'overview',
-          config: dashboardConfig({
-            panels: [panel({ instanceId: 'system:orders:all' })],
-          }),
-        },
-      ],
-    });
-    const board = await engine.open('board');
-    const inForce = () => definitionInForce(engine, 'orders');
-    const first = inForce();
-    const follow = async (version: string, name: string) => {
-      const said = ordersDescriptor({ version });
-      const field = describedField(name, { aliases: ['buyer'] });
-      describe.mockResolvedValue(
-        read({ ...said, fields: [...said.fields, field] }),
-      );
-      clock.advance(DESCRIPTOR_MAX_AGE_MS);
-      board.refresh();
-      await expect.poll(inForce).toMatchObject({ narrowing: { version } });
-    };
-
-    expect(definitionsReadBy(board)).toEqual([first]);
-    await follow('2', 'buyer');
-    expect(definitionsReadBy(board)).toEqual([first]);
-    await follow('3', 'customer');
-    const other = inForce();
-    expect(definitionsReadBy(board)).toEqual([first, other]);
-    await follow('4', 'buyer');
-    expect(definitionsReadBy(board)).toEqual([first, other]);
-  });
-
-  it('is nothing for a view that is no board', async () => {
-    const { engine } = harness();
-    expect(definitionsReadBy(await engine.open('system:orders:all'))).toEqual(
-      [],
-    );
   });
 });
 

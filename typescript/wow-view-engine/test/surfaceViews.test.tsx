@@ -147,22 +147,6 @@ describe.each(SURFACES)(
       );
     });
 
-    it('are opened again by way of another, not where asked for while open', async () => {
-      const { surface } = await mounted();
-      const to = async (id: string) => {
-        await act(() => surface().switchView!(id));
-        await waitFor(() =>
-          expect(surface().runtime.getSnapshot().saved?.id).toBe(id),
-        );
-        return surface().runtime;
-      };
-      const first = await to('a');
-      expect(await to('a')).toBe(first);
-      await to('b');
-      expect(first.disposed).toBe(true);
-      expect(await to('a')).not.toBe(first);
-    });
-
     it('are switched between, but not over unsaved changes', async () => {
       const { surface } = await mounted();
       const to = async (id: string) => {
