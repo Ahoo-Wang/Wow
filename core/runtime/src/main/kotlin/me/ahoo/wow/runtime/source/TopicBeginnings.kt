@@ -30,7 +30,8 @@ import kotlin.time.Duration.Companion.seconds
  * Where a subscription without a checkpoint starts when it reads [topic], of messages of [kind], from its beginning: at
  * the first offset the partition still retains (#10336). What was deleted before that was never the subscription's to
  * read, so it is no offset gap, and the transport's policy for one is not asked. It is told, once a partition: a
- * warning, and a [TrimmedStart] to [observer]. The warning is given again when the offset moved on before it was saved.
+ * warning, and a [TrimmedStart] to [observer]. The warning is given again when the offset moved on before the
+ * partition opened.
  *
  * The caller saves that offset as the subscription's checkpoint before it reads, and asks once more after any wait
  * before the partition opens (#10855). Once the partition starts reading, or after a restart, a deleted record is one

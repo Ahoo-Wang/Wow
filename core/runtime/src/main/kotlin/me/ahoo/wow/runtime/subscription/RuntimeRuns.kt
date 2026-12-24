@@ -111,21 +111,19 @@ internal class PartitionRun(
         start.placedAtBeginning?.let { recordBeginning(worker, it) }
     }
 
-    /** Records [checkpoint] as the first checkpoint this start placed [worker] at from the beginning. */
+    /** Records [checkpoint] as one this start stored or tried to store for [worker] from the beginning. */
     fun recordBeginning(worker: SubscriptionWorker, checkpoint: Checkpoint) {
         if (!reading) {
             beginnings.computeIfAbsent(worker) { ConcurrentHashMap.newKeySet() } += checkpoint
         }
     }
 
-    /** Snapshot of workers this start placed at the beginning, with the checkpoints this start tried for each. */
-    fun beginningStarts(): List<Pair<SubscriptionWorker, MutableSet<Checkpoint>>> =
-        beginnings.entries.map { it.key to it.value }
+    /** Snapshot of workers this start placed at the beginning. */
+    fun beginningStarts(): List<SubscriptionWorker> = beginnings.keys.toList()
 
-    /** Drops [worker] once another owner moved its checkpoint so this start will not overwrite it. */
-    fun dropBeginning(worker: SubscriptionWorker) {
-        beginnings.remove(worker)
-    }
+    /** Whether [checkpoint] is one this start stored or tried to store for [worker] from the beginning. */
+    fun wasTriedBeginning(worker: SubscriptionWorker, checkpoint: Checkpoint): Boolean =
+        beginnings[worker]?.contains(checkpoint) == true
 
     /** Clears beginning tracking once the partition has opened and begun reading. */
     fun clearBeginnings() {

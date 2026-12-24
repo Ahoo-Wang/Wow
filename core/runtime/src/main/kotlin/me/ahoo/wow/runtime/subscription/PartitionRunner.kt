@@ -113,7 +113,7 @@ internal class PartitionRunner(
         this.workers += workers
         val place = opening.place
         if (place == null) {
-            read(workers, opening)
+            read(workers, opening, waited = false)
             return
         }
         readers.launchWorker("start of partition $partition") {
@@ -121,7 +121,7 @@ internal class PartitionRunner(
                 place()
             }
             tailFailures.succeeded()
-            read(workers, opening)
+            read(workers, opening, waited = true)
             // Placed once: the partition is read from here on.
             false
         }
@@ -131,9 +131,9 @@ internal class PartitionRunner(
      * Opens the partition and starts the shared tail where the most advanced of [startWorkers] stands once opened;
      * the others, and those whose sink is not checked or prepared yet, catch up from their own cursors.
      */
-    private fun read(startWorkers: List<SubscriptionWorker>, opening: PartitionOpening) {
+    private fun read(startWorkers: List<SubscriptionWorker>, opening: PartitionOpening, waited: Boolean) {
         readers.launchWorker("open of partition $partition") {
-            open(startWorkers, opening)
+            open(startWorkers, opening, waited)
             // Opened once: the partition is read from here on.
             false
         }
@@ -183,12 +183,12 @@ internal class PartitionRunner(
      * source's head by more than [SMALL_BACKLOG]; otherwise with a permit, held until the partition has caught up
      * ([awaitCaughtUp]). Whenever the partition waited, [PartitionOpening.refresh] runs before [beginReading].
      */
-    private suspend fun open(startWorkers: List<SubscriptionWorker>, opening: PartitionOpening) {
-        val waitedForReads = reads != null
+    private suspend fun open(startWorkers: List<SubscriptionWorker>, opening: PartitionOpening, waited: Boolean) {
+        val waitedBeforeHead = waited || reads != null
         reads?.join()
         val permits = catchUps
         if (permits == null) {
-            if (waitedForReads) {
+            if (waitedBeforeHead) {
                 refreshBeforeOpen(opening)
             }
             beginReading(startWorkers, opening)
@@ -207,7 +207,7 @@ internal class PartitionRunner(
         }
         tailFailures.succeeded()
         if (trackedWorkers().none { target - it.cursor > SMALL_BACKLOG }) {
-            if (waitedForReads || headRetried) {
+            if (waitedBeforeHead || headRetried) {
                 refreshBeforeOpen(opening)
             }
             beginReading(startWorkers, opening)
@@ -227,9 +227,7 @@ internal class PartitionRunner(
         retryForever(options.readRetry, { "find where partition $partition starts" }, tailFailures::failed) {
             tailFailures.began()
             permits.withPermit {
-                if (opening.refresh()) {
-                    moved = true
-                }
+                opening.refresh { moved = true }
                 if (moved) {
                     target = source.headOf(partition)
                     moved = false
@@ -245,7 +243,7 @@ internal class PartitionRunner(
     private suspend fun refreshBeforeOpen(opening: PartitionOpening) {
         retryForever(options.readRetry, { "find where partition $partition starts" }, tailFailures::failed) {
             tailFailures.began()
-            opening.refresh()
+            opening.refresh {}
         }
         tailFailures.succeeded()
     }
@@ -397,7 +395,7 @@ internal const val SMALL_BACKLOG = 512
 internal class PartitionOpening(
     val place: (suspend () -> Unit)? = null,
     val workerPlaces: Map<SubscriptionWorker, suspend () -> Unit> = emptyMap(),
-    val refresh: suspend () -> Boolean = { false },
+    val refresh: suspend (() -> Unit) -> Unit = {},
     val onOpened: () -> Unit = {},
 )
 

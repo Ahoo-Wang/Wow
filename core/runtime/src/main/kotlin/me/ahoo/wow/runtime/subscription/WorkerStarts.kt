@@ -20,7 +20,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
@@ -110,7 +109,7 @@ internal class WorkerStarts(
      * ([Running.startHeads] spares a redundant read on the partition's first start when every saved checkpoint is at or
      * below it). Those first checkpoints are stored all or none ([begin]): one alone would make the others late
      * joiners after a restart ([startOf], #10764). While the source cannot tell one of those it is asked for, none of
-     * these is stored: they are placed before the partition is read ([placing]), and a restart meanwhile asks for each
+     * these is stored: they are placed before the partition is read ([opening]), and a restart meanwhile asks for each
      * of them anew. The partition's cut-over row is read alongside, for its workers.
      */
     suspend fun startsIn(run: Running, named: Collection<Subscription>, partition: Int): Map<String, WorkerStart> =
@@ -262,8 +261,15 @@ internal class WorkerStarts(
         val partitionPlace: (suspend () -> Unit)? = if (immediate.isEmpty()) {
             null
         } else {
-            {
-                placeWorkers(run, partition, immediate, recordBeginning = part::recordBeginning)
+            val askedAcrossAttempts = HashMap<String, MutableSet<Checkpoint>>()
+            suspend {
+                placeWorkers(
+                    run,
+                    partition,
+                    immediate,
+                    askedBeginning = askedAcrossAttempts,
+                    recordBeginning = part::recordBeginning,
+                )
             }
         }
         val workerPlaces: Map<SubscriptionWorker, suspend () -> Unit> = deferred.associateWith { worker ->
@@ -275,7 +281,7 @@ internal class WorkerStarts(
         return PartitionOpening(
             place = partitionPlace,
             workerPlaces = workerPlaces,
-            refresh = { refreshBeginning(run, part) },
+            refresh = { onMoved -> refreshBeginningStarts(group, source, checkpoints, run, part, onMoved) },
             onOpened = part::clearBeginnings,
         )
     }
@@ -299,94 +305,28 @@ internal class WorkerStarts(
         partition: Int,
         workers: List<SubscriptionWorker>,
         precomputed: Map<String, Checkpoint> = emptyMap(),
+        askedBeginning: MutableMap<String, MutableSet<Checkpoint>>? = null,
         recordBeginning: ((SubscriptionWorker, Checkpoint) -> Unit)? = null,
     ) {
         val joined = run.joined[partition].orEmpty()
         val missing = workers.map { it.subscription }.filter { it.name !in precomputed }
         val missingStarts = missing.associate { it.name to startOf(it, joined) }
         val asked = if (missingStarts.isEmpty()) precomputed else precomputed + firstsIn(partition, missingStarts)
+        if (askedBeginning != null) {
+            for ((name, start) in missingStarts) {
+                if (start == SubscriptionStart.Beginning) {
+                    askedBeginning.getOrPut(name) { HashSet() } += asked.getValue(name)
+                }
+            }
+        }
         val standing = begin(workers.map { asked.getValue(it.subscription.name) }).associateBy { it.subscription }
         workers.forEach { worker ->
             val name = worker.subscription.name
             val checkpoint = standing.getValue(name)
-            if (recordBeginning != null && missingStarts[name] == SubscriptionStart.Beginning && checkpoint == asked[name]) {
+            if (recordBeginning != null && askedBeginning?.get(name)?.contains(checkpoint) == true) {
                 recordBeginning(worker, checkpoint)
             }
-            moveTo(run, worker, partition, checkpoint)
-        }
-    }
-
-    /**
-     * Re-checks the first retained offset for workers this start placed at the beginning in [part] once the partition
-     * finishes waiting to open (#10855). Returns true when any worker's cursor moved forward.
-     *
-     * Because [CheckpointStore] has no compare-and-set, each worker's stored checkpoint is read just before saving:
-     * only one this start stored or tried to store is overwritten, and another owner's standing checkpoint is followed
-     * instead (leaving only the brief window between load and save, or before a new owner's first save).
-     */
-    private suspend fun refreshBeginning(run: Running, part: PartitionRun): Boolean {
-        val candidates = part.beginningStarts()
-        if (candidates.isEmpty()) {
-            return false
-        }
-        val partition = part.partition
-        val first = source.checkpointOf(SubscriptionStart.Beginning, partition)
-        val behind = candidates.filter { (worker, _) -> worker.cursor < first }
-        if (behind.isEmpty()) {
-            return false
-        }
-        val toSave = ArrayList<Pair<SubscriptionWorker, Checkpoint>>()
-        val toFollow = ArrayList<Pair<SubscriptionWorker, Checkpoint>>()
-        for ((worker, tried) in behind) {
-            val stored = checkpoints.loadCheckpoint(group, worker.subscription.name, partition)
-            if (stored != null && stored !in tried) {
-                part.dropBeginning(worker)
-                toFollow += worker to stored
-            } else {
-                val next = Checkpoint.of(worker.subscription.name, partition, first)
-                tried += next
-                toSave += worker to next
-            }
-        }
-        if (toSave.isNotEmpty()) {
-            checkpoints.saveAll(group, toSave.map { it.second })
-            toSave.forEach { (worker, checkpoint) -> moveTo(run, worker, partition, checkpoint) }
-        }
-        var moved = toSave.isNotEmpty()
-        for ((worker, stored) in toFollow) {
-            val before = worker.cursor
-            moveTo(run, worker, partition, stored)
-            if (worker.cursor > before) {
-                moved = true
-            }
-        }
-        return moved
-    }
-
-    /** Takes on what is parked now and moves [worker] to [checkpoint], its leader epoch with it. */
-    private suspend fun moveTo(
-        run: Running,
-        worker: SubscriptionWorker,
-        partition: Int,
-        checkpoint: Checkpoint,
-    ) {
-        takeParked(run, worker, partition)
-        worker.saves.saved(checkpoint)
-        if (checkpoint.position > 0L) {
-            val position = LogPosition(partition, checkpoint.position)
-            worker.accept(PassedOverMessage.entryOf(position, checkpoint.leaderEpoch))
-        }
-    }
-
-    /**
-     * Holds back in [worker] what is parked now in [partition] of [run]: it opened with what was parked before its
-     * checkpoint was known, and an owner that moved that checkpoint on may have parked an aggregate below it since,
-     * whose later entries would be handled past the parked one. The worker's marks fence the read (#9781).
-     */
-    private suspend fun takeParked(run: Running, worker: SubscriptionWorker, partition: Int) {
-        worker.marks.reading { mark ->
-            run.parked.parkedIn(worker.subscription, setOf(partition))[partition].orEmpty().values
-                .forEach { worker.parkedExternally(it, mark) }
+            moveWorkerTo(run, worker, partition, checkpoint)
         }
     }
 

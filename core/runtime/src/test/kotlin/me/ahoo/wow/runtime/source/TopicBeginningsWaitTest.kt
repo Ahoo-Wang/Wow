@@ -38,16 +38,22 @@ import me.ahoo.wow.runtime.subscription.EntrySource
 import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.SMALL_BACKLOG
 import me.ahoo.wow.runtime.subscription.Subscription
+import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.ledger.DueCursor
+import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.TrimmedStart
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TransportUnavailableException
@@ -130,13 +136,15 @@ class TopicBeginningsWaitTest {
         catchUps: Semaphore? = null,
         partitions: Set<Int> = setOf(0),
         entries: EntrySource = entriesOf(read),
+        options: SubscriptionOptions = testOptions(),
+        ledger: FailureLedger = InMemoryFailureLedger(),
     ): SubscriptionRuntime = SubscriptionRuntime(
         group = GROUP,
         source = entries,
         checkpoints = checkpoints,
-        ledger = InMemoryFailureLedger(),
+        ledger = ledger,
         subscriptions = subscriptions,
-        options = testOptions(),
+        options = options,
         observer = observer,
         catchUps = catchUps,
     ).also {
@@ -390,7 +398,12 @@ class TopicBeginningsWaitTest {
             }
         }
 
-        start(Read.STREAM, subscriptions = listOf(sub), catchUps = permits)
+        start(
+            Read.STREAM,
+            subscriptions = listOf(sub),
+            catchUps = permits,
+            options = testOptions(maxInFlight = 2),
+        )
         checkpoint().assert().isEqualTo(3L)
         eventually { source.asked.get() >= before + 2 }
 
@@ -429,6 +442,118 @@ class TopicBeginningsWaitTest {
         checkpoints.loadCheckpoint(GROUP, NAME, 0).assert().isEqualTo(Checkpoint.of(NAME, 0, 5L, 1))
         handled.assert().isEmpty()
     }
+
+    @Test
+    fun `a partial refresh failure keeps following another owner's ahead checkpoint and preserves refreshed target`():
+        Unit = runBlocking {
+        val total = SMALL_BACKLOG + 20
+        send(Read.STREAM, total)
+        topics.retain(TOPIC, 0, 3)
+        val permits = Semaphore(1).also { it.acquire() }
+        val baseLedger = InMemoryFailureLedger()
+        val failFollowOnce = AtomicBoolean(false)
+        val flakyLedger = object : FailureLedger by baseLedger {
+            override suspend fun due(
+                subscription: SubscriptionId,
+                partitions: Collection<Int>,
+                now: Long,
+                after: DueCursor?,
+                limit: Int,
+            ): List<ParkedAggregate> {
+                if (subscription.name == ADDED && failFollowOnce.compareAndSet(true, false)) {
+                    throw StorageUnavailableException("Ledger unavailable during follow.")
+                }
+                return baseLedger.due(subscription, partitions, now, after, limit)
+            }
+        }
+        val headCalls = AtomicInteger()
+        val delegate = entriesOf(Read.STREAM)
+        val countedEntries = object : EntrySource by delegate {
+            override suspend fun headOf(partition: Int): Long {
+                headCalls.incrementAndGet()
+                return delegate.headOf(partition)
+            }
+        }
+
+        start(
+            Read.STREAM,
+            subscriptions = listOf(subscription(NAME), subscription(ADDED)),
+            catchUps = permits,
+            entries = countedEntries,
+            ledger = flakyLedger,
+        )
+        eventually { headCalls.get() >= 1 }
+
+        // Another owner already advanced ADDED past the new first retained offset (40 >= 10).
+        checkpoints.saveAll(GROUP, listOf(Checkpoint.of(ADDED, 0, 40L, leaderEpoch = 1)))
+        topics.retain(TOPIC, 0, 10)
+        failFollowOnce.set(true)
+        permits.release()
+        eventually { checkpoint(NAME) == total.toLong() && checkpoint(ADDED) == total.toLong() }
+
+        source.gaps.assert().isEmpty()
+        handled.filter { it.first == NAME }.map { it.second }.min().assert().isEqualTo(10L)
+        handled.filter { it.first == ADDED }.map { it.second }.min().assert().isEqualTo(40L)
+        // headOf ran initially (1) and again after retry preserved moved=true (2) even though retention stayed at 10.
+        headCalls.get().assert().isGreaterThanOrEqualTo(2)
+    }
+
+    @Test
+    fun `a retried place whose first begin reply was lost still refreshes after retention advances on small backlog`():
+        Unit = runBlocking {
+        send(Read.STREAM, 20)
+        topics.retain(TOPIC, 0, 3)
+        source.undescribed = { throw TransportUnavailableException("No leader.") }
+        val dropFirstBeginReply = AtomicBoolean(true)
+        checkpoints = object : CheckpointStore by baseCheckpoints {
+            override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
+                val stored = baseCheckpoints.begin(group, checkpoints)
+                if (dropFirstBeginReply.compareAndSet(true, false)) {
+                    topics.retain(TOPIC, 0, 10)
+                    throw StorageUnavailableException("Lost reply after begin committed 3.")
+                }
+                return stored
+            }
+        }
+
+        start(Read.STREAM)
+        eventually { source.asked.get() >= 2 }
+        source.undescribed = null
+        eventually { checkpoint() == 20L }
+
+        source.gaps.assert().isEmpty()
+        handled.map { it.second }.min().assert().isEqualTo(10L)
+    }
+
+    @Test
+    fun `small backlog held by reads or a retried headOf refreshes before opening when catchUps is enabled`(): Unit =
+        runBlocking {
+            send(Read.STREAM, 20)
+            topics.retain(TOPIC, 0, 3)
+            val hold = CompletableDeferred<Unit>()
+            val failHeadOnce = AtomicBoolean(true)
+            val delegate = entriesOf(Read.STREAM)
+            val flakyEntries = object : EntrySource by delegate {
+                override suspend fun headOf(partition: Int): Long {
+                    if (failHeadOnce.compareAndSet(true, false)) {
+                        topics.retain(TOPIC, 0, 10)
+                        throw TransportUnavailableException("Transient headOf failure.")
+                    }
+                    return delegate.headOf(partition)
+                }
+            }
+
+            val runtime = start(Read.STREAM, catchUps = Semaphore(2), partitions = emptySet(), entries = flakyEntries)
+            runtime.startPartition(0, reads = hold)
+            checkpoint().assert().isEqualTo(3L)
+
+            topics.retain(TOPIC, 0, 6)
+            hold.complete(Unit)
+            eventually { checkpoint() == 20L }
+
+            source.gaps.assert().isEmpty()
+            handled.map { it.second }.min().assert().isEqualTo(10L)
+        }
 
     private companion object {
         const val TOPIC = "test.wow.trimmed.wait"
