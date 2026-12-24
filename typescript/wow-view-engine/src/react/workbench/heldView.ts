@@ -112,6 +112,20 @@ export interface HeldView {
   dashboardOrigin?: DashboardOrigin;
 }
 
+/** Every held view in the chain, from the one on top down to the root. */
+export function heldChain(view: HeldView | null): HeldView[] {
+  const chain: HeldView[] = [];
+  for (let at = view; at; at = at.from) chain.push(at);
+  return chain;
+}
+
+/** Whether the bottom of the held chain sits over a view opened by id. */
+export function hasIdOrigin(view: HeldView | null): boolean {
+  let at = view;
+  while (at?.from) at = at.from;
+  return at !== null && at.origin !== null;
+}
+
 /** The view held, and the one call that replaces it. */
 export function useHold(engine: ViewEngine): {
   held: HeldView | null;
@@ -134,9 +148,13 @@ export function useHold(engine: ViewEngine): {
       const previous = heldRef.current;
       heldRef.current = next;
       setHeld(next);
-      // The one runtime that must not go with the view it drew is the origin
-      // a drill is keeping: it comes back as it was held.
-      if (previous && previous !== next?.from) engine.close(previous.runtime);
+      // Close every view of the previous chain that is not in the next one's:
+      // going back keeps `from`, drilling deeper keeps the whole chain, and
+      // leaving for another view closes every held runtime underneath.
+      const kept = new Set(heldChain(next));
+      for (const view of heldChain(previous)) {
+        if (!kept.has(view)) engine.close(view.runtime);
+      }
     },
     [engine],
   );
@@ -147,8 +165,7 @@ export function useHold(engine: ViewEngine): {
     () => () => {
       // Every held view in the chain: a drilled view over the unsaved view
       // it came from is two runtimes to let go.
-      for (let view = heldRef.current; view; view = view.from)
-        engine.close(view.runtime);
+      for (const view of heldChain(heldRef.current)) engine.close(view.runtime);
       heldRef.current = null;
     },
     [engine],
@@ -180,6 +197,11 @@ export interface HeldCommandsInput extends Pick<
    * may decline it: settles only what the reader confirms giving up.
    */
   requestOff(action: () => void): void;
+  /**
+   * The leave guard for `back()` alone: judges and settles only the top held
+   * view, leaving any origin underneath untouched.
+   */
+  requestTop(action: () => void): void;
   /** A saved view a board handed over, while it is the one opened by id. */
   handedHere: SavedViewTarget | null;
 }
@@ -203,6 +225,7 @@ export function useHeldCommands({
   hold,
   request,
   requestOff,
+  requestTop,
   handedHere,
 }: HeldCommandsInput) {
   // Decided once per render from what is true now, so the controls that
@@ -333,9 +356,9 @@ export function useHeldCommands({
     if (!current?.origin) return;
     // The origin was either held itself — put back as it was — or opened by
     // id, which never closed: letting the drilled view go shows it again,
-    // with the result it kept.
-    request(() => hold(current.from));
-  }, [request, hold, heldRef]);
+    // with the result it kept. Only the top view is left, so only it is judged.
+    requestTop(() => hold(current.from));
+  }, [requestTop, hold, heldRef]);
   // The board a view was handed from, while that view is on screen: a view
   // opened out of it here shows its own way back instead.
   const board = !onNavigate

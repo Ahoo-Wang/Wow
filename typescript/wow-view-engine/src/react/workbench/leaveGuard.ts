@@ -152,53 +152,90 @@ export function useLeaveGuard(
   state: LeaveGuardState | null,
   { onLeave, guardUnload = true, save }: LeaveGuardOptions = {},
 ): LeaveGuard {
+  return useScopedLeaveGuard(costly(state), { onLeave, guardUnload, save })
+    .leave;
+}
+
+/** A held continuation and the settlement its confirm runs first. */
+interface PendingLeave {
+  next: () => void;
+  onLeave?: () => void;
+}
+
+/**
+ * Internal core of {@link useLeaveGuard}, allowing a workbench with a held
+ * chain to ask about one slice (`back()`, `onSaved`) while `blocking` and
+ * `beforeunload` still guard the whole chain. Not exported from the package.
+ */
+export function useScopedLeaveGuard(
+  blocking: boolean,
+  { onLeave, guardUnload = true, save }: LeaveGuardOptions = {},
+): {
+  leave: LeaveGuard;
+  requestScoped(
+    scopeBlocking: boolean,
+    scopeOnLeave: (() => void) | undefined,
+    next: () => void,
+  ): void;
+} {
   // The continuation, held until it is answered. Stored inside an object so
   // the state setter does not take it for an updater function.
-  const [held, setHeld] = useState<{ next: () => void } | null>(null);
+  const [held, setHeld] = useState<PendingLeave | null>(null);
   const [saving, setSaving] = useState(false);
-  const blocking = costly(state);
   useUnloadGuard(guardUnload && blocking);
 
-  const request = useCallback(
-    (next: () => void) => {
-      if (blocking) setHeld({ next });
+  const requestScoped = useCallback(
+    (
+      scopeBlocking: boolean,
+      scopeOnLeave: (() => void) | undefined,
+      next: () => void,
+    ) => {
+      if (scopeBlocking) setHeld({ next, onLeave: scopeOnLeave });
       else next();
     },
-    [blocking],
+    [],
+  );
+
+  const request = useCallback(
+    (next: () => void) => requestScoped(blocking, onLeave, next),
+    [requestScoped, blocking, onLeave],
   );
 
   const cancel = useCallback(() => setHeld(null), []);
 
   return {
-    asking: held !== null,
-    blocking,
-    request,
-    cancel,
-    confirm() {
-      // Settled before the switch, not after: `next` releases this runtime,
-      // and the outcome would have nothing left to be an outcome of.
-      onLeave?.();
-      held?.next();
-      setHeld(null);
-    },
-    ...(save && {
-      saving,
-      saveAndLeave() {
-        if (!held || saving) return;
-        setSaving(true);
-        void save().then(
-          saved => {
-            setSaving(false);
-            setHeld(null);
-            // Nothing is lost by now, so nothing is settled first.
-            if (saved) held.next();
-          },
-          () => {
-            setSaving(false);
-            setHeld(null);
-          },
-        );
+    requestScoped,
+    leave: {
+      asking: held !== null,
+      blocking,
+      request,
+      cancel,
+      confirm() {
+        // Settled before the switch, not after: `next` releases this runtime,
+        // and the outcome would have nothing left to be an outcome of.
+        held?.onLeave?.();
+        held?.next();
+        setHeld(null);
       },
-    }),
+      ...(save && {
+        saving,
+        saveAndLeave() {
+          if (!held || saving) return;
+          setSaving(true);
+          void save().then(
+            saved => {
+              setSaving(false);
+              setHeld(null);
+              // Nothing is lost by now, so nothing is settled first.
+              if (saved) held.next();
+            },
+            () => {
+              setSaving(false);
+              setHeld(null);
+            },
+          );
+        },
+      }),
+    },
   };
 }
