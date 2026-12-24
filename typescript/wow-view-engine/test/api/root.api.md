@@ -1572,6 +1572,7 @@ export interface ExportColumn {
 // @public
 export interface ExportedRows {
     capped: boolean;
+    changed?: boolean;
     // (undocumented)
     rows: RecordData[];
     total?: number;

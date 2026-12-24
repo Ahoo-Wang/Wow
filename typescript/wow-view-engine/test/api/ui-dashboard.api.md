@@ -3527,6 +3527,7 @@ const enCatalogue: {
     'label.export.done-one': string;
     'label.export.done-capped': string;
     'label.export.done-capped-unknown': string;
+    'label.export.done-changed': string;
     'label.export.retry': string;
     'label.export.groups': string;
     'label.export.groups-one': string;
@@ -3860,6 +3861,7 @@ type EpochTimeUnit = `${typeof TimeUnit.MILLISECONDS | typeof TimeUnit.SECONDS}`
 // @public
 interface ExportedRows {
     capped: boolean;
+    changed?: boolean;
     // (undocumented)
     rows: RecordData[];
     total?: number;

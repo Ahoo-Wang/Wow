@@ -48,6 +48,8 @@ export const exportZhCN = {
   'label.export.done-one': '已导出 1 条',
   'label.export.done-capped': '文件只含前 {max} 条（共 {total} 条匹配）。',
   'label.export.done-capped-unknown': '文件只含前 {max} 条，匹配的还有更多。',
+  'label.export.done-changed':
+    '导出过程中记录发生了变化，文件可能缺少部分记录；需要完整结果请重新导出。',
   'label.export.retry': '重试',
   'label.export.groups': '{count} 组',
   'label.export.groups-one': '1 组',

@@ -73,6 +73,8 @@ export const exportMessages = {
     'The file holds the first {max} of the {total} records that match.',
   'label.export.done-capped-unknown':
     'The file holds the first {max} records; more match than that.',
+  'label.export.done-changed':
+    'The records changed while the file was written, so some may be missing; export again for a whole one.',
   'label.export.retry': 'Try again',
 
   // An analysis's file (D25 Q28): its rows are groups, in hand, so there is

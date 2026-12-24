@@ -937,4 +937,26 @@ describe('what a cell of the assistant’s file says', () => {
       .sort();
     expect(groupValues).toEqual(['100%', '12.5%']);
   });
+
+  it('warns in export_csv preview when records changed while pages were read (#10699)', async () => {
+    const { engine, recRt, explore } = await setupExportHarness();
+    vi.spyOn(recRt, 'exportRows').mockResolvedValue({
+      rows: [{ id: 'ord-1', note: 'first' }],
+      total: 2,
+      capped: false,
+      changed: true,
+    });
+    const res = (await explore.execute(
+      { targetId: 'rec-orders', action: 'export_csv' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(res.ok).toBe(true);
+    expect(res.changed).toBe(true);
+    expect(res.warnings).toEqual(
+      expect.arrayContaining([
+        'The records changed while the file was written, so some may be missing; export again for a whole one.',
+      ]),
+    );
+    engine.dispose();
+  });
 });

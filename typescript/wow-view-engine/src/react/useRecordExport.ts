@@ -74,6 +74,11 @@ export interface RecordExportOutcome {
   rows: number;
   /** The ceiling stopped the fetch short of everything that matched. */
   capped: boolean;
+  /**
+   * True when the records changed while pages were fetched (`ExportedRows.changed`),
+   * so some rows may be missing.
+   */
+  changed?: boolean;
   /** How many rows matched in all, where the source reports a total. */
   total?: number;
 }
@@ -296,6 +301,7 @@ export function useRecordExport(
             extent: 'all',
             rows: result.rows.length,
             capped: result.capped,
+            ...(result.changed ? { changed: true } : {}),
             ...(total === null ? {} : { total }),
           },
           fileName,

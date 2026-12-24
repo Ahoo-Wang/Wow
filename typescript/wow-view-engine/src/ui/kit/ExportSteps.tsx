@@ -277,6 +277,11 @@ export function DoneStep({
               })}
         </span>
       )}
+      {outcome.changed && (
+        <span data-slot="export-changed" className="fve:text-warning">
+          {messages.label('label.export.done-changed')}
+        </span>
+      )}
     </div>
   );
 }
