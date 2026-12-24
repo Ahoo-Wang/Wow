@@ -11,6 +11,12 @@
  * limitations under the License.
  */
 
+/**
+ * Public export list of `@ahoo-wang/wow-ai-tools/client` (re-exported via
+ * `export *` from `../client.ts`): every value and type export is named
+ * explicitly here so the published entry surface stays audited.
+ */
+
 import type {
   ToolProfile,
   WowCatalogProvider,

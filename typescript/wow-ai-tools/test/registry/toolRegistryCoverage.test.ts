@@ -17,9 +17,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ToolRegistryContext,
   useRegisterForm,
+  useToolRegistry,
+} from '../../src/registry/context.js';
+import {
   useRegisterPendingActionForm,
   useRegisterSurface,
-  useToolRegistry,
 } from '../../src/registry/hooks.js';
 import {
   ViewSurfaceHostContext,
