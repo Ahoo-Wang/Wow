@@ -112,7 +112,7 @@ class ElasticsearchEventSinkMgetFailureTest {
         // A record past version 1 that the Sink did not write before: its earlier stream is read.
         val failure = runCatching { sink.write(listOf(record(5))) }.exceptionOrNull()
         failure.assert().isExactlyInstanceOf(expected)
-        failure?.message.assert().contains("$ref before version 5: $type").doesNotContain("4111")
+        failure?.message.assert().contains("$ref at version 4: $type").doesNotContain("4111")
     }
 
     companion object {

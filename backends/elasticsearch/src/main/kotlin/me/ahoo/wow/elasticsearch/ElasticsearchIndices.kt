@@ -50,7 +50,7 @@ import kotlin.time.TimeSource
  *   templates), but must never change an existing field's type, analyzer or `ignore_above`.
  * - **Stable `_meta` and alias semantics**: within the same `wow_format`, never change `_meta.wow_index`, alter an
  *   existing alias's write-index semantics, rename built-in fields, or rely on an older minor's document replacement
- *   (`replacement()`) or `STAMP_SCRIPT` to preserve unrecognized top-level fields.
+ *   (`replacement()`) to preserve unrecognized top-level fields, or on its access stamps to change them.
  */
 internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient) {
     /**
