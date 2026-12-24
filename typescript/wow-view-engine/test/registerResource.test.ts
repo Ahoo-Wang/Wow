@@ -121,6 +121,27 @@ describe('ViewEngine.register', () => {
     expect(names(before.fields)).toEqual(['order_id', 'city']);
     expect(names(after.fields)).toEqual(['order_id', 'region']);
     expect(replacing.paged).toHaveBeenCalled();
+    expect(replacing.describe).toHaveBeenCalled();
+  });
+
+  it('describes a newly registered source after unregistering the previous one', async () => {
+    const engine = engineOf();
+    const first = descriptor('city', 'sha256:1');
+    const firstSource = sourceOf(first);
+    engine.register({ definition: datasetOf(first), source: firstSource });
+    create(engine);
+    await nextTask();
+    expect(firstSource.describe).toHaveBeenCalledTimes(1);
+
+    engine.unregister(ID);
+    const second = descriptor('region', 'sha256:2');
+    const secondSource = sourceOf(second);
+    engine.register({ definition: datasetOf(second), source: secondSource });
+    create(engine);
+    await nextTask();
+
+    expect(secondSource.describe).toHaveBeenCalledTimes(1);
+    expect(firstSource.describe).toHaveBeenCalledTimes(1);
   });
 
   it('judges what it registers as it judges the resources it was built with', () => {

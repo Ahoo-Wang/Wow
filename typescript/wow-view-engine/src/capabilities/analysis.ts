@@ -127,6 +127,7 @@ export function narrowAnalysis(
   // source's to say as well: a server before 9.9 does not.
   if (offered.rootGroups === true && capability.rootGroups !== false)
     next.rootGroups = true;
+  else if (capability.rootGroups === false) next.rootGroups = false;
   else delete next.rootGroups;
   next.limits = lowered(capability.limits, descriptor);
 

@@ -693,9 +693,16 @@ describe('defineView', () => {
       });
     };
     expect(offering().analysis?.rootGroups).toBe(true);
-    expect(offering({ rootGroups: false }).analysis).not.toHaveProperty(
-      'rootGroups',
-    );
+    const disabled = offering({ rootGroups: false });
+    expect(disabled.analysis?.rootGroups).toBe(false);
+    const withRootGroups = descriptor();
+    withRootGroups.analysis.rootGroups = true;
+    const narrowed = narrowDefinition(
+      disabled,
+      withRootGroups,
+      builtinFieldKindRegistry,
+    ).definition;
+    expect(narrowed.analysis?.rootGroups).toBe(false);
   });
 
   it('is admitted with what it found, and its time field checked', () => {
