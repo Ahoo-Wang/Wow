@@ -11,13 +11,31 @@
  * limitations under the License.
  */
 
-import type { ChartSpec } from '../model/index.js';
+import type { CartesianSeries, ChartSpec } from '../model/index.js';
+
+/**
+ * Series arrays seeded by {@link carryCartesian} for a cartesian family never
+ * visited yet: `cartesianSlots` uses this to tell a carried lead apart from an
+ * explicit `series` option merged after `switchChartType` (so a first-visit
+ * 2-group pivot keeps `lead`, a first-visit 1-group chart still opens to every
+ * metric, and an explicit `{ series }` option is honored without seeding a
+ * synthetic `splitBy`).
+ */
+const carriedSeries = new WeakSet<readonly CartesianSeries[]>();
+
+/** Whether `series` is an unvisited placeholder seeded by {@link carryCartesian}. */
+export function isCarriedSeries(
+  series: readonly CartesianSeries[] | undefined,
+): boolean {
+  return series !== undefined && carriedSeries.has(series);
+}
 
 /**
  * Carries `lead` into a cartesian chart (`switchChartType`): into the single
- * pivoted series on a split (including a first-visit split via `splitBy: ''`,
- * which `cartesianSlots` still opens to every metric when unsplit), or at the
- * front of an already-visited unsplit series list.
+ * pivoted series on a split (including a first-visit split, while
+ * `cartesianSlots` still opens an unsplit chart to every metric unless the
+ * caller replaces `series`), or at the front of an already-visited unsplit
+ * series list.
  */
 export function carryCartesian(
   chart: ChartSpec,
@@ -25,11 +43,11 @@ export function carryCartesian(
   lead: string,
 ): ChartSpec {
   const spec = chart.cartesian;
-  if (!spec)
-    return {
-      ...next,
-      cartesian: { x: '', splitBy: '', series: [{ metric: lead }] },
-    };
+  if (!spec) {
+    const series: CartesianSeries[] = [{ metric: lead }];
+    carriedSeries.add(series);
+    return { ...next, cartesian: { x: '', series } };
+  }
   if (spec.splitBy !== undefined)
     return {
       ...next,

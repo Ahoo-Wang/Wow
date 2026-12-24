@@ -772,18 +772,40 @@ describe('a type switch keeps the metric', () => {
       'total',
     ]);
 
-    // One dimension without a split: unvisited bars still draw every metric.
+    // One dimension without a split: unvisited bars still draw every metric,
+    // carry no synthetic `splitBy`, and honor an explicit `series` merged over
+    // the switch (as `wow-ai-tools` `mergeChartSpec` does).
     const pie: ChartSpec = {
       type: 'pie',
       pie: { category: 'wh', value: 'total' },
     };
+    const pieToBar = switchChartType(pie, 'bar');
+    expect(pieToBar.cartesian?.splitBy).toBeUndefined();
     expect(
-      fitChartSlots(
-        switchChartType(pie, 'bar'),
-        groups,
-        three,
-      ).cartesian?.series.map(series => series.metric),
+      fitChartSlots(pieToBar, groups, three).cartesian?.series.map(
+        series => series.metric,
+      ),
     ).toEqual(['orders', 'average', 'total']);
+    const withExplicitSeries: ChartSpec = {
+      ...pieToBar,
+      cartesian: { ...pieToBar.cartesian!, series: [{ metric: 'average' }] },
+    };
+    expect(
+      fitChartSlots(withExplicitSeries, groups, three).cartesian?.series.map(
+        series => series.metric,
+      ),
+    ).toEqual(['average']);
+    const withOrientation: ChartSpec = {
+      ...pieToBar,
+      cartesian: { ...pieToBar.cartesian!, orientation: 'horizontal' },
+    };
+    const oriented = fitChartSlots(withOrientation, groups, three).cartesian;
+    expect(oriented?.orientation).toBe('horizontal');
+    expect(oriented?.series.map(series => series.metric)).toEqual([
+      'orders',
+      'average',
+      'total',
+    ]);
 
     // Non-additive lead falls back to the first additive metric on a funnel.
     const averages: ChartSpec = {
