@@ -161,7 +161,7 @@ function buildField(
             'warning',
           ),
         );
-    field.operators = spec.operators;
+    field.operators = comparable ? spec.operators : [];
   } else if (!comparable) field.operators = [];
 
   if (spec.summary) {
@@ -449,6 +449,7 @@ function operatorsOffered(
   described: DescribedField,
   path: string,
 ): ReadonlySet<string> {
+  if (described.comparable === false) return new Set();
   const offered = new Set(described.operators);
   if (descriptor.elements.some(entry => entry.path === path && entry.filter))
     offered.add(FilterOperators.ELEMENT_MATCH);

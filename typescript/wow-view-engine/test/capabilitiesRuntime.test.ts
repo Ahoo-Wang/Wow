@@ -14,6 +14,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import {
+  builtinFieldKindRegistry,
   isViewCommandError,
   MemoryViewStore,
   ViewEngine,
@@ -23,6 +24,8 @@ import {
   type ViewInstance,
   type ViewSource,
 } from '../src/index.js';
+import { SourceCapabilities } from '../src/runtime/capabilities.js';
+import { recordSource } from '../src/runtime/source.js';
 import { searchFieldOf } from '../src/filter/search.js';
 import {
   DESCRIBE_DEADLINE_MS,
@@ -488,5 +491,48 @@ describe('checking a descriptor again', () => {
     expect(issues.map(found => found.code)).toEqual([
       'capability.field.unsortable',
     ]);
+  });
+
+  it('notifies every watcher when one throws without reporting descriptor unavailable (#9896)', async () => {
+    const descriptor = ordersDescriptor();
+    const describe = vi.fn(() => Promise.resolve(read(descriptor)));
+    const source = recordSource(testSource({ describe: describe as never }));
+    const reported: Issue[] = [];
+    const clock = testEnvironment();
+    const capabilities = new SourceCapabilities({
+      kinds: builtinFieldKindRegistry,
+      limits: undefined,
+      environment: clock.environment,
+      resolveSource: () => source,
+      declared: () => ordersDefinition(),
+      report: found => reported.push(found),
+    });
+    const boom = new Error('watcher boom');
+    const second = vi.fn();
+    capabilities.watch('orders', () => {
+      throw boom;
+    });
+    capabilities.watch('orders', second);
+
+    const raised: (() => void)[] = [];
+    const microtask = vi
+      .spyOn(globalThis, 'queueMicrotask')
+      .mockImplementation(task => {
+        raised.push(task);
+      });
+    try {
+      await capabilities.prepare(ordersDefinition());
+    } finally {
+      microtask.mockRestore();
+    }
+
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(
+      reported.filter(
+        found => found.code === 'capability.descriptor.unavailable',
+      ),
+    ).toEqual([]);
+    expect(raised).toHaveLength(1);
+    expect(raised[0]).toThrow(boom);
   });
 });

@@ -36,6 +36,7 @@ import {
   nextTask,
   overviewDefinition,
   resourcesOf,
+  testEnvironment,
 } from './fixtures.js';
 import {
   DEALS,
@@ -45,7 +46,7 @@ import {
   manyStagesDefinition,
   manyStagesKanban,
 } from './fixtures/kanban.js';
-import { AggregationFunction } from '@ahoo-wang/wow-client/dsl';
+import { AggregationFunction, FilterOperator } from '@ahoo-wang/wow-client/dsl';
 
 async function openKanban(
   source: ViewSource = memorySource(DEALS),
@@ -361,6 +362,80 @@ describe('one lane loading more', () => {
       );
       expect(answer.kind === 'record' && answer.view).toBe(data.view);
     }
+    runtime.dispose();
+  });
+
+  it('pins relative dates on loadLane to the moment the first page ran, even across midnight and restyles (#9896)', async () => {
+    const beforeMidnight = new Date('2026-06-10T23:55:00.000Z');
+    const clock = testEnvironment(beforeMidnight);
+    const definition = dealsDefinition({
+      fields: [
+        ...dealsDefinition().fields,
+        { name: 'createdAt', label: 'Created', kind: 'datetime' },
+      ],
+    });
+    const base = memorySource(
+      DEALS.map(row => ({
+        ...row,
+        createdAt: beforeMidnight.getTime() - 1000,
+      })),
+    );
+    const cursor = vi.fn((query: CursorQuery) => base.cursor!(query));
+    const source: ViewSource = { ...base, cursor };
+    const instance = {
+      ...dealsKanban,
+      config: kanbanConfig({
+        pageSize: 2,
+        filter: {
+          op: 'and' as const,
+          children: [
+            {
+              field: 'createdAt',
+              operator: FilterOperator.BETWEEN,
+              value: { type: 'preset', preset: 'today' },
+            },
+          ],
+        },
+      }),
+    };
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition], () => source),
+      store: new MemoryViewStore({ instances: [instance] }),
+      environment: clock.environment,
+    });
+    const runtime = (await engine.open(instance.id)) as RecordViewRuntime;
+    await vi.waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    const firstPageFilter = cursor.mock.calls[0]?.[0].filter;
+    const beforeCount = cursor.mock.calls.length;
+
+    // Cross midnight UTC into 2026-06-11.
+    clock.advance(10 * 60 * 1000);
+    // Restyle column widths (drawn-only change: does not re-query) before
+    // loading the next lane page.
+    runtime.edit({
+      table: { columns: [{ field: 'id', width: 240 }, { field: 'amount' }] },
+    });
+    runtime.apply();
+    expect(cursor).toHaveBeenCalledTimes(beforeCount);
+
+    const lead = lanesOf(runtime)[0]!;
+    runtime.loadLane(lead.id);
+    await vi.waitFor(() =>
+      expect(cursor.mock.calls.length).toBeGreaterThan(beforeCount),
+    );
+    const nextPageFilter = cursor.mock.calls[beforeCount]?.[0].filter;
+    expect(nextPageFilter).toEqual(firstPageFilter);
+
+    // Refresh starts a fresh window at the new clock time.
+    const beforeRefresh = cursor.mock.calls.length;
+    runtime.refresh();
+    await vi.waitFor(() =>
+      expect(cursor.mock.calls.length).toBeGreaterThan(beforeRefresh),
+    );
+    const refreshedFilter = cursor.mock.calls[beforeRefresh]?.[0].filter;
+    expect(refreshedFilter).not.toEqual(firstPageFilter);
     runtime.dispose();
   });
 });
