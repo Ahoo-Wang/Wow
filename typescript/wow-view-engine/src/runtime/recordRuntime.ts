@@ -99,7 +99,14 @@ export class RecordDataViewRuntime
   }
 
   page(target: RecordPageTarget): void {
-    if (this.disposed || !this.appliedAdmitted) return;
+    // A kanban's lanes page on their own (`loadLane`), so turning a whole-view
+    // page number or cursor would only throw away loaded cards and selection (#10505).
+    if (
+      this.disposed ||
+      !this.appliedAdmitted ||
+      this.state.applied.layout === 'kanban'
+    )
+      return;
     this.target = target;
     this.turning = true;
     this.store.setState({ selection: [] });

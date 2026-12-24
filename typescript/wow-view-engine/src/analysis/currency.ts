@@ -12,33 +12,45 @@
  */
 
 import {
+  aggregation,
+  type AggregationMetric,
+  type FilterExpression,
+} from '@ahoo-wang/wow-client/dsl';
+import {
   currencyPathOf,
   type AnalysisDerivedExpression,
   type AnalysisMetric,
   type AnalysisViewConfig,
   type CurrencyReading,
   type DataViewDefinition,
+  type FilterTree,
   type Issue,
   type RecordData,
   AggregationExpressionOperators,
-  AggregationExpressionTypes,
   AggregationMetricTypes,
   DerivedExpressionTypes,
 } from '../model/index.js';
-import { companionReading, joinCurrencies } from '../model/currency.js';
+import {
+  companionReading,
+  currencyCompanionAliases,
+  joinCurrencies,
+} from '../model/currency.js';
 import { measuredNumber } from '../model/values.js';
-import { issue } from '../filter/index.js';
-import { analysisScope } from './capability.js';
+import { issue, missingCurrencyFilter } from '../filter/index.js';
+import { analysisScope, relativeName } from './capability.js';
 import { measuresExactText } from './chartRows.js';
 import { metricFieldOf, metricFunctionOf } from './metricFormat.js';
 
 /**
- * The two metrics asked beside a metric of money whose currency each record
- * holds, so its answer can say whose money it is (capabilities.md 21):
+ * The three metrics asked beside a metric of money whose currency each record
+ * holds, so its answer can say whose money it is (capabilities.md 21, #10776):
  * how many currencies the records behind each row hold (`count`, a
- * `DISTINCT_COUNT` of the currency field) and one of them (`code`, an
- * `ANY`). One currency is that currency; more than one means the row's sum
- * adds unlike amounts, and it is not shown as a number at all.
+ * `DISTINCT_COUNT` of the currency field), one of them (`code`, an `ANY`),
+ * and how many records hold an amount without a currency (`missing`, a
+ * `COUNT`). One currency with zero uncurrencied amounts is that currency;
+ * more than one means the row's sum adds unlike amounts, and it is not shown
+ * as a number at all; one currency alongside an uncurrencied amount leaves
+ * the currency unknown.
  *
  * They carry the metric's own condition, so a conditioned metric is told
  * about the records it counted, not the whole group.
@@ -46,20 +58,25 @@ import { metricFieldOf, metricFunctionOf } from './metricFormat.js';
 interface CurrencyCompanion {
   /** The metric it tells about. */
   metric: string;
+  /** The amount field, as the config spells a field. */
+  amount: string;
   /** The currency field, as the config spells a field. */
   field: string;
   /** Alias of the `ANY` of the currency field. */
   code: string;
   /** Alias of the `DISTINCT_COUNT` of the currency field. */
   count: string;
+  /** Alias of the `COUNT` of records holding an amount and no currency. */
+  missing: string;
 }
 
 /** The aliases of the companions of the metric `alias` (`currencyCompanions`). */
 export function companionAliases(alias: string): {
   code: string;
   count: string;
+  missing: string;
 } {
-  return { code: `${alias}__currency`, count: `${alias}__currencies` };
+  return currencyCompanionAliases(alias);
 }
 
 /**
@@ -70,11 +87,12 @@ export function companionAliases(alias: string): {
  * whose author declared no format of their own. A count, a distinct count
  * or a formula is in no one's currency.
  *
- * A companion is asked only where the source can answer it: the currency
- * field takes both a distinct count and an `ANY` in this scope, and the
- * metrics fit the capability's `maxMetrics` with them. Where it cannot, the
- * metric is listed in `unchecked`: its currency cannot be told, and a
- * reader is told so rather than shown a sum that may add yen to dollars.
+ * Companions are asked only where the source can answer all three: `COUNT`,
+ * and on the currency field both `DISTINCT_COUNT` and `ANY` in this scope,
+ * and the metrics fit the capability's `maxMetrics` with them. Where it
+ * cannot, the metric is listed in `unchecked`: its currency cannot be told,
+ * and a reader is told so rather than shown a sum that may add yen to
+ * dollars or stamp an uncurrencied amount with another's currency.
  */
 export function currencyCompanions(
   definition: DataViewDefinition,
@@ -83,13 +101,15 @@ export function currencyCompanions(
   const capability = definition.analysis;
   if (!capability) return { companions: [], unchecked: [] };
   const scope = analysisScope(definition, capability, config);
-  const found: { metric: AnalysisMetric; field: string }[] = [];
+  const found: { metric: AnalysisMetric; amount: string; field: string }[] = [];
   for (const metric of config.metrics) {
     if (!carriesCurrency(metric)) continue;
     const name = metricFieldOf(metric);
-    const field = name === undefined ? undefined : scope.fields.get(name);
-    const currency = field && name && currencyPathOf(field, name);
-    if (currency !== undefined) found.push({ metric, field: currency });
+    if (name === undefined) continue;
+    const field = scope.fields.get(name);
+    const currency = field && currencyPathOf(field, name);
+    if (currency !== undefined)
+      found.push({ metric, amount: name, field: currency });
   }
   const room =
     capability.limits?.maxMetrics === undefined
@@ -97,15 +117,17 @@ export function currencyCompanions(
       : capability.limits.maxMetrics - config.metrics.length;
   const companions: CurrencyCompanion[] = [];
   const unchecked: string[] = [];
-  for (const { metric, field } of found) {
+  for (const { metric, amount, field } of found) {
     const aggregation = scope.aggregations.get(field);
     const answerable =
+      capability.count === true &&
       aggregation?.any === true &&
       aggregation.distinctCount === true &&
-      (companions.length + 1) * 2 <= room;
+      (companions.length + 1) * 3 <= room;
     if (answerable)
       companions.push({
         metric: metric.alias,
+        amount,
         field,
         ...companionAliases(metric.alias),
       });
@@ -142,34 +164,38 @@ function carriesCurrency(metric: AnalysisMetric): boolean {
   }
 }
 
-/** The companions of a config, as metrics the query asks beside its own. */
-export function companionMetrics(
+/**
+ * The companions of a config, compiled as metrics the query asks beside its
+ * own: the currency field's `DISTINCT_COUNT` and `ANY`, plus a `COUNT` of
+ * records holding an amount and no currency (`missingCurrencyFilter`), each
+ * carrying the metric's own condition.
+ */
+export function compileCompanionMetrics(
   config: Pick<AnalysisViewConfig, 'metrics'>,
   companions: readonly CurrencyCompanion[],
-): AnalysisMetric[] {
+  compileTree: (tree: FilterTree) => FilterExpression,
+  prefix: string,
+): AggregationMetric[] {
   const byAlias = new Map(config.metrics.map(metric => [metric.alias, metric]));
   return companions.flatMap(companion => {
     const metric = byAlias.get(companion.metric);
-    const filter =
+    const tree =
       metric && 'filter' in metric ? (metric.filter ?? undefined) : undefined;
-    const condition = filter === undefined ? {} : { filter };
+    const predicate = tree ? compileTree(tree) : undefined;
+    const options = predicate === undefined ? {} : { filter: predicate };
+    const currency = relativeName(companion.field, prefix);
+    const amount = relativeName(companion.amount, prefix);
     return [
-      {
-        type: AggregationMetricTypes.DISTINCT_COUNT,
-        alias: companion.count,
-        expression: {
-          type: AggregationExpressionTypes.FIELD,
-          field: companion.field,
-        },
-        ...condition,
-      },
-      {
-        type: AggregationMetricTypes.ANY,
-        alias: companion.code,
-        field: companion.field,
-        ...condition,
-      },
-    ] satisfies AnalysisMetric[];
+      aggregation.distinctCount(
+        aggregation.field(currency),
+        companion.count,
+        options,
+      ),
+      aggregation.any(currency, companion.code, options),
+      aggregation.count(companion.missing, {
+        filter: missingCurrencyFilter(amount, currency, predicate),
+      }),
+    ];
   });
 }
 
@@ -185,7 +211,8 @@ export function derivedOperands(
 ): string[] {
   if (metric.type !== AggregationMetricTypes.DERIVED) return [metric.alias];
   const refs: string[] = [];
-  const walk = (node: AnalysisDerivedExpression): void => {
+  const walk = (node: AnalysisDerivedExpression | undefined): void => {
+    if (!node || typeof node !== 'object') return;
     if (node.type === DerivedExpressionTypes.METRIC_REF) refs.push(node.metric);
     else if (node.type === DerivedExpressionTypes.BINARY) {
       walk(node.left);

@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/ui/dashboard — 30 names, from src/ui/dashboard.ts.
+# @ahoo-wang/wow-view-engine/ui/dashboard — from src/ui/dashboard.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ColorMode

@@ -11,7 +11,8 @@
  * limitations under the License.
  */
 
-import { LayersIcon } from 'lucide-react';
+import { LayersIcon, RefreshCwIcon } from 'lucide-react';
+import type { Issue } from '../../model/index.js';
 import { Button } from '../components/button.js';
 import { NewViewControl, type NewViewCommand } from './NewView.js';
 import {
@@ -22,8 +23,10 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '../components/empty.js';
+import { TONE_ICON } from '../kit/alerts.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useKindWord } from '../kit/kinds.js';
+import { useViewListStatus } from './viewListStatus.js';
 
 /**
  * The work area when the definition has no view of this kind to open.
@@ -38,43 +41,67 @@ import { useKindWord } from '../kit/kinds.js';
  * same `create` command. Without that command the state is the sentence
  * alone (D4): a reader who may not create is told there is nothing, not told
  * to make something.
+ *
+ * When the list failed to load, this screen does not claim there are no
+ * views: the title states the failure, the description gives the store's own
+ * reason, and reloading the list stands beside the offer to create one.
  */
 export function NoViews({
-  failed,
+  error,
+  onRetry,
   create,
 }: {
-  /** The list could not be loaded, which is a different sentence. */
-  failed: boolean;
+  /** Why the list could not be loaded; null/undefined when the list was read and is empty. */
+  error?: Issue | null;
+  /** Reads the list again after loading failed. */
+  onRetry?(): void;
   /** Makes a view; absent when none may be made here (D4). */
   create?: NewViewCommand;
 }) {
   const messages = useViewMessages();
   const word = useKindWord();
+  const status = useViewListStatus({ error: error ?? null });
+  const failed = status.error !== null;
+  const retry = failed && onRetry ? onRetry : undefined;
+  const description = failed
+    ? status.error
+    : create
+      ? messages.label('label.view.none-hint')
+      : null;
+  const FailedIcon = TONE_ICON.warning;
   return (
     <Empty data-slot="view-none">
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          <LayersIcon />
+          {failed ? <FailedIcon /> : <LayersIcon />}
         </EmptyMedia>
-        <EmptyTitle>{messages.label(word('label.view.none'))}</EmptyTitle>
-        {(failed || create) && (
-          <EmptyDescription>
-            {messages.label(
-              failed ? 'label.view.list-failed' : 'label.view.none-hint',
-            )}
-          </EmptyDescription>
-        )}
+        <EmptyTitle>
+          {failed
+            ? status.failedTitle
+            : messages.label(word('label.view.none'))}
+        </EmptyTitle>
+        {description && <EmptyDescription>{description}</EmptyDescription>}
       </EmptyHeader>
-      {create && (
+      {(retry || create) && (
         <EmptyContent>
-          <NewViewControl
-            command={create}
-            trigger={props => (
-              <Button variant="outline" size="sm" {...props}>
-                {messages.label(word('label.view.new'))}
+          <div className="fve:flex fve:flex-wrap fve:justify-center fve:gap-2">
+            {retry && (
+              <Button variant="outline" size="sm" onClick={retry}>
+                <RefreshCwIcon data-icon="inline-start" />
+                {status.reload}
               </Button>
             )}
-          />
+            {create && (
+              <NewViewControl
+                command={create}
+                trigger={props => (
+                  <Button variant="outline" size="sm" {...props}>
+                    {messages.label(word('label.view.new'))}
+                  </Button>
+                )}
+              />
+            )}
+          </div>
         </EmptyContent>
       )}
     </Empty>

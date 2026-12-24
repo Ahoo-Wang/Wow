@@ -35,7 +35,7 @@ import {
   contentUrlRuleOf,
 } from '../../src/view/contentUrls.js';
 import { REDACTED_VALUE } from '../../src/view/redact.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 function callCtx(overrides?: {
@@ -90,6 +90,7 @@ describe('tools behavioral security coverage for URL guards, sensitivity, quiet 
 
     const engine = new ViewEngine({
       resources: [
+        { definition: ordersDefinition(), source: memorySource([]) },
         {
           definition: {
             id: 'dash-xss',
@@ -310,13 +311,25 @@ describe('tools behavioral security coverage for URL guards, sensitivity, quiet 
         )) as ToolJsonObject
       ).code,
     ).toBe('invalid_arguments');
+    const safeView = (await dashCtrl.execute(
+      {
+        targetId: 'dash-xss',
+        action: 'add_panel',
+        panelSpec: {
+          kind: 'view',
+          instanceId: 'system:orders:all',
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(safeView.ok).toBe(true);
     expect(
       (
         (await dashCtrl.execute(
           {
             targetId: 'dash-xss',
             action: 'update_panel',
-            panelId: safeImg.panelId as string,
+            panelId: safeView.panelId as string,
             panelSpec: {
               click: { kind: 'url', url: 'https://example.com/item' },
             },
@@ -483,7 +496,7 @@ describe('tools behavioral security coverage for URL guards, sensitivity, quiet 
       for (const fn of listeners) fn();
     };
 
-    const settledPromise = waitForRuntimeQuery(
+    const settledPromise = waitForRuntimeQueryOutcome(
       fakeRuntime as never,
       () => {
         // Mirrors ViewRuntime.execute({ quiet: true }): bumps requestId synchronously
@@ -505,7 +518,7 @@ describe('tools behavioral security coverage for URL guards, sensitivity, quiet 
     );
 
     const settled = await settledPromise;
-    expect(settled.result).toBe(nextResult);
+    expect(settled.state.result).toBe(nextResult);
   });
 
   it('fails closed with stale_confirmation on missing, expired, or pre-prompt confirmedAt across all 3 write tools', async () => {

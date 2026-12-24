@@ -115,7 +115,7 @@ export const clicksMessages = {
   'dashboard.click.destination-unsupported':
     'A view destination is a record or an analysis view; for a dashboard, choose “Dashboard”.',
   'dashboard.click.view-unknown':
-    'The view a press goes to cannot be found in this application; pressing it opens the follow-up menu.',
+    'The data the view a press goes to reads is not served here now; pressing it opens the follow-up menu.',
   'dashboard.click.view-undeclared':
     '“{definition}” has no view like the one a press goes to; pressing it opens the follow-up menu.',
   'dashboard.click.view-not-a-view':

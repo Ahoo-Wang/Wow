@@ -11,16 +11,22 @@
  * limitations under the License.
  */
 
-import { AGGREGATION_LIMITS } from '@ahoo-wang/wow-client/dsl';
+import {
+  AGGREGATION_LIMITS,
+  type AggregationMetric,
+  type FilterExpression,
+} from '@ahoo-wang/wow-client/dsl';
 import type {
   AnalysisMetric,
   AnalysisViewConfig,
   DataViewDefinition,
+  FilterTree,
   RecordData,
 } from '../model/index.js';
+import { metricNodes } from '../filter/queryWeight.js';
 import {
   companionAliases,
-  companionMetrics,
+  compileCompanionMetrics,
   currencyCompanions,
 } from './currency.js';
 import { answersForNone, recordCounts } from './recordCounts.js';
@@ -29,18 +35,19 @@ import { answersForNone, recordCounts } from './recordCounts.js';
 interface AskedBeside {
   /** The metrics asked with the currencies of their records. */
   money: ReadonlySet<string>;
-  /** The hidden metrics, in the order the query asks them. */
-  metrics: AnalysisMetric[];
+  /** The compiled hidden metrics, in the order the query asks them. */
+  metrics: AggregationMetric[];
   /** How many more hidden metrics fit, for the lines the source computes. */
   room: number;
 }
 
-/** The filter nodes a query may still send (`maxQueryFilterNodes`). */
-interface NodeRoom {
-  /** What the question's own conditions leave. */
+/** What `askedBeside` needs from `compile.ts` to compile and weigh hidden metrics. */
+interface BesideCompile {
+  /** Filter nodes the question's own conditions leave (`maxQueryFilterNodes`). */
   left: number;
-  /** What the condition of `metric` weighs. */
-  of(metric: AnalysisMetric): number;
+  compileMetric(metric: AnalysisMetric): AggregationMetric;
+  compileTree(tree: FilterTree): FilterExpression;
+  prefix: string;
 }
 
 /**
@@ -67,21 +74,30 @@ interface NodeRoom {
 export function askedBeside(
   definition: DataViewDefinition,
   config: AnalysisViewConfig,
-  nodes: NodeRoom,
+  compile: BesideCompile,
   groups: AnalysisViewConfig['groups'] = config.groups,
 ): AskedBeside {
   const capability = definition.analysis;
   const maxMetrics = capability?.limits?.maxMetrics;
   const { companions } = currencyCompanions(definition, config);
-  const metrics = companionMetrics(config, companions);
+  const metrics = compileCompanionMetrics(
+    config,
+    companions,
+    compile.compileTree,
+    compile.prefix,
+  );
   const room = () => hiddenMetricRoom(config, metrics.length, maxMetrics);
   if (capability?.count && answersForNone(groups)) {
-    let left = metrics.reduce((sum, one) => sum - nodes.of(one), nodes.left);
+    let left = metrics.reduce(
+      (sum, one) => sum - metricNodes(one),
+      compile.left,
+    );
     for (const count of recordCounts(config).hidden) {
-      const weight = nodes.of(count);
+      const compiledCount = compile.compileMetric(count);
+      const weight = metricNodes(compiledCount);
       if (weight > left || room() === 0) continue;
       left -= weight;
-      metrics.push(count);
+      metrics.push(compiledCount);
     }
   }
   return {
@@ -106,10 +122,13 @@ export function carriedBeside(
       .map(metric => metric.alias)
       .filter(alias => carried(companionAliases(alias).count)),
   );
+  const missing = [...money].filter(alias =>
+    carried(companionAliases(alias).missing),
+  ).length;
   const counts = recordCounts(config).hidden.filter(count =>
     carried(count.alias),
   );
-  const beside = money.size * 2 + counts.length;
+  const beside = money.size * 2 + missing + counts.length;
   return { money, room: hiddenMetricRoom(config, beside, maxMetrics) };
 }
 

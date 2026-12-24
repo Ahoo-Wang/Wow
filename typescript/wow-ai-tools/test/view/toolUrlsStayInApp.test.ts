@@ -30,10 +30,12 @@ import {
   ViewEngine,
   emptyDashboardConfig,
 } from '@ahoo-wang/wow-view-engine';
+import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/view/index.js';
+import { ordersDefinition } from '../fixtures.js';
 
 const ALLOWED = 'https://docs.example';
 
@@ -47,6 +49,7 @@ async function boardTools(
 ) {
   const engine = new ViewEngine({
     resources: [
+      { definition: ordersDefinition(), source: memorySource([]) },
       {
         definition: {
           id: 'board',
@@ -318,16 +321,22 @@ describe('dashboard_control writes a URL into a panel only where the host allows
       panelSpec: markdown('[a](/ok)'),
     });
     const panelId = String(added.panelId);
-    const update = (panelSpec: PanelSpec) =>
+    const addedView = await run('dashboard_control', {
+      targetId: 'board',
+      action: 'add_panel',
+      panelSpec: { kind: 'view', instanceId: 'system:orders:all' },
+    });
+    const viewPanelId = String(addedView.panelId);
+    const update = (panelSpec: PanelSpec, id = viewPanelId) =>
       run('dashboard_control', {
         targetId: 'board',
         action: 'update_panel',
-        panelId,
+        panelId: id,
         panelSpec,
       });
-    expect((await update({ content: '[a](https://evil.example)' })).code).toBe(
-      'invalid_arguments',
-    );
+    expect(
+      (await update({ content: '[a](https://evil.example)' }, panelId)).code,
+    ).toBe('invalid_arguments');
     for (const url of [
       'https://evil.example/{{region}}',
       // A value a press fills in would lengthen the allowed host.

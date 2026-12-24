@@ -14,13 +14,20 @@
 import {
   fieldAliasSegment,
   type AnalysisMetric,
+  type AnalysisViewConfig,
   type CandlestickSpec,
   type RecordData,
   AggregationExpressionTypes,
   AggregationFunctions,
   AggregationMetricTypes,
 } from '../model/index.js';
+import {
+  hasAnyCurrency,
+  hasDistinctCurrencies,
+  registerChartCurrencies,
+} from './chartCurrencies.js';
 import { measure, measuredRows, type RowReader } from './chartRows.js';
+import { amountCurrency } from './currency.js';
 import { freeAlias } from './freeAlias.js';
 import { forwardInTime } from './timeAxis.js';
 
@@ -235,17 +242,25 @@ export function ohlcMetrics(
 }
 
 /**
- * The four numbers a candlestick draws (`fitChartSlots`): the set the spec
- * names while every alias of it is still one of the sets the metrics hold,
- * the first set otherwise — a candle is four numbers of one field, so a set
- * is kept or replaced whole, never patched. Empty slots, which validation
- * names, when there is none.
+ * The four numbers a candlestick draws (`fitChartSlots`): the four slots the
+ * spec names for as long as `isOhlcSet` still accepts them, the first set
+ * otherwise — a candle is four numbers of one field, so a set is kept or
+ * replaced whole, never patched. Empty slots, which validation names, when
+ * there is none.
  */
-export function ohlcSet(spec: Ohlc | undefined, sets: readonly Ohlc[]): Ohlc {
-  const kept = sets.find(
-    set => spec && OHLC_SLOTS.every(slot => set[slot] === spec[slot]),
-  );
-  return kept ?? sets[0] ?? { open: '', high: '', low: '', close: '' };
+export function ohlcSet(
+  spec: Ohlc | undefined,
+  sets: readonly Ohlc[],
+  metricOf: (alias: string) => AnalysisMetric | undefined,
+): Ohlc {
+  if (spec && isOhlcSet(spec, metricOf))
+    return {
+      open: spec.open,
+      high: spec.high,
+      low: spec.low,
+      close: spec.close,
+    };
+  return sets[0] ?? { open: '', high: '', low: '', close: '' };
 }
 
 /** One candle: a period and its four numbers. */
@@ -289,6 +304,7 @@ export function shapeCandlestick(
   spec: CandlestickSpec,
   rows: readonly RecordData[],
   read: RowReader = measure,
+  config?: AnalysisViewConfig,
 ): CandlestickData {
   const { drawn, omitted } = measuredRows(
     forwardInTime(rows, entry => entry[spec.x]),
@@ -305,5 +321,24 @@ export function shapeCandlestick(
       direction: close > open ? 'rise' : close < open ? 'fall' : 'flat',
     }),
   );
-  return { type: 'candlestick', candles, omitted };
+  const data: CandlestickData = { type: 'candlestick', candles, omitted };
+  if (config) {
+    const candleCurrencies = drawn.map(({ row }) => {
+      const entry: Partial<Record<keyof Ohlc, string>> = {};
+      for (const slot of OHLC_SLOTS) {
+        const code = amountCurrency(spec[slot], config, row);
+        if (code !== undefined) entry[slot] = code;
+      }
+      return entry;
+    });
+    const allCodes = candleCurrencies.flatMap(entry => Object.values(entry));
+    if (hasAnyCurrency(allCodes)) {
+      registerChartCurrencies(data, {
+        type: 'candlestick',
+        candles: candleCurrencies,
+        mixed: hasDistinctCurrencies(allCodes),
+      });
+    }
+  }
+  return data;
 }

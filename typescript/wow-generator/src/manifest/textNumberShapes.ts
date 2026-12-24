@@ -20,15 +20,16 @@ export interface NumberShape {
 }
 
 /**
- * What a schema says of its numbers, plain ones included so that two
- * alternatives can be found to disagree: its own number, its named members,
- * its array items (`items`), its map values (`map`), its declared property
- * names (`declared`, kept so properties beside a map are not read as map
- * keys), the cases a member chooses (`by`), or a reference to a type whose
- * shape is still being read (`ref`, recursion).
+ * What a schema says of its numbers, plain ones and strings included so that
+ * two alternatives can be found to disagree: its own number, whether it admits
+ * a string (`string`), its named members, its array items (`items`), its map
+ * values (`map`), its declared property names (`declared`, kept so properties
+ * beside a map are not read as map keys), the cases a member chooses (`by`),
+ * or a reference to a type whose shape is still being read (`ref`, recursion).
  */
 export interface Shape {
   readonly number?: NumberShape;
+  readonly string?: true;
   readonly members?: Readonly<Record<string, Shape>>;
   readonly items?: Shape;
   readonly map?: Shape;
@@ -57,6 +58,7 @@ export function all(parts: readonly (Shape | undefined)[]): Shape | undefined {
       left.number?.exact || right.number === undefined
         ? (left.number ?? right.number)
         : right.number;
+    const string = left.string || right.string;
     const members = ownRecord<Shape>(left.members);
     for (const [name, shape] of Object.entries(right.members ?? {})) {
       members[name] = all([members[name], shape])!;
@@ -79,6 +81,7 @@ export function all(parts: readonly (Shape | undefined)[]): Shape | undefined {
     };
     return {
       ...(number === undefined ? {} : { number }),
+      ...(string ? { string: true } : {}),
       ...(by === undefined
         ? extra
         : {

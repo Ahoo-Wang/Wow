@@ -26,6 +26,7 @@ import { EmptyResult, emptyWords } from './EmptyResult.js';
 import type { EmptyWayOut } from './emptyWayOut.js';
 import { useOpenRows } from './openRows.js';
 import { RecordCard } from './RecordCard.js';
+import { RecordCards } from './RecordCards.js';
 import {
   DraggableCard,
   KanbanDrag,
@@ -43,9 +44,42 @@ import { cn } from 'cn';
 import { TEXT_UI } from '../kit/layout.js';
 import { STALE, staleProps } from '../kit/stale.js';
 import type { SummaryRow } from '../../record/index.js';
-import type { FieldOption, FieldTone } from '../../model/index.js';
+import type {
+  FieldOption,
+  FieldTone,
+  RecordLayout,
+  ViewConfig,
+} from '../../model/index.js';
 import { CARD_LIFT } from '../kit/frames.js';
 import { Card, CardContent, CardHeader } from '../components/card.js';
+
+/**
+ * Which layout draws the record result on screen (#10825).
+ *
+ * Switching into the kanban edits `draft.layout` at once, while the rows still
+ * on screen may come from an earlier table or card query that holds no lanes:
+ * - While the kanban query runs (`status === 'loading'`), draw the kanban so
+ *   `RecordKanban` shows the lane skeleton.
+ * - When the answer holds lanes (or no rows yet), draw the kanban.
+ * - Otherwise — the kanban is waiting for Apply or its query failed over
+ *   existing rows without lanes — keep the rows in the layout that ran so the
+ *   screen never shows an empty box under "Showing the last successful result"
+ *   or a page count.
+ */
+export function recordResultLayout(
+  table: Pick<RecordTableController, 'layout' | 'status' | 'rows'>,
+  kanban: Pick<RecordKanbanController, 'lanes'>,
+  ran?: ViewConfig | null,
+): RecordLayout {
+  if (table.layout !== 'kanban') return table.layout;
+  if (
+    kanban.lanes.length > 0 ||
+    table.status === 'loading' ||
+    table.rows.length === 0
+  )
+    return 'kanban';
+  return ran?.kind === 'record' && ran.layout === 'card' ? 'card' : 'table';
+}
 
 /** Props of `RecordKanban`. */
 export interface RecordKanbanProps {
@@ -117,7 +151,12 @@ export function RecordKanban({
   if (!table.hasResult && table.status !== 'loading') return null;
   // The lanes it will draw, already: the draft says which they are, so the
   // answer lands in the shape that is waiting for it rather than in a grid.
-  if (table.status === 'loading' && table.rows.length === 0)
+  // Also draw the skeleton when switching from a table or card answer that
+  // holds rows without lanes (#10825).
+  if (
+    table.status === 'loading' &&
+    (table.rows.length === 0 || lanes.length === 0)
+  )
     return (
       <KanbanSkeleton
         lanes={shownLanes(kanban)}
@@ -136,6 +175,21 @@ export function RecordKanban({
       />
     );
   }
+  if (lanes.length === 0)
+    return table.rows.length > 0 ? (
+      <RecordCards
+        table={table}
+        stale={stale}
+        renderCell={renderCell}
+        selectable={false}
+        rowActions={rowActions}
+        onOpen={onOpen}
+        emptyTitle={emptyTitle}
+        emptyDescription={emptyDescription}
+        emptyWayOut={emptyWayOut}
+        onEmptyAction={onEmptyAction}
+      />
+    ) : null;
 
   return (
     <KanbanDrag

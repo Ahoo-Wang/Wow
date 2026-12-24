@@ -33,7 +33,7 @@ import type { DefinitionRegistry } from './definitions.js';
 import type { OpenRuntimes } from './openRuntimes.js';
 import type { RuntimeFactory, RuntimeIdentity } from './runtimeFactory.js';
 import type { TabMemory } from './tabMemory.js';
-import { requireTitle } from './commandChecks.js';
+import { requireNonEmptyTitle } from './commandChecks.js';
 import type {
   AnyViewRuntime,
   CreateInput,
@@ -121,7 +121,7 @@ export class ViewOpening {
     input: CreateInput<C>,
   ): RuntimeFor<C> {
     const definition = this.parts.registry.require(definitionId);
-    requireTitle(input.title);
+    requireNonEmptyTitle(input.title);
     // Made at once, so it runs on the descriptor held; one not read yet is
     // read now, for the next view over the source.
     this.parts.capabilities.warm(definition);

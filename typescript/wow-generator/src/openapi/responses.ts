@@ -55,6 +55,25 @@ export function isTextContentType(contentType: string): boolean {
 }
 
 /**
+ * Finds the key and media type entry of a content map that matches, preferring
+ * an exact key.
+ *
+ * @throws GeneratorError for a content map written as a reference
+ */
+export function findMediaTypeEntry(
+  content: Record<string, MediaType> | undefined,
+  exact: string,
+  matches: (contentType: string) => boolean = contentType =>
+    mediaTypeOf(contentType) === exact,
+): readonly [string, MediaType] | undefined {
+  refuseReference(content, 'content');
+  if (!content) return undefined;
+  if (content[exact]) return [exact, content[exact]];
+  const key = Object.keys(content).find(matches);
+  return key === undefined ? undefined : [key, content[key]];
+}
+
+/**
  * Finds the entry of a content map that matches, preferring an exact key.
  *
  * @param content - The content map of a request body or a response
@@ -66,14 +85,9 @@ export function isTextContentType(contentType: string): boolean {
 export function findMediaType(
   content: Record<string, MediaType> | undefined,
   exact: string,
-  matches: (contentType: string) => boolean = contentType =>
-    mediaTypeOf(contentType) === exact,
+  matches?: (contentType: string) => boolean,
 ): MediaType | undefined {
-  refuseReference(content, 'content');
-  if (!content) return undefined;
-  if (content[exact]) return content[exact];
-  const key = Object.keys(content).find(matches);
-  return key === undefined ? undefined : content[key];
+  return findMediaTypeEntry(content, exact, matches)?.[1];
 }
 
 /**

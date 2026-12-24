@@ -34,6 +34,7 @@ import {
 } from '../components/input-group.js';
 import { Popover, PopoverTrigger } from '../components/popover.js';
 import { Separator } from '../components/separator.js';
+import { isComposingKey } from '../kit/composing.js';
 import {
   useViewMessages,
   type MessageFormatters,
@@ -216,6 +217,7 @@ export function DatasetSwitcher({
   };
 
   const handlePopoverKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (isComposingKey(event)) return;
     if (flatItems.length === 0) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -236,6 +238,11 @@ export function DatasetSwitcher({
       event.preventDefault();
       setHighlightedIndex(flatItems.length - 1);
     } else if (event.key === 'Enter' && highlightedIndex >= 0) {
+      const element = event.target instanceof HTMLElement ? event.target : null;
+      const inSearchOrOption =
+        element?.matches('[data-slot="dataset-switcher-search"]') ||
+        element?.closest('[data-dataset-option]') !== null;
+      if (!inSearchOrOption) return;
       const target = flatItems[highlightedIndex];
       if (target) {
         event.preventDefault();
@@ -456,6 +463,7 @@ function SwitcherOption({
       data-dataset-option={dataset.id}
       data-highlighted={highlighted ? 'true' : undefined}
       onMouseEnter={onHover}
+      onFocus={onHover}
       onClick={onSelect}
       className={cn(
         'fve:flex fve:w-full fve:items-start fve:justify-between fve:gap-3 fve:rounded-md fve:px-2.5 fve:py-2 fve:text-left fve:text-sm fve:transition-colors fve:outline-none fve:focus-visible:ring-2 fve:focus-visible:ring-ring',

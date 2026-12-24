@@ -12,6 +12,8 @@
  */
 package me.ahoo.wow.kafka
 
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -102,6 +104,19 @@ class KafkaTopicOffsetsTest {
         assertThrownBy<TransportUnavailableException> { runBlocking { source.offsets(TOPIC, listOf(0, 1)) } }
         source.close()
     }
+
+    @Test
+    fun `a topic's partitions are those its admin tells, none for a topic the broker does not know`(): Unit =
+        runBlocking {
+            val admin = mockk<KafkaTopicAdmin> {
+                coEvery { partitions(any()) } answers { firstArg<Set<String>>().filter { it == TOPIC }.associateWith { 2 } }
+            }
+            val source = source(admin)
+            source.partitions(TOPIC).assert().containsExactly(0, 1)
+            source.partitions("wow.stock.item.state").assert().isEmpty()
+            source.close()
+            assertThrownBy<IllegalStateException> { runBlocking { source.partitions(TOPIC) } }
+        }
 
     @Test
     fun `a source without an admin asks its consumer for one partition after the other`(): Unit = runBlocking {

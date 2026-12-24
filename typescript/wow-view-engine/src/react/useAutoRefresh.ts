@@ -18,6 +18,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { isPlainObject } from '../filter/index.js';
 import type {
   Issue,
   RefreshConfig,
@@ -222,7 +223,13 @@ export function useAutoRefresh(
         }
         // Choosing runs the draft, so an open, empty condition says so.
         settleOpenConditions(runtime);
-        runtime.edit({ refresh: { interval: next } });
+        const current = runtime.getSnapshot().draft.refresh;
+        runtime.edit({
+          refresh: {
+            ...(isPlainObject(current) ? current : {}),
+            interval: next,
+          },
+        });
         runtime.apply();
       },
       [runtime],

@@ -22,6 +22,7 @@ import type {
   QuerySemanticType,
   SensitivityDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
+import { canonicalFieldPath } from '../model/index.js';
 
 /**
  * What a descriptor says about one path a definition names, whether a field
@@ -94,15 +95,19 @@ export function describedField(
   path: string,
   scope?: string,
 ): DescribedField | null {
-  const field: FieldDescriptor | undefined =
-    descriptor.fields.find(
-      entry => entry.path === path && entry.scope === scope,
-    ) ??
-    // An alias is another name for one field (#3519): the source replaces
-    // it with the path before it runs a query, and answers by the path.
-    descriptor.fields.find(
-      entry => entry.scope === scope && (entry.aliases ?? []).includes(path),
-    );
+  let field: FieldDescriptor | undefined = descriptor.fields.find(
+    entry => entry.path === path && entry.scope === scope,
+  );
+  let resolved = path;
+  if (!field) {
+    // An alias — on the field itself or on a renamed enclosing object or array
+    // (#3519, #10666) — resolves to its canonical path, as the server does.
+    resolved = canonicalFieldPath(path, descriptorAliases(descriptor));
+    if (resolved !== path)
+      field = descriptor.fields.find(
+        entry => entry.path === resolved && entry.scope === scope,
+      );
+  }
   if (field)
     return {
       ...(field.path === path ? {} : { canonical: field.path }),
@@ -141,17 +146,28 @@ export function describedField(
     };
   if (scope !== undefined) return null;
 
-  const matched = dynamicFieldsOf(descriptor, path);
+  const matched = dynamicFieldsOf(descriptor, resolved);
   if (matched.length === 0) return null;
   const aggregate = commonAggregate(matched);
   const semantic = commonSemantic(matched);
   return {
+    ...(resolved === path ? {} : { canonical: resolved }),
     types: [...new Set(matched.flatMap(entry => entry.types ?? []))],
     operators: new Set(matched.flatMap(entry => entry.filter.operators)),
     sort: commonSort(matched),
     ...(aggregate ? { aggregate } : {}),
     ...(semantic ? { semantic } : {}),
   };
+}
+
+/** Alias → canonical path map built from every field of `descriptor`. */
+function descriptorAliases(
+  descriptor: QueryModelDescriptor,
+): Record<string, string> {
+  const aliases: Record<string, string> = {};
+  for (const entry of descriptor.fields)
+    for (const alias of entry.aliases ?? []) aliases[alias] = entry.path;
+  return aliases;
 }
 
 /**

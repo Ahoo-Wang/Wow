@@ -32,6 +32,7 @@
 import {
   DASHBOARD_GRID_COLUMNS,
   hasFixedHeight,
+  overlaid,
   type DashboardPanel,
   type DashboardViewConfig,
   type PanelLayout,
@@ -365,9 +366,10 @@ export function withLayouts(
     const current = panel.layout;
     if (!box || !fitsGrid(current, columns)) return panel;
     const fixed = hasFixedHeight(box.fixedHeight === undefined ? current : box);
-    const layout = fixed
-      ? { ...geometry(box), fixedHeight: true }
-      : geometry(box);
+    const layout = overlaid(current, {
+      ...geometry(box),
+      fixedHeight: fixed ? true : undefined,
+    });
     if (sameLayout(current, layout) && hasFixedHeight(current) === fixed)
       return panel;
     changed = true;

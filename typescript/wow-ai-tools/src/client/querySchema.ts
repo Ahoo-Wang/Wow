@@ -96,11 +96,6 @@ export const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
         fromVersion: { type: 'integer', minimum: 1 },
         toVersion: { type: 'integer', minimum: 1 },
         limit: { type: 'integer', minimum: 1, maximum: 100 },
-        includeState: {
-          type: 'boolean',
-          description:
-            'Alias of top-level includeState for mode="trace" (defaults to false).',
-        },
       },
       description:
         'Optional state read or trace bounds: version, at or minVersion for mode="state" and "own_state"; fromVersion, toVersion and limit for mode="trace". An argument the mode does not read is refused.',
@@ -153,7 +148,7 @@ export const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
 };
 
 const STATE_OPTIONS_HINT =
-  'stateOptions keys: version, at, minVersion, fromVersion, toVersion, limit (integers >= 1), includeState (boolean).';
+  'stateOptions keys: version, at, minVersion, fromVersion, toVersion, limit (integers >= 1).';
 const PAGINATION_HINT =
   'pagination keys: index (1-based >= 1), size (>= 1), cursor (string|null), totalMode ("exact"|"bounded"|"none").';
 
@@ -196,13 +191,6 @@ export function validateStateOptionsInput(
     return {
       ok: false,
       message: 'stateOptions.at must be a non-empty ISO-8601 instant string.',
-      hint: STATE_OPTIONS_HINT,
-    };
-  }
-  if (raw.includeState !== undefined && typeof raw.includeState !== 'boolean') {
-    return {
-      ok: false,
-      message: 'stateOptions.includeState must be a boolean.',
       hint: STATE_OPTIONS_HINT,
     };
   }

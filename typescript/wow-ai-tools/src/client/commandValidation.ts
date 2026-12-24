@@ -22,6 +22,7 @@ import {
   suggestClosestNames,
 } from './errorHints.js';
 import { sentNumbers } from './exactNumbers.js';
+import { findManifestCommand } from './registryPolicies.js';
 import { schemaIssues } from './schemaIssues.js';
 import {
   isAccessAllowed,
@@ -216,7 +217,7 @@ export async function validateAndResolveCommand(
       ],
     };
   }
-  const lookup = registry.findCommand(
+  const lookup = findManifestCommand(
     serviceResolved.name,
     manifest,
     commandName,

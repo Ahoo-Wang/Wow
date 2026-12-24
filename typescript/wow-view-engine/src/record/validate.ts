@@ -33,6 +33,7 @@ import {
   isFilterLeaf,
   isPlainObject,
   issue,
+  safeText,
   validateDataConfigBase,
   walkFilter,
   type FieldKindRegistry,
@@ -82,7 +83,7 @@ export function validateRecord(
   if (!capability.layouts.includes(config.layout))
     issues.push(
       issue('record.layout.unsupported', ['layout'], {
-        layout: String(config.layout),
+        layout: safeText(config.layout),
       }),
     );
 
@@ -218,7 +219,6 @@ function validateSort(
       issues.push(
         issue('record.sort.direction-invalid', ['sort', index, 'direction'], {
           field: sort.field,
-          direction: String(sort.direction),
         }),
       );
 
@@ -276,7 +276,7 @@ function validateColumns(
           ['table', 'columns', index, 'pinned'],
           {
             field: column.field,
-            pinned: String(column.pinned),
+            pinned: safeText(column.pinned),
           },
         ),
       );
@@ -298,7 +298,7 @@ function validateColumns(
         issue(
           'record.column.width-invalid',
           ['table', 'columns', index, 'width'],
-          { field: column.field, width: String(column.width) },
+          { field: column.field, width: safeText(column.width) },
         ),
       );
 
@@ -313,7 +313,7 @@ function validateColumns(
         issue(
           'record.column.hidden-invalid',
           ['table', 'columns', index, 'hidden'],
-          { field: column.field, hidden: String(column.hidden) },
+          { field: column.field, hidden: safeText(column.hidden) },
         ),
       );
 

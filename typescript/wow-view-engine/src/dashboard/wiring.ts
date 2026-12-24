@@ -32,8 +32,14 @@ import {
   type FieldReference,
   type OwnedView,
   type PanelBinding,
+  overlaid,
   without,
 } from '../model/index.js';
+import {
+  matchCompatibleField,
+  sameEntityReference,
+} from '../model/fieldMatch.js';
+export { sameEntityReference } from '../model/fieldMatch.js';
 import { searchFieldOf } from '../filter/index.js';
 import { FILTER_TYPE_OPERATOR, filtersOf } from './filters.js';
 import { bindingsOf, clicksFilter, isViewPanel } from './panels.js';
@@ -68,19 +74,6 @@ export type PanelFields = (
 export type FilterReach =
   | { wired: true; field: string; auto: boolean }
   | { wired: false; why: 'no-field' | 'unwired' };
-
-/** Whether two aggregate references name the exact same `contextName.aggregateName` entity. */
-export function sameEntityReference(
-  a: FieldReference | undefined,
-  b: FieldReference | undefined,
-): boolean {
-  return (
-    a !== undefined &&
-    b !== undefined &&
-    a.contextName === b.contextName &&
-    a.aggregateName === b.aggregateName
-  );
-}
 
 function canWire(
   field: Pick<DashboardField, 'kind'>,
@@ -336,10 +329,11 @@ export function autoBindings(
 /**
  * The field auto-connect wires a filter through on a panel: prioritizes a
  * field sharing a matching `FieldReference` (`contextName.aggregateName` for
- * cross-entity wiring), then falls back to the first of `names` the
- * view has a field of the filter's type by. A search filter is the exception:
- * a search field's name is a handle, not a path, so it wires to the view's
- * search box.
+ * cross-entity wiring), disambiguating multiple fields of the same reference by
+ * `names` and leaving ambiguous multi-reference panels unwired, then falls
+ * back to the first of `names` the view has a field of the filter's type by. A
+ * search filter is the exception: a search field's name is a handle, not a
+ * path, so it wires to the view's search box.
  */
 function autoField(
   filter: DashboardField,
@@ -351,17 +345,8 @@ function autoField(
     const search = searchFieldOf(fields);
     return search && canWire(filter, search) ? search : undefined;
   }
-  if (references.length > 0) {
-    const byReference = fields.find(
-      field =>
-        canWire(filter, field) &&
-        references.some(ref => sameEntityReference(ref, field.reference)),
-    );
-    if (byReference) return byReference;
-  }
-  return names
-    .map(name => fields.find(field => field.name === name))
-    .find(field => field !== undefined && canWire(filter, field));
+  return matchCompatibleField(wireableFields(filter, fields), names, references)
+    ?.field;
 }
 
 /** References held by fields already wired to `name` on the board. */
@@ -417,9 +402,17 @@ function wire(
   panelField: string,
   auto: boolean,
 ): DashboardViewPanel {
-  const binding: PanelBinding = auto
-    ? { dashboardField: name, panelField, auto: true }
-    : { dashboardField: name, panelField };
+  const existing = bindingsOf(panel).find(
+    entry => entry.dashboardField === name,
+  );
+  const binding: PanelBinding = overlaid(
+    existing ?? { dashboardField: name, panelField },
+    {
+      dashboardField: name,
+      panelField,
+      auto: auto ? true : undefined,
+    },
+  );
   return {
     ...panel,
     bindings: [

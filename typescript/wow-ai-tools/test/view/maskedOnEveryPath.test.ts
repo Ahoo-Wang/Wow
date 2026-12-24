@@ -35,28 +35,21 @@ import {
   createViewToolRegistry,
 } from '../../src/view/index.js';
 import { laneIsSensitive } from '../../src/view/inspectRecord.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 import { stableFingerprint } from '../../src/core/fingerprint.js';
+import { collectDefinitionFields } from '../../src/view/definitionFields.js';
+import { isWithheldIn } from '../../src/view/lookupModes.js';
 import {
-  qualifiedFields,
+  isSensitiveFieldName,
   REDACTED_VALUE,
   redactObjectFields,
-  redactRecordCells,
 } from '../../src/view/redact.js';
+import { withheldPaths } from '../../src/view/withheldConditions.js';
 import { resolveJsonText, toToolJson } from '../../src/view/text.js';
 
-const FIELDS = new Map<string, FieldDefinition>([
-  [
-    'items.cost',
-    {
-      name: 'items.cost',
-      label: 'Cost',
-      kind: 'number',
-      sensitivity: { level: 'confidential' },
-    } as FieldDefinition,
-  ],
-]);
+const WITHHOLDS_COST = (path: string) =>
+  path === 'items.cost' || isSensitiveFieldName(path);
 
 const ROW = {
   id: 'o1',
@@ -78,11 +71,8 @@ function leaks(value: unknown): unknown[] {
 }
 
 describe('a record’s sensitive values are masked inside arrays and nested objects', () => {
-  it.each([
-    ['redactObjectFields', () => redactObjectFields(ROW, FIELDS)],
-    ['redactRecordCells', () => redactRecordCells(ROW, FIELDS)],
-  ])('%s masks them at any depth', (_n, redact) => {
-    const out = redact() as {
+  it('redactObjectFields masks them at any depth', () => {
+    const out = redactObjectFields(ROW, WITHHOLDS_COST) as {
       items: { sku: string; cost: unknown; apiToken?: unknown }[];
       meta: { region: string; secret: unknown };
       tags: string[];
@@ -102,7 +92,7 @@ describe('a record’s sensitive values are masked inside arrays and nested obje
     const row = JSON.parse(
       '{"__proto__": {"password": "pw"}, "id": "o1"}',
     ) as Record<string, unknown>;
-    const out = redactObjectFields(row, FIELDS);
+    const out = redactObjectFields(row, WITHHOLDS_COST);
     expect(Object.keys(out)).toEqual(['__proto__', 'id']);
     expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
     expect(JSON.stringify(out)).toBe(
@@ -175,7 +165,7 @@ describe('chart insights never show a sensitive field', () => {
     const runtime = (await engine.open(
       'system:orders:byWh',
     )) as AnalysisViewRuntime;
-    await waitForRuntimeQuery(runtime, () => runtime.apply(), {
+    await waitForRuntimeQueryOutcome(runtime, () => runtime.apply(), {
       signal: new AbortController().signal,
     });
     const registry = createViewToolRegistry();
@@ -227,7 +217,7 @@ describe('chart insights never show a sensitive field', () => {
 
 describe('a record view’s element fields and summaries are masked', () => {
   it('reads an element field by its path under its array', () => {
-    const fields = qualifiedFields([
+    const elementFields: FieldDefinition[] = [
       {
         name: 'items',
         label: 'Items',
@@ -242,13 +232,44 @@ describe('a record view’s element fields and summaries are masked', () => {
           { name: 'sku', label: 'SKU', kind: 'string' },
         ],
       } as FieldDefinition,
-    ]);
+    ];
+    const fields = collectDefinitionFields(elementFields);
     expect([...fields.keys()]).toEqual(['items', 'items.cost', 'items.sku']);
-    const out = redactRecordCells(
+    const withholds = withheldPaths({
+      ...ordersDefinition(),
+      fields: elementFields,
+    });
+    const out = redactObjectFields(
       { items: [{ sku: 'a', cost: 424242 }] },
-      fields,
+      withholds,
     );
     expect(out).toEqual({ items: [{ sku: 'a', cost: REDACTED_VALUE }] });
+  });
+
+  it('withholds a duplicate path whether the sensitive declaration comes first or last', () => {
+    const confidential: FieldDefinition = {
+      name: 'cost',
+      label: 'Cost',
+      kind: 'number',
+      sensitivity: { level: 'confidential', comparable: false },
+    };
+    const plain: FieldDefinition = {
+      name: 'cost',
+      label: 'Cost',
+      kind: 'number',
+    };
+    const firstSensitive = {
+      ...ordersDefinition(),
+      fields: [confidential, plain],
+    };
+    const lastSensitive = {
+      ...ordersDefinition(),
+      fields: [plain, confidential],
+    };
+    expect(isWithheldIn(firstSensitive, plain)).toBe(true);
+    expect(withheldPaths(firstSensitive)('cost')).toBe(true);
+    expect(isWithheldIn(lastSensitive, plain)).toBe(true);
+    expect(withheldPaths(lastSensitive)('cost')).toBe(true);
   });
 
   it('masks the summary of a sensitive field in view_inspect', async () => {
@@ -289,7 +310,7 @@ describe('a record view’s element fields and summaries are masked', () => {
     const runtime = (await engine.open(
       'system:orders:all',
     )) as RecordViewRuntime;
-    await waitForRuntimeQuery(runtime, () => runtime.apply(), {
+    await waitForRuntimeQueryOutcome(runtime, () => runtime.apply(), {
       signal: new AbortController().signal,
     });
     const registry = createViewToolRegistry();
@@ -318,7 +339,7 @@ describe('the record redactor’s bounds', () => {
   it('masks inside an array of arrays and keeps an absent value as null', () => {
     const out = redactObjectFields(
       { grid: [[{ password: 'pw-9', ok: 1 }]], gone: undefined },
-      new Map(),
+      isSensitiveFieldName,
     );
     expect(out).toEqual({
       grid: [[{ password: REDACTED_VALUE, ok: 1 }]],
@@ -330,7 +351,7 @@ describe('the record redactor’s bounds', () => {
     let deep: Record<string, unknown> = { leaf: 'x' };
     for (let i = 0; i < 40; i += 1) deep = { next: deep };
     const out = JSON.stringify(
-      redactObjectFields({ secret: 'pw-0', deep }, new Map()),
+      redactObjectFields({ secret: 'pw-0', deep }, isSensitiveFieldName),
     );
     expect(out).toContain('[depth_limit]');
     expect(out).not.toContain('pw-0');
@@ -338,24 +359,14 @@ describe('the record redactor’s bounds', () => {
 });
 
 describe('a kanban over a sensitive lane field shows no lane', () => {
-  const fields = new Map<string, FieldDefinition>([
-    [
-      'status',
-      {
-        name: 'status',
-        label: 'Status',
-        kind: 'string',
-        sensitivity: { level: 'pii', comparable: false },
-      } as FieldDefinition,
-    ],
-  ]);
+  const withholdsStatus = (path: string) => path === 'status';
 
   it.each([
     ['status', true],
     ['warehouse', false],
     [undefined, false],
   ])('lane field %s is sensitive: %s', (laneField, sensitive) => {
-    expect(laneIsSensitive(laneField, fields)).toBe(sensitive);
+    expect(laneIsSensitive(laneField, withholdsStatus)).toBe(sensitive);
   });
 });
 
@@ -411,7 +422,7 @@ describe('the tools lay out no kanban by a field sensitive by its name', () => {
     const runtime = (await engine.open(
       'system:orders:all',
     )) as RecordViewRuntime;
-    await waitForRuntimeQuery(runtime, () => runtime.apply(), {
+    await waitForRuntimeQueryOutcome(runtime, () => runtime.apply(), {
       signal: new AbortController().signal,
     });
     const registry = createViewToolRegistry();
@@ -542,8 +553,8 @@ describe('the redactor’s depth bound and a field’s whole-path pattern', () =
   it('keeps a leaf at the bound and stops at a deeper object', () => {
     let leafDeep: Record<string, unknown> = { leaf: 'kept' };
     for (let i = 0; i < 23; i += 1) leafDeep = { n: leafDeep };
-    expect(JSON.stringify(redactObjectFields(leafDeep, new Map()))).toContain(
-      '"leaf":"kept"',
-    );
+    expect(
+      JSON.stringify(redactObjectFields(leafDeep, isSensitiveFieldName)),
+    ).toContain('"leaf":"kept"');
   });
 });

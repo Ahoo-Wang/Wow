@@ -49,6 +49,7 @@ import {
 import { enrichClientError, suggestClosestNames } from './errorHints.js';
 import { readOptions } from './readOptions.js';
 import { redactToolValue } from './redact.js';
+import { findManifestRoute } from './registryPolicies.js';
 import {
   failRoute,
   normalizeRouteName,
@@ -221,7 +222,7 @@ export function createWowServiceRouteTool(
         'No manifest is configured for this service; do not retry.',
       );
     }
-    const found = registry.findRoute(
+    const found = findManifestRoute(
       serviceResolved.name,
       manifest,
       normalizedContext,

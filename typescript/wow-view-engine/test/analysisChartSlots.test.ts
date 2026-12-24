@@ -20,6 +20,7 @@ import type {
   ChartType,
 } from '../src/index.js';
 import { comboMark } from '../src/analysis/familySlots.js';
+import { withStagesFrom } from '../src/analysis/chartOptions.js';
 import { leadMetric, switchChartType } from '../src/analysis/chartSwitch.js';
 import { validateChart } from '../src/analysis/validateChart.js';
 import { analysisKernelConfig } from './fixtures/analysis.js';
@@ -556,6 +557,58 @@ describe('fitChartSlots', () => {
     expect(
       fitChartSlots(twice, [WAREHOUSE], [COUNT]).funnel?.stages,
     ).toMatchObject({ order: ['CN', 'JP'] });
+  });
+
+  it('clears a funnel stage order when its stage dimension is replaced, so old stages never draw as 0', () => {
+    const status: AnalysisGroup = {
+      type: AggregationGroupType.TERMS,
+      field: 'status',
+      alias: 'status',
+    };
+    const staged: ChartSpec = {
+      type: 'funnel',
+      funnel: {
+        stages: {
+          from: 'group',
+          category: 'status',
+          value: 'orders',
+          order: ['NEW', 'PAID'],
+          cumulative: true,
+        },
+        orientation: 'horizontal',
+      },
+    };
+    // Adding a second dimension while `status` stays keeps the order.
+    const withSecond = fitChartSlots(staged, [status, WAREHOUSE], [COUNT]);
+    expect(withSecond.funnel?.stages).toEqual({
+      from: 'group',
+      category: 'status',
+      value: 'orders',
+      order: ['NEW', 'PAID'],
+      cumulative: true,
+    });
+    // Removing `status` replaces the stage dimension with `wh`: the old order
+    // goes so `withStagesFrom` can fill from the new dimension's rows.
+    const replaced = fitChartSlots(withSecond, [WAREHOUSE], [COUNT]);
+    expect(replaced.funnel).toEqual({
+      stages: {
+        from: 'group',
+        category: 'wh',
+        value: 'orders',
+        order: [],
+        cumulative: true,
+      },
+      orientation: 'horizontal',
+    });
+    expect(
+      withStagesFrom(replaced, [
+        { wh: 'SH', orders: 7 },
+        { wh: 'BJ', orders: 3 },
+      ]).funnel?.stages,
+    ).toMatchObject({
+      category: 'wh',
+      order: ['SH', 'BJ'],
+    });
   });
 
   it('carries every other family over untouched', () => {

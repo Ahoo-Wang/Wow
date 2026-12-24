@@ -17,7 +17,6 @@ import type {
   ToolJsonObject,
   ToolSchemaObject,
   WowTool,
-  WowToolErrorCode,
 } from '../core/contract.js';
 import type {
   ActionInput,
@@ -171,13 +170,6 @@ async function runResolvedActionPlan(
       );
     }
     if (!result.ok) {
-      const codeMap: Record<typeof result.code, WowToolErrorCode> = {
-        not_found: 'not_found',
-        disabled: 'disabled',
-        refused: 'refused',
-        failed: 'failed',
-        outcome_unknown: 'outcome_unknown',
-      };
       const hintMap: Record<typeof result.code, string> = {
         not_found:
           'Call view_inspect(include: ["actions"]) to verify the actionId and place before retrying.',
@@ -189,7 +181,7 @@ async function runResolvedActionPlan(
           'Action execution failed; inspect the error message and refresh view state via view_inspect before retrying.',
         outcome_unknown: CHECK_UNKNOWN_HINT,
       };
-      return toolError(codeMap[result.code], result.message, {
+      return toolError(result.code, result.message, {
         hint: hintMap[result.code],
       });
     }

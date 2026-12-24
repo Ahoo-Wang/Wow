@@ -168,8 +168,56 @@ describe('five numbers (D41)', () => {
       expression: amount,
       percentile: 90,
     };
+    const five: AnalysisMetric = {
+      type: AggregationMetricType.PERCENTILE,
+      alias: 'amount_p5',
+      expression: amount,
+      percentile: 5,
+    };
+    const ninetyFive: AnalysisMetric = {
+      type: AggregationMetricType.PERCENTILE,
+      alias: 'amount_p95',
+      expression: amount,
+      percentile: 95,
+    };
+    // 25, 50 and 75 make the box whenever all three are present (#10780).
     expect(fiveNumberSets([...FIVE, ninety])[0]).toMatchObject({
       q1: 'amount_p25',
+      median: 'amount_p50',
+      q3: 'amount_p75',
+    });
+    expect(fiveNumberSets([five, ...FIVE, ninetyFive])[0]).toMatchObject({
+      q1: 'amount_p25',
+      median: 'amount_p50',
+      q3: 'amount_p75',
+    });
+    // Starting from P95 and completing the box still builds a P25–P75 box.
+    const completed = fiveNumberMetrics(ninetyFive, [ninetyFive.alias])!;
+    expect(fiveNumberSets([ninetyFive, ...completed])[0]).toEqual({
+      low: 'amount_min_1',
+      q1: 'amount_p25_1',
+      median: 'amount_p50_1',
+      q3: 'amount_p75_1',
+      high: 'amount_max_1',
+    });
+    // Without all three of 25, 50 and 75, lowest and highest percentiles form the box.
+    const p10: AnalysisMetric = {
+      type: AggregationMetricType.PERCENTILE,
+      alias: 'amount_p10',
+      expression: amount,
+      percentile: 10,
+    };
+    expect(
+      fiveNumberSets([FIVE[0]!, p10, FIVE[2]!, ninety, FIVE[4]!])[0],
+    ).toMatchObject({
+      q1: 'amount_p10',
+      median: 'amount_p50',
+      q3: 'amount_p90',
+    });
+    expect(
+      fiveNumberSets([FIVE[0]!, p10, FIVE[1]!, FIVE[2]!, ninety, FIVE[4]!])[0],
+    ).toMatchObject({
+      q1: 'amount_p10',
       median: 'amount_p50',
       q3: 'amount_p90',
     });
@@ -304,6 +352,71 @@ describe('the boxplot', () => {
       two,
     );
     expect(chosen.boxplot?.median).toBe('hours_p50');
+    // A drawn box keeps its chosen five as long as isFiveNumberSet accepts them,
+    // even when other percentiles (including 25/50/75 or 95) are added (#10780).
+    const p10: AnalysisMetric = {
+      type: AggregationMetricType.PERCENTILE,
+      alias: 'amount_p10',
+      expression: amount,
+      percentile: 10,
+    };
+    const p90: AnalysisMetric = {
+      type: AggregationMetricType.PERCENTILE,
+      alias: 'amount_p90',
+      expression: amount,
+      percentile: 90,
+    };
+    const p95: AnalysisMetric = {
+      type: AggregationMetricType.PERCENTILE,
+      alias: 'amount_p95',
+      expression: amount,
+      percentile: 95,
+    };
+    const customBox = {
+      low: 'amount_min',
+      q1: 'amount_p10',
+      median: 'amount_p50',
+      q3: 'amount_p90',
+      high: 'amount_max',
+    };
+    expect(
+      fitChartSlots(
+        { type: 'boxplot', boxplot: { category: 'warehouse', ...BOX } },
+        [WAREHOUSE],
+        [...FIVE, p95],
+      ).boxplot,
+    ).toEqual({ category: 'warehouse', ...BOX });
+    expect(
+      fitChartSlots(
+        { type: 'boxplot', boxplot: { category: 'warehouse', ...customBox } },
+        [WAREHOUSE],
+        [...FIVE, p10, p90, p95],
+      ).boxplot,
+    ).toEqual({ category: 'warehouse', ...customBox });
+    // Category updates without leaking the stale category when keeping a chosen box.
+    expect(
+      fitChartSlots(
+        { type: 'boxplot', boxplot: { category: 'warehouse', ...customBox } },
+        [DAY],
+        [...FIVE, p10, p90],
+      ).boxplot,
+    ).toEqual({ category: 'day', ...customBox });
+    // A chosen box whose metric becomes a moment or is removed is replaced.
+    expect(
+      fitChartSlots(
+        { type: 'boxplot', boxplot: { category: 'warehouse', ...customBox } },
+        [WAREHOUSE],
+        [...FIVE, p10, p90],
+        new Set(['amount_p90']),
+      ).boxplot,
+    ).toEqual({ category: 'warehouse', ...BOX });
+    expect(
+      fitChartSlots(
+        { type: 'boxplot', boxplot: { category: 'warehouse', ...customBox } },
+        [WAREHOUSE],
+        [...FIVE, p10],
+      ).boxplot,
+    ).toEqual({ category: 'warehouse', ...BOX });
     // No set: empty slots, which validation names.
     expect(
       fitChartSlots({ type: 'boxplot' }, [WAREHOUSE], [COUNT]).boxplot,

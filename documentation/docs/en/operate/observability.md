@@ -94,6 +94,7 @@ The spans carry the context, aggregate, tenant, command and subscription as attr
 | `wow.query.duration` | Timer | A query, from its admission to its end |
 | `wow.query.limit.current` | Gauge | A store's current bound on concurrent queries |
 | `wow.subscription.offset.gaps` | Counter | Offset gaps on another context's topic ([Kafka](./kafka#reading-other-contexts-streams)) |
+| `wow.subscription.trimmed.starts` | Counter | Partitions of a topic whose first read started past records already deleted, no offset gap ([Kafka](./kafka#reading-other-contexts-streams)) |
 
 The sampled gauges, the parked entries and the subscriptions' positions, come from the same sample as the health, every `wow.node.sample-interval` (10 s).
 

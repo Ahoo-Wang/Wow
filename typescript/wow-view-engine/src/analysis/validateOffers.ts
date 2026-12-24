@@ -22,7 +22,7 @@ import {
   type IssuePath,
   AggregationGroupTypes,
 } from '../model/index.js';
-import { issue } from '../filter/index.js';
+import { issue, safeText } from '../filter/index.js';
 
 /**
  * What each field of an analysis capability offers, held to the fields it
@@ -88,7 +88,7 @@ function fieldIssues(
         issue(
           'definition.analysis.date-part-unknown',
           [...at, 'dateParts', index],
-          { field: entry.field, value: String(part) },
+          { field: entry.field, value: safeText(part) },
         ),
       );
   });

@@ -803,4 +803,466 @@ describe('a board that names a panel field by an alias', () => {
       bindings: [{ panelField: 'total' }],
     });
   });
+
+  it('renames nested names below a renamed array in panel bindings and clicks (#10666)', () => {
+    const panel = {
+      id: 'a',
+      kind: 'view',
+      instanceId: 'orders-list',
+      layout: { x: 0, y: 0, w: 8, h: 4 },
+      bindings: [{ dashboardField: 'sku', panelField: 'lines.sku' }],
+      click: {
+        kind: 'url',
+        url: '/orders?sku={{ lines.sku }}',
+      },
+    } as unknown as DashboardPanel;
+    const config = dashboardConfig({ panels: [panel] });
+    const next = withCanonicalPanelFields(
+      config,
+      () => ({ lines: 'items' }),
+      view => view,
+    );
+    expect(next.panels[0]).toMatchObject({
+      bindings: [{ dashboardField: 'sku', panelField: 'items.sku' }],
+      click: { url: '/orders?sku={{ items.sku }}' },
+    });
+  });
+});
+
+describe('renamed fields across every config and definition member (#10666)', () => {
+  it('renames kanban.lane, elementMatch predicates, expanded element filters, and names below renamed arrays', () => {
+    const renamed = {
+      state: 'status',
+      lines: 'items',
+      'items.code': 'items.sku',
+    };
+    const eqA1 = {
+      field: 'lines.code',
+      operator: FilterOperator.EQ,
+      value: 'A1',
+    };
+    const eqSku = {
+      field: 'items.sku',
+      operator: FilterOperator.EQ,
+      value: 'A1',
+    };
+    const record = withCanonicalNames(
+      recordConfig({
+        layout: 'kanban',
+        kanban: { lane: 'state', hidden: ['cancelled'] },
+        filter: {
+          op: 'and',
+          children: [
+            {
+              field: 'lines',
+              operator: FilterOperator.ELEMENT_MATCH,
+              value: { op: 'and', children: [eqA1] },
+            },
+          ],
+        },
+      }),
+      renamed,
+    );
+    expect(record.kanban).toEqual({ lane: 'status', hidden: ['cancelled'] });
+    expect(record.filter).toEqual({
+      op: 'and',
+      children: [
+        {
+          field: 'items',
+          operator: FilterOperator.ELEMENT_MATCH,
+          value: { op: 'and', children: [eqSku] },
+        },
+      ],
+    });
+
+    const analysis = withCanonicalNames(
+      analysisConfig({
+        elements: [{ path: 'lines', filter: { op: 'and', children: [eqA1] } }],
+        groups: [
+          {
+            alias: 'sku',
+            type: AggregationGroupType.TERMS,
+            field: 'lines.code',
+          },
+        ],
+        metrics: [
+          {
+            alias: 'cnt',
+            type: AggregationMetricType.COUNT,
+            filter: {
+              op: 'and',
+              children: [
+                {
+                  field: 'lines.sku',
+                  operator: FilterOperator.EQ,
+                  value: 'A1',
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      renamed,
+    );
+    expect(analysis.elements).toEqual([
+      { path: 'items', filter: { op: 'and', children: [eqSku] } },
+    ]);
+    expect(analysis.groups[0]).toMatchObject({ field: 'items.sku' });
+    expect(analysis.metrics[0]).toMatchObject({
+      filter: { children: [{ field: 'items.sku' }] },
+    });
+  });
+
+  it('renames record.rowName, record.defaults.kanban.lane, and names below a renamed object', () => {
+    const declared = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields,
+        {
+          name: 'oldShipping.city',
+          label: 'City',
+          kind: 'string',
+          sortable: true,
+        },
+      ],
+      record: {
+        rowKey: 'id',
+        rowName: 'oldShipping.city',
+        paging: 'paged',
+        layouts: ['table', 'kanban'],
+        defaults: { kanban: { lane: 'amount' } },
+      },
+    });
+    const base = renamedDescriptor();
+    const descriptor: QueryModelDescriptor = {
+      ...base,
+      fields: [
+        ...base.fields,
+        { ...describedField('shipping'), aliases: ['oldShipping'] },
+        describedField('shipping.city'),
+      ],
+    };
+    const { definition, findings } = narrowDefinition(
+      declared,
+      descriptor,
+      builtinFieldKindRegistry,
+    );
+
+    const city = definition.fields.find(
+      field => field.name === 'shipping.city',
+    );
+    expect(city).toBeDefined();
+    expect(city?.sortable).toBe(true);
+    expect(city?.operators).toBeUndefined();
+    expect(definition.record?.rowName).toBe('shipping.city');
+    expect(definition.record?.defaults?.kanban).toEqual({ lane: 'total' });
+    expect(definition.narrowing?.renamed).toEqual({
+      amount: 'total',
+      'oldShipping.city': 'shipping.city',
+    });
+    expect(findings.map(found => found.code)).toEqual([
+      'capability.field.alias',
+      'capability.field.alias',
+    ]);
+  });
+
+  it('renames a nested element path by its full path and writes it back relative', () => {
+    const declared = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields,
+        {
+          name: 'orders',
+          label: 'Orders',
+          kind: 'elementMatch',
+          elements: [
+            {
+              name: 'lines',
+              label: 'Lines',
+              kind: 'elementMatch',
+              elements: [{ name: 'code', label: 'Code', kind: 'string' }],
+            },
+          ],
+        },
+      ],
+      analysis: {
+        count: true,
+        fields: [],
+        elements: [
+          { path: 'orders', aggregations: [] },
+          {
+            path: 'lines',
+            aggregations: [
+              {
+                field: 'code',
+                groups: [AggregationGroupType.TERMS],
+                functions: [],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const base = ordersDescriptor();
+    const descriptor: QueryModelDescriptor = {
+      ...base,
+      fields: [
+        ...base.fields,
+        describedField('orders'),
+        {
+          ...describedField('orders.items', { scope: 'orders' }),
+          aliases: ['orders.lines'],
+        },
+        {
+          ...describedField('orders.items.sku', { scope: 'orders.items' }),
+          aliases: ['orders.items.code'],
+        },
+      ],
+      elements: [
+        { path: 'orders', filter: true, aggregate: true },
+        { path: 'orders.items', filter: true, aggregate: true },
+      ],
+    };
+    const { definition } = narrowDefinition(
+      declared,
+      descriptor,
+      builtinFieldKindRegistry,
+    );
+    expect(definition.analysis?.elements).toEqual([
+      { path: 'orders', aggregations: [] },
+      {
+        path: 'items',
+        aggregations: [
+          { field: 'sku', groups: [AggregationGroupType.TERMS], functions: [] },
+        ],
+      },
+    ]);
+
+    const config = withCanonicalNames(
+      analysisConfig({
+        elements: [
+          { path: 'orders' },
+          {
+            path: 'lines',
+            filter: {
+              op: 'and',
+              children: [
+                {
+                  field: 'orders.lines.code',
+                  operator: FilterOperator.EQ,
+                  value: 'X',
+                },
+              ],
+            },
+          },
+        ],
+        groups: [
+          {
+            alias: 'sku',
+            type: AggregationGroupType.TERMS,
+            field: 'orders.lines.code',
+          },
+        ],
+      }),
+      definition.narrowing?.renamed ?? {},
+    );
+    expect(config.elements).toEqual([
+      { path: 'orders' },
+      {
+        path: 'items',
+        filter: {
+          op: 'and',
+          children: [
+            {
+              field: 'orders.items.sku',
+              operator: FilterOperator.EQ,
+              value: 'X',
+            },
+          ],
+        },
+      },
+    ]);
+    expect(config.groups[0]).toMatchObject({ field: 'orders.items.sku' });
+  });
+
+  it('opens a kanban by a renamed lane and an element match on a renamed field, runs them, and stays clean', async () => {
+    const declared = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields.map(field =>
+          field.name === 'status'
+            ? {
+                ...field,
+                name: 'state',
+                kind: 'enum' as const,
+                options: [
+                  { value: 'open', label: 'Open' },
+                  { value: 'closed', label: 'Closed' },
+                ],
+              }
+            : field,
+        ),
+        {
+          name: 'lines',
+          label: 'Lines',
+          kind: 'elementMatch',
+          elements: [{ name: 'sku', label: 'SKU', kind: 'string' }],
+        },
+      ],
+      record: { rowKey: 'id', paging: 'paged', layouts: ['table', 'kanban'] },
+    });
+    const base = ordersDescriptor();
+    const descriptor: QueryModelDescriptor = {
+      ...base,
+      fields: [
+        ...base.fields.map(field =>
+          field.path === 'status' ? { ...field, aliases: ['state'] } : field,
+        ),
+        { ...describedField('items'), aliases: ['lines'] },
+        describedField('items.sku', { scope: 'items' }),
+      ],
+      elements: [{ path: 'items', filter: true, aggregate: true }],
+    };
+    const instances: ViewInstance[] = [
+      {
+        id: 'by-lane',
+        definitionId: 'orders',
+        title: 'By lane',
+        scope: 'personal',
+        revision: '1',
+        config: recordConfig({
+          layout: 'kanban',
+          kanban: { lane: 'state' },
+          table: { columns: [{ field: 'id' }, { field: 'state' }] },
+        }),
+      },
+      {
+        id: 'by-line',
+        definitionId: 'orders',
+        title: 'By line',
+        scope: 'personal',
+        revision: '1',
+        config: recordConfig({
+          filter: {
+            op: 'and',
+            children: [
+              {
+                field: 'lines',
+                operator: FilterOperator.ELEMENT_MATCH,
+                value: {
+                  op: 'and',
+                  children: [
+                    {
+                      field: 'lines.sku',
+                      operator: FilterOperator.EQ,
+                      value: 'SKU-1',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        }),
+      },
+    ];
+    const paged = vi.fn(() =>
+      Promise.resolve({ total: 0, exact: true, list: [] }),
+    );
+    const engine = new ViewEngine({
+      resources: resourcesOf([declared], () =>
+        testSource({
+          paged,
+          describe: () => Promise.resolve(read(descriptor)),
+        }),
+      ),
+      store: new MemoryViewStore({ instances }),
+    });
+
+    const kanbanRuntime = await engine.open('by-lane');
+    await nextTask();
+    const kanbanState = kanbanRuntime.getSnapshot();
+    expect(kanbanState.issues).toEqual([]);
+    expect(kanbanState.dirty).toBe(false);
+    expect(kanbanState.draft).toMatchObject({ kanban: { lane: 'status' } });
+    expect(paged).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filter: expect.objectContaining({
+          field: 'status',
+          op: FilterOperator.IN,
+          values: ['open'],
+        }),
+      }),
+      { signal: expect.any(AbortSignal) },
+    );
+
+    paged.mockClear();
+    const elementRuntime = await engine.open('by-line');
+    await nextTask();
+    const elementState = elementRuntime.getSnapshot();
+    expect(elementState.issues).toEqual([]);
+    expect(elementState.dirty).toBe(false);
+    expect(paged).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filter: {
+          field: 'items',
+          op: FilterOperator.ELEMENT_MATCH,
+          predicate: { field: 'sku', op: FilterOperator.EQ, value: 'SKU-1' },
+        },
+      }),
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it('picks the longest renamed prefix, respects segment boundaries, and resolves renamed dynamic patterns', () => {
+    const config = withCanonicalNames(
+      recordConfig({
+        table: {
+          columns: [
+            { field: 'a.b.c' },
+            { field: 'a.d' },
+            { field: 'lineItems.sku' },
+            { field: 'toString' },
+          ],
+        },
+      }),
+      { a: 'x', 'a.b': 'y', line: 'item' },
+    );
+    expect(config.table.columns.map(column => column.field)).toEqual([
+      'y.c',
+      'x.d',
+      'lineItems.sku',
+      'toString',
+    ]);
+
+    const declared = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields,
+        { name: 'oldTags.color', label: 'Color', kind: 'string' },
+      ],
+    });
+    const base = ordersDescriptor();
+    const descriptor: QueryModelDescriptor = {
+      ...base,
+      fields: [
+        ...base.fields,
+        { ...describedField('tags'), aliases: ['oldTags'] },
+      ],
+      dynamic: [
+        {
+          pattern: 'tags.{key}',
+          types: ['string' as never],
+          kind: 'scalar' as never,
+          nullable: false,
+          filter: { operators: [FilterOperator.EQ] },
+          sort: { paged: false, cursor: false },
+        },
+      ],
+    };
+    const { definition } = narrowDefinition(
+      declared,
+      descriptor,
+      builtinFieldKindRegistry,
+    );
+    expect(definition.fields.map(field => field.name)).toContain('tags.color');
+    expect(definition.narrowing?.renamed).toEqual({
+      'oldTags.color': 'tags.color',
+    });
+  });
 });

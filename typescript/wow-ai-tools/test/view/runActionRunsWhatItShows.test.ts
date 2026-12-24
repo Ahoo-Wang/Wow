@@ -40,7 +40,7 @@ import {
 import type { WorkbenchActionProvider } from '../../src/view/types.js';
 import { createViewRunActionTool } from '../../src/view/runAction.js';
 import type { ToolLocale } from '../../src/view/titles.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { ordersDefinition } from '../fixtures.js';
 
 const ROWS = [
@@ -99,7 +99,7 @@ async function setup(
     store: new MemoryViewStore(),
   });
   const runtime = (await engine.open('system:orders:all')) as RecordViewRuntime;
-  await waitForRuntimeQuery(runtime, () => runtime.apply(), {
+  await waitForRuntimeQueryOutcome(runtime, () => runtime.apply(), {
     signal: new AbortController().signal,
   });
   const registry = createViewToolRegistry();
@@ -976,7 +976,7 @@ describe('view_run_action runs on the records its prompt was shown over', () => 
     const args = { actionId: 'ship', place: 'bulk', rowKeys: ['o1', 'o2'] };
     await t.ask(args);
     rows = ROWS.map(row => (row.id === 'o1' ? { ...row, ...changed } : row));
-    await waitForRuntimeQuery(t.runtime, () => t.runtime.refresh(), {
+    await waitForRuntimeQueryOutcome(t.runtime, () => t.runtime.refresh(), {
       signal: new AbortController().signal,
     });
     const read = t.runtime.getSnapshot().result?.data;
@@ -1026,9 +1026,13 @@ describe('view_run_action runs on the records its prompt was shown over', () => 
           rows = ROWS.map(each =>
             each.id === 'o2' ? { ...each, amount: 0 } : each,
           );
-          await waitForRuntimeQuery(t.runtime, () => t.runtime.refresh(), {
-            signal: new AbortController().signal,
-          });
+          await waitForRuntimeQueryOutcome(
+            t.runtime,
+            () => t.runtime.refresh(),
+            {
+              signal: new AbortController().signal,
+            },
+          );
         },
       },
     ]);

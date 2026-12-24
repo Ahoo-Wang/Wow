@@ -35,6 +35,7 @@ import {
   isFilterGroup,
   issue,
   mergeFilters,
+  safeText,
   validateFilter,
   validateViewConfigBase,
   type FieldKindRegistry,
@@ -333,7 +334,7 @@ function panelView(
         issue(
           'dashboard.panel.unavailable',
           [...path, 'instanceId'],
-          { instance: String(panel.instanceId) },
+          { instance: safeText(panel.instanceId) },
           'warning',
         ),
       ],

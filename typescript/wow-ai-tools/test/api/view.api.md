@@ -982,7 +982,7 @@ export interface ViewToolRegistry {
     resolveSurface(targetId?: string, kinds?: readonly SurfaceKind[]): SurfaceResolveResult;
     setHostContext(ctx: ToolHostContext): void;
     subscribe(listener: () => void): () => void;
-    syncActionController?(id: string, controller: RecordActionsController | null): void;
+    syncActionController?(id: string, controller: RecordActionsController | null, formId?: string): void;
     updateForm(handle: FormToolHandle): void;
     updateSurface(binding: SurfaceToolBinding): void;
 }

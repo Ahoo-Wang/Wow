@@ -209,6 +209,20 @@ export function isNonBlankString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+/**
+ * Turns an untrusted config value into text for an issue parameter without
+ * throwing on objects that have no primitive conversion (such as
+ * `{ toString: 1, valueOf: 1 }` or `Object.create(null)`).
+ */
+export function safeText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
 /** A finite `number` or a number's exact text: `NumberValue`. */
 export function isNumberValue(value: unknown): value is NumberValue {
   return isFiniteNumber(value) || isExactNumberText(value);

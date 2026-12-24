@@ -14,10 +14,12 @@
 import {
   AggregationExpressionType,
   AggregationFunction,
+  AggregationGroupType,
   AggregationMetricType,
 } from '@ahoo-wang/wow-client/dsl';
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -39,7 +41,12 @@ import {
   en,
   ViewHost,
 } from '../src/ui/workbench.js';
-import { ordersDefinition, resourcesOf, testSource } from './fixtures.js';
+import {
+  ordersDefinition,
+  recordConfig,
+  resourcesOf,
+  testSource,
+} from './fixtures.js';
 
 afterEach(() => {
   cleanup();
@@ -105,6 +112,7 @@ function buildEngine(): ViewEngine {
         name: 'order_id',
         label: '订单号',
         kind: 'string',
+        sortable: true,
         description: '业务唯一订单编号',
       },
       {
@@ -117,6 +125,28 @@ function buildEngine(): ViewEngine {
         name: 'phone',
         label: '联系电话',
         kind: 'string',
+      },
+    ],
+    record: { rowKey: 'order_id', paging: 'paged', layouts: ['table', 'card'] },
+    analysis: {
+      count: true,
+      fields: [
+        {
+          field: 'order_id',
+          groups: [AggregationGroupType.TERMS],
+          functions: [],
+        },
+        { field: 'amount', groups: [], functions: [AggregationFunction.SUM] },
+      ],
+    },
+    views: [
+      {
+        id: 'all',
+        title: '全部记录',
+        config: recordConfig({
+          table: { columns: [{ field: 'order_id' }, { field: 'amount' }] },
+          card: { title: 'order_id', fields: ['amount'] },
+        }),
       },
     ],
     fieldGroups: [
@@ -159,7 +189,19 @@ function buildEngine(): ViewEngine {
         withRichMeta(REFUNDS),
         withRichMeta(LEDGER),
       ],
-      () => testSource(),
+      () =>
+        testSource({
+          paged: vi.fn(() =>
+            Promise.resolve({
+              total: 2,
+              exact: true,
+              list: [
+                { order_id: 'o-1', amount: 10, phone: '13800000001' },
+                { order_id: 'o-2', amount: 20, phone: '13800000002' },
+              ],
+            }),
+          ),
+        }),
     ),
     store: new MemoryViewStore(),
   });
@@ -620,7 +662,19 @@ describe('Data Plaza tagLabels, hiddenTags, Field Guide system-field filtering, 
             ],
           },
         ],
-        () => testSource(),
+        () =>
+          testSource({
+            paged: vi.fn(() =>
+              Promise.resolve({
+                total: 2,
+                exact: true,
+                list: [
+                  { order_id: 'o-1', amount: 10, phone: '13800000001' },
+                  { order_id: 'o-2', amount: 20, phone: '13800000002' },
+                ],
+              }),
+            ),
+          }),
       ),
       store: new MemoryViewStore(),
     });
@@ -758,5 +812,265 @@ describe('Data Plaza tagLabels, hiddenTags, Field Guide system-field filtering, 
         'fve:min-h-[var(--fve-workbench-min-height,36rem)]',
       );
     });
+  });
+});
+
+describe('DatasetWorkbench leave guard and DatasetSwitcher keyboard handling (#10676)', () => {
+  async function dirtyCurrentView(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: /筛选/ }));
+    await user.click(await screen.findByRole('button', { name: '添加' }));
+    const picker = await screen.findByRole('dialog');
+    await user.click(within(picker).getByRole('checkbox', { name: '订单号' }));
+    await user.click(screen.getByRole('button', { name: '完成' }));
+    const valueInput = await screen.findByRole('combobox', {
+      name: '订单号 值',
+    });
+    await user.type(valueInput, 'ORD-42');
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.getByText('已修改')).toBeTruthy();
+      expect(
+        (
+          screen.getByRole('combobox', {
+            name: '订单号 值',
+          }) as HTMLInputElement
+        ).value,
+      ).toBe('ORD-42');
+    });
+  }
+
+  it('asks before switching datasets with unsaved edits, stays on Stay, switches on Leave, and ignores the already-open dataset', async () => {
+    const user = userEvent.setup();
+    const onDatasetChange = vi.fn();
+    const engine = buildEngine();
+
+    render(
+      <ViewHost engine={engine} locale="zh-CN">
+        <DatasetWorkbench
+          datasets={makeDatasetsState([ENGAGEMENT, SALES, REFUNDS, LEDGER])}
+          defaultView="dataset"
+          onDatasetChange={onDatasetChange}
+        />
+      </ViewHost>,
+    );
+
+    expect(
+      (await screen.findByRole('button', { name: /^数据集 / })).textContent,
+    ).toContain('客户跟进活跃宽表');
+
+    // A clean view switches without asking.
+    await user.click(screen.getByRole('button', { name: /^数据集 / }));
+    await user.click(
+      await screen.findByRole('option', { name: /销售与商品全景/ }),
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(onDatasetChange).toHaveBeenCalledTimes(1);
+    expect(onDatasetChange).toHaveBeenLastCalledWith(SALES.id);
+    expect(
+      (await screen.findByRole('button', { name: /^数据集 / })).textContent,
+    ).toContain('销售与商品全景');
+
+    // Make an unsaved edit on the open view.
+    await dirtyCurrentView(user);
+
+    // Picking the dataset that is already open asks nothing and keeps the edit.
+    await user.click(screen.getByRole('button', { name: /^数据集 / }));
+    await user.click(
+      await screen.findByRole('option', { name: /销售与商品全景/ }),
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByText('已修改')).toBeTruthy();
+    expect(
+      (screen.getByRole('combobox', { name: '订单号 值' }) as HTMLInputElement)
+        .value,
+    ).toBe('ORD-42');
+
+    // Picking another dataset brings up the leave dialog; Stay keeps view, edit, and dataset.
+    onDatasetChange.mockClear();
+    await user.click(screen.getByRole('button', { name: /^数据集 / }));
+    await user.click(
+      await screen.findByRole('option', { name: /售后退款归因/ }),
+    );
+    const stayDialog = await screen.findByRole('alertdialog');
+    expect(stayDialog.textContent).toContain('离开这个视图？');
+    expect(onDatasetChange).not.toHaveBeenCalled();
+
+    await user.click(within(stayDialog).getByRole('button', { name: '留下' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    expect(onDatasetChange).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('button', { name: /^数据集 / }).textContent,
+    ).toContain('销售与商品全景');
+    expect(screen.getByText('已修改')).toBeTruthy();
+    expect(
+      (screen.getByRole('combobox', { name: '订单号 值' }) as HTMLInputElement)
+        .value,
+    ).toBe('ORD-42');
+
+    // Leaving opens the other dataset and calls onDatasetChange.
+    await user.click(screen.getByRole('button', { name: /^数据集 / }));
+    await user.click(
+      await screen.findByRole('option', { name: /售后退款归因/ }),
+    );
+    const leaveDialog = await screen.findByRole('alertdialog');
+    await user.click(within(leaveDialog).getByRole('button', { name: '离开' }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /^数据集 / }).textContent,
+      ).toContain('售后退款归因');
+    });
+    expect(onDatasetChange).toHaveBeenCalledTimes(1);
+    expect(onDatasetChange).toHaveBeenLastCalledWith(REFUNDS.id);
+  });
+
+  it('asks before returning to Data Plaza with unsaved edits and keeps view on Stay', async () => {
+    const user = userEvent.setup();
+    const onBackToPlaza = vi.fn();
+    const engine = buildEngine();
+
+    render(
+      <ViewHost engine={engine} locale="zh-CN">
+        <DatasetWorkbench
+          datasets={makeDatasetsState([ENGAGEMENT, SALES])}
+          defaultView="dataset"
+          onBackToPlaza={onBackToPlaza}
+        />
+      </ViewHost>,
+    );
+
+    expect(
+      (await screen.findByRole('button', { name: /^数据集 / })).textContent,
+    ).toContain('客户跟进活跃宽表');
+
+    await dirtyCurrentView(user);
+
+    await user.click(screen.getByRole('button', { name: /数据广场/ }));
+    const stayDialog = await screen.findByRole('alertdialog');
+    expect(stayDialog.textContent).toContain('离开这个视图？');
+    expect(onBackToPlaza).not.toHaveBeenCalled();
+
+    await user.click(within(stayDialog).getByRole('button', { name: '留下' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    expect(onBackToPlaza).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('button', { name: /^数据集 / }).textContent,
+    ).toContain('客户跟进活跃宽表');
+    expect(screen.getByText('已修改')).toBeTruthy();
+    expect(
+      (screen.getByRole('combobox', { name: '订单号 值' }) as HTMLInputElement)
+        .value,
+    ).toBe('ORD-42');
+
+    await user.click(screen.getByRole('button', { name: /数据广场/ }));
+    const leaveDialog = await screen.findByRole('alertdialog');
+    await user.click(within(leaveDialog).getByRole('button', { name: '离开' }));
+    expect(
+      await screen.findByRole('heading', { name: '数据广场' }),
+    ).toBeTruthy();
+    expect(onBackToPlaza).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores IME Enter (keyCode 229 / isComposing), lets Clear/Refresh handle Enter, and opens the focused option on Tab+Enter', async () => {
+    const user = userEvent.setup();
+    const onDatasetChange = vi.fn();
+    const refresh = vi.fn();
+    const engine = buildEngine();
+
+    render(
+      <ViewHost engine={engine} locale="zh-CN">
+        <DatasetWorkbench
+          datasets={makeDatasetsState([ENGAGEMENT, SALES, REFUNDS, LEDGER], {
+            refresh,
+          })}
+          defaultView="dataset"
+          onDatasetChange={onDatasetChange}
+        />
+      </ViewHost>,
+    );
+
+    await user.click(await screen.findByRole('button', { name: /^数据集 / }));
+    const search = (await screen.findByLabelText(
+      '搜索想看的数据、说明或指标…',
+    )) as HTMLInputElement;
+    // Matches all 4 datasets via shared metric title "成交额", highlighting index 0.
+    await user.type(search, '成交额');
+    expect(screen.getAllByRole('option')).toHaveLength(4);
+
+    // Confirming an IME composition must not open any dataset.
+    fireEvent.keyDown(search, { key: 'Enter', keyCode: 229 });
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true });
+    expect(onDatasetChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('listbox', { name: '切换数据表' })).toBeTruthy();
+
+    // Tab to the clear button and press Enter: clears the query and opens nothing.
+    await user.tab();
+    const clearBtn = screen.getByRole('button', { name: '清空' });
+    expect(document.activeElement).toBe(clearBtn);
+    await user.keyboard('{Enter}');
+    expect(search.value).toBe('');
+    expect(onDatasetChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('listbox', { name: '切换数据表' })).toBeTruthy();
+
+    // Type again, then Tab to the Refresh button and press Enter: refreshes without opening a dataset.
+    await user.click(search);
+    await user.type(search, '成交额');
+    const popover = document.querySelector(
+      '[data-slot="dataset-switcher-popover"]',
+    ) as HTMLElement;
+    const refreshBtn = within(popover).getByRole('button', {
+      name: /重新读取数据集/,
+    });
+    refreshBtn.focus();
+    await user.keyboard('{Enter}');
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(onDatasetChange).not.toHaveBeenCalled();
+
+    // Return to search, type a query matching all 4, then Tab to the third entry and press Enter.
+    await user.click(search);
+    await user.clear(search);
+    await user.type(search, '成交额');
+    // Tab 1 -> clear button, Tab 2 -> 1st option, Tab 3 -> 2nd option, Tab 4 -> 3rd option (REFUNDS).
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    const thirdOption = screen.getByRole('option', { name: /售后退款归因/ });
+    expect(document.activeElement).toBe(thirdOption);
+    expect(thirdOption.getAttribute('data-highlighted')).toBe('true');
+
+    await user.keyboard('{Enter}');
+    expect(onDatasetChange).toHaveBeenCalledTimes(1);
+    expect(onDatasetChange).toHaveBeenLastCalledWith(REFUNDS.id);
+    expect(
+      (await screen.findByRole('button', { name: /^数据集 / })).textContent,
+    ).toContain('售后退款归因');
+  });
+
+  it('keeps ArrowDown, ArrowUp, Home, End, and Enter working when 3 or fewer datasets hide the search box', async () => {
+    const user = userEvent.setup();
+    const onDatasetChange = vi.fn();
+    const engine = buildEngine();
+
+    render(
+      <ViewHost engine={engine} locale="zh-CN">
+        <DatasetWorkbench
+          datasets={makeDatasetsState([ENGAGEMENT, SALES, REFUNDS])}
+          defaultView="dataset"
+          onDatasetChange={onDatasetChange}
+        />
+      </ViewHost>,
+    );
+
+    await user.click(await screen.findByRole('button', { name: /^数据集 / }));
+    expect(
+      document.querySelector('[data-slot="dataset-switcher-search"]'),
+    ).toBeNull();
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowUp}{Home}{End}{Enter}');
+    expect(onDatasetChange).toHaveBeenCalledTimes(1);
+    expect(onDatasetChange).toHaveBeenLastCalledWith(REFUNDS.id);
   });
 });

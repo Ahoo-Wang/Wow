@@ -26,7 +26,7 @@ import { AppliedBar } from '../filter/AppliedBar.js';
 import { Skeleton } from '../components/skeleton.js';
 import { ExportButton } from '../kit/ExportDialog.js';
 import { RecordCards } from '../record/RecordCards.js';
-import { RecordKanban } from '../record/RecordKanban.js';
+import { RecordKanban, recordResultLayout } from '../record/RecordKanban.js';
 import { RecordPagination } from '../record/RecordPagination.js';
 import { RecordTable } from '../record/RecordTable.js';
 import { useExportOffer } from '../record/exportOffer.js';
@@ -81,6 +81,7 @@ export function EmbeddedRecord({
   const table = useRecordTable(runtime);
   const stale = useStale(runtime);
   const kanban = useRecordKanban(runtime);
+  const layout = recordResultLayout(table, kanban, state?.result?.config);
   const filter = useFilterEditor(runtime);
   const messages = useViewMessages();
   const searchBox = useSearchBox(runtime);
@@ -159,7 +160,7 @@ export function EmbeddedRecord({
           conditionsChanged={table.conditionsChanged}
           onRetry={retry}
         />
-        {table.layout === 'kanban' ? (
+        {layout === 'kanban' ? (
           <RecordKanban
             table={table}
             stale={stale}
@@ -168,7 +169,7 @@ export function EmbeddedRecord({
             onOpen={onOpen}
             emptyDescription={emptyDescription}
           />
-        ) : table.layout === 'card' ? (
+        ) : layout === 'card' ? (
           <RecordCards
             table={table}
             stale={stale}
@@ -191,7 +192,7 @@ export function EmbeddedRecord({
         )}
         {/* How many match, in either tier: one page of more reads as all of
             them otherwise. The pages themselves are a control. */}
-        {table.layout !== 'kanban' && (
+        {layout !== 'kanban' && (
           <RecordPagination
             table={table}
             controls={interactive ? 'all' : 'none'}
@@ -252,7 +253,7 @@ export function EmbeddedRecord({
       {detailOptions && (
         <RecordDetail
           detail={detail}
-          {...(table.layout === 'kanban' ? {} : { rows: table.rows })}
+          {...(layout === 'kanban' ? {} : { rows: table.rows })}
           sections={sections}
           render={render}
           title={detailOptions.title}

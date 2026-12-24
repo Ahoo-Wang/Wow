@@ -37,6 +37,8 @@ export const DECORATOR_NAMED_IMPORTS = [
   'put',
   'patch',
   'del',
+  'head',
+  'options',
   'request',
   'attribute',
   'path',
