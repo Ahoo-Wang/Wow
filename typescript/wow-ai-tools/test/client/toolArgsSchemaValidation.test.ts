@@ -42,6 +42,8 @@ function makeTools() {
   });
   return {
     catalog: tools.find(t => t.name === 'catalog_discover')!,
+    query: tools.find(t => t.name === 'wow_query')!,
+    aggregate: tools.find(t => t.name === 'wow_aggregate')!,
     command: tools.find(t => t.name === 'wow_command_execute')!,
     route: tools.find(t => t.name === 'wow_service_route')!,
   };
@@ -158,5 +160,59 @@ describe('client tools refuse arguments outside their parameters schema (#10567)
     )) as ToolJsonObject;
     expect(waitTypo).toMatchObject({ ok: false, code: 'invalid_arguments' });
     expect(waitTypo.message).toContain('not "waitStage"');
+  });
+
+  it('refuses blank target.context/name, stringified query/aggregate integers, and fromVersion > toVersion', async () => {
+    const { query, aggregate } = makeTools();
+    const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
+    for (const badTarget of [
+      { kind: 'snapshot', context: '', name: 'n' },
+      { kind: 'snapshot', context: 'c', name: '   ' },
+    ]) {
+      expect(
+        await query.execute({ target: badTarget, mode: 'list' }, ctx),
+      ).toMatchObject({ ok: false, code: 'invalid_arguments' });
+      expect(
+        await aggregate.execute(
+          { target: badTarget, metrics: [{ type: 'count', alias: 'c' }] },
+          ctx,
+        ),
+      ).toMatchObject({ ok: false, code: 'invalid_arguments' });
+    }
+
+    expect(
+      await query.execute(
+        { target, mode: 'list', pagination: { size: '10' } },
+        ctx,
+      ),
+    ).toMatchObject({ ok: false, code: 'validation_failed' });
+
+    expect(
+      await aggregate.execute(
+        {
+          target,
+          metrics: [{ type: 'count', alias: 'c' }],
+          limit: '10',
+        },
+        ctx,
+      ),
+    ).toMatchObject({ ok: false, code: 'validation_failed' });
+
+    expect(
+      await query.execute(
+        {
+          target,
+          mode: 'trace',
+          aggregateId: 'c-1',
+          stateOptions: { fromVersion: 5, toVersion: 2 },
+        },
+        ctx,
+      ),
+    ).toMatchObject({
+      ok: false,
+      code: 'validation_failed',
+      message: expect.stringContaining('fromVersion (5) must not exceed'),
+    });
   });
 });

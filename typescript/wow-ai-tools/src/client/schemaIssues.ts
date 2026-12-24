@@ -38,13 +38,36 @@ export interface ToolArgRule {
 }
 
 export interface ValidateToolArgsOptions {
-  /** Top-level optional keys whose `null` value is passed over instead of refused. */
-  readonly passOverNull?: readonly string[];
+  /** Top-level keys whose `null` value is passed over (`true` passes over any top-level `null`). */
+  readonly passOverNull?: readonly string[] | true;
+  /** Top-level object keys whose own `null` properties are passed over (e.g. `stateOptions`). */
+  readonly stripNullIn?: readonly string[];
   /** Paths whose schema upper bound (`maximum`/`maxLength`/`maxItems`) is clamped/truncated instead of refused. */
   readonly ignoreUpperBound?: ReadonlySet<string>;
   readonly defaultCode?: WowToolErrorCode;
   readonly defaultHint?: string;
   readonly rules?: Readonly<Record<string, ToolArgRule>>;
+}
+
+function stripNullEntries(
+  obj: ToolJsonObject,
+  allowed: ReadonlySet<string> | true,
+): ToolJsonObject {
+  const entries = Object.entries(obj);
+  if (
+    !entries.some(
+      ([key, value]) =>
+        value === null && (allowed === true || allowed.has(key)),
+    )
+  ) {
+    return obj;
+  }
+  return Object.fromEntries(
+    entries.filter(
+      ([key, value]) =>
+        !(value === null && (allowed === true || allowed.has(key))),
+    ),
+  );
 }
 
 /**
@@ -57,16 +80,21 @@ export function validateToolArgs(
   schema: ToolSchemaObject,
   options: ValidateToolArgsOptions = {},
 ): WowToolErrorOutput | undefined {
-  let checked = args;
-  if (
-    options.passOverNull?.some(key => ownValue(args, key) === null) === true
-  ) {
-    const skip = new Set(options.passOverNull);
-    checked = Object.fromEntries(
-      Object.entries(args).filter(
-        ([key, value]) => !(value === null && skip.has(key)),
-      ),
-    );
+  let checked =
+    options.passOverNull === undefined
+      ? args
+      : stripNullEntries(
+          args,
+          options.passOverNull === true ? true : new Set(options.passOverNull),
+        );
+  if (options.stripNullIn) {
+    for (const key of options.stripNullIn) {
+      const sub = ownValue(checked, key);
+      if (isPlainObject(sub)) {
+        const cleaned = stripNullEntries(sub, true);
+        if (cleaned !== sub) checked = { ...checked, [key]: cleaned };
+      }
+    }
   }
   const issues = [
     ...new Set(
@@ -79,7 +107,10 @@ export function validateToolArgs(
   if (issues.length === 0) return undefined;
   const path = /"([^"]+)"/.exec(issues[0])?.[1] ?? '';
   const root = path.split(/[.[]/, 1)[0];
-  const rule = options.rules?.[path] ?? options.rules?.[root];
+  const rule =
+    options.rules?.[path] ??
+    (path !== root ? options.rules?.[`${root}.*`] : undefined) ??
+    options.rules?.[root];
   const code = rule?.code ?? options.defaultCode ?? 'invalid_arguments';
   const hint = rule?.hint ?? options.defaultHint;
   return {

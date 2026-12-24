@@ -145,38 +145,3 @@ export function checkAggregatableField(
 export function isPlainObject(value: unknown): value is ToolJsonObject {
   return isCorePlainObject(value);
 }
-
-/** Parses and validates a `target: { kind, context, name }` input argument. */
-export function parseModelTarget(raw: unknown):
-  | {
-      readonly ok: true;
-      readonly target: {
-        readonly kind: 'snapshot' | 'events' | 'dataset';
-        readonly context: string;
-        readonly name: string;
-      };
-    }
-  | { readonly ok: false; readonly message: string } {
-  if (!isPlainObject(raw)) {
-    return {
-      ok: false,
-      message: '"target" must be an object with { kind, context, name }.',
-    };
-  }
-  const kind = raw.kind;
-  const context = raw.context;
-  const name = raw.name;
-  if (kind !== 'snapshot' && kind !== 'events' && kind !== 'dataset') {
-    return {
-      ok: false,
-      message: `Invalid target.kind "${String(kind)}". Expected "snapshot", "events", or "dataset".`,
-    };
-  }
-  if (!isNonBlankString(context)) {
-    return { ok: false, message: 'target.context must be a non-empty string.' };
-  }
-  if (!isNonBlankString(name)) {
-    return { ok: false, message: 'target.name must be a non-empty string.' };
-  }
-  return { ok: true, target: { kind, context, name } };
-}

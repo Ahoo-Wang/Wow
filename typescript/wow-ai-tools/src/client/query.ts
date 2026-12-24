@@ -12,6 +12,7 @@
  */
 
 import type {
+  DeletionState,
   FilterExpression,
   QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
@@ -25,8 +26,7 @@ import {
   buildFieldLookup,
   buildFilterValidationFeedback,
   foldDeletionFilter,
-  parseDeletionState,
-  parseModelTarget,
+  isPlainObject,
   sampleProjectableFields,
   sampleSortableFields,
   validateFilterExpression,
@@ -34,20 +34,22 @@ import {
   validateSortList,
 } from './descriptorValidation.js';
 import { enrichClientError } from './errorHints.js';
+import { isNonBlankString } from './fieldLookup.js';
 import { executeModelQueryMode } from './queryCollectionModes.js';
 import {
+  checkStateOptionsBounds,
   DEFAULT_MAX_PAGE_SIZE,
   DEFAULT_MAX_TRACE_COMMITS,
   DEFAULT_PAGE_SIZE,
-  VALID_MODES,
-  validatePaginationInput,
-  validateStateOptionsInput,
+  PAGINATION_HINT,
+  STATE_OPTIONS_HINT,
   WOW_QUERY_PARAMETERS,
 } from './querySchema.js';
 import { executeDirectStateMode } from './queryStateModes.js';
 import { unreadQueryArguments } from './readArguments.js';
 import { confidentialPathsOf } from './redact.js';
 import { withUncheckedWarning } from './registryErrors.js';
+import { type ToolArgRule, validateToolArgs } from './schemaIssues.js';
 import {
   formatClientError,
   isAccessAllowed,
@@ -59,9 +61,50 @@ import {
 } from './serviceRegistry.js';
 import type {
   WowCatalogAccessSubject,
+  WowModelTarget,
   WowQueryLimits,
   WowQueryMode,
 } from './types.js';
+
+const QUERY_CLAMPED = new Set([
+  'pagination.size',
+  'stateOptions.limit',
+  'sort',
+]);
+
+const QUERY_TARGET_HINT =
+  'Pass target: { kind: "snapshot" | "events" | "dataset", context, name } using exact canonical names from catalog_discover(action: "list").';
+
+const QUERY_ARG_RULES: Readonly<Record<string, ToolArgRule>> = {
+  target: { hint: QUERY_TARGET_HINT },
+  mode: {
+    hint: 'Set mode to one of: single, list, paged, count, cursor, state, own_state, trace, events.',
+  },
+  deletion: {
+    code: 'validation_failed',
+    hint: 'Set deletion to one of the lowercase values: "active", "deleted", or "all".',
+  },
+  filter: { code: 'validation_failed' },
+  sort: {
+    code: 'validation_failed',
+    hint: 'Pass sort as [{ field, direction: "asc" | "desc" }].',
+  },
+  projection: {
+    code: 'validation_failed',
+    hint: 'Pass projection as { include?: string[], exclude?: string[] }.',
+  },
+  stateOptions: { code: 'validation_failed', hint: STATE_OPTIONS_HINT },
+  pagination: { code: 'validation_failed', hint: PAGINATION_HINT },
+};
+
+const QUERY_MODES = new Set(
+  (
+    (WOW_QUERY_PARAMETERS.properties as ToolJsonObject).mode as {
+      readonly enum: readonly string[];
+    }
+  ).enum,
+);
+const TARGET_KINDS = new Set(['snapshot', 'events', 'dataset']);
 
 export function createWowQueryTool(
   registry: ServiceRegistry,
@@ -90,33 +133,40 @@ export function createWowQueryTool(
       const forbidden = rejectForbiddenArgs(args);
       if (forbidden) return toToolJsonValue(forbidden);
 
-      const targetParsed = parseModelTarget(args.target);
-      if (!targetParsed.ok) {
-        return toToolJsonValue(
-          toolError('invalid_arguments', targetParsed.message, {
-            hints: [
-              'Pass target: { kind: "snapshot" | "events" | "dataset", context, name } using exact canonical names from catalog_discover(action: "list").',
-            ],
-          }),
+      if (
+        isPlainObject(args.target) &&
+        typeof args.target.kind === 'string' &&
+        TARGET_KINDS.has(args.target.kind) &&
+        typeof args.mode === 'string' &&
+        QUERY_MODES.has(args.mode)
+      ) {
+        const unread = unreadQueryArguments(
+          args,
+          args.mode as WowQueryMode,
+          args.target.kind as WowModelTarget['kind'],
         );
+        if (unread) return toToolJsonValue(unread);
       }
-      const target = targetParsed.target;
 
-      const mode = args.mode;
-      if (typeof mode !== 'string' || !VALID_MODES.has(mode)) {
+      const argErr = validateToolArgs(args, WOW_QUERY_PARAMETERS, {
+        passOverNull: true,
+        stripNullIn: ['stateOptions', 'pagination'],
+        ignoreUpperBound: QUERY_CLAMPED,
+        rules: QUERY_ARG_RULES,
+      });
+      if (argErr) return toToolJsonValue(argErr);
+
+      const target = args.target as unknown as WowModelTarget;
+      if (!isNonBlankString(target.context) || !isNonBlankString(target.name)) {
         return toToolJsonValue(
           toolError(
             'invalid_arguments',
-            `Invalid mode "${String(mode)}". Expected one of: ${[...VALID_MODES].join(', ')}.`,
-            {
-              hints: [`Set mode to one of: ${[...VALID_MODES].join(', ')}.`],
-            },
+            'target.context and target.name must be non-empty strings.',
+            { hints: [QUERY_TARGET_HINT] },
           ),
         );
       }
-      const queryMode = mode as WowQueryMode;
-      const unread = unreadQueryArguments(args, queryMode, target.kind);
-      if (unread) return toToolJsonValue(unread);
+      const queryMode = args.mode as WowQueryMode;
 
       const serviceResolved = registry.resolve(
         typeof args.service === 'string' ? args.service : undefined,
@@ -167,15 +217,15 @@ export function createWowQueryTool(
               ),
             );
           }
-          const stateOptsChecked = validateStateOptionsInput(args.stateOptions);
-          if (!stateOptsChecked.ok) {
+          const stateOptsRaw = args.stateOptions as ToolJsonObject | undefined;
+          const stateBoundErr = checkStateOptionsBounds(stateOptsRaw);
+          if (stateBoundErr) {
             return toToolJsonValue(
-              toolError('validation_failed', stateOptsChecked.message, {
-                hints: [stateOptsChecked.hint],
+              toolError('validation_failed', stateBoundErr, {
+                hints: [STATE_OPTIONS_HINT],
               }),
             );
           }
-          const stateOptsRaw = stateOptsChecked.options;
           const model = await registry.findModel(
             serviceName,
             'snapshot',
@@ -232,17 +282,6 @@ export function createWowQueryTool(
         const lookup = buildFieldLookup(descriptor);
         const confidential = confidentialPathsOf(descriptor);
 
-        const deletionParsed = parseDeletionState(args.deletion);
-        if (!deletionParsed.ok) {
-          return toToolJsonValue(
-            toolError('validation_failed', deletionParsed.issue, {
-              hints: [
-                'Set deletion to one of the lowercase values: "active", "deleted", or "all".',
-              ],
-            }),
-          );
-        }
-
         if (args.filter !== undefined) {
           const filterIssues = validateFilterExpression(
             args.filter,
@@ -271,7 +310,7 @@ export function createWowQueryTool(
 
         const effectiveFilter = foldDeletionFilter(
           args.filter as FilterExpression | undefined,
-          deletionParsed.state,
+          args.deletion as DeletionState | undefined,
         );
 
         const isCursor = queryMode === 'cursor';
@@ -315,15 +354,7 @@ export function createWowQueryTool(
           );
         }
 
-        const paginationChecked = validatePaginationInput(args.pagination);
-        if (!paginationChecked.ok) {
-          return toToolJsonValue(
-            toolError('validation_failed', paginationChecked.message, {
-              hints: [paginationChecked.hint],
-            }),
-          );
-        }
-        const paginationRaw = paginationChecked.pagination;
+        const paginationRaw = args.pagination as ToolJsonObject | undefined;
         const client = registry
           .queryClientOf(serviceName, model)
           .withDescriptor(descriptor);

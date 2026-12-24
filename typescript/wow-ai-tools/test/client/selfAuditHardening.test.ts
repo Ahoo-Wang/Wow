@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonValue } from '../../src/core/contract.js';
+import { WOW_AGGREGATE_PARAMETERS } from '../../src/client/aggregateSchema.js';
 import { validateAggregationInputs } from '../../src/client/aggregateValidation.js';
 import {
   buildFieldLookup,
@@ -24,6 +25,8 @@ import {
   validateSortList,
 } from '../../src/client/descriptorValidation.js';
 import { enrichClientError } from '../../src/client/errorHints.js';
+import { WOW_QUERY_PARAMETERS } from '../../src/client/querySchema.js';
+import { validateToolArgs } from '../../src/client/schemaIssues.js';
 import { createWowClientTools } from '../../src/client/index.js';
 import {
   rejectForbiddenArgs,
@@ -133,49 +136,58 @@ describe('wow-client tools self-audit hardening', () => {
     ).toBe(false);
 
     // Projection unknown key & masked/confidential stripping
-    expect(validateProjection({ fields: ['state.name'] }, lookup).ok).toBe(
-      false,
-    );
+    const baseQuery = {
+      target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+      mode: 'list',
+    };
+    expect(
+      validateToolArgs(
+        { ...baseQuery, projection: { fields: ['state.name'] } },
+        WOW_QUERY_PARAMETERS,
+      ),
+    ).toBeDefined();
     expect(validateProjection({ include: ['state.taxId'] }, lookup).ok).toBe(
       false,
     );
 
     // Aggregation container shape & numeric normalization
+    const baseAgg = {
+      target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+      metrics: [{ type: 'count', alias: 'c' }],
+    };
     expect(
-      validateAggregationInputs('bad', undefined, [
-        { type: 'count', alias: 'c' },
-      ]).ok,
-    ).toBe(false);
+      validateToolArgs(
+        { ...baseAgg, elements: 'bad' },
+        WOW_AGGREGATE_PARAMETERS,
+      ),
+    ).toBeDefined();
     expect(
-      validateAggregationInputs(
-        [{ path: 'state.items', filter: 'bad' }],
-        undefined,
-        [{ type: 'count', alias: 'c' }],
-      ).ok,
-    ).toBe(false);
+      validateToolArgs(
+        { ...baseAgg, elements: [{ path: 'state.items', filter: 'bad' }] },
+        WOW_AGGREGATE_PARAMETERS,
+      ),
+    ).toBeDefined();
     expect(
-      validateAggregationInputs(undefined, 'bad', [
-        { type: 'count', alias: 'c' },
-      ]).ok,
-    ).toBe(false);
-    expect(validateAggregationInputs(undefined, undefined, []).ok).toBe(false);
+      validateToolArgs(
+        { ...baseAgg, groupBy: 'bad' },
+        WOW_AGGREGATE_PARAMETERS,
+      ),
+    ).toBeDefined();
     expect(
-      validateAggregationInputs(
-        undefined,
-        undefined,
-        [{ type: 'count', alias: 'c' }],
-        'bad-having',
-      ).ok,
-    ).toBe(false);
+      validateToolArgs({ ...baseAgg, metrics: [] }, WOW_AGGREGATE_PARAMETERS),
+    ).toBeDefined();
     expect(
-      validateAggregationInputs(
-        undefined,
-        undefined,
-        [{ type: 'count', alias: 'c' }],
-        undefined,
-        'bad-sort',
-      ).ok,
-    ).toBe(false);
+      validateToolArgs(
+        { ...baseAgg, having: 'bad-having' },
+        WOW_AGGREGATE_PARAMETERS,
+      ),
+    ).toBeDefined();
+    expect(
+      validateToolArgs(
+        { ...baseAgg, sort: 'bad-sort' },
+        WOW_AGGREGATE_PARAMETERS,
+      ),
+    ).toBeDefined();
     expect(
       validateAggregationInputs(
         undefined,
@@ -488,7 +500,7 @@ describe('wow-client tools self-audit hardening', () => {
       { signal },
     )) as Record<string, unknown>;
     expect(badLimit.ok).toBe(false);
-    expect(badLimit.message).toContain('Invalid limit');
+    expect(badLimit.message).toMatch(/limit.*>= 1/i);
 
     const badElemFilter = (await aggregate.execute(
       {
