@@ -20,6 +20,7 @@ import com.mongodb.ReadConcern
 import com.mongodb.ReadPreference
 import com.mongodb.TransactionOptions
 import com.mongodb.WriteConcern
+import com.mongodb.client.ClientSession
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
@@ -205,17 +206,23 @@ class MongoCheckpointStore(
     }
 
     /**
-     * One transaction ([beginning]): an upsert of each checkpoint that sets its fields only when it inserts, so one
-     * that stands is not written, then a read of those that stand. The key is made sure of before it, as a transaction
-     * may not list indexes. It runs behind a mongos as on a replica set: Wow does not shard this collection, so one
-     * shard commits it alone, and each upsert names its whole key.
+     * One transaction ([beginning]): a read of the checkpoints that stand, then one write that inserts the others, and
+     * none when all of them stand. The key is made sure of before it, as a transaction may not list indexes. It runs
+     * behind a mongos as on a replica set: Wow does not shard this collection, so one shard commits it alone, and each
+     * upsert names its whole key.
      *
-     * A key another node stores at the same time fails the transaction as a write conflict, which the driver runs
-     * again, or, once the other one has committed, on the unique key, which runs it again here: the next one sees what
-     * stands.
+     * The write comes last: nothing but the commit may follow it (#11014). A [saveAll] whose insert meets the
+     * transaction's uncommitted one is run again inside the server until the transaction ends; it keeps its write
+     * ticket all the while and heeds no time limit (SERVER-66751, SERVER-103347). Once such saves hold every ticket,
+     * another statement of the transaction would wait for one of them, and they for its end: no write of the whole
+     * server goes on until the operation timeout. A commit needs no ticket.
      *
-     * A standalone mongod, which only development accepts, has no transactions: there the same writes may store some
-     * and fail on others.
+     * A key another node stores after the read fails the write as a write conflict, which the driver runs the
+     * transaction again for, or, once the other one has committed, on the unique key, which runs it again here: the
+     * next one reads what stands.
+     *
+     * A standalone mongod, which only development accepts, has no transactions: there the write comes first and may
+     * store some and fail on others, and the read follows it, as what is read before a write may not stand after it.
      */
     override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
         val first = Checkpoint.inKeyOrder(checkpoints)
@@ -230,18 +237,11 @@ class MongoCheckpointStore(
     }
 
     private fun beginAtOnce(group: CheckpointGroup, first: List<Checkpoint>): List<Checkpoint> {
-        val writes = first.map { firstWrite(group, it) }
         var attempt = 1
         while (true) {
             try {
                 return client.startSession().use { session ->
-                    session.withTransaction(
-                        {
-                            checkpoints.bulkWrite(session, writes, UNORDERED)
-                            standing(checkpoints.find(session, keysFilter(group, first)), first)
-                        },
-                        beginning,
-                    )
+                    session.withTransaction({ beginIn(session, group, first) }, beginning)
                 }
             } catch (failure: MongoBulkWriteException) {
                 if (!failure.isDuplicateKeys() || attempt >= BEGIN_ATTEMPTS) {
@@ -250,6 +250,20 @@ class MongoCheckpointStore(
                 attempt++
             }
         }
+    }
+
+    /**
+     * The statements of [beginAtOnce]'s transaction, whose write is the last of them ([begin]). Both see one snapshot,
+     * so the write inserts each checkpoint the read did not find, as it was asked, or fails.
+     */
+    private fun beginIn(session: ClientSession, group: CheckpointGroup, first: List<Checkpoint>): List<Checkpoint> {
+        val standing = standing(checkpoints.find(session, keysFilter(group, first)), first)
+        val kept = standing.mapTo(HashSet()) { it.subscription to it.partition }
+        val missing = first.filter { (it.subscription to it.partition) !in kept }
+        if (missing.isNotEmpty()) {
+            checkpoints.bulkWrite(session, missing.map { firstWrite(group, it) }, UNORDERED)
+        }
+        return standing + missing
     }
 
     private fun beginEach(group: CheckpointGroup, first: List<Checkpoint>): List<Checkpoint> {

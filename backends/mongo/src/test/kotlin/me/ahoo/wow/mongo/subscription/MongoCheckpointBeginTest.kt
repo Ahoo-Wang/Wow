@@ -32,12 +32,14 @@ import com.mongodb.client.MongoCursor
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.TransactionBody
 import com.mongodb.client.model.BulkWriteOptions
+import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.WriteModel
 import io.mockk.MockKMatcherScope
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -54,8 +56,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * What [MongoCheckpointStore.begin] does with the refusals of a race no container test can place: a key that another
- * node commits between the transaction's snapshot and its write, and what a standalone mongod answers.
+ * What [MongoCheckpointStore.begin] does with the refusals of a race that a server answers in more than one way: a key
+ * another node commits between the transaction's read and its write, refused here on the unique key, and what a
+ * standalone mongod answers.
  */
 class MongoCheckpointBeginTest {
     private val collection = mockk<MongoCollection<Document>>(relaxed = true)
@@ -65,6 +68,9 @@ class MongoCheckpointBeginTest {
     private val options = slot<TransactionOptions>()
     private val group = CheckpointGroup.of(LeaseGroup.of("svc", "g"))
     private val asked = listOf(Checkpoint.of("s", 0, 0), Checkpoint.of("s", 1, 0))
+
+    /** What each read finds, the last one again: nothing, unless a test stores some. */
+    private val reads = ArrayDeque(listOf(emptyList<Document>()))
 
     /** What stands in `s` once another node stored partition 1 first, at 4, with the rows of the same parts. */
     private val stored = listOf(document("s", 0, 0), document("s", 1, 4))
@@ -95,7 +101,7 @@ class MongoCheckpointBeginTest {
     }
 
     private fun found(): FindIterable<Document> {
-        val documents = stored.iterator()
+        val documents = (if (reads.size > 1) reads.removeFirst() else reads.first()).iterator()
         val cursor = mockk<MongoCursor<Document>>(relaxed = true)
         every { cursor.hasNext() } answers { documents.hasNext() }
         every { cursor.next() } answers { documents.next() }
@@ -123,12 +129,31 @@ class MongoCheckpointBeginTest {
     @Test
     fun `a transaction the unique key refuses should run again, in a session of its own, and answer what stands`(): Unit =
         runBlocking {
-            every { writes() } throws refused(DUPLICATE_KEY) andThen BulkWriteResult.unacknowledged()
+            reads += stored
+            every { writes() } throws refused(DUPLICATE_KEY)
             store().begin(group, asked).assert().containsExactlyElementsOf(standing)
             verify(exactly = 2) { client.startSession() }
             verify(exactly = 2) { session.close() }
-            verify(exactly = 1) { collection.find(session, any<Bson>()) }
+            // Read again by the second one, which finds them all and writes nothing.
+            verify(exactly = 2) { collection.find(session, any<Bson>()) }
+            verify(exactly = 1) { writes() }
         }
+
+    @Test
+    fun `a transaction should write those that do not stand alone, after its read`(): Unit = runBlocking {
+        reads[0] = stored.drop(1)
+        val written = slot<List<WriteModel<Document>>>()
+        every { collection.bulkWrite(session, capture(written), any<BulkWriteOptions>()) } returns
+            BulkWriteResult.unacknowledged()
+        store().begin(group, asked).assert().containsExactlyInAnyOrderElementsOf(standing)
+        val write = written.captured.single() as UpdateOneModel<Document>
+        write.filter.toBsonDocument().toJson().assert().contains("\"partition\": 0")
+        write.options.let { it.isUpsert to it.hintString }.assert().isEqualTo(true to "checkpoint_key")
+        verifyOrder {
+            collection.find(session, any<Bson>())
+            writes()
+        }
+    }
 
     @Test
     fun `a transaction the unique key goes on refusing should fail after three`(): Unit = runBlocking {
@@ -160,11 +185,17 @@ class MongoCheckpointBeginTest {
     fun `a standalone mongod should be written without a session, what stands already left and answered`(): Unit =
         runBlocking {
             hello(Document())
+            reads[0] = stored
             every { writesAlone() } throws refused(DUPLICATE_KEY)
             store().begin(group, asked).assert().containsExactlyElementsOf(standing)
             every { writesAlone() } throws refused(DUPLICATE_KEY, VALIDATION)
             assertThrownBy<MongoBulkWriteException> { runBlocking { store().begin(group, asked) } }
             verify(exactly = 0) { client.startSession() }
+            // No snapshot holds what a read finds there: the write comes first.
+            verifyOrder {
+                writesAlone()
+                collection.find(any<Bson>())
+            }
         }
 
     @Test
