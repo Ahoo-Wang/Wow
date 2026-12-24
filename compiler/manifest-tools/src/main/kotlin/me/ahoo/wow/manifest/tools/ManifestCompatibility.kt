@@ -60,9 +60,14 @@ enum class ChangeKind {
 /**
  * One difference between a baseline Manifest and the current one: where it is ([path], keyed by names, as
  * `contexts[shop].aggregates[cart].commands[AddItem].schema.items[].quantity`), whether it keeps the contract
- * ([kind]), and what changed. No flag records a [fixed] one, of what a stored event reads at its revision (#10338).
+ * ([kind]), and what changed. No flag records a [pinned] one, of what a stored event reads at its revision (#10338).
  */
-data class ManifestChange(val kind: ChangeKind, val path: String, val description: String, val fixed: Boolean = false) {
+data class ManifestChange(
+    val kind: ChangeKind,
+    val path: String,
+    val description: String,
+    val pinned: Boolean = false,
+) {
     override fun toString(): String = "$kind $path: $description"
 }
 

@@ -47,19 +47,16 @@ internal data class EventRead(
     val plain: Boolean = true,
 ) {
     /** The refusal at [path] of what does not pass, for [reason]; [orElse] a way out beside a revision. */
-    fun refusal(path: String, reason: String, orElse: String = "") = ManifestChange(
-        ChangeKind.UNREADABLE,
-        path,
-        "$reason. Raise the event's @Revision, with its @Upgrade from revision $revision$orElse",
-        fixed = true,
-    )
+    fun refusal(path: String, reason: String, orElse: String = ""): ManifestChange {
+        val text = "$reason. Raise the event's @Revision, with its @Upgrade from revision $revision$orElse"
+        return ManifestChange(ChangeKind.UNREADABLE, path, text, pinned = true)
+    }
 }
 
 /**
  * The names [tombstone] records that the records of an event [current] at its [baseline]'s revision may hold, by the path
- * below [schemaPath] that the comparison reports their object at: its class answers for them as for the baseline's own.
- * None for what nothing ever read (a computed property, a type id), nor for the fields of a subtype removed whole, whose
- * loss the comparison refused itself.
+ * below [schemaPath] that the comparison reports their object at. None for what nothing ever read (a computed property,
+ * a type id), nor for the fields of a subtype removed whole, whose loss the comparison refused itself.
  */
 internal fun SchemaCompatibility.recordedNames(
     schemaPath: String,
@@ -93,10 +90,7 @@ private data class NameRead(val by: Set<String>, val computed: Boolean, val give
     fun isOnly(property: String?): Boolean = by == setOf(property) && !computed && !givenUp
 }
 
-/**
- * How the class of the object [schema] reads each name of one ([JsonReading]). A name [recorded] of a release before,
- * which it says nothing of, was read as itself.
- */
+/** How the class of the object [schema] reads each name of one ([JsonReading]), a [recorded] one it says nothing of as itself. */
 private class ObjectReads(schema: Map<String, Any?>, private val defs: Map<String, Any?>, recorded: Set<String>) {
     val properties = objectProperties(schema, defs)
     val required = objectRequired(schema, defs)
@@ -203,7 +197,6 @@ internal fun Comparison.eventWithin(old: Any?, new: Any?): EventRead? {
     return event?.let { it.copy(plain = it.plain && !apart) }
 }
 
-/** Whether [schema], resolved, describes an object, `null` beside it or not. */
 internal fun isObject(schema: Map<String, Any?>, defs: Map<String, Any?>): Boolean =
     ownOrObjectTypes(schema, defs)?.contains(OBJECT) == true
 

@@ -238,8 +238,8 @@ class EventReadsTest {
     data class Order(val state: String, @get:JsonUnwrapped val pay: Payment)
     data class OrderAlias(@JsonAlias("status") val state: String, @get:JsonUnwrapped val pay: Payment)
 
-    data class Unwrapping(val sku: String, @get:JsonUnwrapped val line: LineCount)
-    data class UnwrappingNote(val sku: String, @get:JsonUnwrapped val line: LineCount, val note: String? = null)
+    data class Unwrapping(val sku: String, @get:JsonUnwrapped val pay: Payment)
+    data class UnwrappingNote(val sku: String, @get:JsonUnwrapped val pay: Payment, val note: String? = null)
 
     @JsonIncludeProperties("sku")
     data class Listed(val sku: String)
@@ -331,6 +331,14 @@ class EventReadsTest {
         val held: HeldListedNote get() = HeldListedNote(ListedNote(sku))
     }
 
+    data class Totals(val sku: String) {
+        val total: Bare get() = Bare(sku)
+    }
+
+    data class TotalsNeeded(val sku: String) {
+        val total: Needed get() = Needed(sku, "")
+    }
+
     private fun completed(type: Class<*>): Manifest =
         SchemaIntrospector(javaClass.classLoader).complete(eventFragment(type))
 
@@ -347,7 +355,7 @@ class EventReadsTest {
             val changes = refused(row.before, row.after)
             changes.map { it.path.substringAfter(".schema") }.assert().containsExactlyInAnyOrder(*row.at)
             changes.forEach { change ->
-                change.fixed.assert().isTrue()
+                change.pinned.assert().isTrue()
                 change.description.assert().contains("Raise the event's @Revision, with its @Upgrade from revision 1")
             }
         }
@@ -448,6 +456,7 @@ class EventReadsTest {
         // Nothing ever read what a class computes, nor a type id.
         row<Counted, Bare>(),
         row<Computes, ComputesNote>(),
+        row<Totals, TotalsNeeded>(),
         row<PaidByCard, PaidAlone>(),
     ).tests()
 

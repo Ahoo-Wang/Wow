@@ -15,8 +15,8 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.HistoryRows.BOTH
-import me.ahoo.wow.manifest.tools.HistoryRows.FIXED
 import me.ahoo.wow.manifest.tools.HistoryRows.OWNER
+import me.ahoo.wow.manifest.tools.HistoryRows.PINNED
 import me.ahoo.wow.manifest.tools.HistoryRows.READABLE
 import me.ahoo.wow.manifest.tools.HistoryRows.Row
 import me.ahoo.wow.manifest.tools.HistoryRows.STORED
@@ -98,7 +98,7 @@ class StoredHistoryGateTest {
 
     @TestFactory
     fun `what a stored event reads otherwise at its revision should fail on every line, and no flag record it`() =
-        table(FIXED) { row, version ->
+        table(PINNED) { row, version ->
             given(row, version)
             listOf(
                 "The Manifest of $OWNER has " to { gate() },

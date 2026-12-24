@@ -168,7 +168,7 @@ private fun Comparison.sameSubtypes(
 private fun matching(attempts: List<Comparison>, own: Comparison?): Comparison? {
     val accepting = attempts.filter { tried -> tried.changes.all { it.kind == ChangeKind.ADDITIVE } }
     return accepting.firstOrNull { it.unchanged } ?: accepting.firstOrNull() ?: own?.takeIf { tried ->
-        tried.changes.any { it.fixed } ||
+        tried.changes.any { it.pinned } ||
             tried.changes.all { it.kind == ChangeKind.ADDITIVE || SNAPSHOTS_STAY in it.description }
     }
 }

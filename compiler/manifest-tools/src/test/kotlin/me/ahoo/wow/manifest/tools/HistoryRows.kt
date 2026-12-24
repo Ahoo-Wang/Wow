@@ -37,7 +37,7 @@ import java.io.File
  * [STORED] leave the service's own history unreadable, which no version allows: each with the path it is reported at
  * and the text that names its fix. [BOTH] of them break a client too. [WIRE] break a client alone, which a later major
  * may; so do [READABLE], the shapes the service still reads (a field its class gives up or renames whole, and a state,
- * whose snapshot that does not read is replayed from the log). [FIXED] change what a stored event reads at its revision
+ * whose snapshot that does not read is replayed from the log). [PINNED] change what a stored event reads at its revision
  * (#10338): no version and no flag lets them pass. [EventReadsTest] holds which changes do.
  */
 internal object HistoryRows {
@@ -322,7 +322,7 @@ internal object HistoryRows {
     )
 
     /** What changes what a stored event reads at its revision, some beside a break of its readers (#10338, #10399). */
-    val FIXED = listOf(
+    val PINNED = listOf(
         Row(
             "an event's field removed",
             HISTORY.event("note" to null),

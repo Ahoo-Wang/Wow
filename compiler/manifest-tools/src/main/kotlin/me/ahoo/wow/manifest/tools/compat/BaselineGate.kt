@@ -267,14 +267,14 @@ internal object BaselineGate {
 
     /** What of [unreadable] is not recorded: with [discardHistory] still what an event reads at its revision (#10338). */
     private fun refused(unreadable: List<ManifestChange>, discardHistory: Boolean): List<ManifestChange> =
-        if (discardHistory) unreadable.filter { it.fixed } else unreadable
+        if (discardHistory) unreadable.filter { it.pinned } else unreadable
 
     /** The failure's lines of the [unreadable] changes, none for none: what stored events read otherwise, then the rest. */
     private fun unreadableText(lead: String, unreadable: List<ManifestChange>, update: String?): String {
-        val (fixed, changes) = unreadable.partition { it.fixed }
-        val events = "$lead ${fixed.size} change(s) to what its stored events read at their revision, which no version and " +
-            "no flag allows:\n" + fixed.joinToString("") { "  - ${it.path}: ${it.description}\n" }
-        return events.takeIf { fixed.isNotEmpty() }.orEmpty() + historyText(lead, changes, update)
+        val (pinned, changes) = unreadable.partition { it.pinned }
+        val events = "$lead ${pinned.size} change(s) to what its stored events read at their revision, which no version and " +
+            "no flag allows:\n" + pinned.joinToString("") { "  - ${it.path}: ${it.description}\n" }
+        return events.takeIf { pinned.isNotEmpty() }.orEmpty() + historyText(lead, changes, update)
     }
 
     /**

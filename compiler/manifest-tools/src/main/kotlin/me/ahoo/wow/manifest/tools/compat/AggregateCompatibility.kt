@@ -421,7 +421,7 @@ private fun Changes.compareEvent(
         }
 
         else -> schemaChanges.map {
-            when (it.kind.takeUnless { _ -> it.fixed }) {
+            when (it.kind.takeUnless { _ -> it.pinned }) {
                 null, ChangeKind.ADDITIVE -> it
                 ChangeKind.UNREADABLE -> it.copy(
                     description = "${it.description}: its records stored at revision ${baseline.revision} no " +
