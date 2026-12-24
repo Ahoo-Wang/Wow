@@ -207,3 +207,44 @@ it('applies declared types alongside enum and const constraints', () => {
  `,
   );
 });
+
+it('prefixes numeric-like enum member names such as +1 and -1 so generated enums compile', () => {
+  const result = generate(
+    {
+      SignedStrings: {
+        type: 'string',
+        enum: ['+1', '-1', 'word'],
+      },
+      SignedInteger: {
+        type: 'integer',
+        enum: [-1, 0, 1],
+        'x-enum-text': {
+          '-1': 'Negative',
+          '0': 'Zero',
+          '1': 'Positive',
+        },
+      },
+    },
+    `
+  export const stringValues = Object.values(SignedStrings);
+  export const stringMembers = [
+    SignedStrings.NUM_1,
+    SignedStrings['NUM_-1'],
+    SignedStrings.WORD,
+  ];
+  export const textValues = Object.values(SignedIntegerEnumText);
+  export const textMembers = [
+    SignedIntegerEnumText.NUM_0,
+    SignedIntegerEnumText.NUM_1,
+    SignedIntegerEnumText['NUM_-1'],
+  ];
+  const s1: SignedStrings = SignedStrings.WORD;
+  const i1: SignedInteger = -1;
+  void s1; void i1;
+ `,
+  );
+  expect(result.stringValues).toEqual(['+1', '-1', 'word']);
+  expect(result.stringMembers).toEqual(['+1', '-1', 'word']);
+  expect(result.textValues).toEqual(['Zero', 'Positive', 'Negative']);
+  expect(result.textMembers).toEqual(['Zero', 'Positive', 'Negative']);
+});

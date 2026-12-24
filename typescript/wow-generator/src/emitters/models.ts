@@ -30,7 +30,11 @@ import { modelModuleSpecifier } from '../emit/imports';
 import { addMainSchemaJSDoc, addSchemaJSDoc } from '../emit/jsdoc';
 import type { ModuleBuilder } from '../emit/moduleBuilder';
 import { indexSignatureMember } from '../emit/moduleBuilder';
-import { enumMemberKey, resolvePropertyName } from '../naming/naming';
+import {
+  enumMemberKey,
+  isNumericEnumMemberName,
+  resolvePropertyName,
+} from '../naming/naming';
 import { isReference } from '../openapi/references';
 import type {
   ArraySchema,
@@ -115,7 +119,9 @@ export function uniqueEnumMemberNames(
     const preferred = enumMemberKey(value);
     const candidates = [preferred];
     // A numeric name cannot name an enum member, even quoted.
-    if (!/^\d/.test(value)) candidates.push(value);
+    if (!/^\d/.test(value)) {
+      candidates.push(isNumericEnumMemberName(value) ? `NUM_${value}` : value);
+    }
     let key = candidates.find(candidate => !used.has(candidate));
     for (let index = 2; key === undefined; index++) {
       if (!used.has(`${preferred}_${index}`)) key = `${preferred}_${index}`;
