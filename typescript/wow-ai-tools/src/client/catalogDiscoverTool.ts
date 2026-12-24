@@ -13,15 +13,15 @@
 
 import { toToolJsonValue } from '../core/budget.js';
 import type {
+  ToolJsonObject,
   ToolJsonValue,
   ToolSchemaObject,
   WowCatalogProvider,
   WowCatalogScope,
   WowTool,
 } from '../core/contract.js';
-import { VALID_CATALOG_SCOPES } from './catalogHelpers.js';
-import { parseModelTarget } from './descriptorValidation.js';
-import { isPlainObject } from './fieldLookup.js';
+import { isNonBlankString, isPlainObject } from './fieldLookup.js';
+import { type ToolArgRule, validateToolArgs } from './schemaIssues.js';
 import { rejectForbiddenArgs, toolError } from './serviceRegistry.js';
 
 const CATALOG_DISCOVER_PARAMETERS: ToolSchemaObject = {
@@ -84,6 +84,24 @@ const CATALOG_DISCOVER_PARAMETERS: ToolSchemaObject = {
   },
 };
 
+const CATALOG_CLAMPED = new Set(['limit']);
+
+const MODEL_HINT =
+  'Pass model: { kind: "snapshot" | "events" | "dataset", context: "<context>", name: "<name>" } from catalog_discover(action: "list").';
+
+const CATALOG_ARG_RULES: Readonly<Record<string, ToolArgRule>> = {
+  action: {
+    hint: 'Use one of the supported catalog_discover actions: "list", "model_descriptor", "command_schema", or "routes".',
+  },
+  scope: {
+    hint: 'Set scope to one of: contexts, aggregates, commands, datasets, routes, all (or omit scope for "all").',
+  },
+  model: { hint: MODEL_HINT },
+  command: {
+    hint: 'Call catalog_discover(action: "list", scope: "commands") to list exact full command names, then pass command.',
+  },
+};
+
 /**
  * Builds the standalone `catalog_discover` tool for headless or client-only hosts.
  */
@@ -102,35 +120,39 @@ export function createCatalogDiscoverTool(
     async execute(args, ctx): Promise<ToolJsonValue> {
       const forbidden = rejectForbiddenArgs(args);
       if (forbidden) return toToolJsonValue(forbidden);
-      const action = args.action;
+      if (
+        args.action === 'model_descriptor' &&
+        args.model === undefined &&
+        isPlainObject(args.target)
+      ) {
+        return toToolJsonValue(
+          toolError(
+            'invalid_arguments',
+            'action="model_descriptor" uses "model" (not "target"): { kind, context, name }.',
+            {
+              hints: [
+                'Rename "target" to "model": { "action": "model_descriptor", "model": { "kind": "snapshot" | "events" | "dataset", "context": "<context>", "name": "<name>" } }.',
+              ],
+            },
+          ),
+        );
+      }
+      const argErr = validateToolArgs(args, CATALOG_DISCOVER_PARAMETERS, {
+        passOverNull: ['service', 'context', 'keyword'],
+        ignoreUpperBound: CATALOG_CLAMPED,
+        rules: CATALOG_ARG_RULES,
+      });
+      if (argErr) return toToolJsonValue(argErr);
+
+      const action = args.action as string;
       const service =
         typeof args.service === 'string' ? args.service : undefined;
       const context =
         typeof args.context === 'string' ? args.context : undefined;
 
       if (action === 'list') {
-        if (
-          args.scope !== undefined &&
-          (typeof args.scope !== 'string' ||
-            !VALID_CATALOG_SCOPES.has(args.scope))
-        ) {
-          return toToolJsonValue(
-            toolError(
-              'invalid_arguments',
-              `Invalid catalog_discover scope "${String(args.scope)}". Expected one of: ${[...VALID_CATALOG_SCOPES].join(', ')}.`,
-              {
-                hints: [
-                  `Set scope to one of: ${[...VALID_CATALOG_SCOPES].join(', ')} (or omit scope for "all").`,
-                ],
-              },
-            ),
-          );
-        }
         return provider.listCatalog({
-          scope:
-            typeof args.scope === 'string'
-              ? (args.scope as WowCatalogScope)
-              : undefined,
+          scope: args.scope as WowCatalogScope | undefined,
           service,
           context,
           keyword: typeof args.keyword === 'string' ? args.keyword : undefined,
@@ -140,30 +162,17 @@ export function createCatalogDiscoverTool(
         });
       }
       if (action === 'model_descriptor') {
-        if (args.model === undefined && isPlainObject(args.target)) {
+        const model = args.model as ToolJsonObject | undefined;
+        if (
+          !model ||
+          !isNonBlankString(model.context) ||
+          !isNonBlankString(model.name)
+        ) {
           return toToolJsonValue(
             toolError(
               'invalid_arguments',
-              'action="model_descriptor" uses "model" (not "target"): { kind, context, name }.',
-              {
-                hints: [
-                  'Rename "target" to "model": { "action": "model_descriptor", "model": { "kind": "snapshot" | "events" | "dataset", "context": "<context>", "name": "<name>" } }.',
-                ],
-              },
-            ),
-          );
-        }
-        const parsedModel = parseModelTarget(args.model);
-        if (!parsedModel.ok) {
-          return toToolJsonValue(
-            toolError(
-              'invalid_arguments',
-              `action="model_descriptor" requires valid model: { kind, context, name } (${parsedModel.message}).`,
-              {
-                hints: [
-                  'Pass model: { kind: "snapshot" | "events" | "dataset", context: "<context>", name: "<name>" } from catalog_discover(action: "list").',
-                ],
-              },
+              'action="model_descriptor" requires valid model: { kind, context, name } with non-empty context and name.',
+              { hints: [MODEL_HINT] },
             ),
           );
         }
@@ -172,25 +181,21 @@ export function createCatalogDiscoverTool(
             ? args.keyword.trim()
             : undefined;
         return provider.describeModel({
-          kind: parsedModel.target.kind,
-          context: parsedModel.target.context,
-          name: parsedModel.target.name,
+          kind: model.kind as 'snapshot' | 'events' | 'dataset',
+          context: model.context,
+          name: model.name,
           service,
           ...(keyword !== undefined ? { keyword } : {}),
           signal: ctx.signal,
         });
       }
       if (action === 'command_schema') {
-        if (typeof args.command !== 'string' || args.command.trim() === '') {
+        if (!isNonBlankString(args.command)) {
           return toToolJsonValue(
             toolError(
               'invalid_arguments',
               'action="command_schema" requires a non-empty command name.',
-              {
-                hints: [
-                  'Call catalog_discover(action: "list", scope: "commands") to list exact full command names, then pass command.',
-                ],
-              },
+              { hints: [CATALOG_ARG_RULES.command.hint!] },
             ),
           );
         }
@@ -200,24 +205,11 @@ export function createCatalogDiscoverTool(
           signal: ctx.signal,
         });
       }
-      if (action === 'routes') {
-        return provider.listRoutes({
-          service,
-          context,
-          signal: ctx.signal,
-        });
-      }
-      return toToolJsonValue(
-        toolError(
-          'invalid_arguments',
-          `Unsupported catalog_discover action "${String(action)}".`,
-          {
-            hints: [
-              'Use one of the supported catalog_discover actions: "list", "model_descriptor", "command_schema", or "routes".',
-            ],
-          },
-        ),
-      );
+      return provider.listRoutes({
+        service,
+        context,
+        signal: ctx.signal,
+      });
     },
   };
 }

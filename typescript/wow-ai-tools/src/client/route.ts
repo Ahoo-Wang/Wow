@@ -39,7 +39,6 @@ import {
   routeSent,
   shownRequest,
 } from './confirmationContent.js';
-import { isPlainObject } from './descriptorValidation.js';
 import {
   answerNumbers,
   parameterIssue,
@@ -53,13 +52,14 @@ import { findManifestRoute } from './registryPolicies.js';
 import {
   failRoute,
   normalizeRouteName,
-  parseScalarRecord,
+  ownScalarRecord,
   type RouteConfirmationSnapshot,
   ROUTES_DISCOVER_HINT,
   routeSnapshotKey,
   undeclaredKeys,
   WOW_ROUTE_PARAMETERS,
 } from './routeHelpers.js';
+import { validateToolArgs } from './schemaIssues.js';
 import {
   formatClientError,
   isAccessAllowed,
@@ -75,6 +75,8 @@ import {
   type ToolLocale,
 } from './titles.js';
 import type { WowCatalogAccessSubject, WowRoutePolicy } from './types.js';
+
+const SUMMARY_TRUNCATED = new Set(['summary']);
 
 /** Scalars as a URL writes them: `5` and `"5"` are one. */
 function asSent(
@@ -139,16 +141,23 @@ export function createWowServiceRouteTool(
         details: forbidden.details,
       };
     }
-    const context = args.context;
-    const rawRoute = args.route;
-    if (typeof context !== 'string' || context.trim() === '') {
+    const argErr = validateToolArgs(args, WOW_ROUTE_PARAMETERS, {
+      passOverNull: ['service'],
+      ignoreUpperBound: SUMMARY_TRUNCATED,
+      defaultHint: ROUTES_DISCOVER_HINT,
+    });
+    if (argErr) return argErr;
+
+    const context = args.context as string;
+    const rawRoute = args.route as string;
+    if (context.trim() === '') {
       return failRoute(
         'invalid_arguments',
         '"context" must be a non-empty string.',
         ROUTES_DISCOVER_HINT,
       );
     }
-    if (typeof rawRoute !== 'string' || rawRoute.trim() === '') {
+    if (rawRoute.trim() === '') {
       return failRoute(
         'invalid_arguments',
         '"route" must be a non-empty string.',
@@ -173,29 +182,12 @@ export function createWowServiceRouteTool(
       );
     }
 
-    const pathParsed = parseScalarRecord(args.pathParams, 'pathParams');
-    if (!pathParsed.ok) {
-      return failRoute(
-        'invalid_arguments',
-        pathParsed.message,
-        ROUTES_DISCOVER_HINT,
-      );
-    }
-    const queryParsed = parseScalarRecord(args.query, 'query');
-    if (!queryParsed.ok) {
-      return failRoute(
-        'invalid_arguments',
-        queryParsed.message,
-        ROUTES_DISCOVER_HINT,
-      );
-    }
-    if (args.body !== undefined && !isPlainObject(args.body)) {
-      return failRoute(
-        'invalid_arguments',
-        '"body" must be a JSON object.',
-        ROUTES_DISCOVER_HINT,
-      );
-    }
+    const pathParams = ownScalarRecord(
+      args.pathParams as Record<string, string | number | boolean> | undefined,
+    );
+    const query = ownScalarRecord(
+      args.query as Record<string, string | number | boolean> | undefined,
+    );
     const body = args.body as ToolJsonObject | undefined;
 
     const serviceResolved = registry.resolve(
@@ -266,8 +258,8 @@ export function createWowServiceRouteTool(
     const declared = found.route.parameters ?? [];
     if (declared.length > 0) {
       const undeclared = [
-        ...undeclaredKeys(pathParsed.record, declared, 'path', 'pathParams'),
-        ...undeclaredKeys(queryParsed.record, declared, 'query', 'query'),
+        ...undeclaredKeys(pathParams, declared, 'path', 'pathParams'),
+        ...undeclaredKeys(query, declared, 'query', 'query'),
       ];
       if (undeclared.length > 0) {
         return failRoute(
@@ -284,8 +276,8 @@ export function createWowServiceRouteTool(
     for (const param of declared) {
       if (param.in === 'path' && param.required) {
         if (
-          pathParsed.record === undefined ||
-          ownValue(pathParsed.record, param.name) === undefined
+          pathParams === undefined ||
+          ownValue(pathParams, param.name) === undefined
         ) {
           return failRoute(
             'validation_failed',
@@ -295,10 +287,7 @@ export function createWowServiceRouteTool(
         }
       }
       if (param.in === 'query' && param.required) {
-        if (
-          queryParsed.record === undefined ||
-          ownValue(queryParsed.record, param.name) === undefined
-        ) {
+        if (query === undefined || ownValue(query, param.name) === undefined) {
           return failRoute(
             'validation_failed',
             `Missing required query parameter "${param.name}" for route "${routeKey}".`,
@@ -310,9 +299,7 @@ export function createWowServiceRouteTool(
 
     for (const param of declared) {
       const [record, label] =
-        param.in === 'path'
-          ? [pathParsed.record, 'pathParams']
-          : [queryParsed.record, 'query'];
+        param.in === 'path' ? [pathParams, 'pathParams'] : [query, 'query'];
       const issue = parameterIssue(
         record && ownValue(record, param.name),
         param.schema,
@@ -345,8 +332,8 @@ export function createWowServiceRouteTool(
       context: found.context.name,
       name: found.route.name,
       route: found.route.route,
-      pathParams: pathParsed.record,
-      query: queryParsed.record,
+      pathParams,
+      query,
       body,
       client: registry.clientOptionsOf(
         serviceResolved.endpoint,
@@ -360,8 +347,8 @@ export function createWowServiceRouteTool(
 
     const payloadFingerprint = stableFingerprint(
       toToolJsonValue({
-        pathParams: pathParsed.record ?? null,
-        query: queryParsed.record ?? null,
+        pathParams: pathParams ?? null,
+        query: query ?? null,
         body: body ?? null,
       }),
     );
@@ -371,8 +358,8 @@ export function createWowServiceRouteTool(
       service: serviceResolved.name,
       manifest,
       resolved: found,
-      pathParams: pathParsed.record,
-      query: queryParsed.record,
+      pathParams,
+      query,
       body,
       numbers: {
         request: request.marks,

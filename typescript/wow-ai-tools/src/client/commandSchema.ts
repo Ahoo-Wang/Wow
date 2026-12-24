@@ -33,13 +33,6 @@ export interface CommandConfirmationSnapshot {
   readonly shownAt: number;
 }
 
-export const VALID_WAITS: ReadonlySet<string> = new Set<WaitOptionName>([
-  'default',
-  'accepted',
-  'committed',
-  'snapshot',
-]);
-
 export const WOW_COMMAND_PARAMETERS: ToolSchemaObject = {
   type: 'object',
   additionalProperties: false,
