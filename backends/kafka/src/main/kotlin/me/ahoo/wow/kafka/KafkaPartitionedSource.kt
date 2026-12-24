@@ -70,13 +70,14 @@ import kotlin.time.toJavaDuration
  * same way ([OffsetGapPolicy]), the shared tail and a read of its own alike ([LeaderEpochs]).
  *
  * Each consumer is named after what it does ([consumers] takes the name, `client.id` with [KafkaOptions]): `metadata`
- * for the [offsets] of one partition, `tail.<topic>` for a topic's shared consumer and `read.<topic>-<partition>` for a
- * read of its own, each with a number unique in the process, so an operator tells them apart in the client's logs and
- * metrics, and the client registers each once.
+ * for fallback [partitions] and [offsets] when no [admin] is given, `tail.<topic>` for a topic's shared consumer and
+ * `read.<topic>-<partition>` for a read of its own, each with a number unique in the process, so an operator tells
+ * them apart in the client's logs and metrics, and the client registers each once.
  *
- * [close] closes the shared consumers and the `metadata` consumer, each before it returns: a
- * metadata call in flight is woken out of its wait, so the consumer closes under its lock once the call ends. The other
- * reads close their own. Every call after [close] is refused, and opens nothing.
+ * [close] closes the shared consumers and the fallback `metadata` consumer, each before it returns: an in-flight
+ * fallback metadata call is woken out of its wait so the consumer closes under its lock once the call ends (in-flight
+ * [admin] calls end within `admin.close()`'s bound). The other reads close their own. Every call after [close] is
+ * refused, and opens nothing.
  */
 @InternalWowApi
 class KafkaPartitionedSource(
@@ -146,6 +147,8 @@ class KafkaPartitionedSource(
         }
         return metadata { consumer ->
             val target = listOf(TopicPartition(topic, partition))
+            // Assigned while it asks: the client takes the reply's offsets for an assigned partition without logging
+            // unassigned-partition diagnostics.
             consumer.assign(target)
             val start = consumer.beginningOffsets(target).values.single()
             val end = consumer.endOffsets(target).values.single()

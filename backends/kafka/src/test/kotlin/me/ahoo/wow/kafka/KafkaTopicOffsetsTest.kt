@@ -33,6 +33,7 @@ import org.apache.kafka.common.IsolationLevel
 import org.apache.kafka.common.KafkaFuture
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.TopicAuthorizationException
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.apache.kafka.common.internals.KafkaFutureImpl
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Proxy
@@ -131,6 +132,12 @@ class KafkaTopicOffsetsTest {
         val source = source(admin { partition, _ -> if (partition.partition() == 0) at(0) else refused })
         assertThrownBy<TransportUnavailableException> { runBlocking { source.offsets(TOPIC, listOf(0, 1)) } }
         source.close()
+
+        val unknown = KafkaFutureImpl<ListOffsetsResultInfo>()
+        unknown.completeExceptionally(UnknownTopicOrPartitionException("metadata lagging"))
+        val unknownSource = source(admin { _, _ -> unknown })
+        assertThrownBy<TransportUnavailableException> { runBlocking { unknownSource.offsets(TOPIC, 0) } }
+        unknownSource.close()
     }
 
     @Test

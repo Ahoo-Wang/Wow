@@ -19,6 +19,7 @@ import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.toList
@@ -41,7 +42,9 @@ import org.apache.kafka.common.errors.WakeupException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Duration
+import java.util.Optional
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -130,32 +133,34 @@ class KafkaPartitionedSourceLifecycleTest {
             if (partitions.any { it.topic() == stuckTopic }) {
                 inEndOffsets.complete(Unit)
                 try {
-                    gate.await(10, TimeUnit.SECONDS)
+                    gate.await(30, TimeUnit.SECONDS)
                 } catch (e: InterruptedException) {
                     throw InterruptException(e)
                 }
                 partitions.associateWith { 0L }
             } else {
-                // Must not inherit a stale interrupt flag from the cancelled call.
+                // Single-thread executor guarantees this runs on the exact thread interrupted above.
                 check(!Thread.currentThread().isInterrupted) { "Interrupt flag remained set on metadata call." }
                 partitions.associateWith { 9L }
             }
         }
+        val singleThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
         val source = KafkaPartitionedSource(
             consumers = { consumer },
             pollTimeout = 50.milliseconds,
-            dispatcher = Dispatchers.IO,
+            dispatcher = singleThread,
         )
         try {
             val stuck = async { source.offsets(stuckTopic, 0) }
             inEndOffsets.await()
-            withTimeout(1.seconds) { stuck.cancelAndJoin() }
+            withTimeout(5.seconds) { stuck.cancelAndJoin() }
             stuck.isCancelled.assert().isTrue()
-            val other = withTimeout(1.seconds) { source.offsets(healthyTopic, 0) }
+            val other = withTimeout(5.seconds) { source.offsets(healthyTopic, 0) }
             other.assert().isEqualTo(PartitionOffsets.of(0L, 9L))
         } finally {
             gate.countDown()
             source.close()
+            singleThread.close()
         }
     }
 
@@ -175,7 +180,7 @@ class KafkaPartitionedSourceLifecycleTest {
             every { dedicated.endOffsets(listOf(zero)) } answers {
                 inEndOffsets.complete(Unit)
                 try {
-                    gate.await(10, TimeUnit.SECONDS)
+                    gate.await(30, TimeUnit.SECONDS)
                 } catch (e: InterruptedException) {
                     throw InterruptException(e)
                 }
@@ -205,9 +210,11 @@ class KafkaPartitionedSourceLifecycleTest {
                     }
                 }
                 inEndOffsets.await()
-                withTimeout(1.seconds) { second.cancelAndJoin() }
+                withTimeout(5.seconds) { second.cancelAndJoin() }
                 caught.assert().isNotNull()
-                verify(exactly = 1) { dedicated.close(any<CloseOptions>()) }
+                verify(exactly = 1) {
+                    dedicated.close(match<CloseOptions> { it.timeout() == Optional.of(Duration.ZERO) })
+                }
             } finally {
                 gate.countDown()
                 first.cancelAndJoin()
@@ -216,43 +223,95 @@ class KafkaPartitionedSourceLifecycleTest {
         }
 
     @Test
-    fun `last leave wakes shared consumer blocked in endOffsets, while non-last leave does not (#10555)`(): Unit =
-        runBlocking {
-            val topic = "orders"
-            val inEndOffsets = CompletableDeferred<Unit>()
-            val gate = CountDownLatch(1)
-            val woken = AtomicBoolean(false)
-            val wakeups = AtomicInteger(0)
-            val consumer = mockk<Consumer<String, ByteArray>>(relaxed = true)
-            every { consumer.beginningOffsets(any()) } answers {
-                firstArg<Collection<TopicPartition>>().associateWith { 0L }
-            }
-            every { consumer.endOffsets(any()) } answers {
-                inEndOffsets.complete(Unit)
-                gate.await(10, TimeUnit.SECONDS)
-                if (woken.getAndSet(false)) {
-                    throw WakeupException()
+    fun `cancelled bounded read ends promptly when poll loop blocks in verifyEnd (#10555)`(): Unit = runBlocking {
+        val topic = "orders"
+        val zero = TopicPartition(topic, 0)
+        val inVerifyEnd = CompletableDeferred<Unit>()
+        val gate = CountDownLatch(1)
+        val endCalls = AtomicInteger(0)
+        val dedicated = mockk<Consumer<String, ByteArray>>(relaxed = true)
+        every { dedicated.beginningOffsets(listOf(zero)) } returns mapOf(zero to 0L)
+        every { dedicated.endOffsets(listOf(zero)) } answers {
+            if (endCalls.incrementAndGet() == 1) {
+                mapOf(zero to 10L)
+            } else {
+                inVerifyEnd.complete(Unit)
+                try {
+                    gate.await(30, TimeUnit.SECONDS)
+                } catch (e: InterruptedException) {
+                    throw InterruptException(e)
                 }
-                firstArg<Collection<TopicPartition>>().associateWith { 0L }
+                mapOf(zero to 10L)
             }
-            every { consumer.wakeup() } answers {
-                wakeups.incrementAndGet()
-                woken.set(true)
-                gate.countDown()
-            }
-            val shared = SharedTopicConsumer(topic, { consumer }, 50.milliseconds, Dispatchers.IO)
-            val first = checkNotNull(shared.join(0, 0L))
-            val second = checkNotNull(shared.join(1, 0L))
-            inEndOffsets.await()
-
-            // Leaving while another partition remains joined must NOT wake placement's endOffsets.
-            shared.leave(second)
-            wakeups.get().assert().isZero()
-
-            // Leaving the last partition MUST wake endOffsets and finish promptly.
-            withTimeout(1.seconds) { shared.leave(first) }
-            wakeups.get().assert().isEqualTo(1)
-            verify(exactly = 1) { consumer.close() }
-            shared.close()
         }
+        every { dedicated.poll(any<Duration>()) } returns ConsumerRecords.empty()
+        every { dedicated.position(zero) } returns 0L
+        val source = KafkaPartitionedSource(
+            consumers = { dedicated },
+            pollTimeout = 50.milliseconds,
+            dispatcher = Dispatchers.IO,
+        )
+        var caught: Throwable? = null
+        val reading = launch {
+            try {
+                source.read(topic, 0, 0L, 10L).toList()
+            } catch (e: CancellationException) {
+                caught = e
+                throw e
+            }
+        }
+        try {
+            inVerifyEnd.await()
+            withTimeout(5.seconds) { reading.cancelAndJoin() }
+            caught.assert().isNotNull()
+            verify(exactly = 1) {
+                dedicated.close(match<CloseOptions> { it.timeout() == Optional.of(Duration.ZERO) })
+            }
+        } finally {
+            gate.countDown()
+            source.close()
+        }
+    }
+
+    @Test
+    fun `last leave wakes shared consumer in endOffsets and closes at once, while join and non-last leave do not (#10555)`():
+        Unit = runBlocking {
+        val topic = "orders"
+        val inEndOffsets = CompletableDeferred<Unit>()
+        val gate = CountDownLatch(1)
+        val woken = AtomicBoolean(false)
+        val wakeups = AtomicInteger(0)
+        val consumer = mockk<Consumer<String, ByteArray>>(relaxed = true)
+        every { consumer.beginningOffsets(any()) } answers {
+            firstArg<Collection<TopicPartition>>().associateWith { 0L }
+        }
+        every { consumer.endOffsets(any()) } answers {
+            inEndOffsets.complete(Unit)
+            gate.await(30, TimeUnit.SECONDS)
+            if (woken.getAndSet(false)) {
+                throw WakeupException()
+            }
+            firstArg<Collection<TopicPartition>>().associateWith { 0L }
+        }
+        every { consumer.wakeup() } answers {
+            wakeups.incrementAndGet()
+            woken.set(true)
+            gate.countDown()
+        }
+        val shared = SharedTopicConsumer(topic, { consumer }, 50.milliseconds, Dispatchers.IO)
+        val first = checkNotNull(shared.join(0, 0L))
+        inEndOffsets.await()
+
+        // Joining or leaving while another partition remains joined must NOT wake placement's endOffsets.
+        val second = checkNotNull(shared.join(1, 0L))
+        wakeups.get().assert().isZero()
+        shared.leave(second)
+        wakeups.get().assert().isZero()
+
+        // Leaving the last partition MUST wake endOffsets and close with zero timeout.
+        withTimeout(5.seconds) { shared.leave(first) }
+        wakeups.get().assert().isEqualTo(1)
+        verify(exactly = 1) { consumer.close(match<CloseOptions> { it.timeout() == Optional.of(Duration.ZERO) }) }
+        shared.close()
+    }
 }

@@ -21,6 +21,7 @@ import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.TopicAdmin
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.ListOffsetsOptions
@@ -194,7 +195,14 @@ class KafkaTopicAdmin(
         ).all().get()
             .entries.associate { (partition, listed) -> partition.partition() to listed.offset() }
     } catch (failure: ExecutionException) {
-        throw KafkaFailures.translate(failure.cause ?: failure)
+        val cause = failure.cause ?: failure
+        if (cause is UnknownTopicOrPartitionException) {
+            throw TransportUnavailableException(
+                "Topic $topic or its partition is not available yet; retry later.",
+                cause,
+            )
+        }
+        throw KafkaFailures.translate(cause)
     }
 
     override suspend fun create(topics: Map<String, Int>) {

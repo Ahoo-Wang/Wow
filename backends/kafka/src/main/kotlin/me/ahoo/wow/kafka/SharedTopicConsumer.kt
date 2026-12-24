@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.spi.transport.SourceMessage
+import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.consumer.ConsumerRecords
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException
@@ -208,7 +209,13 @@ internal class SharedTopicConsumer(
             end(session, failure)
             throw failure
         } finally {
-            consumer?.let { withContext(NonCancellable) { it.close() } }
+            consumer?.let {
+                withContext(NonCancellable) {
+                    // With no group to leave and nothing to commit, close without waiting for a broker fetch-session
+                    // teardown reply so a silent broker never stalls lease hand-over (#6869, #10555).
+                    it.close(CloseOptions.timeout(Duration.ZERO.toJavaDuration()))
+                }
+            }
         }
     }
 

@@ -69,6 +69,7 @@ class KafkaTransportUnitTest {
                 "client.id" to "shop",
                 "group.id" to "ignored",
                 "group.protocol" to "consumer",
+                "group.remote.assignor" to "uniform",
                 "isolation.level" to "read_uncommitted",
             ),
         )
@@ -79,7 +80,8 @@ class KafkaTransportUnitTest {
         producer["bootstrap.servers"].assert().isEqualTo("broker:9092")
         val consumer = options.consumerConfig()
         consumer.containsKey(ConsumerConfig.GROUP_ID_CONFIG).assert().isFalse()
-        consumer.containsKey(ConsumerConfig.GROUP_PROTOCOL_CONFIG).assert().isFalse()
+        consumer.containsKey(ConsumerConfig.GROUP_REMOTE_ASSIGNOR_CONFIG).assert().isFalse()
+        consumer[ConsumerConfig.GROUP_PROTOCOL_CONFIG].assert().isEqualTo("classic")
         consumer[ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG].assert().isEqualTo(false)
         consumer[ConsumerConfig.AUTO_OFFSET_RESET_CONFIG].assert().isEqualTo("none")
         consumer[ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG].assert().isEqualTo(false)

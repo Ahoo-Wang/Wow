@@ -34,10 +34,11 @@ import kotlin.time.Duration.Companion.seconds
  * A few settings are Wow's and win over [properties], since the transport's guarantees rest on them:
  * - the producer is idempotent with `acks=all` ([producerConfig]): an acknowledged message is on every in-sync
  *   replica, and a retry within the producer writes no duplicate;
- * - a consumer has no group and commits nothing ([consumerConfig]): the runtime assigns partitions by its leases and
- *   keeps the offsets in its checkpoint store; it resets no offset on its own
- *   (`auto.offset.reset=none`): a read whose offset is no longer retained is an offset gap, which the source handles
- *   by its [OffsetGapPolicy];
+ * - a consumer has no group, uses the classic consumer protocol (`group.protocol=classic`, stripping `group.id` and
+ *   `group.remote.assignor` so `wakeup()` interrupts placement offsets too), and commits nothing ([consumerConfig]):
+ *   the runtime assigns partitions by its leases and keeps the offsets in its checkpoint store; it resets no offset on
+ *   its own (`auto.offset.reset=none`): a read whose offset is no longer retained is an offset gap, which the source
+ *   handles by its [OffsetGapPolicy];
  *   asking about a topic never creates it (`allow.auto.create.topics=false`), so a topic is made only by its owner,
  *   by an operator or by `wow.kafka.ddl=auto`, with the partitions it needs;
  *   it reads only committed records (`isolation.level=read_committed`), so aborted transactions of foreign
@@ -102,7 +103,8 @@ class KafkaOptions(
         put(CommonClientConfigs.METADATA_MAX_AGE_CONFIG, metadataMaxAge.inWholeMilliseconds)
         putAll(properties)
         remove(ConsumerConfig.GROUP_ID_CONFIG)
-        remove(ConsumerConfig.GROUP_PROTOCOL_CONFIG)
+        remove(ConsumerConfig.GROUP_REMOTE_ASSIGNOR_CONFIG)
+        put(ConsumerConfig.GROUP_PROTOCOL_CONFIG, CLASSIC_PROTOCOL)
         put(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
         put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false)
         put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none")
@@ -123,6 +125,7 @@ class KafkaOptions(
     @InternalWowApi
     companion object {
         internal const val READ_COMMITTED: String = "read_committed"
+        internal const val CLASSIC_PROTOCOL: String = "classic"
 
         internal fun ignoresKeys(properties: Map<String, String>): Boolean =
             properties[ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG]
