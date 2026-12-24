@@ -78,22 +78,9 @@ class ClickHouseWarehouseCatalog(
     private data class CachedCatalogState(
         val state: CatalogState,
         val checkedAtNanos: Long,
-        val columns: Set<String> = emptySet(),
-        val policyChecked: Boolean = false,
-    ) {
-        val hasAllOptionalColumns: Boolean
-            get() = state == CatalogState.TRUSTWORTHY && ClickHouseCatalogProtocol.hasAllOptionalColumns(columns)
-    }
-
-    private data class TrustworthyCatalog(
-        val columns: Set<String>,
-        val fromCache: Boolean,
-        val policyChecked: Boolean,
     )
 
     private val catalogStates = ConcurrentHashMap<String, CachedCatalogState>()
-    private val observedChanges = ConcurrentHashMap<String, Map<String, String>>()
-    private val observedMaxWrittenAt = ConcurrentHashMap<String, String>()
 
     /** The `Distributed` tables whose definition names no table this reads, each warned of once. */
     private val unreadDefinitions: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -133,49 +120,10 @@ class ClickHouseWarehouseCatalog(
     }
 
     override suspend fun catalogRows(database: String, table: String): List<CatalogRow> {
-        val check = ensureTrustworthyCatalog(database) ?: return emptyList()
-        val initial = queryCatalogRows(database, table, check.columns)
-        if (ClickHouseCatalogProtocol.hasAllOptionalColumns(check.columns)) {
-            observedMaxWrittenAt.remove(database)
-            return initial
+        if (!ensureTrustworthyCatalog(database)) {
+            return emptyList()
         }
-        val maxWrittenAt = initial.asSequence().map(CatalogRow::writtenAt).filter(String::isNotBlank).maxOrNull()
-        val sawNewerWrite = recordNewerWrittenAt(database, maxWrittenAt)
-        val hasPolicyRow = initial.any { it.access == ClickHouseCatalog.ACCESS_POLICY }
-        if (!check.fromCache) {
-            if (hasPolicyRow) {
-                markPolicyChecked(database)
-            }
-            return initial
-        }
-        if (!sawNewerWrite && !(hasPolicyRow && !check.policyChecked)) {
-            return initial
-        }
-        return refreshCatalogRows(database, table, check.columns, initial, hasPolicyRow)
-    }
-
-    private suspend fun refreshCatalogRows(
-        database: String,
-        table: String,
-        previousColumns: Set<String>,
-        initial: List<CatalogRow>,
-        hasPolicyRow: Boolean,
-    ): List<CatalogRow> {
-        catalogStates.remove(database)
-        val refreshed = ensureTrustworthyCatalog(database) ?: return emptyList()
-        if (ClickHouseCatalogProtocol.hasAllOptionalColumns(refreshed.columns)) {
-            observedMaxWrittenAt.remove(database)
-        } else if (hasPolicyRow) {
-            markPolicyChecked(database)
-        }
-        return if (
-            ClickHouseCatalogProtocol.optionalColumnsOf(refreshed.columns) !=
-            ClickHouseCatalogProtocol.optionalColumnsOf(previousColumns)
-        ) {
-            queryCatalogRows(database, table, refreshed.columns)
-        } else {
-            initial
-        }
+        return queryCatalogRows(database, table)
     }
 
     override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> =
@@ -220,10 +168,9 @@ class ClickHouseWarehouseCatalog(
     private suspend fun queryCatalogRows(
         database: String,
         table: String,
-        columns: Set<String>,
     ): List<CatalogRow> = try {
         rows(
-            ClickHouseCatalogProtocol.catalogRowsSql(database, columns),
+            ClickHouseCatalogProtocol.catalogRowsSql(database),
             mapOf("database" to database, "table" to table),
         ).map(::catalogRowOf)
     } catch (cancelled: CancellationException) {
@@ -245,14 +192,6 @@ class ClickHouseWarehouseCatalog(
                 ClickHouseCatalogProtocol.catalogChangesSql(database),
                 mapOf("database" to database),
             )
-            val changes = read.associate { it.text("table") to it.text("written_at") }
-            val previous = observedChanges.put(database, changes)
-            val seenMax = observedMaxWrittenAt[database]
-            val advanced = (previous != null && changes != previous) ||
-                (previous == null && seenMax != null && changes.values.any { it > seenMax })
-            if (advanced) {
-                invalidateIfMissingOptionalColumns(database)
-            }
             val listing = read.associate { row ->
                 row.text("table") to listOf(row.text("written_at"), row.text("rows")).filter(String::isNotEmpty).joinToString("|")
             }
@@ -280,15 +219,11 @@ class ClickHouseWarehouseCatalog(
      * [metadataTtl]: refuses one whose `writer` is not `MATERIALIZED currentUser()` on a `ReplacingMergeTree` (a
      * replicated or shared one included), as the ClickHouse sink creates it, and never caches an untrustworthy one.
      */
-    private suspend fun ensureTrustworthyCatalog(database: String): TrustworthyCatalog? {
+    private suspend fun ensureTrustworthyCatalog(database: String): Boolean {
         val cached = freshEntry(database)
         when (cached?.state) {
-            CatalogState.ABSENT -> return null
-            CatalogState.TRUSTWORTHY -> return TrustworthyCatalog(
-                columns = cached.columns,
-                fromCache = true,
-                policyChecked = cached.policyChecked,
-            )
+            CatalogState.ABSENT -> return false
+            CatalogState.TRUSTWORTHY -> return true
             CatalogState.PRESENT, null -> Unit
         }
         return try {
@@ -298,7 +233,7 @@ class ClickHouseWarehouseCatalog(
             ).firstOrNull()
             if (engineRow == null) {
                 cacheState(database, CatalogState.ABSENT)
-                return null
+                return false
             }
             val engine = engineRow.text("engine")
             val columnRows = rows(
@@ -314,9 +249,8 @@ class ClickHouseWarehouseCatalog(
                 writerKind = writer?.text("default_kind").orEmpty(),
                 writerExpression = writer?.text("default_expression").orEmpty(),
             )
-            val columns = columnRows.mapTo(linkedSetOf()) { it.text("name") }
-            cacheState(database, CatalogState.TRUSTWORTHY, columns)
-            TrustworthyCatalog(columns = columns, fromCache = false, policyChecked = false)
+            cacheState(database, CatalogState.TRUSTWORTHY)
+            true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
@@ -356,43 +290,9 @@ class ClickHouseWarehouseCatalog(
         return if (clock() - entry.checkedAtNanos < metadataTtl.toNanos()) entry else null
     }
 
-    private fun cacheState(database: String, state: CatalogState, columns: Set<String> = emptySet()) {
+    private fun cacheState(database: String, state: CatalogState) {
         if (!metadataTtl.isZero) {
-            catalogStates[database] = CachedCatalogState(state, clock(), columns)
-        }
-    }
-
-    private fun recordNewerWrittenAt(database: String, writtenAt: String?): Boolean {
-        if (writtenAt == null) {
-            return false
-        }
-        var newer = false
-        observedMaxWrittenAt.compute(database) { _, current ->
-            when {
-                current == null -> writtenAt
-                writtenAt > current -> {
-                    newer = true
-                    writtenAt
-                }
-                else -> current
-            }
-        }
-        return newer
-    }
-
-    private fun markPolicyChecked(database: String) {
-        catalogStates.computeIfPresent(database) { _, cached ->
-            if (cached.state == CatalogState.TRUSTWORTHY && !cached.policyChecked) {
-                cached.copy(policyChecked = true)
-            } else {
-                cached
-            }
-        }
-    }
-
-    private fun invalidateIfMissingOptionalColumns(database: String) {
-        catalogStates.computeIfPresent(database) { _, cached ->
-            if (cached.state == CatalogState.TRUSTWORTHY && !cached.hasAllOptionalColumns) null else cached
+            catalogStates[database] = CachedCatalogState(state, clock())
         }
     }
 

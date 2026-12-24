@@ -363,9 +363,9 @@ class ClickHouseSinkSchema(
             ClickHouseColumn("state", "String"),
             ClickHouseColumn("schema_fingerprint", "String"),
             ClickHouseColumn("state_numbers", "Map(String, String)"),
-            // The version the access attributes are of; 0 for a row of a Sink that did not record it, and for one
-            // without attributes. No access attribute's column takes the name: an attribute's has no `_`.
-            ClickHouseColumn("access_as_of", "UInt32", added = "0"),
+            // The version the access attributes are of; 0 for a row without attributes. No access attribute's column
+            // takes the name: an attribute's has no `_`.
+            ClickHouseColumn("access_as_of", "UInt32"),
         )
 
         /**
@@ -388,7 +388,7 @@ class ClickHouseSinkSchema(
             "${identifier(column.name)} ${column.type}" + CODECS[column.name]?.let { " CODEC($it)" }.orEmpty()
 
         /** Whether the row is an access stamp's ([ClickHouseAccessStamps]) rather than its commit's. */
-        private val STATE_ONLY: ClickHouseColumn = ClickHouseColumn("access_is_stamp", "Bool", added = "false")
+        private val STATE_ONLY: ClickHouseColumn = ClickHouseColumn("access_is_stamp", "Bool")
 
         /** The columns only the history keeps: `_state` has the others. */
         private val HISTORY_ONLY = setOf("headers", "events")
@@ -466,16 +466,6 @@ class ClickHouseSinkSchema(
 
         /** The names of every table and view of [type], whether it keeps its history or not. */
         fun namesOf(type: AggregateType): List<String> = SUFFIXES.map { nameOf(type, it) }
-
-        /**
-         * The names a release candidate's Sink gave [type]'s tables and views, the parts and the suffix joined with one
-         * `_` (`<ctx>_<agg>_state_events`), each with the name it has now, in [namesOf]' order: what a Sink finds left
-         * in its database from before the names it writes ([FormerTables]).
-         */
-        fun formerNamesOf(type: AggregateType): Map<String, String> {
-            val prefix = NameRules.storagePart(type.context) + "_" + NameRules.storagePart(type.name)
-            return SUFFIXES.associate { "${prefix}_$it" to nameOf(type, it) }
-        }
 
         /**
          * The tables and views that several of [types] would share; empty when there is none, else by name, each with

@@ -33,37 +33,18 @@ internal class ClickHouseCatalogProtocolTest {
     }
 
     @Test
-    fun `optionalColumnsOf and hasAllOptionalColumns reflect additive format-1 access columns`() {
-        val none = setOf("table", "writer", "declared_paths")
-        ClickHouseCatalogProtocol.optionalColumnsOf(none).assert().isEmpty()
-        ClickHouseCatalogProtocol.hasAllOptionalColumns(none).assert().isFalse()
-
-        val partial = none + setOf(ClickHouseCatalog.ACCESS_POLICY_MODE, ClickHouseCatalog.ACCESS_ATTRIBUTES)
-        ClickHouseCatalogProtocol.optionalColumnsOf(partial).assert().containsExactly(
-            ClickHouseCatalog.ACCESS_ATTRIBUTES,
-            ClickHouseCatalog.ACCESS_POLICY_MODE,
-        )
-        ClickHouseCatalogProtocol.hasAllOptionalColumns(partial).assert().isFalse()
-
-        val all = none + ClickHouseCatalogProtocol.OPTIONAL_ACCESS_COLUMNS
-        ClickHouseCatalogProtocol.optionalColumnsOf(all).assert()
-            .isEqualTo(ClickHouseCatalogProtocol.OPTIONAL_ACCESS_COLUMNS)
-        ClickHouseCatalogProtocol.hasAllOptionalColumns(all).assert().isTrue()
-    }
-
-    @Test
     fun `catalogRowsSql and catalogChangesSql deduplicate per writer without FINAL`() {
-        val rowsSql = ClickHouseCatalogProtocol.catalogRowsSql(
-            "analytics",
-            setOf(ClickHouseCatalog.ACCESS_ATTRIBUTES),
-        )
+        val rowsSql = ClickHouseCatalogProtocol.catalogRowsSql("analytics")
         rowsSql.assert()
             .contains("FROM `analytics`.wow_catalog")
             .contains("LIMIT 1 BY `table`, fingerprint, writer")
             .contains("access = 'default', access = ''")
             .contains("WHERE format = 1")
+            .contains(ClickHouseCatalog.DECLARED_PATHS)
             .contains(ClickHouseCatalog.ACCESS_ATTRIBUTES)
-            .doesNotContain(ClickHouseCatalog.ACCESS_POLICY_RULE)
+            .contains(ClickHouseCatalog.ACCESS_POLICY_MODE)
+            .contains(ClickHouseCatalog.ACCESS_POLICY_DIGEST)
+            .contains(ClickHouseCatalog.ACCESS_POLICY_RULE)
             .doesNotContain(" FINAL ")
 
         val changesSql = ClickHouseCatalogProtocol.catalogChangesSql("analytics")
