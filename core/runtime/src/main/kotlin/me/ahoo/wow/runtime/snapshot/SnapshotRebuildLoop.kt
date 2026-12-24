@@ -15,7 +15,10 @@ package me.ahoo.wow.runtime.snapshot
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
@@ -26,6 +29,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The in-place rebuild of a context's snapshot tables, a run of a table at a time ([run]), which [SnapshotMaintenance]
@@ -43,6 +47,9 @@ internal class SnapshotRebuildLoop(
     /** Where each table's rebuild stopped, by store and aggregate type. */
     private val cursors = ConcurrentHashMap<Pair<String, AggregateType>, RebuildCursor>()
 
+    /** How often a run renews its lease while it waits for a page ([nextPage]): one that comes late does not lose it. */
+    private val renewal = (options.leaseTtl / RENEWALS_PER_TTL).coerceAtLeast(1.milliseconds)
+
     /** Clears locally held rebuild cursors once the node stops and releases its rebuild leases. */
     fun clear() = cursors.clear()
 
@@ -50,13 +57,14 @@ internal class SnapshotRebuildLoop(
      * Rewrites a run's pages of the pending snapshots of [type] in [store], under the table's rebuild lease, from where
      * the last run stopped while this node has held the lease since: the snapshots before it are rewritten, so each run
      * reads on instead of scanning them again. A lease taken again may follow another node's rewrites, so the scan then
-     * starts from the first. After each page the run goes on only while its renewal still answers the lease and the
-     * table is still claimed at [revision]: else another node may rebuild it now, maybe at a revision whose snapshots
-     * this node's model would rewrite back, since a rewrite writes whatever the stored revision. A table claimed at
-     * another revision is marked rebuilding at the revision it is claimed at as the run stops, nothing marked per
-     * snapshot: the page's rewrites, of this node's revision, are pending for that one by their revision, and its
-     * rebuild then scans again even if it marked the table rebuilt meanwhile. A mark that matches nothing, the table
-     * claimed again since, is left: that claim marked it rebuilding at its own revision.
+     * starts from the first. The run renews the lease while it waits for a page ([nextPage]), and stops when it is lost
+     * then. After each page the run goes on only while its renewal still answers the lease and the table is still
+     * claimed at [revision]: else another node may rebuild it now, maybe at a revision whose snapshots this node's
+     * model would rewrite back, since a rewrite writes whatever the stored revision. A table claimed at another
+     * revision is marked rebuilding at the revision it is claimed at as the run stops, nothing marked per snapshot: the
+     * page's rewrites, of this node's revision, are pending for that one by their revision, and its rebuild then scans
+     * again even if it marked the table rebuilt meanwhile. A mark that matches nothing, the table claimed again since,
+     * is left: that claim marked it rebuilding at its own revision.
      * At the end of the table the scan starts over, for the snapshots marked stale behind it meanwhile; the table is
      * rebuilt once a scan from the first finds none, or parks every one it finds (those left are the ones that cannot
      * be rewritten: see [SnapshotMaintenance]), unless it was claimed at another revision meanwhile; once marked, a scan
@@ -87,7 +95,12 @@ internal class SnapshotRebuildLoop(
         // Whether the scan under way, from the first, parked every snapshot it found: then only those are left.
         var parkedOnly = cursor?.parkedOnly ?: true
         repeat(options.rebuildMaxPages) {
-            val pending = snapshots.pending(type, revision, after, options.rebuildPageSize)
+            val pending = nextPage(snapshots, type, revision, after, lease)
+            if (pending == null) {
+                cursors.remove(key)
+                logger.info { "The rebuild of $type in $store stops: its lease was lost while it read the table." }
+                return
+            }
             if (pending.isEmpty()) {
                 if (after == null || parkedOnly) {
                     if (finish(store, type, revision, lease, snapshots, recorded)) {
@@ -122,12 +135,13 @@ internal class SnapshotRebuildLoop(
      * rebuilt at [revision], then scans it from the first once more ([unparked]). A writer writes, then marks the table
      * rebuilding: a mark of its after this one leaves the table rebuilding, and one before it followed a write that
      * returned before this scan, which lists it. A snapshot pending then that no ledger parks marks the table rebuilding
-     * again, and the run goes on: false. The scan renews [lease] after each page, as the run's pages do: lost, the
-     * table is marked rebuilding again too and the run ends, the next one checking the rest; so does a failure or a
-     * cancellation of the scan, before it goes on. A node whose round read the record between the two marks answers
-     * that the table is not rebuilding until its next round, up to an interval after the second mark. True when the run
-     * ends here, the lease released: the table rebuilt and handed to [recorded], marked rebuilding again after its
-     * lease was lost, found removed ([removed]), or claimed at another revision meanwhile, which the next run acts on.
+     * again, and the run goes on: false. The scan renews [lease] as the run's pages do, while it waits for each and
+     * after it: lost, the table is marked rebuilding again too and the run ends, the next one checking the rest; so
+     * does a failure or a cancellation of the scan, before it goes on. A node whose round read the record between the
+     * two marks answers that the table is not rebuilding until its next round, up to an interval after the second mark.
+     * True when the run ends here, the lease released: the table rebuilt and handed to [recorded], marked rebuilding
+     * again after its lease was lost, found removed ([removed]), or claimed at another revision meanwhile, which the
+     * next run acts on.
      */
     private suspend fun finish(
         store: String,
@@ -201,8 +215,8 @@ internal class SnapshotRebuildLoop(
 
     /**
      * The first snapshot of [type] pending at [revision] that no ledger parks ([MaintenanceSkips.parked]), scanning from
-     * the first, or the loss of [lease], which the scan renews after each page as the run does; null when every one
-     * pending is parked, or none is.
+     * the first, or the loss of [lease], which the scan renews as the run does, while it waits for each page
+     * ([nextPage]) and after it; null when every one pending is parked, or none is.
      */
     private suspend fun unparked(
         snapshots: SnapshotRebuildStore,
@@ -212,7 +226,7 @@ internal class SnapshotRebuildLoop(
     ): Found? {
         var after: AggregateRef? = null
         do {
-            val page = snapshots.pending(type, revision, after, options.rebuildPageSize)
+            val page = nextPage(snapshots, type, revision, after, lease) ?: return Found.LeaseLost
             page.firstOrNull { skips?.parked(it) != true }?.let { return Found.Unparked(it) }
             after = page.lastOrNull()
             if (after != null && leases.renew(lease, listOf(0), node, options.leaseTtl).isEmpty()) {
@@ -220,6 +234,31 @@ internal class SnapshotRebuildLoop(
             }
         } while (after != null)
         return null
+    }
+
+    /**
+     * The next page of [type]'s snapshots pending at [revision], after [after], [lease] renewed while [snapshots] looks
+     * for it: past the snapshots already rewritten one call reads the rest of the table, which may take longer than the
+     * lease lasts, and one that ran out cannot be renewed. Another node would take it and start from the first key.
+     *
+     * Null when the lease is lost meanwhile: the call is cancelled, since what it finds is no longer this node's to
+     * rewrite. A renewal that fails, fails the run, as one after a page does, and cancels the call too.
+     */
+    private suspend fun nextPage(
+        snapshots: SnapshotRebuildStore,
+        type: AggregateType,
+        revision: Int,
+        after: AggregateRef?,
+        lease: LeaseGroup,
+    ): List<AggregateRef>? = coroutineScope {
+        val call = async { snapshots.pending(type, revision, after, options.rebuildPageSize) }
+        while (withTimeoutOrNull(renewal) { call.join() } == null) {
+            if (leases.renew(lease, listOf(0), node, options.leaseTtl).isEmpty()) {
+                call.cancel()
+                return@coroutineScope null
+            }
+        }
+        call.await()
     }
 
     /** What the scan after the final mark found, so the table is marked rebuilding again ([finish]). */
@@ -339,6 +378,9 @@ internal class SnapshotRebuildLoop(
     private class RebuildCursor(val epoch: Long, val after: AggregateRef?, val parkedOnly: Boolean)
 
     private companion object {
+        /** How many renewals the lease's TTL holds while a run waits for a page. */
+        const val RENEWALS_PER_TTL = 3
+
         /** The maintenance's own: these lines moved from it, and an operator's filter names it. */
         val logger = KotlinLogging.logger(SnapshotMaintenance::class.java.name)
     }

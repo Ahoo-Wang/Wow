@@ -67,6 +67,11 @@ interface SnapshotRebuildStore {
      * mark rests on it, so a write that came before the mark is never hidden under a table marked rebuilt. A store whose
      * searches see a write only later refreshes first, whatever its own configuration: the writes may be another
      * node's, configured otherwise (Elasticsearch, whatever `refresh` its writers use).
+     *
+     * No statement of it grows with the table: a store that has to read past the snapshots that are not pending does so
+     * in statements of a bounded number of snapshots each, one after another, so none meets the store's operation
+     * timeout however large the table is. The call as a whole may take as long as the table is large, longer than a
+     * lease: a caller that holds one renews it meanwhile. Cancelled, it ends with the statement under way.
      */
     suspend fun pending(type: AggregateType, revision: Int, after: AggregateRef? = null, limit: Int): List<AggregateRef>
 
