@@ -286,8 +286,9 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
      *
      * A scan and an operator's retry run outside the partition's lanes, so a hand-off does not cancel them: they write
      * [once] and fail with the ledger, and the scan goes on to its other aggregates. Only a write under way as the
-     * partition stops may land after it: the next owner finds that parking at a scan, and its retry handles again what
-     * was handled since.
+     * partition stops may land after it: the next owner finds that parking at a scan, holds the aggregate back, and
+     * retries it as its retry spec says, which handles again what was handled since; one that is not retried by itself
+     * waits for an operator.
      */
     suspend fun putBack(holder: ParkStates.Held, once: Boolean = false): ParkedAggregate? {
         val put = CompletableDeferred<ParkedAggregate?>()

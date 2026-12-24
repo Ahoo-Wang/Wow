@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -37,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A parking whose ledger entry is removed behind its worker (#7309): by an old owner that stalled past its lease and
@@ -459,6 +461,26 @@ class ParkedReplayTest {
 
             handled.versionsOf("x").assert().containsExactly(1, 2)
             warnings.messages.single { "resolved elsewhere" in it }.assert().contains("It is replayed")
+        }
+
+    @Test
+    fun `a retry whose put-back the ledger refuses fails with it, and writes nothing more on its own`(): Unit =
+        runBlocking {
+            val runtime = runtime(scan = 1.hours)
+            parked(runtime)
+            passed(runtime)
+            failing.set(false)
+            refusing = true
+            inner.resolveAnywhere(ID, cart("x"))
+
+            val failure = runCatching { withTimeout(10.seconds) { runtime.retry(NAME, cart("x")) } }.exceptionOrNull()
+            checkNotNull(failure).message.assert().isEqualTo("The ledger is unavailable.")
+            refused.get().assert().isEqualTo(1)
+            inner.parked(ID, cart("x")).assert().isNull()
+
+            refusing = false
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+            handled.versionsOf("x").assert().containsExactly(1, 2)
         }
 
     @Test
