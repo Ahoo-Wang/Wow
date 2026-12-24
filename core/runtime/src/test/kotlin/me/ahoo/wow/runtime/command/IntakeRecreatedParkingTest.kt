@@ -89,8 +89,9 @@ class IntakeRecreatedParkingTest {
             ref: AggregateRef,
             partition: Int,
             parking: Long?,
+            revision: Long?,
         ): ParkedAggregate? =
-            inner.resolve(subscription, ref, partition, parking).also {
+            inner.resolve(subscription, ref, partition, parking, revision).also {
                 calls += "resolve"
                 afterResolve?.let { hold ->
                     afterResolve = null

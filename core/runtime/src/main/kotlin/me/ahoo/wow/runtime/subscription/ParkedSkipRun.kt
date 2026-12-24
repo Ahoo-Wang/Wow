@@ -43,8 +43,9 @@ internal class ParkedSkipRun(
         var removed: ParkedAggregate? = null
         val outcome = try {
             removed = ledger.resolve(subscription.id, ref, partition, item.failedAt)
-            // In this partition and of the named parking (#8949): an entry re-homed or parked anew stays parked.
-            resolved = removed != null || ledger.parked(subscription.id, ref) == null
+            // In this partition and of the named parking (#8949): an entry re-homed or parked anew stays parked. So does
+            // one found gone, resolved behind this worker: what it held back is not discarded, but replayed (#10760).
+            resolved = removed != null
             Result.success(removed != null)
         } catch (failure: Exception) {
             Result.failure(failure)

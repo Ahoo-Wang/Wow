@@ -31,7 +31,8 @@ import java.time.Clock
  * What a [SubscriptionWorker] writes to the ledger: the park of an aggregate whose handler failed ([park]), and, when a
  * retry of a parked aggregate ends, where the aggregate is parked now and why, when it did not handle all of it, else
  * its resolution. A park and a repark wait for the partition to run again ([PartitionPause]) and are retried until they
- * are stored.
+ * are stored. So is that the worker holds an entry back ([holds]), and, from the partition's lanes, a parking put back
+ * that went from the ledger behind the worker ([putBack]), which wait for no pause to end.
  *
  * Each is fenced by the partition the retry read the entry in ([FailureLedger.repark], [FailureLedger.resolve]): an
  * entry re-homed meanwhile to the partition its aggregate's key maps to now is no longer this retry's, and nothing of
@@ -111,10 +112,58 @@ internal class ParkWrites(
         // The ledger may sit on what paused the partition: it is written once the partition runs again.
         pause.awaitRunning()
         replaceEarlierIncarnation(stream.ref)
-        val changed = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) {
-            ledger.park(entry)
-        }
+        var changed: Boolean
+        do {
+            changed = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) { ledger.park(entry) }
+            // Unchanged, another parking holds the failed entry back, unless it was resolved since: then it parks anew.
+        } while (!changed && !holds(stream.ref))
         return entry to changed
+    }
+
+    /**
+     * Whether the ledger parks [ref], told in the same write that this worker holds an entry back behind that parking
+     * ([ParkedAmendment.Hold]): whoever resolves it then reads that entry first ([resolve]), so the checkpoint may pass
+     * it. False when the ledger parks it no more: nothing but this worker knows of the entry (#10760).
+     *
+     * Unlike a park, it does not wait for a paused partition to run: the entry keeps its place in the window until the
+     * ledger is told, and a window full of such entries would let none in whose handling ends the pause.
+     */
+    suspend fun holds(ref: AggregateRef): Boolean = retryForever(readRetry, { "hold back $ref for $subscription" }) {
+        ledger.amend(subscription, ref, ParkedAmendment.Hold) != null
+    }
+
+    /**
+     * Parks [parked]'s aggregate again from there, for its reason: this worker holds it back by [parked], and the ledger
+     * parks it no more ([holds]), resolved behind the worker (#10760). At a failure time of its own, later than the one
+     * resolved: whoever reads both takes an earlier one for a late record of that. Its automatic retries start anew, and
+     * a request left for the one resolved went with it. Returns the entry stored; null when another writer's parks the
+     * aggregate by now.
+     *
+     * Retried until it is stored; or tried [once], its failure thrown, for a caller that a stop of the partition does
+     * not cancel, and that must not go on writing for it.
+     */
+    suspend fun putBack(parked: ParkedAggregate, once: Boolean = false): ParkedAggregate? {
+        val entry = parked.copyWith(
+            failedAt = maxOf(clock.millis(), parked.failedAt + 1),
+            retries = 0,
+            lastRetryAt = null,
+            request = null,
+            unknownRequest = null,
+            nextAttemptAt = null,
+            revision = 0,
+        )
+        val stored = if (once) {
+            ledger.park(entry)
+        } else {
+            retryForever(readRetry, { "park ${entry.ref} again for $subscription" }) { ledger.park(entry) }
+        }
+        if (!stored) return null
+        workerLogger.warn {
+            "Subscription ${subscription.name} in partition $partition has no ledger entry of ${entry.ref} any more, " +
+                "parked from version ${entry.fromVersion}: resolved elsewhere. It is replayed from there, as a retry, " +
+                "with the entries it held back, and parked again until then."
+        }
+        return entry
     }
 
     /**
@@ -145,8 +194,8 @@ internal class ParkWrites(
     /**
      * Records in the ledger that a retry failed again at [sourced], from where the aggregate is now parked, at
      * [fromVersion] and, in a topic, [fromPosition], while it is parked in partition [from], the one the retry read
-     * it in, by the parking that failed at [parking]; returns the entry that parks the aggregate now: this one, or the
-     * one another writer parked it by meanwhile ([standing]).
+     * it in, by the parking that failed at [parking]; returns the entry that parks the aggregate now, and whether it is
+     * this one, or the one another writer parked it by meanwhile ([standing]).
      */
     suspend fun repark(
         sourced: SourcedEntry,
@@ -155,7 +204,7 @@ internal class ParkWrites(
         parking: Long,
         fromVersion: Int,
         fromPosition: Long?,
-    ): ParkedAggregate {
+    ): Pair<ParkedAggregate, Boolean> {
         val stream = sourced.stream
         if (failure is UnreadableScheduleRuleException) {
             logger.warn {
@@ -180,7 +229,7 @@ internal class ParkWrites(
         )
         val standing = standing(entry, from, parking)
         if (!unrecoverable || standing !== entry) {
-            return standing
+            return standing to (standing === entry)
         }
         // A repark keeps the entry's recoverability ([FailureLedger.repark]); a failure no retry changes is marked as a
         // park marks it, so the parked retries leave it to an operator (#9784). Fenced by this repark's failure time:
@@ -192,7 +241,7 @@ internal class ParkWrites(
                 ParkedAmendment.MarkRecoverable.of(Recoverable.UNRECOVERABLE, entry.failedAt),
             )
         }
-        return marked ?: entry
+        return (marked ?: entry) to true
     }
 
     /**
@@ -237,11 +286,16 @@ internal class ParkWrites(
      * Resolves [parked]'s entry after a retry handled every parked stream it read in its partition; null when it is
      * resolved, or was resolved meanwhile, by a skip. Otherwise the entry that still parks the aggregate: one re-homed
      * to another partition meanwhile, its entries there never handled by this retry, or one another writer parked it
-     * by while the retry ran, at another failure time (#8834); either stands. [removed] is told the entry the ledger
-     * removed, as it held it, when it removed one.
+     * by while the retry ran, at another failure time (#8834); either stands. So does the parking itself when it is no
+     * longer at [revision], the one read before the source was last read (null for any): an entry may be held back
+     * behind it since ([holds]). [removed] is told the entry the ledger removed, as it held it, when it removed one.
      */
-    suspend fun resolve(parked: ParkedAggregate, removed: (ParkedAggregate) -> Unit = {}): ParkedAggregate? {
-        ledger.resolve(subscription, parked.ref, parked.partition, parked.failedAt)?.let {
+    suspend fun resolve(
+        parked: ParkedAggregate,
+        revision: Long?,
+        removed: (ParkedAggregate) -> Unit,
+    ): ParkedAggregate? {
+        ledger.resolve(subscription, parked.ref, parked.partition, parked.failedAt, revision)?.let {
             removed(it)
             return null
         }

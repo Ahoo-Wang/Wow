@@ -262,6 +262,7 @@ class SubscriptionParkingTest {
                     ref: AggregateRef,
                     partition: Int,
                     parking: Long?,
+                    revision: Long?,
                 ): ParkedAggregate? {
                     resolving.complete(Unit)
                     awaitCancellation()
@@ -289,12 +290,13 @@ class SubscriptionParkingTest {
                     ref: AggregateRef,
                     partition: Int,
                     parking: Long?,
+                    revision: Long?,
                 ): ParkedAggregate? {
                     if (gate.compareAndSet(true, false)) {
                         resolving.complete(Unit)
                         release.await()
                     }
-                    return ledger.resolve(subscription, ref, partition, parking)
+                    return ledger.resolve(subscription, ref, partition, parking, revision)
                 }
             }
             val runtime = runtime(gated)
@@ -479,9 +481,10 @@ class SubscriptionParkingTest {
                 ref: AggregateRef,
                 partition: Int,
                 parking: Long?,
+                revision: Long?,
             ): ParkedAggregate? {
                 check(!broken.get()) { "the ledger is unavailable" }
-                return ledger.resolve(subscription, ref, partition, parking)
+                return ledger.resolve(subscription, ref, partition, parking, revision)
             }
         }
         val runtime = runtime(flaky)

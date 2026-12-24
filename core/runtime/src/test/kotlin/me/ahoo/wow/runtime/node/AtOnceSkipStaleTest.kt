@@ -105,6 +105,7 @@ class AtOnceSkipStaleTest {
             ref: AggregateRef,
             partition: Int,
             parking: Long?,
+            revision: Long?,
         ): ParkedAggregate? {
             if (ref == cart("x")) {
                 beforeResolve?.let { hook ->
@@ -112,7 +113,7 @@ class AtOnceSkipStaleTest {
                     hook()
                 }
             }
-            return inner.resolve(subscription, ref, partition, parking)
+            return inner.resolve(subscription, ref, partition, parking, revision)
         }
     }
 

@@ -123,6 +123,8 @@ class ParkedRetryTest {
         requested.amended(ParkedAmendment.ClaimRequest(1, 7)).assert().isNull()
         requested.amended(ParkedAmendment.ClaimRequest(2, 7))
             .assert().isEqualTo(entry.copyWith(request = LedgerRequest.RETRY, nextAttemptAt = 7, revision = 3))
+        // Held back behind: the revision alone, so the schedule stays.
+        scheduled.amended(ParkedAmendment.Hold).assert().isEqualTo(scheduled.copyWith(revision = 2))
     }
 
     @Test

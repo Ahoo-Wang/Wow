@@ -285,16 +285,16 @@ class ParkStatesTest {
     }
 
     @Test
-    fun `retrying and replaying keep holding already-popped lane items from the parked ordinal while admission queues behind them`() {
+    fun `retrying keeps holding already-popped lane items from the parked ordinal while admission queues behind them`() {
         val parking = parking(x to 3L)
         val result = CompletableDeferred<RetryOutcome>()
         parking.retrying(x, result, fromOrdinal = 3L)
         // Queued, it holds nothing; running from a ledger entry, it holds its new entries from the parked ordinal, and
         // reads on past the last (#9782).
         parking.holds(x, 4).assert().isFalse()
-        parking.holding(x, CompletableDeferred(), 3L)
+        parking.holding(x, CompletableDeferred(), 3L) { entry(x, 3) }
         parking.holds(x, 4).assert().isFalse()
-        parking.holding(x, result, 3L)
+        parking.holding(x, result, 3L) { entry(x, 3) }
         parking.holds(x, 2).assert().isFalse()
         parking.holds(x, 4).assert().isTrue()
         parking.readsOn(x, CompletableDeferred(), handled = 3).assert().isFalse()
@@ -318,20 +318,48 @@ class ParkStatesTest {
         parking.resolved(x)
         parking.holdsInLane(x, 3).assert().isFalse()
 
-        // Same for replaying a parking resolved elsewhere.
-        parking.park(y, 4, entry(y, 4))
-        val held = checkNotNull(parking.heldOf(y))
-        parking.replaying(held, CompletableDeferred()).assert().isTrue()
-        parking.holds(y, 4).assert().isFalse()
-        parking.holdsInLane(y, 3).assert().isFalse()
-        parking.holdsInLane(y, 4).assert().isTrue()
-
         // Even when not parked in memory yet, retrying with an explicit fromOrdinal protects already-popped items.
         val z = cart("z")
         parking.retrying(z, CompletableDeferred(), fromOrdinal = 5L)
         parking.holds(z, 5).assert().isFalse()
         parking.holdsInLane(z, 4).assert().isFalse()
         parking.holdsInLane(z, 5).assert().isTrue()
+    }
+
+    @Test
+    fun `a parking put back is due at the next check until it is retried, and only while its holder stands (#10760)`() {
+        val parking = parking(x to 3L)
+        val holder = checkNotNull(parking.holderOf(x))
+        parking.puttingBack(holder, CompletableDeferred()).assert().isTrue()
+        parking.putBack(holder, entry(x, 3).copyWith(failedAt = 9))
+        // It holds back what it did, by the entry stored, and the holder before is none any more.
+        parking.holds(x, 3).assert().isTrue()
+        parking.puttingBack(holder, CompletableDeferred()).assert().isFalse()
+        parking.putBack(holder, entry(x, 3))
+        val due = parking.heldBack().single()
+        due.putBack.assert().isTrue()
+        due.entry.failedAt.assert().isEqualTo(9)
+
+        // A retry holds nothing until it runs; then it goes on from what is put back meanwhile, and holds on.
+        val result = CompletableDeferred<RetryOutcome>()
+        parking.retrying(x, result, fromOrdinal = 3L)
+        parking.holderOf(x).assert().isNull()
+        parking.holding(x, result, 3L) { due.entry }
+        val running = checkNotNull(parking.holderOf(x))
+        running.entry.assert().isEqualTo(due.entry)
+        running.putBack.assert().isFalse()
+        val put = CompletableDeferred<ParkedAggregate?>()
+        parking.puttingBack(running, put).assert().isTrue()
+        parking.putBack(running, entry(x, 3))
+        parking.holds(x, 4).assert().isTrue()
+        parking.putBackOf(x, CompletableDeferred()).assert().isNull()
+        parking.putBackOf(x, result).assert().isSameAs(put)
+        // Once it has read past what it held, its end resolves the parking: nothing puts that back any more.
+        parking.readsOn(x, result, handled = 4).assert().isFalse()
+        parking.puttingBack(running, CompletableDeferred()).assert().isFalse()
+        parking.tracks(x).assert().isTrue()
+        parking.resolved(x)
+        parking.tracks(x).assert().isFalse()
     }
 
     @Test
