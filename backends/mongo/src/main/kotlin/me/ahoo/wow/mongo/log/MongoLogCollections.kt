@@ -26,6 +26,7 @@ import com.mongodb.client.model.Indexes
 import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.MongoCatalog
 import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoIndexDefinition
@@ -378,35 +379,82 @@ internal class MongoLogCollections(
     }
 
     /**
-     * Refuses to recreate missing partition counters ([missing]) at sequence 0 when any registered log collection of
-     * [context] still holds entries in one of those partitions (#8736). Re-checks [counters] once an entry is found,
-     * so a concurrent first start that created the counter and appended to it is not mistaken for a damaged store.
+     * Refuses to begin the counters of a log that has none at sequence 0 while a log collection of [context]
+     * ([survivors]) holds an entry of any partition: one beyond this log's count is lost with its counter all the same.
      */
-    fun checkNoSurvivingEntries(counters: MongoCollection<Document>, missing: List<Int>) {
-        val collections = register()
-        if (collections.isEmpty()) return
-        for (partition in missing) {
-            val filter = Filters.and(
+    fun checkNoSurvivingEntries(counters: MongoCollection<Document>) =
+        refuseSurvivors(counters, listOf(Filters.gte(ID, MongoEventLog.positionId(0, 1))))
+
+    /**
+     * Refuses to recreate missing partition counters ([missing]) at sequence 0 while a log collection of [context]
+     * ([survivors]) still holds entries in one of those partitions (#8736).
+     */
+    fun checkNoSurvivingEntries(counters: MongoCollection<Document>, missing: List<Int>) = refuseSurvivors(
+        counters,
+        missing.map { partition ->
+            Filters.and(
                 Filters.eq(PARTITION, partition),
                 Filters.gte(ID, MongoEventLog.positionId(partition, 1)),
                 Filters.lte(ID, MongoEventLog.lastPositionId(partition)),
             )
-            for (collection in collections) {
-                val found = collection.log.find(filter)
-                    .sort(Sorts.descending(ID))
-                    .limit(1)
-                    .projection(SEQUENCE_ONLY)
-                    .first()
-                if (found != null && counters.find(Filters.eq(ID, partition)).first() == null) {
-                    val sequence = found.getLong(MongoEventLog.SEQUENCE)
-                    error(
-                        "The log of $context has no counter of partition $partition, while ${collection.name} still " +
-                            "holds entries up to sequence $sequence: refusing to recreate the counter at sequence 0. " +
-                            "Restore $countersName with its log collections."
-                    )
-                }
+        },
+    )
+
+    /**
+     * Refuses the first document at one of [positions], a stream or a placeholder: its sequence was given out. A void
+     * has no position ([MongoEventLog.VOID]). Re-checks [counters] once one is found, so a concurrent first start that
+     * created the counter and appended to it is not mistaken for a damaged store.
+     */
+    private fun refuseSurvivors(counters: MongoCollection<Document>, positions: List<Bson>) {
+        for (name in survivors()) {
+            MongoFormat.checkRecorded(database, name, FORMAT)
+            for (position in positions) {
+                val found = readable("find on $name") {
+                    database.getCollection(name).find(position).sort(Sorts.descending(ID)).limit(1)
+                        .projection(POSITION_ONLY).first()
+                } ?: continue
+                val partition = found.getInteger(PARTITION)
+                if (counters.find(Filters.eq(ID, partition)).first() != null) continue
+                val unlisted = if (holderOf(name) == null) " (${MongoEventLog.REGISTRY} does not list it)" else ""
+                error(
+                    "The log of $context has no counter of partition $partition, while $name$unlisted still holds " +
+                        "entries up to sequence ${found.getLong(MongoEventLog.SEQUENCE)}: $REFUSED_COUNTER. Restore a " +
+                        "complete backup, which holds $countersName and ${MongoEventLog.REGISTRY} with the log's " +
+                        "collections."
+                )
             }
         }
+    }
+
+    /**
+     * The names of [context]'s log collections as the database has them, whether or not the registry lists them: a
+     * restore that lost the counters may have lost the registry's documents too (#11102). One it lists for another
+     * context is left out; one it does not list cannot be told from this context's own, and counts as one.
+     */
+    private fun survivors(): List<String> {
+        val named = readable("listCollections on the database, which the built-in roles read and readWrite hold") {
+            MongoCatalog.collectionsOf(database, PREFIX, context)
+        }
+        if (named.isEmpty()) return named
+        val holders = registry.find(Filters.`in`(ID, named)).mapClosing { it.getString(ID) to it.getString(CONTEXT) }
+            .toMap()
+        return named.filter { holders[it] == null || holders[it] == context }
+    }
+
+    /**
+     * What [read] finds of the entries a missing counter may have; refused when the store's account may not take it,
+     * naming the [grant]: what it cannot see is not absent. Any other failure is thrown as it is, to be tried again.
+     */
+    private fun <T> readable(grant: String, read: () -> T): T = try {
+        read()
+    } catch (denied: MongoException) {
+        if (denied.code != MongoFailures.UNAUTHORIZED) throw denied
+        throw IllegalStateException(
+            "The log of $context lacks partition counters in $countersName, and the store's account may not look for " +
+                "the entries they counted (${MongoFailures.summaryOf(denied)}): $REFUSED_COUNTER. Grant the store's " +
+                "account $grant.",
+            denied,
+        )
     }
 
     /**
@@ -428,9 +476,12 @@ internal class MongoLogCollections(
         /** The name of the command an `Unauthorized` error message says the account may not execute. */
         val REFUSED_COMMAND = Regex("""execute command \{ *"?(\w+)"?""")
 
-        /** Projection for [checkNoSurvivingEntries]: sequence alone, without `_id` or payload fields. */
-        val SEQUENCE_ONLY: Bson = Projections.fields(
-            Projections.include(MongoEventLog.SEQUENCE),
+        /** What a start that would write a counter under entries, or cannot tell whether it would, refuses to do. */
+        const val REFUSED_COUNTER = "refusing to recreate the counter at sequence 0"
+
+        /** Projection for [checkNoSurvivingEntries]: the position alone, without `_id` or payload fields. */
+        val POSITION_ONLY: Bson = Projections.fields(
+            Projections.include(PARTITION, MongoEventLog.SEQUENCE),
             Projections.excludeId(),
         )
 

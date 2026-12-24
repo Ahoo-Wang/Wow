@@ -17,14 +17,11 @@ import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
-import me.ahoo.wow.mongo.MongoNames
-import me.ahoo.wow.mongo.MongoTimeouts
-import me.ahoo.wow.mongo.mapNotNullClosing
+import me.ahoo.wow.mongo.MongoCatalog
 import me.ahoo.wow.mongo.timer.MongoTimerStore.Companion.PREFIX
 import me.ahoo.wow.mongo.timer.MongoTimerStore.Companion.REGISTRY
 import me.ahoo.wow.mongo.timer.MongoTimerStore.Companion.REGISTRY_ID
 import org.bson.Document
-import java.util.regex.Pattern
 
 /**
  * Startup check for unrecorded timer collections of a context on MongoDB (#8748): finds every collection in the
@@ -32,14 +29,8 @@ import java.util.regex.Pattern
  * startup naming them so timers are never silently dropped by `due` or `parked`.
  */
 internal object MongoTimerDiscovery {
-    private const val NAME = "name"
-
     fun checkUnregistered(database: MongoDatabase, registry: MongoCollection<Document>, context: String) {
-        val prefix = Pattern.quote(MongoNames.scanPrefix(PREFIX, context))
-        val candidates = MongoTimeouts.ddl(database).listCollectionNames()
-            .filter(Filters.regex(NAME, "^$prefix"))
-            .mapNotNullClosing { it.takeIf { name -> MongoNames.matchesContext(PREFIX, context, name) } }
-            .sorted()
+        val candidates = MongoCatalog.collectionsOf(database, PREFIX, context)
         if (candidates.isEmpty()) return
         val recorded = registry.find(Filters.`in`(REGISTRY_ID, candidates))
             .projection(Projections.include(REGISTRY_ID))
