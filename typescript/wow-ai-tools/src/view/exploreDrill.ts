@@ -443,7 +443,7 @@ export async function handleAnalysisDrillAction(
     );
   }
 
-  if (action === 'drill_records' || action === 'drill_to_records') {
+  if (action === 'drill_records') {
     const gap = drillGap(config);
     if (gap) {
       return toolError(
@@ -548,7 +548,7 @@ export async function handleAnalysisDrillAction(
     'invalid_arguments',
     `Unsupported explore action "${action}".`,
     {
-      hint: 'Use one of: drill_records, drill_to_records, focus_group, split_by, cross_dataset_drill, open_ad_hoc, open_view, navigate, back, to_dashboard, to_board, export_csv.',
+      hint: 'Use one of: drill_records, focus_group, split_by, cross_dataset_drill, open_ad_hoc, open_view, navigate, back, to_dashboard, export_csv.',
     },
   );
 }

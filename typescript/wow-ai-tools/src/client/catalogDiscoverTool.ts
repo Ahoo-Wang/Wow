@@ -31,15 +31,9 @@ const CATALOG_DISCOVER_PARAMETERS: ToolSchemaObject = {
   properties: {
     action: {
       type: 'string',
-      enum: [
-        'list',
-        'model_descriptor',
-        'command_schema',
-        'routes',
-        'list_routes',
-      ],
+      enum: ['list', 'model_descriptor', 'command_schema', 'routes'],
       description:
-        'Discovery operation: list catalog items, inspect a query model descriptor, inspect a command schema, or list custom service routes ("routes" or "list_routes").',
+        'Discovery operation: list catalog items, inspect a query model descriptor, inspect a command schema, or list custom service routes.',
     },
     scope: {
       type: 'string',
@@ -206,7 +200,7 @@ export function createCatalogDiscoverTool(
           signal: ctx.signal,
         });
       }
-      if (action === 'routes' || action === 'list_routes') {
+      if (action === 'routes') {
         return provider.listRoutes({
           service,
           context,
@@ -219,7 +213,7 @@ export function createCatalogDiscoverTool(
           `Unsupported catalog_discover action "${String(action)}".`,
           {
             hints: [
-              'Use one of the supported catalog_discover actions: "list", "model_descriptor", "command_schema", "routes", or "list_routes".',
+              'Use one of the supported catalog_discover actions: "list", "model_descriptor", "command_schema", or "routes".',
             ],
           },
         ),

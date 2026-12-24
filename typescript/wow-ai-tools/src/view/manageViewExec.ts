@@ -151,9 +151,6 @@ function resolveDashboardId(args: ToolJsonObject): string | undefined {
   if (typeof args.dashboardId === 'string' && args.dashboardId) {
     return args.dashboardId;
   }
-  if (typeof args.boardId === 'string' && args.boardId) {
-    return args.boardId;
-  }
   return undefined;
 }
 

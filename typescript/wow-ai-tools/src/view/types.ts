@@ -683,11 +683,13 @@ export interface ViewToolRegistry {
   subscribe(listener: () => void): () => void;
   /**
    * Synchronizes a mounted record action dialog controller with the registry
-   * (`null` when unmounted). Implements `ViewSurfaceHost.syncActionController`.
+   * (`null` when unmounted). Implements `ViewSurfaceHost.syncActionController`,
+   * with an optional `formId` override used by `useRegisterPendingActionForm`.
    */
   syncActionController?(
     id: string,
     controller: RecordActionsController | null,
+    formId?: string,
   ): void;
   /** Clears all registrations and listeners. */
   dispose(): void;
