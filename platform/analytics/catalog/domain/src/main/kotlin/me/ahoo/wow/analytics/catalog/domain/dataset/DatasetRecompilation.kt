@@ -35,7 +35,8 @@ import me.ahoo.wow.api.subscribe.StateEvent
  * datasets' snapshots; each dataset then compiles what it serves against the source's snapshot ([DatasetSources]).
  *
  * Another subscription writes that snapshot, in no order with this one. So this one handles a commit only once the
- * snapshot holds it, and fails until then, to be tried again: a change of a source reaches every dataset that reads it.
+ * snapshot holds it, and fails until then, to be tried again. The datasets are found by their own snapshots, which it
+ * does not wait for: one whose definition began to read the source and is not in its snapshot yet is not found.
  *
  * It asks neither the dataset's status nor its pins: a publication, a rollback or a promotion under way may have read
  * the source as it was before, and shows in no snapshot yet. An aggregate takes one command at a time, so this one
