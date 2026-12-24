@@ -1035,4 +1035,121 @@ describe('managing views from the workbench', () => {
     close();
     await waitFor(() => expect(dataColumnHeaders()).toHaveLength(4));
   });
+
+  it('keeps an edited default view when another view becomes default or preferences fail to reload', async () => {
+    const store = tracked(
+      new MemoryViewStore({
+        instances: [mine],
+        preferences: {
+          orders: { order: [], defaultInstanceId: 'orders-1', revision: '0' },
+        },
+      }),
+    );
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store,
+    });
+    listed(engine);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Mine/ }).ariaCurrent).toBe(
+        'true',
+      ),
+    );
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
+
+    // Edit the open default view.
+    fireEvent.click(screen.getByRole('button', { name: /Columns/ }));
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: 'Show Warehouse' }),
+    );
+    await waitFor(() => expect(dataColumnHeaders()).toHaveLength(4));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    // 1. Fail one preferences reload (triggered by renaming Mine): fallback
+    // default is All orders, yet Mine and its unsaved column edit stay open.
+    vi.spyOn(store, 'getPreferences').mockRejectedValueOnce(
+      new Error('preferences unavailable'),
+    );
+    await manage();
+    fireEvent.click(
+      within(row('Mine')).getByRole('button', { name: 'Rename' }),
+    );
+    fireEvent.change(within(row('Mine')).getByLabelText(/^Rename /), {
+      target: { value: 'Mine edited' },
+    });
+    fireEvent.click(
+      within(row('Mine edited')).getByRole('button', {
+        name: 'Save the title',
+      }),
+    );
+    await landed(store);
+    close();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /Mine edited/ }).ariaCurrent,
+      ).toBe('true'),
+    );
+    expect(dataColumnHeaders()).toHaveLength(4);
+
+    // 2. Set another view as the default ("Open this one first"): the moved
+    // default takes effect on the next opening, not over the edited view.
+    await manage();
+    fireEvent.click(
+      within(row('All orders')).getByRole('button', {
+        name: 'Open this one first',
+      }),
+    );
+    await landed(store);
+    close();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /Mine edited/ }).ariaCurrent,
+      ).toBe('true'),
+    );
+    expect(dataColumnHeaders()).toHaveLength(4);
+  });
+
+  it('keeps an edited first-in-list default view when views are reordered with no stored default', async () => {
+    const other: ViewInstance = { ...mine, id: 'orders-2', title: 'Other' };
+    const store = tracked(new MemoryViewStore({ instances: [mine, other] }));
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition({ views: [] })], () =>
+        testSource(),
+      ),
+      store,
+    });
+    listed(engine);
+    // With no stored default, the first view in the list ("Mine") opens.
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Mine/ }).ariaCurrent).toBe(
+        'true',
+      ),
+    );
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
+
+    fireEvent.click(screen.getByRole('button', { name: /Columns/ }));
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: 'Show Warehouse' }),
+    );
+    await waitFor(() => expect(dataColumnHeaders()).toHaveLength(4));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    // Move "Other" above "Mine": the first view in the list changes, yet
+    // "Mine" and its unsaved column edit stay open.
+    await manage();
+    const handle = within(row('Other')).getByRole('button', {
+      name: 'Reorder Other',
+    });
+    handle.focus();
+    fireEvent.keyDown(handle, { key: 'ArrowUp' });
+    await landed(store);
+    close();
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Mine/ }).ariaCurrent).toBe(
+        'true',
+      ),
+    );
+    expect(dataColumnHeaders()).toHaveLength(4);
+  });
 });
