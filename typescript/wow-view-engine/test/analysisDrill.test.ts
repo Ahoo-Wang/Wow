@@ -14,7 +14,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   bucketRange,
-  drillConditions,
   drillFilter,
   drillGroups,
   focusOn,
@@ -22,6 +21,7 @@ import {
   narrowsTo,
   splitBy,
 } from '../src/analysis/index.js';
+import { drillConditions } from './fixtures/drill.js';
 import { bucketStart } from '../src/analysis/buckets.js';
 import {
   builtinFieldKindRegistry,

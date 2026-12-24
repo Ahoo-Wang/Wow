@@ -26,10 +26,7 @@ import {
   ComparisonOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
-import {
-  METADATA_FIELD_KIND_IDS,
-  type FilterOperatorName,
-} from '../src/model/index.js';
+import { type FilterOperatorName } from '../src/model/index.js';
 import {
   builtinFieldKindRegistry,
   compileFilter,
@@ -728,7 +725,12 @@ describe('the field kind registry', () => {
         'array',
         'elementMatch',
         'search',
-        ...METADATA_FIELD_KIND_IDS,
+        'documentId',
+        'aggregateId',
+        'tenantId',
+        'ownerId',
+        'spaceId',
+        'deletion',
       ].sort(),
     );
   });

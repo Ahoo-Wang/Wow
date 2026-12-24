@@ -439,8 +439,6 @@ export type DashboardContentPanel = DashboardPanelBase &
     | { kind: 'links'; items: DashboardLink[] }
   );
 
-export type ContentPanelKind = DashboardContentPanel['kind'];
-
 /**
  * One link of a links panel: its label, its address and an optional
  * description.

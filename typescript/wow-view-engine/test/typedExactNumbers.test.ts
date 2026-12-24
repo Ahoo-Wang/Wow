@@ -18,7 +18,7 @@ import {
   FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { drillConditions } from '../src/analysis/index.js';
+import { drillConditions } from './fixtures/drill.js';
 import {
   builtinFieldKindRegistry,
   compileFilter,
