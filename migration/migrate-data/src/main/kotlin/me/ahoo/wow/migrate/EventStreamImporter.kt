@@ -26,6 +26,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.spi.log.EventLog
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Imports the streams of 9.x aggregates into the V10 log (steps 2 and 3), with the [plan] whose check
@@ -54,8 +55,22 @@ internal class EventStreamImporter(
     private val progress: (ImportProgress) -> Unit = {},
     private val cutover: CutoverRecorder? = null,
     private val running: () -> Boolean = { true },
+    private val warn: (String) -> Unit = {},
 ) {
-    private val converter = StreamConverter(plan, clock)
+    private val warnedHeaders = ConcurrentHashMap.newKeySet<String>()
+    private val converter = StreamConverter(
+        plan = plan,
+        onDroppedHeader = { subject, key ->
+            if (warnedHeaders.add(key)) {
+                warn(
+                    "WARNING $subject: the import drops the header ${RefusedIds.quoted(key)}, which the map does not " +
+                        "keep; to keep it, list it under the map's headers and import into a fresh target, since a " +
+                        "stream the log holds is not written again",
+                )
+            }
+        },
+        clock = clock,
+    )
     private val appends = InstanceAppends(source, logOf, converter, options, cutover)
 
     /**

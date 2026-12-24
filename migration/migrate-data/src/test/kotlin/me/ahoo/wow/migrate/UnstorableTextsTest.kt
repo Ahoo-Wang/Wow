@@ -360,6 +360,84 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
         )
     }
 
+    @Test
+    fun `check warns and import answers UNRESOLVED for an execution whose failure ledger index row exceeds 2600 bytes`() {
+        // Tenant + aggregate id fit MAX_INDEXED (2580 <= 2600) so the stream passes check,
+        // but adding the five ledger names (service, subscription_context, subscription, context, aggregate) exceeds 2600.
+        val longTenant = OverlongIdsTest.text(2570)
+        val execution = NineXCompensationExample.execution(1).let {
+            it.copy(aggregateId = NineXAggregateId("order-long", longTenant))
+        }
+        source.add(order("order-long") { copy(aggregateId = NineXAggregateId("order-long", longTenant)) })
+        nineXCompensation = InMemoryNineXCompensationSource(listOf(execution))
+        val config = config(NineXCompensationExample.mapText())
+        Files.writeString(directory.resolve("manifest.json"), NineXCompensationExample.MANIFEST_TEXT)
+
+        run("check", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.lines().filter { "failure ledger index row" in it }.assert().hasSize(1)
+            .allMatch { it.startsWith("WARNING the 9.x execution ") && "retry or skip it in 9.x before the cut-over" in it }
+
+        output.reset()
+        run("import", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.assert().contains("UNRESOLVED 9.x execution ${execution.id}")
+            .contains("failure ledger index row")
+            .contains("1 not imported")
+
+        // MongoDB keeps index rows of any length and imports it cleanly.
+        val mongoConfig = mongo(config)
+        output.reset()
+        run("check", "--config", mongoConfig).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.assert().doesNotContain("failure ledger index row")
+    }
+
+    @Test
+    fun `tail warns once per run of each header the map does not keep, without stopping`() {
+        val config = config().toString()
+        run("import", "--config", config).assert().isEqualTo(MigrateData.OK)
+        val now = System.currentTimeMillis()
+        source.add(
+            order("tail-1") {
+                copy(createTime = now, header = header + mapOf("x_late" to "1", "x_other" to "2"))
+            },
+        )
+        source.add(
+            order("tail-2") {
+                copy(createTime = now + 1, header = header + mapOf("x_late" to "3"))
+            },
+        )
+        source.add(
+            cart("tail-3").let {
+                it.copy(createTime = now + 2, header = it.header + mapOf("x_late" to "4"))
+            },
+        )
+        output.reset()
+        run("tail", "--config", config, "--once").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        val warnings = printed.lines().filter { it.startsWith("WARNING ") && "drops the header" in it }
+        warnings.assert().hasSize(2)
+            .anyMatch { "\"x_late\"" in it && ("s-tail-1" in it || "s-tail-2" in it) }
+            .anyMatch { "\"x_other\"" in it && "s-tail-1" in it }
+        held("tail-1").assert().hasSize(1)
+        held("tail-2").assert().hasSize(1)
+
+        // import --final also warns once per run for headers written after the tail stopped.
+        source.add(
+            order("final-1") {
+                copy(createTime = now + 3, header = header + mapOf("x_final" to "1"))
+            },
+        )
+        source.add(
+            order("final-2") {
+                copy(createTime = now + 4, header = header + mapOf("x_final" to "2"))
+            },
+        )
+        output.reset()
+        run("import", "--config", config, "--final").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.lines().filter { it.startsWith("WARNING ") && "drops the header" in it }.assert().hasSize(1)
+            .allMatch { "\"x_final\"" in it && ("s-final-1" in it || "s-final-2" in it) }
+        held("final-1").assert().hasSize(1)
+        held("final-2").assert().hasSize(1)
+    }
+
     /** Where each walk stands, and what failed, with [id] and [key] in every place an id or a key of 9.x's goes. */
     private fun checkpoints(id: NineXAggregateId, key: String): ImportCheckpoints {
         val order = NineXAggregate("example-service", "order")
