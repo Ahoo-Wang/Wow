@@ -113,6 +113,37 @@ export function wireVocabularies(dsl = WOW_DSL) {
 }
 
 /**
+ * Third-party packages whose generic signatures (`useState<T>`, `expect<T>`)
+ * can carry a Wow wire vocabulary as a contextual type, beside local workspace
+ * files and `@ahoo-wang/*`. Other `node_modules` packages (UI kits, chart
+ * libraries, date/query helpers) never declare or re-export Wow wire tables;
+ * omitting their declaration trees keeps the scan fast on loaded machines
+ * without changing which wire literals are found (#10823).
+ */
+const WIRE_SCAN_PACKAGES = new Set([
+  '@ahoo-wang/wow-client',
+  'react',
+  'vitest',
+  '@vitest/expect',
+  '@vitest/spy',
+  '@vitest/runner',
+  '@vitest/utils',
+]);
+
+function keepWireModule(specifier) {
+  if (
+    specifier.startsWith('.') ||
+    specifier.startsWith('/') ||
+    specifier.startsWith('#') ||
+    specifier.startsWith('@ahoo-wang/')
+  )
+    return true;
+  const parts = specifier.split('/');
+  const pkg = specifier.startsWith('@') ? `${parts[0]}/${parts[1]}` : parts[0];
+  return WIRE_SCAN_PACKAGES.has(pkg);
+}
+
+/**
  * The program of a tsconfig, type-checked as its own build checks it: over
  * [roots] when given (the files a scan reads, which pull in what they
  * import), else over the tsconfig's own files.
@@ -135,6 +166,79 @@ export function wireProgram(tsconfig, roots) {
   });
 }
 
+function wireScanProgram(tsconfig, roots) {
+  const parsed = ts.getParsedCommandLineOfConfigFile(
+    tsconfig,
+    {},
+    { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
+  );
+  const options = {
+    ...parsed.options,
+    noEmit: true,
+    skipLibCheck: true,
+    composite: false,
+    incremental: false,
+    types: [],
+  };
+  const host = ts.createCompilerHost(options);
+  const moduleCache = ts.createModuleResolutionCache(
+    dirname(tsconfig),
+    fileName => fileName,
+    options,
+  );
+  host.resolveModuleNameLiterals = (literals, containingFile) =>
+    literals.map(literal => {
+      if (!keepWireModule(literal.text)) return { resolvedModule: undefined };
+      return ts.resolveModuleName(
+        literal.text,
+        containingFile,
+        options,
+        host,
+        moduleCache,
+      );
+    });
+  return ts.createProgram({
+    rootNames: roots ?? parsed.fileNames,
+    options,
+    host,
+  });
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function createScanContext(vocabularies) {
+  const wire = new Set(vocabularies.flatMap(vocabulary => [...vocabulary]));
+  const alternation = [...wire].map(escapeRegExp).join('|');
+  // A file that contains no wire word in a string/template literal or property
+  // key (and no unicode/hex escape that could spell one) cannot hold a wire
+  // literal (#10823).
+  const candidatePattern = new RegExp(
+    `['"\`](?:${alternation})['"\`]|\\b(?:${alternation})\\s*:|\\\\[ux]`,
+  );
+  const vocabsByValue = new Map();
+  for (const vocabulary of vocabularies) {
+    for (const value of vocabulary) {
+      let list = vocabsByValue.get(value);
+      if (!list) {
+        list = [];
+        vocabsByValue.set(value, list);
+      }
+      list.push(vocabulary);
+    }
+  }
+  return {
+    vocabularies,
+    wire,
+    candidatePattern,
+    vocabsByValue,
+    admittedCache: new Map(),
+    keysCache: new Map(),
+    tablesCache: new Map(),
+  };
+}
+
 /**
  * The wire literals of each scope of [request] — `{ tsconfig, scopes: {
  * name: { files, honourMarker } } }` — over one program of all their files,
@@ -142,18 +246,36 @@ export function wireProgram(tsconfig, roots) {
  */
 export function scanWireLiterals({ tsconfig, scopes }) {
   const vocabularies = wireVocabularies();
-  const program = wireProgram(tsconfig, [
-    ...new Set(Object.values(scopes).flatMap(scope => scope.files)),
-  ]);
-  return Object.fromEntries(
-    Object.entries(scopes).map(([name, { files, honourMarker = false }]) => [
+  const context = createScanContext(vocabularies);
+  const candidateScopes = Object.fromEntries(
+    Object.entries(scopes).map(([name, scope]) => [
       name,
-      files.flatMap(path =>
-        wireLiterals(program, path, vocabularies, { honourMarker }).map(
-          found => ({ path, ...found }),
+      {
+        ...scope,
+        files: scope.files.filter(path =>
+          context.candidatePattern.test(readFileSync(path, 'utf8')),
         ),
-      ),
+      },
     ]),
+  );
+  const roots = [
+    ...new Set(Object.values(candidateScopes).flatMap(scope => scope.files)),
+  ];
+  if (roots.length === 0)
+    return Object.fromEntries(Object.keys(scopes).map(name => [name, []]));
+  const program = wireScanProgram(tsconfig, roots);
+  return Object.fromEntries(
+    Object.entries(candidateScopes).map(
+      ([name, { files, honourMarker = false }]) => [
+        name,
+        files.flatMap(path =>
+          wireLiterals(program, path, vocabularies, {
+            honourMarker,
+            context,
+          }).map(found => ({ path, ...found })),
+        ),
+      ],
+    ),
   );
 }
 
@@ -178,8 +300,15 @@ export function scanWireLiteralsApart(request) {
 /** Whether the marker sits on the node's line or leads a node holding it. */
 function marked(file, node) {
   const text = file.text;
-  const { line } = file.getLineAndCharacterOfPosition(node.getStart(file));
-  if (text.split('\n')[line].includes(WIRE_SPELLING_MARKER)) return true;
+  const pos = node.getStart(file);
+  const lineStart = text.lastIndexOf('\n', pos - 1) + 1;
+  const lineEnd = text.indexOf('\n', pos);
+  if (
+    text
+      .slice(lineStart, lineEnd === -1 ? text.length : lineEnd)
+      .includes(WIRE_SPELLING_MARKER)
+  )
+    return true;
   for (let current = node; current; current = current.parent) {
     const comments = ts.getLeadingCommentRanges(text, current.getFullStart());
     if (
@@ -194,12 +323,15 @@ function marked(file, node) {
 }
 
 /** The string literals a type admits, as values. */
-function admitted(type) {
+function admitted(type, cache) {
   if (!type) return new Set();
+  const cached = cache?.get(type);
+  if (cached) return cached;
   const members = type.isUnion() ? type.types : [type];
   const values = new Set();
   for (const member of members)
     if (member.isStringLiteral()) values.add(member.value);
+  cache?.set(type, values);
   return values;
 }
 
@@ -227,20 +359,31 @@ function declaredType(checker, expression) {
  * The values the slot of a string literal admits: what it is compared with,
  * the `switch` it is a case of, or the type it is written to.
  */
-function slotValues(checker, node) {
+function slotValues(checker, node, context) {
   const parent = node.parent;
   if (ts.isBinaryExpression(parent) && EQUALITY.has(parent.operatorToken.kind))
     return admitted(
       declaredType(checker, parent.left === node ? parent.right : parent.left),
+      context.admittedCache,
     );
   if (ts.isCaseClause(parent) && parent.expression === node)
-    return admitted(declaredType(checker, parent.parent.parent.expression));
+    return admitted(
+      declaredType(checker, parent.parent.parent.expression),
+      context.admittedCache,
+    );
   if (
     ts.isElementAccessExpression(parent) &&
     parent.argumentExpression === node
   )
-    return keys(checker, checker.getTypeAtLocation(parent.expression));
-  const values = admitted(checker.getContextualType(node));
+    return keys(
+      checker,
+      checker.getTypeAtLocation(parent.expression),
+      context.keysCache,
+    );
+  const contextual = admitted(
+    checker.getContextualType(node),
+    context.admittedCache,
+  );
   if (
     ts.isPropertyAssignment(parent) &&
     parent.initializer === node &&
@@ -256,12 +399,22 @@ function slotValues(checker, node) {
         checker.getNonNullableType(object),
         parent.name.getText(),
       );
+    let values = contextual;
     for (const declaration of property?.declarations ?? [])
-      if (declaration.type)
-        for (const value of tablesNamed(checker, declaration.type))
-          values.add(value);
+      if (declaration.type) {
+        const extra = tablesNamed(
+          checker,
+          declaration.type,
+          context.tablesCache,
+        );
+        if (extra.size > 0) {
+          if (values === contextual) values = new Set(contextual);
+          for (const value of extra) values.add(value);
+        }
+      }
+    return values;
   }
-  return values;
+  return contextual;
 }
 
 /**
@@ -270,7 +423,9 @@ function slotValues(checker, node) {
  * values are its properties' string literals, read off its type (a
  * declaration file writes the table as a type, not as its object).
  */
-function tablesNamed(checker, typeNode) {
+function tablesNamed(checker, typeNode, cache) {
+  const cached = cache?.get(typeNode);
+  if (cached) return cached;
   const values = new Set();
   const visit = node => {
     if (ts.isIdentifier(node)) {
@@ -293,6 +448,7 @@ function tablesNamed(checker, typeNode) {
     ts.forEachChild(node, visit);
   };
   visit(typeNode);
+  cache?.set(typeNode, values);
   return values;
 }
 
@@ -302,9 +458,11 @@ function tablesNamed(checker, typeNode) {
  * `day` and an `hour` (`Intl.DateTimeFormatOptions`) is not keyed by a
  * vocabulary.
  */
-function keys(checker, type) {
+function keys(checker, type, cache) {
   if (!type) return new Set();
-  return new Set(
+  const cached = cache?.get(type);
+  if (cached) return cached;
+  const result = new Set(
     checker
       .getPropertiesOfType(checker.getNonNullableType(type))
       .filter(property =>
@@ -312,6 +470,8 @@ function keys(checker, type) {
       )
       .map(property => property.name),
   );
+  cache?.set(type, result);
+  return result;
 }
 
 /**
@@ -324,35 +484,51 @@ export function wireLiterals(
   program,
   path,
   vocabularies,
-  { honourMarker = false } = {},
+  { honourMarker = false, context: shared } = {},
 ) {
   const file = program.getSourceFile(path);
   if (!file) throw new Error(`${path} is not in the program`);
+  const context = shared ?? createScanContext(vocabularies);
+  if (!context.candidatePattern.test(file.text)) return [];
   const checker = program.getTypeChecker();
   const found = [];
-  const wire = new Set(vocabularies.flatMap(vocabulary => [...vocabulary]));
+  const { wire, vocabsByValue } = context;
   // A Wow slot is a union of Wow's vocabularies, each admitted whole: a
   // calendar's `year`…`second` holds `DateDiffUnit` whole, but `year` and
   // `month` only as part of `AggregationDateUnit`, and dayjs's units admit
   // 'millisecond' besides.
   const isWire = (value, admits) => {
-    const whole = vocabularies.filter(vocabulary =>
-      [...vocabulary].every(member => admits.has(member)),
-    );
-    return (
-      whole.some(vocabulary => vocabulary.has(value)) &&
-      [...admits].every(member =>
-        whole.some(vocabulary => vocabulary.has(member)),
-      )
-    );
+    if (admits.size === 0 || !vocabsByValue.has(value)) return false;
+    const whole = vocabularies.filter(vocabulary => {
+      if (vocabulary.size > admits.size) return false;
+      for (const member of vocabulary) if (!admits.has(member)) return false;
+      return true;
+    });
+    if (!whole.some(vocabulary => vocabulary.has(value))) return false;
+    for (const member of admits)
+      if (!whole.some(vocabulary => vocabulary.has(member))) return false;
+    return true;
   };
   const note = (node, value, slot) => {
-    if (!wire.has(value) || !isWire(value, slot())) return;
     if (honourMarker && marked(file, node)) return;
+    if (!isWire(value, slot())) return;
     found.push({
       value,
       line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
     });
+  };
+  const objectKeys = new Map();
+  const objectKeysOf = objectLiteral => {
+    let result = objectKeys.get(objectLiteral);
+    if (!result) {
+      result = keys(
+        checker,
+        checker.getContextualType(objectLiteral),
+        context.keysCache,
+      );
+      objectKeys.set(objectLiteral, result);
+    }
+    return result;
   };
   const visit = node => {
     if (
@@ -362,20 +538,22 @@ export function wireLiterals(
     )
       return;
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-      const call = node.parent;
-      const title =
-        ts.isCallExpression(call) &&
-        call.arguments[0] === node &&
-        /^(describe|it|test)\b/.test(call.expression.getText(file));
-      if (!title) note(node, node.text, () => slotValues(checker, node));
+      if (wire.has(node.text)) {
+        const call = node.parent;
+        const title =
+          ts.isCallExpression(call) &&
+          call.arguments[0] === node &&
+          /^(describe|it|test)\b/.test(call.expression.getText(file));
+        if (!title)
+          note(node, node.text, () => slotValues(checker, node, context));
+      }
     } else if (
       ts.isPropertyAssignment(node) &&
       (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
-      ts.isObjectLiteralExpression(node.parent)
+      ts.isObjectLiteralExpression(node.parent) &&
+      wire.has(node.name.text)
     )
-      note(node.name, node.name.text, () =>
-        keys(checker, checker.getContextualType(node.parent)),
-      );
+      note(node.name, node.name.text, () => objectKeysOf(node.parent));
     ts.forEachChild(node, visit);
   };
   visit(file);

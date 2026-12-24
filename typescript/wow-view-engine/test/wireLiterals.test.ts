@@ -11,12 +11,14 @@
  * limitations under the License.
  */
 
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
   WIRE_SPELLING_MARKER,
+  scanWireLiterals,
   wireLiterals,
   wireVocabularies,
 } from '../scripts/wire-literals.mjs';
@@ -155,5 +157,47 @@ describe('wireLiterals', () => {
 
   it('honours the marker of a test about the spelling', () => {
     expect(found('marker')).toEqual([]);
+  });
+});
+
+describe('scanWireLiterals', () => {
+  it('catches wire literals and skips clean or marked files through the fast scan program (#10823)', () => {
+    const dir = mkdtempSync(join(here, '.wire-scan-'));
+    try {
+      const bad = join(dir, 'bad.ts');
+      const marked = join(dir, 'marked.ts');
+      const clean = join(dir, 'clean.ts');
+      writeFileSync(
+        bad,
+        `import { useState } from 'react';
+import type { AggregationDateUnitName, AnalysisGroup } from '../../src/model/index.js';
+export const group: AnalysisGroup = { type: 'terms', field: 'a', alias: 'a' };
+export function useUnit() { return useState<AggregationDateUnitName>('day'); }
+`,
+      );
+      writeFileSync(
+        marked,
+        `import type { AggregationDateUnitName } from '../../src/model/index.js';
+// ${WIRE_SPELLING_MARKER}: deliberate spelling test
+export const unit: AggregationDateUnitName = 'day';
+`,
+      );
+      writeFileSync(clean, `export const answer = 42;\n`);
+
+      const scanned = scanWireLiterals({
+        tsconfig: join(here, '../tsconfig.test.json'),
+        scopes: {
+          src: { files: [bad, clean] },
+          test: { files: [marked, clean], honourMarker: true },
+        },
+      });
+      expect(scanned.src.map(item => `${item.line} ${item.value}`)).toEqual([
+        '3 terms',
+        '4 day',
+      ]);
+      expect(scanned.test).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
