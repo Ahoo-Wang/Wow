@@ -11,7 +11,8 @@
  * limitations under the License.
  */
 
-import { ChevronDownIcon, Settings2Icon } from 'lucide-react';
+import { cn } from 'cn';
+import { ChevronDownIcon, RefreshCwIcon, Settings2Icon } from 'lucide-react';
 import {
   audienceOf,
   isSystemScope,
@@ -21,6 +22,7 @@ import {
 } from '../../model/index.js';
 import type { ViewListState } from '../../react/index.js';
 import { instanceAbilities } from '../../runtime/permissions.js';
+import { AlertTitle } from '../components/alert.js';
 import { Button } from '../components/button.js';
 import {
   DropdownMenu,
@@ -32,12 +34,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../components/dropdown-menu.js';
+import { LineAlert } from '../kit/alerts.js';
 import { KIND_ICON, useKindWord } from '../kit/kinds.js';
+import { TEXT_UI } from '../kit/layout.js';
 import { SystemMark } from '../kit/SystemMark.js';
 import { useSay, useViewMessages } from '../kit/MessagesProvider.js';
 import { DropdownMenuContent } from '../kit/popups.js';
 import { NewViewItem, type NewViewCommand } from './NewView.js';
 import { Truncated } from '../kit/Truncated.js';
+import { useViewListStatus } from './viewListStatus.js';
 
 export interface ViewSwitcherProps {
   /** The same list the sidebar draws, already narrowed to the kinds drawn. */
@@ -95,6 +100,8 @@ export function ViewSwitcher({
 }: ViewSwitcherProps) {
   const messages = useViewMessages();
   const word = useKindWord();
+  const status = useViewListStatus(list);
+  const hasItems = list.items.length > 0;
   const Kind = kind === undefined ? null : KIND_ICON[kind];
   // With no view behind it the trigger used to be an icon, a chevron and a
   // gap where the name would have been — on the "cannot open" screen, where
@@ -185,6 +192,32 @@ export function ViewSwitcher({
       </DropdownMenuTrigger>
 
       <DropdownMenuContent className="fve:min-w-56 fve:max-w-80">
+        {status.error && (
+          <>
+            <DropdownMenuGroup>
+              {/* The failure reason labels the reload group rather than
+                  carrying `role="status"` inside `role="menu"`, which ARIA
+                  forbids (`aria-required-children`). */}
+              <DropdownMenuLabel className="fve:p-0 fve:font-normal">
+                <LineAlert
+                  tone="warning"
+                  frame="bare"
+                  role="none"
+                  data-slot="view-list-failed"
+                  className="fve:px-1.5 fve:py-1"
+                >
+                  <AlertTitle>{status.error}</AlertTitle>
+                </LineAlert>
+              </DropdownMenuLabel>
+              <DropdownMenuItem onClick={() => list.refresh()}>
+                <RefreshCwIcon />
+                {status.reload}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+            {hasItems && <DropdownMenuSeparator />}
+          </>
+        )}
+
         {VIEW_AUDIENCES.map(audience => {
           const items = list.items.filter(
             item => audienceOf(item.scope) === audience,
@@ -213,12 +246,26 @@ export function ViewSwitcher({
           );
         })}
 
+        {status.cut && (
+          <p
+            data-slot="view-list-cut"
+            className={cn(
+              'fve:text-muted-foreground fve:px-1.5 fve:py-1',
+              TEXT_UI,
+            )}
+          >
+            {status.cut}
+          </p>
+        )}
+
         {(create || onManage) && (
           <>
             {/* Making a view and managing the list are not choosing from it,
                 so they are set apart rather than added to the end of the
                 views — in the sidebar's order: add first, then manage. */}
-            <DropdownMenuSeparator />
+            {(hasItems || status.error !== null || status.cut !== null) && (
+              <DropdownMenuSeparator />
+            )}
             <DropdownMenuGroup>
               {create && <NewViewItem command={create} />}
               {onManage && (
