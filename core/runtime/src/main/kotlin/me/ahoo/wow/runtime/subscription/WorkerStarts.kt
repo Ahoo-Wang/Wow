@@ -20,7 +20,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
@@ -110,7 +109,7 @@ internal class WorkerStarts(
      * ([Running.startHeads] spares a redundant read on the partition's first start when every saved checkpoint is at or
      * below it). Those first checkpoints are stored all or none ([begin]): one alone would make the others late
      * joiners after a restart ([startOf], #10764). While the source cannot tell one of those it is asked for, none of
-     * these is stored: they are placed before the partition is read ([placing]), and a restart meanwhile asks for each
+     * these is stored: they are placed before the partition is read ([opening]), and a restart meanwhile asks for each
      * of them anew. The partition's cut-over row is read alongside, for its workers.
      */
     suspend fun startsIn(run: Running, named: Collection<Subscription>, partition: Int): Map<String, WorkerStart> =
@@ -162,23 +161,36 @@ internal class WorkerStarts(
         return standing.mapValues { (partition, resolved) ->
             named.associate {
                 val parked = parkedBySubscription[it.id]?.get(partition).orEmpty()
-                it.name to WorkerStart(it, resolved.saved[it.name], parked, resolved.pending[it.name])
+                it.name to WorkerStart(
+                    it,
+                    resolved.saved[it.name],
+                    parked,
+                    resolved.pending[it.name],
+                    resolved.placedAtBeginning[it.name],
+                )
             }
         }
     }
 
-    private class Standing(val saved: Map<String, Checkpoint>, val pending: Map<String, Checkpoint>)
+    private class Standing(
+        val saved: Map<String, Checkpoint>,
+        val pending: Map<String, Checkpoint>,
+        val placedAtBeginning: Map<String, Checkpoint>,
+    )
 
     /**
      * The checkpoint that stands for each of [loaded] in [partition] of [run], by subscription: its saved one, or its
      * first one, stored here ([begin]). An unprepared [me.ahoo.wow.spi.sink.PreparableSink] with no saved checkpoint
      * has its first position computed now and kept in [Standing.pending] without writing to the store, so commits made
      * while `prepare()` retries are not skipped and nothing above 0 is persisted before `prepare()` succeeds. It holds
-     * none for those the source cannot tell a start for now, which are placed later ([placing]).
+     * none for those the source cannot tell a start for now, which are placed later ([opening]).
      */
     private suspend fun standingIn(run: Running, partition: Int, loaded: List<Loaded>): Standing {
+        val joined = run.joined[partition].orEmpty()
+        val unstored = loaded.filter { it.existing == null }.map { it.subscription }
+        val starts = unstored.associate { it.name to startOf(it, joined) }
         val told = try {
-            firstsIn(run, partition, loaded.filter { it.existing == null }.map { it.subscription })
+            firstsIn(partition, starts)
         } catch (failure: TransportUnavailableException) {
             // None, not those told: one saved alone says that the group read the partition before, and after a restart
             // one that starts where it joins would start at the end ([startOf]).
@@ -192,7 +204,17 @@ internal class WorkerStarts(
         val first = immediate.filter { it.saved == null }.mapNotNull { it.takenOver ?: told[it.subscription.name] }
         val pending = deferred.mapNotNull { it.takenOver ?: told[it.subscription.name] }.associateBy { it.subscription }
         val saved = (immediate.mapNotNull { it.saved } + begin(first)).associateBy { it.subscription }
-        return Standing(saved, pending)
+        val placedAtBeginning = buildMap {
+            for ((name, start) in starts) {
+                if (start == SubscriptionStart.Beginning) {
+                    val asked = told[name]
+                    if (asked != null && saved[name] == asked) {
+                        put(name, asked)
+                    }
+                }
+            }
+        }
+        return Standing(saved, pending, placedAtBeginning)
     }
 
     /**
@@ -205,16 +227,13 @@ internal class WorkerStarts(
         if (first.isEmpty()) emptyList() else checkpoints.begin(group, first)
 
     /**
-     * The first checkpoint of each of [subscriptions] in [partition] of [run], where the source tells that it starts:
-     * asked once for those that start alike.
+     * The first checkpoint of each of [starts] in [partition], where the source tells that it starts: asked once for
+     * those that start alike.
      */
     private suspend fun firstsIn(
-        run: Running,
         partition: Int,
-        subscriptions: List<Subscription>,
+        starts: Map<String, SubscriptionStart>,
     ): Map<String, Checkpoint> {
-        val joined = run.joined[partition].orEmpty()
-        val starts = subscriptions.associate { it.name to startOf(it, joined) }
         val told = coroutineScope {
             starts.values.distinct().associateWith { async { source.checkpointOf(it, partition) } }
                 .mapValues { it.value.await() }
@@ -223,24 +242,34 @@ internal class WorkerStarts(
     }
 
     /**
-     * What places those of [workers] in [partition] of [run] that have no checkpoint yet ([WorkerStart.told]):
-     * non-preparable ones together before the partition reads ([PartitionPlacement.partition]), and unprepared
-     * [me.ahoo.wow.spi.sink.PreparableSink] ones individually after their own `prepare()` succeeds
-     * ([PartitionPlacement.workers]) so they never hold up the partition's other subscriptions.
+     * Opening hooks for [part] of [run] before its [workers] start reading ([PartitionRunner.start]):
+     * - `place` / `workerPlaces`: place untold workers all or none (non-preparable ones together before the partition
+     *   reads; unprepared [me.ahoo.wow.spi.sink.PreparableSink] ones individually after their own `prepare()` succeeds).
+     * - `refresh`: once the partition waited before opening, asks once more for the first offset of workers this start
+     *   placed at the beginning and moves any behind it (#10855), checking the stored checkpoint first so a fenced
+     *   owner does not overwrite another owner's progress.
      */
-    fun placing(
+    fun opening(
         run: Running,
-        partition: Int,
+        part: PartitionRun,
         workers: List<SubscriptionWorker>,
         starts: Map<String, WorkerStart>,
-    ): PartitionPlacement {
+    ): PartitionOpening {
+        val partition = part.partition
         val untold = workers.filterNot { starts.getValue(it.subscription.name).told }
         val (deferred, immediate) = untold.partition { it.subscription.needsPreparation }
         val partitionPlace: (suspend () -> Unit)? = if (immediate.isEmpty()) {
             null
         } else {
-            {
-                placeWorkers(run, partition, immediate)
+            val askedAcrossAttempts = HashMap<String, MutableSet<Checkpoint>>()
+            suspend {
+                placeWorkers(
+                    run,
+                    partition,
+                    immediate,
+                    askedBeginning = askedAcrossAttempts,
+                    recordBeginning = part::recordBeginning,
+                )
             }
         }
         val workerPlaces: Map<SubscriptionWorker, suspend () -> Unit> = deferred.associateWith { worker ->
@@ -249,7 +278,12 @@ internal class WorkerStarts(
                 placeWorkers(run, partition, listOf(worker), listOfNotNull(precomputed).associateBy { it.subscription })
             }
         }
-        return PartitionPlacement(partitionPlace, workerPlaces)
+        return PartitionOpening(
+            place = partitionPlace,
+            workerPlaces = workerPlaces,
+            refresh = { onMoved -> refreshBeginningStarts(group, source, checkpoints, run, part, onMoved) },
+            onOpened = part::clearBeginnings,
+        )
     }
 
     /** What places one attached [worker] in [partition] of [run] once its sink is prepared; null if already placed. */
@@ -271,30 +305,28 @@ internal class WorkerStarts(
         partition: Int,
         workers: List<SubscriptionWorker>,
         precomputed: Map<String, Checkpoint> = emptyMap(),
+        askedBeginning: MutableMap<String, MutableSet<Checkpoint>>? = null,
+        recordBeginning: ((SubscriptionWorker, Checkpoint) -> Unit)? = null,
     ) {
+        val joined = run.joined[partition].orEmpty()
         val missing = workers.map { it.subscription }.filter { it.name !in precomputed }
-        val asked = if (missing.isEmpty()) precomputed else precomputed + firstsIn(run, partition, missing)
-        val standing = begin(workers.map { asked.getValue(it.subscription.name) }).associateBy { it.subscription }
-        workers.forEach { worker ->
-            val checkpoint = standing.getValue(worker.subscription.name)
-            takeParked(run, worker, partition)
-            worker.saves.saved(checkpoint)
-            if (checkpoint.position > 0L) {
-                val position = LogPosition(partition, checkpoint.position)
-                worker.accept(PassedOverMessage.entryOf(position, checkpoint.leaderEpoch))
+        val missingStarts = missing.associate { it.name to startOf(it, joined) }
+        val asked = if (missingStarts.isEmpty()) precomputed else precomputed + firstsIn(partition, missingStarts)
+        if (askedBeginning != null) {
+            for ((name, start) in missingStarts) {
+                if (start == SubscriptionStart.Beginning) {
+                    askedBeginning.getOrPut(name) { HashSet() } += asked.getValue(name)
+                }
             }
         }
-    }
-
-    /**
-     * Holds back in [worker] what is parked now in [partition] of [run]: it opened with what was parked before its
-     * checkpoint was known, and an owner that moved that checkpoint on may have parked an aggregate below it since,
-     * whose later entries would be handled past the parked one. The worker's marks fence the read (#9781).
-     */
-    private suspend fun takeParked(run: Running, worker: SubscriptionWorker, partition: Int) {
-        worker.marks.reading { mark ->
-            run.parked.parkedIn(worker.subscription, setOf(partition))[partition].orEmpty().values
-                .forEach { worker.parkedExternally(it, mark) }
+        val standing = begin(workers.map { asked.getValue(it.subscription.name) }).associateBy { it.subscription }
+        workers.forEach { worker ->
+            val name = worker.subscription.name
+            val checkpoint = standing.getValue(name)
+            if (recordBeginning != null && askedBeginning?.get(name)?.contains(checkpoint) == true) {
+                recordBeginning(worker, checkpoint)
+            }
+            moveWorkerTo(run, worker, partition, checkpoint)
         }
     }
 
@@ -328,23 +360,29 @@ internal class WorkerStarts(
                 )
             }
         }
+        val askedBeginning = HashMap<Int, Checkpoint>()
         val standing = if (subscription.needsPreparation) {
             emptyMap()
         } else {
             val joined = joinedSubscriptions()
             val first = loaded.filterValues { (saved, _) -> saved == null }.map { (partition, pair) ->
-                pair.second ?: Checkpoint.of(
-                    subscription.name,
-                    partition,
-                    source.checkpointOf(startOf(subscription, joined[partition].orEmpty()), partition),
-                )
+                pair.second ?: run {
+                    val start = startOf(subscription, joined[partition].orEmpty())
+                    val checkpoint = Checkpoint.of(subscription.name, partition, source.checkpointOf(start, partition))
+                    if (start == SubscriptionStart.Beginning) {
+                        askedBeginning[partition] = checkpoint
+                    }
+                    checkpoint
+                }
             }
             begin(first).associateBy { it.partition }
         }
         // After the checkpoints, as in [startsIn].
         val parked = run.parked.parkedIn(subscription, partitions)
         return loaded.mapValues { (partition, pair) ->
-            WorkerStart(subscription, pair.first ?: standing[partition], parked[partition].orEmpty())
+            val start = pair.first ?: standing[partition]
+            val placedAtBeginning = askedBeginning[partition]?.takeIf { it == start }
+            WorkerStart(subscription, start, parked[partition].orEmpty(), placedAtBeginning = placedAtBeginning)
         }
     }
 
@@ -447,13 +485,15 @@ internal class WorkerStarts(
  * Where [subscription] starts in a partition: at [start], the checkpoint that stands there, with its [parked]
  * aggregates. At 0, nothing stored, while it is not [told] one (either because the source could not tell where it
  * starts, or because an unprepared [me.ahoo.wow.spi.sink.PreparableSink] waits to store [pending] until its own
- * `prepare()` succeeds): it is placed before it reads ([WorkerStarts.placing]).
+ * `prepare()` succeeds): it is placed before it reads ([WorkerStarts.opening] / [WorkerStarts.placing]).
  */
 internal class WorkerStart(
     val subscription: Subscription,
     start: Checkpoint?,
     val parked: Map<AggregateRef, ParkedAggregate>,
     val pending: Checkpoint? = null,
+    /** The first checkpoint this start stored at [SubscriptionStart.Beginning], if any (#10855). */
+    val placedAtBeginning: Checkpoint? = null,
 ) {
     val told: Boolean = start != null
     val checkpoint: Long = start?.position ?: 0L
