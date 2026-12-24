@@ -209,9 +209,27 @@ class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
             incarnations.earlierReaders(B).assert().containsExactly(BOARD)
         }
 
+    @Test
+    fun `distinct readers across two earlier incarnations are all reported, and adoption spans every earlier incarnation`(): Unit =
+        runBlocking {
+            val incarnations = TopicIncarnations(ORDER_TOPIC, base, checkpoints)
+            checkpoints.saveAll(
+                CheckpointGroup.of(base),
+                listOf(Checkpoint.of(BOARD, 0, 1L), Checkpoint.of(OTHER, 0, 2L)),
+            )
+            checkpoints.saveAll(CheckpointGroup.of(base, A), listOf(Checkpoint.of(BOARD, 0, 4L)))
+            checkpoints.saveAll(CheckpointGroup.of(base, B), listOf(Checkpoint.of(OTHER, 0, 7L)))
+            checkpoints.saveAll(CheckpointGroup.of(base, C), listOf(Checkpoint.of(NEW_SAGA, 0, 3L)))
+
+            incarnations.requireAdopted(C)
+            incarnations.earlierReaders(C).assert().containsExactlyInAnyOrder(BOARD, OTHER)
+            incarnations.earlier(C).keys.assert().containsExactly("", A, B)
+        }
+
     private companion object {
         const val A = "incarnation-a"
         const val B = "incarnation-b"
+        const val C = "incarnation-c"
         const val OTHER = "Payout.onOrder"
         const val NEW_SAGA = "Audit.onOrder"
         const val OVERRIDE_END = "Ledger.onOrder"

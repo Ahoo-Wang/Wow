@@ -61,7 +61,7 @@ import kotlin.time.Duration.Companion.seconds
  * A topic of published state events deleted and created again under its name on a real broker (#7232): another
  * incarnation, its id the broker's topic id (KIP-516). Its subscriptions keep their checkpoints per incarnation, so
  * nothing the new topic holds is skipped however many records it holds past the old checkpoints, and the forward-only
- * save of a checkpoint (`CheckpointStore.save`) starts again from 0, across a restart too.
+ * save of a checkpoint (`CheckpointStore.saveAll`) starts again from 0, across a restart too.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class KafkaRecreatedTopicTest {

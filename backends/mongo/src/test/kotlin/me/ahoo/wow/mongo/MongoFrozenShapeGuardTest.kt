@@ -103,12 +103,11 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Golden fail-on-change guard for every frozen MongoDB storage shape (#8631):
  * - Collection naming, `shard_key` name, and every index definition (key lists, unique/sparse flags, partial filters)
- *   across log, claims, snapshots, timers, reservations, checkpoints, incarnations, leases, members, and failure ledger.
+ *   across log, claims, snapshots, timers, reservations, checkpoints, leases, members, and failure ledger.
  * - Extended JSON (BSON-typed) write-side documents for the log's partition counters (created at sequence 0, then with
  *   the block a reservation adds, `{node, from, to, collections}`), log streams, void documents, creation claims
  *   (`_id {t, r}`), `access_walk`, snapshots (with `stale_version`, `state_revision`, `schedules`, `access_null`),
- *   snapshot registry, timers, reservations, checkpoints, topic incarnations, leases, lease members, and failure ledger
- *   entries.
+ *   snapshot registry, timers, reservations, checkpoints, leases, lease members, and failure ledger entries.
  *
  * Run with `-Dwow-test.snapshot.update=true` to intentionally rewrite the golden files after a deliberate format change.
  */
@@ -123,6 +122,7 @@ class MongoFrozenShapeGuardTest {
             captureShardIndex { client, db, col -> MongoShards.shardReservations(client, db, col) },
         )
         val checkpointIndexes = captureCheckpointIndexes()
+        checkpointIndexes.keys.assert().containsExactly("wow_checkpoint")
         val leaseIndexes = captureLeaseIndexes()
         val ledgerIndexes = captureLedgerIndexes()
 

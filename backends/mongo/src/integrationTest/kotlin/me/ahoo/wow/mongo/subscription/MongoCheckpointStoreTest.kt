@@ -51,12 +51,16 @@ class MongoCheckpointStoreTest : CheckpointStoreSpec() {
     @Test
     fun `the checkpoint and lease collections record their format`() {
         // Finding A2-13: a layout change went unnoticed until a read failed.
-        store.assert().isNotNull()
-        MongoLeaseStore(MongoLogFixture.client, MongoLogFixture.DATABASE).createSchema()
-        val formats = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(MongoFormat.COLLECTION)
+        val name = MongoLogFixture.newContext("checkpoint-format")
+        val database = MongoLogFixture.client.getDatabase(name)
+        MongoCheckpointStore(MongoLogFixture.client, name).createSchema()
+        MongoLeaseStore(MongoLogFixture.client, name).createSchema()
+        val formats = database.getCollection(MongoFormat.COLLECTION)
         listOf("wow_checkpoint", "wow_lease", "wow_lease_member").forEach { structure ->
             formats.find(Filters.eq("_id", structure)).first()?.getInteger("version").assert().isEqualTo(1)
         }
+        database.listCollectionNames().toList().assert().doesNotContain("wow_topic_incarnation")
+        formats.find(Filters.eq("_id", "wow_topic_incarnation")).first().assert().isNull()
     }
 
     @Test

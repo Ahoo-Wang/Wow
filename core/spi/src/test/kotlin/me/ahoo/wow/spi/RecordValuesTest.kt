@@ -305,7 +305,7 @@ class RecordValuesTest {
     }
 
     @Test
-    fun `the lease and checkpoint groups, the members and the incarnations recorded are values`() {
+    fun `the lease and checkpoint groups and the members are values`() {
         valueSemantics({ Member.of("g", "node-1", "10.0.0.1:8081", 9L) }, Member.of("g", "node-2", "10.0.0.1:8081", 9L))
         valueSemantics(
             { Member.of("g", "node-1", "10.0.0.1:8081", 9L) },

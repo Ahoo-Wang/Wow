@@ -42,19 +42,20 @@ class InMemoryCheckpointStore : CheckpointStore {
     override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> = groups
         .filterKeys { it.group == group }
         .map { (each, kept) -> each.incarnation to kept.list() }
-        .filter { (_, kept) -> kept.isNotEmpty() }
         .toMap()
 
     override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
-        of(group).save(checkpoints)
+        if (checkpoints.isEmpty()) return
+        groups.compute(group) { _, kept -> (kept ?: GroupCheckpoints()).also { it.save(checkpoints) } }
     }
 
     override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
         val first = Checkpoint.inKeyOrder(checkpoints)
-        return if (first.isEmpty()) emptyList() else of(group).begin(first)
+        if (first.isEmpty()) return emptyList()
+        var standing: List<Checkpoint> = emptyList()
+        groups.compute(group) { _, kept -> (kept ?: GroupCheckpoints()).also { standing = it.begin(first) } }
+        return standing
     }
-
-    private fun of(group: CheckpointGroup): GroupCheckpoints = groups.computeIfAbsent(group) { GroupCheckpoints() }
 
     /** One group's checkpoints, by subscription, then partition; its monitor guards them. */
     private class GroupCheckpoints {
