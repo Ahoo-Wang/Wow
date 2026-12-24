@@ -354,7 +354,7 @@ describe('an outcome nobody knows', () => {
     expect(result.current.outcome).toMatchObject({
       succeeded: [],
       failed: [{ key: 'a', reason: 'The path /orders/{id} needs id.' }],
-      unknown: [{ key: 'b', reason: 'Failed to fetch' }],
+      unknown: [{ key: 'b', reason: text('view.write.unavailable') }],
       kept: ['a'],
     });
     expect(picked.select).toHaveBeenCalledWith(['a']);
