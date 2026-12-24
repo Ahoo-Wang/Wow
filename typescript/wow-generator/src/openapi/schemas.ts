@@ -20,27 +20,6 @@ import type {
 import { extractSchema } from './components';
 import { isReference } from './references';
 
-/** List of primitive schema types */
-const PRIMITIVE_TYPES: SchemaType[] = [
-  'string',
-  'number',
-  'integer',
-  'boolean',
-  'null',
-];
-
-/**
- * Checks if a schema type is primitive.
- * @param type - The schema type to check
- * @returns True if the type is primitive, false otherwise
- */
-export function isPrimitive(type: SchemaType | SchemaType[]): boolean {
-  if (Array.isArray(type)) {
-    return true;
-  }
-  return PRIMITIVE_TYPES.includes(type);
-}
-
 export type EnumSchema = Schema & { enum: unknown[] };
 
 /**
@@ -155,21 +134,6 @@ export function getMapKeySchema(
   schema: Schema,
 ): Schema | Reference | undefined {
   return schema[X_MAP_KEY_SCHEMA];
-}
-
-/**
- * Checks if a schema represents an empty object.
- * @param schema - The schema to check
- * @returns True if the schema represents an empty object, false otherwise
- */
-export function isEmptyObject(schema: Schema): boolean {
-  if (schema.type !== 'object') {
-    return false;
-  }
-  if (!schema.properties) {
-    return true;
-  }
-  return Object.keys(schema.properties).length === 0;
 }
 
 export function isReadOnly(schema: Schema | Reference): boolean {

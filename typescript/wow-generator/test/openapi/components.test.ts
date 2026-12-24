@@ -18,7 +18,6 @@ import {
   extractResponse,
   extractRequestBody,
   extractParameter,
-  keySchema,
   COMPONENTS_PREFIX,
   COMPONENTS_PARAMETERS_REF,
   COMPONENTS_REQUEST_BODIES_REF,
@@ -28,7 +27,6 @@ import {
 import {
   Components,
   Reference,
-  Schema,
   Response,
   RequestBody,
   Parameter,
@@ -156,23 +154,6 @@ describe('components', () => {
       expect(() => extractParameter(reference, components)).toThrow(
         `Unsupported parameter reference: ${reference.$ref}. `,
       );
-    });
-  });
-
-  describe('keySchema', () => {
-    it('should return KeySchema with key and schema', () => {
-      const schema: Schema = { type: 'object' };
-      const components: Components = {
-        schemas: {
-          User: schema,
-        },
-      };
-      const reference: Reference = { $ref: '#/components/schemas/User' };
-      const result = keySchema(reference, components);
-      expect(result).toEqual({
-        key: 'User',
-        schema,
-      });
     });
   });
 });

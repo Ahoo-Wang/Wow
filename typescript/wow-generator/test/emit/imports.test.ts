@@ -15,7 +15,6 @@ import { Project } from 'ts-morph';
 import { describe, expect, it } from 'vitest';
 import {
   addImport,
-  addImportRefModel,
   modelModuleSpecifier,
   relativeModuleSpecifier,
 } from '../../src/emit/imports';
@@ -61,58 +60,20 @@ describe('imports', () => {
     });
   });
 
-  describe('addImportRefModel', () => {
-    it('imports a package path as it is', () => {
-      const target = module();
-
-      addImportRefModel(target, '/output', {
-        name: 'WowType',
-        path: '@ahoo-wang/wow-client/types.ts',
-      });
-
-      expect(target.imports.structures()).toEqual([
-        {
-          moduleSpecifier: '@ahoo-wang/wow-client/types.ts',
-          namedImports: ['WowType'],
-        },
-      ]);
-    });
-
-    it('imports a model relative to the importing file', () => {
-      const target = module();
-
-      addImportRefModel(target, '/output', { name: 'User', path: 'models' });
-
-      expect(target.imports.structures()).toEqual([
-        {
-          moduleSpecifier: '../output/models/types.js',
-          namedImports: ['User'],
-        },
-      ]);
-    });
-
-    it('imports a path starting with the alias as it is', () => {
-      const target = module();
-
-      addImportRefModel(target, '/output', {
-        name: 'AliasType',
-        path: '@/custom/path',
-      });
-
-      expect(target.imports.structures()).toEqual([
-        { moduleSpecifier: '@/custom/path', namedImports: ['AliasType'] },
-      ]);
-    });
-  });
-
   describe('modelModuleSpecifier', () => {
-    it('imports a model of a package from the package', () => {
+    it('imports a model of a package or alias path as it is', () => {
       expect(
         modelModuleSpecifier(module(), '/output', {
           name: 'CommandResult',
           path: '@ahoo-wang/wow-client',
         }),
       ).toBe('@ahoo-wang/wow-client');
+      expect(
+        modelModuleSpecifier(module(), '/output', {
+          name: 'AliasType',
+          path: '@/custom/path',
+        }),
+      ).toBe('@/custom/path');
     });
 
     it('imports a generated model from its types.ts', () => {

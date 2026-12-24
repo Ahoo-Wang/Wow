@@ -15,7 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   FileFormat,
   inferFileFormat,
-  parseOpenAPI,
+  loadDocument,
   parseContent,
   validateOpenAPIDocument,
 } from '../../src/input/parsers';
@@ -78,13 +78,16 @@ describe('openAPIParser', () => {
     });
   });
 
-  describe('parseOpenAPI', () => {
+  describe('loadDocument and validateOpenAPIDocument', () => {
     it('should parse JSON content', async () => {
       const jsonContent =
         '{ "openapi": "3.0.0", "info": { "title": "Test API" } }';
       mockLoadResource.mockResolvedValue(jsonContent);
 
-      const result = await parseOpenAPI('test.json');
+      const result = validateOpenAPIDocument(
+        await loadDocument('test.json'),
+        'test.json',
+      );
       expect(result).toEqual({
         openapi: '3.0.0',
         info: { title: 'Test API' },
@@ -97,7 +100,10 @@ describe('openAPIParser', () => {
       const yamlContent = 'openapi: 3.0.0\ninfo:\n  title: Test API';
       mockLoadResource.mockResolvedValue(yamlContent);
 
-      const result = await parseOpenAPI('test.yaml');
+      const result = validateOpenAPIDocument(
+        await loadDocument('test.yaml'),
+        'test.yaml',
+      );
       expect(result).toEqual({
         openapi: '3.0.0',
         info: { title: 'Test API' },
@@ -109,7 +115,7 @@ describe('openAPIParser', () => {
     it('should throw error for invalid YAML content', async () => {
       mockLoadResource.mockResolvedValue('invalid: content: [unbalanced');
 
-      await expect(parseOpenAPI('test.unknown')).rejects.toThrow(
+      await expect(loadDocument('test.unknown')).rejects.toThrow(
         /^Cannot parse the document test\.unknown: /,
       );
     });
@@ -117,7 +123,9 @@ describe('openAPIParser', () => {
     it('names the document when it cannot be read, as an input error', async () => {
       mockLoadResource.mockRejectedValue(new Error('HTTP 404 Not Found'));
 
-      const error = await parseOpenAPI('http://x/v3/api-docs').catch(e => e);
+      const error = (await loadDocument('http://x/v3/api-docs').catch(
+        e => e,
+      )) as GeneratorError;
       expect(error).toBeInstanceOf(GeneratorError);
       expect(error.kind).toBe('input');
       expect(error.message).toBe(
@@ -129,7 +137,7 @@ describe('openAPIParser', () => {
       mockLoadResource.mockResolvedValue('{"openapi":"3.1.0","info":{}}');
       const options = { headers: { Authorization: 'Bearer t' }, timeoutMs: 5 };
 
-      await parseOpenAPI('http://x/v3/api-docs', options);
+      await loadDocument('http://x/v3/api-docs', options);
       expect(mockLoadResource).toHaveBeenCalledWith(
         'http://x/v3/api-docs',
         options,
