@@ -37,7 +37,21 @@ outline: deep
 
 ### 旧节点怎样对待新字段 {#what-an-older-node-does-with-a-new-field}
 
-滚动升级期间，接管了聚合的旧节点读新节点的事件时，会略过新字段，按自己的代码计算状态。它写的快照会写明略过了哪个字段（[快照](../reference/protocols#snapshot)），新节点不从这样的快照开始：命令和 `GET .../state` 在新节点上都从日志计算状态。快照查询、发布的事件流和数仓里，这个聚合在下次提交之前仍是旧节点算出的状态。不能接受时，就提高事件的修订号，并写一个原样返回记录的升级函数：旧节点会停在这个事件上，新节点接管之前，这个聚合在旧节点上的命令会失败。
+滚动升级期间，接管了聚合的旧节点读新节点的事件时，会略过新字段，按自己的代码计算状态。它写的快照会写明略过了哪个字段（[快照](../reference/protocols#snapshot)），新节点不从这样的快照开始：命令和 `GET .../state` 在新节点上都从日志计算状态。但旧节点写下和发布出去的状态在聚合下一次提交之前会留下来，若该聚合此后不再提交，没有任何机制会自行重写它们：因为 Sink 的检查点已经越过那次提交，ClickHouse 当前状态行、状态主题上的记录，以及别的业务服务或应用自己的投影据此产出的结果不会再被写入；快照查询在重建之前也仍读到这份已存快照。要从日志重填 ClickHouse，调高 Sink 的代数（[重建数仓](../operate/clickhouse#rebuild-the-warehouse)）；要重建已存快照，提高 `stateRevision`（[改变状态的结构](#change-the-state-s-structure)）。不能接受这一窗口时，就提高事件的修订号，并写一个原样返回记录的升级函数：旧节点会停在这个事件上，而不会在缺少该字段的情况下计算并发布状态，新节点接管之前，这个聚合在旧节点上的命令会失败。
+
+由于发布的 `schemaFingerprint` 同样带着 ` without ` 后缀（`<fingerprint> without <Event>:<class>.<field>, ...`，超过 128 个时为 ` without *`，见[快照](../reference/protocols#snapshot)），发布完成后在 ClickHouse 当前状态表上跑一条查询就能列出所有带略过字段的行（也包含导入时略过字段的行；状态主题上的 `state.schemaFingerprint` 带着相同的后缀）：
+
+```sql
+SELECT tenant_id, aggregate_id, version, schema_fingerprint
+FROM shop__order__state FINAL
+WHERE schema_fingerprint LIKE '% without %'
+-- 按单个字段筛选（同时保留超过 128 个而截断为 `without *` 的行）：
+-- AND (
+--   has(splitByString(', ', substring(schema_fingerprint, position(schema_fingerprint, ' without ') + 9)),
+--       'OrderPlaced:com.shop.OrderPlaced.discount')
+--   OR endsWith(schema_fingerprint, ' without *')
+-- )
+```
 
 节点对它略过的每个字段记一行 `WARN` 日志，写明事件、类和字段。出路有两条：完成升级；或者，当以后的版本都不再读这个字段时，在类上用 `@JsonIgnoreProperties("field")` 点名它。`@JsonIgnoreProperties(ignoreUnknown = true)` 没有点名任何字段，在这里不起作用。
 
