@@ -53,6 +53,7 @@ const gateway = () =>
       status: 502,
     }),
   );
+const dropped = () => Promise.reject(new TypeError('Failed to fetch'));
 
 /** `view_run_action` over three orders, and what it answers for `rowKeys`. */
 async function actionTool(
@@ -120,6 +121,11 @@ describe('view_run_action', () => {
       "the action's own time ran out",
       { run: hang, timeout: 5 },
       'No answer in time',
+    ],
+    [
+      'the connection dropped before an answer came back',
+      { run: dropped },
+      'The server could not be reached.',
     ],
   ])('tells a record as unknown when %s', async (_how, action, reason) => {
     const run = await actionTool(action);
