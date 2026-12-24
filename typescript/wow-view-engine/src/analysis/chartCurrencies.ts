@@ -12,9 +12,12 @@
  */
 
 import type { BoxplotData, FiveNumbers } from './boxplot.js';
+import type { CandlestickData, Ohlc } from './candlestick.js';
 import type { CartesianData } from './cartesian.js';
 import type { ChartData, HeatmapData, ScatterData } from './chart.js';
+import type { FunnelData } from './funnel.js';
 import type { MapData } from './map.js';
+import type { MetricCardData } from './metricCard.js';
 import type { ParallelData, RadarData } from './profiles.js';
 import type { CalendarData } from './timeCharts.js';
 
@@ -66,6 +69,28 @@ export type ChartCurrencyMap =
       type: 'boxplot';
       /** Aligned with `BoxplotData.boxes`. */
       boxes: readonly Partial<Record<keyof FiveNumbers, string>>[];
+      mixed: boolean;
+    }
+  | {
+      type: 'candlestick';
+      /** Aligned with `CandlestickData.candles`. */
+      candles: readonly Partial<Record<keyof Ohlc, string>>[];
+      mixed: boolean;
+    }
+  | {
+      type: 'funnel';
+      /** Aligned with `FunnelData.stages`. */
+      stages: readonly (string | undefined)[];
+      mixed: boolean;
+    }
+  | {
+      type: 'metric';
+      /** Currency of the card's headline value, if known. */
+      headline?: string;
+      /** Currency of the compared metric's value, if known. */
+      compare?: string;
+      /** Aligned with `MetricCardData.trend`. */
+      trend?: readonly (string | undefined)[];
       mixed: boolean;
     };
 
@@ -238,4 +263,50 @@ export function boxplotCurrencyAt(
 ): string | undefined {
   const map = CURRENCIES.get(data);
   return map?.type === 'boxplot' ? map.boxes[boxIndex]?.[slot] : undefined;
+}
+
+/** The currency of candlestick `candleIndex` for `slot`, if known. */
+export function candlestickCurrencyAt(
+  data: CandlestickData,
+  candleIndex: number,
+  slot: keyof Ohlc,
+): string | undefined {
+  const map = CURRENCIES.get(data);
+  return map?.type === 'candlestick'
+    ? map.candles[candleIndex]?.[slot]
+    : undefined;
+}
+
+/** The currency of funnel stage `index`, if known. */
+export function funnelCurrencyAt(
+  data: FunnelData,
+  index: number,
+): string | undefined {
+  const map = CURRENCIES.get(data);
+  return map?.type === 'funnel' ? map.stages[index] : undefined;
+}
+
+/** The currency of a metric card's headline value, if known. */
+export function metricHeadlineCurrency(
+  data: MetricCardData,
+): string | undefined {
+  const map = CURRENCIES.get(data);
+  return map?.type === 'metric' ? map.headline : undefined;
+}
+
+/** The currency of a metric card's compared metric, if known. */
+export function metricCompareCurrency(
+  data: MetricCardData,
+): string | undefined {
+  const map = CURRENCIES.get(data);
+  return map?.type === 'metric' ? map.compare : undefined;
+}
+
+/** The currency of metric card trend point `index`, if known. */
+export function metricTrendCurrencyAt(
+  data: MetricCardData,
+  index: number,
+): string | undefined {
+  const map = CURRENCIES.get(data);
+  return map?.type === 'metric' ? map.trend?.[index] : undefined;
 }

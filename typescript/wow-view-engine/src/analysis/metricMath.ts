@@ -31,11 +31,18 @@ import {
 } from '../model/values.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
 import {
+  hasAnyCurrency,
+  hasDistinctCurrencies,
+  registerChartCurrencies,
+} from './chartCurrencies.js';
+import {
   metricReader,
+  orNull,
   rowReader,
   type RowReader,
   UNMEASURED,
 } from './chartRows.js';
+import type { MetricCardData } from './metricCard.js';
 import {
   amountCurrency,
   companionAliases,
@@ -43,6 +50,63 @@ import {
   derivedOperands,
   metricCurrencyReading,
 } from './currency.js';
+
+/**
+ * Registers per-datum currencies beside a shaped `MetricCardData`: the
+ * headline's, the compared metric's, and each measured trend bucket's.
+ */
+export function withMetricCurrencies(
+  data: MetricCardData,
+  spec: NonNullable<AnalysisViewConfig['chart']['metric']>,
+  config: AnalysisViewConfig,
+  headline: RecordData,
+  buckets: readonly RecordData[],
+  measured: RowReader,
+): MetricCardData {
+  const headlineCode =
+    data.value === null
+      ? undefined
+      : amountCurrency(spec.metric, config, headline);
+  const compareCode =
+    spec.compare && data.compare?.value !== null
+      ? amountCurrency(spec.compare.metric, config, headline)
+      : undefined;
+  const trendCodes = spec.trend
+    ? buckets.map(bucket =>
+        orNull(measured(bucket, spec.metric)) === null
+          ? undefined
+          : amountCurrency(spec.metric, config, bucket),
+      )
+    : undefined;
+  const scaleCodes = [headlineCode, ...(trendCodes ?? [])];
+  if (hasAnyCurrency([...scaleCodes, compareCode])) {
+    registerChartCurrencies(data, {
+      type: 'metric',
+      ...(headlineCode === undefined ? {} : { headline: headlineCode }),
+      ...(compareCode === undefined ? {} : { compare: compareCode }),
+      ...(trendCodes === undefined ? {} : { trend: trendCodes }),
+      mixed: hasDistinctCurrencies(scaleCodes),
+    });
+  }
+  return data;
+}
+
+/**
+ * Whether the dates cut two buckets alike: neither at all, or both from
+ * the same distance into the bucket to the same length.
+ */
+export function sameCut(one: CutSpan, other: CutSpan): boolean {
+  if (!one.span.clipped && !other.span.clipped) return true;
+  return (
+    one.span.from - one.whole.from === other.span.from - other.whole.from &&
+    one.span.to - one.span.from === other.span.to - other.span.from
+  );
+}
+
+interface CutSpan {
+  span: { from: number; to: number; clipped?: true };
+  whole: { from: number };
+}
 
 /** A measured value keeping its exact number text when the row holds one. */
 export type ExactTerm = number | `${number}`;

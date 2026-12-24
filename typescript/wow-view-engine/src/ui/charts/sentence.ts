@@ -17,6 +17,7 @@ import {
   cartesianCurrencyAt,
   heatmapCurrencyAt,
   mapCurrencyAt,
+  metricTrendCurrencyAt,
   profileCurrencyAt,
 } from '../../analysis/chartCurrencies.js';
 import type { ChartData } from '../../analysis/index.js';
@@ -27,6 +28,7 @@ import { gaugeText, reachedShare } from './gaugeOption.js';
 import { drawnFlow, drawnParts } from './hierarchyOption.js';
 import type { ReadingContext } from './reading.js';
 import {
+  candlestickSentence,
   fittedDirection,
   highLow,
   ongoing,
@@ -39,7 +41,7 @@ import {
   type Named,
 } from './sentenceParts.js';
 
-export { scatterSentence };
+export { candlestickSentence, scatterSentence };
 
 /**
  * Each family's sentence (`chartSentence`, which reaches it through the
@@ -150,29 +152,6 @@ export function boxplotSentence(
         ...said(ctx, bounds),
       })
     : undefined;
-}
-
-/** A candlestick: its span, where it opened and closed, its high and its low. */
-export function candlestickSentence(
-  data: Extract<ChartData, { type: 'candlestick' }>,
-  spec: ChartSpec | undefined,
-  ctx: ReadingContext,
-): string | undefined {
-  const candlestick = spec?.candlestick;
-  const first = data.candles[0];
-  const last = data.candles[data.candles.length - 1];
-  if (!first || !last) return undefined;
-  const value = (slot: 'open' | 'high' | 'low' | 'close', at: number) =>
-    ctx.label(candlestick?.[slot], at);
-  return ctx.messages.label('label.chart.sentence.candlestick', {
-    count: data.candles.length,
-    first: ctx.label(candlestick?.x, first.x),
-    last: ctx.label(candlestick?.x, last.x),
-    open: value('open', first.open),
-    close: value('close', last.close),
-    high: value('high', Math.max(...data.candles.map(one => one.high))),
-    low: value('low', Math.min(...data.candles.map(one => one.low))),
-  });
 }
 
 /** A gauge: its number on its scale, or against its target. */
@@ -343,21 +322,22 @@ export function trendSentence(
     data.period?.skipped === undefined
       ? undefined
       : { at: data.period.skipped };
-  const points = (data.trend ?? []).filter(
-    point => skipped === undefined || point.x !== skipped.at,
-  );
+  const points = (data.trend ?? [])
+    .map((point, index) => ({ point, index }))
+    .filter(({ point }) => skipped === undefined || point.x !== skipped.at);
   if (points.length < 2) return undefined;
   const bounds = highLow(
-    points.map(point => ({
+    points.map(({ point, index }) => ({
       name: ctx.label(card?.trend?.x, point.x),
       // A period the card filled in had no records; it is no lowest.
       value: point.filled === true ? null : point.value,
       alias: card?.metric,
+      currency: metricTrendCurrencyAt(data, index),
     })),
   );
   if (!bounds) return undefined;
-  const first = points[0];
-  const last = points[points.length - 1];
+  const first = points[0]?.point;
+  const last = points[points.length - 1]?.point;
   return (
     ctx.messages.label('label.chart.sentence.time', {
       count: points.length,
@@ -365,7 +345,7 @@ export function trendSentence(
       last: ctx.label(card?.trend?.x, last?.x),
       trend: ctx.messages.label(
         `label.chart.sentence.${fittedDirection(
-          points.map(point => point.value),
+          points.map(({ point }) => point.value),
         )}`,
       ),
       ...said(ctx, bounds),

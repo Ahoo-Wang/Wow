@@ -368,7 +368,7 @@ class SubscriptionRuntime internal constructor(
         val part = PartitionRun(partition, run, reads, source, options, catchUps)
         run.partitions[partition] = part
         val workers = subscriptions.values.map { worker(run, part, starts.getValue(it.name)) }
-        part.runner.start(workers)
+        part.runner.start(workers, workerStarts.placing(run, partition, workers, starts))
     }
 
     /**
@@ -614,7 +614,7 @@ class SubscriptionRuntime internal constructor(
         data object NotParked : Place
     }
 
-    /** [start]'s subscription's worker in [part], at its checkpoint: its first one saved already. */
+    /** [start]'s subscription's worker in [part]: at its checkpoint, saved already, or yet to be placed there. */
     private fun worker(run: Running, part: PartitionRun, start: WorkerStart): SubscriptionWorker {
         val partition = part.partition
         val subscription = start.subscription

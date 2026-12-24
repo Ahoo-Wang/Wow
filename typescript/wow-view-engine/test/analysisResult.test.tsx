@@ -24,7 +24,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
+  builtinFieldKindRegistry,
   defaultRuntimeEnvironment,
+  projectAnalysis,
+  validateAnalysis,
   type AnalysisViewConfig,
   type ViewInstance,
   type ViewRuntime,
@@ -809,5 +812,94 @@ describe('swapping x and splitBy on a folded split (#8056)', () => {
       for (const point of swapped.points)
         expect(point.values[swappedOther!.key]).toBeTypeOf('number');
     });
+  });
+});
+
+describe('replacing a funnel stage dimension', () => {
+  it('clears funnel stage order when replacing the stage dimension via useAnalysisEditor', async () => {
+    const base = ordersDefinition();
+    const def = ordersDefinition({
+      analysis: {
+        ...base.analysis!,
+        fields: [
+          ...base.analysis!.fields,
+          {
+            field: 'status',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+        ],
+      },
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([def], () => testSource()),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'funnel-swap',
+            definitionId: 'orders',
+            title: 'Funnel by status',
+            scope: 'personal',
+            revision: '1',
+            config: analysisConfig({
+              layout: 'chart',
+              groups: [
+                {
+                  alias: 'status',
+                  field: 'status',
+                  type: AggregationGroupType.TERMS,
+                },
+              ],
+              chart: {
+                type: 'funnel',
+                funnel: {
+                  stages: {
+                    from: 'group',
+                    category: 'status',
+                    value: 'orders',
+                    order: ['NEW', 'PAID'],
+                  },
+                },
+              },
+            }),
+          },
+        ],
+      }),
+      environment: testEnvironment().environment,
+    });
+    const runtime = (await engine.open(
+      'funnel-swap',
+    )) as ViewRuntime<AnalysisViewConfig>;
+
+    const { result } = renderHook(() => useAnalysisEditor(runtime));
+    act(() => {
+      result.current.addGroup({
+        type: AggregationGroupType.TERMS,
+        field: 'warehouse',
+        alias: 'wh',
+      });
+    });
+    act(() => {
+      result.current.removeGroup(0);
+    });
+
+    const draft = runtime.getSnapshot().draft;
+    expect(draft.chart.funnel?.stages).toEqual({
+      from: 'group',
+      category: 'wh',
+      value: 'orders',
+      order: [],
+    });
+    expect(validateAnalysis(def, draft, builtinFieldKindRegistry)).toEqual([
+      expect.objectContaining({
+        code: 'chart.funnel.too-few-stages',
+        path: ['chart', 'funnel', 'stages', 'order'],
+      }),
+    ]);
+    const projected = projectAnalysis(def, draft, [
+      { wh: 'SH', orders: 7 },
+      { wh: 'BJ', orders: 3 },
+    ]);
+    expect(projected.chart).toEqual({ type: 'funnel', stages: [] });
   });
 });

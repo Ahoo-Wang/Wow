@@ -256,6 +256,33 @@ class TopicReadHealthTest : NodeHealthFixtures() {
             health.sampled(reader).status.assert().isEqualTo(HealthStatus.UP)
         }
 
+    @ParameterizedTest
+    @EnumSource(Reader::class)
+    fun `a reader whose topic's ends cannot be read as its node first starts reads all of it once they can`(
+        reader: Reader,
+    ): Unit = runBlocking {
+        // A partition without a leader, say.
+        source.undescribed[reader.topic] = { throw TransportUnavailableException("The broker is away.") }
+        send(reader, "a-1")
+
+        val health = health(startedNode(), HealthOptions(handoverGrace = Duration.ZERO, topicsRequired = false))
+        eventually { health.sampled(reader).details["failing"].let { it is List<*> && it.size == PARTITIONS } }
+        val unplaced = health.sampled(reader)
+        unplaced.status.assert().isEqualTo(HealthStatus.DEGRADED)
+        unplaced.details["unread"].assert().isEqualTo(true)
+        unplaced.details["failing"].toString().assert().contains(TransportUnavailableException::class.java.name)
+        // The node holds its share of the topic, though it reads none of it yet: it stays in service.
+        health.health().component(NodeHealth.OWNERSHIP)!!.status.assert().isEqualTo(HealthStatus.UP)
+        health.readiness().status.assert().isEqualTo(HealthStatus.UP)
+
+        source.undescribed -= reader.topic
+        eventually { !health.sampled(reader).details.containsKey("failing") }
+        health.sampled(reader).details["lag"].assert().isEqualTo(1L)
+        slow.complete(Unit)
+        eventually { health.sampled(reader).details["lag"] == 0L }
+        health.sampled(reader).status.assert().isEqualTo(HealthStatus.UP)
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the sample.
     @Test
     fun `topics whose broker does not answer hold the sample up by one read timeout together, and hide no log's heads`() {

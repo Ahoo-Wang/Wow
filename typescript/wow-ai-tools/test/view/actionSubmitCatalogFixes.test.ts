@@ -455,8 +455,8 @@ describe('#9664: view_run_action declaredActions dispatch & surface error hints'
   });
 });
 
-describe('#9664: exploreDrill cross_dataset_drill navigate check & catalog routes/list_routes + scope=all', () => {
-  it('supports both routes and list_routes aliases and filters dashboards before slicing in scope=all', async () => {
+describe('#9664: exploreDrill cross_dataset_drill navigate check & catalog routes + scope=all', () => {
+  it('exposes routes (rejecting removed list_routes) and filters dashboards before slicing in scope=all', async () => {
     const makeDataDef = (id: string, title: string): DataViewDefinition => ({
       ...ordersDefinition(),
       id,
@@ -499,14 +499,14 @@ describe('#9664: exploreDrill cross_dataset_drill navigate check & catalog route
 
     const discover = createCatalogDiscoverTool({ registry, catalogProvider });
 
-    // Schema exposes both 'routes' and 'list_routes'
+    // Schema exposes 'routes' and no longer exposes 'list_routes'
     const actionEnum = (
       discover.parameters.properties as Record<string, { enum?: string[] }>
     ).action.enum;
     expect(actionEnum).toContain('routes');
-    expect(actionEnum).toContain('list_routes');
+    expect(actionEnum).not.toContain('list_routes');
 
-    // Both 'routes' and 'list_routes' invoke catalogProvider.listRoutes
+    // 'routes' invokes catalogProvider.listRoutes; 'list_routes' is refused
     const routesRes = (await discover.execute(
       { action: 'routes', service: 'orders', context: 'sales' },
       callCtx(),
@@ -518,9 +518,11 @@ describe('#9664: exploreDrill cross_dataset_drill navigate check & catalog route
       { action: 'list_routes', service: 'orders', context: 'sales' },
       callCtx(),
     )) as ToolJsonObject;
-    expect(listRoutesRes.ok).toBe(true);
-    expect(listRoutesRes.routes).toEqual(['/custom/health']);
-    expect(listRoutes).toHaveBeenCalledTimes(2);
+    expect(listRoutesRes).toMatchObject({
+      ok: false,
+      code: 'invalid_arguments',
+    });
+    expect(listRoutes).toHaveBeenCalledTimes(1);
 
     // scope='all' with limit=2: 3 data defs precede 2 dashboards -> dashboards MUST NOT be truncated to []
     const listAll = (await discover.execute(

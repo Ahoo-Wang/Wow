@@ -155,6 +155,73 @@ describe('cartesianFit: the value labels over the bars', () => {
     expect(cramped.series[0].label).toEqual({ show: false });
     expect(cramped.grid.right).toBe(16);
   });
+
+  it('keeps room for extreme marks on a horizontal bar chart even when bar labels are off or rows are thin', () => {
+    const words = {
+      high: 'Highest',
+      low: 'Lowest',
+      statistic: (_kind: 'average' | 'median', value: string) => value,
+      derived: () => '',
+      other: 'Other',
+      ongoing: 'Ongoing',
+      ongoingPeriod: (period: string) => period,
+      cutPeriod: (period: string) => period,
+    };
+    const wideWithExtremes: CartesianData = {
+      ...wide,
+      extremes: { amount: { high: 3, low: 0 } },
+    };
+    const withoutMarks = cartesianFit(
+      cartesianPlan(
+        wideWithExtremes,
+        context(
+          { ...bar({ orientation: 'horizontal' }), labels: false },
+          { words },
+        ),
+      ),
+      900,
+      400,
+      measure,
+    ) as Loose;
+    expect(withoutMarks.grid.right).toBe(16);
+
+    const labelsOff = cartesianFit(
+      cartesianPlan(
+        wideWithExtremes,
+        context(
+          {
+            ...bar({ orientation: 'horizontal', extremes: true }),
+            labels: false,
+          },
+          { words },
+        ),
+      ),
+      900,
+      400,
+      measure,
+    ) as Loose;
+    expect(labelsOff.grid.right).toBeGreaterThanOrEqual(
+      measure('Highest 4567890') + 9,
+    );
+
+    const tall: CartesianData = {
+      ...bars(Array.from({ length: 80 }, (_, i) => (i + 1) * 10000)),
+      extremes: { amount: { high: 79, low: 0 } },
+    };
+    const thinWithMarks = cartesianFit(
+      cartesianPlan(
+        tall,
+        context(bar({ orientation: 'horizontal', extremes: true }), { words }),
+      ),
+      900,
+      300,
+      measure,
+    ) as Loose;
+    expect(thinWithMarks.series[0].label).toEqual({ show: false });
+    expect(thinWithMarks.grid.right).toBeGreaterThanOrEqual(
+      measure('Highest 800000') + 9,
+    );
+  });
 });
 
 describe('a stack’s segments (audit)', () => {
