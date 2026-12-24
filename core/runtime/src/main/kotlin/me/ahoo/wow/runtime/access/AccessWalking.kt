@@ -143,7 +143,7 @@ class AccessWalking(
     )
 
     /** The other stores of each type's history ([target]): the indices of its streams. */
-    private val targets = AccessWalkTargets(options.stampBatch, isolates = skips != null, ::attempt)
+    private val targets = AccessWalkTargets(options.stampBatch, isolates = skips != null, ::attemptPart)
 
     /** Listeners notified when a type's walk state changes or an aggregate's history is stamped. */
     private val onTypeChanged = CopyOnWriteArrayList<(AggregateType) -> Unit>()
@@ -380,7 +380,7 @@ class AccessWalking(
             stampCurrent(model, ref, Cause.CATCH_UP, skipped = true, AccessSnapshots.NONE, copy = copy)
             Unit
         }
-        skips?.attemptPart(ref, stamp) ?: stamp()
+        attemptPart(ref, stamp)
     }
 
     /**
@@ -563,6 +563,13 @@ class AccessWalking(
     /** Runs [work] on [ref], skipped as [skips] says; true when it ran. */
     private suspend fun attempt(ref: AggregateRef, work: suspend () -> Unit): Boolean =
         skips?.attempt(ref, work = work) ?: run {
+            work()
+            true
+        }
+
+    /** Runs [work] on [ref], one part of its stamps, as [attempt] does, save that an entry parking [ref] stays. */
+    private suspend fun attemptPart(ref: AggregateRef, work: suspend () -> Unit): Boolean =
+        skips?.attemptPart(ref, work) ?: run {
             work()
             true
         }

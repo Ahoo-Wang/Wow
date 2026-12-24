@@ -337,6 +337,34 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         runBlocking { ledger.isParked(parked, poisoned) }.assert().isTrue()
     }
 
+    @Test
+    fun `an aggregate one store refuses stays parked though the next store of its history takes its stamps`() {
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("b"), "legal")
+        val taken = ArrayList<AggregateRef>()
+        val walking = walkingOf(log)
+        listOf<suspend () -> Int>({ throw StorageRefusedException("refused") }, { 1 }).forEach { stamps ->
+            walking.target(
+                type,
+                object : AccessStamps {
+                    override suspend fun stamp(
+                        ref: AggregateRef,
+                        access: Map<String, Any?>,
+                        asOf: Int,
+                        from: Int,
+                        until: Int,
+                    ): Int = stamps().also { taken += ref }
+                },
+            )
+        }
+
+        completed(walking)
+
+        taken.assert().containsExactly(poisoned)
+        runBlocking { ledger.isParked(parked, poisoned) }.assert().isTrue()
+        skipped().assert().hasSize(1)
+    }
+
     private companion object {
         const val POISON = "poison"
         const val STOPPING = "stopping"

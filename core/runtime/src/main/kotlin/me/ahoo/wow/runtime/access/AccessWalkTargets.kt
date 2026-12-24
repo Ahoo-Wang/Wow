@@ -31,7 +31,10 @@ internal class AccessWalkTargets(
     private val batch: Int,
     /** Whether an aggregate whose stamps a store refuses is skipped, not the run stopped. */
     private val isolates: Boolean,
-    /** Runs the stamps of an aggregate, skipped when they fail in a way no retry changes. */
+    /**
+     * Runs the stamps of an aggregate in one store, skipped when they fail in a way no retry changes; an entry that
+     * parks it stays, another store's among them.
+     */
     private val attempt: suspend (AggregateRef, suspend () -> Unit) -> Boolean,
 ) {
     private val stores = ConcurrentHashMap<AggregateType, MutableList<AccessStamps>>()
