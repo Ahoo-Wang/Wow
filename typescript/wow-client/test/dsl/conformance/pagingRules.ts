@@ -32,7 +32,7 @@ export const pagingRules: ConformanceRule[] = [
   },
   {
     wow: 'Cursor sort fields must be unique.',
-    source: 'wow-query CursorQueries.kt withUniqueSort',
+    source: 'wow-query QueryViolation.kt CursorSortDuplicate',
     violate: () =>
       cursorQuery({
         filter: filter.matchAll(),
@@ -43,14 +43,13 @@ export const pagingRules: ConformanceRule[] = [
   // ---- Sort / Projection ------------------------------------------------
   {
     wow: 'Query field is invalid: [$path].',
-    source: 'wow-api Queryable.kt Sort(field: QueryField, …)',
+    source: 'wow-api FilterExpression.kt QueryField.init (via Sort)',
     violate: () => asc('9 not a path'),
     throws: 'Query field is invalid: [9 not a path].',
   },
   {
     wow: 'Query field is invalid: [$path].',
-    source:
-      'wow-api Queryable.kt Projection(include/exclude: List<QueryField>)',
+    source: 'wow-api FilterExpression.kt QueryField.init (via Projection)',
     violate: () => projection({ include: ['9 not a path'] }),
     throws: 'Query field is invalid: [9 not a path].',
   },
