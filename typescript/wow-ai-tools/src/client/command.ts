@@ -109,7 +109,7 @@ export function createWowCommandTool(
       signal,
     );
 
-  const writes = new SentWrites();
+  const writes = new SentWrites({ now: options?.now });
   const errorJson = (
     code: WowToolErrorCode,
     message: string,
