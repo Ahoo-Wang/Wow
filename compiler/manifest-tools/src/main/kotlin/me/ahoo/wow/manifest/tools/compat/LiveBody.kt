@@ -19,7 +19,6 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ADDITIONAL_PROPERTIES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.additionalPropertiesOf
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
@@ -38,9 +37,9 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
     /**
      * An object of properties of the [names], reported [at]. No [names] for a place that nothing is asked of below: a
      * computed property, which nothing reads; a value of any names, which reads them all; and a union whose type id
-     * cannot be told.
+     * cannot be told. [lone] is what names the one subtype of a type on its path, by the place of the type.
      */
-    class Place(key: String, val at: String, val names: Set<String>?) {
+    class Place(key: String, val at: String, val names: Set<String>?, val lone: Map<Int, List<String>>) {
         val place = TombstoneAlternatives.placed(key)
     }
 
@@ -52,6 +51,9 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
 
     /** The objects, those in a property under each name it is read from. */
     val objects = mutableListOf<Place>()
+
+    /** What names the one subtype of each type that has one in a key kept while it had several, by the type's key. */
+    private val lone = linkedMapOf<String, List<String>>()
 
     private val seen = mutableMapOf<Any?, String>()
 
@@ -81,7 +83,12 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
         val sole = soleMember(resolved)
         when {
             resolved === SchemaShapes.FALSE -> Unit
-            sole != null -> walk(sole, key, at, into)
+            sole != null -> {
+                TombstoneAlternatives.idsOf(sole, defs).takeIf { it.isNotEmpty() }?.let { lone[key] = it }
+                // An object's members are compared as the type's own, an array (a `WRAPPER_ARRAY`'s) as a member.
+                val merged = SchemaShapes.residualMembers(resolved, defs).isEmpty()
+                walk(sole, key, if (merged) at else join(at, "${SchemaShapes.ALL_OF}[0]"), into)
+            }
             else -> {
                 val alternatives = TombstoneAlternatives.of(resolved, defs)
                 walkObject(resolved, key, at, into, told = alternatives.isNotEmpty())
@@ -101,14 +108,15 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
     ) {
         val held = objectProperties(resolved, defs)
         when {
-            !told && holdsAnyObject(resolved, defs) -> objects += Place(key, at, null)
-            // Of a class with an any-setter too, which reads each other name into its map.
-            isObject(resolved, defs) ->
-                objects += Place(key, at, held.keys.takeIf { additionalPropertiesOf(resolved, defs) == false })
+            !told && holdsAnyObject(resolved, defs) -> place(key, at, null)
+            isObject(resolved, defs) -> {
+                val asked = !JsonReading.readsAnyName(resolved, defs)
+                place(key, at, held.keys.takeIf { asked })
+            }
         }
         held.forEach { (name, schema) ->
             if (isReadOnly(schema, defs)) {
-                objects += Place(join(key, name), join(at, name), null)
+                place(join(key, name), join(at, name), null)
             } else {
                 walkProperty(schema, join(key, name), join(at, name), into)
             }
@@ -116,6 +124,11 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
         JsonReading.aliases(resolved, defs).forEach { (alias, name) ->
             held[name]?.let { walkProperty(it, join(key, alias), join(at, name), former) }
         }
+    }
+
+    private fun place(key: String, at: String, names: Set<String>?) {
+        val on = lone.filterKeys { it.isEmpty() || key.isUnder(it) }
+        objects += Place(key, at, names, on.mapKeys { (type) -> TombstoneAlternatives.placed(type).stored.length })
     }
 
     private fun walkProperty(schema: Any?, key: String, at: String, into: MutableMap<String, Property>) {

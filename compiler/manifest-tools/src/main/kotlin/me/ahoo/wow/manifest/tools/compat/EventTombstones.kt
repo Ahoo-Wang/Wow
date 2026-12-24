@@ -288,7 +288,8 @@ internal object EventTombstones {
      * two bodies reports the field at (an alternative by its index), each as [describe] words it for the field, by the
      * key the baseline keeps. A key kept at a type's own path is read as the alternative its values are read as, which
      * the baseline's body tells ([baseline], its schema and its `$defs`; [OwnPathKeys.read], #8980). With [takenOver],
-     * each that a property of another name reads instead (`@JsonAlias`), compared with that property by its rule.
+     * each that a property of another name reads instead (`@JsonAlias`), compared with that property by its rule: one the
+     * baseline has too is compared with itself besides, so what [removed] does not say of its aliases it had already.
      */
     fun readded(
         schemaPath: String,
@@ -304,6 +305,8 @@ internal object EventTombstones {
         val live = if (takenOver != null) body.former - body.properties.keys else body.properties
         val places = live.keys.associateWith(TombstoneAlternatives::placed)
         val (baselineSchema, baselineDefs) = baseline
+        val last = takenOver?.let { LiveBody(baselineSchema, baselineDefs) }
+        val had = last?.properties?.values?.map { it.at }.orEmpty().toSet()
         val readAs = OwnPathKeys.read(
             removed,
             comparator.baselineDefs,
@@ -315,7 +318,8 @@ internal object EventTombstones {
         return removed.entries.flatMap { (fieldPath, oldSchema) ->
             val key = body.unfolded(readAs[fieldPath] ?: fieldPath)
             (live[key]?.let(::listOf) ?: atStoredPlace(key, live, places)).flatMap { field ->
-                comparator.Comparison(SchemaDirection.STORED, commandBody = false, event = takenOver)
+                val event = takenOver?.copy(untold = field.at in had)
+                comparator.Comparison(SchemaDirection.STORED, commandBody = false, event = event)
                     .also { it.compare("$schemaPath.${field.at}", oldSchema, field.schema, null) }
                     .reported
                     .filter { it.kind == ChangeKind.UNREADABLE }

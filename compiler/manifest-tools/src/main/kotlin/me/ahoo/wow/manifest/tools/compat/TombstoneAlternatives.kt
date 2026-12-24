@@ -218,10 +218,15 @@ internal object TombstoneAlternatives {
         fun agrees(other: Placed): Boolean = stored == other.stored &&
             alternatives.all { (at, id) -> other.alternatives[at]?.let { it == id } ?: true }
 
-        /** What is left of this path below the object at [other]; null when the object is not on it, or another subtype's. */
-        fun within(other: Placed): String? {
+        /**
+         * What is left of this path below the object at [other]; null when the object is not on it, or another subtype's.
+         * Where [other] names no alternative, it is the one subtype [lone] names, or a class with no type id, which reads
+         * the values of any.
+         */
+        fun within(other: Placed, lone: Map<Int, List<String>>): String? {
             val prefix = if (other.stored.isEmpty()) "" else "${other.stored}."
-            val named = alternatives.filterKeys { it <= other.stored.length }.all { (at, id) -> other.alternatives[at] == id }
+            val named = alternatives.filterKeys { it <= other.stored.length }
+                .all { (at, id) -> (other.alternatives[at]?.let(::listOf) ?: lone[at])?.contains(id) ?: true }
             return stored.removePrefix(prefix).takeIf { named && stored.startsWith(prefix) }
         }
     }
@@ -283,6 +288,12 @@ internal object TombstoneAlternatives {
         }
     }
 
+    /** Whether [schema] is a type id's, a `const` alone: a property of one value (an enum's) says its type as well. */
+    fun isTypeId(schema: Any?): Boolean = (schema as? Map<*, *>)?.keys == setOf(CONST)
+
+    /** What may name [alternative] in a key, its type id as [Tag.key] writes it among them. */
+    fun idsOf(alternative: Any?, defs: Map<String, Any?>): List<String> = tagsOf(alternative, defs).map { it.key }
+
     /** Recognizes the inline `allOf` member the generator writes for a `PROPERTY` / `EXISTING_PROPERTY` type id alone. */
     @Suppress("UNCHECKED_CAST")
     private fun typeIdPartTag(part: Any?): Tag? {
@@ -293,7 +304,7 @@ internal object TombstoneAlternatives {
         val required = required(map)
         if (required.isNotEmpty() && required != setOf(name)) return null
         val propSchema = entry.value as? Map<*, *> ?: return null
-        if (propSchema.keys != setOf(CONST)) return null
+        if (!isTypeId(propSchema)) return null
         val value = propSchema[CONST]
         return Tag(name, "$name=${json(value)}", mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to propSchema)))
     }

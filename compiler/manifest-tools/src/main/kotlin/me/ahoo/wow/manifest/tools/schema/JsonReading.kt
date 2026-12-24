@@ -16,8 +16,10 @@ package me.ahoo.wow.manifest.tools.schema
 import com.github.victools.jsonschema.generator.FieldScope
 import me.ahoo.wow.manifest.tools.compat.EventRead
 import me.ahoo.wow.manifest.tools.probe.JacksonReads
+import me.ahoo.wow.manifest.tools.probe.attempt
 import me.ahoo.wow.manifest.tools.probe.isReadWhole
 import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -40,15 +42,33 @@ internal object JsonReading {
     /** A reader, a converter or a builder of the class's own or of the property's reads the value, and all it holds. */
     const val OWN = "own"
 
-    /** The class passes names over: it lists those it reads (`@JsonIncludeProperties`). */
+    /** The class passes names over: it lists those it reads (`@JsonIncludeProperties`), or writes more (`@JsonAppend`). */
     const val PARTIAL = "partial"
 
     private val config get() = StateJson.mapper.deserializationConfig()
 
     /** Each other name the object of [schema] reads a property from, and that property. */
-    fun aliases(schema: Map<String, Any?>, defs: Map<String, Any?>): List<Pair<String, String>> =
-        SchemaShapes.parts(schema, defs).flatMap { (it[ALIAS] as? Map<*, *>).orEmpty().entries }
+    fun aliases(schema: Map<String, Any?>, defs: Map<String, Any?>): List<Pair<String, String>> {
+        if (wraps(schema, defs)) return emptyList()
+        return SchemaShapes.parts(schema, defs).flatMap { (it[ALIAS] as? Map<*, *>).orEmpty().entries }
             .flatMap { (property, listed) -> namesOf(listed).map { it to "$property" } }
+    }
+
+    /**
+     * Whether [schema] is what a `WRAPPER_OBJECT` type id puts around a class's object, its one property. The generator
+     * describes it as that class too, which it cannot be, as no object requires one of its own class.
+     */
+    fun wraps(schema: Map<String, Any?>, defs: Map<String, Any?>): Boolean {
+        val held = SchemaShapes.properties(schema).entries.singleOrNull()
+            ?.takeIf { it.key in SchemaShapes.required(schema) }?.value as? Map<*, *> ?: return false
+        val type = schema[WireTypes.CLASS_KEYWORD]
+        return type != null && SchemaShapes.parts(held, defs).any { it[WireTypes.CLASS_KEYWORD] == type }
+    }
+
+    /** Whether the object of [schema] reads each name, one it has no property of too, as by an any-setter. */
+    fun readsAnyName(schema: Map<String, Any?>, defs: Map<String, Any?>): Boolean =
+        SchemaShapes.additionalPropertiesOf(schema, defs) != false &&
+            SchemaShapes.parts(schema, defs).none { it[READER] == PARTIAL }
 
     /** The names a keyword lists. */
     fun namesOf(listed: Any?): Set<String> = (listed as? List<*>).orEmpty().mapTo(LinkedHashSet()) { "$it" }
@@ -76,8 +96,16 @@ internal object JsonReading {
         val listed = config.getDefaultPropertyInclusions(type, classInfo)?.included
         when {
             own != null -> attributes.put(READER, OWN)
-            listed != null -> attributes.put(READER, PARTIAL)
+            listed != null || writesMore(attributes, type) -> attributes.put(READER, PARTIAL)
         }
+    }
+
+    /** Whether [OpenClasses] opened [attributes], the schema of [type], for what it writes, and no any-setter reads it. */
+    private fun writesMore(attributes: ObjectNode, type: Class<*>): Boolean {
+        if (!attributes.path(SchemaShapes.ADDITIONAL_PROPERTIES).booleanValue(false)) return false
+        val reading = StateJson.mapper._deserializationContext()
+        val reader = attempt { reading.findContextualValueDeserializer(reading.constructType(type), null) }
+        return (reader as? BeanDeserializerBase)?.hasAnySetter() != true
     }
 
     /** Says in [attributes], the schema of [field]'s property, that the property's own annotations change how it is read. */

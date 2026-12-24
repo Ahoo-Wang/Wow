@@ -75,11 +75,11 @@ internal fun SchemaCompatibility.recordedNames(
     val readAs = OwnPathKeys.read(fields, defs, baseline.schema, baselineDefs, current.schema, currentDefs)
     val body = LiveBody(current.schema, currentDefs)
     val names = linkedMapOf<String, Set<String>>()
-    val stored = fields.filterValues { !isReadOnly(it, defs) && TombstoneAlternatives.constOf(it, defs) == null }
+    val stored = fields.filterValues { !isReadOnly(it, defs) && !TombstoneAlternatives.isTypeId(it) }
     stored.keys.map { TombstoneAlternatives.placed(body.unfolded(readAs[it] ?: it)) }.forEach { field ->
         body.objects.forEach { holder ->
             val held = holder.names ?: return@forEach
-            val name = field.within(holder.place) ?: return@forEach
+            val name = field.within(holder.place, holder.lone) ?: return@forEach
             // A longer path than a name: a deeper object's field, one of an object that is gone, or a name with a dot.
             val first = name.substringBefore('.').substringBefore('[').substringBefore('{')
             val inside = EventTombstones.join(holder.place.stored, first)
@@ -109,11 +109,12 @@ private class ObjectReads(schema: Map<String, Any?>, private val defs: Map<Strin
     private val aliases = JsonReading.aliases(schema, defs)
 
     val type = own[CLASS_KEYWORD] ?: "the object"
-    val givenUp = JsonReading.namesOf(own[JsonReading.GIVEN_UP])
+    val givenUp = JsonReading.namesOf(own[JsonReading.GIVEN_UP].takeUnless { JsonReading.wraps(schema, defs) })
     val aliased = aliases.map { it.first }.toSet()
     val gone = recorded - properties.keys - aliased - givenUp
     val names = properties.keys + aliased + givenUp + gone
     val closed = additionalPropertiesOf(schema, defs) == false
+    val readsAnyName = JsonReading.readsAnyName(schema, defs)
     val plain = closed && parts.none { JsonReading.READER in it } && !hasUnwrappedMember(schema, defs)
 
     fun of(name: String): NameRead {
@@ -125,8 +126,7 @@ private class ObjectReads(schema: Map<String, Any?>, private val defs: Map<Strin
     /** The one other name [property] is read from; null for none or several. */
     fun aliasOf(property: String?): String? = aliases.singleOrNull { it.second == property }?.first
 
-    /** Whether every value of the property [name] is one its type tells, as a type id's is. */
-    fun isConstant(name: String): Boolean = TombstoneAlternatives.constOf(properties[name], defs) != null
+    fun isTypeId(name: String): Boolean = TombstoneAlternatives.isTypeId(properties[name])
 }
 
 /** An object as it was read, [was], and as it is [now], by [event]'s rule. */
@@ -152,7 +152,7 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
     /** Whether nothing reads [name] any more and nothing may: it is given up, or nothing ever read it. */
     fun isOver(name: String): Boolean {
         val before = was.of(name)
-        val unread = before.by.isEmpty() && !before.givenUp || was.isConstant(name)
+        val unread = before.by.isEmpty() && !before.givenUp || was.isTypeId(name)
         return now.of(name).by.isEmpty() && (unread || now.of(name).givenUp && before.by.all { it == name })
     }
 
@@ -188,7 +188,7 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
             after.by.isEmpty() && !after.givenUp && was.of(name).by.all { it == name } ->
                 event.refusal(
                     path,
-                    "records hold '$name', which ${now.type} ${if (now.closed) LOST else AMONG_OTHERS}",
+                    "records hold '$name', which ${now.type} ${if (now.readsAnyName) AMONG_OTHERS else LOST}",
                     ", or name \"$name\" $GIVE_UP",
                 )
             !plain && after.isOnly(name) -> event.refusal(path, "field added to ${now.type}, which $NOT_PLAIN")
@@ -206,7 +206,9 @@ internal fun Comparison.compareReads(path: String, old: Map<String, Any?>, new: 
         ?: return emptySet()
     val was = ObjectReads(old, schemas.baselineDefs, event.recorded[path].orEmpty())
     val now = ObjectReads(new, schemas.currentDefs, emptySet())
-    if (now.closed && !was.closed) {
+    // An earlier baseline does not say whether an open class reads what it is open for.
+    val lost = if (was.readsAnyName && !event.untold) !now.readsAnyName else now.closed && !was.closed
+    if (lost) {
         val reason = "records may hold names beside the properties of ${now.type}, whose values are lost without a word"
         changes += event.refusal("$path{}", reason)
     }

@@ -66,6 +66,10 @@ class EventReadsTest {
     data class LineGiven(val sku: String)
 
     data class Note(val sku: String, val note: String = "")
+    enum class One { A }
+    data class NoteOne(val sku: String, val note: One? = null)
+    data class NoteOneNeeded(val sku: String, val note: One)
+    data class RemarkOne(val sku: String, val remark: One? = null)
     data class Bare(val sku: String)
     data class Remark(val sku: String, val remark: String = "")
     data class RemarkOfNote(val sku: String, @JsonAlias("note") val remark: String = "")
@@ -166,6 +170,7 @@ class EventReadsTest {
     @JsonIgnoreProperties("extra")
     data class NoteGiven(val sku: String, val note: String = "")
     data class HeldGiven(@JsonAlias("pair") val two: NoteGiven? = null)
+    data class HeldCounted(val sku: String = "", @JsonAlias("pair") val two: CountedAlias? = null)
     data class HeldGrown(@JsonAlias("pair") val two: Pair? = null)
     data class HeldListed(@JsonAlias("pair") val two: ListedNote? = null)
     data class HeldWide(@JsonAlias("pair") val two: WideOfNote? = null)
@@ -239,6 +244,38 @@ class EventReadsTest {
         data class Cash(val note: String = "") : PayRenamed
     }
 
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    sealed interface Boxed {
+        @JsonTypeName("a")
+        data class A(val a: String = "") : Boxed
+
+        @JsonTypeName("b")
+        data class B(val sku: String = "") : Boxed
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    sealed interface BoxedGiven {
+        @JsonTypeName("a")
+        @JsonIgnoreProperties("a")
+        data class A(val sku: String = "") : BoxedGiven
+
+        @JsonTypeName("b")
+        data class B(val sku: String = "") : BoxedGiven
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    sealed interface BoxedLess {
+        @JsonTypeName("a")
+        data class A(val sku: String = "") : BoxedLess
+
+        @JsonTypeName("b")
+        data class B(val sku: String = "") : BoxedLess
+    }
+
+    data class Boxes(val box: Boxed)
+    data class BoxesGiven(val box: BoxedGiven)
+    data class BoxesLess(val box: BoxedLess)
+
     data class Paid(val pay: Pay)
     data class PaidRenamed(val pay: PayRenamed)
     data class PaidLess(val pay: PayLess)
@@ -253,6 +290,7 @@ class EventReadsTest {
     data class CardAlone(val number: String)
     data class PaidByCard(val pay: OnlyCard)
     data class PaidAlone(val pay: CardAlone)
+    data class PaidMaybe(val pay: OnlyCard? = null)
 
     data class Prefixed(val qty: Int = 1, @get:JsonUnwrapped(prefix = "line_") val line: Line)
     data class PrefixedOwn(@get:JsonUnwrapped(prefix = "line_") val line: LineGiven)
@@ -392,6 +430,10 @@ class EventReadsTest {
     fun `a stored name that stops being read should be refused where it was`(): List<DynamicTest> = listOf(
         row<Note, Bare>(".note"),
         row<Note, Remark>(".note"),
+        // Of one constant: a record that holds it is not one that does not.
+        row<NoteOne, Bare>(".note"),
+        row<NoteOne, RemarkOne>(".note"),
+        row<NoteOneNeeded, RemarkOne>(".note"),
         row<Note, Unnamed>(".note"),
         row<Note, Counted>(".note"),
         row<Dotted, DottedLess>(".a.b"),
@@ -401,6 +443,8 @@ class EventReadsTest {
         // A name an unwrapped member's class gives up is its own, not the one beside it.
         row<Prefixed, PrefixedOwn>(".qty", ".line_qty"),
         row<Open, Bare>("{}"),
+        row<Open, Appended>("{}"),
+        row<Boxes, BoxesLess>(".box.anyOf[0].a.a"),
     ).tests()
 
     @TestFactory
@@ -444,6 +488,7 @@ class EventReadsTest {
         row<Given, Note>(".note"),
         row<Given, RemarkOfNote>(".note"),
         row<CountedGiven, Counted>(".note"),
+        row<BoxesGiven, BoxesLess>(".box.anyOf[0].a.a"),
     ).tests()
 
     @TestFactory
@@ -469,6 +514,8 @@ class EventReadsTest {
         row<Note, CountedGiven>(),
         row<Holding, HoldingGiven>(),
         row<Paid, PaidGiven>(),
+        // The type id beside the object, not in it, is called as the field.
+        row<Boxes, BoxesGiven>(),
         row<Needed, NeededAlias>(),
         row<HeldNote, HeldSame>(),
         row<RemarkOfNote, RemarkOfNote>(),
@@ -530,6 +577,9 @@ class EventReadsTest {
             path.assert().endsWith(".schema.note")
             description.assert().contains("records hold 'note', which", "any-setter").doesNotContain("lost")
         }
+        // Open for what a writer adds (`@JsonAppend`), which nothing reads.
+        refused(Note::class.java, Appended::class.java).single().description.assert()
+            .contains("lost").doesNotContain("any-setter")
     }
 
     @Test
@@ -555,6 +605,8 @@ class EventReadsTest {
         Unnamed::class.java to emptyMap(),
         UnnamedAt::class.java to emptyMap(),
         Listed::class.java to mapOf(READER to "partial"),
+        Appended::class.java to mapOf(READER to "partial"),
+        Open::class.java to emptyMap(),
         Built::class.java to mapOf(READER to "own"),
         OwnNote::class.java to mapOf(READER to "own"),
     ).map { (type, said) ->
@@ -590,11 +642,15 @@ class EventReadsTest {
     @TestFactory
     fun `a field the baseline recorded before should be given up too`(): List<DynamicTest> {
         val text = mapOf("type" to "string")
+        val counted = lost("sku", "remark").let { was ->
+            was + ("properties" to was["properties"] as Map<*, *> + ("note" to text + ("readOnly" to true)))
+        }
         return listOf(
             Triple(row<Bare, Bare>(".note"), "note", text),
             Triple(row<Bare, Given>(), "note", text),
             Triple(row<Bare, Counted>(".note"), "note", text),
             Triple(row<Listed, ListedNote>(".note"), "note", text),
+            Triple(row<Bare, Bare>(".note"), "note", text + ("const" to "A")),
             // Held again, as it was.
             Triple(row<Bare, Note>(), "note", text),
             // What the records hold beside it is known only of an alias the baseline's class had.
@@ -604,11 +660,9 @@ class EventReadsTest {
             Triple(row<Bare, Bare>(), "note", text + ("readOnly" to true)),
             Triple(row<Bare, Bare>(), "kind", mapOf("const" to "card")),
             Triple(row<HoldingLess, HoldingLess>(".lines[].qty"), "lines[].qty", text),
-            Triple(row<PaidLess, PaidLess>(".pay.anyOf[0].holder"), "pay.anyOf[kind=\"card\"].holder", text),
-            // Of an object that is gone, the object's name is asked for; of a subtype that is gone, none.
+            // Of an object that is gone, the object's name is asked for.
             Triple(row<Bare, Bare>(".note"), "note.by", text),
             Triple(row<Bare, Given>(), "note.by", text),
-            Triple(row<PaidByCard, PaidByCard>(), "pay.anyOf[kind=\"bank\"].iban", text),
             // Nothing read what a computed property holds, and a value of any names reads each still.
             Triple(row<Computes, Computes>(), "line.note", text),
             Triple(row<Computes, Computes>(), "held.bare.note", text),
@@ -638,6 +692,9 @@ class EventReadsTest {
             Triple(row<HeldGrown, HeldGrown>(), "pair", lost("sku", "note")),
             Triple(row<HeldListed, HeldListed>(), "pair", lost("sku")),
             Triple(row<HeldWide, HeldWide>(), "pair", lost("sku", "note", of = INT32)),
+            // An earlier baseline does not say its aliases: the property that has it already is compared itself.
+            Triple(row<HeldCounted, HeldCounted>(), "pair", counted),
+            Triple(row<Bare, HeldCounted>(".two.note"), "pair", counted),
             // Of a type within itself, a name is asked for where the type is first.
             Triple(row<Noded, NodedGiven>(), "node.child.note", text),
             Triple(row<NodedGiven, NodedGiven>(), "node.child.child.child.note", text),
@@ -646,14 +703,30 @@ class EventReadsTest {
             // An any-setter reads each name still.
             Triple(row<Open, Open>(), "note", text),
             Triple(row<Bare, Open>(), "note", text),
+            Triple(row<Appended, Appended>(".note"), "note", text),
             // A name with a dot is no field of the string before it.
             Triple(row<Note, Note>(".note.by"), "note.by", text),
-        ).map { (row, key, was) ->
-            dynamicTest("$key, ${row.before.simpleName} to ${row.after.simpleName}") {
-                recorded(row, key, was).assert().containsExactlyInAnyOrder(*row.at)
-            }
-        }
+        ).map { (row, key, was) -> recordedTest(row, key, was) }
     }
+
+    private fun recordedTest(row: Row, key: String, was: Map<String, Any?>): DynamicTest =
+        dynamicTest("$key, ${row.before.simpleName} to ${row.after.simpleName}") {
+            recorded(row, key, was).assert().containsExactlyInAnyOrder(*row.at)
+        }
+
+    @TestFactory
+    fun `a field recorded in a subtype should be given up by the one that reads it, or by the class it became`() = listOf(
+        row<PaidLess, PaidLess>(".pay.anyOf[0].holder") to "pay.anyOf[kind=\"card\"].holder",
+        // Of the one subtype left, but not of one that is gone.
+        row<PaidByCard, PaidByCard>(".pay.holder") to "pay.anyOf[kind=\"card\"].holder",
+        row<PaidByCard, PaidByCard>() to "pay.anyOf[kind=\"bank\"].iban",
+        row<PaidMaybe, PaidMaybe>(".pay.anyOf[1].holder") to "pay.anyOf[kind=\"card\"].holder",
+        row<PaidMaybe, PaidMaybe>() to "pay.anyOf[kind=\"bank\"].iban",
+        row<GrowArrayFieldLessHolder, GrowArrayFieldLessHolder>(".payment.allOf[0][1].iban") to
+            "payment.anyOf[[0]=\"card\"][1].iban",
+        // A class with no type id reads the values of each.
+        row<PaidAlone, PaidAlone>(".pay.holder") to "pay.anyOf[kind=\"card\"].holder",
+    ).map { (row, key) -> recordedTest(row, key, TEXT) }
 
     @Test
     fun `a field recorded in a class that is now a union whose type ids no schema tells should not be asked for`() {
@@ -732,6 +805,7 @@ class EventReadsTest {
         AssignedAlias::class.java to null,
         IncludedAlias::class.java to null,
         OpenAlias::class.java to null,
+        Appended::class.java to null,
         OrderAlias::class.java to null,
         PrefixedAlias::class.java to null,
         CaptionOfAll::class.java to null,
