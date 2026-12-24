@@ -161,10 +161,24 @@ describe('wireLiterals', () => {
 });
 
 describe('scanWireLiterals', () => {
-  it('catches wire literals and skips clean or marked files through the fast scan program (#10823)', () => {
+  it('catches wire literals (including escaped spellings, tsconfig path aliases, and third-party generics) and skips clean or marked files (#10823)', () => {
     const dir = mkdtempSync(join(here, '.wire-scan-'));
     try {
+      const tsconfig = join(dir, 'tsconfig.json');
+      writeFileSync(
+        tsconfig,
+        JSON.stringify({
+          extends: '../../tsconfig.test.json',
+          compilerOptions: {
+            paths: {
+              '@model/*': ['../../src/model/*'],
+            },
+          },
+        }),
+      );
       const bad = join(dir, 'bad.ts');
+      const aliased = join(dir, 'aliased.ts');
+      const escaped = join(dir, 'escaped.ts');
       const marked = join(dir, 'marked.ts');
       const clean = join(dir, 'clean.ts');
       writeFileSync(
@@ -173,6 +187,22 @@ describe('scanWireLiterals', () => {
 import type { AggregationDateUnitName, AnalysisGroup } from '../../src/model/index.js';
 export const group: AnalysisGroup = { type: 'terms', field: 'a', alias: 'a' };
 export function useUnit() { return useState<AggregationDateUnitName>('day'); }
+`,
+      );
+      // Contextual type flowing through a tsconfig path alias and a third-party package outside React/Vitest.
+      writeFileSync(
+        aliased,
+        `import { renderHook } from '@testing-library/react';
+import type { AggregationDateUnitName } from '@model/index.js';
+export const hook = () =>
+  renderHook<AggregationDateUnitName, void>(() => 'day');
+`,
+      );
+      // Non-\\u/\\x escape spelling a wire literal must not bypass candidate pre-filtering.
+      writeFileSync(
+        escaped,
+        `import type { AggregationDateUnitName } from '../../src/model/index.js';
+export const unit: AggregationDateUnitName = 'd\\ay';
 `,
       );
       writeFileSync(
@@ -185,15 +215,21 @@ export const unit: AggregationDateUnitName = 'day';
       writeFileSync(clean, `export const answer = 42;\n`);
 
       const scanned = scanWireLiterals({
-        tsconfig: join(here, '../tsconfig.test.json'),
+        tsconfig,
         scopes: {
-          src: { files: [bad, clean] },
+          src: { files: [bad, aliased, escaped, clean] },
           test: { files: [marked, clean], honourMarker: true },
         },
       });
-      expect(scanned.src.map(item => `${item.line} ${item.value}`)).toEqual([
-        '3 terms',
-        '4 day',
+      expect(
+        scanned.src.map(
+          item => `${item.path.split('/').pop()}:${item.line} ${item.value}`,
+        ),
+      ).toEqual([
+        'bad.ts:3 terms',
+        'bad.ts:4 day',
+        'aliased.ts:4 day',
+        'escaped.ts:2 day',
       ]);
       expect(scanned.test).toEqual([]);
     } finally {

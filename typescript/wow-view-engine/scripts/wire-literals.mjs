@@ -113,37 +113,6 @@ export function wireVocabularies(dsl = WOW_DSL) {
 }
 
 /**
- * Third-party packages whose generic signatures (`useState<T>`, `expect<T>`)
- * can carry a Wow wire vocabulary as a contextual type, beside local workspace
- * files and `@ahoo-wang/*`. Other `node_modules` packages (UI kits, chart
- * libraries, date/query helpers) never declare or re-export Wow wire tables;
- * omitting their declaration trees keeps the scan fast on loaded machines
- * without changing which wire literals are found (#10823).
- */
-const WIRE_SCAN_PACKAGES = new Set([
-  '@ahoo-wang/wow-client',
-  'react',
-  'vitest',
-  '@vitest/expect',
-  '@vitest/spy',
-  '@vitest/runner',
-  '@vitest/utils',
-]);
-
-function keepWireModule(specifier) {
-  if (
-    specifier.startsWith('.') ||
-    specifier.startsWith('/') ||
-    specifier.startsWith('#') ||
-    specifier.startsWith('@ahoo-wang/')
-  )
-    return true;
-  const parts = specifier.split('/');
-  const pkg = specifier.startsWith('@') ? `${parts[0]}/${parts[1]}` : parts[0];
-  return WIRE_SCAN_PACKAGES.has(pkg);
-}
-
-/**
  * The program of a tsconfig, type-checked as its own build checks it: over
  * [roots] when given (the files a scan reads, which pull in what they
  * import), else over the tsconfig's own files.
@@ -166,44 +135,6 @@ export function wireProgram(tsconfig, roots) {
   });
 }
 
-function wireScanProgram(tsconfig, roots) {
-  const parsed = ts.getParsedCommandLineOfConfigFile(
-    tsconfig,
-    {},
-    { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
-  );
-  const options = {
-    ...parsed.options,
-    noEmit: true,
-    skipLibCheck: true,
-    composite: false,
-    incremental: false,
-    types: [],
-  };
-  const host = ts.createCompilerHost(options);
-  const moduleCache = ts.createModuleResolutionCache(
-    dirname(tsconfig),
-    fileName => fileName,
-    options,
-  );
-  host.resolveModuleNameLiterals = (literals, containingFile) =>
-    literals.map(literal => {
-      if (!keepWireModule(literal.text)) return { resolvedModule: undefined };
-      return ts.resolveModuleName(
-        literal.text,
-        containingFile,
-        options,
-        host,
-        moduleCache,
-      );
-    });
-  return ts.createProgram({
-    rootNames: roots ?? parsed.fileNames,
-    options,
-    host,
-  });
-}
-
 function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -212,10 +143,10 @@ function createScanContext(vocabularies) {
   const wire = new Set(vocabularies.flatMap(vocabulary => [...vocabulary]));
   const alternation = [...wire].map(escapeRegExp).join('|');
   // A file that contains no wire word in a string/template literal or property
-  // key (and no unicode/hex escape that could spell one) cannot hold a wire
+  // key (and no backslash escape that could spell one) cannot hold a wire
   // literal (#10823).
   const candidatePattern = new RegExp(
-    `['"\`](?:${alternation})['"\`]|\\b(?:${alternation})\\s*:|\\\\[ux]`,
+    `['"\`](?:${alternation})['"\`]|\\b(?:${alternation})\\s*:|\\\\`,
   );
   const vocabsByValue = new Map();
   for (const vocabulary of vocabularies) {
@@ -263,7 +194,7 @@ export function scanWireLiterals({ tsconfig, scopes }) {
   ];
   if (roots.length === 0)
     return Object.fromEntries(Object.keys(scopes).map(name => [name, []]));
-  const program = wireScanProgram(tsconfig, roots);
+  const program = wireProgram(tsconfig, roots);
   return Object.fromEntries(
     Object.entries(candidateScopes).map(
       ([name, { files, honourMarker = false }]) => [
