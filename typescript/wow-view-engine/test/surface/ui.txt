@@ -50,7 +50,6 @@ type  EmptyWayOut
 type  EntityBinding
 type  EntityBindingOptions
 type  EntityChipContext
-type  EntityRouteContext
 type  ExportOffer
 type  ExportWindowOptions
 type  ExportedFile
