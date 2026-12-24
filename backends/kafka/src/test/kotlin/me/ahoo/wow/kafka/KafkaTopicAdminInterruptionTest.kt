@@ -44,7 +44,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * [KafkaTopicAdmin] runs its blocking [KafkaFuture.get] calls interruptibly, so cancelling the caller or hitting
- * `withTimeout` (as `KafkaTransportProvider.Durability.checkQuietly` does at startup) interrupts the blocked thread
+ * `withTimeout` (as `KafkaDurability.checkCommands` does at startup) interrupts the blocked thread
  * immediately instead of waiting out the AdminClient's default API timeout.
  *
  * Uses lightweight direct Kafka subclasses and a JDK dynamic proxy for [Admin] rather than MockK, because MockK's
@@ -190,15 +190,15 @@ class KafkaTopicAdminInterruptionTest {
             },
             onDescribeConfigs = { describeConfigs },
         )
-        val durability = KafkaTransportProvider.Durability(
+        val durability = KafkaDurability(
             replicationFactor = null,
             minInsyncReplicas = null,
-            dev = false
+            dev = false,
         )
 
         val warnings = withTimeout(5.seconds) {
-            durability.checkQuietly(timeout = 250.milliseconds) {
-                KafkaTopicAdmin(admin).durability(setOf("orders"))
+            durability.checkCommands(setOf("orders"), timeout = 250.milliseconds) { topics ->
+                KafkaTopicAdmin(admin).durability(topics)
             }
         }
         warnings.assert().isEmpty()

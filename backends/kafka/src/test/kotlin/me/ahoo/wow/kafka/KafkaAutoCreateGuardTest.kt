@@ -18,6 +18,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
@@ -41,6 +42,7 @@ import org.apache.kafka.common.Node
 import org.apache.kafka.common.TopicPartitionInfo
 import org.apache.kafka.common.config.ConfigResource
 import org.apache.kafka.common.errors.ClusterAuthorizationException
+import org.apache.kafka.common.errors.TopicAuthorizationException
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.apache.kafka.common.internals.KafkaFutureImpl
 import org.junit.jupiter.api.Test
@@ -227,7 +229,7 @@ class KafkaAutoCreateGuardTest {
         check("wow.shop.commands").assert().isTrue()
         check("wow.missing.commands").assert().isFalse()
 
-        val warnings = transport.warnings(setOf("wow.shop.commands"))
+        val warnings = transport.warnings(setOf("wow.shop.commands"), emptySet(), emptySet())
         warnings.size.assert().isEqualTo(2)
         warnings[0].assert().contains("wow.shop.commands")
         warnings[1].assert().contains("auto.create.topics.enable=true")
@@ -241,24 +243,163 @@ class KafkaAutoCreateGuardTest {
             sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
         )
         assertThrows<me.ahoo.wow.spi.config.WowConfigurationException> {
-            strict.warnings(setOf("wow.shop.commands"))
+            strict.warnings(setOf("wow.shop.commands"), emptySet(), emptySet())
         }.key.assert().isEqualTo("wow.kafka.topics.allow-single-replica")
         strict.close()
     }
 
     @Test
+    fun `receipts and published topics below two replicas warn without refusing startup while command topics refuse (#10639)`():
+        Unit = runBlocking {
+        val receipts = "wow.shop.receipts"
+        val state = "wow.shop.order.state"
+        val commands = "wow.shop.commands"
+        val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
+            coEvery { durability(setOf(commands)) } returns mapOf(commands to TopicDurability(3, 2))
+            coEvery { durability(setOf(receipts, state)) } returns mapOf(
+                receipts to TopicDurability(1, 1),
+                state to TopicDurability(2, 1),
+            )
+            coEvery { autoCreateTopicsEnabled() } returns false
+        }
+        val transport = provider.open(
+            config = config("bootstrap-servers" to "localhost:9092"),
+            producerOf = { _, _ -> mockk(relaxed = true) },
+            adminOf = { _, _, _ -> admin },
+            sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
+        )
+        val warnings = transport.warnings(setOf(commands), setOf(receipts), setOf(state))
+        warnings.size.assert().isEqualTo(2)
+        warnings[0].assert()
+            .contains(receipts, "replication factor 1", "min.insync.replicas 1", "lost with one broker")
+        warnings[1].assert()
+            .contains(state, "replication factor 2", "min.insync.replicas 1", "lost with one broker")
+        transport.close()
+
+        // A non-durable command topic beside non-durable receipts and published topics still refuses startup.
+        val mixedAdmin = mockk<KafkaTopicAdmin>(relaxed = true) {
+            coEvery { durability(setOf(commands)) } returns mapOf(commands to TopicDurability(1, 1))
+            coEvery { durability(setOf(receipts, state)) } returns mapOf(
+                receipts to TopicDurability(1, 1),
+                state to TopicDurability(1, 1),
+            )
+            coEvery { autoCreateTopicsEnabled() } returns false
+        }
+        val strict = provider.open(
+            config = config("bootstrap-servers" to "localhost:9092"),
+            producerOf = { _, _ -> mockk(relaxed = true) },
+            adminOf = { _, _, _ -> mixedAdmin },
+            sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
+        )
+        assertThrows<me.ahoo.wow.spi.config.WowConfigurationException> {
+            strict.warnings(setOf(commands), setOf(receipts), setOf(state))
+        }.also { refused ->
+            refused.key.assert().isEqualTo("wow.kafka.topics.allow-single-replica")
+            refused.message.assert().contains(commands)
+        }
+        strict.close()
+    }
+
+    @Test
+    fun `development suppresses owned topic warnings and overlap treats a topic as command topic (#10639)`(): Unit =
+        runBlocking {
+            val commands = "wow.shop.commands"
+            val receipts = "wow.shop.receipts"
+            val state = "wow.shop.order.state"
+            // In development, receipts and published topics produce no warning and are not queried.
+            val devAdmin = mockk<KafkaTopicAdmin>(relaxed = true)
+            val devTransport = provider.open(
+                config = config("bootstrap-servers" to "localhost:9092", development = true),
+                producerOf = { _, _ -> mockk(relaxed = true) },
+                adminOf = { _, _, _ -> devAdmin },
+                sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
+            )
+            devTransport.warnings(setOf(commands), setOf(receipts), setOf(state)).assert().isEmpty()
+            coVerify(exactly = 0) { devAdmin.durability(any()) }
+            devTransport.close()
+
+            // A topic present in both commandTopics and publishedTopics is checked only as a command topic.
+            val overlapAdmin = mockk<KafkaTopicAdmin>(relaxed = true) {
+                coEvery { durability(setOf(commands)) } returns mapOf(commands to TopicDurability(1, 1))
+                coEvery { autoCreateTopicsEnabled() } returns false
+            }
+            val overlap = provider.open(
+                config = config("bootstrap-servers" to "localhost:9092", "topics.allow-single-replica" to "true"),
+                producerOf = { _, _ -> mockk(relaxed = true) },
+                adminOf = { _, _, _ -> overlapAdmin },
+                sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
+            )
+            overlap.warnings(setOf(commands), emptySet(), setOf(commands)).single().assert().contains("Command topic")
+            coVerify(exactly = 1) { overlapAdmin.durability(setOf(commands)) }
+            overlap.close()
+        }
+
+    @Test
+    fun `missing DESCRIBE_CONFIGS on receipts topic does not skip command topic durability check (#10639)`(): Unit =
+        runBlocking {
+            val commands = "wow.shop.commands"
+            val receipts = "wow.shop.receipts"
+            val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
+                coEvery { durability(setOf(commands)) } returns mapOf(commands to TopicDurability(1, 1))
+                coEvery { durability(setOf(receipts)) } throws
+                    KafkaFailures.translate(TopicAuthorizationException("Topic authorization failed."))
+                coEvery { autoCreateTopicsEnabled() } returns false
+            }
+            val logger = LoggerFactory.getLogger(KafkaTransportProvider::class.java) as Logger
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(appender)
+            try {
+                // With strict enforcement, command topic still refuses even when receipts topic lacks DESCRIBE_CONFIGS.
+                val strict = provider.open(
+                    config = config("bootstrap-servers" to "localhost:9092"),
+                    producerOf = { _, _ -> mockk(relaxed = true) },
+                    adminOf = { _, _, _ -> admin },
+                    sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
+                )
+                assertThrows<me.ahoo.wow.spi.config.WowConfigurationException> {
+                    strict.warnings(setOf(commands), setOf(receipts), emptySet())
+                }.message.assert().contains(commands)
+                strict.close()
+
+                // With allow-single-replica, command topic warns AND receipts auth refusal logs WARN naming it.
+                val lenient = provider.open(
+                    config = config("bootstrap-servers" to "localhost:9092", "topics.allow-single-replica" to "true"),
+                    producerOf = { _, _ -> mockk(relaxed = true) },
+                    adminOf = { _, _, _ -> admin },
+                    sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
+                )
+                val warnings = lenient.warnings(setOf(commands), setOf(receipts), emptySet())
+                warnings.single().assert().contains(commands)
+                lenient.close()
+            } finally {
+                logger.detachAppender(appender)
+            }
+            val logged = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            logged.any { "DESCRIBE_CONFIGS" in it && receipts in it }.assert().isTrue()
+        }
+
+    @Test
     fun `transport warnings run durability and broker auto-create checks concurrently`(): Unit = runBlocking {
         val durabilityStarted = CompletableDeferred<Unit>()
+        val otherDurabilityStarted = CompletableDeferred<Unit>()
         val autoCreateStarted = CompletableDeferred<Unit>()
         val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
             coEvery { durability(setOf("wow.shop.commands")) } coAnswers {
                 durabilityStarted.complete(Unit)
+                otherDurabilityStarted.await()
                 autoCreateStarted.await()
                 mapOf("wow.shop.commands" to TopicDurability(1, 1))
+            }
+            coEvery { durability(setOf("wow.shop.receipts", "wow.shop.order.state")) } coAnswers {
+                otherDurabilityStarted.complete(Unit)
+                durabilityStarted.await()
+                autoCreateStarted.await()
+                mapOf("wow.shop.receipts" to TopicDurability(1, 1))
             }
             coEvery { autoCreateTopicsEnabled() } coAnswers {
                 autoCreateStarted.complete(Unit)
                 durabilityStarted.await()
+                otherDurabilityStarted.await()
                 true
             }
         }
@@ -268,9 +409,15 @@ class KafkaAutoCreateGuardTest {
             adminOf = { _, _, _ -> admin },
             sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
         )
-        // Only finishes if both checks run concurrently; sequential execution would deadlock until timeout.
-        val warnings = withTimeout(5.seconds) { transport.warnings(setOf("wow.shop.commands")) }
-        warnings.size.assert().isEqualTo(2)
+        // Only finishes if all three checks run concurrently; sequential execution would deadlock until timeout.
+        val warnings = withTimeout(5.seconds) {
+            transport.warnings(
+                setOf("wow.shop.commands"),
+                setOf("wow.shop.receipts"),
+                setOf("wow.shop.order.state"),
+            )
+        }
+        warnings.size.assert().isEqualTo(3)
         transport.close()
     }
 }

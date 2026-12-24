@@ -183,11 +183,21 @@ class KafkaTopicAdminTest {
             // unless topics.allow-single-replica=true is set (#9261).
             val singleReplicaTopic = KafkaFixture.newTopic(1, "wow.it.provider.commands")
             assertThrows<WowConfigurationException> {
-                transport.warnings(setOf(singleReplicaTopic))
+                transport.warnings(setOf(singleReplicaTopic), emptySet(), emptySet())
             }.also { refused ->
                 refused.key.assert().isEqualTo("wow.kafka.topics.allow-single-replica")
                 refused.message.assert().contains(singleReplicaTopic)
             }
+            // Existing single-replica receipts and published state topics warn without refusing startup (#10639).
+            val singleReplicaReceipts = KafkaFixture.newTopic(1, "wow.it.provider.receipts")
+            val singleReplicaState = KafkaFixture.newTopic(1, "wow.it.provider.order.state")
+            val advisoryWarnings = transport.warnings(
+                emptySet(),
+                setOf(singleReplicaReceipts),
+                setOf(singleReplicaState),
+            )
+            advisoryWarnings.any { singleReplicaReceipts in it }.assert().isTrue()
+            advisoryWarnings.any { singleReplicaState in it }.assert().isTrue()
         }
         val overrideConfig = TransportConfig.of(
             "kafka",
@@ -199,7 +209,7 @@ class KafkaTopicAdminTest {
         )
         KafkaTransportProvider().open(overrideConfig).use { transport ->
             val singleReplicaTopic = KafkaFixture.newTopic(1, "wow.it.provider.override.commands")
-            val warnings = transport.warnings(setOf(singleReplicaTopic))
+            val warnings = transport.warnings(setOf(singleReplicaTopic), emptySet(), emptySet())
             warnings.any { singleReplicaTopic in it }.assert().isTrue()
         }
     }

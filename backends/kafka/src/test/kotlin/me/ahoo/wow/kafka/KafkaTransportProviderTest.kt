@@ -188,21 +188,57 @@ class KafkaTransportProviderTest {
     }
 
     @Test
+    fun `a receipts or published topic that loses records with one broker warns without refusing startup (#10639)`() {
+        val durability = mapOf(
+            "wow.shop.receipts" to TopicDurability(1, 1),
+            "wow.shop.order.state" to TopicDurability(3, 1),
+            "wow.shop.stock.state" to TopicDurability(3, 2),
+        )
+        val warnings = KafkaTransportProvider.durability(config()).ownedWarnings(durability)
+        warnings.size.assert().isEqualTo(2)
+        warnings[0].assert()
+            .contains(
+                "wow.shop.receipts",
+                "replication factor 1",
+                "min.insync.replicas 1",
+                "lost with one broker",
+                "Raise its replication factor, then its min.insync.replicas, to at least 2",
+            )
+            .doesNotContain("Command topic")
+        warnings[1].assert()
+            .contains("wow.shop.order.state", "replication factor 3", "min.insync.replicas 1", "lost with one broker")
+        KafkaTransportProvider.durability(config())
+            .ownedWarnings(mapOf("wow.shop.stock.state" to TopicDurability(3, 2))).assert().isEmpty()
+        KafkaTransportProvider.durability(config(development = true)).ownedWarnings(durability).assert().isEmpty()
+    }
+
+    @Test
     fun `a check that cannot read the topics should not stop the node, while a read non-durable topic refuses startup`():
         Unit = runBlocking {
         val durability = KafkaTransportProvider.durability(config())
-        durability.checkQuietly { error("The broker is down.") }.assert().isEmpty()
-        durability.checkQuietly(50.milliseconds) { awaitCancellation() }.assert().isEmpty()
+        val topics = setOf("t")
+        durability.checkCommands(emptySet()) { error("not asked") }.assert().isEmpty()
+        durability.checkOwned(emptySet()) { error("not asked") }.assert().isEmpty()
+        durability.checkCommands(topics) { error("The broker is down.") }.assert().isEmpty()
+        durability.checkCommands(topics, 50.milliseconds) { awaitCancellation() }.assert().isEmpty()
         assertThrows<WowConfigurationException> {
-            durability.checkQuietly { mapOf("t" to TopicDurability(1, 1)) }
+            durability.checkCommands(topics) { mapOf("t" to TopicDurability(1, 1)) }
         }.key.assert().isEqualTo("wow.kafka.topics.allow-single-replica")
         KafkaTransportProvider.durability(config("topics.allow-single-replica" to "true"))
-            .checkQuietly { mapOf("t" to TopicDurability(1, 1)) }.size.assert().isEqualTo(1)
+            .checkCommands(topics) { mapOf("t" to TopicDurability(1, 1)) }.size.assert().isEqualTo(1)
         KafkaTransportProvider.durability(config(development = true))
-            .checkQuietly { error("not asked") }.assert().isEmpty()
+            .checkCommands(topics) { error("not asked") }.assert().isEmpty()
         assertThrows<CancellationException> {
-            runBlocking { durability.checkQuietly { throw CancellationException("shutdown") } }
+            runBlocking { durability.checkCommands(topics) { throw CancellationException("shutdown") } }
         }.message.assert().isEqualTo("shutdown")
+
+        // Owned (receipts and published) topics warn without refusing startup, and skip in development.
+        durability.checkOwned(setOf("wow.shop.receipts")) { mapOf("wow.shop.receipts" to TopicDurability(1, 1)) }
+            .single().assert().contains("wow.shop.receipts", "lost with one broker")
+        durability.checkOwned(setOf("wow.shop.receipts")) { error("The broker is down.") }.assert().isEmpty()
+        durability.checkOwned(setOf("wow.shop.receipts"), 50.milliseconds) { awaitCancellation() }.assert().isEmpty()
+        KafkaTransportProvider.durability(config(development = true))
+            .checkOwned(setOf("wow.shop.receipts")) { error("not asked") }.assert().isEmpty()
     }
 
     @Test
@@ -214,16 +250,22 @@ class KafkaTransportProviderTest {
             val appender = ListAppender<ILoggingEvent>().apply { start() }
             logger.addAppender(appender)
             try {
-                durability.checkQuietly(topics = setOf("wow.shop.commands")) {
+                durability.checkCommands(setOf("wow.shop.commands")) {
                     throw KafkaFailures.translate(TopicAuthorizationException("Topic authorization failed."))
                 }.assert().isEmpty()
-                durability.checkQuietly(topics = setOf("wow.shop.commands")) {
+                durability.checkCommands(setOf("wow.shop.commands")) {
                     error("The broker is down.")
                 }.assert().isEmpty()
-                durability.checkQuietly(timeout = 20.milliseconds, topics = setOf("wow.order.commands")) {
+                durability.checkCommands(setOf("wow.order.commands"), timeout = 20.milliseconds) {
                     awaitCancellation()
                 }.assert().isEmpty()
-                optedOut.checkQuietly(topics = setOf("wow.cart.commands")) {
+                durability.checkOwned(setOf("wow.shop.receipts", "wow.shop.order.state")) {
+                    throw KafkaFailures.translate(TopicAuthorizationException("Topic authorization failed."))
+                }.assert().isEmpty()
+                optedOut.checkCommands(setOf("wow.cart.commands")) {
+                    error("The broker is down.")
+                }.assert().isEmpty()
+                optedOut.checkOwned(setOf("wow.cart.receipts")) {
                     error("The broker is down.")
                 }.assert().isEmpty()
                 optedOut.checkAutoCreateQuietly { error("The broker is down.") }.assert().isEmpty()
@@ -231,12 +273,18 @@ class KafkaTransportProviderTest {
                 logger.detachAppender(appender)
             }
             val warnings = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
-            warnings.size.assert().isEqualTo(3)
+            warnings.size.assert().isEqualTo(4)
             warnings[0].assert().contains("DESCRIBE_CONFIGS", "wow.shop.commands")
             warnings[1].assert().contains("wow.shop.commands", "durability was not verified")
             warnings[2].assert().contains("wow.order.commands", "durability was not verified")
+            warnings[3].assert().contains(
+                "DESCRIBE_CONFIGS",
+                "wow.shop.order.state, wow.shop.receipts",
+                "receipts and published state topics",
+            )
             val infos = appender.list.filter { it.level == Level.INFO }.map { it.formattedMessage }
             infos.any { "wow.cart.commands" in it }.assert().isTrue()
+            infos.any { "wow.cart.receipts" in it }.assert().isTrue()
         }
 
     @Test

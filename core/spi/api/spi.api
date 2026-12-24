@@ -2401,7 +2401,7 @@ public abstract interface class me/ahoo/wow/spi/transport/TopicTransport : java/
 	public abstract fun getAdmin ()Lme/ahoo/wow/spi/transport/TopicAdmin;
 	public abstract fun getProducer ()Lme/ahoo/wow/spi/transport/TopicProducer;
 	public abstract fun getSource ()Lme/ahoo/wow/spi/transport/PartitionedSource;
-	public fun warnings (Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun warnings (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/spi/transport/TopicTransportOptions {

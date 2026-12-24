@@ -66,11 +66,17 @@ interface TopicTransport : AutoCloseable {
     val admin: TopicAdmin
 
     /**
-     * What the transport has to warn about the node's [topics] once the node is ready, such as a command topic that
-     * does not survive the loss of a broker; none by default. It never fails: a broker that cannot be
-     * asked gives no warning.
+     * What the transport has to say, once the node is ready, about the topics the node's contexts own, each in one set:
+     * [commandTopics], [receiptsTopics] (those its contexts read) and [publishedTopics] (the streams they publish).
+     * A topic another service owns is in none. It returns what to warn about, none by default; a broker that cannot be
+     * asked gives no warning. A transport may refuse a command topic that loses accepted commands, by a
+     * [me.ahoo.wow.spi.config.WowConfigurationException].
      */
-    suspend fun warnings(topics: Set<String>): List<String> = emptyList()
+    suspend fun warnings(
+        commandTopics: Set<String>,
+        receiptsTopics: Set<String>,
+        publishedTopics: Set<String>,
+    ): List<String> = emptyList()
 
     override fun close() = Unit
 }
