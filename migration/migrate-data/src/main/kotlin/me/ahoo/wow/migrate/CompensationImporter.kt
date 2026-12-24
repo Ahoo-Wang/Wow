@@ -37,9 +37,10 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 internal class CompensationPlan(
     val mappings: List<SubscriptionMapping>,
     private val manifest: Manifest,
-    private val aggregates: Map<NineXAggregate, AggregatePlan>,
-    private val keepsNul: Boolean,
+    internal val aggregates: Map<NineXAggregate, AggregatePlan>,
+    internal val keepsNul: Boolean,
     private val exclusionOf: (NineXAggregate, String) -> Exclusion?,
+    internal val service: String = "",
 ) {
     /** The mapping of each 9.x processor. */
     val processors: Map<NineXProcessor, SubscriptionMapping> = mappings.associateBy { it.source() }
@@ -108,7 +109,7 @@ internal class CompensationPlan(
         problemOf(subscription, execution.aggregate)?.let { return ParkedTarget.Unresolved(it) }
         exclusionOf(execution.aggregate, execution.aggregateId.id)
             ?.let { return ParkedTarget.Unresolved("its instance, the ${it.subject()}, is excluded: ${it.reason}") }
-        if (!keepsNul) execution.holdingNul()?.let { return ParkedTarget.Unresolved(it) }
+        unstorableReason(execution)?.let { return ParkedTarget.Unresolved(it) }
         val target = aggregates.getValue(execution.aggregate).target
         val ref = execution.held { target.ref(execution.aggregateId.tenantId, execution.aggregateId.id) }
         return ParkedTarget.Parked(
