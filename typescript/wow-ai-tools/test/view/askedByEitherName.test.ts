@@ -536,8 +536,12 @@ describe('a field its source gives another name', () => {
 
 describe('a question carried onto data that names its field otherwise', () => {
   /** Sales by buyer, whose source names it so, answered under a scope on it. */
-  async function sales(here?: FieldSensitivity, there?: FieldSensitivity) {
-    const tools = await asked([orders('sales', here)], there);
+  async function sales(
+    here?: FieldSensitivity,
+    there?: FieldSensitivity,
+    from = orders('sales', here),
+  ) {
+    const tools = await asked([from], there);
     await tools.describe();
     const runtime = await tools.engine.open('system:sales:by-buyer');
     if (runtime.kind !== 'analysis') throw new Error('expected analysis');
@@ -583,6 +587,23 @@ describe('a question carried onto data that names its field otherwise', () => {
       expect(filter).not.toContain('"buyer"');
     }
   });
+
+  it.each(['before', 'after'])(
+    'asks for the field declared there by its name, a field %s it called as that one is now',
+    async where => {
+      const from = orders('sales');
+      const customer = { name: 'customer', label: 'Customer', kind: 'string' };
+      const { beside, drill } = await sales(undefined, undefined, {
+        ...from,
+        fields:
+          where === 'before'
+            ? [customer, ...from.fields]
+            : [...from.fields, customer],
+      });
+      expect(await drill()).toMatchObject({ ok: true, unmatched: [] });
+      expect(await beside()).toMatchObject({ ok: true });
+    },
+  );
 
   const pii = { level: 'pii', comparable: true };
 

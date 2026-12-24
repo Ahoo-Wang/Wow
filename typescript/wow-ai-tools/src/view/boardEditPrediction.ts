@@ -43,7 +43,6 @@ import {
   unbindPanels,
   withTimeBindings,
 } from '@ahoo-wang/wow-view-engine/spi';
-import { currentPath } from './definitionFields.js';
 import { isRecordObject } from './text.js';
 
 /** Edits of a board that take no wire off, by `action` or `action:op`. */
@@ -221,25 +220,19 @@ export function predictEdit(
       const target = panelsOf(draft).find(
         entry => isViewPanel(entry) && entry.id === panelId,
       );
-      const definition =
-        target && isViewPanel(target)
-          ? reading.definitionOf(target)
-          : undefined;
       if (
         filtersOf(draft).some(field => field.name === name) &&
-        definition === null
+        target &&
+        isViewPanel(target) &&
+        reading.definitionOf(target) === null
       ) {
         return 'unknown';
       }
-      // The board may take the field by the name it had, too.
-      const path = definition
-        ? currentPath(definition, panelField)
-        : panelField;
       const fieldsOf: PanelFields = panel =>
         isViewPanel(panel as DashboardPanel)
           ? (reading.definitionOf(panel as DashboardViewPanel)?.fields ?? null)
           : null;
-      next = bindPanel(draft, name, panelId, path, fieldsOf).config;
+      next = bindPanel(draft, name, panelId, panelField, fieldsOf).config;
       break;
     }
     default:

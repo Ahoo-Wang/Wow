@@ -90,9 +90,12 @@ export function namedAsIn(
   source: DataViewDefinition,
   target: DataViewDefinition,
 ): DataViewDefinition {
-  const names = new Map(
-    source.fields.map(({ name }) => [currentPath(target, name), name]),
-  );
+  const names = new Map<string, string>();
+  for (const { name } of source.fields) {
+    const now = currentPath(target, name);
+    // The name `target` declares goes before the one its source gives.
+    if (now !== name || !names.has(now)) names.set(now, name);
+  }
   return {
     ...target,
     fields: target.fields.map(field => ({

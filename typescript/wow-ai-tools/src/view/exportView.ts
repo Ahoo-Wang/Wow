@@ -82,15 +82,21 @@ interface ShownExport {
   readonly payload: ExportCsvPayload;
 }
 
+/** The surface a call exports, or the refusal of it. */
+function surfaceFor(deps: ExportViewDeps, args: ToolJsonObject) {
+  return resolveSurfaceOrError(
+    deps.registry,
+    typeof args.targetId === 'string' ? args.targetId : undefined,
+  );
+}
+
 /** The export a call is about to hand over, as built from its arguments. */
 async function buildFor(
   deps: ExportViewDeps,
   args: ToolJsonObject,
   signal: AbortSignal,
 ): Promise<BuiltExport | ToolJsonObject> {
-  const targetId =
-    typeof args.targetId === 'string' ? args.targetId : undefined;
-  const resolved = resolveSurfaceOrError(deps.registry, targetId);
+  const resolved = surfaceFor(deps, args);
   if (!resolved.ok) return resolved.error;
   const { entry } = resolved;
   const resolver = buildTextResolver(
@@ -212,9 +218,7 @@ interface BuiltExportPlan {
  */
 export function createViewExportTool(deps: ExportViewDeps): WowTool {
   const callerEpochFor = (args: ToolJsonObject): number | undefined => {
-    const targetId =
-      typeof args.targetId === 'string' ? args.targetId : undefined;
-    const resolved = resolveSurfaceOrError(deps.registry, targetId);
+    const resolved = surfaceFor(deps, args);
     if (!resolved.ok) return undefined;
     const epoch = resolved.entry.binding.engine.callerEpoch;
     return typeof epoch === 'number' ? epoch : undefined;
@@ -237,10 +241,15 @@ export function createViewExportTool(deps: ExportViewDeps): WowTool {
       'The signed-in caller changed after this export was shown to the user.',
     staleHint:
       'Call view_export again so the user sees and approves what is exported.',
+    beforeExecute: args => {
+      const resolved = surfaceFor(deps, args);
+      // Refused for another reason, the call was never shown, which is said.
+      return !resolved.ok && resolved.error.code === 'conflict'
+        ? resolved.error
+        : undefined;
+    },
     precheck: args => {
-      const targetId =
-        typeof args.targetId === 'string' ? args.targetId : undefined;
-      const resolved = resolveSurfaceOrError(deps.registry, targetId);
+      const resolved = surfaceFor(deps, args);
       if (!resolved.ok) {
         return {
           allowed: false,

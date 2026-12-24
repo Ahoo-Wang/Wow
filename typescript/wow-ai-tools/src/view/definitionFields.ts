@@ -57,7 +57,7 @@ export function fieldsByPath(
 
 /**
  * `path` as `definition` names it now: a question and its answer still name a
- * field as it was named before its source last described itself.
+ * field as it was named before its source's descriptor came.
  */
 export function currentPath(
   definition: DataViewDefinition,

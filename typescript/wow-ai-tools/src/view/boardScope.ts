@@ -21,7 +21,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import type { DashboardRuntime, ViewEngine } from '@ahoo-wang/wow-view-engine';
 import { scopeNotCarried } from './carriedScope.js';
-import { underCurrentNames } from './definitionFields.js';
+import { describedAnewRefusal } from './describedAnew.js';
 import { stableFingerprint } from '../core/snapshots.js';
 import { shownOffBoard } from './withheldBoard.js';
 
@@ -51,6 +51,8 @@ export function boardScopeOnto(
   engine: ViewEngine,
 ): { readonly scope: FilterTree | null } | { readonly error: ToolJsonObject } {
   if (!boardHolds(board)) return { scope: null };
+  const anew = describedAnewRefusal(board, engine);
+  if (anew) return { error: anew };
   const refused = (why: string) => ({ error: scopeNotCarried(def.id, [why]) });
   const conditions: FilterNode[] = [];
   let over = 0;
@@ -69,9 +71,7 @@ export function boardScopeOnto(
         `the value held on ${shownThere.join(', ')} is withheld on the dashboard and would be shown in "${def.id}"; only the user can open it, in the interface`,
       );
     }
-    // A wire may name a field as it was when the board read the panel.
-    if (handed.scopeFilter)
-      conditions.push(...underCurrentNames(def, handed.scopeFilter).children);
+    conditions.push(...(handed.scopeFilter?.children ?? []));
   }
   return over === 0
     ? refused(

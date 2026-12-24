@@ -17,7 +17,7 @@
  * holds it as declared, which lacks what only its source says of a field.
  */
 
-import type { ViewDefinition } from '../model/index.js';
+import type { DataViewDefinition, ViewDefinition } from '../model/index.js';
 import type { SourceCapabilities } from './capabilities.js';
 
 /** What each engine reads its definitions by, by the map it holds them in. */
@@ -60,4 +60,25 @@ export async function definitionOnceDescribed(
   const declared = engine.definitions.get(id);
   if (declared) await READERS.get(engine.definitions)?.prepare(declared);
   return definitionInForce(engine, id);
+}
+
+/** What each board and its panels have been read by since it was opened. */
+const READ_BY = new WeakMap<object, Set<DataViewDefinition>>();
+
+/** Notes that `board`, or a panel of it, names its fields as `definition` does. */
+export function readBy(board: object, definition: DataViewDefinition): void {
+  const read = READ_BY.get(board);
+  if (read) read.add(definition);
+  else READ_BY.set(board, new Set([definition]));
+}
+
+/**
+ * The definitions a board and its panels have been read by since it was opened:
+ * they name fields as these do, also where a source has described itself anew
+ * since then and {@link definitionInForce} answers another.
+ */
+export function definitionsReadBy(
+  board: object,
+): readonly DataViewDefinition[] {
+  return [...(READ_BY.get(board) ?? [])];
 }

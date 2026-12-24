@@ -19,6 +19,7 @@ import type {
   SurfaceRegistrationEntry,
   ViewToolRegistry,
 } from './types.js';
+import { describedAnewRefusal } from './describedAnew.js';
 import { toolError } from './text.js';
 import { safeViewTitle } from './withheldTitles.js';
 
@@ -196,7 +197,10 @@ function describeSurfaceTarget(item: SurfaceRegistrationEntry) {
   };
 }
 
-/** Resolves a registered surface or returns a structured self-correcting error payload. */
+/**
+ * Resolves a registered surface or returns a structured self-correcting error
+ * payload; also for a board that has to be opened again.
+ */
 export function resolveSurfaceOrError(
   registry: ViewToolRegistry,
   targetId: string | undefined,
@@ -205,7 +209,14 @@ export function resolveSurfaceOrError(
   | { readonly ok: true; readonly entry: SurfaceRegistrationEntry }
   | { readonly ok: false; readonly error: ToolJsonObject } {
   const result = registry.resolveSurface(targetId, expectedKinds);
-  if (result.status === 'ok') return { ok: true, entry: result.entry };
+  if (result.status === 'ok') {
+    const { entry } = result;
+    const anew = describedAnewRefusal(
+      entry.binding.runtime,
+      entry.binding.engine,
+    );
+    return anew ? { ok: false, error: anew } : { ok: true, entry };
+  }
   if (result.status === 'empty') {
     return {
       ok: false,

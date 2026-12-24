@@ -196,9 +196,7 @@ export interface DefinitionNarrowing {
   /**
    * Each field the definition named by an alias, by that alias: the path
    * the source answers by (#3519). A config saved under the alias is read
-   * under the path (`withCanonicalNames`), and saved under it next time. Also
-   * by each path the source gave it before, while the engine lives: what has
-   * been open since names it so.
+   * under the path (`withCanonicalNames`), and saved under it next time.
    */
   renamed?: Readonly<Record<string, string>>;
   /**

@@ -797,6 +797,7 @@ describe('a board that names a panel field by an alias', () => {
     const read = canonicalBoard(
       () =>
         ({ definition: { narrowing: { renamed } } }) as unknown as PanelView,
+      {},
     );
     expect(read(config).panels[0]).toMatchObject({
       owned: { config: broken },

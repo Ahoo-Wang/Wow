@@ -34,7 +34,7 @@ import type {
   ViewEngine,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
-import { collectDefinitionFields, currentPath } from './definitionFields.js';
+import { collectDefinitionFields } from './definitionFields.js';
 import { panelTimeField } from './panelTimeField.js';
 import { isSensitiveFieldDefinition } from './redact.js';
 
@@ -211,23 +211,6 @@ export interface FilterWire {
   readonly isToCome?: boolean;
 }
 
-/**
- * The definition of the view that panel `panelId` of the applied board shows,
- * in force now: the board keeps it as it was when it read the panel. `null`
- * for one the board does not know.
- */
-export function knownPanelDefinition(
-  panelId: string,
-  runtime: DashboardRuntime,
-  engine: ViewEngine,
-): DataViewDefinition | null {
-  const known = runtime.panelDefinition?.(panelId) ?? null;
-  const now = known && definitionInForce(engine, known.id);
-  // One taken away, or registered again and not described since, is no word on
-  // the panel, which still runs on the one the board knows.
-  return now?.kind === 'data' && now.narrowing ? now : known;
-}
-
 /** Resolves the `DataViewDefinition` of a dashboard view panel when known. */
 export function resolvePanelDefinition(
   panel: DashboardViewPanel,
@@ -247,7 +230,7 @@ export function resolvePanelDefinition(
     applied.panel.owned === undefined &&
     applied.panel.instanceId === panel.instanceId
   ) {
-    const known = knownPanelDefinition(panel.id, runtime, engine);
+    const known = runtime.panelDefinition?.(panel.id) ?? null;
     if (known) return known;
   }
   if (typeof panel.instanceId === 'string') {
@@ -343,36 +326,25 @@ export function wiresOf(
       ];
     }
     return bound.map(({ panelField }): FilterWire => {
-      // The board names a field as it was when it read the panel.
-      const path = definition
-        ? currentPath(definition, panelField)
-        : panelField;
-      const field = definition?.fields.find(each => each.name === path);
+      const field = definition?.fields.find(each => each.name === panelField);
       return {
         panelId: panel.id,
         key: keyOf(panelField),
         panel,
         isRead: field !== undefined,
         withheld:
-          definition && withheldWireReason(definition, panelField, field),
+          definition && field ? withheldFieldReason(definition, field) : null,
       };
     });
   });
 }
 
-/** Why `field`, which a wire calls `named`, is withheld, by either name. */
-function withheldWireReason(
+function withheldFieldReason(
   definition: DataViewDefinition,
-  named: string,
-  field: FieldDefinition | undefined,
+  field: FieldDefinition,
 ): string | null {
-  if (
-    isSensitiveFieldDefinition(field) ||
-    definition.narrowing?.withheld?.includes(named)
-  )
-    return 'is wired to a sensitive field';
-  return (field && isWithheldIn(definition, field)) ||
-    isPathWithheld(definition, named)
+  if (isSensitiveFieldDefinition(field)) return 'is wired to a sensitive field';
+  return isWithheldIn(definition, field)
     ? 'is wired to a field masked by access policy'
     : null;
 }
