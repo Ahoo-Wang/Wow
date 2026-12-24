@@ -18,6 +18,7 @@
  */
 
 import {
+  canonicalFieldPath,
   sameJson,
   type AnalysisViewConfig,
   type DashboardPanel,
@@ -74,7 +75,7 @@ function renamedPanel(
   renamed: Readonly<Record<string, string>>,
   ownedView: OwnedViewRename,
 ): DashboardPanel {
-  const name = (field: string) => renamed[field] ?? field;
+  const name = (field: string) => canonicalFieldPath(field, renamed);
   const next: Record<string, unknown> = { ...panel };
   const bindings: unknown = panel.bindings;
   if (Array.isArray(bindings))

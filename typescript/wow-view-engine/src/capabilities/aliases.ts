@@ -12,16 +12,20 @@
  */
 
 import {
+  canonicalFieldPath,
   sameJson,
   AggregationExpressionTypes,
   AggregationMetricTypes,
+  FilterOperators,
   type ViewInstance,
+  type AnalysisElement,
   type AnalysisExpression,
   type AnalysisGroup,
   type AnalysisMetric,
   type DataViewConfig,
   type FilterNode,
   type FilterTree,
+  type FilterValue,
   type RecordViewConfig,
 } from '../model/index.js';
 import { durationFrom, isPlainObject } from '../filter/index.js';
@@ -32,17 +36,20 @@ import { durationFrom, isPlainObject } from '../filter/index.js';
  * the canonical path, so a view has to ask by it to read what comes back.
  * Returns the config itself when it names no alias.
  *
- * What is renamed is what names a root field: conditions (their own and a
- * metric's), the sort, the columns and cards, the summaries, an analysis's
- * dimensions, metrics and expanded paths. A condition inside an element's
- * predicate names the element's own fields and is left as it is.
+ * Every field name is resolved through `canonicalFieldPath` — its own entry
+ * or its longest renamed prefix with the tail kept, as the server does — so
+ * names below a renamed array or object move with it. That covers conditions
+ * (the view's, an element match's predicate, an expanded element's and a
+ * metric's), the sort, columns, cards, kanban lane, summaries, dimensions,
+ * metrics and expanded paths (each resolved by its full path and written back
+ * relative to the level above).
  */
 export function withCanonicalNames<C extends DataViewConfig>(
   config: C,
   renamed: Readonly<Record<string, string>>,
 ): C {
   if (Object.keys(renamed).length === 0) return config;
-  const name = (field: string) => renamed[field] ?? field;
+  const name = (field: string) => canonicalFieldPath(field, renamed);
   if (config.kind === 'record') {
     const next = renamedRecord(config, name) as C;
     return sameJson(next, config) ? config : next;
@@ -63,16 +70,45 @@ export function withCanonicalNames<C extends DataViewConfig>(
       AnalysisMetric,
       ...AnalysisMetric[],
     ],
-    ...(config.elements
+    ...(Array.isArray(config.elements)
       ? {
-          elements: config.elements.map(element => ({
-            ...element,
-            path: name(element.path),
-          })),
+          elements: renamedElements(config.elements, name),
         }
       : {}),
   };
   return sameJson(next, config) ? config : next;
+}
+
+/**
+ * Renames an expansion chain by each level's full path and writes each path
+ * back relative to the level above, renaming each level's gate filter too.
+ */
+function renamedElements(
+  elements: readonly AnalysisElement[],
+  name: (field: string) => string,
+): AnalysisElement[] {
+  let rawParent = '';
+  let canonicalParent = '';
+  return elements.map(element => {
+    if (!isPlainObject(element) || typeof element.path !== 'string')
+      return element;
+    const rawFull =
+      rawParent === '' ? element.path : `${rawParent}.${element.path}`;
+    const canonical = name(rawFull);
+    const path =
+      canonicalParent === ''
+        ? canonical
+        : canonical.startsWith(`${canonicalParent}.`)
+          ? canonical.slice(canonicalParent.length + 1)
+          : element.path;
+    rawParent = rawFull;
+    canonicalParent = canonical;
+    return {
+      ...element,
+      path,
+      ...(element.filter ? { filter: renamedTree(element.filter, name) } : {}),
+    };
+  });
 }
 
 /**
@@ -87,11 +123,13 @@ export function withCanonicalDefaults(
   renamed: Readonly<Record<string, string>>,
 ): Partial<RecordViewConfig> {
   if (Object.keys(renamed).length === 0) return defaults;
-  const next = renamedRecord(defaults, name => renamed[name] ?? name);
+  const next = renamedRecord(defaults, name =>
+    canonicalFieldPath(name, renamed),
+  );
   return sameJson(next, defaults) ? defaults : next;
 }
 
-/** The record members that name a root field, each renamed where present. */
+/** The record members that name a field, each renamed where present. */
 function renamedRecord<R extends Partial<RecordViewConfig>>(
   config: R,
   name: (field: string) => string,
@@ -119,6 +157,11 @@ function renamedRecord<R extends Partial<RecordViewConfig>>(
       ...(config.card.image === undefined
         ? {}
         : { image: name(config.card.image) }),
+    };
+  if (config.kanban && typeof config.kanban.lane === 'string')
+    next.kanban = {
+      ...config.kanban,
+      lane: name(config.kanban.lane),
     };
   if (config.summaries)
     next.summaries = config.summaries.map(summary => ({
@@ -208,12 +251,21 @@ function renamedNode(
     };
   if ('field' in node && typeof node.field === 'string') {
     const from = durationFrom(node);
+    const value =
+      from !== undefined
+        ? ({ ...(node.value as object), from: name(from) } as FilterValue)
+        : node.operator === FilterOperators.ELEMENT_MATCH &&
+            isPlainObject(node.value) &&
+            Array.isArray(node.value.children)
+          ? (renamedTree(
+              node.value as unknown as FilterTree,
+              name,
+            ) as unknown as FilterValue)
+          : node.value;
     return {
       ...node,
       field: name(node.field),
-      ...(from === undefined
-        ? {}
-        : { value: { ...(node.value as object), from: name(from) } }),
+      ...(value === node.value ? {} : { value }),
     };
   }
   return node;
