@@ -522,33 +522,26 @@ function checkHeaderValues(headers: Readonly<Record<string, string>>): void {
   }
 }
 
-const UNWRITABLE_BODY =
-  'The request body cannot be written as JSON (a bigint, or an object that holds itself): nothing was sent.';
-
 /**
- * Refuses, before anything is sent, a body JSON cannot write (a `bigint`
- * no text number marks, a cycle): the fetcher would throw on it after the
- * call left the client's hands, which reads as an unknown outcome.
+ * Validates and prepares `body` before anything is sent: exact-number bodies
+ * go as JSON text via {@link stringifyJson}, plain bodies are checked with
+ * `JSON.stringify`, and any non-`WowRequestError` failure is wrapped as
+ * {@link WowRequestError} so the caller knows nothing was sent (#10573).
  */
-function checkBodyWrites(body: unknown): void {
+function prepareBody(
+  body: unknown,
+  marks: TextNumbers | undefined,
+): string | object | undefined {
+  if (body === undefined) return undefined;
   try {
+    if (!marksNothing(marks)) return stringifyJson(body, marks);
     JSON.stringify(body);
-  } catch {
-    throw new WowRequestError(UNWRITABLE_BODY);
-  }
-}
-
-/**
- * Writes an exact-number body as JSON before sending, wrapping any
- * serialization failure other than `WowRequestError` as {@link WowRequestError}
- * so the caller knows nothing was sent (#10573).
- */
-function writeExactBody(body: unknown, marks: TextNumbers | undefined): string {
-  try {
-    return stringifyJson(body, marks);
+    return body as object;
   } catch (error) {
     if (error instanceof WowRequestError) throw error;
-    throw new WowRequestError(UNWRITABLE_BODY);
+    throw new WowRequestError(
+      'The request body cannot be written as JSON (a bigint, or an object that holds itself): nothing was sent.',
+    );
   }
 }
 
@@ -631,8 +624,6 @@ export function prepareCall(
     if (value !== undefined) headers[name] = value;
   }
   checkHeaderValues(headers);
-  // A body with exact numbers goes as its own JSON text, those numbers unquoted.
-  const exact = call.body !== undefined && !marksNothing(call.numbers.body);
   // Every body says it is JSON, whatever the fetcher adds: a service answers
   // one with no Content-Type 415, as it answers one of another type. So does
   // every POST without a body: a service answers a body-less POST of a command
@@ -641,14 +632,8 @@ export function prepareCall(
   if (call.body !== undefined || call.method === 'POST') {
     headers['Content-Type'] = 'application/json';
   }
-  if (call.body !== undefined && !exact) checkBodyWrites(call.body);
   const url = targetOf(resolved.basePath, call.path, call.query);
-  const body =
-    call.body === undefined
-      ? undefined
-      : exact
-        ? writeExactBody(call.body, call.numbers.body)
-        : (call.body as object);
+  const body = prepareBody(call.body, call.numbers.body);
   const fetchOptions =
     options.attributes === undefined
       ? undefined
