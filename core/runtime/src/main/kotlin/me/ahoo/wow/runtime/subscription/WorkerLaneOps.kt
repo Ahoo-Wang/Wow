@@ -54,9 +54,11 @@ internal class WorkerLaneOps(private val worker: SubscriptionWorker) : LaneOps<L
             if (!skipped && handled.isSuccess) {
                 worker.rememberLocked(entry)
             }
-            endLocked(item, skipped && parked)
+            endLocked(item, parked)
         }
-        worker.hops.signal(entry, handled, skipped && parked)
+        if (!item.copy) {
+            worker.hops.signal(entry, handled, parked)
+        }
         return item.slot.sequence.takeIf { !skipped && handled.getOrNull()?.unrecorded == true }
     }
 

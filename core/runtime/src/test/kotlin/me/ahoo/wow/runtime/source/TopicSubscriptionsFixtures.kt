@@ -27,6 +27,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
@@ -83,6 +84,7 @@ abstract class TopicSubscriptionsFixtures {
         source: PartitionedSource = topics,
         classification: FailureClassification = RuntimeFailures.DEFAULT,
         fatals: NodeFatals = NodeFatals.NONE,
+        signals: SignalSender = SignalSender.NONE,
     ): TopicSubscriptions = TopicSubscriptions(
         service = SERVICE,
         topic = ORDER_TOPIC,
@@ -98,6 +100,7 @@ abstract class TopicSubscriptionsFixtures {
         observer = observer,
         classification = classification,
         fatals = fatals,
+        signals = signals,
     ).also {
         started += it
         it.start()
