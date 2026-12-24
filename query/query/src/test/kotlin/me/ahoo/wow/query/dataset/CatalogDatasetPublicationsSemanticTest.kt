@@ -15,10 +15,16 @@
 
 package me.ahoo.wow.query.dataset
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.NumericFormat
@@ -26,6 +32,7 @@ import me.ahoo.wow.query.schema.Reference
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.TimeSpan
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
 
 class CatalogDatasetPublicationsSemanticTest {
@@ -91,14 +98,17 @@ class CatalogDatasetPublicationsSemanticTest {
             .toAggregationMetric()
         (sum as AggregationMetric.Numeric).function.assert().isEqualTo(AggregationFunction.SUM)
 
-        val avg = CatalogDatasetPublications.Metric(
-            name = "aov",
-            metric = "avg",
-            field = "amount",
-            filter = emptyFilter
-        )
+        val avg = CatalogDatasetPublications.Metric(name = "aov", metric = "avg", field = "amount")
             .toAggregationMetric()
         (avg as AggregationMetric.Numeric).function.assert().isEqualTo(AggregationFunction.AVG)
+        avg.filter.assert().isEqualTo(MatchAllFilter)
+
+        CatalogDatasetPublications.Metric(
+            name = "empty_filter_aov",
+            metric = "avg",
+            field = "amount",
+            filter = emptyFilter,
+        ).toAggregationMetric().assert().isNull()
 
         val min = CatalogDatasetPublications.Metric(name = "min_amt", metric = "min", field = "amount")
             .toAggregationMetric()
@@ -201,5 +211,74 @@ class CatalogDatasetPublicationsSemanticTest {
             .isEqualTo(NumericFormat.Money.of(currency = "CNY", scale = 2))
         val statusDecl = dataset.declaration.fields.getValue(QueryField("status"))
         (statusDecl.enumValues as DeclarationValue.Set).value!!.map { it.asString() }.assert().containsExactly("PAID")
+    }
+
+    /** The WARN and higher events of [CatalogDatasetPublications]' log while [block] runs. */
+    private fun logged(block: () -> Unit): List<ILoggingEvent> {
+        val logger = LoggerFactory.getLogger(CatalogDatasetPublications::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        return try {
+            block()
+            synchronized(appender) { appender.list.toList() }.filter { it.level.isGreaterOrEqual(Level.WARN) }
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
+    fun `toQueryDataset leaves out KPIs with valueless filter or unknown kind, logs WARN, and keeps valid KPIs`() {
+        val descriptor = CatalogDatasetPublications.Descriptor(
+            name = "shop.order_metrics",
+            context = "shop",
+            dataset = "order_metrics",
+            catalogVersion = 1,
+            scope = CatalogDatasetPublications.Scope(tenant = "tenant_id"),
+            storage = CatalogDatasetPublications.Storage(
+                backend = "clickhouse",
+                table = "wow_datasets.ds_shop_order_metrics_v1",
+            ),
+            schema = CatalogDatasetPublications.Schema(
+                fields = mapOf(
+                    "tenant_id" to CatalogDatasetPublications.Field(types = listOf("string"), nullable = false),
+                    "amount" to CatalogDatasetPublications.Field(types = listOf("decimal")),
+                    "status" to CatalogDatasetPublications.Field(types = listOf("string")),
+                ),
+            ),
+            metrics = listOf(
+                CatalogDatasetPublications.Metric(name = "total_orders", metric = "count"),
+                CatalogDatasetPublications.Metric(
+                    name = "paid_gmv",
+                    metric = "sum",
+                    field = "amount",
+                    filter = CatalogDatasetPublications.MetricFilter(field = "status", value = "PAID"),
+                ),
+                CatalogDatasetPublications.Metric(
+                    name = "paid_amount",
+                    metric = "sum",
+                    field = "amount",
+                    filter = CatalogDatasetPublications.MetricFilter(field = "status"),
+                ),
+                CatalogDatasetPublications.Metric(
+                    name = "median_amount",
+                    metric = "median",
+                    field = "amount",
+                ),
+            ),
+        )
+        lateinit var dataset: QueryDataset
+        val warned = logged {
+            dataset = CatalogDatasetPublications.toQueryDataset(descriptor)
+        }
+        dataset.metrics.map { it.name }.assert().containsExactly("total_orders", "paid_gmv")
+        val totalOrders = dataset.metrics.first { it.name == "total_orders" }.metric as AggregationMetric.Count
+        totalOrders.filter.assert().isEqualTo(MatchAllFilter)
+        val paidGmv = dataset.metrics.first { it.name == "paid_gmv" }.metric as AggregationMetric.Numeric
+        paidGmv.filter.assert().isEqualTo(EqualFilter(QueryField("status"), "PAID"))
+
+        warned.map { it.level }.assert().containsExactly(Level.WARN, Level.WARN)
+        warned[0].formattedMessage.assert().contains("shop.order_metrics", "paid_amount")
+        warned[1].formattedMessage.assert().contains("shop.order_metrics", "median_amount")
     }
 }

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.dataset
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -55,6 +56,7 @@ object CatalogDatasetPublications {
     const val STATUS_RETIRED: String = "RETIRED"
     const val DEDUPLICATE_NONE: String = "NONE"
     private const val DECLARATIVE = "declarative"
+    private val logger = KotlinLogging.logger {}
 
     /** The access policy modes a governed aggregate exports: none, `declarative` with its rule, `delegated`. */
     private val POLICY_MODES = setOf("", DECLARATIVE, "delegated")
@@ -232,7 +234,7 @@ object CatalogDatasetPublications {
             return when {
                 f.value != null -> EqualFilter(QueryField(f.field), f.value)
                 f.values.isNotEmpty() -> InFilter(QueryField(f.field), f.values)
-                else -> MatchAllFilter
+                else -> null
             }
         }
 
@@ -296,7 +298,12 @@ object CatalogDatasetPublications {
             descriptor.accessSources.forEach { source -> accessSource(toQueryAccessSource(source)) }
             applyFields(this, descriptor.schema.fields)
             descriptor.metrics.forEach { m ->
-                m.toAggregationMetric()?.let { agg ->
+                val agg = m.toAggregationMetric()
+                if (agg == null) {
+                    logger.warn {
+                        "Dataset [${descriptor.name}] skipped unreadable KPI [${m.name}] (metric=${m.metric})."
+                    }
+                } else {
                     metric(
                         SemanticMetricDescriptor.of(
                             name = m.name,

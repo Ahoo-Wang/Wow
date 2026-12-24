@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
@@ -64,6 +65,7 @@ import java.util.concurrent.TimeUnit
  */
 internal object PublishedDatasetDescriptors {
     private const val DIGEST_HEX_LENGTH = 16
+    private val logger = KotlinLogging.logger {}
 
     /**
      * Resolves the active [PublishedDatasetDescriptor] of [state] for [channel] and optional [app], or `null` when
@@ -178,7 +180,16 @@ internal object PublishedDatasetDescriptors {
             lineage(QueryDatasetLineage.DECLARED)
             descriptor.accessSources.forEach { source -> accessSource(toQueryAccessSource(source)) }
             applyFields(this, descriptor.schema.fields)
-            descriptor.metrics.forEach { m -> toSemanticMetric(m)?.let(::metric) }
+            descriptor.metrics.forEach { m ->
+                val semanticMetric = toSemanticMetric(m)
+                if (semanticMetric == null) {
+                    logger.warn {
+                        "Dataset [${descriptor.name}] skipped unreadable KPI [${m.name}] (metric=${m.metric})."
+                    }
+                } else {
+                    metric(semanticMetric)
+                }
+            }
         }
 
     private fun applyFields(
@@ -276,7 +287,7 @@ internal object PublishedDatasetDescriptors {
         return when {
             f.value != null -> EqualFilter.of(QueryField(f.field), f.value!!)
             f.values.isNotEmpty() -> InFilter.of(QueryField(f.field), f.values)
-            else -> MatchAllFilter
+            else -> null
         }
     }
 
