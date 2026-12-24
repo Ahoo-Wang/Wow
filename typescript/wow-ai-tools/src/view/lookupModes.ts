@@ -34,7 +34,7 @@ import type {
   ViewEngine,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
-import { collectDefinitionFields } from './definitionFields.js';
+import { collectDefinitionFields, currentPath } from './definitionFields.js';
 import { panelTimeField } from './panelTimeField.js';
 import { isSensitiveFieldDefinition } from './redact.js';
 
@@ -326,7 +326,9 @@ export function wiresOf(
       ];
     }
     return bound.map(({ panelField }): FilterWire => {
-      const field = definition?.fields.find(each => each.name === panelField);
+      // The board may have read the field by the name it was declared by.
+      const named = definition && currentPath(definition, panelField);
+      const field = definition?.fields.find(each => each.name === named);
       return {
         panelId: panel.id,
         key: keyOf(panelField),

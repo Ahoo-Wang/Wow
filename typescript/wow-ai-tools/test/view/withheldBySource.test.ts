@@ -545,11 +545,39 @@ describe('a board open while its source describes itself anew', () => {
     owns: { owned: { definitionId: 'orders', config: byBuyer } },
   };
   type Panel = keyof typeof PANELS;
+  const panels = Object.keys(PANELS) as Panel[];
   const customer = (more = {}) =>
     describedField('customer', { ...more, aliases: ['buyer'] });
+  const WITHHELD = {
+    value: REDACTED_VALUE,
+    withheld: 'is wired to a sensitive field',
+  };
+  const text = { name: 'buyer', label: 'Buyer', kind: 'string' };
+  /** Orders whose buyer is any text, and whose definition marks a field. */
+  const marking = (name: string) =>
+    orders({
+      record: ordersDefinition().record,
+      fields: orders().fields.map(field => ({
+        ...(field.name === 'buyer' ? text : field),
+        ...(field.name === name ? pii : {}),
+      })),
+    });
 
-  /** Such a board, whose filter `who` holds Ada over a panel's `buyer`. */
-  async function anew(panel: Panel, buyer: FieldDescriptor) {
+  /**
+   * Such a board, whose filter `who` holds Ada over a panel's `buyer`, open
+   * once the source said `first`, or, without, once it was waited for in vain.
+   */
+  async function anew(
+    panel: Panel,
+    buyer: FieldDescriptor,
+    {
+      definition = orders(),
+      first,
+    }: {
+      readonly definition?: DataViewDefinition;
+      readonly first?: FieldDescriptor;
+    } = { first: describedField('buyer') },
+  ) {
     const said = (version: string, field: FieldDescriptor) => {
       const base = ordersDescriptor({ version });
       const others = [
@@ -558,23 +586,31 @@ describe('a board open while its source describes itself anew', () => {
       ];
       return read({ ...base, fields: [...base.fields, field, ...others] });
     };
+    const late = deferred<ReturnType<typeof read>>();
     const describe = vi
       .fn()
-      .mockResolvedValue(said('1', describedField('buyer')));
+      .mockReturnValue(
+        first ? Promise.resolve(said('1', first)) : late.promise,
+      );
     const { environment, advance } = testEnvironment();
     const { engine } = closed({
+      definition,
       describe,
       environment,
       board: {
         fields: [
-          { name: 'who', label: 'Who', kind: 'enum' },
+          { name: 'who', label: 'Who', kind: 'string' },
+          { name: 'where', label: 'Where', kind: 'string' },
         ] as DashboardViewConfig['fields'],
         panels: [
           {
             id: 'p0',
             kind: 'view',
             ...PANELS[panel],
-            bindings: [{ dashboardField: 'who', panelField: 'buyer' }],
+            bindings: [
+              { dashboardField: 'who', panelField: 'buyer' },
+              { dashboardField: 'where', panelField: 'warehouse' },
+            ],
             layout: { x: 0, y: 0, w: 6, h: 4 },
           },
         ] as DashboardViewConfig['panels'],
@@ -587,39 +623,102 @@ describe('a board open while its source describes itself anew', () => {
       const call = toolsOver(engine, board);
       return {
         board,
+        call,
         control: (args: ToolJsonObject) => call('dashboard_control', args),
         who: async () =>
           ((await call('view_inspect')).filters as ToolJsonObject[])[0],
       };
     };
-    const opened = await open();
-    describe.mockResolvedValue(said('2', buyer));
-    // As long as a descriptor is held before it is asked for again.
-    advance(5 * 60 * 1000);
-    opened.board.refresh();
+    const opening = open();
+    const isOpen = vi.fn();
+    void opening.then(isOpen);
+    // No opening waits for its source's words past their deadline.
+    await vi.waitFor(() => {
+      if (!first) advance(10_000);
+      expect(isOpen).toHaveBeenCalled();
+    });
+    const opened = await opening;
+    // What the tools read of it before is no answer to what they read after.
+    await opened.call('view_inspect');
+    if (first) {
+      describe.mockResolvedValue(said('2', buyer));
+      // As long as a descriptor is held before it is asked for again.
+      advance(5 * 60 * 1000);
+      opened.board.refresh();
+    } else late.resolve(said('2', buyer));
     await expect
       .poll(() => definitionInForce(engine, 'orders'))
       .toMatchObject({ narrowing: { version: '2' } });
     return { ...opened, open };
   }
 
-  it('is judged by the name it read of a field in a view it refers to', async () => {
-    const { who, control } = await anew('refers to', customer());
-    expect(await who()).toMatchObject({ value: ['A'] });
-    expect(await who()).not.toHaveProperty('withheld');
-    expect(
-      await control({ action: 'remove_panel', panelId: 'p0' }),
-    ).toMatchObject({ ok: true });
-  });
+  it.each(
+    panels.flatMap(panel => [
+      [panel, 'again', { first: describedField('buyer') }] as const,
+      [
+        panel,
+        'later than it opened',
+        { definition: marking('place') },
+      ] as const,
+    ]),
+  )(
+    'is judged by the name it read of a field in a panel it %s, the source describing itself %s',
+    async (panel, _when, more) => {
+      const edits: ToolJsonObject[] = [
+        {
+          action: 'manage_filter',
+          filterSpec: { op: 'unbind', name: 'who', panelId: 'p0' },
+        },
+        { action: 'remove_panel', panelId: 'p0' },
+      ];
+      for (const edit of edits) {
+        const { who, control } = await anew(panel, customer(), more);
+        expect(await who()).toMatchObject({ value: ['A'] });
+        expect(await who()).not.toHaveProperty('withheld');
+        expect(await control(edit)).toMatchObject({ ok: true });
+      }
+    },
+  );
 
-  it.each(Object.keys(PANELS) as Panel[])(
+  it.each(panels)(
+    'withholds what its definition marks, and shows another view of it than the one it %s',
+    async panel => {
+      const { control, who } = await anew(panel, customer(), {
+        definition: marking('buyer'),
+        first: describedField('buyer'),
+      });
+      expect(await who()).toMatchObject(WITHHELD);
+      expect(
+        await control({
+          action: 'update_panel',
+          panelId: 'p0',
+          panelSpec: { instanceId: 'system:orders:hers' },
+        }),
+      ).toMatchObject({ ok: true });
+    },
+  );
+
+  it.each(panels)(
+    'has no values of a field its definition marks looked up, in a panel it %s',
+    async panel => {
+      const { call, who } = await anew(panel, customer(), {
+        definition: marking('buyer'),
+      });
+      const lookUp = (field: string) =>
+        call('field_lookup_values', { source: 'dashboard_filter', field });
+      expect(await lookUp('who')).toMatchObject({ code: 'forbidden' });
+      expect(await lookUp('where')).toMatchObject({ ok: true });
+      expect(await who()).toMatchObject(WITHHELD);
+    },
+  );
+
+  it.each(panels)(
     'is judged by the new description once it is loaded again, for a panel it %s',
     async panel => {
-      const { open } = await anew(panel, customer(pii));
-      expect(await (await open()).who()).toMatchObject({
-        value: REDACTED_VALUE,
-        withheld: 'is wired to a sensitive field',
-      });
+      const shown = await anew(panel, customer());
+      expect(await (await shown.open()).who()).toMatchObject({ value: ['A'] });
+      const marked = await anew(panel, customer(pii));
+      expect(await (await marked.open()).who()).toMatchObject(WITHHELD);
     },
   );
 });
