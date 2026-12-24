@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.snapshot
 
 import me.ahoo.wow.runtime.Stripes
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -22,6 +23,9 @@ import kotlin.concurrent.withLock
  *
  * A large map is striped by key hash into up to [STRIPES] independent LRU stripes so concurrent partition workers do
  * not contend on one global lock; a small map (below two stripes' [STRIPE_SHARE]) stays one exact LRU.
+ *
+ * What a caller learned before a [clear] can be kept out after it: read the [generation] first, then put with [putIn],
+ * which puts nothing once the map was cleared since.
  */
 internal class LruMap<K : Any, V : Any>(private val capacity: Int) {
     init {
@@ -32,6 +36,11 @@ internal class LruMap<K : Any, V : Any>(private val capacity: Int) {
         Array(count) { index -> Stripe(Stripes.share(capacity, count, index)) }
     }
 
+    private val cleared = AtomicLong()
+
+    /** How many times the map was [clear]ed: what [putIn] puts by. */
+    val generation: Long get() = cleared.get()
+
     val size: Int get() = stripes.sumOf { it.size }
 
     operator fun get(key: K): V? = stripe(key)[key]
@@ -39,6 +48,14 @@ internal class LruMap<K : Any, V : Any>(private val capacity: Int) {
     operator fun set(key: K, value: V) {
         stripe(key)[key] = value
     }
+
+    /**
+     * Puts [value] at [key] unless the map was [clear]ed since [generation] was read; whether it did. The generation is
+     * compared under the stripe's lock and raised before a clear takes any, so a put either sees the clear, or is in its
+     * stripe before the clear empties it.
+     */
+    fun putIn(generation: Long, key: K, value: V): Boolean =
+        stripe(key).putIf(key, value) { cleared.get() == generation }
 
     fun remove(key: K): V? = stripe(key).remove(key)
 
@@ -48,6 +65,12 @@ internal class LruMap<K : Any, V : Any>(private val capacity: Int) {
     /** Removes every entry whose key satisfies [predicate]. */
     fun removeAll(predicate: (K) -> Boolean) {
         stripes.forEach { it.removeAll(predicate) }
+    }
+
+    /** Removes every entry, and keeps out what [putIn] puts by a [generation] read before. */
+    fun clear() {
+        cleared.incrementAndGet()
+        stripes.forEach { it.clear() }
     }
 
     private fun stripe(key: K): Stripe<K, V> = stripes[Stripes.index(key.hashCode(), stripes.size)]
@@ -66,6 +89,10 @@ internal class LruMap<K : Any, V : Any>(private val capacity: Int) {
             lock.withLock { entries[key] = value }
         }
 
+        inline fun putIf(key: K, value: V, holds: () -> Boolean): Boolean = lock.withLock {
+            holds().also { if (it) entries[key] = value }
+        }
+
         fun remove(key: K): V? = lock.withLock { entries.remove(key) }
 
         fun removeIf(key: K, predicate: (V) -> Boolean): V? = lock.withLock {
@@ -77,6 +104,8 @@ internal class LruMap<K : Any, V : Any>(private val capacity: Int) {
                 entries.keys.removeIf(predicate)
             }
         }
+
+        fun clear() = lock.withLock { entries.clear() }
     }
 
     private companion object {

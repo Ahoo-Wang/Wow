@@ -39,9 +39,12 @@ import me.ahoo.wow.spi.log.TailPolling
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.CoveredSnapshots
+import me.ahoo.wow.spi.store.CoveringCheckpoints
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
+import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.TimerStore
@@ -350,8 +353,13 @@ class HostStoresTest {
     fun `a context should be covered only when its log, checkpoints and every snapshot are on one store`() {
         fun covered(layout: StoreLayout, vararg names: String): List<String> {
             val stores = names.associateWith { Covering(it) }
-            layout.open(BANK, stores, 4)
-            return stores.values.flatMap { store -> store.covered.map { "${store.config.name}:$it" } }
+            val covering = layout.open(BANK, stores, 4).covering
+            return stores.values.flatMap { store ->
+                store.covered.map { "${store.config.name}:$it" }.also {
+                    // The checkpoints of a covered context, and of no other, are saved through its store's guard.
+                    if (it.isNotEmpty()) covering.assert().isSameAs(store.checkpointsInLife)
+                }
+            }.also { if (it.isEmpty()) covering.assert().isNull() }
         }
         // All on one store: covered there.
         covered(StoreLayout("a"), "a").assert().containsExactly("a:$BANK")
@@ -560,13 +568,23 @@ class HostStoresTest {
     /** A store whose covered contexts ([CoveredSnapshots]) are recorded. */
     private class Covering(name: String) : Store(StoreConfig(name, "covering")) {
         val covered = mutableListOf<String>()
+        val checkpointsInLife = object : CoveringCheckpoints {
+            override suspend fun life(): String = "life"
+
+            override suspend fun saveAll(life: String, group: CheckpointGroup, checkpoints: List<Checkpoint>) = true
+        }
         override val location: Any = Any()
         override val durable: Boolean = true
 
         override suspend fun probe() = Unit
 
         override fun <F : Any> facet(type: Class<F>): F? =
-            if (type == CoveredSnapshots::class.java) type.cast(CoveredSnapshots { covered += it }) else null
+            if (type == CoveredSnapshots::class.java) type.cast(covers) else null
+
+        private val covers = CoveredSnapshots {
+            covered += it
+            checkpointsInLife
+        }
 
         override fun openCheckpoints(): Opened<CheckpointStore> = Opened.of(InMemoryCheckpointStore())
 

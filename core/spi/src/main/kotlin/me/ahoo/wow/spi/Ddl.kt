@@ -44,7 +44,10 @@ enum class Ddl {
     /**
      * Skips DDL creation, migration and shape checks: the schema is someone else's, and a missing structure fails at
      * its first use. Skipping DDL does **not** skip `wow_format` compatibility checks: a store still refuses an
-     * existing structure recorded at a format version this version of Wow cannot read.
+     * existing structure recorded at a format version this version of Wow cannot read. Nor does it skip the check of
+     * PostgreSQL's `wow_database_life`: a store whose snapshots its checkpoints cover refuses the startup, naming the
+     * statement that mends it, where that table is missing, logged, or not the role's to read and write. Without it a
+     * crash that loses such snapshots would pass unseen, where any other missing structure fails its first use.
      */
     NONE,
     ;

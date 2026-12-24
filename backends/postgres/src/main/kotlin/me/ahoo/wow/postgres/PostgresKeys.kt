@@ -42,8 +42,10 @@ internal object PostgresKeys {
     /** An index [name] of [table], as its [statement] makes it. */
     data class Index(val name: String, val table: String, val statement: String)
 
-    private val CREATE_TABLE =
-        Regex("""^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)\s*\(""", RegexOption.IGNORE_CASE)
+    private val CREATE_TABLE = Regex(
+        """^\s*CREATE\s+(?:UNLOGGED\s+)?TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)\s*\(""",
+        RegexOption.IGNORE_CASE,
+    )
     private val TABLE_KEY = Regex(
         """^(?:CONSTRAINT\s+(?:"[^"]+"|\w+)\s+)?(?:PRIMARY\s+KEY|UNIQUE)\s*\(([^)]*)\)""",
         RegexOption.IGNORE_CASE,

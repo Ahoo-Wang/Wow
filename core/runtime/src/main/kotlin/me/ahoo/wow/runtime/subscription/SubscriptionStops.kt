@@ -17,7 +17,7 @@ package me.ahoo.wow.runtime.subscription
  * What a subscription does as the runtime stops some of its partitions ([SubscriptionRuntime] halting them): told it
  * [stopping] once the work not started is abandoned, before the stop waits for the handlings running, so it can give
  * up what its handlers wait for that has not started either; told it [stopped] once they are stopped, so a partition
- * started here again works as before.
+ * started here again works as before; and again as one is started, since a stop cancelled midway told it nothing.
  */
 internal interface SubscriptionStops {
     fun stopping(partitions: Set<Int>)

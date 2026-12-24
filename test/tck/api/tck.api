@@ -55,6 +55,11 @@ public final class me/ahoo/wow/tck/StoreTck$LedgerContexts : me/ahoo/wow/tck/led
 	public final fun holdsLogs ()V
 }
 
+public final class me/ahoo/wow/tck/StoreTck$LedgerParkings : me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
+	public fun <init> (Lme/ahoo/wow/tck/StoreTck;)V
+	public final fun holdsLogs ()V
+}
+
 public final class me/ahoo/wow/tck/StoreTck$Log : me/ahoo/wow/tck/log/EventLogSpec {
 	public fun <init> (Lme/ahoo/wow/tck/StoreTck;)V
 	public final fun holdsLogs ()V

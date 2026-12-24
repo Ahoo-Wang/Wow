@@ -18,6 +18,7 @@ import me.ahoo.wow.postgres.ledger.PostgresFailureLedgerTables
 import me.ahoo.wow.postgres.reservation.PostgresReservationTables
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
+import me.ahoo.wow.postgres.subscription.PostgresDatabaseLife
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.postgres.timer.PostgresTimerTables
 import org.junit.jupiter.api.Test
@@ -70,6 +71,8 @@ class PostgresKeysTest {
         )
         columnsOf(PostgresLeaseStore.DDL).assert()
             .containsExactly(setOf("service", "lease_group", "partition"), setOf("service", "membership", "node"))
+        columnsOf(listOf(PostgresDatabaseLife.DDL)).assert().containsExactly(setOf("id"))
+        PostgresKeys.indexes(listOf(PostgresDatabaseLife.DDL)).assert().isEmpty()
     }
 
     /**
@@ -88,6 +91,7 @@ class PostgresKeysTest {
             "failure ledger" to PostgresFailureLedgerTables("wow_failure_ledger").ddls,
             "checkpoints and incarnations" to PostgresCheckpointStore.DDL,
             "leases and members" to PostgresLeaseStore.DDL,
+            "database life" to listOf(PostgresDatabaseLife.DDL),
         )
         stores.mapValues { (_, ddl) -> columnsOf(ddl) }.assert().isEqualTo(
             mapOf(
@@ -124,6 +128,7 @@ class PostgresKeysTest {
                     setOf("service", "lease_group", "partition"),
                     setOf("service", "membership", "node"),
                 ),
+                "database life" to listOf(setOf("id")),
             ),
         )
     }

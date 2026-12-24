@@ -172,7 +172,7 @@ internal class ParkedRetryRun(
                 unrecorded = null
             }
             owing = true
-            val handled = handling.handle(entry, lane, replayed = true)
+            val handled = handling.handle(entry, lane, parkedRetry = true)
             if (handled.getOrNull()?.unrecorded == true) {
                 unrecorded = entry
             }
