@@ -62,7 +62,7 @@ import kotlin.random.Random
  * business outcome, or with an unrecoverable failure, parks it at once (the latter marked
  * [Recoverable.UNRECOVERABLE], so the parked retries leave it to an operator). A systemic failure pauses the partition
  * instead ([PartitionPause]): no aggregate is charged or parked until a handling succeeds, and the ledger is told
- * nothing meanwhile but of what a parked aggregate holds back ([ParkWrites.holds]).
+ * nothing meanwhile but of what a parked aggregate holds back ([ParkWrites.holds], [ParkWrites.putBack]).
  *
  * The [source] is the context's log or another context's topic. A park records where the entry lies
  * in a topic ([EntrySource.sourcePosition]), since a topic is not read by aggregate: a retry re-scans from there,

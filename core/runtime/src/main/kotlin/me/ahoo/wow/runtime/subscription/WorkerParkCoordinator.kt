@@ -164,7 +164,7 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         var entry = worker.ledger.parked(worker.subscription.id, ref)
         var named = failedAt
         if (entry == null && before != null) {
-            val again = putBack(before)
+            val again = putBack(before, once = true)
             entry = worker.ledger.parked(worker.subscription.id, ref)
             if (named != null && again != null) named = again.failedAt
         }
@@ -245,17 +245,19 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
     }
 
     /** Checks one due aggregate, holding a retry permit: its replay, queued here, or null when there is none. */
-    @Suppress("TooGenericExceptionCaught") // Whatever the read throws, the other aggregates are read.
+    @Suppress("TooGenericExceptionCaught") // Whatever the ledger throws, the other aggregates are checked.
     private suspend fun replayIfGone(aggregate: ParkStates.Held): Deferred<RetryOutcome>? {
         val ref = aggregate.ref
         val held = try {
-            if (!aggregate.putBack && worker.ledger.parked(worker.subscription.id, ref) == null) putBack(aggregate)
+            if (!aggregate.putBack && worker.ledger.parked(worker.subscription.id, ref) == null) {
+                putBack(aggregate, once = true)
+            }
             val back = synchronized(worker) { worker.parking.heldOf(ref) }?.takeIf { it.putBack } ?: return null
             back.takeIf { worker.hasReadTo(it.entry) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn(failure) { "Failed to read the ledger entry of $ref: checked next scan." }
+            logger.warn(failure) { "Failed to read the ledger entry of $ref, or to put it back: checked next scan." }
             null
         }
         if (held == null) {
@@ -281,8 +283,13 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
      *
      * Returns the entry stored, null when it is not: another parking of the aggregate stands in the ledger or here by now,
      * or the partition stops here, whose next owner reads on from the checkpoint.
+     *
+     * A scan and an operator's retry run outside the partition's lanes, so a hand-off does not cancel them: they write
+     * [once] and fail with the ledger, and the scan goes on to its other aggregates. Only a write under way as the
+     * partition stops may land after it: the next owner finds that parking at a scan, and its retry handles again what
+     * was handled since.
      */
-    suspend fun putBack(holder: ParkStates.Held): ParkedAggregate? {
+    suspend fun putBack(holder: ParkStates.Held, once: Boolean = false): ParkedAggregate? {
         val put = CompletableDeferred<ParkedAggregate?>()
         synchronized(worker) {
             if (worker.abandoned || !worker.parking.puttingBack(holder, put)) return null
@@ -293,7 +300,7 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         }
         var entry: ParkedAggregate? = null
         try {
-            entry = worker.writes.putBack(holder.entry)
+            entry = worker.writes.putBack(holder.entry, once)
             entry?.let { synchronized(worker) { worker.parking.putBack(holder, it) } }
         } finally {
             // However it ended: a retry that runs from it waits for the answer.

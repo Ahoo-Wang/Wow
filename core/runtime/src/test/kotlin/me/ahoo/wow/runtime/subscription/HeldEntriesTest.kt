@@ -15,11 +15,13 @@ package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -482,6 +484,44 @@ class HeldEntriesTest {
             passed(runtime)
             runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
             handled.versionsOf("x").assert().containsExactly(1, 2)
+        }
+
+    @Test
+    fun `an entry held back behind a retry asked for is handled when the parking that retry names is gone`(): Unit =
+        runBlocking {
+            failing += 1
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val handled = Handled()
+            val runtime = runtime(
+                Lanes.BATCHING.subscription { entry ->
+                    if (entry.version in failing) {
+                        entered.complete(Unit)
+                        release.await()
+                        error("x-1 is broken")
+                    }
+                    handled.record(entry)
+                },
+            )
+            appender.append("x")
+            runtime.start(setOf(0))
+            entered.await()
+            // Another owner parked x1 as well, unknown to this worker, whose run of x1 goes on: the retry waits for it.
+            inner.park(ParkedAggregate(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L))
+            val retrying = async { runtime.retry(NAME, cart("x"), failedAt = 1L) }
+            // Queued once there is one to wait for.
+            eventually {
+                launch(start = CoroutineStart.UNDISPATCHED) { runtime.awaitRetry(NAME, 0, cart("x")) }.isActive
+            }
+
+            // Resolved there before the run ends undone at x1, which is then held back, by the retry queued alone.
+            resolvedElsewhere()
+            failing.clear()
+            release.complete(Unit)
+
+            retrying.await().assert().isEqualTo(RetryOutcome.NOT_PARKED)
+            passed(runtime)
+            handled.versionsOf("x").assert().containsExactly(1)
         }
 
     @Test

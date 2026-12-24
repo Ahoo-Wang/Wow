@@ -31,8 +31,8 @@ import java.time.Clock
  * What a [SubscriptionWorker] writes to the ledger: the park of an aggregate whose handler failed ([park]), and, when a
  * retry of a parked aggregate ends, where the aggregate is parked now and why, when it did not handle all of it, else
  * its resolution. A park and a repark wait for the partition to run again ([PartitionPause]) and are retried until they
- * are stored. So is that the worker holds an entry back ([holds]), and a parking put back that went from the ledger
- * behind the worker ([putBack]), which wait for no pause to end.
+ * are stored. So is that the worker holds an entry back ([holds]), and, from the partition's lanes, a parking put back
+ * that went from the ledger behind the worker ([putBack]), which wait for no pause to end.
  *
  * Each is fenced by the partition the retry read the entry in ([FailureLedger.repark], [FailureLedger.resolve]): an
  * entry re-homed meanwhile to the partition its aggregate's key maps to now is no longer this retry's, and nothing of
@@ -138,8 +138,11 @@ internal class ParkWrites(
      * resolved: whoever reads both takes an earlier one for a late record of that. Its automatic retries start anew, and
      * a request left for the one resolved went with it. Returns the entry stored; null when another writer's parks the
      * aggregate by now.
+     *
+     * Retried until it is stored; or tried [once], its failure thrown, for a caller that a stop of the partition does
+     * not cancel, and that must not go on writing for it.
      */
-    suspend fun putBack(parked: ParkedAggregate): ParkedAggregate? {
+    suspend fun putBack(parked: ParkedAggregate, once: Boolean = false): ParkedAggregate? {
         val entry = parked.copyWith(
             failedAt = maxOf(clock.millis(), parked.failedAt + 1),
             retries = 0,
@@ -149,7 +152,11 @@ internal class ParkWrites(
             nextAttemptAt = null,
             revision = 0,
         )
-        val stored = retryForever(readRetry, { "park ${entry.ref} again for $subscription" }) { ledger.park(entry) }
+        val stored = if (once) {
+            ledger.park(entry)
+        } else {
+            retryForever(readRetry, { "park ${entry.ref} again for $subscription" }) { ledger.park(entry) }
+        }
         if (!stored) return null
         workerLogger.warn {
             "Subscription ${subscription.name} in partition $partition has no ledger entry of ${entry.ref} any more, " +

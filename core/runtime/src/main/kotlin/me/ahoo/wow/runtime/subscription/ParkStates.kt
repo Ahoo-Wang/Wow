@@ -142,7 +142,7 @@ internal class ParkStates(
     /** Whether [ref] is parked here, or a retry or a skip of it runs. */
     fun tracks(ref: AggregateRef): Boolean = ref in states
 
-    /** [ref], held back while parked, is due at the next [heldBack] again: its check could not read the ledger. */
+    /** [ref], held back while parked, is due at the next [heldBack] again: the ledger failed its check. */
     fun dueAgain(ref: AggregateRef) {
         held.computeIfPresent(ref) { _, _ -> checks }
     }

@@ -94,6 +94,11 @@ class ParkedReplayTest {
     @Volatile
     private var failReadOf: AggregateRef? = null
 
+    /** Whether the ledger takes no park of `x`, which it then counts in [refused]. */
+    @Volatile
+    private var refusing = false
+    private val refused = AtomicInteger()
+
     /** The aggregates whose [failingVersion] fails while [failing] is set. */
     @Volatile
     private var failingIds = setOf("x")
@@ -116,6 +121,10 @@ class ParkedReplayTest {
                 beforePark?.let { racing ->
                     beforePark = null
                     racing()
+                }
+                if (refusing) {
+                    refused.incrementAndGet()
+                    error("The ledger is unavailable.")
                 }
             }
             return inner.park(entry).also { if (entry.ref == cart("x")) xParks.incrementAndGet() }
@@ -455,8 +464,7 @@ class ParkedReplayTest {
     @Test
     fun `a check whose read of one aggregate fails puts off that aggregate alone, to the next scan`(): Unit =
         runBlocking {
-            val y = generateSequence(0) { it + 1 }.map { "y-$it" }
-                .first { Partitioner.partitionOf(cart(it), 2) == Partitioner.partitionOf(cart("x"), 2) }
+            val y = besideX()
             failingIds = setOf("x", y)
             val runtime = runtime()
             appender.append("x")
@@ -483,6 +491,54 @@ class ParkedReplayTest {
             untilOrScans(ParkStates.RECHECK.toInt() + SCANS) { handled.versionsOf(y).size == 2 }
             handled.versionsOf(y).assert().containsExactly(1, 2)
         }
+
+    @Test
+    fun `a parking whose put-back keeps failing holds up no other aggregate, and is put back at a later scan`(): Unit =
+        runBlocking {
+            val y = besideX()
+            failingIds = setOf("x", y)
+            val runtime = runtime()
+            listOf("x", y).forEach { appender.append(it) }
+            runtime.start(setOf(0, 1))
+            eventually { inner.parked(ID, cart("x")) != null && inner.parked(ID, cart(y)) != null }
+            failing.set(false)
+            listOf("x", y).forEach { appender.append(it) }
+            // The ledger is told of x2 and y2: only a scan finds a parking gone from here on.
+            passed(runtime)
+            refusing = true
+            inner.resolveAnywhere(ID, cart("x"))
+            eventually { refused.get() > 0 }
+
+            inner.resolveAnywhere(ID, cart(y))
+            eventually { handled.versionsOf(y) == listOf(1, 2) }
+            handled.versionsOf("x").assert().isEmpty()
+
+            refusing = false
+            eventually { handled.versionsOf("x") == listOf(1, 2) }
+        }
+
+    @Test
+    fun `a put-back a scan began is not tried again once its partition stopped`(): Unit = runBlocking {
+        val runtime = runtime()
+        parked(runtime)
+        passed(runtime)
+        val writing = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        // The write fails once, after the partition stopped: the ledger would take the next one.
+        beforePark = {
+            writing.complete(Unit)
+            stopped.await()
+            error("The ledger is unavailable.")
+        }
+        inner.resolveAnywhere(ID, cart("x"))
+        writing.await()
+
+        runtime.stopPartition(partitionOfX())
+        stopped.complete(Unit)
+
+        untilOrScans(2) { false }
+        inner.parked(ID, cart("x")).assert().isNull()
+    }
 
     @Test
     fun `a check whose read a stop cancels tells no failed read`(): Unit = runBlocking {
@@ -581,6 +637,10 @@ class ParkedReplayTest {
             warnings.messages.single { "resolved elsewhere" in it }.assert()
                 .contains("not replayed, since it can only be skipped").contains("are not handled")
         }
+
+    /** The id of an aggregate in `x`'s partition. */
+    private fun besideX(): String = generateSequence(0) { it + 1 }.map { "y-$it" }
+        .first { Partitioner.partitionOf(cart(it), 2) == Partitioner.partitionOf(cart("x"), 2) }
 
     private suspend fun partitionOfX(): Int = checkNotNull(log.positionOf(cart("x"), 1)).partition
 
