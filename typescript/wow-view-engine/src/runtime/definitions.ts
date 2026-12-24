@@ -72,7 +72,19 @@ export class DefinitionRegistry {
     // Definitions are code, so they are judged once, here, rather than on
     // every open. One that fails is kept but refused at the point of use:
     // that beats a blank registry, and beats a crash at application start.
-    for (const definition of definitions) this.judge(definition);
+    // Two resources sharing an id put `definition.id-duplicate` on every
+    // duplicate (including the last, whose findings win in `this.findings`).
+    const seen = new Set<string>();
+    for (const definition of definitions) {
+      const duplicate = seen.has(definition.id);
+      seen.add(definition.id);
+      this.judge(
+        definition,
+        duplicate
+          ? [issue('definition.id-duplicate', ['id'], { id: definition.id })]
+          : [],
+      );
+    }
   }
 
   /** Every registered definition, by id. */
@@ -96,9 +108,13 @@ export class DefinitionRegistry {
     this.findings.delete(definitionId);
   }
 
-  private judge(definition: ViewDefinition): void {
+  private judge(
+    definition: ViewDefinition,
+    extra: readonly Issue[] = [],
+  ): void {
     const { host, text } = this;
     const found = [
+      ...extra,
       ...(text ? sayDefinition(definition, text).findings : []),
       // A data definition whose rows come from nowhere is refused where
       // it is used — its own views, and only the board panels over it.

@@ -76,6 +76,7 @@ export const definitionZhCN = {
     '{field} 声明了未知的文本比较方式：{value}。',
   'definition.field.kind-unregistered': '{field} 用了未注册的类型 {kind}。',
   'definition.field.name-invalid': '{field} 不是可用的字段名。',
+  'definition.id-duplicate': '两个定义共用了 id {id}。',
   'definition.id.separator': '定义 id 不能带 {separator}。',
   'definition.record.layouts-empty': '记录能力没有给出布局。',
   'definition.record.kanban-lane-withheld':

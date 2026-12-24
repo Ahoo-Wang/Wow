@@ -401,6 +401,7 @@ export type IssuePath = (string | number)[];
 | `definition.fieldGroup.field-duplicate` | 分组 {group} 列了 {field}，它已经列在另一个分组下。 |
 | `definition.fieldGroup.field-unknown` | 分组 {group} 列了 {field}，定义没有声明它。 |
 | `definition.fieldGroup.invalid` | 字段分组需要 id 和标签。 |
+| `definition.id-duplicate` | 两个定义共用了 id {id}。 |
 | `definition.id.separator` | 定义 id 不能带 {separator}。 |
 | `definition.option.undescribed` | {value} 不是数据源为 {field} 列出的值。 |
 | `definition.record.kanban-lane-withheld` | 能用来分栏的字段都是敏感字段（{fields}）；看板会显示每条记录被遮掩的值，所以看板视图无法分栏。 |
