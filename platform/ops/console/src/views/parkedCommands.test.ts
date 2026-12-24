@@ -227,44 +227,220 @@ describe("a command whose outcome is unknown (#9964)", () => {
     expect(ids[1]).not.toBe(ids[0]);
   });
 
-  it("is let go once the service answers, a refusal included", async () => {
-    const REFUSED = () =>
-      new Response(
-        JSON.stringify({
-          type: "urn:wow:error:ops.parked.resolved",
-          title: "Conflict",
-          status: 409,
-          code: "ops.parked.resolved",
-        }),
+  /** What answers in the service's place, or before it decides: `status` with `members`. */
+  const ANSWERED = (status: number, members: object) => () =>
+    new Response(JSON.stringify(members), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  /** The service's refusal of the command, answered `status` with `code`, at `stage`. */
+  const REFUSED = (status: number, code: string, stage: "accepted" | "committed") =>
+    ANSWERED(status, {
+      type: `urn:wow:error:${code}`,
+      title: "Refused",
+      status,
+      detail: "No.",
+      code,
+      retry: "none",
+      result: commandResultOf(
+        { type: { context: "ops", name: "parked" }, tenantId: "(0)", id: ID },
         {
-          status: 409,
-          headers: { "Content-Type": "application/problem+json" },
+          status: CommandResultStatus.REJECTED,
+          hop: { stage, context: "ops" },
+          error: { code, message: "No." },
         },
-      );
-    const answers = [LOST, REFUSED, OK];
+      ),
+    });
+
+  it("is let go once the entry answers, a refusal included", async () => {
+    const answers = [LOST, REFUSED(409, "ops.parked.resolved", "committed"), OK];
     const sent = service(() => answers.shift()!());
     const parked = commands();
     await parked.retry(ID, undefined, "1").catch(() => {});
-    await parked.retry(ID, undefined, "1").catch(() => {});
+    const refused = await parked
+      .retry(ID, undefined, "1")
+      .catch((thrown: unknown) => thrown);
+    expect(problemText(refused)).toBe("No. (ops.parked.resolved)");
     await parked.retry(ID, undefined, "1");
     const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).not.toBe(ids[0]);
   });
 
-  it("is said as unknown, not as a failure of the action", async () => {
-    service(LOST);
-    const actions = parkedActions(commands(), () => true);
-    const retry = actions.find((action) => action.id === "retry")!;
-    const error = await Promise.resolve(
+  it.each([
+    ["a gateway's 400", ANSWERED(400, { code: "Request.Invalid" })],
+    ["a gateway's 404 with a status", ANSWERED(404, { status: 404, code: "NOT_FOUND" })],
+    ["a sign-in that ran out", ANSWERED(401, { code: "wow.auth.unauthenticated" })],
+    ["a rate limit", ANSWERED(429, { code: "wow.request.rate-limited" })],
+    ["a 403 at admission", REFUSED(403, "wow.auth.forbidden", "accepted")],
+    ["a refusal at admission", REFUSED(400, "wow.command.invalid", "accepted")],
+  ])("keeps its request id over %s (#10541, #10749)", async (_what, answer) => {
+    const answers = [LOST, answer, OK, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await parked.skip(ID, undefined, "1").catch(() => {});
+    await parked.skip(ID, undefined, "1").catch(() => {});
+    await parked.skip(ID, undefined, "1");
+    await parked.skip(ID, undefined, "1");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(new Set(ids.slice(0, 3)).size).toBe(1);
+    expect(ids[3]).not.toBe(ids[0]);
+  });
+
+  /** The entry's snapshot subscription is parked: the command is held back (`committed`), or done (`handled`). */
+  const PARKED = (stage: "committed" | "handled") =>
+    ANSWERED(500, {
+      type: "urn:wow:error:wow.subscription.parked",
+      status: 500,
+      code: "wow.subscription.parked",
+      retry: "none",
+      result: commandResultOf(
+        { type: { context: "ops", name: "parked" }, tenantId: "(0)", id: ID },
+        {
+          status: CommandResultStatus.FAILED,
+          hop: { stage, context: "ops" },
+          error: { code: "wow.subscription.parked", message: "Parked." },
+        },
+      ),
+    });
+
+  it.each([
+    ["a lost one", [LOST, PARKED("committed")]],
+    ["a lost one", [LOST, PARKED("handled")]],
+    ["none", [PARKED("committed"), PARKED("handled")]],
+  ])(
+    "keeps its request id where a parked subscription holds the command back or follows it, after %s",
+    async (_before, before) => {
+      const answers = [...before, OK, OK];
+      const sent = service(() => answers.shift()!());
+      const parked = commands();
+      await parked.retry(ID, undefined, "1").catch(() => {});
+      await parked.retry(ID, undefined, "1").catch(() => {});
+      await parked.retry(ID, undefined, "1");
+      await parked.retry(ID, undefined, "1");
+      const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+      expect(new Set(ids.slice(0, 3)).size).toBe(1);
+      expect(ids[3]).not.toBe(ids[0]);
+    },
+  );
+
+  it("is none where no earlier answer was lost: a refusal opens no id", async () => {
+    const answers = [ANSWERED(400, { code: "Request.Invalid" }), OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await parked.skip(ID, undefined, "1").catch(() => {});
+    await parked.skip(ID, undefined, "1");
+    const ids = sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID));
+    expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  /** The error the entry's Retry ends with. */
+  const pressed = (parked = commands()) => {
+    const retry = parkedActions(parked, () => true).find(({ id }) => id === "retry")!;
+    return Promise.resolve(
       retry.run(
         { key: ID, data: { state: { status: "exhausted", failedAt: "1" } } },
         {},
         { signal: new AbortController().signal },
       ),
     ).catch((thrown: unknown) => thrown);
+  };
+
+  it("is said as unknown, not as a failure of the action", async () => {
+    service(LOST);
+    const error = await pressed();
     expect(error).toBeInstanceOf(WowProblemError);
     expect((error as WowProblemError).code).toBe("wow.command.unknown");
+  });
+
+  it.each([
+    ["a gateway", ANSWERED(400, { code: "Request.Invalid" }), "HTTP 400 (Request.Invalid)"],
+    ["the door", ANSWERED(401, { code: "wow.auth.unauthenticated" }), "wow.auth.unauthenticated"],
+    ["admission", REFUSED(400, "wow.command.invalid", "accepted"), "No. (wow.command.invalid)"],
+  ])("is still said as unknown when %s answers the next press (#10749)", async (_who, answer, words) => {
+    const answers = [LOST, answer, answer];
+    service(() => answers.shift()!());
+    const parked = commands();
+    await pressed(parked);
+    for (const error of [await pressed(parked), await pressed(parked)]) {
+      expect((error as WowProblemError).code).toBe("wow.command.unknown");
+      expect(problemText(error)).toContain(words);
+    }
+  });
+
+  it.each([
+    ["a busy node", { code: "wow.command.busy", retry: "same-request" }],
+    ["a gateway's rate limit", { code: "RATE_LIMITED" }],
+  ])("is a failure after a press that %s did not take, which keeps its request id", async (_what, busy) => {
+    const answers = [ANSWERED(429, busy), REFUSED(400, "wow.command.invalid", "accepted"), LOST, OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await pressed(parked);
+    const refused = await pressed(parked);
+    // Nothing took the first press, so nothing is unknown: the refusal is told as it is.
+    expect(refused).not.toBeInstanceOf(WowProblemError);
+    expect((refused as Error).message).toBe("No. (wow.command.invalid)");
+    expect((await pressed(parked)) as WowProblemError).toMatchObject({ code: "wow.command.unknown" });
+    await pressed(parked);
+    expect(new Set(sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID))).size).toBe(1);
+  });
+
+  it.each([
+    ["that nothing took", ANSWERED(429, {})],
+    [
+      "that lost to other writers",
+      ANSWERED(409, { code: "wow.command.contended", retry: "same-request" }),
+    ],
+    [
+      "that met no store",
+      ANSWERED(503, { code: "wow.storage.unavailable", retry: "same-request" }),
+    ],
+  ])("is still said as unknown by a press %s, and by the next", async (_what, answer) => {
+    const answers = [LOST, answer, REFUSED(400, "wow.command.invalid", "accepted")];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await pressed(parked);
+    for (const error of [await pressed(parked), await pressed(parked)])
+      expect((error as WowProblemError).code).toBe("wow.command.unknown");
+    expect(new Set(sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID))).size).toBe(1);
+  });
+
+  it.each([
+    ["a closing node", ANSWERED(503, { code: "wow.node.closing", retry: "same-request" })],
+    ["a store out of reach", ANSWERED(503, { code: "wow.storage.unavailable", retry: "same-request" })],
+    ["a busy node", ANSWERED(429, { code: "wow.command.busy", retry: "same-request" })],
+  ])("is not opened by %s, which carried nothing out: the next refusal is one", async (_what, answer) => {
+    const answers = [answer, REFUSED(403, "wow.auth.forbidden", "accepted")];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    await pressed(parked);
+    expect(((await pressed(parked)) as Error).message).toBe("No. (wow.auth.forbidden)");
+    expect(new Set(sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID))).size).toBe(1);
+  });
+
+  it("is said in the words of a press that may have been carried out itself", async () => {
+    const answers = [LOST, ANSWERED(504, { code: "wow.wait.timeout", retry: "same-request" })];
+    service(() => answers.shift()!());
+    const parked = commands();
+    await pressed(parked);
+    expect(((await pressed(parked)) as WowProblemError).code).toBe("wow.wait.timeout");
+  });
+
+  it("is that of a route that threw, whatever its retry says", async () => {
+    const answers = [ANSWERED(500, { type: "about:blank", retry: "none" }), OK];
+    const sent = service(() => answers.shift()!());
+    const parked = commands();
+    expect(isUnknownOutcome(await pressed(parked))).toBe(true);
+    await pressed(parked);
+    expect(new Set(sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID))).size).toBe(1);
+  });
+
+  it("is a failure where no earlier press was left open", async () => {
+    service(REFUSED(403, "wow.auth.forbidden", "accepted"));
+    const error = await pressed();
+    expect(error).not.toBeInstanceOf(WowProblemError);
+    expect((error as Error).message).toBe("No. (wow.auth.forbidden)");
   });
 });
 

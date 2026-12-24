@@ -233,6 +233,14 @@ const NO_ANSWER: [string, Answer][] = [
     "a handler that threw is answered with the service's own 500, without a code",
     () => problemOf(500, { type: 'about:blank', retry: 'none' }),
   ],
+  ...[{}, { status: 502 }].map((own): [string, Answer] => [
+    `a gateway answers a 502 of its own with a null result and ${JSON.stringify(own)}`,
+    () =>
+      new Response(
+        JSON.stringify({ ...own, code: 'SYSTEM_ERROR', result: null }),
+        { status: 502 },
+      ),
+  ]),
   [
     'the answer cannot be read',
     () =>
@@ -300,6 +308,33 @@ describe.each<[string, Call]>([
     expect(service.applied).toHaveLength(2);
   });
 });
+
+it.each([
+  ['status', { status: 'deferred' }],
+  ['stage', { status: 'rejected', hop: { stage: 'sealed' } }],
+])(
+  'a command is of unknown outcome when a newer service answers a %s these tools do not know',
+  async (_what, ended) => {
+    const service = serve();
+    const error = { code: 'crm.later', message: 'Said' };
+    const later = await service.ask(COMMAND, {
+      answer: request =>
+        problemOf(500, {
+          code: 'crm.later',
+          detail: 'Said',
+          retry: 'none',
+          result: { ...resultOf(requestIdOf(request)), error, ...ended },
+        }),
+    });
+    expect(later).toMatchObject({
+      code: 'outcome_unknown',
+      message: expect.stringContaining('Said'),
+      requestId: service.applied[0],
+    });
+    expect(later.message).not.toContain('no answer');
+    expect((await service.ask(COMMAND)).requestId).toBe(service.applied[0]);
+  },
+);
 
 describe('the same write', () => {
   const COUNTED = {
@@ -441,6 +476,19 @@ describe('a write the service did decide, or that never left', () => {
     new Response('<html>Proxy</html>', { status });
   const coded = (status: number, code: string) => () =>
     problemOf(status, { code });
+  /** The service's own refusal of the command, given at `stage`. */
+  const refusedAt =
+    (stage: 'accepted' | 'committed', status: number, code: string): Answer =>
+    request =>
+      problemOf(status, {
+        code,
+        result: {
+          ...resultOf(requestIdOf(request)),
+          hop: { stage },
+          status: 'rejected',
+          error: { code, message: 'No' },
+        },
+      });
 
   it.each<[string, Answer]>([
     ['turned away for its caller', coded(403, 'wow.command.forbidden')],
@@ -451,6 +499,16 @@ describe('a write the service did decide, or that never left', () => {
     ['answered 408 by a proxy', page(408)],
     ['answered 413 by a proxy', page(413)],
     ['answered by a proxy with a code of its own', coded(400, 'BAD_REQUEST')],
+    ['answered by a proxy with a dotted one', coded(400, 'Request.Invalid')],
+    ['refused without a result', coded(422, 'crm.name-taken')],
+    [
+      'refused at admission by a validator',
+      refusedAt('accepted', 400, 'wow.command.invalid'),
+    ],
+    [
+      'refused at admission by a transformer',
+      refusedAt('accepted', 422, 'crm.name-taken'),
+    ],
     [
       'stopped before it is sent',
       () => {
@@ -484,20 +542,10 @@ describe('a write the service did decide, or that never left', () => {
   );
 
   it.each<[string, Answer]>([
-    [
-      'rejects the command',
-      request =>
-        problemOf(400, {
-          code: 'crm.name-taken',
-          result: {
-            ...resultOf(requestIdOf(request)),
-            status: 'rejected',
-            error: { code: 'crm.name-taken', message: 'Name taken' },
-          },
-        }),
-    ],
+    ['rejects the command', refusedAt('committed', 400, 'crm.name-taken')],
+    ['forbids it', refusedAt('committed', 403, 'wow.aggregate.forbidden')],
   ])(
-    'closes the lost one before it when the service %s',
+    'closes the lost one before it when its aggregate %s',
     async (_how, answer) => {
       const service = serve();
       await service.ask(COMMAND, { answer: cut, applies: false });
@@ -534,7 +582,8 @@ describe('a write the service did decide, or that never left', () => {
       await service.ask(call, { answer: cut, applies: false });
 
       const spent = await service.ask(call, {
-        answer: coded(409, code),
+        answer:
+          call === ROUTE ? coded(409, code) : refusedAt('committed', 409, code),
         applies: false,
       });
       await service.ask(call);

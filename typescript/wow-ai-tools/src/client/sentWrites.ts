@@ -14,45 +14,22 @@
 import {
   type CommandFailedError,
   type CommandRejectedError,
+  failedAfterCommand,
   FrameworkErrorCodes,
-  httpStatusOf,
   isCommandFailedError,
   isCommandRejectedError,
   isWowProblemError,
+  mayHaveCommitted,
   newRequestId,
+  settlesCommand,
   type WowProblemError,
 } from '@ahoo-wang/wow-client';
 import { toToolJsonValue } from '../core/budget.js';
 import type { ToolJsonObject } from '../core/contract.js';
 import { stableFingerprint } from '../core/snapshots.js';
 import { enrichClientError } from './errorHints.js';
-import {
-  formatClientError,
-  mayBeCarriedOut,
-  toolError,
-} from './registryErrors.js';
+import { formatClientError, toolError } from './registryErrors.js';
 import type { WowToolErrorOutput } from './types.js';
-
-/** Whether `code` is a peer's answer, relayed with its status alone: no verdict of the service's. */
-function isRelayed(code: string): boolean {
-  return /^http\.\d{3}$/.test(code);
-}
-
-/**
- * Whether `error` is an answer that leaves open what came of the write: the
- * command's own unknown outcome, a wait that ran out, or a 5xx without a
- * code, a gateway's in the service's place or that of a route whose handler
- * threw, perhaps after it had sent something. Its `retry` does not matter:
- * a service writes `none` beside such a route's.
- */
-function leavesOpen(error: unknown): boolean {
-  if (!isWowProblemError(error)) return false;
-  const { code, status } = error;
-  return code === undefined || isRelayed(code)
-    ? status >= 500
-    : code === FrameworkErrorCodes.COMMAND_UNKNOWN ||
-        code === FrameworkErrorCodes.WAIT_TIMEOUT;
-}
 
 /** Whether `error` is an answer to the write, whatever it says of it. */
 function isAnswer(
@@ -72,30 +49,16 @@ const SPENT_CODES: ReadonlySet<string | undefined> = new Set([
 ]);
 
 /**
- * Whether `error` closes a request id an earlier attempt left open. What
- * says that the id is spent does, for a route as well, whose commands get
- * their ids from its own and would meet it each time. Else a route's handler
- * runs again for the second attempt, and what it meets says nothing of the
- * first. For a command the service looks for the id before it decides, so
- * its own word closes it, a command's result or a code. A page of a proxy
- * says nothing of the attempt before, and neither does an answer at the
- * door, to the caller (401, 403) or to one too many (any `retry`). A proxy's
- * own code has no dot, as `BAD_REQUEST`; an id left open for want of one
- * costs nothing.
+ * Whether `error` closes a request id an earlier attempt left open: a
+ * command's where {@link settlesCommand} says so. A route's handler runs again
+ * for the second attempt, and what it meets says nothing of the first; but its
+ * commands get their ids from its own, so what says that the id is spent
+ * closes it: each attempt would meet it. An id left open costs nothing.
  */
 function closes(error: unknown, kind: SentWrite['kind']): boolean {
-  if (isAnswer(error) && SPENT_CODES.has(error.code)) return true;
-  if (kind === 'route') return false;
-  const status = httpStatusOf(error);
-  if (status === 401 || status === 403) return false;
-  if (!isWowProblemError(error)) return isAnswer(error);
-  const { code, retry } = error;
-  return (
-    retry === 'none' &&
-    code !== undefined &&
-    code.includes('.') &&
-    !isRelayed(code)
-  );
+  return kind === 'command'
+    ? settlesCommand(error)
+    : isAnswer(error) && SPENT_CODES.has(error.code);
 }
 
 /** What a write that left, and whose `error` decides nothing, tells the caller. */
@@ -105,7 +68,7 @@ function unknownOutcome(
   signal: AbortSignal,
 ): WowToolErrorOutput {
   const read = formatClientError(error);
-  const answered = isWowProblemError(error);
+  const answered = isAnswer(error);
   const why = answered
     ? `The call was answered "${read.message}", which does not say what came of it`
     : signal.aborted
@@ -113,7 +76,7 @@ function unknownOutcome(
       : `The call was sent and no answer to it could be read (${read.message})`;
   return toolError(
     'outcome_unknown',
-    answered && error.code !== undefined && !isRelayed(error.code)
+    isWowProblemError(error) && error.serviceCode !== undefined
       ? read.message
       : `${why}: whether it was applied is unknown.`,
     {
@@ -139,9 +102,9 @@ export interface Answered {
 interface SentWrite {
   /**
    * A command's client names each lost answer, so any other error but a stop
-   * refused the call before it left, and the service looks for a command's
-   * request id before it decides. A route's client passes on what cut the
-   * call, and its handler runs again whatever the id ({@link closes}).
+   * refused the call before it left, and the service tells a command it had
+   * taken by its request id. A route's client passes on what cut the call, and
+   * its handler runs again whatever the id ({@link closes}).
    */
   readonly kind: 'command' | 'route';
   /** What tells it from another: its target, its input, its conversation. */
@@ -215,10 +178,12 @@ export class SentWrites {
       const like = this.open.filter(each => each.identity === identity).length;
       return sentAgain(output, requestId, decided ? like : undefined);
     } catch (error) {
-      const unknown = isAnswer(error)
-        ? leavesOpen(error)
-        : signal.aborted || kind === 'route';
-      const past = mayBeCarriedOut(error);
+      const past = failedAfterCommand(error);
+      const unknown =
+        !past &&
+        (isAnswer(error)
+          ? mayHaveCommitted(error)
+          : signal.aborted || kind === 'route');
       const failed = unknown
         ? unknownOutcome(error, requestId, signal)
         : past

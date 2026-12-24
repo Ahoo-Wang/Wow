@@ -14,6 +14,8 @@
 import {
   FrameworkErrorCodes,
   CommandRejectedError,
+  mayHaveCommitted,
+  settlesCommand,
   toWowProblemError,
   WowProblemError,
 } from '@ahoo-wang/wow-client';
@@ -78,7 +80,20 @@ export class Failure {
     readonly problem?: WowProblemError,
     /** The command's rejection, when its result came back rejected without a problem. */
     readonly rejection?: CommandRejectedError,
+    /** Whether an answer before it, to the same attempt of a write, settled the write. */
+    private readonly settled = false,
   ) {}
+
+  /**
+   * This failure of a write that one attempt sent once more, after `before`:
+   * what had settled the write there holds, whatever this one says (#10749).
+   */
+  after(before: Failure | undefined): Failure {
+    const settled =
+      before !== undefined &&
+      (before.settled || settlesCommand(before.rejection ?? before.problem));
+    return new Failure(this.cause, this.problem, this.rejection, settled);
+  }
 
   /** The problem's code, or the rejection's: a framework code (`wow.*`) or the view store's. */
   get problemCode(): string | undefined {
@@ -91,11 +106,12 @@ export class Failure {
    * application alike). Only an answer without a code the store knows — a
    * gateway's own page, a proxy, a code a later server adds — falls back to
    * the status; a problem the service says a retry may get past is
-   * `UNAVAILABLE` whatever its status. A `404` without a code is a route the server does not serve:
-   * no view store there (or, on the memory backend, no snapshot query), so
-   * `UNSUPPORTED`. No answer at all is `UNAVAILABLE`: the outcome is
-   * unknown, and a retry under the same request id is safe, since the
-   * server deduplicates it.
+   * `UNAVAILABLE` whatever its status, unless it settles the command. A
+   * `404` without a code of the service's is a route the server does not
+   * serve, whatever code a gateway gives it: no view store there (or, on the
+   * memory backend, no snapshot query), so `UNSUPPORTED`. No answer at all is
+   * `UNAVAILABLE`: the outcome is unknown, and a retry under the same request
+   * id is safe, since the server deduplicates it.
    */
   get code(): ViewStoreErrorCode {
     const code = this.problemCode;
@@ -106,7 +122,11 @@ export class Failure {
     if (known) return known;
     // What a retry may get past (a busy or closing node, a store out of
     // reach, contended writers, a wait that ran out): the outcome is unknown.
-    if (this.problem !== undefined && this.problem.retry !== 'none') {
+    if (
+      this.problem !== undefined &&
+      this.problem.retry !== 'none' &&
+      !settlesCommand(this.problem)
+    ) {
       return 'UNAVAILABLE';
     }
     // The aggregate refused the command in the state it is in.
@@ -119,14 +139,17 @@ export class Failure {
       case 403:
         return 'FORBIDDEN';
       case 404:
-        return code === undefined ? 'UNSUPPORTED' : 'NOT_FOUND';
+        return this.problem.serviceCode === undefined
+          ? 'UNSUPPORTED'
+          : 'NOT_FOUND';
       case 410:
         return 'NOT_FOUND';
       case 409:
       case 412:
         return 'CONFLICT';
       default:
-        return 'UNAVAILABLE';
+        // A decision that threw, a 500, settles the write too: refused.
+        return settlesCommand(this.problem) ? 'INVALID' : 'UNAVAILABLE';
     }
   }
 
@@ -150,19 +173,36 @@ export class Failure {
    * What {@link toStoreError} holds, for an error of another code: the
    * request's own failure as `cause`, the problem's code as `detail` (a
    * host tells `view-store.app-required` from `view-store.invalid` by it),
-   * and for `UNAVAILABLE` whether the server answered (`reachable`).
+   * for `UNAVAILABLE` whether the server answered (`reachable`), and whether
+   * it says nothing of an earlier attempt of the write (`undecided`): for a
+   * refusal as wow-client's `settlesCommand` tells, a gateway's, the door's
+   * and one at admission; for `UNAVAILABLE` an answer that committed nothing
+   * itself (`mayHaveCommitted`), a busy or closing node's, a store's out of
+   * reach. Where an answer before it, to the same attempt, had settled the
+   * write, a refusal says nothing more of it, and an `UNAVAILABLE` that
+   * committed nothing says so with `false`.
    */
   held(): {
     cause: unknown;
     detail?: { code: string };
     reachable?: true;
+    undecided?: boolean;
   } {
     const code = this.problemCode;
-    return {
+    const held = {
       cause: this.cause,
       ...(code === undefined ? {} : { detail: { code } }),
-      ...(this.code === 'UNAVAILABLE' && this.reached
-        ? { reachable: true as const }
+    };
+    const unavailable = this.code === 'UNAVAILABLE';
+    const answer = this.rejection ?? this.problem;
+    const undecided = unavailable
+      ? answer !== undefined && !mayHaveCommitted(answer)
+      : !settlesCommand(answer);
+    return {
+      ...held,
+      ...(unavailable && this.reached ? { reachable: true } : {}),
+      ...(undecided && (unavailable || !this.settled)
+        ? { undecided: !this.settled }
         : {}),
     };
   }
@@ -208,19 +248,24 @@ export async function guard<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (thrown) {
-    if (thrown instanceof Failure) throw thrown.toStoreError();
-    if (isViewStoreError(thrown)) throw thrown;
-    // A body that did not parse came back from something — a login wall's
-    // page, a proxy's: answered, so not "could not be reached".
-    throw new ViewStoreError(
-      'UNAVAILABLE',
-      thrown instanceof Error ? thrown.message : String(thrown),
-      {
-        cause: thrown,
-        ...(thrown instanceof SyntaxError ? { reachable: true as const } : {}),
-      },
-    );
+    throw storeErrorOf(thrown);
   }
+}
+
+/** What a request threw, as the port's error. */
+function storeErrorOf(thrown: unknown): ViewStoreError {
+  if (thrown instanceof Failure) return thrown.toStoreError();
+  if (isViewStoreError(thrown)) return thrown;
+  // A body that did not parse came back from something — a login wall's
+  // page, a proxy's: answered, so not "could not be reached".
+  return new ViewStoreError(
+    'UNAVAILABLE',
+    thrown instanceof Error ? thrown.message : String(thrown),
+    {
+      cause: thrown,
+      ...(thrown instanceof SyntaxError ? { reachable: true as const } : {}),
+    },
+  );
 }
 
 /** Runs one request, so that what it throws is a {@link Failure}. */
@@ -231,6 +276,29 @@ export async function request<T>(run: () => Promise<T>): Promise<T> {
     // A body that did not parse is no failed request: `guard` reads it.
     if (error instanceof SyntaxError) throw error;
     throw await failureOf(error);
+  }
+}
+
+/**
+ * A read beside a write, before it is sent or once it was `refused`. One that
+ * fails, a page in its place too, says nothing of the write itself: this
+ * attempt committed nothing, so it leaves no write open (`undecided`), and
+ * where the refusal had settled the write, it closes an earlier one (#10749).
+ */
+export async function beside<T>(
+  read: Promise<T>,
+  refused?: Failure,
+): Promise<T> {
+  try {
+    return await read;
+  } catch (thrown) {
+    if (isViewStoreError(thrown)) throw thrown;
+    const failed = storeErrorOf(thrown);
+    throw new ViewStoreError(failed.code, failed.message, {
+      ...failed,
+      cause: thrown instanceof Failure ? thrown.cause : thrown,
+      undecided: refused === undefined || refused.held().undecided === true,
+    });
   }
 }
 

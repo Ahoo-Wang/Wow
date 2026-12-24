@@ -526,6 +526,23 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     }
   });
 
+  it.each([404, 405])(
+    "fails a read whose descriptor a gateway answers %i with a code of its own, whatever the code's owner",
+    async status => {
+      // Read without marks, an integer past 2^53 would be another number.
+      const { requests } = service(
+        () => json(`{"list":${ROWS},"limited":false}`),
+        () => new Response('{"code":"NOT_FOUND"}', { status }),
+      );
+      const orders = new DatasetClient(client()).dataset('shop', 'orders');
+      await expect(orders.list(matchAll)).rejects.toMatchObject({
+        status,
+        serviceCode: undefined,
+      });
+      expect(requests).toHaveLength(1);
+    },
+  );
+
   it('keeps the marks of a descriptor it read when a later read of it is not served', async () => {
     let served = true;
     service(

@@ -107,6 +107,27 @@ class WaitStateTest {
     }
 
     @Test
+    fun `a refusal at ACCEPTED is no copy of the ACCEPTED a wait reached, and ends no wait whose command committed`() {
+        // #10749: an intake, or an owner that cannot read a body, refuses before the request id is looked up.
+        val accepted = result("root", Hop.accepted("shop"))
+        val refusal = result("root", Hop.accepted("shop"), error = ErrorInfo("wow.command.invalid", "No."))
+            .copyWith(status = CommandResult.Status.REJECTED)
+        val refused = WaitState(listOf(committed), "root")
+        refused.offer(accepted)
+        refused.offer(refusal)!!.assert().containsExactly(refusal)
+        refused.outcome.assert().isSameAs(refusal)
+        refused.offer(refusal).assert().isNull()
+        // A copy of the command's record, read again once it committed: known by its commit, or by a hop held for it.
+        for (known in listOf(result("root", committed), result("root", snapshot, snapshotFunction))) {
+            val redelivered = WaitState(listOf(snapshot), "root")
+            redelivered.offer(accepted)
+            redelivered.offer(known)
+            redelivered.offer(refusal).assert().isNull()
+            redelivered.outcome.assert().isNull()
+        }
+    }
+
+    @Test
     fun `a result past the hop a wait waits for, of a function its plan does not name, is not its progress`() {
         val state = WaitState(listOf(committed), "root")
         state.offer(

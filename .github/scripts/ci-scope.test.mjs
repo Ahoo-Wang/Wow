@@ -1152,6 +1152,11 @@ test('the unit matrix reruns a package and the packages built on it', () => {
   assert.deepEqual(unitPackages([errorTable]), ['wow-client']);
   assert.deepEqual(on([errorTable]), ['sdk']);
   assert.ok(scopes([errorTable]).jvm);
+  // So does the one table of answers both clients hold.
+  const settled = 'edge/client/src/test/resources/settled-commands.json';
+  assert.deepEqual(unitPackages([settled]), ['wow-client']);
+  assert.deepEqual(on([settled]), ['sdk']);
+  assert.ok(scopes([settled]).jvm);
   // The sources of :query-api, a directory wow-client's wowConformance.test.ts
   // reads whole, rerun wow-client and run the JVM jobs.
   const queryRule =

@@ -242,6 +242,46 @@ describe('problems', () => {
       false,
     ],
     ['an advice alone', 502, '{"retry":"none"}', undefined, 'none', false],
+    [
+      "a domain's 503 only its type tells as Wow's",
+      503,
+      '{"type":"urn:wow:error:shop.cart.busy","status":503,"code":"shop.cart.busy"}',
+      'shop.cart.busy',
+      'none',
+      false,
+    ],
+    [
+      "a gateway's 502 whose result is null",
+      502,
+      '{"code":"SYSTEM_ERROR","message":"x","result":null}',
+      undefined,
+      'same-request',
+      false,
+    ],
+    [
+      'the same with a status',
+      502,
+      '{"status":502,"code":"SYSTEM_ERROR","message":"x","result":null}',
+      undefined,
+      'same-request',
+      false,
+    ],
+    [
+      "CoSec's own 503",
+      503,
+      '{"type":"https://cosec.ahoo.me/problems/unavailable","status":503,"code":"UNAVAILABLE"}',
+      undefined,
+      'same-request',
+      true,
+    ],
+    [
+      "CoSec's own 429",
+      429,
+      '{"type":"https://cosec.ahoo.me/problems/too-many-requests","status":429,"code":"TOO_MANY_REQUESTS"}',
+      undefined,
+      'same-request',
+      true,
+    ],
   ])(
     "reads a code as the service's only beside what every Wow problem carries (#10541): %s",
     async (_name, status, body, code, retry, again) => {
@@ -250,6 +290,7 @@ describe('problems', () => {
       );
       expect(error.status).toBe(status);
       expect(error.code).toBe(code);
+      expect(error.result).toBeUndefined();
       // A body given as it is, an `error` event's say, by the same rule.
       const raw = { ...(JSON.parse(body) as Problem), status };
       expect(retryOf(raw)).toBe(retry);
@@ -257,6 +298,50 @@ describe('problems', () => {
       expect(new WowProblemError(raw).code).toBe(code);
       expect(error.retry).toBe(retry);
       expect(error.retry !== 'none' && !fromGateway(error.problem)).toBe(again);
+    },
+  );
+
+  it("keeps a gateway's own code as the detail of a body without one (#10541)", async () => {
+    // Shared with Kotlin `ProblemsTest`: it decides nothing, and names the cause.
+    const read = async (status: number, body: string) =>
+      new WowProblemError(await readProblem(new Response(body, { status })));
+    const bare = await read(503, '{"status":503,"code":"NO_UPSTREAM"}');
+    expect(bare.code).toBeUndefined();
+    expect(bare.problem.detail).toBe('NO_UPSTREAM');
+    expect(bare.message).toBe('503 NO_UPSTREAM');
+    const told = await read(502, '{"code":"BAD_GATEWAY","detail":"reset"}');
+    expect(told.problem.detail).toBe('reset');
+    // One that is read as the code is not said twice.
+    const refused = await read(403, '{"code":"BLOCKED"}');
+    expect(refused.code).toBe('BLOCKED');
+    expect(refused.problem.detail).toBeUndefined();
+  });
+
+  it.each<[string, object, string | undefined]>([
+    ["a gateway's own", { code: 'NOT_FOUND', message: 'no route' }, undefined],
+    ["a service's error that is only HTTP's", { retry: 'none' }, undefined],
+    ['a framework one', { code: 'wow.query.x' }, 'wow.query.x'],
+    ["a domain's, beside its retry", { code: 'a.b', retry: 'none' }, 'a.b'],
+    ['one the type names', { type: 'urn:wow:error:a.b' }, 'a.b'],
+    [
+      "a peer's status passed on",
+      { code: 'http.404', retry: 'none' },
+      undefined,
+    ],
+    [
+      'one of a context named http',
+      { code: 'http.down', retry: 'none' },
+      'http.down',
+    ],
+  ])(
+    'tells at any status whether a Wow service wrote the code: %s',
+    async (_whose, body, serviceCode) => {
+      for (const status of [404, 405, 502]) {
+        const error = new WowProblemError(
+          await readProblem(new Response(JSON.stringify(body), { status })),
+        );
+        expect(error.serviceCode).toBe(serviceCode);
+      }
     },
   );
 
