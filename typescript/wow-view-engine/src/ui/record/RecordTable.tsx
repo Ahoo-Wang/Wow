@@ -51,7 +51,7 @@ import { useOverflowing } from './overflow.js';
 import { cellText } from '../kit/display.js';
 import { inRowCurrency } from '../kit/currency.js';
 import { cellValue } from './cells.js';
-import { EmptyResult } from './EmptyResult.js';
+import { EmptyResult, FilterRequiredEmpty } from './EmptyResult.js';
 import type { EmptyWayOut } from './emptyWayOut.js';
 import { FillerCell, FillerHead } from './Filler.js';
 import { SkeletonRows } from './SkeletonRows.js';
@@ -317,13 +317,9 @@ export function RecordTable({
     // The one frame with something to say: the source takes no query
     // without a condition, and none has been added yet (Q3).
     return table.filterRequired ? (
-      <EmptyResult
-        title={messages.label('label.record.filter-required')}
-        description={messages.label('label.record.filter-required-hint')}
-        wayOut="add"
-        {...(emptyWayOut === 'add' && onEmptyAction
-          ? { onAction: onEmptyAction }
-          : {})}
+      <FilterRequiredEmpty
+        emptyWayOut={emptyWayOut}
+        onEmptyAction={onEmptyAction}
       />
     ) : null;
 

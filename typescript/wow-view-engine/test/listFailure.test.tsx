@@ -66,6 +66,11 @@ describe('when the list cannot be read', () => {
       />,
     );
     await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
+    await waitFor(() =>
+      expect(
+        within(sidebar()).getByRole('button', { name: /Mine/ }),
+      ).toBeDefined(),
+    );
     const runtime = engine.openRuntimes()[0];
 
     // The save lands; the reloads it triggers — the engine's notification

@@ -105,6 +105,8 @@ protected final class me/ahoo/wow/tck/ledger/FailureLedgerContextsSpec$Companion
 public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
 	public fun <init> ()V
 	public final fun a claimed request should stay on its entry, which a due read passes over until the claim lapses ()V
+	public final fun a hold racing a retry's resolve should find the parking gone, or void the resolve (#10760) ()V
+	public final fun a hold should change the revision alone, and void a resolve at the one read before it (#10760) ()V
 	public final fun a request should be cleared by a park or repark of another failure time, and kept by a re-home ()V
 	public final fun a retry's resolve or repark naming its parking should act only while the entry is that parking ()V
 	public final fun a retry's resolve racing a park anew of its parking should never remove the new one ()V

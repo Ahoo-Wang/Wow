@@ -974,4 +974,94 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
 
     engine.dispose();
   });
+
+  it('hands on page scopeFilter when navigating within the same definition and warns when crossing definitions (#10681)', async () => {
+    const def = ordersDefinition();
+    const engine = new ViewEngine({
+      resources: [{ definition: def, source: memorySource([]) }],
+      store: new MemoryViewStore(),
+    });
+    const runtime = (await engine.open(
+      'system:orders:all',
+    )) as RecordViewRuntime;
+    const scope = {
+      op: 'and' as const,
+      children: [{ field: 'warehouse', operator: 'eq' as const, value: 'CN' }],
+    };
+    runtime.setScopeFilter(scope);
+
+    const navigate = vi.fn();
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec-scoped',
+      surfaceRole: 'embed',
+      runtime,
+      engine,
+      explore: { canBack: false, canReturnToDashboard: false, navigate },
+    });
+    const explore = createViewEngineTools({ registry }).find(
+      t => t.name === 'view_explore',
+    )!;
+
+    // Same definition keeps scopeFilter without warning
+    const sameDef = (await explore.execute(
+      {
+        action: 'open_view',
+        navigation: { definitionId: 'orders', instanceId: 'system:orders:all' },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(sameDef.ok).toBe(true);
+    expect(sameDef.warnings).toBeUndefined();
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'view',
+        definitionId: 'orders',
+        instanceId: 'system:orders:all',
+        scopeFilter: scope,
+      }),
+    );
+
+    // Different definition leaves scopeFilter null and warns
+    navigate.mockClear();
+    const otherDef = (await explore.execute(
+      {
+        action: 'navigate',
+        navigation: {
+          definitionId: 'customers',
+          instanceId: 'system:customers:all',
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(otherDef.ok).toBe(true);
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'view',
+        definitionId: 'customers',
+        instanceId: 'system:customers:all',
+        scopeFilter: null,
+      }),
+    );
+    expect(otherDef.warnings).toEqual([expect.stringMatching(/scope/i)]);
+
+    // Different definition with no scopeFilter emits no warning
+    runtime.setScopeFilter(null);
+    navigate.mockClear();
+    const noScopeOther = (await explore.execute(
+      {
+        action: 'navigate',
+        navigation: {
+          definitionId: 'customers',
+          instanceId: 'system:customers:all',
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(noScopeOther.ok).toBe(true);
+    expect(noScopeOther.warnings).toBeUndefined();
+
+    engine.dispose();
+  });
 });

@@ -240,6 +240,43 @@ abstract class FailureLedgerParkingSpec {
         }
 
     @Test
+    fun `a hold should change the revision alone, and void a resolve at the one read before it (#10760)`(): Unit =
+        runBlocking {
+            ledger.amend(subscription, ref, ParkedAmendment.Hold).assert().isNull()
+            ledger.park(entry(1, FAILED_AT))
+            ledger.amend(subscription, ref, ParkedAmendment.Request(LedgerRequest.RETRY, FAILED_AT))
+            ledger.amend(subscription, ref, ParkedAmendment.ClaimRequest(1, FAILED_AT + CLAIM, FAILED_AT))
+            val read = parked()
+
+            val held = ledger.amend(subscription, ref, ParkedAmendment.Hold)
+            held.assert().isEqualTo(read.at(read.revision + 1))
+            parked().assert().isEqualTo(held)
+
+            ledger.resolve(subscription, ref, 0, FAILED_AT, read.revision).assert().isNull()
+            ledger.resolve(subscription, ref, 1, FAILED_AT, read.revision + 1).assert().isNull()
+            ledger.resolve(subscription, ref, 0, FAILED_AT + 1, read.revision + 1).assert().isNull()
+            parked().assert().isEqualTo(held)
+            ledger.resolve(subscription, ref, 0, FAILED_AT, read.revision + 1).assert().isEqualTo(held)
+            ledger.parked(subscription, ref).assert().isNull()
+        }
+
+    @Test
+    fun `a hold racing a retry's resolve should find the parking gone, or void the resolve (#10760)`(): Unit =
+        runBlocking {
+            repeat(RACES) {
+                ledger.park(entry(1, FAILED_AT))
+                val (resolved, held) = coroutineScope {
+                    val resolve = async(Dispatchers.Default) { ledger.resolve(subscription, ref, 0, FAILED_AT, 0) }
+                    val hold = async(Dispatchers.Default) { ledger.amend(subscription, ref, ParkedAmendment.Hold) }
+                    resolve.await() to hold.await()
+                }
+                (resolved == null).assert().isEqualTo(held != null)
+                ledger.parked(subscription, ref).assert().isEqualTo(held)
+                ledger.resolveAnywhere(subscription, ref)
+            }
+        }
+
+    @Test
     fun `a retry's resolve racing a park anew of its parking should never remove the new one`(): Unit = runBlocking {
         repeat(RACES) { race ->
             val first = FAILED_AT + race * 100

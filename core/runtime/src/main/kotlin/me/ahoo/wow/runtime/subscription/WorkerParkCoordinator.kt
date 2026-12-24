@@ -25,7 +25,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 
 /**
  * Coordinates parked-aggregate lifecycle on a [SubscriptionWorker]: parking failures, external parkings, operator
- * retries and skips, replaying entries resolved elsewhere, and unrecorded-entry holds during retries.
+ * retries and skips, putting back and replaying parkings resolved elsewhere, and unrecorded-entry holds during retries.
  *
  * All monitor sections synchronize on `worker` to preserve the worker's single-monitor invariant.
  */
@@ -76,12 +76,15 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
     /**
      * Called under `worker`'s monitor: removes and completes any live items already queued in [lane] whose ordinal lies
      * in [fromOrdinal]..[throughOrdinal], returning those whose wait hops must be signaled once the monitor is released.
+     * What is held back up to there completes too: a retry that waits for the checkpoint to pass it handled it, or one
+     * before it did.
      */
     fun drainRetriedLocked(
         lane: Lane<LaneItem>,
         fromOrdinal: Long,
         throughOrdinal: Long,
     ): List<SourcedEntry> {
+        worker.heldEntries.handledLocked(lane.ref, throughOrdinal)
         val signaled = ArrayList<SourcedEntry>()
         val iterator = lane.items.iterator()
         while (iterator.hasNext()) {
@@ -155,26 +158,27 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
      */
     suspend fun retry(ref: AggregateRef, acceptGaps: Boolean, failedAt: Long? = null): RetryOutcome {
         // A read that finds no entry acts on the parking held before it alone, never on a park landed after it: that
-        // parking was resolved behind this worker, and is replayed as the check replays it ([replayResolvedElsewhere]).
+        // parking was resolved behind this worker, and is retried once it is put back.
         val before = synchronized(worker) { worker.parking.heldOf(ref) }
-        val entry = worker.ledger.parked(worker.subscription.id, ref)
-        val parked = entry ?: before?.entry
-        return when {
-            parked == null || worker.hasReadTo(parked) -> retry(ref, entry, before, acceptGaps, failedAt)
-            entry == null -> RetryOutcome.NOT_PARKED
-            else -> RetryOutcome.NOT_HERE
+            ?.takeIf { failedAt == null || it.entry.failedAt == failedAt }
+        var entry = worker.ledger.parked(worker.subscription.id, ref)
+        var named = failedAt
+        if (entry == null && before != null) {
+            val again = putBack(before, once = true)
+            entry = worker.ledger.parked(worker.subscription.id, ref)
+            if (named != null && again != null) named = again.failedAt
         }
+        val hasRead = entry == null || worker.hasReadTo(entry)
+        return if (hasRead) retry(ref, entry, acceptGaps, named) else RetryOutcome.NOT_HERE
     }
 
-    /** Retries [ref] from its ledger's [entry], or, when it has none, from the parking held [before] it was read. */
+    /** Retries [ref] from its ledger's [entry]; when it has none, a retry asked for joins the one running, if any. */
     private suspend fun retry(
         ref: AggregateRef,
         entry: ParkedAggregate?,
-        before: ParkStates.Held?,
         acceptGaps: Boolean,
         failedAt: Long?,
     ): RetryOutcome {
-        var replayed: ParkStates.Held? = null
         var dispatchAction: Any? = null
         val result = synchronized(worker) {
             if (worker.abandoned) return RetryOutcome.NOT_HERE
@@ -182,13 +186,7 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
                 return RetryOutcome.STALE
             }
             worker.parking.running(ref, hasLedgerEntry = entry != null, failedAt = failedAt) ?: run {
-                if (entry == null) {
-                    val held = before?.takeIf { failedAt == null || it.entry.failedAt == failedAt }
-                    val (replay, action) = held?.let { replayingLocked(it) } ?: return RetryOutcome.NOT_PARKED
-                    replayed = held
-                    dispatchAction = action
-                    return@run replay
-                }
+                if (entry == null) return RetryOutcome.NOT_PARKED
                 if (entry.skipOnly) {
                     return RetryOutcome.PARKED
                 }
@@ -198,8 +196,6 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
             }
         }
         worker.queued.dispatch(dispatchAction)
-        replayed?.let(::toldReplayed)
-        if (replayed?.entry?.skipOnly == true) return RetryOutcome.NOT_PARKED
         return awaitRetryOutcome(result, failedAt)
     }
 
@@ -208,8 +204,10 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         entry: ParkedAggregate,
         acceptGaps: Boolean,
         failedAt: Long?,
+        replay: Boolean = false,
     ): Pair<CompletableDeferred<RetryOutcome>, Any?> {
-        val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps, failedAt = failedAt)
+        val held = worker.parking.heldOf(ref) != null
+        val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps, replay, failedAt, held)
         worker.parking.retrying(ref, item.result, worker.source.ordinalOf(entry), entry.failedAt)
         return item.result to worker.enqueueLocked(ref, item, first = true)
     }
@@ -221,7 +219,8 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
 
     /**
      * Replays the aggregates parked here that are due ([ParkStates.heldBack]) and whose ledger entry is gone, removed
-     * behind this worker. Concurrent replays share [SubscriptionWorker.retryPermits] with [ParkedRetries] (#8216).
+     * behind this worker, once it is put back ([putBack]), or was before. These replays share
+     * [SubscriptionWorker.retryPermits] with [ParkedRetries] (#8216).
      */
     suspend fun replayResolvedElsewhere() {
         val held = synchronized(worker) { if (worker.abandoned) emptyList() else worker.parking.heldBack() }
@@ -234,62 +233,96 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
                 }
                 return
             }
-            replayIfGone(held[index])
+            var replay: Deferred<RetryOutcome>? = null
+            try {
+                replay = replayIfGone(held[index])
+            } finally {
+                // The permit is its replay's until that ends.
+                if (replay == null) worker.retryPermits.release()
+            }
+            replay?.invokeOnCompletion { worker.retryPermits.release() }
         }
     }
 
-    /** Checks one due aggregate holding a retry permit, handing the permit to its replay or releasing it. */
-    @Suppress("TooGenericExceptionCaught") // Whatever the read throws, the other aggregates are read.
-    private suspend fun replayIfGone(aggregate: ParkStates.Held) {
-        var handedOff = false
-        try {
-            val gone = try {
-                worker.ledger.parked(worker.subscription.id, aggregate.ref) == null
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                synchronized(worker) { worker.parking.dueAgain(aggregate.ref) }
-                logger.warn(failure) { "Failed to read the ledger entry of ${aggregate.ref}: checked next scan." }
-                false
+    /** Checks one due aggregate, holding a retry permit: its replay, queued here, or null when there is none. */
+    @Suppress("TooGenericExceptionCaught") // Whatever the ledger throws, the other aggregates are checked.
+    private suspend fun replayIfGone(aggregate: ParkStates.Held): Deferred<RetryOutcome>? {
+        val ref = aggregate.ref
+        val held = try {
+            if (!aggregate.putBack && worker.ledger.parked(worker.subscription.id, ref) == null) {
+                putBack(aggregate, once = true)
             }
-            if (gone) {
-                var dispatchAction: Any? = null
-                val result = synchronized(worker) {
-                    if (worker.abandoned) {
-                        null
-                    } else {
-                        replayingLocked(aggregate)?.let { (deferred, action) ->
-                            dispatchAction = action
-                            deferred
-                        }
-                    }
-                }
-                worker.queued.dispatch(dispatchAction)
-                if (result != null) {
-                    handedOff = true
-                    result.invokeOnCompletion { worker.retryPermits.release() }
-                    toldReplayed(aggregate)
-                }
-            }
-        } finally {
-            if (!handedOff) {
-                worker.retryPermits.release()
-            }
+            val back = synchronized(worker) { worker.parking.heldOf(ref) }?.takeIf { it.putBack } ?: return null
+            back.takeIf { worker.hasReadTo(it.entry) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            logger.warn(failure) { "Failed to read the ledger entry of $ref, or to put it back: checked next scan." }
+            null
         }
+        if (held == null) {
+            synchronized(worker) { worker.parking.dueAgain(ref) }
+            return null
+        }
+        val (result, dispatchAction) = synchronized(worker) {
+            // Retried or skipped meanwhile, as an operator asked, it is not replayed.
+            if (worker.abandoned || worker.parking.heldOf(ref)?.state !== held.state) return null
+            queueRetryLocked(ref, held.entry, acceptGaps = false, failedAt = held.entry.failedAt, replay = true)
+        }
+        worker.queued.dispatch(dispatchAction)
+        return result
     }
 
     /**
-     * Called under `worker`'s monitor: replays [held]'s parking, its entry gone, only while its state is still the one
-     * read, as a retry ([ParkedRetryRun]), marked retrying and queued in one step; one that can only be skipped is
-     * cleared, its answer false at once.
+     * The ledger parks an aggregate no more, though [holder] holds it back here: its parking was resolved behind this
+     * worker. Parks it there again ([ParkWrites.putBack]), so what it holds back stays parked and the checkpoint goes
+     * on, however long its retry takes: the one that runs, or else a replay the next check starts
+     * ([replayResolvedElsewhere]). Whoever took the parking off, since the ledger does not say: a late retry handled
+     * what the ledger was told of, and a late skip was asked to discard it, but nobody did either behind an entry
+     * deleted by hand. One that can only be skipped is cleared, and what waits for the ledger is handled as it comes.
+     *
+     * Returns the entry stored, null when it is not: another parking of the aggregate stands in the ledger or here by now,
+     * or the partition stops here, whose next owner reads on from the checkpoint.
+     *
+     * A scan and an operator's retry run outside the partition's lanes, so a hand-off does not cancel them: they write
+     * [once] and fail with the ledger, and the scan goes on to its other aggregates. Only a write under way as the
+     * partition stops may land after it: the next owner finds that parking at a scan, holds the aggregate back, and
+     * retries it as its retry spec says, which handles again what was handled since; one that is not retried by itself
+     * waits for an operator.
      */
-    private fun replayingLocked(held: ParkStates.Held): Pair<CompletableDeferred<RetryOutcome>, Any?>? {
-        if (held.entry.skipOnly) {
-            return (CompletableDeferred(RetryOutcome.PARKED) to null).takeIf { worker.parking.cleared(held) }
+    suspend fun putBack(holder: ParkStates.Held, once: Boolean = false): ParkedAggregate? {
+        val put = CompletableDeferred<ParkedAggregate?>()
+        synchronized(worker) {
+            if (worker.abandoned || !worker.parking.puttingBack(holder, put)) return null
         }
-        val item = LaneItem.Retry(held.entry, CompletableDeferred(), acceptGaps = false, replay = true)
-        if (!worker.parking.replaying(held, item.result)) return null
-        return item.result to worker.enqueueLocked(held.ref, item, first = true)
+        if (holder.entry.skipOnly) {
+            clear(holder)
+            return null
+        }
+        var entry: ParkedAggregate? = null
+        try {
+            entry = worker.writes.putBack(holder.entry, once)
+            entry?.let { synchronized(worker) { worker.parking.putBack(holder, it) } }
+        } finally {
+            // However it ended: a retry that runs from it waits for the answer.
+            put.complete(entry)
+        }
+        return entry
+    }
+
+    /** Clears [holder]'s parking, gone from the ledger, which can only be skipped. */
+    private fun clear(holder: ParkStates.Held) {
+        var dispatchAction: Any? = null
+        synchronized(worker) {
+            if (!worker.parking.cleared(holder)) return
+            dispatchAction = worker.heldEntries.releaseLocked(holder.ref)
+        }
+        worker.queued.dispatch(dispatchAction)
+        logger.warn {
+            "Subscription ${worker.subscription.name} in partition ${worker.partition} has no ledger entry of " +
+                "${holder.ref} any more, parked from version ${holder.entry.fromVersion}: resolved elsewhere. It is not " +
+                "replayed, since it can only be skipped: the entries it held back before are not handled."
+        }
     }
 
     /** Resolves [ref]'s ledger entry without handling what was skipped. */
@@ -306,19 +339,6 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         }
         worker.queued.dispatch(dispatchAction)
         return result.await()
-    }
-
-    private fun toldReplayed(held: ParkStates.Held) {
-        val entry = held.entry
-        val gone = "Subscription ${worker.subscription.name} in partition ${worker.partition} has no ledger entry of " +
-            "${held.ref} any more, parked from version ${entry.fromVersion}: resolved elsewhere."
-        logger.warn {
-            if (entry.skipOnly) {
-                "$gone It is not replayed, since it can only be skipped: the entries it held back are not handled."
-            } else {
-                "$gone It is replayed from there, as a retry, with the entries it held back."
-            }
-        }
     }
 
     private companion object {

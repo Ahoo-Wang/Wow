@@ -633,6 +633,7 @@ export class DashboardViewRuntime
     return admitBoard(config, scope, this.references.known, this.kinds, {
       limits: this.options.limits,
       definitions: this.options.definitions,
+      timeZone: this.environment.timeZone,
     }).map(found => this.references.restate(found));
   }
 

@@ -222,9 +222,10 @@ export function freeSpot(
  *
  * Only the panel's own tab moves: another tab is another grid, whose
  * panels share no cell with these whatever their numbers say. Read as the
- * untrusted thing a stored config is: an entry that is no panel, or a panel
- * whose layout admission would refuse, takes no part — it is not moved and
- * moves nothing — and is handed back untouched.
+ * untrusted thing a stored config is: an entry that is no panel, or another
+ * panel whose layout admission would refuse, takes no part and is handed back
+ * untouched; placing a panel whose stored layout does not fit takes it in at
+ * its new layout when that layout fits (#10239).
  *
  * `grown` is the rows each panel is drawn tall where the screen grew it
  * past what is saved (`grownLayout`, D52): a hand places against the board
@@ -245,10 +246,15 @@ export function placePanelIn(
   columns: number = DASHBOARD_GRID_COLUMNS,
   grown?: ReadonlyMap<string, number>,
 ): DashboardViewConfig {
+  if (!fitsGrid(layout, columns)) return config;
   const boxes = tabBoxes(config, id, columns);
-  const shown = boxes && grown ? grownLayout(boxes, grown) : boxes;
-  const placed = shown && placePanel(shown, id, layout, columns);
-  if (!boxes || !shown || !placed) return config;
+  if (!boxes) return config;
+  const baseShown = grown ? grownLayout(boxes, grown) : boxes;
+  const shown = boxes.some(box => box.id === id)
+    ? baseShown
+    : [...baseShown, { id, ...geometry(layout) }];
+  const placed = placePanel(shown, id, layout, columns);
+  if (!placed) return config;
   const saved = savedPlacement(boxes, shown, placed, id, layout);
   return withLayouts(
     config,
@@ -257,6 +263,7 @@ export function placePanelIn(
       : saved.map(box =>
           box.id === id ? { ...box, fixedHeight: layout.fixedHeight } : box,
         ),
+    columns,
   );
 }
 
@@ -285,7 +292,8 @@ function savedPlacement(
   const stored = new Map(boxes.map(box => [box.id, box]));
   const drawnBefore = new Map(shown.map(box => [box.id, box]));
   const heightOf = (box: PlacedPanel): number => {
-    const own = stored.get(box.id)!;
+    const own = stored.get(box.id);
+    if (!own) return box.h;
     if (box.id !== id) return own.h;
     const resized =
       layout.fixedHeight === true ||
@@ -348,8 +356,9 @@ export function tabBoxes(
 
 /**
  * A config with these boxes written into the panels they name, or the same
- * config when none of them moves. A panel no box names, or whose stored
- * layout is not one the grid admits, is left as it is. A box that says
+ * config when none of them moves. A panel no box names, or a box that does
+ * not fit the grid, is left as it is; a panel whose stored layout did not fit
+ * is written back once given a fitting box (#10239). A box that says
  * `fixedHeight` sets it; one that does not keeps the panel's own (D68).
  */
 export function withLayouts(
@@ -363,14 +372,18 @@ export function withLayouts(
   const next = panels.map(panel => {
     if (!isPlainObject(panel) || typeof panel.id !== 'string') return panel;
     const box = moved.get(panel.id);
-    const current = panel.layout;
-    if (!box || !fitsGrid(current, columns)) return panel;
-    const fixed = hasFixedHeight(box.fixedHeight === undefined ? current : box);
-    const layout = overlaid(current, {
+    if (!box || !fitsGrid(box, columns)) return panel;
+    const raw = isPlainObject(panel.layout) ? panel.layout : {};
+    const fixed = hasFixedHeight(box.fixedHeight === undefined ? raw : box);
+    const layout = overlaid(raw as unknown as PanelLayout, {
       ...geometry(box),
       fixedHeight: fixed ? true : undefined,
     });
-    if (sameLayout(current, layout) && hasFixedHeight(current) === fixed)
+    if (
+      fitsGrid(raw, columns) &&
+      sameLayout(raw, layout) &&
+      hasFixedHeight(raw) === fixed
+    )
       return panel;
     changed = true;
     return { ...panel, layout };

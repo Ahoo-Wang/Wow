@@ -26,7 +26,7 @@ import { isViewPanel, panelsOf } from '@ahoo-wang/wow-view-engine/spi';
 import { resolvePanelDefinition } from './lookupModes.js';
 import { isRecordObject, toolError } from './text.js';
 import type { DashboardSurfaceBinding } from './types.js';
-import { withheldPaths } from './withheldConditions.js';
+import { questionsOf, withheldPaths } from './withheldConditions.js';
 import { hidesFilter, withheldOnPanel } from './withheldBoard.js';
 
 interface PanelGroup {
@@ -49,7 +49,10 @@ function groupsIn(
   }));
 }
 
-/** The groups of the analysis `panelId` shows, each with whether its field is withheld. */
+/**
+ * The groups of the analysis `panelId` shows, and of the one it asks for, each
+ * with whether its field is withheld: a press reads the rows shown.
+ */
 function groupsOf(
   runtime: DashboardSurfaceBinding['runtime'],
   panelId: string,
@@ -58,9 +61,9 @@ function groupsOf(
     .getSnapshot()
     .panels.find(entry => entry.id === panelId);
   if (state?.panel.kind !== 'view' || !state.runtime) return [];
-  return groupsIn(
-    state.runtime.getSnapshot().applied,
-    state.runtime.definition,
+  const { definition } = state.runtime;
+  return questionsOf(state.runtime.getSnapshot()).flatMap(config =>
+    groupsIn(config, definition),
   );
 }
 
@@ -143,7 +146,7 @@ export function maskedPressRefusal(
     ? undefined
     : toolError(
         'forbidden',
-        `Panel "${panelId}" groups by a withheld field (${withheld.join(', ')}): a press by a tool would set or clear filter "${name ?? ''}" by a value it is not shown.`,
+        `Panel "${panelId}" groups by a withheld field (${[...new Set(withheld)].join(', ')}): a press by a tool would set or clear filter "${name ?? ''}" by a value it is not shown.`,
         {
           hint: 'Ask the user to press the group in the interface, or group by a field that is not withheld.',
         },

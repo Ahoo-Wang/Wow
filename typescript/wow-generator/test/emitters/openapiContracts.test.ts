@@ -15,10 +15,11 @@ import { describe, expect, it } from 'vitest';
 import { Project } from 'ts-morph';
 import { extractSchema } from '../../src/openapi/components';
 import {
+  extractOkResponse,
   extractOperationEndpoints,
-  extractOperationOkResponseJsonSchema,
   extractParameters,
 } from '../../src/openapi/operations';
+import { extractResponseJsonSchema } from '../../src/openapi/responses';
 import { emitDocument, openAPIDocument } from '../support/emission';
 
 describe('OpenAPI contracts the generated code keeps', () => {
@@ -129,7 +130,7 @@ describe('OpenAPI contracts the generated code keeps', () => {
       ).toEqual(metadata ? ["'/message'", metadata] : ["'/message'"]);
       if (contentType === 'application/json') {
         expect(
-          extractOperationOkResponseJsonSchema(operation, components),
+          extractResponseJsonSchema(extractOkResponse(operation, components)),
         ).toEqual({ type: 'string' });
       }
     },

@@ -386,6 +386,11 @@ abstract class FailureLedgerSpec {
                     ledger.amend(subscription, ref("w"), stale).assert().describedAs("$stale after $name").isNull()
                 }
                 ledger.parked(subscription, ref("w")).assert().describedAs(name).isEqualTo(after)
+                if (name == ParkedAmendment.Hold.toString()) {
+                    // It changes nothing the owner scheduled the entry by.
+                    after.nextAttemptAt.assert().isEqualTo(ParkedAggregate.NEVER)
+                    return@forEach
+                }
                 // Unscheduled by the write, so the owner's next scan reads it again.
                 after.nextAttemptAt.assert().describedAs(name).isNull()
                 ledger.due(subscription, listOf(after.partition), FAILED_AT).map { it.ref }.assert()
@@ -637,11 +642,12 @@ abstract class FailureLedgerSpec {
         ledger.parked(another, ref("a")).assert().isEqualTo(entry(ref("a"), 1, subscription = another))
     }
 
-    /** One of each amendment an operator makes, applied whatever the entry's revision. */
+    /** One of each amendment an operator makes, and a worker's hold, applied whatever the entry's revision. */
     private fun operatorAmendments(): List<ParkedAmendment> = listOf(
         ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE),
         ParkedAmendment.ApplyRetrySpec(SPEC),
         ParkedAmendment.Request(LedgerRequest.RETRY),
+        ParkedAmendment.Hold,
     )
 
     /** One of each amendment that acts on what its caller read, read at [revision]. */

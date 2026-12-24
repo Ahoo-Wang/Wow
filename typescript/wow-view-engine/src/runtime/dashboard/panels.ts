@@ -33,7 +33,7 @@ import type {
 import { clickOf, panelTab, type FilterReach } from '../../dashboard/index.js';
 import type { PanelGrouping } from './grouping.js';
 import type { PanelChild } from './children.js';
-import { drawnResultIssues } from '../execute.js';
+import { drawnIssues } from '../drawnIssues.js';
 import type { DataViewRuntime } from '../viewRuntime.js';
 import type { ViewRuntime } from '../viewRuntimeTypes.js';
 
@@ -204,21 +204,16 @@ export function panelIssues(
   runtime: DataViewRuntime,
 ): Issue[] {
   const snapshot = runtime.getSnapshot();
-  // What its own config says beside running: a warning, and a note — the
-  // chart it cannot draw for this shape, drawn as its table (`chart.as-table`),
-  // or a presence note (`filter.presence.empty-is-missing`) — which a panel
-  // would otherwise show without a word, as the workbench never does. Any
-  // warning or note the dashboard already reported in `own` is not repeated.
-  const caveats = snapshot.issues.filter(
+  // What its own config and drawn result say beside running (`drawnIssues`,
+  // #10820): warnings and notes — including `chart.as-table` judged over the
+  // result on screen rather than an unapplied draft — less what the board
+  // already reported in `own`.
+  const caveats = drawnIssues(snapshot).filter(
     found =>
       (found.severity === 'note' || found.severity === 'warning') &&
       notOwned(own, found),
   );
-  return [
-    ...own,
-    ...atPanel(index, caveats),
-    ...atPanel(index, drawnResultIssues(snapshot)),
-  ];
+  return [...own, ...atPanel(index, caveats)];
 }
 
 /**

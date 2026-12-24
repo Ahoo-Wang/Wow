@@ -1104,10 +1104,15 @@ describe('dashboard view_inspect batch panel summaries, editability, malformed g
     });
     const summariesObj = recSummary.summaries as Record<string, ToolJsonObject>;
     expect(summariesObj).toEqual({
-      amount: { function: AggregationFunction.SUM, value: 350 },
+      amount: {
+        function: AggregationFunction.SUM,
+        value: 350,
+        scope: 'total',
+      },
       secretAmount: {
         function: AggregationFunction.SUM,
         value: REDACTED_VALUE,
+        scope: 'total',
       },
     });
     const sampleRows = recSummary.sampleRows as ToolJsonObject[];
@@ -1180,7 +1185,7 @@ describe('dashboard view_inspect batch panel summaries, editability, malformed g
     expect(opOut.editable).toBe(false);
     expect(opOut.allowedDraftActions).toEqual([]);
 
-    // 3. Budget shrink steps trim sampleRows/topRows first, then dataSummary under tight byte limits
+    // 3. Budget shrink steps trim the lists of a dataSummary first, then the dataSummary under tight byte limits
     const tightTools = createViewEngineTools({
       registry,
       profile: 'analyst',

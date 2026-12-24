@@ -56,8 +56,6 @@ export interface CommandModel {
   /** Its former names, which a request may name it by. */
   readonly aliases: readonly string[];
   readonly method: string;
-  /** Its routes, as the Manifest lists them: the client sends it by them. */
-  readonly routes: readonly Route[];
   /** Its route by id, and its route without one. */
   readonly byIdPath?: { readonly path: string };
   readonly unaddressedPath?: { readonly path: string };
@@ -120,8 +118,6 @@ export interface LifecycleModel {
   /** The `LifecycleCommands` member. */
   readonly member: string;
   readonly method: string;
-  /** Its routes, as the Manifest lists them. */
-  readonly routes: readonly Route[];
   /**
    * Of an aggregate whose id is its owner's, the method that sends it by no id
    * to the caller's own aggregate (`deleteAggregateOwn`).
@@ -173,7 +169,6 @@ export interface AggregateModel {
      * a rename (`@Alias`): each former name, qualified as `wireName` is.
      */
     readonly formerWireNames: readonly string[];
-    readonly revision: number;
     readonly type: string;
     /** The named types `type` refers to (including through an inlined parameterized schema). */
     readonly references: readonly string[];
@@ -232,8 +227,6 @@ export interface ContextModel {
   readonly description?: string;
   /** The type-name prefix: `EshopCatalog`. */
   readonly typeName: string;
-  /** The constant prefix: `ESHOP_CATALOG`. */
-  readonly constantName: string;
   readonly directory: string;
   readonly errors: readonly {
     readonly code: string;
@@ -254,7 +247,6 @@ export interface ContextModel {
 
 /** What a Manifest generates, decided before anything is written. */
 export interface ManifestModel {
-  readonly service?: string;
   /** The markers a reader must understand to read the Manifest, sorted; none when absent. */
   readonly requires?: readonly string[];
   readonly types: readonly TypeModel[];

@@ -278,12 +278,14 @@ class PostgresFailureLedger(
         ref: AggregateRef,
         partition: Int,
         parking: Long?,
+        revision: Long?,
     ): ParkedAggregate? =
         jdbc { connection ->
             connection.prepareStatement(tables.resolveIn).use { delete ->
                 delete.setKey(subscription, ref)
                 delete.setInt(KEY_COLUMNS + 1, partition)
                 delete.setNullableLong(KEY_COLUMNS + 2, parking)
+                delete.setNullableLong(KEY_COLUMNS + 3, revision)
                 delete.executeQuery().use { rows -> if (rows.next()) entryOf(rows) else null }
             }
         }
@@ -352,6 +354,8 @@ class PostgresFailureLedger(
             setLong(KEY_COLUMNS + 1, amendment.revision)
             setNullableLong(KEY_COLUMNS + 2, amendment.failedAt)
         }
+
+        ParkedAmendment.Hold -> tables.hold to { setKey(subscription, ref) }
 
         is ParkedAmendment.Restate -> tables.restate to {
             setString(1, amendment.reason)

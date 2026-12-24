@@ -347,14 +347,20 @@ function walk(directory: string): string[] {
   });
 }
 
+const parsedSources = new Map<string, ts.SourceFile>();
 function parse(path: string): ts.SourceFile {
-  return ts.createSourceFile(
-    path,
-    readFileSync(path, 'utf8'),
-    ts.ScriptTarget.Latest,
-    true,
-    path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  );
+  let cached = parsedSources.get(path);
+  if (!cached) {
+    cached = ts.createSourceFile(
+      path,
+      readFileSync(path, 'utf8'),
+      ts.ScriptTarget.Latest,
+      true,
+      path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
+    parsedSources.set(path, cached);
+  }
+  return cached;
 }
 
 /** The source file a relative module specifier names, `.js` read as `.ts`. */
@@ -1204,6 +1210,12 @@ describe('architecture', () => {
 
       for (const file of files) {
         const source = parse(file.path);
+        if (
+          !source.text.includes('void') ||
+          (!source.text.includes('useMemo') &&
+            !source.text.includes('useCallback'))
+        )
+          continue;
         const scanMemoBody = (
           node: ts.Node,
           depRoots: ReadonlySet<string>,

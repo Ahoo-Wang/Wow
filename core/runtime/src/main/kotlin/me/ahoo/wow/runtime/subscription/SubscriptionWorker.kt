@@ -61,8 +61,8 @@ import kotlin.random.Random
  * A handler that fails is retried, then parks its aggregate; one that fails with a [HandlingRejectedException], a
  * business outcome, or with an unrecoverable failure, parks it at once (the latter marked
  * [Recoverable.UNRECOVERABLE], so the parked retries leave it to an operator). A systemic failure pauses the partition
- * instead ([PartitionPause]): no aggregate is charged or parked until a handling succeeds, and the
- * ledger is not written meanwhile.
+ * instead ([PartitionPause]): no aggregate is charged or parked until a handling succeeds, and the ledger is told
+ * nothing meanwhile but of what a parked aggregate holds back ([ParkWrites.holds], [ParkWrites.putBack]).
  *
  * The [source] is the context's log or another context's topic. A park records where the entry lies
  * in a topic ([EntrySource.sourcePosition]), since a topic is not read by aggregate: a retry re-scans from there,
@@ -73,8 +73,7 @@ import kotlin.random.Random
  * entry above the version after the last one seen parks its aggregate at the missing version ([VersionGaps]).
  *
  * An aggregate's entries are compared by their ordinal ([EntrySource.ordinalOf]): their version, or, in a topic of
- * commands or receipts, whose entries commit nothing, their offset. Parking, copies and
- * retries go by it.
+ * commands or receipts, whose entries commit nothing, their offset. Parking, copies and retries go by it.
  *
  * Each handling of an entry, its retries included, is observed by `observer`, in the trace the entry
  * carries ([me.ahoo.wow.spi.log.Transport.trace]): what the handler does goes on in that trace.
@@ -203,7 +202,7 @@ internal class SubscriptionWorker(
     /** Its lane whose attempt has run longest at [now] ([System.nanoTime]), with how long; null while none runs. */
     fun oldestAttempt(now: Long): Pair<AggregateLanes.Lane<LaneItem>, Long>? = queued.oldestAttempt(now)
 
-    /** What the worker writes to the ledger: a park, and a retry's repark or resolution. */
+    /** What the worker writes to the ledger: a park, a retry's repark or resolution, and that it holds entries back. */
     internal val writes = ParkWrites(
         subscription.id,
         partition,
@@ -235,7 +234,10 @@ internal class SubscriptionWorker(
     private val parkedAt = recentlySeen<Pair<Pair<Int, Long?>, Long>>()
 
     /** Parked recovery, retries, skips, and resolved-elsewhere replays under this worker's monitor. */
-    private val parkCoordinator = WorkerParkCoordinator(this)
+    internal val parkCoordinator = WorkerParkCoordinator(this)
+
+    /** The entries held back behind a parking, until the ledger was told of them. */
+    internal val heldEntries = HeldEntries(this)
 
     /** The retries of parked aggregates in their lanes, on the park state under this worker's monitor. */
     private val retryRun = ParkedRetryRun(
@@ -251,6 +253,7 @@ internal class SubscriptionWorker(
         parkCoordinator::drainRetriedLocked,
         parkCoordinator::signalSkipped,
         ::rememberRetried,
+        heldEntries,
         parking,
         this,
     )
@@ -392,11 +395,15 @@ internal class SubscriptionWorker(
                 pending.addLast(slot)
                 outstanding.set(pending.size)
                 val gap = gapOf(entry)
-                val skipped = gap == null && (!takes || skippedOnAdmit(entry) || passesOverLive(entry))
-                if (skipped) {
-                    completeLocked(slot)
-                } else {
-                    dispatchAction = enqueueLocked(entry.stream.ref, LaneItem.Live(entry, slot, gap), false)
+                // A copy of what a retry handled is never held back: that retry may wait for it to complete (#8967).
+                val passes = !takes || passesOverLive(entry) ||
+                    parking.retriedCopy(entry.stream.ref, source.ordinalOf(entry))
+                val held = gap == null && !passes && parkedAt(entry)
+                val skipped = gap == null && (passes || held)
+                when {
+                    held -> heldEntries.addLocked(LaneItem.Live(entry, slot))
+                    skipped -> completeLocked(slot)
+                    else -> dispatchAction = enqueueLocked(entry.stream.ref, LaneItem.Live(entry, slot, gap), false)
                 }
                 skipped
             }
@@ -420,10 +427,6 @@ internal class SubscriptionWorker(
     /** Whether [entry], read live, is imported history a saga or a reactor passes over: a peer's, or its log's. */
     private fun passesOverLive(entry: SourcedEntry): Boolean =
         passesOver(entry) || actsOnEntries && entry.position.sequence <= importedThrough
-
-    /** A parked aggregate's entries from its parked one on, and copies of what a retry handled, are skipped. */
-    private fun skippedOnAdmit(entry: SourcedEntry): Boolean =
-        parkedAt(entry) || parking.retriedCopy(entry.stream.ref, source.ordinalOf(entry))
 
     /** Called under the monitor: whether [entry]'s aggregate is parked at or before it. */
     private fun parkedAt(entry: SourcedEntry): Boolean = parking.holds(entry.stream.ref, source.ordinalOf(entry))

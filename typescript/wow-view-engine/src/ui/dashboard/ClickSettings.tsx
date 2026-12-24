@@ -145,9 +145,15 @@ function ClickForm({
   // What the panel groups by — its view's dimensions, as it runs here —
   // and the board filters a press can set through them.
   const { groups } = pressableGroups(panel.runtime?.getSnapshot().applied);
+  const timeZone = panel.runtime?.environment.timeZone;
   const choices =
     panel.panel.kind === 'view'
-      ? crossFilterChoices(dashboard.filterFields, panel.panel, groups)
+      ? crossFilterChoices(
+          dashboard.filterFields,
+          panel.panel,
+          groups,
+          timeZone,
+        )
       : [];
 
   // Every choice the form holds, the ones not picked kept (`ClickDraft`).
@@ -182,6 +188,7 @@ function ClickForm({
         groups,
         fields: panel.runtime?.fields ?? null,
         own: dashboard.filterFields,
+        timeZone,
       },
       isViewPanel(panel.panel) && isPlainObject(panel.panel.click)
         ? panel.panel.click

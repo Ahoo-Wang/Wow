@@ -32,6 +32,7 @@ import {
   type ViewInstance,
   type ViewRuntime,
 } from '../src/index.js';
+import { drawnAnalysis } from '../src/analysis/drawnChart.js';
 import { AUTO_APPLY_DELAY_MS } from '../src/runtime/autoApply.js';
 import {
   useAnalysisEditor,
@@ -901,6 +902,184 @@ describe('replacing a funnel stage dimension', () => {
       { wh: 'BJ', orders: 3 },
     ]);
     expect(projected.chart).toEqual({ type: 'funnel', stages: [] });
+  });
+
+  it('keeps a calendar drawn over daily rows when the draft changes the same alias to month before Apply (#10782)', async () => {
+    const def = dailyOrdersDefinition();
+    const source = testSource();
+    const engine = new ViewEngine({
+      resources: resourcesOf([def], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'cal-day',
+            definitionId: def.id,
+            title: 'Orders by day',
+            scope: 'personal',
+            revision: '1',
+            config: analysisConfig({
+              layout: 'chart',
+              groups: [
+                {
+                  alias: 'day',
+                  field: 'createdAt',
+                  type: AggregationGroupType.DATE_HISTOGRAM,
+                  unit: AggregationDateUnit.DAY,
+                },
+              ],
+              metrics: [{ type: AggregationMetricType.COUNT, alias: 'orders' }],
+              chart: {
+                type: 'calendar',
+                calendar: { date: 'day', value: 'orders' },
+              },
+            }),
+          },
+        ],
+      }),
+      environment: testEnvironment().environment,
+    });
+    const runtime = (await engine.open(
+      'cal-day',
+    )) as ViewRuntime<AnalysisViewConfig>;
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+
+    const { result } = renderHook(() => {
+      const state = useViewRuntime(runtime);
+      const analysis = useAnalysisEditor(runtime);
+      const view = useAnalysisResult(runtime, {
+        analysis,
+        workbench: { state, canDrill: false, drill: vi.fn(), follow: vi.fn() },
+      });
+      return { state, analysis, view };
+    });
+
+    expect(result.current.view.chart).toEqual({
+      type: 'calendar',
+      calendar: { date: 'day', value: 'orders' },
+    });
+
+    // Change the dimension from day to month in place, keeping alias 'day'.
+    act(() => {
+      result.current.analysis.updateGroup(0, {
+        alias: 'day',
+        field: 'createdAt',
+        type: AggregationGroupType.DATE_HISTOGRAM,
+        unit: AggregationDateUnit.MONTH,
+      });
+    });
+
+    // Draft's own calendar cleared `date` because month doesn't fit a calendar,
+    // but the rows on screen still ran by day so both useAnalysisResult and
+    // drawnAnalysis keep `calendar.date === 'day'` until Apply.
+    expect(runtime.getSnapshot().draft.chart.calendar?.date).toBe('');
+    expect(result.current.view.chart).toEqual({
+      type: 'calendar',
+      calendar: { date: 'day', value: 'orders' },
+    });
+    expect(drawnAnalysis(runtime.getSnapshot())?.drawn.chart).toEqual({
+      type: 'calendar',
+      calendar: { date: 'day', value: 'orders' },
+    });
+    engine.dispose();
+  });
+
+  it('keeps a pie drawn over summed rows when the draft changes the same alias to avg before Apply (#10782)', async () => {
+    const base = ordersDefinition();
+    const def = ordersDefinition({
+      analysis: {
+        ...base.analysis!,
+        fields: base.analysis!.fields.map(field =>
+          field.field === 'amount'
+            ? {
+                ...field,
+                functions: [AggregationFunction.SUM, AggregationFunction.AVG],
+              }
+            : field,
+        ),
+      },
+    });
+    const source = testSource();
+    const engine = new ViewEngine({
+      resources: resourcesOf([def], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'pie-sum',
+            definitionId: def.id,
+            title: 'Amount by warehouse',
+            scope: 'personal',
+            revision: '1',
+            config: analysisConfig({
+              layout: 'chart',
+              groups: [
+                {
+                  alias: 'warehouse',
+                  field: 'warehouse',
+                  type: AggregationGroupType.TERMS,
+                },
+              ],
+              metrics: [
+                {
+                  type: AggregationMetricType.NUMERIC,
+                  function: AggregationFunction.SUM,
+                  expression: {
+                    type: AggregationExpressionType.FIELD,
+                    field: 'amount',
+                  },
+                  alias: 'total',
+                },
+              ],
+              chart: {
+                type: 'pie',
+                pie: { category: 'warehouse', value: 'total' },
+              },
+            }),
+          },
+        ],
+      }),
+      environment: testEnvironment().environment,
+    });
+    const runtime = (await engine.open(
+      'pie-sum',
+    )) as ViewRuntime<AnalysisViewConfig>;
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+
+    const { result } = renderHook(() => {
+      const state = useViewRuntime(runtime);
+      const analysis = useAnalysisEditor(runtime);
+      const view = useAnalysisResult(runtime, {
+        analysis,
+        workbench: { state, canDrill: false, drill: vi.fn(), follow: vi.fn() },
+      });
+      return { state, analysis, view };
+    });
+
+    act(() => {
+      result.current.analysis.updateMetric(0, {
+        type: AggregationMetricType.NUMERIC,
+        function: AggregationFunction.AVG,
+        expression: {
+          type: AggregationExpressionType.FIELD,
+          field: 'amount',
+        },
+        alias: 'total',
+      });
+    });
+
+    expect(runtime.getSnapshot().draft.chart.pie?.value).toBe('');
+    expect(result.current.view.chart).toEqual({
+      type: 'pie',
+      pie: { category: 'warehouse', value: 'total' },
+    });
+    expect(drawnAnalysis(runtime.getSnapshot())?.drawn.chart).toEqual({
+      type: 'pie',
+      pie: { category: 'warehouse', value: 'total' },
+    });
+    engine.dispose();
   });
 });
 

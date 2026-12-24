@@ -24,6 +24,7 @@
 
 import { StrictMode, useState } from 'react';
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -323,6 +324,98 @@ describe('NewAnalysisDialog', () => {
       expect(within(dialog).getByRole('alert').textContent).toContain(
         'Showing the result from before the conditions changed',
       ),
+    );
+  });
+
+  it('draws notes and result findings via drawnIssues, and withholds chart.as-table while stale bars stay on screen (#10820)', async () => {
+    const threeGroups = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields,
+        { name: 'channel', label: 'Channel', kind: 'string' },
+      ],
+      analysis: {
+        count: true,
+        fields: [
+          {
+            field: 'warehouse',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+          {
+            field: 'status',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+          {
+            field: 'channel',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+        ],
+      },
+    });
+    let fail = false;
+    const engine = engineOf(
+      [threeGroups],
+      testSource({
+        aggregate: async () => {
+          if (fail) throw new Error('query failed');
+          return {
+            rows: [
+              {
+                warehouse: 'CN',
+                status: 'PAID',
+                channel: 'web',
+                count: 3,
+              },
+            ],
+          };
+        },
+      }),
+    );
+    render(<Harness engine={engine} />);
+    const dialog = await screen.findByRole('dialog');
+    await named(dialog);
+
+    const runtime = engine.openRuntimes()[0];
+    if (runtime?.kind !== 'analysis') throw new Error('expected analysis');
+
+    // Add two more dimensions (3 total) while the next query fails: the old
+    // bars remain on screen, so `chart.as-table` must NOT be shown.
+    fail = true;
+    act(() => {
+      runtime.edit({
+        groups: [
+          {
+            alias: 'warehouse',
+            field: 'warehouse',
+            type: AggregationGroupType.TERMS,
+          },
+          {
+            alias: 'status',
+            field: 'status',
+            type: AggregationGroupType.TERMS,
+          },
+          {
+            alias: 'channel',
+            field: 'channel',
+            type: AggregationGroupType.TERMS,
+          },
+        ],
+      });
+      runtime.apply();
+    });
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toBeTruthy());
+    expect(within(dialog).queryByText(/shows as a table/i)).toBeNull();
+
+    // Once the 3-dimension query succeeds, the preview draws as a table and
+    // shows the `chart.as-table` note.
+    fail = false;
+    act(() => {
+      runtime.refresh();
+    });
+    await waitFor(() =>
+      expect(within(dialog).getByText(/shows as a table/i)).toBeTruthy(),
     );
   });
 });

@@ -205,6 +205,9 @@ class MongoFailureLedgerForwardCompatTest {
                 .contains(""""revision": 2""")
                 .doesNotContain("failed_at")
         }
+
+        // Sent for whatever a parked aggregate holds back, it is one command too, on whichever parking is there (#10760).
+        filterJson(ParkedAmendment.Hold).assert().doesNotContain("revision", "failed_at")
     }
 
     private fun ledgerWithKeyIndex(

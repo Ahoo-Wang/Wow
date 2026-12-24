@@ -21,10 +21,12 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.timer.TestClock
+import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
@@ -216,6 +218,27 @@ class ParkedRetriesBoundTest {
         reads.getValue("b").complete(Unit)
         eventually { "c" in handled && ledger.list(id).isEmpty() }
     }
+
+    @Test
+    fun `an entry whose parking is gone should wait for no permit, nor for the replay that does (#10760)`(): Unit =
+        runBlocking {
+            reads["a"] = CompletableDeferred()
+            reads["b"] = CompletableDeferred()
+            parked("a", "b", "c", due = false)
+            listOf("a", "b").forEach { ledger.amend(id, cart(it), ParkedAmendment.Request(LedgerRequest.RETRY)) }
+            eventually { openedReads.size == IN_FLIGHT }
+            ledger.resolveAnywhere(id, cart("c")).assert().isNotNull()
+
+            // The checkpoint passes it, parked again: the retries that hold the permits may wait for that (#8967).
+            val held = appender.append("c")
+            eventually { runtime.positions().single().watermark >= held }
+            ledger.parked(id, cart("c"))!!.fromVersion.assert().isEqualTo(1)
+            repeat(SCANS) { delay(5) }
+            ("c" in openedReads).assert().isFalse()
+
+            reads.values.forEach { it.complete(Unit) }
+            eventually { "c" in handled && ledger.list(id).isEmpty() }
+        }
 
     private companion object {
         const val NAME = "bounded"

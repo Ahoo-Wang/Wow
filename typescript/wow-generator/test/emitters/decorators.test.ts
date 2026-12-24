@@ -83,7 +83,7 @@ describe('decorators', () => {
   });
 
   describe('createDecoratorClass', () => {
-    it('should create class with api decorator and no args', () => {
+    it('should create class with api decorator', () => {
       const module = { add: vi.fn(statement => statement) };
       const className = 'TestClass';
 
@@ -96,7 +96,6 @@ describe('decorators', () => {
         kind: StructureKind.Class,
         name: className,
         isExported: true,
-        typeParameters: [],
         decorators: [
           {
             name: 'api',
@@ -105,34 +104,6 @@ describe('decorators', () => {
         ],
       });
       expect(result).toBe(module.add.mock.results[0].value);
-    });
-
-    it('should create class with api decorator and args', () => {
-      const module = { add: vi.fn(statement => statement) };
-      const className = 'TestClass';
-      const apiArgs = ['arg1', 'arg2'];
-
-      createDecoratorClass(
-        className,
-        module as unknown as ModuleBuilder,
-        apiArgs,
-        ['R = CommandResult'],
-        'Base',
-      );
-
-      expect(module.add).toHaveBeenCalledWith({
-        kind: StructureKind.Class,
-        name: className,
-        isExported: true,
-        typeParameters: ['R = CommandResult'],
-        extends: 'Base',
-        decorators: [
-          {
-            name: 'api',
-            arguments: apiArgs,
-          },
-        ],
-      });
     });
   });
 

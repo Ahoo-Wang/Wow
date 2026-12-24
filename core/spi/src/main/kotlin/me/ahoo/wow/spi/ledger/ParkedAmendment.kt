@@ -249,4 +249,12 @@ sealed interface ParkedAmendment {
             ): Restate = Restate(revision, reason, failedAt, retries, lastRetryAt, retrySpec, recoverable, parking)
         }
     }
+
+    /**
+     * Says that a worker holds back an entry behind the parking, whichever is there: it changes nothing but the
+     * entry's revision. A worker completes what it holds back, so that its checkpoint may pass it, only once this
+     * applied. A resolve at a revision read before then finds the parking changed ([FailureLedger.resolve]), so a retry
+     * reads the source again before it takes the parking off: the one other thing that remembers the entry (#10760).
+     */
+    data object Hold : ParkedAmendment
 }

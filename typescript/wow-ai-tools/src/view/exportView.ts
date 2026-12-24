@@ -106,6 +106,7 @@ async function buildFor(
     resolver,
     signal,
     deps.locale,
+    'user',
   );
 }
 

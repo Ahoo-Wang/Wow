@@ -43,6 +43,12 @@ import { listedTitleWithheld, safeViewTitle } from './withheldTitles.js';
 import { resolveText } from './text.js';
 import { unknownDefinition } from './unknownDefinition.js';
 
+export interface ShownPanel {
+  readonly id: string;
+  readonly title: string;
+  readonly definitionId?: string;
+}
+
 /** A saved view as a `view_manage` confirmation shows it and binds it. */
 export interface ShownView {
   readonly id: string;
@@ -78,7 +84,7 @@ export interface ManageEffect {
   readonly newTitle?: string;
   readonly audience?: ViewAudience;
   readonly board?: ShownView;
-  readonly panel?: { readonly id: string; readonly title: string };
+  readonly panel?: ShownPanel;
   readonly definition?: { readonly id: string; readonly title: string };
   readonly write?: ShownWrite;
   readonly resolution?: string;
@@ -212,7 +218,7 @@ async function addressedView(
 function panelOf(
   binding: DashboardSurfaceBinding,
   panelId: string,
-): Resolved<{ readonly id: string; readonly title: string }> {
+): Resolved<ShownPanel> {
   const panel = binding.runtime
     .getSnapshot()
     .draft.panels.find(found => found.id === panelId);
@@ -223,7 +229,17 @@ function panelOf(
       'Inspect dashboard panels via view_inspect(include: ["panels"]) to find the panelId.',
     );
   }
-  return { ok: true, value: { id: panel.id, title: panel.title ?? '' } };
+  const definitionId =
+    (isViewPanel(panel) ? panel.owned?.definitionId : undefined) ??
+    binding.runtime.panelRuntime(panelId)?.definition.id;
+  return {
+    ok: true,
+    value: {
+      id: panel.id,
+      title: panel.title ?? '',
+      ...(definitionId !== undefined ? { definitionId } : {}),
+    },
+  };
 }
 
 /** The saved view a board panel shows, as a copy of the panel copies it (`copyPanelView`). */

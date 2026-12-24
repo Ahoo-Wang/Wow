@@ -76,6 +76,28 @@ describe('RecordCards outside the rows', () => {
     expect(
       document.querySelector('[data-slot="record-cards-skeleton"]'),
     ).toBeNull();
+    expect(document.querySelector('[data-slot="record-empty"]')).toBeNull();
+  });
+
+  it('asks for a condition when the source requires one before running', () => {
+    const onEmptyAction = vi.fn();
+    cards(
+      { rows: [], hasResult: false, status: 'idle', filterRequired: true },
+      { emptyWayOut: 'add', onEmptyAction },
+    );
+    expect(screen.getByText('Add a condition first')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a condition' }));
+    expect(onEmptyAction).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    cards(
+      { rows: [], hasResult: false, status: 'idle', filterRequired: true },
+      { emptyWayOut: 'clear', onEmptyAction },
+    );
+    expect(screen.getByText('Add a condition first')).toBeDefined();
+    expect(
+      screen.queryByRole('button', { name: 'Add a condition' }),
+    ).toBeNull();
   });
 
   it('draws skeleton cards while the first result is on its way', () => {

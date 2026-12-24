@@ -62,7 +62,7 @@ export function validateInput(input: string): boolean {
   try {
     url = new URL(input);
   } catch {
-    // Not a URL: a file path, which parseOpenAPI reads.
+    // Not a URL: a file path, which loadDocument reads.
     return true;
   }
   // A Windows path such as C:\spec.json parses as a URL with scheme "c:".
