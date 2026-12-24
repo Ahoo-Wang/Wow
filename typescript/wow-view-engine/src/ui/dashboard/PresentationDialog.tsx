@@ -55,6 +55,7 @@ import {
   EmptyTitle,
 } from '../components/empty.js';
 import { DialogContent } from '../kit/popups.js';
+import { ErrorStrip } from '../kit/StatusStrip.js';
 import { AnalysisPanel } from './PanelBodies.js';
 import type { FinalFocus } from '../kit/focus.js';
 
@@ -276,14 +277,18 @@ function LookEditor({
   const [level, setLevel] = useState<VisualizationLevel>('picker');
   // The keyboard follows the level, as in the workbench's panel (A1).
   const focus = useVisualizationFocus(level);
+  const chartErrors = editor.issues.filter(
+    found => found.severity === 'error' && found.path[0] === 'chart',
+  );
 
   return (
     <div className="fve:relative fve:-mx-4 fve:flex fve:min-h-0 fve:flex-1 fve:flex-col fve:gap-4 fve:overflow-y-auto fve:px-4 fve:sm:flex-row">
       <section
         data-slot="panel-presentation-preview"
         aria-label={messages.label('label.panel.presentation.preview')}
-        className="fve:flex fve:h-80 fve:min-w-0 fve:flex-1 fve:flex-col fve:rounded-lg fve:border fve:p-3"
+        className="fve:flex fve:h-80 fve:min-w-0 fve:flex-1 fve:flex-col fve:gap-2 fve:rounded-lg fve:border fve:p-3"
       >
+        <ErrorStrip issues={chartErrors} />
         <AnalysisPanel runtime={runtime} />
       </section>
       <aside className="fve:flex-none fve:sm:w-72">

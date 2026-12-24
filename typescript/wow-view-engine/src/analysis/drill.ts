@@ -45,7 +45,7 @@ import { chartUnfit, fitCharts } from './fitCharts.js';
 import { drillFilter, joined } from './drillFilter.js';
 import { familyRules } from './familyRules.js';
 import { aliasOf, groupFacts, groupOfType } from './defaults.js';
-import { bucketRange } from './buckets.js';
+import { bucketRange, canReadTimeZone } from './buckets.js';
 import { allTaken, equal, noValue } from './drillValue.js';
 
 /*
@@ -301,6 +301,7 @@ export function bucketOf(
   const instant = readInstant(value);
   if (!instant) return null;
   const timeZone = group.timeZone ?? context.timeZone;
+  if (!canReadTimeZone(timeZone)) return null;
   const start = instant.wallClock
     ? Date.parse(
         resolveDateTimeRange(

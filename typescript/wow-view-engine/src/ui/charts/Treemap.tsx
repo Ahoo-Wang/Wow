@@ -11,13 +11,13 @@
  * limitations under the License.
  */
 
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 import type { TreemapData } from '../../analysis/index.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { chartNotes } from './ChartNotes.js';
+import { EChart } from './EChart.js';
 import type { FamilyProps } from './family.js';
 import { useChartMotion } from './motion.js';
 import type { ChartTheme } from './theme.js';
@@ -55,23 +55,6 @@ export function Treemap({
       ),
     [data, spec, label, column, locale, animate, pickable, highlight],
   );
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      ((click: ChartClick) => {
-        const id = (click as ChartClick & { data?: { id?: string } }).data?.id;
-        if (click.componentType !== 'series' || !id?.startsWith('t')) return;
-        const tile = drawnTiles(data, { spec, label, locale })[
-          Number(id.slice(1))
-        ];
-        if (!tile) return;
-        onPick(
-          tile.row,
-          pointAnchor(click.event?.event ?? { clientX: 0, clientY: 0 }),
-        );
-      }),
-    [onPick, data, spec, label, locale],
-  );
   // A group left out — not above zero, or with no number — leaves the
   // shares of the tiles drawn, as a cut does; each cause is said apart.
   const unmeasured = data.unmeasured ?? 0;
@@ -100,25 +83,15 @@ export function Treemap({
       name={name}
       className={className}
       option={option}
-      onClick={onClick}
+      onPick={onPick}
+      rowAt={click => {
+        const id = (click.data as { id?: string } | undefined)?.id;
+        return id?.startsWith('t')
+          ? drawnTiles(data, { spec, label, locale })[Number(id.slice(1))]?.row
+          : undefined;
+      }}
       notes={notes}
-      legend={
-        notes.length > 0
-          ? {
-              at: 'top',
-              node: (
-                <span
-                  data-slot="treemap-notes"
-                  className="fve:flex fve:flex-wrap fve:gap-x-3 fve:text-muted-foreground"
-                >
-                  {notes.map(note => (
-                    <span key={note}>{note}</span>
-                  ))}
-                </span>
-              ),
-            }
-          : undefined
-      }
+      legend={chartNotes(notes, 'treemap-notes')}
       data={{
         'data-chart': 'treemap',
         'data-marks': drawnTiles(data, { spec, label, locale }).length,

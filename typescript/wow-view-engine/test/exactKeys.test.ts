@@ -219,11 +219,12 @@ describe("a dataset's integers, a safe one a number and one past 2^53 its digits
       '9007199254740995',
     ]);
     expect(bodies[0]).toContain('"sort":[{"field":"id","direction":"DESC"}]');
-    // A safe integer grouped as any number is; one past 2^53, every digit.
+    // Both safe integers and exact int64 text past 2^53 are grouped alike on a
+    // numeric column (#9970), with every digit past 2^53 kept intact (#8975).
     expect(page.list.map(row => text(row.id))).toEqual([
-      '9007199254740993',
+      '9,007,199,254,740,993',
       '12,345',
-      '9007199254740995',
+      '9,007,199,254,740,995',
     ]);
     const rows = page.list.map(
       (data, index) => ({ key: String(index), data }) as RecordRow,

@@ -512,7 +512,7 @@ export type IssuePath = (string | number)[];
 | `record.sort.not-sortable` | 「{field}」不能用来排序。 |
 | `record.sort.parallel-arrays` | 数据源不能同时按 {fields} 排序：只留其中一个。 |
 | `record.sort.reference-label` | 「{field}」显示名称、存的是 id，服务端只能按 id 排序。把名称冗余进读模型（例如 customerName），按那个字段排序。 |
-| `record.sort.too-many` | 游标视图最多按 {max} 个字段排序。 |
+| `record.sort.too-many` | 视图最多按 {max} 个字段排序。 |
 | `record.summaries.invalid` | 汇总设置无法读取。 |
 | `record.summary.duplicate` | 「{field}」的{fn}汇总列了两次。 |
 | `record.summary.unsupported` | 「{field}」不提供{fn}汇总。 |
@@ -656,7 +656,7 @@ export type IssuePath = (string | number)[];
 | `view.write.storage` | 这个浏览器没能把这次修改存下来（存储已满或被禁用）。 |
 | `view.write.unavailable` | 无法连接服务端。 |
 | `view.write.unavailable.server` | 服务端暂时无法处理这次写入：{reason} |
-| `view.write.unknown-pending` | 上一次 {action} 还没有确认。先重试或搁置它，再写下一次。 |
+| `view.write.unknown-pending` | 上一次 {action} 还没有确认。先重试或放弃它，再写下一次。 |
 | `view.write.unsupported` | 服务端未提供视图存储。 |
 
 :::

@@ -15,6 +15,7 @@ import { useEffect, useRef, type ReactElement, type RefObject } from 'react';
 import { carriedBeside } from '../../analysis/askedBeside.js';
 import { draftGap, movingWindow } from '../../analysis/derived.js';
 import { yearAgoGap } from '../../analysis/serverLines.js';
+import type { OptionsTab } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import { WindowFunctions } from '../../model/index.js';
 import type { AnalysisResultController } from '../../react/index.js';
@@ -108,6 +109,8 @@ interface VisualizationPanelProps {
   windows?: readonly string[];
   /** The source's declared `maxMetrics` limit, when present. */
   maxMetrics?: number;
+  /** Tab requested by an outside action (e.g. status strip opening axes). */
+  requestedTab?: { tab: OptionsTab; token: number };
 }
 
 /**
@@ -135,6 +138,7 @@ export function visualizationPanel({
   backLabel,
   windows = NO_WINDOWS,
   maxMetrics,
+  requestedTab,
 }: VisualizationPanelProps): ReactElement | null {
   const question = result.question;
   if (level === 'picker')
@@ -202,6 +206,7 @@ export function visualizationPanel({
             }
           : {})}
         {...(result.chartData ? { data: result.chartData } : {})}
+        {...(requestedTab ? { requestedTab } : {})}
       />
     );
   }

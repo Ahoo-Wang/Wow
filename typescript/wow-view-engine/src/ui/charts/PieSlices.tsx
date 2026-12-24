@@ -13,14 +13,13 @@
 
 import { useCallback, useMemo } from 'react';
 import { valueLabelsOn, type PieData } from '../../analysis/index.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { formatShare } from './axis.js';
 import { ChartLegend } from './ChartLegend.js';
 import { chartNotes } from './ChartNotes.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { EChart } from './EChart.js';
 import { faded, type Lit } from './highlight.js';
 import type { FamilyProps } from './family.js';
 import { legendAt } from './legend.js';
@@ -164,28 +163,6 @@ export function PieSlices({
       ),
     [data, spec, label, locale, other, seriesName],
   );
-  // The merged remainder is not a group of the result: it stands for
-  // several, and no one condition selects them.
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      ((click: ChartClick) => {
-        const slice = data.slices[click.dataIndex];
-        const category = spec?.pie?.category;
-        if (
-          click.componentType !== 'series' ||
-          !slice ||
-          slice.other === true ||
-          category === undefined
-        )
-          return;
-        onPick(
-          { [category]: slice.category },
-          pointAnchor(click.event?.event ?? { clientX: 0, clientY: 0 }),
-        );
-      }),
-    [onPick, data, spec],
-  );
   const listed = legendAt(spec?.legend, true, 'right');
   const measure = column(measured);
   // The shares are of the slices drawn when rows were cut or groups left
@@ -215,7 +192,15 @@ export function PieSlices({
       className={className}
       option={option}
       adapt={adapt}
-      onClick={onClick}
+      onPick={onPick}
+      rowAt={click => {
+        const slice = data.slices[click.dataIndex];
+        // The merged remainder is not a group of the result: it stands for
+        // several, and no one condition selects them.
+        return slice && slice.other !== true && category !== undefined
+          ? { [category]: slice.category }
+          : undefined;
+      }}
       hug={hug}
       legendEntries={listed ? entries : undefined}
       // The picture has no lead: what it says is among its notes.

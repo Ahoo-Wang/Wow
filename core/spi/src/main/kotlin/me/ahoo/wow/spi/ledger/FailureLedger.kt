@@ -134,6 +134,8 @@ interface FailureLedger {
      * - **A cross-context rejection that finds its source aggregate parked** (#8834), on whichever node reads it: it
      *   parks the aggregate anew in the entry's place, the same partition, version and position at a later failure
      *   time, naming the parking it replaces ([parking]), so a retry that ran from that parking leaves it standing.
+     * - **An operator's retry or skip of a target's parked timers** that finds another one parked meanwhile: the entry
+     *   goes over to that timer, at a later failure time (#10898).
      *
      * Fenced by the partition, not by the revision: a worker whose retry ends after the entry was re-homed writes
      * nothing (the entry is no longer in [from]), while an operator's change during the retry, which does not move the
@@ -196,9 +198,9 @@ interface FailureLedger {
      * again. Which of the two happened is the caller's to publish; the ledger only holds what is still parked.
      *
      * It removes the entry wherever it is parked, for the callers that act on the ledger without a worker of the
-     * aggregate's partition: the timers' parked entries, the skips of a context's maintenance, and the import of 9.x
-     * compensations. A subscription's parked aggregate is resolved by the worker of its partition ([resolve]), an
-     * operator's skip included, which another node leaves to that worker as a request.
+     * aggregate's partition: the skips of a context's maintenance, and the import of 9.x compensations. A
+     * subscription's parked aggregate is resolved by the worker of its partition ([resolve]), an operator's skip
+     * included, which another node leaves to that worker as a request.
      *
      * The resolve is told apart by [parking], when the parking it was made for failed (the entry's
      * [ParkedAggregate.failedAt], as the caller holds it): the ledger removes the entry only while the entry it holds
@@ -228,7 +230,9 @@ interface FailureLedger {
      *
      * With [revision], the one its caller read, the ledger removes the entry only while it is still at it, in the same
      * write too: a retry names the revision it read before it last read the source, so an entry another worker held
-     * back behind the parking since ([ParkedAmendment.Hold]) is never left with no parking (#10760).
+     * back behind the parking since ([ParkedAmendment.Hold]) is never left with no parking (#10760). An
+     * operator's retry or skip of a target's parked timers names the one it read before it last read those, so a timer
+     * parked since keeps its entry (#10898).
      *
      * @return the removed entry, or null when the aggregate is not parked in [partition], or is parked at another time
      * than [parking], or at another revision than [revision].

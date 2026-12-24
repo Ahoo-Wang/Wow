@@ -14,8 +14,11 @@
 package me.ahoo.wow.runtime.timer
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -24,11 +27,14 @@ import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -167,6 +173,71 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         status("pay").status.assert().isEqualTo(TimerStatus.PARKED)
         parkedAt().assert().isEqualTo(f2)
     }
+
+    /** How the operator is left without the answer of a resolve that reached the ledger, and what the next calls meet. */
+    enum class Lost { BROKEN_CONNECTION, CALLER_GONE, OUTAGE }
+
+    @ParameterizedTest
+    @EnumSource(Lost::class)
+    fun `#10898 a timer parked while a skip runs keeps its entry though the answer of its resolve is lost`(lost: Lost) =
+        runTimerTest {
+            val atResolve = CompletableDeferred<Unit>()
+            val proceed = CompletableDeferred<Unit>()
+            var broken = true
+            var down = false
+            val losing = object : FailureLedger by ledger {
+                override suspend fun resolve(
+                    subscription: SubscriptionId,
+                    ref: AggregateRef,
+                    partition: Int,
+                    parking: Long?,
+                    revision: Long?,
+                ): ParkedAggregate? {
+                    val resolved = withContext(NonCancellable) {
+                        atResolve.complete(Unit)
+                        proceed.await()
+                        ledger.resolve(subscription, ref, partition, parking, revision)
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (!broken) return resolved
+                    down = lost == Lost.OUTAGE
+                    error("The connection broke.")
+                }
+
+                override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                    if (down) error("The ledger is down.") else ledger.parked(subscription, ref)
+            }
+            val timers = object : TimerStore by store {
+                override suspend fun parked(target: AggregateRef): List<Timer> =
+                    if (down) error("The store is down.") else store.parked(target)
+            }
+            answers["pay"] = IllegalStateException("down")
+            store.put(timer("pay"))
+            val runner = TimerRunner(SHOP, timers, losing, firer, loop(maxAttempts = 1)).also { runners += it }
+            runner.startPartition(0)
+            awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+            val f1 = parkedAt()!!
+            val skipping = async { runCatching { runner.skip(order("o-1"), f1) } }
+            withTimeout(10.seconds) { atResolve.await() }
+
+            // Another timer of the target parked before that resolve, whose entry stands for it as well.
+            answers["other"] = IllegalStateException("down")
+            store.put(timer("other"))
+            awaitUntil { status("other").status == TimerStatus.PARKED }
+            if (lost == Lost.CALLER_GONE) skipping.cancel()
+            proceed.complete(Unit)
+            skipping.join()
+            broken = false
+            down = false
+
+            status("pay").outcome.assert().isEqualTo(TimerOutcomes.SKIPPED)
+            store.parked(order("o-1")).map { it.key }.assert().containsExactly("other")
+            // Asked again, the operator finds it.
+            val left = checkNotNull(parkedAt())
+            runner.skip(order("o-1"), left).assert().isEqualTo(1)
+            status("other").outcome.assert().isEqualTo(TimerOutcomes.SKIPPED)
+            parkedAt().assert().isNull()
+        }
 
     @Test
     fun `a fenced timer retry is stale when replaced before running and not parked when resolved (#8996)`(): Unit =

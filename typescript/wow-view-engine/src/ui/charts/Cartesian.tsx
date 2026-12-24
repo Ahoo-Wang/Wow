@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useMemo, type ReactNode } from 'react';
+import { useCallback, useMemo } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import {
   valueLabelsOn,
@@ -40,7 +40,8 @@ import { axesOutside, zeroBasedAxes } from './cartesianBounds.js';
 import { missingParts } from './cartesianStacks.js';
 import { zooms, type ZoomWindow } from './cartesianZoom.js';
 import { ChartLegend } from './ChartLegend.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { ChartNotes } from './ChartNotes.js';
+import { EChart } from './EChart.js';
 import { faded, type Lit } from './highlight.js';
 import type { FamilyProps } from './family.js';
 import { legendAt } from './legend.js';
@@ -248,33 +249,6 @@ export function Cartesian({
   const listed = legendAt(spec?.legend, legend.length > 1);
   // A note has somewhere to stand even with no legend: above the plot.
   const at = listed ?? (notes.length > 0 ? 'top' : undefined);
-  // The group a bar stands for: its category, and the split value when the
-  // series is one — named by the aliases the spec put on the axes, which is
-  // what the kernel reads a row by.
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      ((click: ChartClick) => {
-        const entry = drawn.series[click.seriesIndex ?? -1];
-        const point = data.points[click.dataIndex];
-        const cartesian = spec?.cartesian;
-        // The folded 「其他」 is several groups, which no one condition
-        // selects: it is read, never followed up (D33 Q56).
-        if (
-          click.componentType !== 'series' ||
-          !entry ||
-          entry.other === true ||
-          !point ||
-          !cartesian
-        )
-          return;
-        onPick(
-          groupOf(cartesian, point.x, entry.value),
-          pointAnchor(click.event?.event ?? { clientX: 0, clientY: 0 }),
-        );
-      }),
-    [onPick, data, drawn, spec],
-  );
   // A finished brush, as the span of groups it covers: its first and last
   // bucket that is a time at all — the bucket of records with no value
   // stands at the axis's end and is no part of a stretch of time.
@@ -311,7 +285,17 @@ export function Cartesian({
       className={className}
       option={option}
       adapt={adapt}
-      onClick={onClick}
+      onPick={onPick}
+      rowAt={click => {
+        const entry = drawn.series[click.seriesIndex ?? -1];
+        const point = data.points[click.dataIndex];
+        const cartesian = spec?.cartesian;
+        // The folded 「其他」 is several groups, which no one condition
+        // selects: it is read, never followed up (D33 Q56).
+        return entry && entry.other !== true && point && cartesian
+          ? groupOf(cartesian, point.x, entry.value)
+          : undefined;
+      }}
       onBrush={onBrush || undefined}
       zoomFor={zoomFor ?? data}
       legendEntries={listed ? legend : undefined}
@@ -349,34 +333,6 @@ export function Cartesian({
           : undefined,
       }}
     />
-  );
-}
-
-/**
- * What a chart says about what it did not draw, above its legend: one quiet
- * line a reason (`gapNotes`). Without notes, the legend as it is.
- */
-function ChartNotes({
-  notes,
-  children,
-}: {
-  notes: readonly string[];
-  children: ReactNode;
-}) {
-  if (notes.length === 0) return children;
-  return (
-    <div className="fve:flex fve:min-w-0 fve:flex-col fve:gap-1">
-      {notes.map(note => (
-        <p
-          key={note}
-          data-slot="chart-gap-note"
-          className="fve:text-muted-foreground"
-        >
-          {note}
-        </p>
-      ))}
-      {children}
-    </div>
   );
 }
 

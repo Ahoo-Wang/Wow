@@ -12,13 +12,13 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import { isViewPanel } from '@ahoo-wang/wow-view-engine/spi';
-import { isNamedError } from '@ahoo-wang/wow-view-engine/spi';
+import { isNamedError, isViewPanel } from '@ahoo-wang/wow-view-engine/spi';
 import {
   isSystemInstanceId,
+  type ViewConfig,
+  type ViewEngine,
   type ViewInstanceSummary,
 } from '@ahoo-wang/wow-view-engine';
-import type { ViewConfig, ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type {
   DashboardSurfaceBinding,
   SurfaceRegistrationEntry,
@@ -65,7 +65,7 @@ const SURFACE_HINT =
 function shown(
   summary: Pick<
     ViewInstanceSummary,
-    'id' | 'title' | 'scope' | 'definitionId' | 'revision'
+    'id' | 'title' | 'scope' | 'definitionId' | 'revision' | 'stored'
   >,
   engine: ViewEngine,
   config: ViewConfig | undefined,
@@ -80,12 +80,11 @@ function shown(
     );
   return {
     id: summary.id,
-    // Judged as words, passed on as written: a text key stays a key, for
-    // the reader's own words to say.
     title: withheld ? (definition.title as string) : summary.title,
     scope: summary.scope,
     definitionId: summary.definitionId,
     revision: summary.revision,
+    ...(summary.stored ? { stored: true } : {}),
   };
 }
 

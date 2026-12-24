@@ -254,7 +254,7 @@ export const viewZhCN = {
   'view.write.caller-changed': '发出之前登录的人变了，所以什么都没有写入。',
   'view.write.in-flight': '这个视图正在保存，等它结束。',
   'view.write.unknown-pending':
-    '上一次 {action} 还没有确认。先重试或搁置它，再写下一次。',
+    '上一次 {action} 还没有确认。先重试或放弃它，再写下一次。',
   'view.write.conflict-pending':
     '你上一次 {action} 之后，别人保存了这个视图。先处理它，再试一次。',
   'view.write.rejected-pending':
