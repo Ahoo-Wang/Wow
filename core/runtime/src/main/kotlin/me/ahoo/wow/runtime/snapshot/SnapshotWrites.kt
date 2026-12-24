@@ -18,7 +18,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.runtime.subscription.LeaderBatches
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -56,7 +55,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   writers of one store (a backfill beside the store's subscription, two owners during a hand-over) can still meet:
  *   the version guard then ends the earlier version `Refused` whichever lands first.
  * - **Written before it returns**: a save returns, or fails, only once the write that covers it did, so the handler
- *   returns, and its entry is signalled and checkpointed, only after its snapshot is in the store.
+ *   returns, and its entry is signalled and checkpointed, only after its snapshot is in the store, and after its
+ *   table is marked rebuilding when the write left a snapshot to a rebuild ([tableMarks]).
  * - **Alone when nothing covers it**: a batch may be durable only with the checkpoint saved after it
  *   ([me.ahoo.wow.spi.store.CoveredSnapshots]). A save no checkpoint comes after, a parked aggregate's retry's, asks to
  *   be saved alone: with [SnapshotStore.save], which waits for its own durability, and never in a batch's call.
@@ -82,6 +82,9 @@ internal class SnapshotWrites(
     init {
         require(maxBatch >= 1) { "A snapshot write batch holds at least one snapshot." }
     }
+
+    /** The marks of the tables for what the writes leave to a rebuild, each made before its writes end. */
+    val tableMarks = SnapshotTableMarks(store)
 
     private val counted = SnapshotWriteCounts()
 
@@ -170,7 +173,7 @@ internal class SnapshotWrites(
         try {
             val savedOutcomes = savedEach(writes, call?.marks)
             call?.marks?.returned()
-            val outcomes = markRebuildingForRefused(writes, savedOutcomes)
+            val outcomes = tableMarks.after(writes, savedOutcomes)
             for (index in writes.indices) {
                 writes[index].end(outcomes[index])
             }
@@ -221,48 +224,6 @@ internal class SnapshotWrites(
         if (writes.size > 1) alone(writes) else listOf(SnapshotSaveOutcome.Failed(failure))
     } catch (failure: Throwable) {
         writes.map { SnapshotSaveOutcome.Failed(failure) }
-    }
-
-    /**
-     * When a save was refused by a store with a rebuild control plane ([SnapshotStore.rebuilds]), checks each refused
-     * aggregate type's claimed state revision and marks its table rebuilding if it is claimed at a higher revision
-     * than the refused snapshot (#8938). Runs before ending the writes so the subscription advances its checkpoint
-     * only once the rebuild mark is durable: if this older node crashes after the store refused the save and marked
-     * the snapshot stale, either the mark is already durable or the next owner replays the entry from the unadvanced
-     * checkpoint. A failure to read or mark a table fails only the refused writes of that type.
-     */
-    @Suppress("TooGenericExceptionCaught") // Any store failure reading/marking the table fails those refused writes.
-    private suspend fun markRebuildingForRefused(
-        writes: List<Write>,
-        outcomes: List<SnapshotSaveOutcome>,
-    ): List<SnapshotSaveOutcome> {
-        val rebuilds = store.rebuilds ?: return outcomes
-        if (outcomes.none { it === SnapshotSaveOutcome.Refused }) return outcomes
-        val refusedRevisions = LinkedHashMap<AggregateType, Int>()
-        writes.forEachIndexed { index, write ->
-            if (outcomes[index] === SnapshotSaveOutcome.Refused) {
-                val snapshot = write.snapshot
-                refusedRevisions.merge(snapshot.ref.type, snapshot.stateRevision, ::minOf)
-            }
-        }
-        val failures = HashMap<AggregateType, Throwable>()
-        for ((type, revision) in refusedRevisions) {
-            try {
-                val table = rebuilds.table(type)
-                if (table != null && !table.removed && table.revision > revision) {
-                    rebuilds.mark(type, table.revision, rebuilding = true)
-                }
-            } catch (failure: Throwable) {
-                currentCoroutineContext().ensureActive()
-                failures[type] = failure
-            }
-        }
-        if (failures.isEmpty()) return outcomes
-        return outcomes.mapIndexed { index, outcome ->
-            val failure =
-                if (outcome === SnapshotSaveOutcome.Refused) failures[writes[index].snapshot.ref.type] else null
-            if (failure != null) SnapshotSaveOutcome.Failed(failure) else outcome
-        }
     }
 
     /** Each of [writes] saved alone, as it asks or after the batch's call failed: a failure is then the snapshot's own. */

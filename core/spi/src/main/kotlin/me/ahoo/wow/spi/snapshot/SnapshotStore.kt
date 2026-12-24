@@ -31,6 +31,9 @@ import kotlin.coroutines.cancellation.CancellationException
  *   of the older code, during a rolling upgrade or after a rollback began, does not overwrite what the newer code
  *   wrote. A store with [rebuilds] marks the stored snapshot stale instead, so the rebuild brings it up to the version
  *   the log holds;
+ * - an incomplete snapshot ([SnapshotRecord.incomplete]) is stale from its write on: a store with [rebuilds] writes the
+ *   snapshot and its stale mark, at the snapshot's version or a higher one it already carried, as one, so no reader and
+ *   no crash finds the one without the other;
  * - [saveAll] saves several, each as [save] would, and says how each ended;
  * - [loadAll] loads several, each as [load] would;
  * - there is no delete: a deleted aggregate keeps its snapshot with [SnapshotRecord.deleted] set.
@@ -44,14 +47,15 @@ interface SnapshotStore {
      * Stores [snapshot] if the store holds none for its ref, or holds a lower version of the same or a lower state
      * revision; returns whether it was written. A snapshot of the same or a lower version is not written and is not an
      * error. One of a higher version refused because the stored one is of a higher state revision marks the stored
-     * one stale ([SnapshotRebuildStore.markStale]) when the store has [rebuilds].
+     * one stale ([SnapshotRebuildStore.markStale]) when the store has [rebuilds]; an [SnapshotRecord.incomplete] one
+     * that is written is marked stale by that very write.
      */
     suspend fun save(snapshot: SnapshotRecord): Boolean
 
     /**
-     * Saves [snapshots], each exactly as [save] would (the version guard, a stale mark for a higher state revision),
-     * and returns their outcomes in the same order: the snapshot subscription writes what it
-     * coalesced from a batch of entries with one call, so a backend may write them together to share the round trips.
+     * Saves [snapshots], each exactly as [save] would (the version guard, a stale mark for a higher state revision and
+     * for an incomplete snapshot), and returns their outcomes in the same order: the snapshot subscription writes what
+     * it coalesced from a batch of entries with one call, so a backend may write them together to share the round trips.
      * A batch that holds a ref more than once is applied as saving its snapshots in that order
      * ([SnapshotSaveOutcome.rounds]). A snapshot the backend fails to save alone is [SnapshotSaveOutcome.Failed]; a
      * failure of the whole call, the database unreachable say, is thrown. By default they are saved one by one.

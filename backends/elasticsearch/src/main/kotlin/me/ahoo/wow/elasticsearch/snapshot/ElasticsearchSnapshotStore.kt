@@ -186,7 +186,7 @@ class ElasticsearchSnapshotStore internal constructor(
 
     /** What a save of [snapshot] decides over [stored]: the version guard, a stale mark for a higher state revision. */
     private fun saveOver(snapshot: SnapshotRecord, stored: Stored?): Decision = when {
-        stored == null -> Decision.Write(ElasticsearchSnapshotDocuments.document(snapshot), true)
+        stored == null -> Decision.Write(ElasticsearchSnapshotDocuments.written(snapshot), true)
         ElasticsearchSnapshotDocuments.versionOf(stored.source) >= snapshot.version -> Decision.Keep(false)
         ElasticsearchSnapshotDocuments.stateRevisionOf(stored.source) > snapshot.stateRevision -> {
             // Refused: the stored snapshot is of a higher state revision, so the log has moved past it.
@@ -200,7 +200,7 @@ class ElasticsearchSnapshotStore internal constructor(
                 )
             }
         }
-        else -> Decision.Write(replacement(snapshot, stored.source), true)
+        else -> Decision.Write(ElasticsearchSnapshotDocuments.written(snapshot, stored.source), true)
     }
 
     /**
@@ -348,19 +348,13 @@ class ElasticsearchSnapshotStore internal constructor(
         val id = ElasticsearchNames.documentId(snapshot.ref)
         return unlessRemoved(aggregate, false) {
             documents.decide(index, id) { stored ->
-                when {
-                    stored == null -> Decision.Write(ElasticsearchSnapshotDocuments.document(snapshot), true)
-                    ElasticsearchSnapshotDocuments.versionOf(stored.source) > snapshot.version -> Decision.Keep(false)
-                    else -> Decision.Write(replacement(snapshot, stored.source), true)
+                if (stored != null && ElasticsearchSnapshotDocuments.versionOf(stored.source) > snapshot.version) {
+                    Decision.Keep(false)
+                } else {
+                    Decision.Write(ElasticsearchSnapshotDocuments.written(snapshot, stored?.source), true)
                 }
             }
         }
-    }
-
-    /** The document of [snapshot] in place of [stored]: a stale mark of a version above [snapshot]'s stays. */
-    private fun replacement(snapshot: SnapshotRecord, stored: ObjectNode): ObjectNode {
-        val stale = ElasticsearchSnapshotDocuments.staleVersionOf(stored)?.takeIf { it > snapshot.version }
-        return ElasticsearchSnapshotDocuments.document(snapshot, stale)
     }
 
     override suspend fun markStale(ref: AggregateRef): Boolean {

@@ -32,6 +32,7 @@ Adjacent minor versions (`10.N` and `10.N+1`) and patches within a minor interop
 - Older-version nodes continue writing at their revision during rollout; the store prevents them from overwriting already-rebuilt snapshots.
 - While rebuilding, snapshot queries and descriptors carry `Wow-Rebuilding: true`. Completion logs: `The snapshots of <type> in <store> are rebuilt at state revision <n>.`
 - **Unreadable aggregates do not block completion:** An aggregate whose history fails replay is parked under `wow.snapshot.rewrite` (logged once, counted in `wow.maintenance.skipped`, no automatic retries). Once a fix deploys, retry the parked entry to rewrite that snapshot.
+- **`Wow-Rebuilding: true` without a raised `stateRevision`:** an older node that reads an event without a new field writes an incomplete snapshot (`schemaFingerprint` ends in ` without <Event>:<class>.<field>`), and its table rebuilds until a node that knows the field has rewritten it. Finish the rollout; the header goes away by itself, with nothing to retry or rebuild by hand. After a full rollback, or for an imported field that no release reads, it stays until a newer node runs again or a release names the field in `@JsonIgnoreProperties` on the class.
 
 ### 2. Targeted rebuild on request
 

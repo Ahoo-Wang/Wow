@@ -271,4 +271,69 @@ class ReadFieldsTest {
     }
 
     data class MoneyAndMap(val sum: Money, val notes: Map<String, String>)
+
+    @JsonIgnoreProperties("discount")
+    data class Voided(val amount: Int)
+    data class Voiding(val sum: Voided, val total: Money)
+    data class VoidingAny(val sum: Voided, val notes: Map<String, String>)
+
+    @JsonIgnoreProperties("discount", allowGetters = true)
+    data class Computing(val amount: Int) {
+        val discount: Int get() = amount / 10
+    }
+
+    @JsonIgnoreProperties("discount", allowSetters = true)
+    data class LettingIn(val amount: Int)
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class Lenient(val amount: Int)
+    data class HoldingGivenUp(@field:JsonIgnoreProperties("discount") val sum: Money, val total: Money)
+
+    private fun carriedOn(event: Class<*>, vararg names: String): Set<String> {
+        val order = aggregate<Order>("shop", "order") {
+            initial { Order() }
+            addEvolver(event, "shop.order.OrderPlaced", 1) { state, _ -> state }
+        }
+        return LeftOutFields(StateJson.mapper).carriedOn(order, names.toSet())
+    }
+
+    /** What is dropped here no later snapshot tells of: only what a replay on this node would not tell of either. */
+    @TestFactory
+    fun `a state carries on each field its snapshot lacks but those the class that lacked it gives up`():
+        List<DynamicTest> = listOf(
+        Triple("the event's class gives it up", Voided::class.java, Voided::class.java) to false,
+        Triple("a class of the event's values gives it up", Voiding::class.java, Voided::class.java) to false,
+        Triple("the class gives it up and computes it now", Computing::class.java, Computing::class.java) to false,
+        Triple("the class does not know it", Money::class.java, Money::class.java) to true,
+        Triple("another class of the event gives it up", Voiding::class.java, Money::class.java) to true,
+        Triple("the class says it ignores what it does not know", Lenient::class.java, Lenient::class.java) to true,
+        Triple("the class has the name given up set", LettingIn::class.java, LettingIn::class.java) to true,
+        Triple("a property gives it up, not the class", HoldingGivenUp::class.java, Money::class.java) to true,
+        Triple("the event is read into another class now", Money::class.java, Voided::class.java) to true,
+        Triple("the model does not tell what is read", VoidingAny::class.java, Voided::class.java) to true,
+    ).map { (case, carried) ->
+        val (kind, event, owner) = case
+        dynamicTest(kind) {
+            val name = LeftOutFields.nameOf("OrderPlaced", owner, "discount")
+            carriedOn(event, name).assert().isEqualTo(if (carried) setOf(name) else emptySet<String>())
+        }
+    }
+
+    @Test
+    fun `a state carries on what names no field its model finds the class of`() {
+        val kept = arrayOf(
+            "*",
+            "OrderPlaced",
+            "OrderPlaced:discount",
+            "OrderShipped:${Voided::class.java.name}.discount",
+            "OrderPlaced:com.shop.Gone.discount",
+            "OrderPlaced:${Voided::class.java.name}.Discount",
+            "OrderPlaced:${Voided::class.java.name}.%zz",
+            "OrderPlaced:%zz.discount",
+            "%zz:${Voided::class.java.name}.discount",
+        )
+        val given = "OrderPlaced:${Voided::class.java.name}.discount"
+        carriedOn(Voided::class.java, given, *kept).assert().isEqualTo(kept.toSet())
+        carriedOn(Voided::class.java).assert().isEmpty()
+    }
 }

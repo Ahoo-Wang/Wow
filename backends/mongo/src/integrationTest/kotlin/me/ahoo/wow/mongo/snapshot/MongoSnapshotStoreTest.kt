@@ -375,6 +375,32 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
             .containsExactly(CountedMongo.Sent("findAndModify", name))
     }
 
+    /** A write over a marked document is two statements: the write, then the one that clears the mark it found. */
+    @Test
+    fun `a complete rewrite should not clear the mark of an incomplete one written between its two statements`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext()
+            val store = store(context)
+            val type = AggregateType(context, "aggregate")
+            val complete = snapshot("a", 1, aggregate = type)
+            // What a node writes that does not know a field of the state's events, at the same version and revision.
+            val incomplete = complete.copyWith(
+                schemaFingerprint = "${complete.schemaFingerprint} without Placed:shop.Placed\$Line.discount",
+            )
+            store.save(complete).assert().isTrue()
+            store.markStale(complete.ref).assert().isTrue()
+            var raced = 0
+            heldClears = { if (raced++ == 0) runBlocking { store.rewrite(incomplete).assert().isTrue() } }
+            try {
+                MongoSnapshotStore(gatedClient, MongoLogFixture.DATABASE, context).rewrite(complete).assert().isTrue()
+            } finally {
+                heldClears = {}
+            }
+            raced.assert().isEqualTo(1)
+            store.load(complete.ref)!!.schemaFingerprint.assert().isEqualTo(incomplete.schemaFingerprint)
+            store.pending(type, 1, limit = 10).assert().containsExactly(complete.ref)
+        }
+
     @Test
     fun `a batch of one aggregate type is one bulk write, a marked or refused snapshot saved again alone`(): Unit =
         runBlocking {
@@ -576,9 +602,14 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         @Volatile
         var heldWrites: () -> Unit = {}
 
+        /** What [gatedClient] calls before each `update` of a snapshot: a batch's write, or a stale mark's clearing. */
+        @Volatile
+        var heldClears: () -> Unit = {}
+
         /**
-         * A client whose writes to [MongoSnapshotStore.TABLES] each call [heldWrites] first: the driver announces a
-         * command on the thread that sends it, before it sends it, and waits while the listener runs.
+         * A client whose writes to [MongoSnapshotStore.TABLES] each call [heldWrites] first, and its updates of a
+         * snapshot [heldClears]: the driver announces a command on the thread that sends it, before it sends it, and
+         * waits while the listener runs.
          */
         val gatedClient: MongoClient by lazy {
             MongoClients.create(
@@ -588,10 +619,11 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
                         object : CommandListener {
                             override fun commandStarted(event: CommandStartedEvent) {
                                 val target = event.command[event.commandName]
-                                if (event.commandName in RECORD_WRITES && target?.isString == true &&
-                                    target.asString().value == MongoSnapshotStore.TABLES
-                                ) {
-                                    heldWrites()
+                                    ?.takeIf { it.isString }?.asString()?.value ?: return
+                                if (target == MongoSnapshotStore.TABLES) {
+                                    if (event.commandName in RECORD_WRITES) heldWrites()
+                                } else if (event.commandName == "update") {
+                                    heldClears()
                                 }
                             }
                         },

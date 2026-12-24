@@ -43,6 +43,7 @@ import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.ResultCodes
+import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -344,7 +345,10 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
         )
     }
 
-    /** N+1 commits v1, a node of N owns the partitions and writes its snapshot, and a cold node of N+1 decides. */
+    /**
+     * N+1 commits v1, a node of N owns the partitions and writes its snapshot, and a cold node of N+1 decides; what N
+     * left out of the snapshot of an aggregate no command comes for is back once N+1 rebuilt it ([checkIdleSnapshot]).
+     */
     private suspend fun snapshotByNOfN1(): SelfLogAnswer {
         // The service as it ran before the upgrade: a node that finds a log no node claimed walks it, and rewrites its
         // snapshots, which is no part of an upgrade.
@@ -353,17 +357,19 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
             before.stop()
         }
         val ref = CART.ref(TENANT, "snap-n-of-n1")
-        commitDirect(Version.N1, ref, SelfLogVersions.n1Command(row, 1))
+        val idle = CART.ref(TENANT, "snap-n-of-n1-idle")
+        listOf(ref, idle).forEach { commitDirect(Version.N1, it, SelfLogVersions.n1Command(row, 1)) }
         val between = startedNode("snap-between-n", Version.N, Recorder())
         val snapshots = backends.backends(CART.context).snapshots!!.primary
-        eventually { snapshots.load(ref)?.version == 1 || between.parked.get(SNAPSHOT_SUB, ref) != null }
+        eventually {
+            listOf(ref, idle).all { snapshots.load(it)?.version == 1 || between.parked.get(SNAPSHOT_SUB, it) != null }
+        }
         between.stop()
 
         val recorder = Recorder()
         val reader = startedNode("snap-after-n1", Version.N1, recorder)
         val result = execute(reader, ref.id, SelfLogMark(2))
-        reader.stop()
-        return checkSnapshotLoad(
+        val loaded = checkSnapshotLoad(
             result = result,
             recorder = recorder,
             expectedItems = listOf(SelfLogVersions.n1OwnItem(row, 1)),
@@ -371,6 +377,26 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
             who = "N+1 over N's snapshot of its own commit",
             replays = row.changesStateSchema || row.unreadByN || row.leftOutByN,
         )
+        if (row.leftOutByN) {
+            reader.context(CART.context).snapshotMaintenance!!.maintain()
+        }
+        reader.stop()
+        return if (loaded == SelfLogAnswer.Delivered && row.leftOutByN) checkIdleSnapshot(snapshots, idle) else loaded
+    }
+
+    /** The stored snapshot of [ref], which lists and counts read, once a node of N+1 ran its snapshot maintenance. */
+    private suspend fun checkIdleSnapshot(snapshots: SnapshotStore, ref: AggregateRef): SelfLogAnswer {
+        val stored = snapshots.load(ref) ?: return SelfLogAnswer.Lost("no snapshot of $ref is stored")
+        val item = SelfLogVersions.n1OwnItem(row, 1)
+        return when {
+            " without " in stored.schemaFingerprint ->
+                SelfLogAnswer.Altered("N+1 left N's snapshot of its commit in place: ${stored.schemaFingerprint}")
+
+            "\"$item\"" !in stored.state ->
+                SelfLogAnswer.Lost("the snapshot N+1 rebuilt holds no $item: ${stored.state}")
+
+            else -> SelfLogAnswer.Delivered
+        }
     }
 
     private fun checkSnapshotLoad(

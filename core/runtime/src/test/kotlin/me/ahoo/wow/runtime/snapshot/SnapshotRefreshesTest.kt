@@ -39,12 +39,14 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.SnapshotMisfit
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.kernel.misfitOf
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.state.ReplayGate
@@ -77,6 +79,16 @@ class SnapshotRefreshesTest {
     data class Added(val amount: Int)
     class Counter {
         var total = 0
+    }
+
+    /** A newer release's [Added] and [Counter], of the same state revision: each gained a field. */
+    data class AddedWithBonus(val amount: Int, val bonus: Int = 0)
+
+    /** A still later one's. */
+    data class AddedWithTip(val amount: Int, val bonus: Int = 0, val tip: Int = 0)
+    class CounterWithBonus {
+        var total = 0
+        var bonus = 0
     }
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -294,12 +306,13 @@ class SnapshotRefreshesTest {
         node: String = "node",
         gate: ReplayGate = this.gate,
         targets: SnapshotTargets = SnapshotTargets.single(store),
+        model: AggregateModel<*> = model(revision),
     ) =
         SnapshotMaintenance(
             CONTEXT,
             GROUP,
             node,
-            listOf(model(revision)),
+            listOf(model),
             targets,
             kernel,
             codec,
@@ -591,6 +604,162 @@ class SnapshotRefreshesTest {
         memory.load(ref).assert().isEqualTo(later)
     }
 
+    private val newer: AggregateModel<CounterWithBonus> = aggregate<CounterWithBonus>(CONTEXT, TYPE.name) {
+        stateRevision(1)
+        initial { CounterWithBonus() }
+        decide<Add>(Creation.ALLOWED) { _, body -> Decision.events(AddedWithBonus(body.amount, bonus = 5)) }
+        evolve<AddedWithBonus>("shop.counter.Added") {
+            total += it.amount
+            bonus += it.bonus
+        }
+    }
+
+    /** One commit of 1 more by the [newer] release, and its snapshot: complete, and of another schema than [model]'s. */
+    private suspend fun ofNewer(ref: AggregateRef = TYPE.ref("t", "o-1")): SnapshotRecord {
+        val request = "r-${requests++}"
+        kernel.execute(newer, Command("c-$request", request, ref, Add(1))) as CommandOutcome.Committed
+        val complete = RebuiltSnapshots(kernel, codec, log).recordOf(newer, ref)!!
+        complete.incomplete.assert().isFalse()
+        codec.misfitOf(model(1), complete).assert().isEqualTo(SnapshotMisfit.SCHEMA)
+        return complete
+    }
+
+    private var requests = 0
+
+    /** What this node's replay of the same log is marked with, by the names its own classes have. */
+    private val ownMark = "${codec.stateSchemaFingerprint(model(1))} without Added:${Added::class.java.name}.bonus"
+
+    private suspend fun InMemorySnapshotStore.leftPending(ref: AggregateRef): Boolean =
+        table(TYPE)!!.rebuilding && ref in pending(TYPE, revision = 1, limit = 10)
+
+    /** Its queries would lose what the newer node wrote, after each load here, until that node corrects it again. */
+    @Test
+    fun `an older node that leaves a field of the events out writes over no complete snapshot of the version`(): Unit =
+        runBlocking {
+            val complete = ofNewer()
+            memory.save(complete).assert().isTrue()
+            val maintenance = maintenance().apply { prepare() }
+            memory.mark(TYPE, revision = 1, rebuilding = false).assert().isNotNull()
+
+            maintenance.refresh(complete.ref).assert().isFalse()
+
+            // Replayed, for only that tells the replay is incomplete, and then dropped.
+            replays.assert().containsExactly(complete.ref)
+            memory.load(complete.ref).assert().isEqualTo(complete)
+            memory.table(TYPE)!!.rebuilding.assert().isFalse()
+        }
+
+    @Test
+    fun `a complete snapshot a newer node writes while an older one replays the log stays`(): Unit = runBlocking {
+        val complete = ofNewer()
+        memory.save(complete.copyWith(schemaFingerprint = LACKING)).assert().isTrue()
+        val maintenance = maintenance().apply { prepare() }
+        val gate = object : ReplayGate {
+            override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T =
+                read().also { memory.rewrite(complete).assert().isTrue() }
+        }
+        maintenance.refresh(model(1), complete.ref, codec, gate).assert().isFalse()
+        memory.load(complete.ref).assert().isEqualTo(complete)
+    }
+
+    @Test
+    fun `an older node that leaves a field out writes over a complete snapshot behind the log, and leaves it pending`() {
+        runBlocking {
+            val behind = ofNewer()
+            memory.save(behind).assert().isTrue()
+            ofNewer()
+            maintenance().apply { prepare() }.refresh(behind.ref).assert().isTrue()
+            val rewritten = memory.load(behind.ref)!!
+            rewritten.version.assert().isEqualTo(2)
+            rewritten.schemaFingerprint.assert().isEqualTo(ownMark)
+            memory.leftPending(behind.ref).assert().isTrue()
+        }
+    }
+
+    /** The own snapshot is of a third release, which left the field out too; the newer node corrected the copy since. */
+    @Test
+    fun `an incomplete snapshot is written again with this node's own mark, and its complete copy stays`(): Unit =
+        runBlocking {
+            val complete = ofNewer()
+            val ref = complete.ref
+            memory.save(complete.copyWith(schemaFingerprint = LACKING)).assert().isTrue()
+            val copied = InMemorySnapshotStore().apply { save(complete).assert().isTrue() }
+            val maintenance = maintenance(targets = copiedTo(copied)).apply { prepare() }
+
+            maintenance.refresh(ref).assert().isTrue()
+
+            memory.load(ref)!!.schemaFingerprint.assert().isEqualTo(ownMark)
+            codec.misfitOf(model(1), memory.load(ref)!!).assert().isNull()
+            memory.leftPending(ref).assert().isTrue()
+            copied.load(ref).assert().isEqualTo(complete)
+            // It fits now, so a later load on this node goes on from it.
+            maintenance.refresh(ref).assert().isFalse()
+            replays.assert().containsExactly(ref)
+        }
+
+    /** One commit of the latest release: [model]'s replay lacks its bonus and its tip, [newer]'s its tip alone. */
+    private suspend fun ofLatest(): SnapshotRecord {
+        val latest = aggregate<CounterWithBonus>(CONTEXT, TYPE.name) {
+            stateRevision(1)
+            initial { CounterWithBonus() }
+            decide<Add>(Creation.ALLOWED) { _, body -> Decision.events(AddedWithTip(body.amount, bonus = 5, tip = 2)) }
+            evolve<AddedWithTip>("shop.counter.Added") {
+                total += it.amount
+                bonus += it.bonus + it.tip
+            }
+        }
+        val ref = TYPE.ref("t", "o-1")
+        kernel.execute(latest, Command("c-1", "r-1", ref, Add(1))) as CommandOutcome.Committed
+        return RebuiltSnapshots(kernel, codec, log).recordOf(latest, ref)!!
+    }
+
+    /** This snapshot as a node of another state schema writes it, whose [event] class lacks [fields]. */
+    private fun SnapshotRecord.lacking(event: Class<*>, vararg fields: String): SnapshotRecord =
+        copyWith(schemaFingerprint = fields.joinToString(prefix = "$OTHER without ") { "Added:${event.name}.$it" })
+
+    @Test
+    fun `a snapshot that lacks fewer fields than an older node's replay stays, in the copy too`(): Unit = runBlocking {
+        // Written by the newer release: the class it reads the event into is the one this node has, with more fields.
+        val better = ofLatest().lacking(Added::class.java, "tip")
+        memory.save(better).assert().isTrue()
+        maintenance().apply { prepare() }.refresh(better.ref).assert().isFalse()
+        memory.load(better.ref).assert().isEqualTo(better)
+
+        val copied = InMemorySnapshotStore().apply { save(better).assert().isTrue() }
+        memory.rewrite(better.copyWith(schemaFingerprint = "$LACKING, Added:com.old.pkg.Added.tip")).assert().isTrue()
+        maintenance(targets = copiedTo(copied)).apply { prepare() }.refresh(better.ref).assert().isTrue()
+        memory.load(better.ref)!!.schemaFingerprint.assert()
+            .isEqualTo("$ownMark, Added:${Added::class.java.name}.tip")
+        copied.load(better.ref).assert().isEqualTo(better)
+    }
+
+    @Test
+    fun `a snapshot that lacks more fields than a node's replay is written again, and stays pending`(): Unit =
+        runBlocking {
+            val worse = ofLatest().lacking(AddedWithBonus::class.java, "bonus", "tip")
+            memory.save(worse).assert().isTrue()
+            val maintenance = maintenance(model = newer).apply { prepare() }
+            maintenance.refresh(newer, worse.ref, codec, gate).assert().isTrue()
+            val schema = codec.stateSchemaFingerprint(newer)
+            memory.load(worse.ref)!!.schemaFingerprint.assert()
+                .isEqualTo("$schema without Added:${AddedWithBonus::class.java.name}.tip")
+            memory.leftPending(worse.ref).assert().isTrue()
+        }
+
+    /** What this node cannot read of the copy, a load answers as none: a newer node wrote it, or a backfill is to. */
+    @Test
+    fun `a copy an older node reads none of is not written without the field`(): Unit = runBlocking {
+        val complete = ofNewer()
+        memory.save(complete.copyWith(schemaFingerprint = LACKING)).assert().isTrue()
+        val copied = InMemorySnapshotStore().apply { save(complete).assert().isTrue() }
+        val copy = object : SnapshotStore by copied {
+            override suspend fun load(ref: AggregateRef): SnapshotRecord? = null
+        }
+        maintenance(targets = copiedTo(copy)).apply { prepare() }.refresh(complete.ref).assert().isTrue()
+        memory.load(complete.ref)!!.schemaFingerprint.assert().isEqualTo(ownMark)
+        copied.load(complete.ref).assert().isEqualTo(complete)
+    }
+
     /** A log restored to an earlier point: the snapshot is not lowered to it, and an operator may still see it. */
     @Test
     fun `a snapshot past the end of its log stays`(): Unit = runBlocking {
@@ -643,6 +812,9 @@ class SnapshotRefreshesTest {
     private companion object {
         const val CONTEXT = "shop"
         const val OTHER = "0123456789abcdef"
+
+        /** The mark of a node of another state schema that leaves the field out as well. */
+        const val LACKING = "$OTHER without Added:com.old.pkg.Added.bonus"
         val TYPE = AggregateType(CONTEXT, "counter")
         val GROUP = LeaseGroup.of("shop-service", CONTEXT)
     }

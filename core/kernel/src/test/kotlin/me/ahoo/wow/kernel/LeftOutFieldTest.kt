@@ -211,6 +211,29 @@ class LeftOutFieldTest {
         LeftOutFields.mark("0123456789abcdef", more).assert().isEqualTo("0123456789abcdef without *")
     }
 
+    @Test
+    fun `a state lacks less than another when what it lacks is a proper part of what the other does`() {
+        val any = LeftOutFields.MANY
+        listOf(
+            Triple(emptySet(), setOf("E:C.a"), true),
+            Triple(emptySet(), any, true),
+            Triple(setOf("E:C.b"), setOf("E:C.a", "E:C.b"), true),
+            Triple(setOf("E:C.a", "E:C.b"), any, true),
+            Triple(emptySet(), emptySet(), false),
+            Triple(setOf("E:C.a"), setOf("E:C.a"), false),
+            Triple(any, any, false),
+            Triple(any, setOf("E:C.a"), false),
+            Triple(setOf("E:C.a"), emptySet(), false),
+            Triple(setOf("E:C.a", "E:C.b"), setOf("E:C.b"), false),
+            // Each lacks what the other has, or calls it by another class.
+            Triple(setOf("E:C.a"), setOf("E:C.b"), false),
+            Triple(setOf("E:new.C.a"), setOf("E:old.C.a"), false),
+            Triple(setOf("E:new.C.a"), setOf("E:old.C.a", "E:C.b"), false),
+        ).forEach { (names, others, fewer) ->
+            LeftOutFields.fewer(names, others).assert().describedAs("$names, $others").isEqualTo(fewer)
+        }
+    }
+
     /** The form's own characters are escaped in a name, so a field may be called anything. */
     @Test
     fun `a mark reads back whatever its names hold`() {

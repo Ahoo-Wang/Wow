@@ -530,7 +530,7 @@ class AccessWalking(
 
     /** Runs [work] on [ref], skipped as [skips] says; true when it ran. */
     private suspend fun attempt(ref: AggregateRef, work: suspend () -> Unit): Boolean =
-        skips?.attempt(ref, work) ?: run {
+        skips?.attempt(ref, work = work) ?: run {
             work()
             true
         }

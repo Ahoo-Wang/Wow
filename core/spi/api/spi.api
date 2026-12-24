@@ -1634,6 +1634,7 @@ public final class me/ahoo/wow/spi/snapshot/SnapshotRecord {
 	public final fun getDeleted ()Z
 	public final fun getFirstEventTime ()J
 	public final fun getFirstOperator ()Lme/ahoo/wow/api/caller/Operator;
+	public final fun getIncomplete ()Z
 	public final fun getLastEventTime ()J
 	public final fun getOperator ()Lme/ahoo/wow/api/caller/Operator;
 	public final fun getRef ()Lme/ahoo/wow/api/aggregate/AggregateRef;

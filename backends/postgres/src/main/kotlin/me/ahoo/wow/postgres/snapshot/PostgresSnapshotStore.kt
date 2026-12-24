@@ -498,6 +498,11 @@ class PostgresSnapshotStore(
         save.setNullableString(offset + 13, snapshot.firstOperator?.let(PostgresOperators::encode))
         save.setNullableString(offset + 14, snapshot.schedules.takeIf { it.isNotEmpty() }?.let(::encodeSchedules))
         save.setInt(offset + 15, snapshot.stateRevision)
+        if (snapshot.incomplete) {
+            save.setInt(offset + 16, snapshot.version)
+        } else {
+            save.setNull(offset + 16, Types.INTEGER)
+        }
     }
 
     /** [snapshots] as one array per column, in their order ([PostgresSnapshotTables.saveRowsArrays]). */
@@ -518,6 +523,7 @@ class PostgresSnapshotStore(
         val firstOperators = arrayOfNulls<String>(size)
         val schedules = arrayOfNulls<String>(size)
         val stateRevisions = arrayOfNulls<Int>(size)
+        val staleVersions = arrayOfNulls<Int>(size)
         for (i in 0 until size) {
             val snapshot = snapshots[i]
             val ref = snapshot.ref
@@ -536,6 +542,7 @@ class PostgresSnapshotStore(
             firstOperators[i] = snapshot.firstOperator?.let(PostgresOperators::encode)
             schedules[i] = snapshot.schedules.takeIf { it.isNotEmpty() }?.let(::encodeSchedules)
             stateRevisions[i] = snapshot.stateRevision
+            staleVersions[i] = snapshot.version.takeIf { snapshot.incomplete }
         }
         save.setArray(1, connection.createArrayOf("text", tenantIds))
         save.setArray(2, connection.createArrayOf("text", aggregateIds))
@@ -552,6 +559,7 @@ class PostgresSnapshotStore(
         save.setArray(13, connection.createArrayOf("text", firstOperators))
         save.setArray(14, connection.createArrayOf("text", schedules))
         save.setArray(15, connection.createArrayOf("int4", stateRevisions))
+        save.setArray(16, connection.createArrayOf("int4", staleVersions))
     }
 
     override suspend fun markStale(ref: AggregateRef): Boolean = dispatcher.jdbc {

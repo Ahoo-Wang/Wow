@@ -64,17 +64,15 @@ import kotlin.time.TimeSource
  *   member of the claimed revision is left (a rollback). Its snapshot subscriptions write at its revision whatever the
  *   claim; the store keeps a node of a lower revision from overwriting the higher one and marks those snapshots stale.
  * - **In-place rebuild**: a node whose revision a table is claimed at, and which holds the table's rebuild lease (the
- *   lease group `<group>#snapshot-rebuild/<store>/<aggregate>`, so one node rebuilds), rewrites its pending snapshots ([SnapshotRebuildStore.pending])
- *   from the log, page by page, at their latest version, each run going on from where the last one stopped, and marks
- *   the table rebuilt once a scan from its first snapshot finds none left, or parks every one it finds. A snapshot it
- *   cannot rewrite, whose history does not replay, whose read or rewrite fails in a way no retry changes, or whose log
- *   holds no stream of it, is parked under `wow.snapshot.rewrite` ([skips]) and left as it is stored, still pending, for
- *   an operator to retry ([retry]) or skip; any other failure stops the run, which resumes where it stopped. Once it
- *   marks the table rebuilt, it scans it from the first again: a snapshot pending then that no ledger parks, written
- *   or marked stale before the mark, behind a scan that parked every one included, marks the table rebuilding again,
- *   and the run goes on; a node whose round read the record between the two marks answers that the type is not
- *   rebuilding until its next round. A node of another
- *   revision marks the table rebuilding on each run, so the stale marks its refused saves leave are rewritten.
+ *   lease group `<group>#snapshot-rebuild/<store>/<aggregate>`, so one node rebuilds), rewrites its pending snapshots
+ *   ([SnapshotRebuildStore.pending]) from the log, page by page, at their latest version, and marks the table rebuilt
+ *   once a scan from its first snapshot finds none left, or parks every one it finds ([SnapshotRebuildLoop]). A
+ *   snapshot it cannot rewrite, whose history does not replay, whose read or rewrite fails in a way no retry changes,
+ *   or whose log holds no stream of it, is parked under `wow.snapshot.rewrite` ([skips]) and left as it is stored,
+ *   still pending, for an operator to retry ([retry]) or skip; any other failure stops the run, which resumes where
+ *   it stopped. An incomplete one ([SnapshotRecord.incomplete]) is left to a node of a newer release, its table
+ *   rebuilding until then. A node of another revision marks the table rebuilding on each run, so the stale marks its
+ *   refused saves leave are rewritten.
  * - **Backfill**: a target that has not caught up with the log since it was first claimed is filled from the beginning
  *   of the log by the subscription its table's record names ([SnapshotTable.fill]), decided once by the claim that
  *   first records it ([claim]), so every node reads the same: the subscription that writes the store when that one had
@@ -168,7 +166,7 @@ class SnapshotMaintenance(
     internal val records = RebuiltSnapshots(kernel, codec, log)
 
     /** The in-place rebuild of the tables claimed at this node's revision, a run of a table at a time. */
-    private val rebuilds = SnapshotRebuildLoop(node, leases, options, skips) { model, ref ->
+    private val rebuilds = SnapshotRebuildLoop(node, leases, options, skips, time) { model, ref ->
         records.recordOf(model, ref)
     }
 
@@ -316,7 +314,7 @@ class SnapshotMaintenance(
         if (table.revision == revision) {
             if (table.rebuilding) {
                 val lease = rebuildGroup(store, type)
-                rebuilds.run(store, type, revision, lease, rebuildsOf(store), models.getValue(type)) {
+                rebuilds.run(store, type, revision, lease, storeOf(store), models.getValue(type)) {
                     recorded(store, type, it)
                 }
             }
@@ -378,7 +376,7 @@ class SnapshotMaintenance(
      * An operator's retry of [ref], whose rewrite a rebuild skipped: rebuilt as [rebuild] does; true when every target
      * was rewritten here, and its entry resolved. A target whose table is claimed at another revision, before the
      * rewrite or after it, is left to the node of that revision, whose rebuild resolves the entry once it rewrites it;
-     * a failure that skips it leaves the entry as it is.
+     * a failure that skips it, or an incomplete snapshot of it, leaves the entry as it is.
      */
     suspend fun retry(ref: AggregateRef): Boolean = retry(ref, failedAt = null) == RetryOutcome.RESOLVED
 
@@ -428,16 +426,16 @@ class SnapshotMaintenance(
      */
     private inner class RebuildPage(private val model: AggregateModel<*>, private val stores: List<String>) {
         private val claims = mutableMapOf<String, SnapshotTable?>()
-        private val rewritten = mutableSetOf<String>()
+        private val rewritten = mutableMapOf<String, Boolean>() // By store; whether one of them is incomplete.
 
         /** Whether no table this page rewrote was claimed at another revision by its end. */
         var kept = true
             private set
 
         /**
-         * Whether every target of [ref] was rewritten in place, none left for the node of another revision. The
-         * snapshot is read and replayed once, by the first target that writes it, and that one record is written to
-         * every target; a removed table is left as it is.
+         * Whether every target of [ref] was rewritten in place, none left for a node of another revision or, the
+         * snapshot being incomplete, of a newer release. The snapshot is read and replayed once, by the first target
+         * that writes it, and that one record is written to every target; a removed table is left as it is.
          */
         suspend fun rebuild(ref: AggregateRef, recordOf: suspend () -> SnapshotRecord?): Boolean {
             var read = false
@@ -467,8 +465,9 @@ class SnapshotMaintenance(
                 }
                 if (table == null || table.revision == model.stateRevision) {
                     once()?.let {
-                        rewritten += name
+                        rewritten.merge(name, it.incomplete, Boolean::or)
                         rebuilds.rewrite(it)
+                        here = here && !it.incomplete
                     }
                 } else {
                     here = false
@@ -483,19 +482,19 @@ class SnapshotMaintenance(
 
         /**
          * Reads each table this page rewrote again: one claimed at another revision is marked rebuilding at the revision
-         * it is claimed at, nothing marked per snapshot (see the class).
+         * it is claimed at, nothing marked per snapshot (see the class); so is one with an incomplete snapshot in it.
          */
         suspend fun settle() {
-            rewritten.forEach { name ->
+            rewritten.forEach { (name, incomplete) ->
                 val rebuilds = rebuildsOf(name)
-                val claimed = rebuilds.table(model.type)
-                if (claimed == null || claimed.revision == model.stateRevision) {
-                    return@forEach
-                }
-                kept = false
-                logger.info {
-                    "The table of ${model.type} in $name was claimed at state revision ${claimed.revision} while " +
-                        "snapshots were rewritten at ${model.stateRevision}: it is marked rebuilding, for that revision."
+                val claimed = rebuilds.table(model.type) ?: return@forEach
+                if (claimed.revision == model.stateRevision && !incomplete) return@forEach
+                if (claimed.revision != model.stateRevision) {
+                    kept = false
+                    logger.info {
+                        "The table of ${model.type} in $name was claimed at state revision ${claimed.revision} while " +
+                            "snapshots were rewritten at ${model.stateRevision}: it is marked rebuilding, for that revision."
+                    }
                 }
                 rebuilds.mark(model.type, claimed.revision, rebuilding = true)?.let { tables[name to model.type] = it }
             }
@@ -518,9 +517,9 @@ class SnapshotMaintenance(
         page(model) { page ->
             ids.forEach { id ->
                 val ref = type.ref(stream.ref.tenantId, id)
-                val rebuild: suspend () -> Unit = { page.rebuild(ref) { records.recordOf(model, ref) } }
-                val skipping = skips
-                if (skipping == null) rebuild() else skipping.attempt(ref, rebuild)
+                var here = true
+                val rebuild: suspend () -> Unit = { here = page.rebuild(ref) { records.recordOf(model, ref) } }
+                skips?.attempt(ref, { here }, rebuild) ?: rebuild()
             }
             true
         }
@@ -531,6 +530,7 @@ class SnapshotMaintenance(
         val revision = revisionOf(type)
         val snapshots = rebuildsOf(store)
         val table = snapshots.table(type)
+        if (table?.revision != revision) rebuilds.startOver(store, type)
         val recorded = when {
             table == null -> snapshots.claim(type, revision, backfills.firstFill(store))
             revision > table.revision -> snapshots.claim(type, revision, table.fill)

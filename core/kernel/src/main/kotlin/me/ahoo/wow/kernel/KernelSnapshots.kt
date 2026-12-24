@@ -360,7 +360,8 @@ internal class OutageWarnings(private val until: String) {
  * Why this node does not go on from a snapshot, as the snapshot's header alone says, its state not decoded
  * ([misfitOf]). [rewritten] says whether that one snapshot is worth writing again from the log, so that a later load on
  * this node may go on from it. It promises neither: a log that ends before the snapshot, or does not replay to its end,
- * leaves it as it is, and a node that notes no more left-out names ([LeftOutFields]) may not accept its own mark.
+ * leaves it as it is, and so does a node that leaves out a field of the events the snapshot was computed with; and a
+ * node that notes no more left-out names ([LeftOutFields]) may not accept its own mark.
  */
 @InternalWowApi
 enum class SnapshotMisfit(val rewritten: Boolean) {
@@ -393,6 +394,14 @@ fun EventCodec.misfitOf(model: AggregateModel<*>, snapshot: SnapshotRecord): Sna
         else -> SnapshotMisfit.LEFT_OUT
     }
 }
+
+/**
+ * Whether this snapshot's state lacks less of its events than [other]'s: the fields it was computed without are a proper
+ * part of those the other was ([LeftOutFields.fewer]), so a complete one lacks less than any incomplete one.
+ */
+@InternalWowApi
+fun SnapshotRecord.lacksLessThan(other: SnapshotRecord): Boolean =
+    LeftOutFields.fewer(LeftOutFields.namesOf(schemaFingerprint), LeftOutFields.namesOf(other.schemaFingerprint))
 
 /** The state [snapshot] holds, decoded, or null when it does not fit ([misfitOf]) or does not decode. */
 internal fun <S : Any> EventCodec.fitting(model: AggregateModel<S>, snapshot: SnapshotRecord): S? {

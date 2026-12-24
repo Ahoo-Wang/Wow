@@ -48,7 +48,10 @@ interface SnapshotRebuildStore {
      * Stores [snapshot], rebuilt from the log, in place of the stored one: when the store holds none
      * for its ref, or holds the same or a lower version, whatever its state revision; returns whether it was written.
      * A stored version above [snapshot]'s, written meanwhile, stays. Writing clears a stale mark of a version up to
-     * [snapshot]'s.
+     * [snapshot]'s, but for an incomplete one ([SnapshotRecord.incomplete]): its write leaves the snapshot marked stale
+     * at its version, or at a higher one it already carried, so it stays [pending] until a node that knows the missing
+     * fields rewrites it. A write that clears a mark in a step of its own clears none that another write set meanwhile
+     * with its snapshot.
      */
     suspend fun rewrite(snapshot: SnapshotRecord): Boolean
 
