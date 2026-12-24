@@ -13,10 +13,6 @@
 
 package me.ahoo.wow.clickhouse.sink
 
-import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
@@ -35,11 +31,9 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.policy.GovernedAggregates
 import me.ahoo.wow.spi.Ddl
-import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.milliseconds
 
 class ClickHouseCatalogTest {
@@ -445,6 +439,7 @@ class ClickHouseCatalogTest {
         val ddl = ClickHouseCatalog.ddl("analytics")
         ddl.assert().startsWith("CREATE TABLE IF NOT EXISTS `analytics`.`wow_catalog`")
             .contains("`writer` String MATERIALIZED currentUser()")
+            .contains("CONSTRAINT ${ClickHouseCatalog.WRITER_CONSTRAINT} CHECK writer = currentUser()")
             .contains("`table_uuid` UUID")
             .contains("`access` LowCardinality(String)")
             .endsWith("ENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint, writer)")
@@ -453,215 +448,49 @@ class ClickHouseCatalogTest {
     }
 
     @Test
-    fun `a wow_catalog whose key lacks the writer is warned of once a node, with what to do about it`(): Unit = runTest {
-        val key = "database, table, fingerprint"
-        ClickHouseCatalog.keyWarningOf("analytics", engineOf("$key, writer")).assert().isNull()
-        val quoted = engineOf("`database`, `table`, fingerprint, `writer`")
-        ClickHouseCatalog.keyWarningOf("analytics", quoted).assert().isNull()
-        ClickHouseCatalog.keyWarningOf("analytics", engineOf(key).copy(engine = "View")).assert().isNull()
-        ClickHouseCatalog.keyWarningOf("analytics", engineOf(key)).assert()
-            .contains("analytics.wow_catalog is ordered by ($key)")
-            .contains("let the services' accounts alone insert into it")
+    fun `ADDITIVE_COLUMNS should be empty in 10_0_0 while addColumns stays ready for later format-1 additions`() {
+        ClickHouseCatalog.ADDITIVE_COLUMNS.assert().isEmpty()
+        ClickHouseCatalog.lacking(emptyList()).assert().isEmpty()
+        ClickHouseCatalog.COLUMNS.map { it.name }.assert().contains(
+            ClickHouseCatalog.DECLARED_PATHS,
+            ClickHouseCatalog.ACCESS_ATTRIBUTES,
+            ClickHouseCatalog.ACCESS_POLICY_MODE,
+            ClickHouseCatalog.ACCESS_POLICY_DIGEST,
+            ClickHouseCatalog.ACCESS_POLICY_RULE,
+        )
 
-        val guard = Guard(ClickHouseCatalog.ddl("default"), key)
-        val sinks = ClickHouseSinks(guard, CatalogFixtures.MANIFEST, ClickHouseSinkOptions())
-        listOf(CatalogFixtures.MEMBER, CatalogFixtures.STORE).forEach { statements.create(sinks.schemaOf(it)) }
-        // A look that fails never fails the Sink, and is taken again by the next one.
-        guard.failure = IllegalStateException("system.tables is not readable")
-        val warnings = warningsOf {
-            sinks.sinkOf("crm", "member").prepare()
-            guard.failure = null
-            sinks.sinkOf("crm", "store").prepare()
-            ClickHouseSink(sinks.schemaOf(CatalogFixtures.MEMBER), guard).prepare()
-        }
-        // One of the node's two sinks says it, and the sink of another node.
-        warnings.count { "is ordered by ($key)" in it }.assert().isEqualTo(2)
-        guard.altered.assert().isEqualTo(0)
+        val futureColumn = ClickHouseColumn("future_note", "String")
+        ClickHouseCatalog.addColumns("analytics", listOf(futureColumn)).assert().containsExactly(
+            "ALTER TABLE `analytics`.`wow_catalog` ADD COLUMN IF NOT EXISTS `future_note` String",
+        )
+        val engine = ClickHouseEngine(
+            engine = "ReplacingMergeTree",
+            version = "written_at",
+            sortingKey = "database, table, fingerprint, writer",
+            partitionKey = "",
+            ttl = null,
+            table = "`analytics`.`wow_catalog_local`",
+            cluster = "prod_cluster",
+        )
+        ClickHouseCatalog.addColumns("analytics", listOf(futureColumn), engine).assert().containsExactly(
+            "ALTER TABLE `analytics`.`wow_catalog_local` ON CLUSTER prod_cluster " +
+                "ADD COLUMN IF NOT EXISTS `future_note` String",
+            "ALTER TABLE `analytics`.`wow_catalog` ON CLUSTER prod_cluster " +
+                "ADD COLUMN IF NOT EXISTS `future_note` String",
+        )
+        ClickHouseCatalog.addColumns("analytics", emptyList(), engine).assert().isEmpty()
     }
 
     @Test
-    fun `auto adds the constraint on a row's writer once a node, validate only says to`(): Unit = runTest {
-        val statement = "ALTER TABLE `default`.`wow_catalog` ADD CONSTRAINT IF NOT EXISTS writer_is_the_account " +
-            "CHECK writer = currentUser()"
-        val engine = engineOf("writer")
-        ClickHouseCatalog.addWriterConstraint("default", engine).assert().isEqualTo(statement)
-        ClickHouseCatalog.addWriterConstraint("default", engine.copy(table = "`l`.`catalog`", cluster = "c")).assert()
-            .startsWith("ALTER TABLE `l`.`catalog` ON CLUSTER c ADD CONSTRAINT IF NOT EXISTS writer_is_the_account ")
-
-        val schema = sinks().schemaOf(CatalogFixtures.MEMBER)
-        statements.create(schema)
-        suspend fun prepared(guard: Guard, ddl: Ddl, times: Int = 1): Pair<Int, List<String>> {
-            val sink = ClickHouseSink(schema, guard, ddl, recheckEvery = 1.milliseconds, clock = ticking())
-            val warnings = warningsOf { repeat(times) { sink.prepare() } }
-            return guard.altered to warnings.filter { "Run: $statement" in it }
-        }
-        val full = ClickHouseCatalog.ddl("default")
-        val bare = full.replace(Regex(",\n +CONSTRAINT .*"), "")
-        prepared(Guard(bare), Ddl.AUTO, times = 2).assert().isEqualTo(1 to emptyList<String>())
-        prepared(Guard(full), Ddl.AUTO).assert().isEqualTo(0 to emptyList<String>())
-        // Not the Sink's: an operator's table of that name, or one whose writer is a plain column, is left alone.
-        prepared(Guard("CREATE TABLE default.wow_catalog (`id` String, `writer` String)"), Ddl.AUTO).assert()
-            .isEqualTo(0 to emptyList<String>())
-        prepared(Guard(bare.replace(" MATERIALIZED currentUser()", "")), Ddl.AUTO).assert()
-            .isEqualTo(0 to emptyList<String>())
-        prepared(Guard(bare), Ddl.VALIDATE, times = 2).let { (altered, said) ->
-            altered.assert().isEqualTo(0)
-            said.assert().hasSize(1)
-        }
-        // An account that may not add it goes on, told once; a store that is away for a moment is asked again.
-        prepared(Guard(bare, failAlter = IllegalStateException("Not enough privileges")), Ddl.AUTO, times = 2)
-            .let { (altered, said) ->
-                altered.assert().isEqualTo(1)
-                said.assert().hasSize(1)
-            }
-        prepared(Guard(bare, failAlter = StorageUnavailableException("away")), Ddl.AUTO, times = 2).assert()
-            .isEqualTo(2 to emptyList<String>())
+    fun `sinkOf should reuse instances per aggregate type`(): Unit = runTest {
+        val sinks = ClickHouseSinks(statements, CatalogFixtures.MANIFEST, ClickHouseSinkOptions())
+        val first = sinks.sinkOf("crm", "member")
+        val second = sinks.sinkOf("crm", "member")
+        (first === second).assert().isTrue()
+        statements.create(first.schema)
+        first.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+        statements.inserts.size.assert().isEqualTo(1)
     }
-
-    @Test
-    fun `a check cancelled while it adds the constraint ends as cancelled, and the next one adds it`(): Unit = runTest {
-        val schema = sinks().schemaOf(CatalogFixtures.MEMBER)
-        statements.create(schema)
-        val bare = ClickHouseCatalog.ddl("default").replace(Regex(",\n +CONSTRAINT .*"), "")
-        val guard = Guard(bare, failAlter = CancellationException("the node stops"))
-        val sink = ClickHouseSink(schema, guard)
-        repeat(2) { assertThrows<CancellationException> { sink.prepare() } }
-        guard.altered.assert().isEqualTo(2)
-    }
-
-    private fun engineOf(sortingKey: String) =
-        ClickHouseEngine("ReplacingMergeTree", "written_at", sortingKey, partitionKey = "", ttl = null)
-
-    private fun ticking(): () -> Long {
-        var now = 0L
-        return { now.also { now += 10 } }
-    }
-
-    private suspend fun warningsOf(block: suspend () -> Unit): List<String> {
-        val logger = LoggerFactory.getLogger("me.ahoo.wow.clickhouse.sink") as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        try {
-            block()
-        } finally {
-            logger.detachAppender(appender)
-        }
-        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
-    }
-
-    /** A database whose `wow_catalog` stands as [definition] says, ordered by [key]. */
-    private inner class Guard(
-        private val definition: String,
-        private val key: String = "database, `table`, fingerprint, writer",
-        private val failAlter: Exception? = null,
-    ) : ClickHouseStatements by statements {
-        var altered = 0
-        var failure: Exception? = null
-
-        override suspend fun engine(database: String, name: String): ClickHouseEngine? =
-            if (name == ClickHouseCatalog.TABLE) engineOf(key) else statements.engine(database, name)
-
-        override suspend fun definition(database: String, name: String): String {
-            failure?.let { throw it }
-            return definition
-        }
-
-        override suspend fun execute(sql: String) {
-            if ("CONSTRAINT IF NOT EXISTS" in sql) {
-                altered++
-                failAlter?.let { throw it }
-            }
-            statements.execute(sql)
-        }
-    }
-
-    @Test
-    fun `prepare should add missing additive wow_catalog columns on upgrade and stay idempotent (#9607)`(): Unit =
-        runTest {
-            val legacyColumns = ClickHouseCatalog.COLUMNS.filterNot {
-                it.name in setOf(
-                    ClickHouseCatalog.ACCESS_ATTRIBUTES,
-                    ClickHouseCatalog.ACCESS_POLICY_MODE,
-                    ClickHouseCatalog.ACCESS_POLICY_DIGEST,
-                    ClickHouseCatalog.ACCESS_POLICY_RULE,
-                )
-            } + ClickHouseColumn("operator_note", "String")
-            statements.tables["default.${ClickHouseCatalog.TABLE}"] = legacyColumns
-
-            val sink = sinks().sinkOf("crm", "member")
-            statements.create(sink.schema)
-            sink.prepare()
-
-            val alters = statements.executed.filter { it.startsWith("ALTER TABLE `default`.`wow_catalog`") }
-            alters.assert().containsExactly(
-                "ALTER TABLE `default`.`wow_catalog` ADD COLUMN IF NOT EXISTS `access_attributes` Array(Tuple(name String, type String, multiple Bool))",
-                "ALTER TABLE `default`.`wow_catalog` ADD COLUMN IF NOT EXISTS `access_policy_mode` LowCardinality(String)",
-                "ALTER TABLE `default`.`wow_catalog` ADD COLUMN IF NOT EXISTS `access_policy_digest` String",
-                "ALTER TABLE `default`.`wow_catalog` ADD COLUMN IF NOT EXISTS `access_policy_rule` String",
-            )
-            // Custom operator columns are never altered or dropped.
-            statements.executed.none { it.contains("operator_note") }.assert().isTrue()
-
-            // Simulate ClickHouse having applied the additive columns and verify a second prepare emits no ALTER.
-            statements.tables["default.${ClickHouseCatalog.TABLE}"] =
-                ClickHouseCatalog.COLUMNS + ClickHouseColumn("operator_note", "String")
-            statements.executed.clear()
-            sinks().sinkOf("crm", "member").prepare()
-            statements.executed.filter { it.startsWith("ALTER TABLE `default`.`wow_catalog`") }.assert().isEmpty()
-        }
-
-    @Test
-    fun `addColumns should include ON CLUSTER for Distributed wow_catalog and leave foreign tables untouched (#9607)`(): Unit =
-        runTest {
-            val engine = ClickHouseEngine(
-                engine = "ReplacingMergeTree",
-                version = "written_at",
-                sortingKey = "database, table, fingerprint",
-                partitionKey = "",
-                ttl = null,
-                table = "`analytics`.`wow_catalog_local`",
-                cluster = "prod_cluster",
-            )
-            val missing = ClickHouseCatalog.lacking(
-                ClickHouseCatalog.COLUMNS.filterNot { it.name == ClickHouseCatalog.ACCESS_ATTRIBUTES },
-            )
-            ClickHouseCatalog.addColumns("analytics", missing, engine).assert().containsExactly(
-                "ALTER TABLE `analytics`.`wow_catalog_local` ON CLUSTER prod_cluster " +
-                    "ADD COLUMN IF NOT EXISTS `access_attributes` Array(Tuple(name String, type String, multiple Bool))",
-                "ALTER TABLE `analytics`.`wow_catalog` ON CLUSTER prod_cluster " +
-                    "ADD COLUMN IF NOT EXISTS `access_attributes` Array(Tuple(name String, type String, multiple Bool))",
-            )
-            ClickHouseCatalog.addColumns("analytics", emptyList(), engine).assert().isEmpty()
-
-            // A foreign table named wow_catalog without format/fingerprint columns is never altered.
-            statements.tables["default.${ClickHouseCatalog.TABLE}"] = listOf(ClickHouseColumn("id", "String"))
-            val sink = sinks().sinkOf("crm", "member")
-            statements.create(sink.schema)
-            sink.prepare()
-            statements.executed.filter { it.startsWith("ALTER TABLE") && it.contains("wow_catalog") }.assert().isEmpty()
-        }
-
-    @Test
-    fun `a failed wow_catalog ALTER should warn without failing sink writes and sinkOf should reuse instances`(): Unit =
-        runTest {
-            val legacy = ClickHouseCatalog.COLUMNS.filterNot { it.name == ClickHouseCatalog.ACCESS_ATTRIBUTES }
-            statements.tables["default.${ClickHouseCatalog.TABLE}"] = legacy
-            val failingAlter = object : ClickHouseStatements by statements {
-                override suspend fun execute(sql: String) {
-                    if (sql.startsWith("ALTER TABLE `default`.`wow_catalog`")) {
-                        throw IllegalStateException("no ALTER privilege on wow_catalog")
-                    }
-                    statements.execute(sql)
-                }
-            }
-            val sinks = ClickHouseSinks(failingAlter, CatalogFixtures.MANIFEST, ClickHouseSinkOptions())
-            val first = sinks.sinkOf("crm", "member")
-            val second = sinks.sinkOf("crm", "member")
-            (first === second).assert().isTrue()
-            statements.create(first.schema)
-            first.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
-            statements.inserts.size.assert().isEqualTo(1)
-        }
 }
 
 /** A member aggregate whose schemas mark sensitive values and references, for the catalog's tests. */

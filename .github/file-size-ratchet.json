@@ -3,7 +3,6 @@
   "baselines": {
     "api/manifest/src/main/kotlin/me/ahoo/wow/manifest/ManifestTree.kt": 646,
     "api/query-api/src/main/kotlin/me/ahoo/wow/api/query/AggregationQuery.kt": 723,
-    "backends/clickhouse/src/main/kotlin/me/ahoo/wow/clickhouse/sink/ClickHouseSink.kt": 646,
     "backends/elasticsearch/src/main/kotlin/me/ahoo/wow/elasticsearch/snapshot/ElasticsearchSnapshotStore.kt": 623,
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/ledger/MongoFailureLedger.kt": 820,
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/log/MongoEventLog.kt": 699,

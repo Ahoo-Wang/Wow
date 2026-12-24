@@ -45,7 +45,7 @@ class ClickHouseCatalogClusterTest {
         execute("CREATE USER cluster_account IDENTIFIED BY 'cluster'")
         execute("GRANT INSERT, SELECT ON default.* TO cluster_account")
         val local = ClickHouseCatalog.ddl("default").replace("`${ClickHouseCatalog.TABLE}`", "`catalog_local`")
-        execute(local.replace(Regex(",\n +CONSTRAINT .*"), ""))
+        execute(local)
         listOf("by_password", "by_secret").forEach { cluster ->
             execute("DROP TABLE IF EXISTS default.${ClickHouseCatalog.TABLE}")
             execute(
@@ -59,17 +59,12 @@ class ClickHouseCatalogClusterTest {
             val engine = checkNotNull(statements.engine("default", ClickHouseCatalog.TABLE))
             engine.table.assert().isEqualTo("`default`.`catalog_local`")
             val constraint = ClickHouseCatalog.WRITER_CONSTRAINT
-            // Before the constraint and with it: the writer a shard holds is the account that inserted, not the cluster's.
-            repeat(2) { round ->
-                statements.insert(table, "$row\n".toByteArray(), "catalog:$cluster-$round")
-                client.queryAll("SELECT DISTINCT writer FROM default.catalog_local").map { it.getString("writer") }
-                    .assert().describedAs("$cluster, round $round").containsExactly(me)
-                execute(ClickHouseCatalog.addWriterConstraint("default", engine.copy(cluster = null)))
-                val definition = statements.definition("default", ClickHouseCatalog.TABLE).orEmpty()
-                ClickHouseCatalog.checksWriter(definition).assert().isTrue()
-            }
+            // The writer a shard holds is the account that inserted, not the cluster's.
+            statements.insert(table, "$row\n".toByteArray(), "catalog:$cluster")
+            client.queryAll("SELECT DISTINCT writer FROM default.catalog_local").map { it.getString("writer") }
+                .assert().describedAs(cluster).containsExactly(me)
             client.queryAll("SELECT count() AS n FROM default.catalog_local").single().getLong("n").assert()
-                .isEqualTo(2)
+                .isEqualTo(1)
             assertThrows<Exception> {
                 execute(
                     "INSERT INTO $table (`table`, writer) SETTINGS insert_allow_materialized_columns = 1 " +

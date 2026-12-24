@@ -18,10 +18,8 @@ import com.clickhouse.client.api.DataStreamWriter
 import com.clickhouse.client.api.insert.InsertSettings
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.awaitResponse
@@ -30,9 +28,6 @@ import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
 import java.io.OutputStream
-
-/** The aggregate [type] and [role] (`state_events`, `state`, `events`, `state_flat`) `wow_catalog` records for a table. */
-internal data class CatalogOwner(val type: AggregateType, val role: String)
 
 /** The few statements the Sink runs, so that its logic is tested without a server. */
 internal interface ClickHouseStatements {
@@ -69,20 +64,8 @@ internal interface ClickHouseStatements {
     /** How [database]'s table [name] keeps its rows, as `system.tables` reads it; null when there is no such one. */
     suspend fun engine(database: String, name: String): ClickHouseEngine?
 
-    /**
-     * The statement [database]'s table [name] was created by and stands as now (`system.tables.create_table_query`), or
-     * the local one's of a `Distributed` table; null when there is no such table the account sees.
-     */
-    suspend fun definition(database: String, name: String): String? = null
-
     /** How [database]'s materialized view [name] is defined, as `system.tables` reads it; null when absent. */
     suspend fun view(database: String, name: String): ClickHouseMaterializedView?
-
-    /**
-     * The aggregate and role `wow_catalog` records for [database]'s table or view [name] of its current uuid, or null
-     * when `wow_catalog` does not exist, cannot be read, or names no single owner for it.
-     */
-    suspend fun catalogOwner(database: String, name: String): CatalogOwner? = null
 
     /** The server version string reported by ClickHouse (`SELECT version()`), or null if unavailable. */
     suspend fun serverVersion(): String? = null
@@ -138,42 +121,11 @@ internal class ClientStatements(
     }
 
     override suspend fun uuid(database: String, name: String): String? = dispatcher.clickhouse {
-        tableUuid(database, name)
+        client.queryAll(
+            "SELECT toString(uuid) AS uuid FROM system.tables WHERE database = {database:String} AND name = {name:String}",
+            mapOf<String, Any>("database" to database, "name" to name),
+        ).firstOrNull()?.getString("uuid")
     }
-
-    override suspend fun catalogOwner(database: String, name: String): CatalogOwner? = dispatcher.clickhouse {
-        val tableUuid = tableUuid(database, name) ?: return@clickhouse null
-        if (tableUuid(database, ClickHouseCatalog.TABLE) == null) {
-            return@clickhouse null
-        }
-        val rows = try {
-            client.queryAll(
-                "SELECT DISTINCT context, aggregate, role FROM " +
-                    "${ClickHouseSql.identifier(database)}.${ClickHouseSql.identifier(ClickHouseCatalog.TABLE)} " +
-                    "WHERE `database` = {database:String} AND `table` = {name:String} AND toString(table_uuid) = {uuid:String}",
-                mapOf<String, Any>("database" to database, "name" to name, "uuid" to tableUuid),
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            // An unreadable wow_catalog leaves ownership unknown, never failing the look.
-            @Suppress("TooGenericExceptionCaught")
-            _: Exception,
-        ) {
-            return@clickhouse null
-        }
-        rows.singleOrNull()?.let {
-            CatalogOwner(
-                AggregateType(it.getString("context"), it.getString("aggregate")),
-                it.getString("role"),
-            )
-        }
-    }
-
-    private fun tableUuid(database: String, name: String): String? = client.queryAll(
-        "SELECT toString(uuid) AS uuid FROM system.tables WHERE database = {database:String} AND name = {name:String}",
-        mapOf<String, Any>("database" to database, "name" to name),
-    ).firstOrNull()?.getString("uuid")
 
     override suspend fun comment(database: String, name: String): String? = dispatcher.clickhouse {
         client.queryAll(
@@ -207,9 +159,6 @@ internal class ClientStatements(
     override suspend fun engine(database: String, name: String): ClickHouseEngine? = dispatcher.clickhouse {
         localOf(database, name)?.let { it.row.engine().copy(table = it.table, cluster = it.cluster) }
     }
-
-    override suspend fun definition(database: String, name: String): String? =
-        dispatcher.clickhouse { localOf(database, name)?.row?.definition }
 
     /** A table as it keeps its rows: the local [table] on [cluster] of a `Distributed` one, else the table itself. */
     private class LocalTable(val row: TableRow, val table: String? = null, val cluster: String? = null)
@@ -254,13 +203,12 @@ internal class ClientStatements(
         val engineFull: String,
         val sortingKey: String,
         val partitionKey: String,
-        val definition: String,
     ) {
         fun engine(): ClickHouseEngine = ClickHouseEngine.of(engine, engineFull, sortingKey, partitionKey)
     }
 
     private fun tableOf(database: String, name: String): TableRow? = client.queryAll(
-        "SELECT engine, engine_full, sorting_key, partition_key, create_table_query FROM system.tables " +
+        "SELECT engine, engine_full, sorting_key, partition_key FROM system.tables " +
             "WHERE database = {database:String} AND name = {name:String}",
         mapOf<String, Any>("database" to database, "name" to name),
     ).firstOrNull()?.let {
@@ -269,7 +217,6 @@ internal class ClientStatements(
             it.getString("engine_full"),
             it.getString("sorting_key"),
             it.getString("partition_key"),
-            it.getString("create_table_query"),
         )
     }
 

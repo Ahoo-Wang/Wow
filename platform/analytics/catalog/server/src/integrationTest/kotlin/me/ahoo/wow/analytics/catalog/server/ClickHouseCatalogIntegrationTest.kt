@@ -71,8 +71,11 @@ class ClickHouseCatalogIntegrationTest {
                 "`references` Array(Tuple(path String, context String, aggregate String)), " +
                 "`event_revisions` Map(String, UInt32), `fingerprint` String, `columns_hash` String, " +
                 "`access` LowCardinality(String), `declared_paths` Array(String), " +
+                "`access_attributes` Array(Tuple(name String, type String, multiple Bool)), " +
+                "`access_policy_mode` LowCardinality(String), `access_policy_digest` String, " +
+                "`access_policy_rule` String, " +
                 "`written_at` DateTime64(3, 'UTC') DEFAULT now64(3), `writer` String MATERIALIZED currentUser()) " +
-                "ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
+                "ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint, writer)",
         )
     }
 
@@ -291,55 +294,27 @@ class ClickHouseCatalogIntegrationTest {
     }
 
     @Test
-    fun `cached wow_catalog refreshes immediately after additive access column migration within TTL`(): Unit =
+    fun `a pre-release wow_catalog without the access columns should be refused, naming one`(): Unit =
         runBlocking {
-            val db = "migrated_catalog_it"
+            val db = "legacy_access_catalog_it"
             execute("DROP DATABASE IF EXISTS $db")
             execute("CREATE DATABASE $db")
             try {
                 createPreMigrationCatalog(db)
-                val migratedCatalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(db))
-                val table = checkNotNull(migratedCatalog.table(db, STATE))
+                val legacyCatalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(db))
+                val table = checkNotNull(legacyCatalog.table(db, STATE))
                 val hash = CatalogTrust.columnsHash(table.columns)
                 execute(
                     "INSERT INTO $db.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
                         "aggregate, ownership, tenant_column, owner_column, space_column, sensitive, `references`, " +
                         "event_revisions, fingerprint, columns_hash, access, declared_paths, written_at) VALUES " +
                         "(1, '$db', '$STATE', '${table.uuid}', 'state', 'shop-service', 'shop', 'order', 'tenant', " +
-                        "'tenant_id', '', '', [], [], {}, 'f-mig', '$hash', 'policy', ['state.owner'], " +
+                        "'tenant_id', '', '', [], [], {}, 'f-legacy', '$hash', 'policy', ['state.owner'], " +
                         "'2026-01-01 00:00:00.000')",
                 )
 
-                // Warm the 5-minute metadata cache before the additive migration runs.
-                migratedCatalog.catalogChanges(db).assert().containsKey(STATE)
-                migratedCatalog.catalogRows(db, STATE).single().accessAttributes.assert().isEmpty()
-
-                // Simulate a service upgrading and running ClickHouseCatalog additive migration + writing a new row.
-                execute(
-                    "ALTER TABLE $db.wow_catalog " +
-                        "ADD COLUMN IF NOT EXISTS `access_attributes` " +
-                        "Array(Tuple(name String, type String, multiple Bool)) DEFAULT [], " +
-                        "ADD COLUMN IF NOT EXISTS `access_policy_mode` LowCardinality(String) DEFAULT '', " +
-                        "ADD COLUMN IF NOT EXISTS `access_policy_digest` String DEFAULT '', " +
-                        "ADD COLUMN IF NOT EXISTS `access_policy_rule` String DEFAULT ''",
-                )
-                execute(
-                    "INSERT INTO $db.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
-                        "aggregate, ownership, tenant_column, owner_column, space_column, sensitive, `references`, " +
-                        "event_revisions, fingerprint, columns_hash, access, declared_paths, access_attributes, " +
-                        "access_policy_mode, access_policy_digest, access_policy_rule, written_at) VALUES " +
-                        "(1, '$db', '$STATE', '${table.uuid}', 'state', 'shop-service', 'shop', 'order', 'tenant', " +
-                        "'tenant_id', '', '', [], [], {}, 'f-mig', '$hash', 'policy', ['state.owner'], " +
-                        "[('owner', 'string', false), ('salesOwnerId', 'string', false)], " +
-                        "'delegated', 'dig-1', '', '2026-01-01 00:01:00.000')",
-                )
-
-                // Without restarting or waiting for the 5-minute TTL, catalogChanges + catalogRows observe the new columns.
-                migratedCatalog.catalogChanges(db).getValue(STATE).assert().startsWith("2026-01-01 00:01:00.000")
-                val row = migratedCatalog.catalogRows(db, STATE).single()
-                row.accessAttributes.map { it.name }.assert().containsExactly("owner", "salesOwnerId")
-                row.accessPolicyMode.assert().isEqualTo("delegated")
-                row.accessPolicyDigest.assert().isEqualTo("dig-1")
+                assertThrows<Exception> { runBlocking { legacyCatalog.catalogRows(db, STATE) } }
+                    .message.assert().contains("access_attributes")
             } finally {
                 execute("DROP DATABASE IF EXISTS $db")
             }

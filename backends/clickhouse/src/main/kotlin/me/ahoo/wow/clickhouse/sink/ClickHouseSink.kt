@@ -18,7 +18,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseFailures
@@ -33,7 +32,6 @@ import me.ahoo.wow.spi.state.StateEventRecord
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -69,8 +67,6 @@ import kotlin.time.Duration.Companion.minutes
  *   version's within the format, are no reason. `auto` creates what is missing with it, adds to an existing table only
  *   the columns Wow added within the format ([ClickHouseColumn.added]) and the computed ones, and leaves it otherwise
  *   as it is, so one of another format, or of another column's type or a column of the format missing, is refused.
- *   Before its first check, `auto` or `validate` warns once of the tables a release candidate left under the names it
- *   gave them ([FormerTables]), which the Sink no longer writes.
  * - **The flat view across versions**: during a rolling upgrade, writers of two state schemas run at
  *   once. The view's comment keeps the fingerprints of the definitions it was created with ([FlatLineage]): a writer
  *   replaces it only when its own definition is newer than every one before it, so an older instance that restarts
@@ -92,14 +88,10 @@ class ClickHouseSink internal constructor(
     private val recheckEvery: Duration = DEFAULT_RECHECK,
     private val clock: () -> Long = System::currentTimeMillis,
     private val maxBatchBytes: Int = ClickHouseSinkOptions.DEFAULT_MAX_BATCH_BYTES,
-    /** Former names shared by several aggregates of the Manifest ([FormerTables.ambiguousOf]). */
-    private val ambiguousFormer: Map<String, List<AggregateType>> = emptyMap(),
     /** One-shot advisory server version check run on first preparation. */
     private val checkServerVersion: suspend () -> Unit = {},
     /** Whether `remote_ip` and `user_agent` headers are written into the history table; false strips them. */
     private val includeClientFacts: Boolean = false,
-    /** Whether the database's `wow_catalog` was guarded ([guardCatalog]): once a node. */
-    private val catalogGuarded: AtomicBoolean = AtomicBoolean(false),
 ) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
     private val catalog by lazy(catalog)
@@ -121,10 +113,6 @@ class ClickHouseSink internal constructor(
     /** With `ddl=none`, whether the `wow_catalog` rows were described without failing; a failure is tried again. */
     @Volatile
     private var catalogTried = false
-
-    /** Whether the tables left under a release candidate's names were looked for ([FormerTables]): once a Sink. */
-    @Volatile
-    private var formerLooked = false
 
     init {
         require(batchSize >= 1) { "A batch holds at least one record." }
@@ -271,92 +259,10 @@ class ClickHouseSink internal constructor(
             if (!due()) {
                 return
             }
-            if (!formerLooked) {
-                warnOfFormer()
-            }
             val lineage = if (ddl.creates) create() else lineage()
             validate(lineage)
             describe()
-            guardCatalog()
             checkedAt = clock()
-        }
-    }
-
-    /**
-     * Warns of the tables and views left under a release candidate's names ([FormerTables]), once: a failure to look
-     * is only logged, and looked again at the next check, never failing the write.
-     */
-    private suspend fun warnOfFormer() {
-        try {
-            FormerTables.warningOf(schema, statements, ambiguousFormer)?.let { logger.warn { it } }
-            formerLooked = true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Looking for the old tables never fails the Sink's writes.
-            failure: Exception,
-        ) {
-            logger.debug(failure) { "The tables of ${schema.type} under their former names were not looked for." }
-        }
-    }
-
-    /**
-     * Looks once at who may write what into the Sink's `wow_catalog` ([ClickHouseCatalog.isCatalog]): `auto` adds the
-     * constraint that a row says its own account as its writer to a table without it, and a key without the writer is
-     * warned of ([ClickHouseCatalog.keyWarningOf]). A look that fails, or no table yet, is taken again at the next check;
-     * a constraint the account may not add is warned of with its statement. Neither fails the write.
-     */
-    private suspend fun guardCatalog() {
-        if (catalogGuarded.get()) {
-            return
-        }
-        val database = schema.database
-        val table = ClickHouseCatalog.TABLE
-        var taken = false
-        try {
-            val definition = statements.definition(database, table) ?: return
-            val engine = statements.engine(database, table) ?: return
-            taken = catalogGuarded.compareAndSet(false, true)
-            if (!taken || !ClickHouseCatalog.isCatalog(definition)) {
-                return
-            }
-            if (!ClickHouseCatalog.checksWriter(definition)) {
-                constrainWriter(ClickHouseCatalog.addWriterConstraint(database, engine))
-            }
-            ClickHouseCatalog.keyWarningOf(database, engine)?.let { logger.warn { it } }
-        } catch (cancelled: CancellationException) {
-            if (taken) catalogGuarded.set(false)
-            throw cancelled
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Looking at the catalog never fails the Sink's writes.
-            failure: Exception,
-        ) {
-            if (taken) catalogGuarded.set(false)
-            logger.debug(failure) { "Who may write what into $database.$table was not looked at." }
-        }
-    }
-
-    /** Runs [sql], which adds the constraint on a row's writer, as [ddl] lets it, or says to run it. */
-    private suspend fun constrainWriter(sql: String) {
-        var refused: Exception? = null
-        if (ddl.creates) {
-            try {
-                statements.execute(sql)
-                return
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (unavailable: StorageUnavailableException) {
-                throw unavailable
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // The account may not: said, with what to run.
-                failure: Exception,
-            ) {
-                refused = failure
-            }
-        }
-        logger.warn(refused) {
-            "${schema.database}.${ClickHouseCatalog.TABLE} does not check that a row's writer is the account that " +
-                "inserts it. Run: $sql"
         }
     }
 

@@ -75,8 +75,11 @@ class DatasetReferenceActionsIntegrationTest {
                 `references` Array(Tuple(path String, context String, aggregate String)),
                 `event_revisions` Map(String, UInt32), `fingerprint` String, `columns_hash` String,
                 `access` LowCardinality(String), `declared_paths` Array(String),
+                `access_attributes` Array(Tuple(name String, type String, multiple Bool)),
+                `access_policy_mode` LowCardinality(String), `access_policy_digest` String,
+                `access_policy_rule` String,
                 `written_at` DateTime64(3, 'UTC') DEFAULT now64(3), `writer` String MATERIALIZED currentUser()
-            ) ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)
+            ) ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint, writer)
             """.trimIndent(),
         )
         execute(
