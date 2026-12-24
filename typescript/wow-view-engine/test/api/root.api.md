@@ -4151,7 +4151,7 @@ export class ViewStoreError extends Error {
         storage?: true;
         boards?: readonly string[];
         reachable?: true;
-        undecided?: true;
+        undecided?: boolean;
         detail?: {
             readonly code: string;
         };
@@ -4167,7 +4167,7 @@ export class ViewStoreError extends Error {
     readonly preferences?: ViewPreferences;
     readonly reachable?: true;
     readonly storage?: true;
-    readonly undecided?: true;
+    readonly undecided?: boolean;
 }
 
 // @public (undocumented)

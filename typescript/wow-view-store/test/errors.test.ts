@@ -114,6 +114,15 @@ describe('the V10 store reads a failure', () => {
     [500, { type: 'about:blank', retry: 'none' }, undefined],
     // Each committed nothing: a closing node, a store out of reach, contended writers, a busy node and a rate limit,
     // CoSec's among them.
+    // The aggregate's rejection that asks for a new request settles the write (#10749).
+    [
+      409,
+      {
+        ...refusedAt(Stage.COMMITTED, 'view-store.busy'),
+        retry: 'new-request',
+      },
+      undefined,
+    ],
     [503, { code: 'wow.node.closing' }, true],
     [503, { code: 'wow.storage.unavailable' }, true],
     [409, { code: 'wow.command.contended' }, true],

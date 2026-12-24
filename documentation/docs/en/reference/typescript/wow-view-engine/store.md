@@ -61,7 +61,7 @@ The single failure type of the port. A backend adapter maps its transport errors
 | `UNAVAILABLE` | Not reached, or reached with an unknown outcome. A retry under the same `requestId` is safe | `reachable`: the server answered with an error of its own (a 5xx, a timeout, a refusal it reported), not the network; `storage`: the browser's own storage would not keep the write (full or turned off), so it never left the device |
 | `UNSUPPORTED` | The backend has no view store at all (a server released before it), so no view can be read or written there, and none is "gone" | |
 
-`detail.code` is the backend's own word for the failure — a Wow service's problem `code` (`view-store.app-required`, `view-store.invalid`, …) — so a host can tell apart what the port's code folds together. Diagnostics only: the engine decides by `code`. `undecided` says that what this attempt of a write was answered says nothing of an earlier one under the same request id. A refusal was given before the backend looked that id up: by a gateway or a proxy in front of it, by its door turning the caller away, or by a check at its admission. With `UNAVAILABLE`, the attempt committed nothing: a rate limit, a busy or closing node, a store out of reach. So a refused retry leaves the write unknown only where an earlier attempt may have been carried out. The engine says a store failure as an issue code such as `view.open.failed.not-found` (see [issue codes](./issues)).
+`detail.code` is the backend's own word for the failure — a Wow service's problem `code` (`view-store.app-required`, `view-store.invalid`, …) — so a host can tell apart what the port's code folds together. Diagnostics only: the engine decides by `code`. `undecided` says that what this attempt of a write was answered says nothing of an earlier one under the same request id. A refusal was given before the backend looked that id up: by a gateway or a proxy in front of it, by its door turning the caller away, or by a check at its admission. With `UNAVAILABLE`, the attempt committed nothing: a rate limit, a busy or closing node, a store out of reach. `false` with `UNAVAILABLE` says that the write was refused for good and a read after it failed: no attempt is open any more. So a refused retry leaves the write unknown only where an earlier attempt may have been carried out. The engine says a store failure as an issue code such as `view.open.failed.not-found` (see [issue codes](./issues)).
 
 `isViewStoreError` is structural: an `Error` named `ViewStoreError` with one of the port's codes, so an error raised by a second copy of this package, or by a store that builds the shape itself, is still recognised; the name keeps a stray `{ code: 'NOT_FOUND' }` from an HTTP library out.
 
@@ -71,7 +71,7 @@ export declare class ViewStoreError extends Error {
     storage?: true;
     boards?: readonly string[];
     reachable?: true;
-    undecided?: true;
+    undecided?: boolean;
     detail?: { readonly code: string };
     cause?: unknown;
   });
@@ -82,7 +82,7 @@ export declare class ViewStoreError extends Error {
   readonly preferences?: ViewPreferences;
   readonly reachable?: true;
   readonly storage?: true;
-  readonly undecided?: true;
+  readonly undecided?: boolean;
 }
 export type ViewStoreErrorCode = 'CONFLICT' | 'NOT_FOUND' | 'FORBIDDEN' | 'INVALID' | 'UNAVAILABLE' | 'UNSUPPORTED';
 export declare const VIEW_STORE_ERROR_CODES: readonly ViewStoreErrorCode[];

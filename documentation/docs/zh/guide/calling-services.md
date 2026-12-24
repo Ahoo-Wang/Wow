@@ -45,7 +45,7 @@ submitted.ref.assert().isEqualTo(ref)
 
 经对端命令主题发送的命令，在 `send` 应答之后才由对端决定。只有对端才给出的拒绝，会让命令在那里结束：已以 `ACCEPTED` 应答的 `send` 看不到它，等待 `COMMITTED` 的 `wait` 在等待期间会收到它。无论有没有人等待，对端都会把它按聚合和错误码计入 `wow.command.refusals`（[可观测性](../operate/observability)），并在日志里留下一行 WARN。对端的授权器出错时没有给出答复，所以命令会保留：对端会重试它，一直失败就把它停放在自己的失败台账里（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
 
-`stream` 发出每个结果，无论状态如何。按错误码捕获拒绝的例子，见[拒绝与错误码](./rejections#what-the-caller-receives)。
+`stream` 发出每个结果，无论状态如何；例外是客户端自己先前已发过一次、而这个结果只说它这一次什么都没有提交：这时以先前那次的问题失败，结果仍然未知。按错误码捕获拒绝的例子，见[拒绝与错误码](./rejections#what-the-caller-receives)。
 
 ### 失败的是命令之后的一步 {#when-what-failed-came-after-the-command}
 

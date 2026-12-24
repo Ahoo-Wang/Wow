@@ -335,9 +335,10 @@ export class WriteLedger {
         if (payload.action === 'delete' && state.kind === 'conflict')
           this.host.noteInstance(state.remote as ViewInstance);
         this.writes.set(requestId, state);
-        if (state.kind !== 'unknown') this.open.delete(requestId);
-        else if (!(isViewStoreError(error) && error.undecided))
-          this.open.add(requestId);
+        const undecided = isViewStoreError(error) ? error.undecided : undefined;
+        if (state.kind !== 'unknown' || undecided === false)
+          this.open.delete(requestId);
+        else if (!undecided) this.open.add(requestId);
         this.feed.changed();
         if (runtime && this.mayShow(runtime, payload, requestId))
           runtime.setWrite(state);

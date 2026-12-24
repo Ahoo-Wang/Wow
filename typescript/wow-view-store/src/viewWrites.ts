@@ -146,13 +146,13 @@ export class ViewWrites {
             place === write.landsAt &&
             (thrown.code === 'NOT_FOUND' || thrown.code === 'FORBIDDEN')
           )
-            return this.unchanged(id, revision, place, signal);
+            return this.unchanged(id, revision, place, signal, thrown);
           if (
             !relocated &&
             (thrown.code === 'NOT_FOUND' || thrown.code === 'FORBIDDEN')
           ) {
             relocated = true;
-            const found = await this.found(id, signal);
+            const found = await this.found(id, signal, thrown);
             if (found !== undefined && found !== place) {
               place = found;
               continue;
@@ -242,19 +242,27 @@ export class ViewWrites {
     }
   }
 
-  /** A move to where the view already is: the view as it is, at `revision`. */
+  /**
+   * A move to where the view already is, `refused`: the view as it is, at
+   * `revision`. At another one it is somebody's change, unless the refusal
+   * leaves open whether a lost attempt of this move made it (#10749).
+   */
   private async unchanged(
     id: string,
     revision: string,
     place: Place,
     signal: AbortSignal | undefined,
+    refused: Failure,
   ): Promise<ViewInstance> {
-    const { instance } = await beside(this.host.read(id, signal));
+    const { instance } = await beside(this.host.read(id, signal), refused);
     if (instance.scope !== place || instance.revision !== revision)
       throw new ViewStoreError(
         'CONFLICT',
         `View ${id} has moved on from revision ${revision}`,
-        { instance },
+        {
+          instance,
+          ...(refused.held().undecided ? { undecided: true } : {}),
+        },
       );
     return instance;
   }
@@ -267,9 +275,10 @@ export class ViewWrites {
   private async found(
     id: string,
     signal: AbortSignal | undefined,
+    refused: Failure,
   ): Promise<Place | undefined> {
     try {
-      return (await beside(this.host.read(id, signal))).place;
+      return (await beside(this.host.read(id, signal), refused)).place;
     } catch (thrown) {
       if (!isViewStoreError(thrown) || thrown.code === 'UNAVAILABLE')
         throw thrown;

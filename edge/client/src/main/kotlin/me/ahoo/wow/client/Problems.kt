@@ -107,7 +107,8 @@ class PeerProblem(
      * from stands. Admission refuses a command before that, at `ACCEPTED`, and an edge, a gateway or a route that
      * threw answers without a result: whatever its status, such an answer speaks of this attempt alone, but for
      * [FrameworkCodes.COMMAND_REQUEST_VOIDED], which says that no attempt commits. A [retry] of the same request leaves
-     * the outcome open. The TypeScript client holds the same table of answers (`settled-commands.json`).
+     * the outcome open, as does a failure by a code, a status or a stage of a newer peer. The TypeScript client holds the
+     * same table of answers (`settled-commands.json`).
      */
     internal val tellsOutcome: Boolean get() = tells(code, retry, result)
 

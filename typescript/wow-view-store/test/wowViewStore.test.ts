@@ -891,9 +891,12 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
     },
   );
 
-  it.each<
-    [string, (store: WowViewStore, id: string) => Promise<unknown>, string[]]
-  >([
+  /** The reads beside a write, each with what is sent before it. */
+  const BESIDE: [
+    string,
+    (store: WowViewStore, id: string) => Promise<unknown>,
+    string[],
+  ][] = [
     [
       'where the view is',
       (_store, id) => storeOf().rename(id, 'Other', '1', write()),
@@ -909,9 +912,37 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
       (store, id) => store.changeAudience!(id, 'shared', '1', write()),
       ['share-view'],
     ],
-  ])(
-    'leaves no write open whose read of %s is lost: it committed nothing (#10749)',
-    async (_what, act, sent) => {
+  ];
+  /** How a read fails, and what the reader is told of it. */
+  const READS: [string, () => Response, object][] = [
+    [
+      'is lost',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+      {},
+    ],
+    [
+      'is answered a sign-in page',
+      () => new Response('<html>Sign in</html>'),
+      { reachable: true },
+    ],
+    [
+      'is refused for now',
+      () => problem(503, 'wow.storage.unavailable', 'Later.'),
+      { reachable: true, detail: { code: 'wow.storage.unavailable' } },
+    ],
+  ];
+
+  it.each(
+    BESIDE.flatMap(([what, act, sent]) =>
+      READS.map(
+        ([how, answer, told]) => [what, how, act, sent, answer, told] as const,
+      ),
+    ),
+  )(
+    'leaves no write open whose read of %s %s: it committed nothing (#10749)',
+    async (_what, _how, act, sent, answer, told) => {
       const fake = installFake();
       const store = storeOf();
       const made = await store.create(
@@ -924,12 +955,11 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
         fake.failNext(new RegExp(`${command}$`), () =>
           Response.json(refusal, { status: 403 }),
         );
-      fake.failNext(/\/view-store\/views\//, () => {
-        throw new TypeError('Failed to fetch');
-      });
+      fake.failNext(/\/view-store\/views\//, answer);
       await expect(act(store, made.id)).rejects.toMatchObject({
         code: 'UNAVAILABLE',
         undecided: true,
+        ...told,
       });
       expect(
         fake.requests
@@ -939,6 +969,57 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
       ).toEqual(sent);
     },
   );
+
+  it.each(BESIDE.filter(([, , sent]) => sent.length > 0))(
+    'says that the service settled a write whose read of %s is lost (#10749)',
+    async (_what, act, [command]) => {
+      const fake = installFake();
+      const store = storeOf();
+      const made = await store.create(
+        { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+        write(),
+      );
+      const refusal = refusedAt(Stage.COMMITTED, 'wow.aggregate.forbidden');
+      fake.failNext(new RegExp(`${command}$`), () =>
+        Response.json(refusal, { status: 403 }),
+      );
+      fake.failNext(/\/view-store\/views\//, () => {
+        throw new TypeError('Failed to fetch');
+      });
+      await expect(act(store, made.id)).rejects.toMatchObject({
+        code: 'UNAVAILABLE',
+        undecided: false,
+      });
+    },
+  );
+
+  it('takes no share for another’s that a lost attempt may have made, until an answer settles it (#10749)', async () => {
+    const fake = installFake();
+    const store = storeOf();
+    const made = await personal(store);
+    const context = write();
+    const share = () =>
+      store.changeAudience!(made.id, 'shared', made.revision, context);
+    // It lands, and its answer is lost; the retry is refused at admission, there and where the view is now.
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+      const answer = await fetch(...asked);
+      if (!String(asked[0]).endsWith('/share-view')) return answer;
+      vi.stubGlobal('fetch', fetch);
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(share()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    const refusal = refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden');
+    for (let sent = 0; sent < 2; sent += 1)
+      fake.failNext(/share-view$/, () =>
+        Response.json(refusal, { status: 403 }),
+      );
+    await expect(share()).rejects.toMatchObject({
+      code: 'CONFLICT',
+      undecided: true,
+    });
+    await expect(share()).resolves.toMatchObject({ scope: 'shared' });
+  });
 
   it('leaves no write open whose read of a system view’s version is lost (#10749)', async () => {
     const fake = installFake();

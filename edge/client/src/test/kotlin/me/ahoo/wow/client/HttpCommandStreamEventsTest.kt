@@ -124,6 +124,8 @@ class HttpCommandStreamEventsTest {
             listOf(taken, resultOf(ref, failed, late, Hop.accepted("mail"))) to null,
             listOf(resultOf(ref, failed, late)) to null,
             listOf(taken, resultOf(ref), resultOf(ref, failed, late)) to null,
+            // Told as the duplicate it is, before a store went out of reach.
+            listOf(resultOf(ref), resultOf(ref, failed, ErrorInfo(FrameworkCodes.STORAGE_UNAVAILABLE, "No."))) to null,
             // A plan that waits for no more than acceptance.
             listOf(taken) to null,
         ).forEach { (results, failsAfter) ->

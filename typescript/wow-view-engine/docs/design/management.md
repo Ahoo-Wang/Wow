@@ -206,9 +206,10 @@ export class ViewStoreError extends Error {
   /**
    * 对同一请求 id 的前一次尝试什么也没说：拒绝在后端查请求 id 之前就给出了
    * （网关、代理、门口或准入）；`UNAVAILABLE` 时是这一次什么都没有提交
-   * （限流、节点忙或正在关闭、存储不可达）。
+   * （限流、节点忙或正在关闭、存储不可达）。`false`：写入已被拒绝，只是其后的
+   * 读取失败，没有哪一次还悬着。
    */
-  undecided?: true;
+  undecided?: boolean;
   /** 后端自己的错误码（Wow 问题的 `code`），只供诊断。 */
   detail?: { code: string };
   // cause：适配器捕获的原始失败，即标准的 Error.cause

@@ -333,6 +333,15 @@ describe('WriteLedger unknown outcomes', () => {
       'rejected',
       'rejected',
     ]);
+    // So it does where the answer settled it and only a read after it was lost.
+    const unread = new ViewStoreError('UNAVAILABLE', 'Timeout', {
+      undecided: false,
+    });
+    expect(await kindsOver(lost, unread, refused)).toEqual([
+      'unknown',
+      'unknown',
+      'rejected',
+    ]);
   });
 
   it('is refused at once by what is not the store, as nothing came before it', async () => {

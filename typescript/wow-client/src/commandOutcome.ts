@@ -155,10 +155,10 @@ export function mayHaveCommitted(error: unknown): boolean {
  * with, tells what came of an earlier attempt under that id: the id is then
  * done with, and the same command sent on purpose takes a new one. Only an
  * answer from where the command was handled does, as the id is looked up
- * there: one with a result at `committed`, whatever its status, a 403 too, or
- * a result that succeeded past `accepted`.
- * One of these may hide a commit: under an access policy,
- * `wow.aggregate.not-found` to a caller whose claims have changed since.
+ * there: one with a result at `committed`, whatever its HTTP status, a 403
+ * too, or a result that succeeded past `accepted`. One of these may hide a
+ * commit: under an access policy, `wow.aggregate.not-found` to a caller whose
+ * claims have changed since.
  *
  * Admission refuses a command before that: a result at `accepted` speaks of
  * this attempt alone, whatever its status and code, but for
@@ -166,7 +166,8 @@ export function mayHaveCommitted(error: unknown): boolean {
  * does an answer without a result, as of a sign-in that ran out, a body that
  * does not parse, a route that threw, a gateway or a peer. Nor does one that
  * asks for the same request id ({@link WowProblemError.retry}), nor what
- * failed after the command, or held it back ({@link failedAfterCommand}).
+ * failed after the command, or held it back ({@link failedAfterCommand}), nor
+ * a failure by a code, a status or a stage of a newer service's.
  *
  * Keep the id of a command whose outcome was unknown until this is `true`,
  * and say that the outcome is unknown until then: sent under a new id, a

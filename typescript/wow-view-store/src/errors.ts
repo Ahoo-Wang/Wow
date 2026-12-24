@@ -109,7 +109,11 @@ export class Failure {
     if (known) return known;
     // What a retry may get past (a busy or closing node, a store out of
     // reach, contended writers, a wait that ran out): the outcome is unknown.
-    if (this.problem !== undefined && this.problem.retry !== 'none') {
+    if (
+      this.problem !== undefined &&
+      this.problem.retry !== 'none' &&
+      !settlesCommand(this.problem)
+    ) {
       return 'UNAVAILABLE';
     }
     // The aggregate refused the command in the state it is in.
@@ -227,19 +231,24 @@ export async function guard<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (thrown) {
-    if (thrown instanceof Failure) throw thrown.toStoreError();
-    if (isViewStoreError(thrown)) throw thrown;
-    // A body that did not parse came back from something — a login wall's
-    // page, a proxy's: answered, so not "could not be reached".
-    throw new ViewStoreError(
-      'UNAVAILABLE',
-      thrown instanceof Error ? thrown.message : String(thrown),
-      {
-        cause: thrown,
-        ...(thrown instanceof SyntaxError ? { reachable: true as const } : {}),
-      },
-    );
+    throw storeErrorOf(thrown);
   }
+}
+
+/** What a request threw, as the port's error. */
+function storeErrorOf(thrown: unknown): ViewStoreError {
+  if (thrown instanceof Failure) return thrown.toStoreError();
+  if (isViewStoreError(thrown)) return thrown;
+  // A body that did not parse came back from something — a login wall's
+  // page, a proxy's: answered, so not "could not be reached".
+  return new ViewStoreError(
+    'UNAVAILABLE',
+    thrown instanceof Error ? thrown.message : String(thrown),
+    {
+      cause: thrown,
+      ...(thrown instanceof SyntaxError ? { reachable: true as const } : {}),
+    },
+  );
 }
 
 /** Runs one request, so that what it throws is a {@link Failure}. */
@@ -254,18 +263,24 @@ export async function request<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /**
- * A read beside a write, before it is sent or once it was refused: one that
- * fails says nothing of an earlier attempt of the write (`undecided`), and
- * leaves none open itself, as this attempt committed nothing (#10749).
+ * A read beside a write, before it is sent or once it was `refused`. One that
+ * fails, a page in its place too, says nothing of the write itself: this
+ * attempt committed nothing, so it leaves no write open (`undecided`), and
+ * where the refusal had settled the write, it closes an earlier one (#10749).
  */
-export async function beside<T>(read: Promise<T>): Promise<T> {
+export async function beside<T>(
+  read: Promise<T>,
+  refused?: Failure,
+): Promise<T> {
   try {
     return await read;
   } catch (thrown) {
-    if (!(thrown instanceof Failure)) throw thrown;
-    throw new ViewStoreError(thrown.code, thrown.message, {
-      ...thrown.held(),
-      undecided: true,
+    if (isViewStoreError(thrown)) throw thrown;
+    const failed = storeErrorOf(thrown);
+    throw new ViewStoreError(failed.code, failed.message, {
+      ...failed,
+      cause: thrown instanceof Failure ? thrown.cause : thrown,
+      undecided: refused === undefined || refused.held().undecided === true,
     });
   }
 }

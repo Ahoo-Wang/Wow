@@ -86,9 +86,11 @@ export class ViewStoreError extends Error {
    * by a check at its admission; or, with `UNAVAILABLE`, it committed nothing
    * (a rate limit, a busy or closing node, a store out of reach). A retry
    * answered so leaves the write unknown where an attempt before it may have
-   * been carried out, and opens none itself.
+   * been carried out, and opens none itself. `false`, with `UNAVAILABLE`: the
+   * backend had refused the write for good, and what failed is a read after
+   * it, so no attempt is open any more.
    */
-  readonly undecided?: true;
+  readonly undecided?: boolean;
   /**
    * The backend's own word for the failure, where it gave one — a Wow
    * server's problem `code` (`view-store.app-required`,
@@ -105,7 +107,7 @@ export class ViewStoreError extends Error {
       storage?: true;
       boards?: readonly string[];
       reachable?: true;
-      undecided?: true;
+      undecided?: boolean;
       detail?: { readonly code: string };
       /** What the store caught, kept as the standard `Error.cause`. */
       cause?: unknown;
@@ -119,7 +121,7 @@ export class ViewStoreError extends Error {
     if (held.storage) this.storage = true;
     if (held.boards) this.boards = held.boards;
     if (held.reachable) this.reachable = true;
-    if (held.undecided) this.undecided = true;
+    if (held.undecided !== undefined) this.undecided = held.undecided;
     if (held.detail) this.detail = held.detail;
     // `Error.cause` (ES2022), set as the standard property is.
     if (held.cause !== undefined)

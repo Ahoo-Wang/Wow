@@ -116,7 +116,9 @@ function stillUnknown(answer: unknown): WowProblemError {
  * each press after one that may have been carried out (`mayHaveCommitted`)
  * ends as unknown, whatever this one was answered. An answer that says that
  * its press carried nothing out, as of a busy or closing node, keeps the id
- * alone. Another body is another request: the service matches a request id by
+ * alone. A failure by a framework code of a newer service keeps it too, and is
+ * told as it came: the engine, which knows no codes, says that it failed.
+ * Another body is another request: the service matches a request id by
  * command type, not by body, so it would be answered as the first's duplicate.
  */
 export function parkedCommands(fetcher: Fetcher): ParkedCommands {

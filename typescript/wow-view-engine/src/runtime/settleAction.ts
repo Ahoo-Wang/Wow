@@ -45,7 +45,7 @@ function mayBeCarriedOut(error: object): boolean {
   };
   if ((code ?? result?.error?.code) === 'wow.subscription.parked') return true;
   if (typeof result?.status !== 'string' || !result.hop) return false;
-  const { status, hop, commandId, correlationId = commandId } = result;
+  const { status, hop, commandId, correlationId } = result;
   return (
     (status !== 'failed' && status !== 'rejected') ||
     (hop.stage !== 'accepted' && hop.stage !== 'committed') ||
