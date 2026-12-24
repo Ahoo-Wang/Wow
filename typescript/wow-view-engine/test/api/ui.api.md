@@ -2116,6 +2116,7 @@ const enCatalogue: {
     'definition.field.string-comparison-invalid': string;
     'definition.field.kind-unregistered': string;
     'definition.field.name-invalid': string;
+    'definition.id-duplicate': string;
     'definition.id.separator': string;
     'definition.record.layouts-empty': string;
     'definition.record.kanban-lane-withheld': string;
