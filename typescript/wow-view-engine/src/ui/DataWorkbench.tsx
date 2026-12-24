@@ -46,6 +46,7 @@ import {
 import { useAddressedViewState } from './workbench/viewAddress.js';
 import { useEngine } from '../react/engineContext.js';
 import { InReachContext, workbenchReach } from './workbench/engineInReach.js';
+import { useRegisterDatasetLeave } from './workbench/datasetLeave.js';
 import { surfaceViews } from './workbench/surfaceViews.js';
 import {
   useBindings,
@@ -455,6 +456,7 @@ function DataWorkbenchSurface({
       ...(templates ? { templates } : {}),
     },
   });
+  useRegisterDatasetLeave(workbench.leave.request);
   const { runtime } = workbench;
   const savedId = workbench.state?.saved?.id ?? null;
   useLayoutEffect(() => {
