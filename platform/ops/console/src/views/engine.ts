@@ -12,8 +12,8 @@
  */
 
 import type { Fetcher } from "@ahoo-wang/fetcher";
+import { consoleViewStorePermissions } from "@ahoo-wang/wow-console-kit";
 import {
-  isSystemInstanceId,
   localStorageSnapshot,
   MemoryViewStore,
   ViewEngine,
@@ -25,11 +25,7 @@ import {
 import { browserRuntimeEnvironment } from "@ahoo-wang/wow-view-engine/react";
 import { WowViewStore } from "@ahoo-wang/wow-view-store";
 import { ParkedSnapshotQueryClient } from "@/generated/index.ts";
-import {
-  isSharedViewWriter,
-  isSystemViewWriter,
-  type OpsCaller,
-} from "@/services/caller.ts";
+import type { OpsCaller } from "@/services/caller.ts";
 import { OVERVIEW, overview } from "./overview.ts";
 import { parked } from "./parked.ts";
 
@@ -79,26 +75,19 @@ export function browserViewStore(): ViewStore {
 export function opsViewStorePermissions(
   caller: () => OpsCaller | null,
 ): (definitionId: string) => ViewPermissions {
+  const base = consoleViewStorePermissions(caller);
   return (definitionId) => {
-    const current = caller();
-    const sharedWriter = isSharedViewWriter(current);
-    const systemWriter = isSystemViewWriter(current);
-    const createPersonal = definitionId !== OVERVIEW;
+    const permissions = base(definitionId);
+    if (definitionId !== OVERVIEW) return permissions;
     return {
-      createPersonal,
-      createShared: createPersonal && sharedWriter,
-      reorder: true,
-      setDefault: true,
-      editSystem: createPersonal && systemWriter,
-      instance: (id) => {
-        const editable = !isSystemInstanceId(id);
-        return {
-          save: editable,
-          rename: editable,
-          delete: editable,
-          changeAudience: editable && createPersonal && sharedWriter,
-        };
-      },
+      ...permissions,
+      createPersonal: false,
+      createShared: false,
+      editSystem: false,
+      instance: (id) => ({
+        ...permissions.instance(id),
+        changeAudience: false,
+      }),
     };
   };
 }

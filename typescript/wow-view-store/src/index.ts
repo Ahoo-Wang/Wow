@@ -22,16 +22,7 @@ export {
   WowViewStoreErrorCodes,
   type WowViewStoreErrorCode,
 } from './errors.js';
-export {
-  datasetCatalogOf,
-  snapshotViewSource,
-  type SnapshotViewSourceOptions,
-} from './source.js';
-export {
-  createRoleViewPermissions,
-  VIEW_STORE_ROLES,
-  type ViewStoreRole,
-} from './permissions.js';
+export { datasetCatalogOf } from './source.js';
 export {
   toViewPermissions,
   UNAVAILABLE_VIEW_STORE_CAPABILITIES,
