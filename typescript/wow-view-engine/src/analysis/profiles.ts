@@ -69,17 +69,29 @@ export interface ParallelData {
   omitted: number;
 }
 
+const MIN_PROFILE_AXES = 3;
+
 /**
  * A radar's or parallel axes' metrics (`fitChartSlots`): the ones the spec
  * lists that the shape still measures, in its order — the analyst's, set
- * on the options page — once each, and every quantity while it lists none.
+ * on the options page — once each, topped up to three from the remaining
+ * quantities when dropping a metric left fewer (#10775), and every quantity
+ * while it lists none.
  */
 export function profileAxes(
   listed: readonly string[] | undefined,
   quantities: readonly string[],
 ): string[] {
-  const named = (listed ?? []).filter(alias => quantities.includes(alias));
-  return named.length > 0 ? [...new Set(named)] : [...quantities];
+  const named = [
+    ...new Set((listed ?? []).filter(alias => quantities.includes(alias))),
+  ];
+  if (named.length === 0) return [...quantities];
+  if (named.length >= MIN_PROFILE_AXES) return named;
+  for (const alias of quantities) {
+    if (named.length >= MIN_PROFILE_AXES) break;
+    if (!named.includes(alias)) named.push(alias);
+  }
+  return named;
 }
 
 /**
