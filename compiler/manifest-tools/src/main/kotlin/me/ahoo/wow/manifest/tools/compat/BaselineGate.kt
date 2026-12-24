@@ -22,6 +22,7 @@ import me.ahoo.wow.manifest.tools.ManifestTools
 import me.ahoo.wow.manifest.tools.ManifestTools.ALLOW_BREAKING
 import me.ahoo.wow.manifest.tools.ManifestTools.DISCARD_HISTORY
 import me.ahoo.wow.manifest.tools.codegen.FrameworkText
+import me.ahoo.wow.manifest.tools.schema.JsonReading
 import me.ahoo.wow.manifest.tools.schema.MalformedSchemaException
 import java.io.File
 import java.util.function.Consumer
@@ -143,10 +144,9 @@ internal object BaselineGate {
         val anew = allowBreaking && discardHistory
         val (existing, unreadableReason) = readExistingBaseline(baseline, anew, owner)
         val recordedBase = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
-        val revisionChanged = existing != null && existing.generatorRevision != recordedBase.generatorRevision
         val peers = peerContracts(classpath)
         val floors = EventUpgrades.onClasspath(classpath)
-        // Across a revision change another generator's schemas are not compared, what goes by name is (#9835).
+        // Another generator's schemas are compared where it only said less, and what goes by name always (#9835).
         val (result, malformedReason) = compareForRecord(
             existing,
             recordedBase,
@@ -155,7 +155,6 @@ internal object BaselineGate {
             baseline,
             manifest,
             anew,
-            schemas = !revisionChanged,
         )
         val replacedUnreadable = unreadableReason ?: malformedReason
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
@@ -171,10 +170,11 @@ internal object BaselineGate {
         }
         val carried = carried(existing, replacedUnreadable)
         val recorded = recordedBase.copy(
-            eventTombstones = EventTombstones.next(carried, recordedBase.manifest, recordedBase.generatorRevision),
-            storedCommands = StoredCommands.next(carried, recordedBase.manifest, peers, recordedBase.generatorRevision),
+            eventTombstones = EventTombstones.next(carried, recordedBase.manifest),
+            storedCommands = StoredCommands.next(carried, recordedBase.manifest, peers),
             eventUpgrades = EventUpgrades.of(recordedBase.manifest, floors),
         )
+        requirePassing(recorded, peers, manifest.name, owner)
         recorded.write(baseline)
         val revisionNote = revisionChangedNote(existing, recorded, baseline.name)
         revisionNote?.let(warn::accept)
@@ -195,6 +195,14 @@ internal object BaselineGate {
                     .orEmpty() +
                 discarded.joinToString("") { "$it\n" },
         )
+    }
+
+    /** Refuses what the next build, unchanged, is refused for: a field held again whose value lost one of its own. */
+    private fun requirePassing(recorded: Baseline, peers: List<Manifest>, name: String, owner: String) {
+        val built = recorded.manifest
+        val lost = ManifestCompatibility.compare(built, built, peers, name, name, recorded.eventTombstones)
+            .unreadable.filter { it.pinned }
+        check(lost.isEmpty()) { unreadableText("$owner refuses to record", lost, null) }
     }
 
     /**
@@ -235,7 +243,6 @@ internal object BaselineGate {
         baseline: File,
         manifest: File,
         anew: Boolean,
-        schemas: Boolean,
     ): Pair<CompatibilityReport?, String?> {
         if (existing == null) return null to null
         return try {
@@ -247,10 +254,11 @@ internal object BaselineGate {
                 manifest.name,
                 // A tombstone's removed fields are schemas alone; a stored command's entry says by name that timers
                 // store the command, its fields are schemas (#9835).
-                existing.eventTombstones.takeIf { schemas }.orEmpty(),
-                if (schemas) existing.storedCommands else existing.storedCommands.mapValues { StoredCommand() },
-                schemas,
+                existing.eventTombstones.takeIf { existing.isCompared }.orEmpty(),
+                if (existing.isCompared) existing.storedCommands else existing.storedCommands.mapValues { StoredCommand() },
+                existing.isCompared,
                 EventFloors(existing.eventUpgrades, floors),
+                untold = existing.generatorRevision < JsonReading.SINCE,
             ) to null
         } catch (malformed: MalformedSchemaException) {
             if (malformed.source != baseline.name) throw malformed
@@ -345,9 +353,10 @@ internal object BaselineGate {
 
     private fun revisionChangedNote(existing: Baseline?, recorded: Baseline, baseline: String): String? {
         if (existing == null || existing.generatorRevision == recorded.generatorRevision) return null
+        val compared = if (existing.isCompared) "its \$defs schemas too" else "not its \$defs schemas"
         return "Schema generator revision changed from ${existing.generatorRevision} to " +
             "${recorded.generatorRevision}: recorded $baseline comparing what goes by name with the earlier " +
-            "generator revision's, not its \$defs schemas; review the diff."
+            "generator revision's, $compared; review the diff."
     }
 
     @Suppress("LongParameterList") // The two sides, what they are read with, and what a failure names.

@@ -13,16 +13,21 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.github.victools.jsonschema.generator.FieldScope
 import me.ahoo.wow.manifest.tools.compat.EventRead
 import me.ahoo.wow.manifest.tools.probe.JacksonReads
 import me.ahoo.wow.manifest.tools.probe.isReadWhole
-import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.node.ObjectNode
 
-/** What a class says of how Jackson reads its object that its properties do not tell, for [EventRead] (#10338, #10399). */
+/**
+ * What a class says of how Jackson reads its object that its properties do not tell, for [EventRead] (#10338, #10399). It
+ * is asked of [StateJson]'s mapper, which reads events and tells of a field an `ignoreUnknown = true` would pass over.
+ */
 internal object JsonReading {
+    /** The [SchemaIntrospector.REVISION] that first says it: an earlier baseline does not say, which is not "none". */
+    const val SINCE = 2
+
     /** The names the class's `@JsonIgnoreProperties` lists; `ignoreUnknown = true` names none. */
     const val GIVEN_UP = "x-wow-given-up"
 
@@ -35,18 +40,25 @@ internal object JsonReading {
     /** A reader, a converter or a builder of the class's own or of the property's reads the value, and all it holds. */
     const val OWN = "own"
 
-    /** The class passes names over: it lists those it reads (`@JsonIncludeProperties`), or says `ignoreUnknown = true`. */
+    /** The class passes names over: it lists those it reads (`@JsonIncludeProperties`). */
     const val PARTIAL = "partial"
 
-    private val config get() = WowJson.mapper.deserializationConfig()
+    private val config get() = StateJson.mapper.deserializationConfig()
+
+    /** Each other name the object of [schema] reads a property from, and that property. */
+    fun aliases(schema: Map<String, Any?>, defs: Map<String, Any?>): List<Pair<String, String>> =
+        SchemaShapes.parts(schema, defs).flatMap { (it[ALIAS] as? Map<*, *>).orEmpty().entries }
+            .flatMap { (property, listed) -> namesOf(listed).map { it to "$property" } }
+
+    /** The names a keyword lists. */
+    fun namesOf(listed: Any?): Set<String> = (listed as? List<*>).orEmpty().mapTo(LinkedHashSet()) { "$it" }
 
     /** Writes what [type] says into [attributes], its object schema. */
     fun describe(attributes: ObjectNode, type: Class<*>) {
         if (WireTypes.isPlatform(type)) return
-        val description = JacksonReads.reading(type)
+        val description = JacksonReads.reading(type, StateJson.mapper)
         val classInfo = description.classInfo
-        val ignorals = config.getDefaultPropertyIgnorals(type, classInfo)
-        val givenUp = ignorals?.findIgnoredForDeserialization().orEmpty()
+        val givenUp = config.getDefaultPropertyIgnorals(type, classInfo)?.findIgnoredForDeserialization().orEmpty()
         if (givenUp.isNotEmpty()) attributes.putArray(GIVEN_UP).let { givenUp.sorted().forEach(it::add) }
         val properties = description.findProperties()
         // Of a record Jackson keeps a property it ignores on an accessor, and reads its name into no other.
@@ -64,20 +76,20 @@ internal object JsonReading {
         val listed = config.getDefaultPropertyInclusions(type, classInfo)?.included
         when {
             own != null -> attributes.put(READER, OWN)
-            listed != null || ignorals?.ignoreUnknown == true -> attributes.put(READER, PARTIAL)
+            listed != null -> attributes.put(READER, PARTIAL)
         }
     }
 
     /** Says in [attributes], the schema of [field]'s property, that the property's own annotations change how it is read. */
     fun describe(attributes: ObjectNode, field: FieldScope) {
         val described = field.declaringTypeMembers.allTypesAndOverrides().first().type.erasedType
-        val property = JacksonReads.reading(described).findProperties()
+        val property = JacksonReads.reading(described, StateJson.mapper).findProperties()
             .firstOrNull { it.internalName == field.declaredName || it.field?.name == field.declaredName } ?: return
         val member = property.mutator ?: property.getter ?: return
         val introspector = config.annotationIntrospector
-        val own = isReadWhole(WowJson.mapper._deserializationContext(), member, property.primaryType) ||
+        val own = isReadWhole(StateJson.mapper._deserializationContext(), member, property.primaryType) ||
             introspector.findPropertyInclusionByName(config, member).included != null ||
-            introspector.findPropertyIgnoralByName(config, member) != JsonIgnoreProperties.Value.empty()
+            introspector.findPropertyIgnoralByName(config, member).findIgnoredForDeserialization().isNotEmpty()
         if (own) attributes.put(READER, OWN)
     }
 }

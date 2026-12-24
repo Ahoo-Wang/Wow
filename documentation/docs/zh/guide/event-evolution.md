@@ -27,7 +27,7 @@ outline: deep
 
 原来接收任何名称的对象（例如映射）改为只有自己的属性时，需要新的修订号：没有什么能说明它持有过哪些名称。自己写的读取器，构建相信它：它是否仍能读取存储的值，由你的测试说明。
 
-命令也持有的值类型，会把放弃的名称同样从命令体中略去，而不像未知属性那样拒绝。需要让调用方知道时，改为提高事件的修订号。
+放弃名称只对存储的事件有效。命令也持有这个类时，仍然发送这个名称的调用方会被拒绝，与类没有的任何属性一样（`unknown-property`）。
 
 ### 旧节点怎样对待新字段 {#what-an-older-node-does-with-a-new-field}
 
@@ -40,7 +40,7 @@ outline: deep
 能说明的只有字段。还有一些值，旧节点会读成别的而没有任何提示，所以依赖它们的改变也要提高修订号：
 
 - 旧的类会读成默认值的新枚举常量或新子类型（`@JsonEnumDefaultValue`、`defaultImpl`）；
-- 给 Jackson 不是照常读取的类新增字段：带有 `@JsonUnwrapped` 成员的、列出要读哪些字段的（`@JsonIncludeProperties`）、写了 `ignoreUnknown = true` 的、接收任何字段的（`@JsonAnySetter`），以及由自己的读取器、转换器或构建器读取的，无论写在类上还是写在持有它的属性上；
+- 给 Jackson 不是照常读取的类新增字段：带有 `@JsonUnwrapped` 成员的、列出要读哪些字段的（`@JsonIncludeProperties`）、接收任何字段的（`@JsonAnySetter`），以及由自己的读取器、转换器或构建器读取的，无论写在类上还是写在持有它的属性上；
 - 旧的类有同名属性、却不读取它的字段：计算属性，或标了 `@JsonIgnore`、`@JsonProperty(access = READ_ONLY)` 的属性。
 
 在同一修订号下以这两种方式新增的字段，`checkWowManifest` 都会拒绝，只有标了 `@JsonIgnore` 的除外，因为 Manifest 里看不到它。除了上面列出的，它不再追问类是怎样读取的，所以也会拒绝一些旧节点其实能发现的字段。

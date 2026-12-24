@@ -134,7 +134,7 @@ class ManifestCompatibilityFunctionalTest {
         )
 
         runner(WowPlugin.UPDATE_BASELINE_TASK).build()
-        baseline.readText().assert().contains("\"name\" : \"AddItem\"", "\"generatorRevision\" : 1")
+        baseline.readText().assert().contains("\"name\" : \"AddItem\"", "\"generatorRevision\" : 2")
             .doesNotContain("1.0.0")
         runner("check").build().task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
 
@@ -256,17 +256,17 @@ class ManifestCompatibilityFunctionalTest {
 
         // A baseline recorded by another schema generator revision reports the revision mismatch instead of breaks
         // and updates cleanly without breaking/discard flags (#8551).
-        baseline.writeText(baseline.readText().replace("\"generatorRevision\" : 1", "\"generatorRevision\" : 2"))
+        baseline.writeText(baseline.readText().replace("\"generatorRevision\" : 2", "\"generatorRevision\" : 3"))
         runner("check").buildAndFail().output.assert()
             .contains(
-                "was recorded by schema generator revision 2, but this build uses revision 1",
+                "was recorded by schema generator revision 3, but this build uses revision 2",
                 "run updateWowManifestBaseline of project ':'",
             )
             .doesNotContain("breaking change")
         val updatedRevision = runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
         updatedRevision.task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
-        updatedRevision.output.assert().contains("Schema generator revision changed from 2 to 1")
-        baseline.readText().assert().contains("\"generatorRevision\" : 1")
+        updatedRevision.output.assert().contains("Schema generator revision changed from 3 to 2")
+        baseline.readText().assert().contains("\"generatorRevision\" : 2")
     }
 
     @Test
@@ -517,7 +517,7 @@ class ManifestCompatibilityFunctionalTest {
         )
         baseline.isFile.assert().isTrue()
         val initialContent = baseline.readText()
-        initialContent.assert().contains("\"name\" : \"AddItem\"", "\"generatorRevision\" : 1").doesNotContain("1.0.0")
+        initialContent.assert().contains("\"name\" : \"AddItem\"", "\"generatorRevision\" : 2").doesNotContain("1.0.0")
 
         // 4. Subsequent local build with unchanged domain passes without re-initializing.
         val secondLocal = runner("check", "--configuration-cache").withEnvironment(localEnv).build()

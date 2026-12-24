@@ -26,6 +26,7 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestTree
+import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.eventFragment
@@ -39,6 +40,8 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JsonNode
@@ -47,6 +50,7 @@ import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 import tools.jackson.databind.util.StdConverter
+import java.io.File
 
 /**
  * What an event reads is fixed at its revision (#10338, #10399), on classes as an author writes them, through the
@@ -152,6 +156,16 @@ class EventReadsTest {
     data class HeldNote(val pair: Note? = null)
     data class HeldRemark(@JsonAlias("pair") val two: Remark? = null)
     data class HeldSame(@JsonAlias("pair") val two: Note? = null)
+    data class BareAndPair(val sku: String, val pair: JustSku? = null)
+    data class JustSku(val sku: String? = null)
+    data class HeldTree(val pair: JsonNode? = null)
+    data class HeldValue(val pair: Any? = null)
+    data class HeldMap(val pair: Map<String, Any?> = emptyMap())
+    data class HeldValues(val pair: List<Any> = emptyList())
+
+    @JsonIgnoreProperties("extra")
+    data class NoteGiven(val sku: String, val note: String = "")
+    data class HeldGiven(@JsonAlias("pair") val two: NoteGiven? = null)
 
     data class Holding(val line: Line? = null, val lines: List<Line> = emptyList(), val by: Map<String, Line> = emptyMap())
     data class HoldingLess(
@@ -262,11 +276,11 @@ class EventReadsTest {
         @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
     )
 
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    data class UnnamedHolding(val line: Bare)
+    @JsonIncludeProperties("line")
+    data class ListedHolding(val line: Bare)
 
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    data class UnnamedHoldingNote(val line: Note)
+    @JsonIncludeProperties("line")
+    data class ListedHoldingNote(val line: Note)
 
     data class ListedAt(@field:JsonIncludeProperties("sku") val line: Bare)
     data class ListedAtNote(@field:JsonIncludeProperties("sku", "note") val line: Note)
@@ -390,7 +404,7 @@ class EventReadsTest {
         // On a name stored beside it, or two names on one property.
         row<Pair, RemarkOfNote>(".note"),
         row<Pair, PairOfOne>(".note", ".remark"),
-        row<HeldPair, HeldAlias>(".pair"),
+        row<HeldPair, HeldAlias>(".pair", ".two.note"),
         row<Order, OrderAlias>(".status"),
         // On a name given up, computed or passed over.
         row<Note, GivenAlias>(".note"),
@@ -403,7 +417,7 @@ class EventReadsTest {
         row<Counted, RemarkOfNote>(".note"),
         // Of another type.
         row<Note, RemarkOfNumber>(".note"),
-        row<HeldNote, HeldRemark>(".pair"),
+        row<HeldNote, HeldRemark>(".pair", ".two.note"),
         row<Note, TrimmedOfNote>(".note"),
         // In a class Jackson does not read plainly, though every record would read.
         row<Prefixed, PrefixedAlias>(".line_qty", ".line_count"),
@@ -423,10 +437,8 @@ class EventReadsTest {
     fun `a field added to a class Jackson does not read plainly should be refused`(): List<DynamicTest> = listOf(
         row<Unwrapping, UnwrappingNote>(".note"),
         row<Listed, ListedNote>(".note"),
-        row<Unnamed, UnnamedNote>(".note"),
         row<Open, OpenNote>(".note"),
         row<ListedAt, ListedAtNote>(".line.note"),
-        row<UnnamedAt, UnnamedAtNote>(".lines[].note"),
         row<HoldsOwn, HoldsOwnNote>(".own.line.note"),
         row<Converted, ConvertedNote>(".lines[].note"),
         row<Built, BuiltNote>(".note"),
@@ -451,8 +463,11 @@ class EventReadsTest {
         row<Bare, Note>(),
         row<PaidLess, Paid>(),
         row<HoldingLess, Holding>(),
+        // `ignoreUnknown = true` keeps no node from hearing of a field (StateJson).
+        row<Unnamed, UnnamedNote>(),
+        row<UnnamedAt, UnnamedAtNote>(),
         // A plain class within one that is not.
-        row<UnnamedHolding, UnnamedHoldingNote>(),
+        row<ListedHolding, ListedHoldingNote>(),
         // Nothing ever read what a class computes, nor a type id.
         row<Counted, Bare>(),
         row<Computes, ComputesNote>(),
@@ -516,7 +531,8 @@ class EventReadsTest {
         CountedGiven::class.java to mapOf(GIVEN_UP to listOf("note")),
         RemarkOfNote::class.java to mapOf(ALIAS to mapOf("remark" to listOf("note"))),
         RemarkOfNoteField::class.java to mapOf(ALIAS to mapOf("remark" to listOf("note"))),
-        Unnamed::class.java to mapOf(READER to "partial"),
+        Unnamed::class.java to emptyMap(),
+        UnnamedAt::class.java to emptyMap(),
         Listed::class.java to mapOf(READER to "partial"),
         Built::class.java to mapOf(READER to "own"),
         OwnNote::class.java to mapOf(READER to "own"),
@@ -539,7 +555,7 @@ class EventReadsTest {
         val tombstones = mapOf("shop.plan.Noted" to EventTombstone(1, mapOf(key to was)))
         val (last, now) = completed(row.before) to completed(row.after)
         return ManifestCompatibility.compare(last, now, emptyList(), "baseline", "current", tombstones)
-            .unreadable.map { it.path.substringAfter(".schema") }
+            .unreadable.map { it.path.substringAfter(".schema") }.distinct()
     }
 
     @TestFactory
@@ -564,13 +580,39 @@ class EventReadsTest {
             Triple(row<Bare, Bare>(".note"), "note.by", text),
             Triple(row<Bare, Given>(), "note.by", text),
             Triple(row<PaidByCard, PaidByCard>(), "pay.anyOf[kind=\"bank\"].iban", text),
+            // Nothing read what a computed property holds, and a value of any names reads each still.
+            Triple(row<Computes, Computes>(), "line.note", text),
+            Triple(row<Computes, Computes>(), "held.bare.note", text),
+            Triple(row<HeldTree, HeldTree>(), "pair.note", text),
+            Triple(row<HeldValue, HeldValue>(), "pair.note", text),
+            Triple(row<HeldMap, HeldMap>(), "pair.note", text),
+            Triple(row<HeldValues, HeldValues>(), "pair[].note", text),
+            // Of an object that a property takes over, before or now, it is asked there.
+            Triple(row<HeldNote, HeldNote>(".pair.extra"), "pair.extra", text),
+            Triple(row<HeldNote, HeldSame>(".pair", ".two.extra"), "pair.extra", text),
+            Triple(row<HeldSame, HeldSame>(".two.extra"), "pair.extra", text),
+            Triple(row<HeldNote, HeldGiven>(), "pair.extra", text),
+            // Taken over by a property that does not read it.
+            Triple(row<RemarkOfNumber, RemarkOfNumber>(".remark"), "note", text),
             // A name with a dot is no field of the string before it.
             Triple(row<Note, Note>(".note.by"), "note.by", text),
         ).map { (row, key, was) ->
             dynamicTest("$key, ${row.before.simpleName} to ${row.after.simpleName}") {
-                recorded(row, key, was).assert().containsExactly(*row.at)
+                recorded(row, key, was).assert().containsExactlyInAnyOrder(*row.at)
             }
         }
+    }
+
+    @Test
+    fun `a field recorded in a class that is now a union whose type ids no schema tells should not be asked for`() {
+        fun body(name: String, schema: Any?) = mapOf("type" to "object", "properties" to mapOf(name to schema))
+        val text = mapOf("type" to "string")
+        val union = mapOf("anyOf" to listOf(body("sku", text), body("number", text)))
+        val event = completed(Bare::class.java)
+        val built = event.copyWith(defs = event.defs.mapValues { body("pair", union) })
+        val recorded = mapOf("shop.plan.Noted" to EventTombstone(1, mapOf("pair.note" to text)))
+        ManifestCompatibility.compare(built, built, emptyList(), "baseline", "current", recorded)
+            .changes.assert().isEmpty()
     }
 
     @Test
@@ -579,6 +621,130 @@ class EventReadsTest {
         val recorded = EventTombstones.next(Baseline.of(completed(Note::class.java), 10), now)
         recorded.values.single().fields.keys.assert().containsExactly("note")
         ManifestCompatibility.compare(now, now, emptyList(), "baseline", "current", recorded).changes.assert().isEmpty()
+    }
+
+    /** The baseline and the build's Manifest of one service, and the gate's two ends over them. */
+    private class Gate(directory: File) {
+        val baseline = File(directory, "manifest/baseline.json")
+        private val current = File(directory, "build/manifest.json")
+        private val report = File(directory, "build/report.txt")
+
+        fun build(manifest: Manifest) =
+            ManifestJson.write(manifest.copyWith(service = ServiceInfo("shop-service", "10.0.0-rc.1")), current)
+
+        fun record(discardHistory: Boolean = false) =
+            ManifestTools.recordBaseline(current, baseline, false, report, "shop", discardHistory = discardHistory)
+
+        fun check() = ManifestTools.checkCompatibility(baseline, current, report, "shop")
+    }
+
+    @TestFactory
+    fun `a change that is recorded should pass, unchanged, from then on`(@TempDir directory: File): List<DynamicTest> =
+        listOf(
+            row<ComputesNote, Computes>("held.bare.note", "line.note"),
+            row<HeldNote, HeldTree>("pair.note", "pair.sku"),
+            row<Holding, HoldingGiven>("by{}.qty", "line.qty", "lines[].qty"),
+            row<HeldNote, HeldSame>("pair"),
+        ).map { row ->
+            dynamicTest("${row.before.simpleName} to ${row.after.simpleName}") {
+                val gate = Gate(File(directory, row.after.simpleName))
+                listOf(row.before, row.after, row.after).forEach {
+                    gate.build(completed(it))
+                    gate.record()
+                    gate.check().assert().isZero()
+                }
+                val recorded = Baseline.read(gate.baseline).eventTombstones.values.single()
+                recorded.fields.keys.assert().containsExactly(*row.at)
+            }
+        }
+
+    /** [type]'s build as a Wow before #10338 recorded it, with the field [lost] recorded; none for null. */
+    private fun earlier(type: Class<*>, lost: String?): Baseline {
+        fun unsaid(node: Any?): Any? = when (node) {
+            is Map<*, *> -> (node - setOf(GIVEN_UP, ALIAS, READER)).mapValues { unsaid(it.value) }
+            is List<*> -> node.map(::unsaid)
+            else -> node
+        }
+        val manifest = completed(type).let { it.copyWith(defs = it.defs.mapValues { (_, def) -> unsaid(def) }) }
+        val fields = listOfNotNull(lost).associateWith { mapOf("type" to "string") }
+        val tombstones = mapOf("shop.plan.Noted" to EventTombstone(1, fields)).filterValues { lost != null }
+        return Baseline.of(manifest, 10, generatorRevision = 1, eventTombstones = tombstones)
+    }
+
+    @TestFactory
+    fun `an unchanged class should pass over a baseline that does not say how it is read`(
+        @TempDir directory: File,
+    ): List<DynamicTest> = listOf(
+        CountedAlias::class.java to null,
+        InheritedAlias::class.java to null,
+        AssignedAlias::class.java to null,
+        IncludedAlias::class.java to null,
+        OpenAlias::class.java to null,
+        PrefixedAlias::class.java to null,
+        CaptionOfAll::class.java to null,
+        GivenAlias::class.java to null,
+        CountedGiven::class.java to null,
+        RemarkOfNote::class.java to "note",
+        CountedAlias::class.java to "note",
+        Given::class.java to "note",
+        HeldGiven::class.java to "pair.extra",
+        Own::class.java to null,
+    ).map { (type, lost) ->
+        dynamicTest("${type.simpleName}, ${lost ?: "nothing"} recorded") {
+            val gate = Gate(File(directory, "${type.simpleName}-$lost"))
+            val last = earlier(type, lost).also { it.write(gate.baseline) }
+            gate.build(completed(type))
+            assertThrows<IllegalStateException> { gate.check() }.message.assert().contains(
+                "run updateWowManifestBaseline"
+            )
+            gate.record()
+            gate.check().assert().isZero()
+            Baseline.read(gate.baseline).eventTombstones.assert().isEqualTo(last.eventTombstones)
+        }
+    }
+
+    @TestFactory
+    fun `a change should be refused over a baseline that does not say how a class is read, too`(
+        @TempDir directory: File,
+    ): List<DynamicTest> = listOf(
+        row<Note, Bare>("note"),
+        row<Pair, RemarkOfNote>("note"),
+        row<Counted, RemarkOfNote>("note"),
+        row<Remark, CountedAlias>("note"),
+        row<Holding, HoldingLess>("line.qty", "lines[].qty", "by{}.qty"),
+    ).map { row ->
+        dynamicTest("${row.before.simpleName} to ${row.after.simpleName}") {
+            val gate = Gate(File(directory, row.before.simpleName))
+            earlier(row.before, null).write(gate.baseline)
+            gate.build(completed(row.after))
+            val message = assertThrows<IllegalStateException> { gate.record() }.message
+            row.at.forEach { message.assert().contains("events[Noted].schema.$it: ") }
+        }
+    }
+
+    @Test
+    fun `a value held again should be refused when it is recorded, for a field it lost before`(
+        @TempDir directory: File
+    ) {
+        val gate = Gate(directory)
+        val pair = mapOf("type" to listOf("null", "object"))
+        val fields = mapOf("pair" to pair, "pair.extra" to mapOf("type" to "string"))
+        val tombstones = mapOf("shop.plan.Noted" to EventTombstone(1, fields))
+        Baseline.of(completed(Bare::class.java), 10, eventTombstones = tombstones).write(gate.baseline)
+        gate.build(completed(BareAndPair::class.java))
+        assertThrows<IllegalStateException> { gate.record() }.message.assert()
+            .contains("shop refuses to record 1 change(s)", "events[Noted].schema.pair.extra: records hold 'extra'")
+    }
+
+    @Test
+    fun `a property that takes over a name whose values it does not read should be refused, whatever the flag`(
+        @TempDir directory: File,
+    ) {
+        val gate = Gate(directory)
+        earlier(RemarkOfNumber::class.java, "note").write(gate.baseline)
+        gate.build(completed(RemarkOfNumber::class.java))
+        assertThrows<IllegalStateException> { gate.record(discardHistory = true) }.message.assert()
+            .contains("no flag allows", "events[Noted].schema.remark: ", "field 'note' was previously removed")
     }
 
     private companion object {

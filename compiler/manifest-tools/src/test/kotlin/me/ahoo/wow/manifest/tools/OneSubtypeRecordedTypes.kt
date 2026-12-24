@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
@@ -68,6 +69,7 @@ data class GrowHeldDefaultTwoHolder(val payment: GrowHeldDefaultTwo)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowHeldLess {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowHeldLess
 }
 
@@ -77,6 +79,7 @@ data class GrowHeldLessHolder(val payment: GrowHeldLess)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowHeldLessTwo {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowHeldLessTwo
 
     @JsonTypeName("bank")
@@ -94,6 +97,7 @@ data class GrowHeldPlainHolder(val payment: GrowHeldPlain)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowHeldBankBack {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowHeldBankBack
 
     @JsonTypeName("bank")
@@ -155,6 +159,7 @@ data class GrowLoneDefaultOneHolder(val payment: GrowLoneDefaultOne)
 )
 sealed interface GrowLoneDefaultLess {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowLoneDefaultLess
 }
 
@@ -169,6 +174,7 @@ data class GrowLoneDefaultLessHolder(val payment: GrowLoneDefaultLess)
 )
 sealed interface GrowBankDefaultBack {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowBankDefaultBack
 
     @JsonTypeName("bank")
@@ -186,6 +192,7 @@ data class GrowBankDefaultBackHolder(val payment: GrowBankDefaultBack)
 )
 sealed interface GrowCardDefaultBack {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowCardDefaultBack
 
     @JsonTypeName("bank")
@@ -204,6 +211,7 @@ data class GrowKindPlain(val kind: GrowKindCard, val holder: String, val number:
 
 data class GrowKindPlainHolder(val payment: GrowKindPlain)
 
+@JsonIgnoreProperties("number")
 data class GrowKindPlainLess(val kind: GrowKindCard, val holder: String)
 
 data class GrowKindPlainLessHolder(val payment: GrowKindPlainLess)
@@ -212,6 +220,7 @@ data class GrowIntKindPlain(val kind: Int, val holder: String)
 
 data class GrowIntKindPlainHolder(val payment: GrowIntKindPlain)
 
+@JsonIgnoreProperties("kind")
 data class GrowIntKindPlainLess(val holder: String)
 
 data class GrowIntKindPlainLessHolder(val payment: GrowIntKindPlainLess)
@@ -220,6 +229,7 @@ data class GrowIntKindPlainLessHolder(val payment: GrowIntKindPlainLess)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
 sealed interface GrowArrayFieldBankTwo {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowArrayFieldBankTwo
 
     @JsonTypeName("bank")
@@ -233,6 +243,7 @@ data class GrowKindOptionalPlain(val kind: GrowKindCard?, val holder: String, va
 
 data class GrowKindOptionalPlainHolder(val payment: GrowKindOptionalPlain)
 
+@JsonIgnoreProperties("number")
 data class GrowKindOptionalPlainLess(val kind: GrowKindCard?, val holder: String)
 
 data class GrowKindOptionalPlainLessHolder(val payment: GrowKindOptionalPlainLess)

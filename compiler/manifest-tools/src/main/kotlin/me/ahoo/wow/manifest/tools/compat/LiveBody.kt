@@ -1,0 +1,125 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools.compat
+
+import me.ahoo.wow.manifest.tools.schema.JsonReading
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ADDITIONAL_PROPERTIES
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ITEMS
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.resolve
+
+/**
+ * What a stored body of [schema] holds, for the fields it lost ([EventTombstones], [recordedNames]): each place by its
+ * path relative to the body, which names an alternative by its type id ([TombstoneAlternatives]), beside the path the
+ * comparison of two bodies reports it at, which names one by its index.
+ */
+internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
+    /** A property's [schema], and where it is reported ([at]). */
+    class Property(val schema: Any?, val at: String)
+
+    /**
+     * An object of properties of the [names], reported [at]. No [names] for a place that nothing is asked of below: a
+     * computed property, which nothing reads; a value of any names, which reads them all; and a union whose type id
+     * cannot be told.
+     */
+    class Place(key: String, val at: String, val names: Set<String>?) {
+        val place = TombstoneAlternatives.placed(key)
+    }
+
+    /** Each property that is read: not one that is computed (`readOnly`), nor what it holds. */
+    val properties = linkedMapOf<String, Property>()
+
+    /** Each property, and what it holds, under each other name it is read from (`@JsonAlias`). */
+    val former = linkedMapOf<String, Property>()
+
+    /** The objects, those in a property under each name it is read from. */
+    val objects = mutableListOf<Place>()
+
+    private val seen = mutableSetOf<Any?>()
+
+    init {
+        walk(mapOf(REF to schema), "", "", properties)
+    }
+
+    private fun walk(root: Any?, key: String, at: String, into: MutableMap<String, Property>) {
+        if (refers(root) && !seen.add(root)) return
+        val resolved = resolve(root, defs)
+        // A type that has one subtype: its one subtype, at the type's own key (#8960).
+        val sole = soleMember(resolved)
+        when {
+            resolved === SchemaShapes.FALSE -> Unit
+            sole != null -> walk(sole, key, at, into)
+            else -> {
+                val alternatives = TombstoneAlternatives.of(resolved, defs)
+                walkObject(resolved, key, at, into, told = alternatives.isNotEmpty())
+                walkItems(resolved, key, at, into)
+                alternatives.forEach { walk(it.schema, join(key, it.key), join(at, it.at), into) }
+            }
+        }
+        if (refers(root)) seen.remove(root)
+    }
+
+    private fun walkObject(
+        resolved: Map<String, Any?>,
+        key: String,
+        at: String,
+        into: MutableMap<String, Property>,
+        told: Boolean,
+    ) {
+        val held = objectProperties(resolved, defs)
+        when {
+            !told && holdsAnyObject(resolved, defs) -> objects += Place(key, at, null)
+            isObject(resolved, defs) -> objects += Place(key, at, held.keys)
+        }
+        held.forEach { (name, schema) ->
+            if (isReadOnly(schema, defs)) {
+                objects += Place(join(key, name), join(at, name), null)
+            } else {
+                walkProperty(schema, join(key, name), join(at, name), into)
+            }
+        }
+        JsonReading.aliases(resolved, defs).forEach { (alias, name) ->
+            held[name]?.let { walkProperty(it, join(key, alias), join(at, name), former) }
+        }
+    }
+
+    private fun walkProperty(schema: Any?, key: String, at: String, into: MutableMap<String, Property>) {
+        into[key] = Property(schema, at)
+        walk(schema, key, at, into)
+    }
+
+    private fun walkItems(resolved: Map<String, Any?>, key: String, at: String, into: MutableMap<String, Property>) {
+        // A list that does not say what its items are holds any.
+        if (ITEMS in resolved || SchemaShapes.types(resolved)?.contains(ARRAY) == true && PREFIX_ITEMS !in resolved) {
+            walk(resolved[ITEMS], "$key[]", "$at[]", into)
+        }
+        val additional = resolved[ADDITIONAL_PROPERTIES]
+        if (additional is Map<*, *>) walk(additional, "$key{}", "$at{}", into)
+        requireList(resolved, PREFIX_ITEMS)?.forEachIndexed { index, item ->
+            walk(item, "$key[$index]", "$at[$index]", into)
+        }
+    }
+
+    private fun join(prefix: String, segment: String): String = EventTombstones.join(prefix, segment)
+
+    private companion object {
+        const val ARRAY = "array"
+    }
+}

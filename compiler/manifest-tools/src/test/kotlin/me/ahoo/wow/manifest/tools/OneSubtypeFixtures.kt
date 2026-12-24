@@ -76,7 +76,7 @@ object OneSubtypeFixtures {
 
         fun write(manifest: Manifest) = ManifestJson.write(manifest, current)
 
-        fun record(discardHistory: Boolean = false) = EarlierReleases.record(
+        fun record(discardHistory: Boolean = false) = ManifestTools.recordBaseline(
             current,
             baseline,
             allowBreaking = true,
@@ -85,7 +85,10 @@ object OneSubtypeFixtures {
             discardHistory = discardHistory,
         )
 
-        fun check() = EarlierReleases.check(baseline, current, report, OWNER)
+        fun check() = ManifestTools.checkCompatibility(baseline, current, report, OWNER)
+
+        /** Has the baseline say of no class what it gives up, as one a Wow before #10338 recorded. */
+        fun unsaid() = baseline.writeText(baseline.readText().replace(Regex("\"x-wow-given-up\" : \\[[^]]*],\\s*"), ""))
 
         /** The fields the baseline keeps as removed from [member]'s stored body. */
         fun fields(member: Member): Set<String> = Baseline.read(baseline).let { baseline ->

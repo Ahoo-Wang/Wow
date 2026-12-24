@@ -27,7 +27,7 @@ Either is said once on a value type for every event that holds it, and stays for
 
 An object that took any name, such as a map, and now holds only its properties needs a new revision: nothing tells the names it held. A reader of your own is taken at its word: whether it still reads what was stored is for your tests to show.
 
-A value type that a command holds too leaves a name it gives up out of the command's body as well, without the refusal an unknown property gets. Where a caller has to be told, raise the event's revision instead.
+A name is given up for the stored events alone. Where a command holds the class too, a caller who still sends the name is refused, as for any property the class does not have (`unknown-property`).
 
 ### What an older node does with a new field {#what-an-older-node-does-with-a-new-field}
 
@@ -40,7 +40,7 @@ It holds the other way round. Where a newer release dropped a field from an even
 Only a field is told. An older node also reads some values otherwise without a word, so a change that relies on one of these raises the revision too:
 
 - a new enum constant or subtype that an older class reads as its default (`@JsonEnumDefaultValue`, `defaultImpl`);
-- a new field of a class that Jackson does not read plainly: one that has a member under `@JsonUnwrapped`, lists the fields it reads (`@JsonIncludeProperties`), says `ignoreUnknown = true`, takes any field (`@JsonAnySetter`), or is read by a reader, a converter or a builder of its own, on the class or on the property that holds it;
+- a new field of a class that Jackson does not read plainly: one that has a member under `@JsonUnwrapped`, lists the fields it reads (`@JsonIncludeProperties`), takes any field (`@JsonAnySetter`), or is read by a reader, a converter or a builder of its own, on the class or on the property that holds it;
 - a field the older class has a property for that it does not read: a computed one, or one under `@JsonIgnore` or `@JsonProperty(access = READ_ONLY)`.
 
 `checkWowManifest` refuses a field added in either way at the same revision, all but one under `@JsonIgnore`, which the Manifest does not show. It asks no more of the class than the list above, so it also refuses some fields that an older node would notice.

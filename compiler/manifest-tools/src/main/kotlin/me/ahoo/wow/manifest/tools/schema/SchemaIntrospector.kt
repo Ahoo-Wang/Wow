@@ -584,7 +584,13 @@ internal class SchemaIntrospector(
          * ([Baseline.GENERATOR_REVISION]), so a later Wow release that changes how schemas are generated bumps this
          * number and the gate reports the generator-revision change instead of false breaking changes (#8551).
          */
-        const val REVISION: Int = 1
+        const val REVISION: Int = 2
+
+        /**
+         * The earliest revision whose schemas are still compared with this one's, since each later one only says more:
+         * 2 says how Jackson reads each class ([JsonReading.SINCE]).
+         */
+        const val COMPARED_SINCE: Int = 1
 
         private const val DEFS = "\$defs"
 

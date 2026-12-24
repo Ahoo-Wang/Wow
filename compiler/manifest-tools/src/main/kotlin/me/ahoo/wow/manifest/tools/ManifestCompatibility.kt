@@ -220,6 +220,7 @@ object ManifestCompatibility {
         storedCommands: Map<String, StoredCommand> = emptyMap(),
         schemas: Boolean = true,
         floors: EventFloors? = null,
+        untold: Boolean = false,
     ): CompatibilityReport {
         // Without [schemas], each side's `$defs` schemas compare as the empty schema; references are named as ever.
         fun compared(defs: Map<String, Any?>) = if (schemas) defs else defs.mapValues { emptyMap<String, Any?>() }
@@ -230,6 +231,7 @@ object ManifestCompatibility {
             eventTombstones,
             storedCommands,
             floors,
+            untold,
         )
         changes.compareManifest(baseline, current)
         return CompatibilityReport(changes.list)
@@ -244,6 +246,8 @@ internal class Changes(
     val storedCommands: Map<String, StoredCommand> = emptyMap(),
     /** The earliest revisions typed consumers read of the events, as the gate reads them; null judges none (#7644). */
     val floors: EventFloors? = null,
+    /** Whether the baseline does not say how a class is read (`EventRead.untold`). */
+    val untold: Boolean = false,
 ) {
     val list = mutableListOf<ManifestChange>()
 
