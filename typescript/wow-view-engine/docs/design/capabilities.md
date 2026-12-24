@@ -315,7 +315,7 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 第 13 节的线索按条落地；别名与变体各起一个 PR（第 18、19 节）。
 
 - **不可比较的字段**（`sensitivity.comparable: false`）：描述本来就不列算子、不给分页排序，收窄随之去掉；另报一条 warning `capability.field.protected`，代替逐条的「不能筛选」「不能排序」。`PROTECTED_COMPARISON` 已在 C5 的表里，拒绝时重新验证描述。
-- **定义没点名的敏感字段**：描述标为隐去（`isWithheldField`）、定义里没有的字段，连同别名记进 `narrowing.withheld`。它可能就在定义点了名的字段里（定义写 `place`，描述标 `place.phone`），助手的工具据此隐去。
+- **定义里没有随之隐去的敏感字段**：描述标为隐去（`isWithheldField`）、定义里却没有字段因此隐去的，连同别名记进 `narrowing.withheld`，助手的工具据此隐去。它可能没被点名，就在定义点了名的字段里（定义写 `place`，描述标 `place.phone`）；也可能点在描述没有它的地方（列表条目里的字段写成了根字段）。
 - **两边都标了敏感**：取严的一边。定义没写时照描述；描述带 `mask` 而定义没有时补上；描述的级别该隐去、定义的不该时，级别照描述。定义可能写在规则之前。
 - **弃用**（`deprecated.message`；wow-client 的 `QueryDeprecation.message` 按 #3522 收窄为 `message?: string`）：收窄把它写进 `FieldDefinition.deprecated`（定义也可以自己写），报 warning `capability.field.deprecated`／`deprecated-because`；已保存视图的查询用到它时，准入报 warning `view.field.deprecated`／`deprecated-because`，不挡查询；条件拾取在字段旁标「已弃用」，原因放在徽标的 `title`。
 - **`NULL_OR_EMPTY_AS_MISSING`**（#3515）：约束里的字段收窄为 `FieldDefinition.emptyIsMissing`；在这些字段上写判空（`IS_NULL`、`IS_NOT_NULL`、`EXISTS`、`NOT_EXISTS`、`IS_EMPTY`）时，筛选准入报 note `filter.presence.empty-is-missing`——判空问的是「有没有非空的值」，说出来免得读成「有没有这个键」。
