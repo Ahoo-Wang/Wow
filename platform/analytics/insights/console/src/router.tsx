@@ -13,6 +13,7 @@
 
 import { Navigate, type RouteObject } from "react-router";
 import { InsightsShell } from "@/app/InsightsShell.tsx";
+import { RouteError } from "@/app/RouteError.tsx";
 import { DataPlazaPage } from "@/pages/DataPlazaPage.tsx";
 import { DashboardsPage } from "@/pages/DashboardsPage.tsx";
 import { EmbedCenterPage } from "@/pages/EmbedCenterPage.tsx";
@@ -22,6 +23,7 @@ export const insightsRoutes: RouteObject[] = [
   {
     path: "/",
     element: <InsightsShell />,
+    errorElement: <RouteError />,
     children: [
       { index: true, element: <Navigate to="/plaza" replace /> },
       { path: "plaza", element: <DataPlazaPage /> },

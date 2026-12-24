@@ -93,11 +93,6 @@ export function InsightsProvider({
     if (typeof document !== "undefined") {
       document.documentElement.classList.toggle("dark", colorMode === "dark");
     }
-    try {
-      window.localStorage.setItem(COLOR_MODE_STORAGE_KEY, colorMode);
-    } catch {
-      // Ignore storage write errors.
-    }
   }, [colorMode]);
 
   useEffect(() => {
@@ -146,7 +141,15 @@ export function InsightsProvider({
   }, []);
 
   const toggleColorMode = useCallback(() => {
-    setColorMode((current) => (current === "dark" ? "light" : "dark"));
+    setColorMode((current) => {
+      const next: ColorMode = current === "dark" ? "light" : "dark";
+      try {
+        window.localStorage.setItem(COLOR_MODE_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage write errors.
+      }
+      return next;
+    });
   }, []);
 
   const datasetsState = useMemo<DatasetsState>(
