@@ -91,6 +91,12 @@ class DatasetRecompilationSpec {
                 *datasets.map { "shop.${it.name}" to it }.toTypedArray(),
                 tenantId = AnalyticsCatalogContext.TENANT_ID,
             )
+            snapshots(
+                source,
+                REGIONS_ID to DatasetFixtures.REGIONS,
+                "other" to DatasetFixtures.REGIONS,
+                tenantId = AnalyticsCatalogContext.TENANT_ID,
+            )
         }
         sagaSpec(datasetRecompilationHandlers()) {
             givenQueries(queries)
@@ -115,6 +121,23 @@ class DatasetRecompilationSpec {
             ) {
                 expectNoCommand()
             }
+        }
+    }
+
+    @Test
+    fun `a source's change should be tried again until the datasets read the source as it left it`() {
+        val tenant = AnalyticsCatalogContext.TENANT_ID
+        val regions = DatasetFixtures.REGIONS
+        val queries = memoryQueries {
+            snapshots(dataset, "shop.orders" to published("orders"), tenantId = tenant)
+            snapshot(source, REGIONS_ID, regions, tenant, version = 1)
+        }
+        val changed = stateEvent(source.ref(tenant, REGIONS_ID), regions, SourceTableMissing, version = 2)
+        sagaSpec(datasetRecompilationHandlers()) {
+            givenQueries(queries)
+            whenEvent(changed) { expectRetried() }
+            queries.snapshot(source, REGIONS_ID, regions, tenant, version = 2)
+            whenEvent(changed) { expectCommands(RecompileDataset) }
         }
     }
 }

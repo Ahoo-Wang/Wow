@@ -32,7 +32,10 @@ import me.ahoo.wow.api.subscribe.StateEvent
 /**
  * Recompiles the published datasets a source's change may break (-2): every commit of a source sends
  * `RecompileDataset` to each dataset whose working definition, or that of any of its versions, reads it, read from the
- * datasets' snapshots; each dataset then compiles what it serves against the source as it is now.
+ * datasets' snapshots; each dataset then compiles what it serves against the source's snapshot ([DatasetSources]).
+ *
+ * Another subscription writes that snapshot, in no order with this one. So this one handles a commit only once the
+ * snapshot holds it, and fails until then, to be tried again: a change of a source reaches every dataset that reads it.
  *
  * It asks neither the dataset's status nor its pins: a publication, a rollback or a promotion under way may have read
  * the source as it was before, and shows in no snapshot yet. An aggregate takes one command at a time, so this one
@@ -46,6 +49,12 @@ class DatasetRecompilation {
         context: SagaContext
     ): List<CommandRequest<RecompileDataset>> {
         val source = event.ref.id
+        // Read as the datasets read it, before they are listed.
+        val held = context.queries.trusted().snapshots<SourceState>().state(event.ref)?.version ?: 0
+        check(held >= event.version) {
+            "The snapshot of ${event.ref} is at version $held, not yet at ${event.version}: what reads the source is " +
+                "recompiled once it is."
+        }
         // A job that reads every dataset, not a request: the datasets of the catalog, which is the platform's.
         val readers = context.queries.trusted().unbounded().snapshots<DatasetState>()
             .list(listQuery { })
