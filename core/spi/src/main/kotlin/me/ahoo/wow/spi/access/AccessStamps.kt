@@ -66,9 +66,10 @@ interface AccessStamps {
     fun forget(type: AggregateType) {}
 
     /**
-     * Registers [pending], which answers whether an access walk of this store's type is still to complete: while
-     * [pending] returns `true`, a store that remembers each aggregate's last-stamped attributes bypasses that memory
-     * and reads the store directly.
+     * Registers [pending], which answers whether an access walk of this store's type may be stamping it: one is still
+     * to complete, or the type declares attributes and this node started less than a member's time ago, so another node
+     * may walk without this one knowing yet. While [pending] returns `true`, a store that remembers each aggregate's
+     * last-stamped attributes bypasses that memory and reads the store directly.
      */
     fun observeWalk(pending: () -> Boolean) {}
 

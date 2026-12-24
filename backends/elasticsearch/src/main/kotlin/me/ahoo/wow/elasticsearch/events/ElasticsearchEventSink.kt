@@ -79,7 +79,7 @@ import java.util.IdentityHashMap
  *   the aggregate's earlier documents ([stampAll], the last such record of each aggregate only) when the stream before
  *   it still owes them ([owes]): its commit changed them, or the log had them stamped as of a later version when it
  *   was read, and that stream holds an earlier one's. That stream is the record before it in the write, the last one
- *   this Sink wrote of the aggregate ([capacity] of them remembered, none while an access walk is pending), or else its
+ *   this Sink wrote of the aggregate ([capacity] of them remembered, none while an access walk may stamp), or else its
  *   document ([Held.tellsOfEarlier]). A record whose document was there already looks at that one too, since its `409`
  *   does not say what it holds: of its attributes, the document's and those before it, the latest version's go over
  *   that document and the earlier ones. So once a write returned, the Sink has stamped the last change it found among
@@ -138,7 +138,7 @@ class ElasticsearchEventSink internal constructor(
     /** Incremented under [last] whenever [forget] or [stampAll] invalidates remembered attributes. */
     private var memoryEpoch: Long = 0L
 
-    /** Whether an access walk of [type] is pending: while true, [last] is bypassed and not populated. */
+    /** Whether an access walk of [type] may be stamping the index: while true, [last] is bypassed and not populated. */
     @Volatile
     private var walkPending: () -> Boolean = { false }
 
