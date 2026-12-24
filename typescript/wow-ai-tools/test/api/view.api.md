@@ -179,6 +179,8 @@ export interface DashboardInspectOutput extends ViewInspectBase {
         readonly canRedo: boolean;
     };
     // (undocumented)
+    readonly issues?: readonly ToolJsonObject[];
+    // (undocumented)
     readonly kind: 'dashboard';
     // (undocumented)
     readonly panelDetail?: ToolJsonObject;
@@ -663,6 +665,8 @@ export interface RecordInspectOutput extends ViewInspectBase {
         }[];
         readonly paging: RecordInspectPaging | null;
         readonly summaries: Readonly<Record<string, ToolJsonValue>> | null;
+        readonly issues: readonly ToolJsonObject[];
+        readonly resultIssues: readonly ToolJsonObject[];
         readonly kanban?: {
             readonly laneField: string;
             readonly withheld?: string;

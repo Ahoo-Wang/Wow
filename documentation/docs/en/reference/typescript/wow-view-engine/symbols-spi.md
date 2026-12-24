@@ -59,6 +59,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `asksFirst` | function | Whether pressing the action at `place` opens a dialog before anything is sent: a selection always does (how many, and which will not take it), a form to fill does, and a record's own press does where the action asks first. | — |
 | `asksForWhole` | function | Reports whether `config` asks for whole-series totals or shares. | — |
 | `bindingsOf` | function | A panel's bindings, read as the untrusted thing a stored config is. | — |
+| `boardFindings` | function | What a board says about itself, above its panels (A-07): every finding on the draft that no panel carries. | — |
 | `boardWidth` | function | The width a config lays its board out at. | — |
 | `callerStays` | function | Whether whoever is asking `engine` now still is, asked again later (`ViewEngine.forgetCaller`). | — |
 | `choiceOf` | function | The choice an action's form is, or `null` for a form to fill (or none). | — |

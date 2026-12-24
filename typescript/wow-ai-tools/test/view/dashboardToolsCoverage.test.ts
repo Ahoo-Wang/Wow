@@ -868,4 +868,210 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
       cleanup();
     }
   });
+
+  it('reports board draft issues on edit and inspect, stops panels, and distinguishes loading vs deleted panel views (#10702)', async () => {
+    const def = ordersDefinition();
+    const boardDef: DashboardDefinition = {
+      id: 'ops-board',
+      kind: 'dashboard',
+      title: 'Ops Board',
+      views: [
+        {
+          id: 'main',
+          title: 'Main',
+          config: {
+            ...emptyDashboardConfig(),
+            panels: [
+              {
+                id: 'p-orders',
+                kind: 'view',
+                title: 'Orders',
+                instanceId: 'system:orders:all',
+                bindings: [],
+                layout: { x: 0, y: 0, w: 12, h: 4 },
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const store = new MemoryViewStore();
+    let releaseMissing!: () => void;
+    const missingHeld = new Promise<void>(resolve => {
+      releaseMissing = resolve;
+    });
+    const realGet = store.get.bind(store);
+    vi.spyOn(store, 'get').mockImplementation(async (id, options) => {
+      if (id === 'deleted-view') await missingHeld;
+      return realGet(id, options);
+    });
+
+    const engine = new ViewEngine({
+      resources: [
+        { definition: def, source: memorySource([]) },
+        { definition: boardDef },
+      ],
+      store,
+    });
+    const registry = createViewToolRegistry();
+    const tools = createViewEngineTools({
+      registry,
+      allowDashboardDraftEdit: true,
+    });
+    const dashCtrl = tools.find(t => t.name === 'dashboard_control')!;
+    const inspect = tools.find(t => t.name === 'view_inspect')!;
+
+    const dash = (await engine.open(
+      'system:ops-board:main',
+    )) as DashboardRuntime;
+    await vi.waitFor(() =>
+      expect(dash.panelRuntime('p-orders')?.getSnapshot().query.status).toBe(
+        'success',
+      ),
+    );
+    const unreg = registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'dash-issues',
+      surfaceRole: 'workbench',
+      runtime: dash,
+      engine,
+    });
+
+    try {
+      // 1. Adding a required filter without default reports error in edit answer & view_inspect, and stops panels.
+      const addedFilter = (await dashCtrl.execute(
+        {
+          action: 'manage_filter',
+          filterSpec: {
+            op: 'add',
+            label: 'Region',
+            type: 'text',
+            required: true,
+          },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(addedFilter.ok).toBe(true);
+      expect(addedFilter.issues).toContainEqual(
+        expect.objectContaining({
+          severity: 'error',
+          code: 'dashboard.field.required-no-default',
+        }),
+      );
+
+      const badBoard = (await inspect.execute(
+        { targetId: 'dash-issues' },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(badBoard.issues).toContainEqual(
+        expect.objectContaining({
+          severity: 'error',
+          code: 'dashboard.field.required-no-default',
+        }),
+      );
+      const badPanels = badBoard.panels as readonly ToolJsonObject[];
+      expect(badPanels.some(p => p.status === 'ready')).toBe(false);
+      expect(badPanels[0].status).toBe('error');
+
+      const badPanelDetail = (await inspect.execute(
+        { targetId: 'dash-issues', panelId: 'p-orders' },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(badPanelDetail.panelDetail).toMatchObject({
+        ok: false,
+        code: 'unsupported',
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            code: 'dashboard.field.required-no-default',
+          }),
+        ]),
+      });
+
+      // Giving the required filter a default clears issues on both edit answer and view_inspect.
+      const fixedFilter = (await dashCtrl.execute(
+        {
+          action: 'manage_filter',
+          filterSpec: {
+            op: 'update',
+            name: addedFilter.filterName as string,
+            defaultValue: ['CN'],
+          },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(fixedFilter.ok).toBe(true);
+      expect(fixedFilter.issues).toBeUndefined();
+
+      await vi.waitFor(() =>
+        expect(dash.panelRuntime('p-orders')?.getSnapshot().query.status).toBe(
+          'success',
+        ),
+      );
+      const soundBoard = (await inspect.execute(
+        { targetId: 'dash-issues' },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(soundBoard.issues).toBeUndefined();
+      const soundPanels = soundBoard.panels as readonly ToolJsonObject[];
+      expect(soundPanels[0].status).toBe('ready');
+
+      // 2. Adding a panel whose saved view is being read shows loading with no issues;
+      //    once deleted/missing resolves, it shows error with dashboard.panel.unavailable.
+      const addedDeleted = (await dashCtrl.execute(
+        {
+          action: 'add_panel',
+          panelSpec: { kind: 'view', instanceId: 'deleted-view' },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(addedDeleted.ok).toBe(true);
+      const deletedPanelId = addedDeleted.panelId as string;
+
+      const loadingBoard = (await inspect.execute(
+        { targetId: 'dash-issues' },
+        callCtx(),
+      )) as ToolJsonObject;
+      const loadingPanel = (
+        loadingBoard.panels as readonly ToolJsonObject[]
+      ).find(p => p.id === deletedPanelId)!;
+      expect(loadingPanel.status).toBe('loading');
+      expect(loadingPanel.issues).toBeUndefined();
+
+      releaseMissing();
+      await vi.waitFor(() => expect(dash.getSnapshot().resolving).toBe(false));
+
+      const missingBoard = (await inspect.execute(
+        { targetId: 'dash-issues' },
+        callCtx(),
+      )) as ToolJsonObject;
+      const missingPanel = (
+        missingBoard.panels as readonly ToolJsonObject[]
+      ).find(p => p.id === deletedPanelId)!;
+      expect(missingPanel.status).toBe('error');
+      expect(missingPanel.issues).toContainEqual(
+        expect.objectContaining({
+          severity: 'warning',
+          code: 'dashboard.panel.unavailable',
+        }),
+      );
+
+      const missingDetail = (await inspect.execute(
+        { targetId: 'dash-issues', panelId: deletedPanelId },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(missingDetail.panelDetail).toMatchObject({
+        ok: false,
+        code: 'unsupported',
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            severity: 'warning',
+            code: 'dashboard.panel.unavailable',
+          }),
+        ]),
+      });
+    } finally {
+      unreg();
+    }
+  });
 });
