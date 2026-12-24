@@ -21,7 +21,7 @@ import {
   localizeTools,
   resolveToolTitle,
   type ToolLocale,
-} from '../core/textUtils.js';
+} from '../core/approval.js';
 import type { ViewScope } from '@ahoo-wang/wow-view-engine';
 import type { FormMode, WorkbenchActionPlace } from './types.js';
 

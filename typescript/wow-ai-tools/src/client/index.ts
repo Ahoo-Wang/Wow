@@ -24,8 +24,9 @@ import {
 import { createWowCommandTool } from './command.js';
 import { createWowQueryTool } from './query.js';
 import { createWowServiceRouteTool } from './route.js';
+import { localizeTools, type ToolLocale } from '../core/approval.js';
 import { ServiceRegistry } from './serviceRegistry.js';
-import { localizeClientTools, type ToolLocale } from './titles.js';
+import { ZH_CN_CLIENT_TOOL_TITLES } from './titles.js';
 import type {
   CreateWowClientToolsOptions,
   WowCatalogProviderOptions,
@@ -98,7 +99,12 @@ export function createWowClientTools(
     );
   }
 
-  return localizeClientTools(tools, locale, options.toolTitles);
+  return localizeTools(
+    tools,
+    locale,
+    ZH_CN_CLIENT_TOOL_TITLES,
+    options.toolTitles,
+  );
 }
 
 export {

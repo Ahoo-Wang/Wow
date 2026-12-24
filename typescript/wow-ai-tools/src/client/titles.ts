@@ -15,13 +15,8 @@ import { visibleText } from '../core/contract.js';
 import type {
   ToolConfirmationLine,
   ToolConfirmationPrompt,
-  WowTool,
 } from '../core/contract.js';
-import {
-  localizeTools,
-  resolveToolTitle,
-  type ToolLocale,
-} from '../core/textUtils.js';
+import type { ToolLocale } from '../core/approval.js';
 
 export type { ToolLocale };
 
@@ -33,31 +28,6 @@ export const ZH_CN_CLIENT_TOOL_TITLES: Readonly<Record<string, string>> = {
   wow_command_execute: '执行业务命令',
   wow_service_route: '调用服务路由',
 };
-
-/** Resolves a tool's display title with custom override > built-in locale > default precedence. */
-export function resolveClientToolTitle(
-  toolName: string,
-  defaultTitle: string,
-  locale: ToolLocale,
-  toolTitles?: Readonly<Partial<Record<string, string>>>,
-): string {
-  return resolveToolTitle(
-    toolName,
-    defaultTitle,
-    locale,
-    ZH_CN_CLIENT_TOOL_TITLES,
-    toolTitles,
-  );
-}
-
-/** Applies locale and per-tool custom title overrides to a client tool list. */
-export function localizeClientTools(
-  tools: readonly WowTool[],
-  locale: ToolLocale,
-  toolTitles?: Readonly<Partial<Record<string, string>>>,
-): readonly WowTool[] {
-  return localizeTools(tools, locale, ZH_CN_CLIENT_TOOL_TITLES, toolTitles);
-}
 
 /** Builds the localized error confirmation prompt when a command cannot be executed. */
 export function buildCommandUnavailablePrompt(

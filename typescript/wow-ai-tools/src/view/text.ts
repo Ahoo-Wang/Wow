@@ -11,8 +11,8 @@
  * limitations under the License.
  */
 
+import { buildToolError } from '../core/confirmedTool.js';
 import {
-  buildToolError,
   containsMarkerValue,
   formatBoundedList,
   isPlainObject as isRecordObject,
@@ -177,7 +177,25 @@ export function toolError(
   message: string,
   extra?: Readonly<Record<string, unknown>>,
 ): ToolJsonObject {
-  return toToolJsonObject(buildToolError(code, message, extra));
+  const merged = buildToolError(code, message, extra);
+  const hint =
+    typeof extra?.hint === 'string' && extra.hint.trim() !== ''
+      ? extra.hint
+      : undefined;
+  if (hint !== undefined && extra?.hints !== undefined) {
+    const existingHints = extra.hints;
+    if (Array.isArray(existingHints)) {
+      merged.hints = existingHints.includes(hint)
+        ? existingHints
+        : [...existingHints, hint];
+    } else if (
+      isRecordObject(existingHints) &&
+      !('guidance' in existingHints)
+    ) {
+      merged.hints = { ...existingHints, guidance: hint };
+    }
+  }
+  return toToolJsonObject(merged);
 }
 
 /** Truncates a string to at most `maxChars` characters with an ellipsis when trimmed. */

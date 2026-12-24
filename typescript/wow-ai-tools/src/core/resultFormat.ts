@@ -140,24 +140,20 @@ function collectStructuredEntries(value: unknown): readonly string[] {
 function collectIssues(record: Record<string, unknown>): readonly string[] {
   const items: string[] = [];
   const details = isRecord(record.details) ? record.details : undefined;
-  const sources = [
+  for (const source of [
     record.issues,
     record.violations,
     details?.issues,
     details?.violations,
-  ];
-  for (const source of sources) {
-    if (!Array.isArray(source)) continue;
-    for (const entry of source) {
-      pushUnique(items, formatStructuredEntry(entry));
+  ]) {
+    for (const entry of collectStructuredEntries(source)) {
+      pushUnique(items, entry);
     }
   }
   if (isRecord(record.fieldErrors)) {
     for (const [field, err] of Object.entries(record.fieldErrors)) {
       const text = readNonEmptyString(err);
-      if (text !== undefined) {
-        pushUnique(items, `${field}: ${text}`);
-      }
+      if (text !== undefined) pushUnique(items, `${field}: ${text}`);
     }
   }
   if (Array.isArray(record.formErrors)) {
@@ -236,11 +232,7 @@ function detectFailureKind(
 }
 
 function isInspectToolName(toolName: string): boolean {
-  return (
-    toolName === 'view_inspect' ||
-    toolName === 'form_inspect' ||
-    toolName.endsWith('_inspect')
-  );
+  return toolName.endsWith('_inspect');
 }
 
 function defaultFailureMessage(locale: WowToolErrorLocale): string {
@@ -274,6 +266,15 @@ function extractFailureCode(record: Record<string, unknown>): string {
   return readNonEmptyString(record.blockedBy) ?? 'failed';
 }
 
+function firstWarning(record: Record<string, unknown>): string | undefined {
+  if (!Array.isArray(record.warnings)) return undefined;
+  for (const warning of record.warnings) {
+    const text = readNonEmptyString(warning);
+    if (text !== undefined) return text;
+  }
+  return undefined;
+}
+
 function extractFailureMessage(
   record: Record<string, unknown>,
   locale: WowToolErrorLocale,
@@ -284,30 +285,24 @@ function extractFailureMessage(
     extractNestedErrorMessage(record.error);
   if (direct !== undefined) return direct;
   if (record.queryStatus === 'error') {
-    if (isRecord(record.queryError)) {
-      const errMsg = readNonEmptyString(record.queryError.message);
-      if (errMsg !== undefined) return errMsg;
-    }
-    if (Array.isArray(record.warnings)) {
-      for (const warning of record.warnings) {
-        const text = readNonEmptyString(warning);
-        if (text !== undefined) return text;
-      }
-    }
-    return locale === 'zh-CN'
-      ? '查询执行失败（queryStatus: error）。'
-      : 'Query execution ended with status "error".';
+    const errMsg = isRecord(record.queryError)
+      ? readNonEmptyString(record.queryError.message)
+      : undefined;
+    return (
+      errMsg ??
+      firstWarning(record) ??
+      (locale === 'zh-CN'
+        ? '查询执行失败（queryStatus: error）。'
+        : 'Query execution ended with status "error".')
+    );
   }
   if (Array.isArray(record.rejected) && record.rejected.length > 0) {
-    if (Array.isArray(record.warnings)) {
-      for (const warning of record.warnings) {
-        const text = readNonEmptyString(warning);
-        if (text !== undefined) return text;
-      }
-    }
-    return locale === 'zh-CN'
-      ? `表单预填被拒绝（共 ${record.rejected.length} 个字段）。`
-      : `Rejected ${record.rejected.length} field(s).`;
+    return (
+      firstWarning(record) ??
+      (locale === 'zh-CN'
+        ? `表单预填被拒绝（共 ${record.rejected.length} 个字段）。`
+        : `Rejected ${record.rejected.length} field(s).`)
+    );
   }
   return defaultFailureMessage(locale);
 }
@@ -326,22 +321,18 @@ function waterFillParts(
   if (full.length <= maxChars) return full;
 
   const active = [...parts];
-  while (active.length > 1) {
-    const fixedChars = active.reduce(
-      (sum, part) => sum + part.prefix.length,
-      0,
-    );
-    if (maxChars - fixedChars >= active.length * MIN_SECTION_BODY_CHARS) {
-      break;
-    }
-    active.pop();
+  let fixedChars = active.reduce((sum, part) => sum + part.prefix.length, 0);
+  while (
+    active.length > 1 &&
+    maxChars - fixedChars < active.length * MIN_SECTION_BODY_CHARS
+  ) {
+    fixedChars -= active.pop()!.prefix.length;
   }
 
   if (active.length === 1) {
     return truncateChars(`${active[0].prefix}${active[0].body}`, maxChars);
   }
 
-  const fixedChars = active.reduce((sum, part) => sum + part.prefix.length, 0);
   let remaining = Math.max(0, maxChars - fixedChars);
   const allocations = new Array<number>(active.length).fill(0);
   let pending = active.map((_, index) => index);
@@ -351,20 +342,16 @@ function waterFillParts(
       (sum, index) => sum + active[index].weight,
       0,
     );
-    const fitting = pending.filter(index => {
-      const share = Math.floor(
-        (remaining * active[index].weight) / totalWeight,
-      );
-      return active[index].body.length <= share;
-    });
+    const shareOf = (index: number): number =>
+      Math.floor((remaining * active[index].weight) / totalWeight);
+    const fitting = pending.filter(
+      index => active[index].body.length <= shareOf(index),
+    );
     if (fitting.length === 0) {
       let distributed = 0;
       for (const index of pending) {
-        const share = Math.floor(
-          (remaining * active[index].weight) / totalWeight,
-        );
-        allocations[index] = share;
-        distributed += share;
+        allocations[index] = shareOf(index);
+        distributed += allocations[index];
       }
       let extra = remaining - distributed;
       for (const index of pending) {
@@ -430,31 +417,23 @@ export function formatWowToolError(
   const parts: FormattedPart[] = [
     { prefix: '', body: `[${code}] ${summary}`, weight: 35 },
   ];
+  const pushSection = (
+    name: string,
+    items: readonly string[],
+    weight: number,
+  ): void => {
+    if (items.length > 0) {
+      parts.push({ prefix: ` | ${name}: `, body: items.join('; '), weight });
+    }
+  };
 
-  const rejected = collectStructuredEntries(output.rejected);
-  if (rejected.length > 0) {
-    parts.push({
-      prefix: ' | rejected: ',
-      body: rejected.join('; '),
-      weight: 40,
-    });
-  }
-  const issues = collectIssues(output);
-  if (issues.length > 0) {
-    parts.push({
-      prefix: ' | issues: ',
-      body: issues.join('; '),
-      weight: 35,
-    });
-  }
-  const scopeFilterIssues = collectStructuredEntries(output.scopeFilterIssues);
-  if (scopeFilterIssues.length > 0) {
-    parts.push({
-      prefix: ' | scopeFilterIssues: ',
-      body: scopeFilterIssues.join('; '),
-      weight: 20,
-    });
-  }
+  pushSection('rejected', collectStructuredEntries(output.rejected), 40);
+  pushSection('issues', collectIssues(output), 35);
+  pushSection(
+    'scopeFilterIssues',
+    collectStructuredEntries(output.scopeFilterIssues),
+    20,
+  );
   const explicitHints = collectHints(output);
   const hints =
     explicitHints.length > 0
@@ -464,20 +443,10 @@ export function formatWowToolError(
         : failureKind === 'prefill_rejected'
           ? [DEFAULT_PREFILL_REJECTED_HINT[locale]]
           : [];
-  if (hints.length > 0) {
-    parts.push({
-      prefix: ' | hints: ',
-      body: hints.join('; '),
-      weight: 30,
-    });
-  }
+  pushSection('hints', hints, 30);
   const details = formatDetails(output.details);
   if (details !== undefined) {
-    parts.push({
-      prefix: ' | details: ',
-      body: details,
-      weight: 15,
-    });
+    parts.push({ prefix: ' | details: ', body: details, weight: 15 });
   }
 
   return waterFillParts(parts, maxChars);
@@ -494,33 +463,17 @@ export function inspectWowToolResult(
   output: unknown,
   options?: FormatWowToolErrorOptions,
 ): WowToolResultInspection {
-  if (!isRecord(output)) {
-    return { ok: true };
-  }
-
-  if (output.ok === false) {
+  if (
+    isRecord(output) &&
+    (output.ok === false ||
+      (!isInspectToolName(toolName) && output.queryStatus === 'error') ||
+      isPrefillAllRejected(output))
+  ) {
     return {
       ok: false,
       code: extractFailureCode(output),
       summary: formatWowToolError(output, options),
     };
   }
-
-  if (!isInspectToolName(toolName) && output.queryStatus === 'error') {
-    return {
-      ok: false,
-      code: extractFailureCode(output),
-      summary: formatWowToolError(output, options),
-    };
-  }
-
-  if (isPrefillAllRejected(output)) {
-    return {
-      ok: false,
-      code: extractFailureCode(output),
-      summary: formatWowToolError(output, options),
-    };
-  }
-
   return { ok: true };
 }

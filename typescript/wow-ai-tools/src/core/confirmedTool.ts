@@ -27,7 +27,6 @@ import {
   optionalSnapshotKeyOf,
   stableFingerprint,
 } from './snapshots.js';
-import { buildToolError } from './textUtils.js';
 
 /** Outcome returned by a confirmed tool's planning stage. */
 export type ConfirmedPlanOutcome<Plan> =
@@ -150,12 +149,24 @@ export interface ConfirmedToolSpec<
   ) => ToolJsonObject | Promise<ToolJsonObject>;
 }
 
-function errorResult(
-  code: WowToolErrorCode,
+/** Builds a structured tool error record, promoting a non-blank `hint` to `hints` when absent. */
+export function buildToolError(
+  code: string,
   message: string,
   extra?: Readonly<Record<string, unknown>>,
-): ToolJsonObject {
-  return buildToolError(code, message, extra) as ToolJsonObject;
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = {
+    ok: false,
+    code,
+    message,
+    ...extra,
+  };
+  const hint =
+    typeof extra?.hint === 'string' && extra.hint.trim() !== ''
+      ? extra.hint
+      : undefined;
+  if (hint !== undefined && merged.hints === undefined) merged.hints = [hint];
+  return merged;
 }
 
 function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
@@ -171,10 +182,10 @@ function formatPlanFailure<Plan>(
   outcome: Extract<ConfirmedPlanOutcome<Plan>, { readonly ok: false }>,
 ): ToolJsonObject {
   if (outcome.error) return outcome.error;
-  return errorResult(outcome.code, outcome.message, {
+  return buildToolError(outcome.code, outcome.message, {
     ...(outcome.hint !== undefined ? { hint: outcome.hint } : {}),
     ...(outcome.details ?? {}),
-  });
+  }) as ToolJsonObject;
 }
 
 /**
@@ -275,15 +286,15 @@ export function defineConfirmedTool<
     },
     execute: async (args, ctx): Promise<ToolJsonObject> => {
       if (ctx.signal.aborted) {
-        return errorResult('aborted', spec.abortedMessage, {
+        return buildToolError('aborted', spec.abortedMessage, {
           ...(spec.abortedHint !== undefined ? { hint: spec.abortedHint } : {}),
-        });
+        }) as ToolJsonObject;
       }
       const beforeError = spec.beforeExecute?.(args, ctx);
       if (beforeError) return beforeError;
 
       if (spec.requireConfirmedAt !== false && ctx.confirmedAt === undefined) {
-        return errorResult(
+        return buildToolError(
           'confirmation_required',
           spec.confirmationRequiredMessage ??
             `${spec.name} requires explicit user confirmation before executing.`,
@@ -292,10 +303,21 @@ export function defineConfirmedTool<
               spec.confirmationRequiredHint ??
               'Present the confirmation prompt to the user first and execute only after confirmation.',
           },
-        );
+        ) as ToolJsonObject;
       }
       const afterError = spec.afterConfirmedAt?.(args, ctx);
       if (afterError) return afterError;
+
+      const staleError = (stored: unknown): ToolJsonObject =>
+        buildToolError(
+          'stale_confirmation',
+          !stored ? spec.staleMissingMessage : spec.staleChangedMessage,
+          {
+            hint: !stored
+              ? (spec.staleMissingHint ?? spec.staleHint)
+              : spec.staleHint,
+          },
+        ) as ToolJsonObject;
 
       const callKey = optionalSnapshotKeyOf(ctx);
       if (spec.replanOnExecute === false) {
@@ -306,17 +328,7 @@ export function defineConfirmedTool<
           (ctx.confirmedAt !== undefined && ctx.confirmedAt < stored.shownAt) ||
           (stored.callerEpoch !== undefined &&
             spec.liveCallerEpoch?.(args) !== stored.callerEpoch);
-        if (stale) {
-          return errorResult(
-            'stale_confirmation',
-            !stored ? spec.staleMissingMessage : spec.staleChangedMessage,
-            {
-              hint: !stored
-                ? (spec.staleMissingHint ?? spec.staleHint)
-                : spec.staleHint,
-            },
-          );
-        }
+        if (stale) return staleError(stored);
         return spec.execute(
           args,
           ctx,
@@ -351,17 +363,7 @@ export function defineConfirmedTool<
         epochChanged ||
         (spec.matches !== undefined &&
           !spec.matches(stored.frozen, outcome.plan));
-      if (stale) {
-        return errorResult(
-          'stale_confirmation',
-          !stored ? spec.staleMissingMessage : spec.staleChangedMessage,
-          {
-            hint: !stored
-              ? (spec.staleMissingHint ?? spec.staleHint)
-              : spec.staleHint,
-          },
-        );
-      }
+      if (stale) return staleError(stored);
       return spec.execute(args, ctx, outcome.plan, stored.frozen);
     },
   };
