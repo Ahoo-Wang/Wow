@@ -93,7 +93,7 @@ One field: what the host says of it, over what its path is.
 | `kind` | The kind, where the descriptor leaves a choice: copyable reference ids, a string read as a category. Left out, the descriptor's value type decides |
 | `cell` | How a cell reads it: `string`, `number`, `boolean`, `date`, `datetime`, `enum`, `status`, `tags`, `link`, `text`, `copyable` |
 | `operators` | The comparisons offered, a subset of the path's; asking more is the warning `definition.field.operator-wider` |
-| `sortable` | `false` offers no sort on a path that sorts; `true` on a path that does not is the warning `definition.field.sort-wider` |
+| `sortable` | `false` offers no sort on a path that sorts; `true` on a path that does not is the warning `definition.field.sort-wider`. A reference shown by its name (`more.remote`) is sorted only with `true`, which sorts by the stored id |
 | `summary` | The footer summaries offered, among the functions the path feeds; asking more is the warning `definition.field.summary-wider` |
 | `options` | The category's values in the order listed, each with its words and tone, `false` to hide one. On a path the descriptor gives no values for, this is the host's own closed list. A category of numbers is written as a list of `[value, words]`, because JavaScript puts an object's integer keys first |
 | `elements`, `elementTitle` | An array's entries: their fields by path within the entry, each path an element the descriptor lists |

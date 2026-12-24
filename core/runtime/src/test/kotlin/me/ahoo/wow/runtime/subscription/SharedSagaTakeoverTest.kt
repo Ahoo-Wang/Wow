@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -78,8 +79,10 @@ class SharedSagaTakeoverTest {
             val group = testGroup("takeover")
             val refs = appendOrderStreams(log, 5)
 
-            checkpoints.save(group, "OrderSaga.onA", 0, 2L)
-            checkpoints.save(group, "OrderSaga.onB", 0, 4L)
+            checkpoints.saveAll(
+                group,
+                listOf(Checkpoint.of("OrderSaga.onA", 0, 2L), Checkpoint.of("OrderSaga.onB", 0, 4L)),
+            )
             val memberAId = SubscriptionId(sales, "OrderSaga.onA")
             val memberBId = SubscriptionId(sales, "OrderSaga.onB")
             val sharedId = SubscriptionId(sales, "OrderSaga.stock")
@@ -123,8 +126,7 @@ class SharedSagaTakeoverTest {
         val ledger = InMemoryFailureLedger()
         val group = testGroup("override")
         appendOrderStreams(log, 3)
-        checkpoints.save(group, "OrderSaga.onA", 0, 1L)
-        checkpoints.save(group, "OrderSaga.onB", 0, 2L)
+        checkpoints.saveAll(group, listOf(Checkpoint.of("OrderSaga.onA", 0, 1L), Checkpoint.of("OrderSaga.onB", 0, 2L)))
 
         val handledOverride = CopyOnWriteArrayList<Long>()
         val sharedId = SubscriptionId(sales, "OrderSaga.stock")
@@ -149,7 +151,7 @@ class SharedSagaTakeoverTest {
             ),
         ).also { runtimes += it }
         runtime.start(setOf(0))
-        checkpoints.load(group, "OrderSaga.stock", 0).assert().isEqualTo(3L)
+        checkpoints.loadCheckpoint(group, "OrderSaga.stock", 0)?.position.assert().isEqualTo(3L)
         handledOverride.assert().isEmpty()
         runtime.stop()
     }
@@ -161,8 +163,7 @@ class SharedSagaTakeoverTest {
         val ledger = InMemoryFailureLedger()
         val group = testGroup("dynamic")
         appendOrderStreams(log, 3)
-        checkpoints.save(group, "OrderSaga.onA", 0, 1L)
-        checkpoints.save(group, "OrderSaga.onB", 0, 2L)
+        checkpoints.saveAll(group, listOf(Checkpoint.of("OrderSaga.onA", 0, 1L), Checkpoint.of("OrderSaga.onB", 0, 2L)))
 
         val runtime = SubscriptionRuntime(group, log, checkpoints, ledger, emptyList(), testOptions())
             .also { runtimes += it }
@@ -182,7 +183,7 @@ class SharedSagaTakeoverTest {
         eventually(3.seconds) { handledDynamic.size == 2 }
         handledDynamic.sorted().assert().containsExactly(2L, 3L)
 
-        checkpoints.save(group, "OrderSaga.futureA", 0, 99L)
+        checkpoints.saveAll(group, listOf(Checkpoint.of("OrderSaga.futureA", 0, 99L)))
         val pastHeadShared = Subscription.saga(
             name = "OrderSaga.pastHead",
             filter = SubscriptionFilter(sales, setOf("order")),

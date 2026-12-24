@@ -18,6 +18,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.schema.AbsentValues
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
@@ -52,16 +53,19 @@ internal class ClickHouseQuerySchemaAdapter(
     private val storage: ClickHouseDatasetStorage,
     private val metadata: ClickHouseTableMetadata,
     private val maxOffsetWindow: Int? = ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
-    /** Expected Sink table used as provisional facts on cold start before the Sink creates it; null for other tables. */
-    private val provisionalTable: ClickHouseTable? = null,
+    /** Cold-start Sink status used as provisional facts before the Sink creates the table; null for other tables. */
+    private val coldStart: ColdStartStatus? = null,
 ) : QueryStorageAdapter {
     override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = resolved {
-        val (table, provisional) = try {
-            metadata.table() to false
+        val (table, provisional, rebuilding) = try {
+            val existing = metadata.table()
+            coldStart?.markPresent()
+            Triple(existing, false, false)
         } catch (missing: ClickHouseTableMissingException) {
-            (provisionalTable ?: throw missing.unavailable()) to true
+            val status = coldStart ?: throw missing.unavailable()
+            Triple(status.table, true, status.checkMissing())
         }
-        facts(logicalSchema, table, provisional)
+        facts(logicalSchema, table, provisional, rebuilding)
     }
 
     @Suppress("TooGenericExceptionCaught") // Any failure to read the table leaves the dataset unavailable.
@@ -70,6 +74,8 @@ internal class ClickHouseQuerySchemaAdapter(
     } catch (error: CancellationException) {
         throw error
     } catch (error: QuerySchemaException) {
+        throw error
+    } catch (error: QueryDatasetUnavailableException) {
         throw error
     } catch (error: Exception) {
         throw QuerySchemaUnavailableException("Failed to resolve ClickHouse dataset [${dataset.name}].", error)
@@ -80,6 +86,7 @@ internal class ClickHouseQuerySchemaAdapter(
         logicalSchema: LogicalQuerySchema,
         table: ClickHouseTable,
         provisional: Boolean = false,
+        rebuilding: Boolean = false,
     ): QueryStorageFacts {
         if (storage.deduplicate == ClickHouseDatasetStorage.Deduplicate.FINAL && !table.supportsFinal) {
             throw invalid("deduplicates with FINAL, but table [${table.name}] has engine [${table.engine}]")
@@ -120,6 +127,7 @@ internal class ClickHouseQuerySchemaAdapter(
             approximateMetrics = setOf("PERCENTILE"),
             storage = storageSupport(maxOffsetWindow),
             provisional = provisional,
+            rebuilding = rebuilding,
         )
     }
 

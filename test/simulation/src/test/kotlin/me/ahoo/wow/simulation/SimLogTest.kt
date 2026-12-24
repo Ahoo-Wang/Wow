@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -87,16 +88,52 @@ class SimLogTest {
     }
 
     @Test
-    fun `a failure before a write is thrown or answered unknown, as the run draws, and writes nothing`() {
-        // No latency, no yield, the store fails (99), then thrown (99) or answered unknown (0).
-        val thrown = Sim(Tape(intArrayOf(0, 0, 99, 99)))
-        appending(thrown) { SimLog(SimStore(1), 0, thrown).append(stream(1, "r1")) }.assert()
-            .isInstanceOf(IOException::class.java)
-        val answered = Sim(Tape(intArrayOf(0, 0, 99, 0)))
-        val store = SimStore(1)
-        (appending(answered) { SimLog(store, 0, answered).append(stream(1, "r1")) } as AppendOutcome.Unknown)
-            .cause.message.assert().startsWith(SimLog.STORE_FAILED)
-        runBlocking { store.log.head(0) }.assert().isNull()
+    fun `a failure before a write is answered unknown or unwritable, or thrown, as the run draws, and writes nothing`() {
+        // No latency, no yield, the store fails (99), then the answer drawn.
+        listOf(
+            0 to AppendOutcome.Unknown::class.java,
+            1 to AppendOutcome.Unwritable::class.java,
+            2 to IOException::class.java,
+        ).forEach { (drawn, answer) ->
+            appends.forEach { append ->
+                val sim = Sim(Tape(intArrayOf(0, 0, 99, drawn)))
+                val store = SimStore(1)
+                val answered = appending(sim) { append(store, sim) }
+                answered.assert().isInstanceOf(answer)
+                failureOf(answered)?.message.assert().startsWith(SimLog.STORE_FAILED)
+                runBlocking { store.log.head(0) }.assert().isNull()
+            }
+        }
+    }
+
+    @Test
+    fun `a failure after a write is answered unknown or thrown, as the run draws, and the stream stands`() {
+        // It passes the seam before (0, 0, 0), writes, and fails (99) at the one after, then the answer drawn.
+        listOf(0 to AppendOutcome.Unknown::class.java, 1 to IOException::class.java).forEach { (drawn, answer) ->
+            appends.forEach { append ->
+                val sim = Sim(Tape(intArrayOf(0, 0, 0, 0, 0, 99, drawn)))
+                val store = SimStore(1)
+                val answered = appending(sim) { append(store, sim) }
+                answered.assert().isInstanceOf(answer)
+                failureOf(answered)?.message.assert().startsWith(SimLog.STORE_FAILED)
+                runBlocking { store.log.head(0) }.assert().isEqualTo(1L)
+                sim.history.all.filterIsInstance<Commit>().map { it.commandId }.assert().containsExactly("c-r1")
+                sim.history.all.filterIsInstance<Acknowledged>().assert().isEmpty()
+            }
+        }
+    }
+
+    /** One stream, by `append` and by `appendAll`, through a log of a run over a store. */
+    private val appends: List<suspend (SimStore, Sim) -> AppendOutcome> = listOf(
+        { store, sim -> SimLog(store, 0, sim).append(stream(1, "r1")) },
+        { store, sim -> SimLog(store, 0, sim).appendAll(listOf(Append.of(stream(1, "r1")))).single() },
+    )
+
+    /** The failure [answered] carries, or is. */
+    private fun failureOf(answered: Any?): Throwable? = when (answered) {
+        is AppendOutcome.Unknown -> answered.cause
+        is AppendOutcome.Unwritable -> answered.cause
+        else -> answered as? Throwable
     }
 
     @Test

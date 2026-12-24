@@ -16,6 +16,7 @@ package me.ahoo.wow.elasticsearch
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices.Ensured
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.spi.Ddl
@@ -61,7 +62,7 @@ class ElasticsearchIndicesFreshTest {
     private suspend fun properties(layout: Layout): Set<String> =
         checkNotNull(ElasticsearchIndices(ElasticsearchFixture.client).mapping(layout.index)).properties().keys
 
-    private suspend fun ensure(layout: Layout, ddl: Ddl): Boolean = ElasticsearchIndices(ElasticsearchFixture.client)
+    private suspend fun ensure(layout: Layout, ddl: Ddl): Ensured = ElasticsearchIndices(ElasticsearchFixture.client)
         .ensure(layout.index, layout.kind, layout.format, layout.definition, ddl)
 
     @ParameterizedTest
@@ -71,11 +72,11 @@ class ElasticsearchIndicesFreshTest {
     ): Unit = runBlocking {
         val layout = layout(kind)
         layout.added.assert().isEmpty()
-        ensure(layout, Ddl.AUTO).assert().isTrue()
+        ensure(layout, Ddl.AUTO).assert().isEqualTo(Ensured.PRESENT)
         properties(layout).assert().isEqualTo(layout.mapping.properties().keys)
             .contains(ElasticsearchAccessPresence.NULL_FIELD)
-        ensure(layout, Ddl.AUTO).assert().isTrue()
-        ensure(layout, Ddl.VALIDATE).assert().isTrue()
+        ensure(layout, Ddl.AUTO).assert().isEqualTo(Ensured.PRESENT)
+        ensure(layout, Ddl.VALIDATE).assert().isEqualTo(Ensured.PRESENT)
         properties(layout).assert().isEqualTo(layout.mapping.properties().keys)
     }
 }

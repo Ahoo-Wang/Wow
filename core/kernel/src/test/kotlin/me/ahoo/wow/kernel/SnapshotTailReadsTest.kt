@@ -35,6 +35,7 @@ import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
@@ -49,7 +50,8 @@ class SnapshotTailReadsTest {
     private val type = AggregateType("shop", "cart")
     private val ref = type.ref("tenant", "c-1")
     private val memory = InMemoryEventLog()
-    private val snapshots = InMemorySnapshotStore()
+    private val stored = InMemorySnapshotStore()
+    private val snapshots = TolerantSnapshots(stored, Observer.NONE)
     private val fallbacks =
         ArrayList<Triple<String, ObservedEvent.StoreFellBack.Capability, ObservedEvent.StoreFellBack.Reason>>()
     private val observer = object : Observer {
@@ -84,9 +86,9 @@ class SnapshotTailReadsTest {
     fun `a type without a reader is read apart, returning null without a snapshot and reading tail with one`() = runTest {
         appendOne()
         assertThrows<IllegalArgumentException> {
-            SnapshotTailReads(memory, { null }, observer).read(ref, snapshots, -1)
+            SnapshotTailReads(memory, { null }, observer).read(ref, snapshots, -1, NONE_DISCARDED)
         }
-        SnapshotTailReads(memory, { null }, observer).read(ref, snapshots, 2).assert().isNull()
+        SnapshotTailReads(memory, { null }, observer).read(ref, snapshots, 2, NONE_DISCARDED).assert().isNull()
         val snap = me.ahoo.wow.spi.snapshot.SnapshotRecord.of(
             ref = ref,
             version = 1,
@@ -97,8 +99,8 @@ class SnapshotTailReadsTest {
             firstEventTime = 0,
             lastEventTime = 0,
         )
-        snapshots.save(snap)
-        val loaded = SnapshotTailReads(memory, { null }, observer).read(ref, snapshots, 2)
+        stored.save(snap)
+        val loaded = SnapshotTailReads(memory, { null }, observer).read(ref, snapshots, 2, NONE_DISCARDED)
         loaded.assert().isNotNull()
         loaded!!.snapshot.assert().isEqualTo(snap)
         loaded.tail.streams.map { it.version }.assert().containsExactly(1)
@@ -107,7 +109,7 @@ class SnapshotTailReadsTest {
 
     @Test
     fun `a reader that serves is read through, with no fallback`() = runTest {
-        reads { _, _ -> served }.read(ref, snapshots, 2).assert().isSameAs(served)
+        reads { _, _ -> served }.read(ref, snapshots, 2, NONE_DISCARDED).assert().isSameAs(served)
         fallbacks.assert().isEmpty()
     }
 
@@ -115,7 +117,7 @@ class SnapshotTailReadsTest {
     fun `a reader that fails is read apart and counted, never failing the load`() = runTest {
         appendOne()
         val reads = reads { _, _ -> throw IOException("The statement failed.") }
-        repeat(2) { reads.read(ref, snapshots, 2).assert().isNull() }
+        repeat(2) { reads.read(ref, snapshots, 2, NONE_DISCARDED).assert().isNull() }
         fallbacks.assert().containsExactly(
             Triple(
                 "shop",
@@ -135,10 +137,10 @@ class SnapshotTailReadsTest {
         appendOne()
         var cancelled = false
         // The reader's store is the log's: a snapshot that would be loaded apart is on it as well, so none is loaded.
-        val loads = object : me.ahoo.wow.spi.snapshot.SnapshotStore by snapshots {
+        val loads = object : me.ahoo.wow.spi.snapshot.SnapshotStore by stored {
             var count = 0
 
-            override suspend fun load(ref: me.ahoo.wow.api.aggregate.AggregateRef) = snapshots.load(
+            override suspend fun load(ref: me.ahoo.wow.api.aggregate.AggregateRef) = stored.load(
                 ref
             ).also { count++ }
         }
@@ -156,7 +158,7 @@ class SnapshotTailReadsTest {
             observer,
             2.seconds,
         )
-        val read = reads.read(ref, loads, 2)
+        val read = reads.read(ref, TolerantSnapshots(loads, Observer.NONE), 2, NONE_DISCARDED)
         currentTime.assert().isEqualTo(2_000L)
         cancelled.assert().isTrue()
         read.assert().isNull()
@@ -190,11 +192,11 @@ class SnapshotTailReadsTest {
         logger.level = Level.DEBUG
         logger.addAppender(appender)
         try {
-            repeat(2) { reads.read(ref, snapshots, 2) }
+            repeat(2) { reads.read(ref, snapshots, 2, NONE_DISCARDED) }
             down = false
-            reads.read(ref, snapshots, 2)
+            reads.read(ref, snapshots, 2, NONE_DISCARDED)
             down = true
-            reads.read(ref, snapshots, 2)
+            reads.read(ref, snapshots, 2, NONE_DISCARDED)
         } finally {
             logger.detachAppender(appender)
             logger.level = level
@@ -211,14 +213,20 @@ class SnapshotTailReadsTest {
     fun `a caller giving up on a read is no timeout of the read`() = runTest {
         val reads =
             SnapshotTailReads(memory, { SnapshotTailReader { _, _ -> awaitCancellation() } }, observer, 2.seconds)
-        assertThrows<TimeoutCancellationException> { withTimeout(1.seconds) { reads.read(ref, snapshots, 2) } }
+        assertThrows<TimeoutCancellationException> {
+            withTimeout(1.seconds) { reads.read(ref, snapshots, 2, NONE_DISCARDED) }
+        }
         fallbacks.assert().isEmpty()
     }
 
     @Test
     fun `a cancelled read is cancelled, never read apart`() = runTest {
         val reads = reads { _, _ -> throw CancellationException("cancelled") }
-        assertThrows<CancellationException> { reads.read(ref, snapshots, 2) }
+        assertThrows<CancellationException> { reads.read(ref, snapshots, 2, NONE_DISCARDED) }
         fallbacks.assert().isEmpty()
+    }
+
+    private companion object {
+        val NONE_DISCARDED: (SnapshotRecord) -> Boolean = { false }
     }
 }

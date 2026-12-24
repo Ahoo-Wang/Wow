@@ -89,6 +89,13 @@ object StoreQueryBounds {
  * backend that manages the indexes an aggregate's `x-wow-index` declares, how it [prepare]s the
  * aggregate's storage and [manageIndexes] them at startup.
  *
+ * **A table that is missing.** A query of a table removed under its record
+ * ([me.ahoo.wow.spi.snapshot.SnapshotRebuildStore]) is refused with
+ * [me.ahoo.wow.query.error.QueryDatasetUnavailableException], never answered as of an empty one, under every `ddl`;
+ * under `none` nothing is written to the record. Where no statement of the store misses a table, what manages its
+ * tables may find it instead, and a query looks only where nothing else does (`none`). One with no record was never
+ * made: it is answered as empty. The query TCK (`RemovedSnapshotTableSpec`) holds it.
+ *
  * **Its indexes.** The index members, here and on [EventStoreQueries], hold one contract for each table or collection
  * of the store, as [StoreQueryOptions.indexDdl] says (`none`: nothing is built, dropped or answered), which the query
  * TCK (`QueryIndexManagementSpec`) holds for the stores that build indexes:

@@ -180,7 +180,7 @@ fun onCommand(command: SubmitOrder): OrderSubmitted {
 }
 ```
 
-拒绝携带一个错误码和一条消息：9.x 的 `bindingErrors` 放进消息里，读取它们的客户端要随之改变。9.x 的 `CommandValidator`，或者对命令自身字段的 `require`，变成命令类上的 Jakarta 约束，就像上面 `SubmitOrder` 带 `@field:NotEmpty @field:Valid` 的条目：网关在准入时检查它，并回答 `wow.command.invalid`（400）及其违反项。需要状态的规则仍是拒绝。
+拒绝携带一个错误码、一条消息，以及可选的结构化 `extensions`（`Decision.reject`），problem 会把它们作为成员返回：9.x 的 `bindingErrors` 放进 `extensions`（或消息里），客户端不必解析消息，读取它们的客户端也随之改变。9.x 的 `CommandValidator`，或者对命令自身字段的 `require`，变成命令类上的 Jakarta 约束，就像上面 `SubmitOrder` 带 `@field:NotEmpty @field:Valid` 的条目：网关在准入时检查它，并回答 `wow.command.invalid`（400）及其违反项。需要状态的规则仍是拒绝。
 
 ## 事件与状态 {#events-and-state}
 
@@ -249,7 +249,7 @@ private suspend fun take(name: String, scope: DecideScope) {
 
 ## 路由、租户与所有权 {#routes-tenancy-and-ownership}
 
-路由由 Manifest 推导：`POST /<context>/<aggregate>/<id>/<command>`，没有租户或所有者前缀，没有自定义动作或方法。固定的租户是宿主配置，9.x 中整个租户共用一个所有者的资源是 `Ownership.TENANT`，ID 即所有者 ID 的资源（`OwnerPolicy.AGGREGATE_ID`，例如用户的购物车）是 `idSource = AggregateIdSource.OWNER`：它不带 ID 地作为调用方自己的聚合提供，命令函数中不再留所有权检查（[每个所有者一个聚合](../guide/ownership#one-aggregate-per-owner)）。只有 `wow.lifecycle.TransferOwner` 能移动所有者：实现了 `OwnerTransferred` 的 9.x 事件，变成一个领域事件和一个推导出转移命令的 Saga。9.x starter 自带的路由按它们所做的事改写，用转换器、快照查询和 `Decision.NoOp`（[HTTP 与 TypeScript 客户端](./http-and-clients)列出了每个路由和请求头）。
+路由由 Manifest 推导：`POST /<context>/<aggregate>/<id>/<command>`，没有租户或所有者前缀，没有自定义动作或方法。固定的租户是宿主配置，9.x 中整个租户共用一个所有者的资源是 `Ownership.TENANT`，ID 即所有者 ID 的资源（`OwnerPolicy.AGGREGATE_ID`，例如用户的购物车）是 `idSource = AggregateIdSource.OWNER`：它不带 ID 地作为调用方自己的聚合提供，命令函数中不再留所有权检查（[每个所有者一个聚合](../guide/ownership#one-aggregate-per-owner)）。聚合自己的命令可以在同一次提交中同时产生领域事件和 `OwnerTransferred`（只有在所有者固定的聚合上编译器才拒绝这样做），从而保持 9.x 转移的原子性，避免旧所有者在两次提交之间仍能读到聚合；`wow.lifecycle.TransferOwner` 单独用来转移所有者。9.x starter 自带的路由按它们所做的事改写，用转换器、快照查询和 `Decision.NoOp`（[HTTP 与 TypeScript 客户端](./http-and-clients)列出了每个路由和请求头）。
 
 聚合 ID 受一条规则约束（[聚合 ID](../reference/http#aggregate-ids)），9.x 没有这条规则：除了控制字符、两端的空白、`.` 和 `..`，V10 还拒绝含 `/`、`;` 或 `\`、或 UTF-8 编码后长于 512 字节的 ID。用这类分隔符拼出 ID 的 9.x 服务（比如计算出的 `"$warehouseId/$sku"`），在切换之前改用另一个分隔符（`-`）拼出它，创建时的生成器也不给出这类 ID。已经以这类 ID 存储的实例要按数据来决定：`migrate-data check` 列出每一个，团队在 9.x 存储里改正 ID，或者把实例排除在导入之外（[迁移数据](./data#_2-check-the-map)）。
 

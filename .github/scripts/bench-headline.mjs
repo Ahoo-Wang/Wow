@@ -1161,7 +1161,7 @@ export function haReport(root, report) {
         p50Ms: round(run.metrics?.p50, 2),
         p99Ms: round(run.metrics?.p99, 2),
         failed: run.metrics?.failed ?? 0,
-        verdict: verdicts[`${name}/${slug}`] ?? 'ok',
+        verdict: verdicts[`${name}/${slug}`] ?? NOT_RECORDED,
         ...optionalFigureMeta(suite),
         ...optionalFigureMeta(run),
         ...from,

@@ -61,8 +61,6 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.api.ledger.LedgerRequest` | class | `wow-api` |
 | `me.ahoo.wow.api.query.CaseFolding` | object | `wow-query-api` |
 | `me.ahoo.wow.spi.Ddl` | class | `wow-spi` |
-| `me.ahoo.wow.spi.Ddl.apply` | fun | `wow-spi` |
-| `me.ahoo.wow.spi.Ddl.ensure` | fun | `wow-spi` |
 | `me.ahoo.wow.spi.StorageBusyException` | class | `wow-spi` |
 | `me.ahoo.wow.spi.StorageRefusedException` | class | `wow-spi` |
 | `me.ahoo.wow.spi.StorageTimeoutException` | class | `wow-spi` |
@@ -151,7 +149,6 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spi.subscription.CheckpointStore` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.CheckpointGroup` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.Checkpoint` | class | `wow-spi` |
-| `me.ahoo.wow.spi.subscription.RecordedIncarnation` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.FailureClass` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.FailureClassifier` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.FailureDescriber` | interface | `wow-spi` |
@@ -282,6 +279,8 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.test.server.publishStateEvent` | fun | `wow-test-spring-boot` |
 | `me.ahoo.wow.tck.ExactJson` | object | `wow-tck` |
 | `me.ahoo.wow.tck.MutableClock` | class | `wow-tck` |
+| `me.ahoo.wow.tck.StorePort` | class | `wow-tck` |
+| `me.ahoo.wow.tck.LaterFormat` | class | `wow-tck` |
 | `me.ahoo.wow.tck.StoreTck` | class | `wow-tck` |
 | `me.ahoo.wow.tck.ledger.FailureLedgerContextsSpec` | class | `wow-tck` |
 | `me.ahoo.wow.tck.ledger.FailureLedgerParkingSpec` | class | `wow-tck` |
@@ -328,6 +327,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.tck.assumeSupported` | fun | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.assumeBound` | fun | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.QueryIndexManagementSpec` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.RemovedSnapshotTableSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotDateBucketCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotFilterCases` | class | `wow-query-tck` |

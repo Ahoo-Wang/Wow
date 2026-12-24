@@ -51,9 +51,12 @@ private val logger = KotlinLogging.logger {}
  * how many failed lately. The node records it on every call of its event logs and lease stores
  * ([trackedLog], [trackedLeases]); [NodeHealth] reads it, so a probe never calls a store itself.
  *
- * A log's call fails when it throws [StorageUnavailableException] or its append's outcome is
- * [AppendOutcome.Unknown] (the backend's contract for an unreachable store); any other exception is a defect, not an
- * outage, and is not counted. A lease store's call fails on any exception: the ownership retries them all as transient.
+ * A log's call fails when it throws [StorageUnavailableException], and an append of it when its outcome is
+ * [AppendOutcome.Unknown], or [AppendOutcome.Unwritable] with a [StorageUnavailableException] (the backend's contract
+ * for an unreachable store); any other exception is a defect, not an outage, and is not counted. An append that fails so
+ * is no success of the call it was in: the call counts as one too only when another of its streams committed, so
+ * [failingSince] keeps the outage's start. A lease store's call fails on any exception: the ownership retries them all
+ * as transient.
  *
  * Times are `System.nanoTime()` values, [NONE] when there is none.
  */
@@ -204,10 +207,14 @@ class StoreActivity internal constructor(
         probing = NONE
     }
 
-    /** Runs [block] as one call of the store: a success unless it throws a failure [counts]. */
+    /** Runs [block] as one call of the store: a success unless it throws. */
+    internal suspend inline fun <T> call(counts: (Throwable) -> Boolean, block: () -> T): T =
+        failing(counts, block).also { succeeded() }
+
+    /** Runs [block] as one call of the store, a failure when it throws one [counts]; the caller judges its result. */
     @Suppress("TooGenericExceptionCaught") // Recorded, then rethrown unchanged.
-    internal suspend inline fun <T> call(counts: (Throwable) -> Boolean, block: () -> T): T {
-        val result = try {
+    internal suspend inline fun <T> failing(counts: (Throwable) -> Boolean, block: () -> T): T =
+        try {
             block()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -217,9 +224,6 @@ class StoreActivity internal constructor(
             }
             throw failure
         }
-        succeeded()
-        return result
-    }
 
     override fun toString(): String = "StoreActivity($kind, $name)"
 
@@ -245,6 +249,13 @@ class StoreActivity internal constructor(
 
 /** Whether a failure of a log's call is an outage: the backend says the store is unavailable. */
 private fun unavailable(failure: Throwable): Boolean = failure is StorageUnavailableException
+
+/** What kept the append of [outcome] from the store, or its answer from the append; null when the store answered. */
+private fun outageOf(outcome: AppendOutcome): Throwable? = when (outcome) {
+    is AppendOutcome.Unknown -> outcome.cause
+    is AppendOutcome.Unwritable -> outcome.cause.takeIf(::unavailable)
+    else -> null
+}
 
 /** Any failure of a lease store's call: the ownership retries them all. */
 private fun anyFailure(failure: Throwable): Boolean = failure !is CancellationException
@@ -296,20 +307,10 @@ private open class TrackedEventLog(
         get() = (log as? AppendConcurrency)?.catchUpAppendsInFlight ?: 0
 
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
-        timed { activity.call(::unavailable) { log.append(stream, transport) } }.also(::record)
+        timed { activity.failing(::unavailable) { log.append(stream, transport) } }.also { record(listOf(it)) }
 
-    /**
-     * A call that answers counts as a success, even when every stream is [AppendOutcome.Rejected] or
-     * [AppendOutcome.Unwritable]: on each of Wow's backends an `Unwritable` is the store's answer in that call (it
-     * looked the type's collection or table up and refused it), and a store that is down throws for the whole call
-     * instead. A store that answered `Unwritable` without asking would be counted healthy here.
-     */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
-        timed {
-            activity.call(
-                ::unavailable
-            ) { log.appendAll(streams) }
-        }.also { outcomes -> outcomes.forEach(::record) }
+        timed { activity.failing(::unavailable) { log.appendAll(streams) } }.also(::record)
 
     /** [block], its latency recorded in [pressure] whether it succeeds or fails. */
     private inline fun <T> timed(block: () -> T): T {
@@ -322,11 +323,16 @@ private open class TrackedEventLog(
         }
     }
 
-    /** An append whose outcome is unknown did not reach the store, or did not hear back from it. */
-    private fun record(outcome: AppendOutcome) {
-        if (outcome is AppendOutcome.Unknown) {
-            activity.failed(outcome.cause)
-        }
+    /**
+     * Records a call that answered [outcomes]: a failure for each append that did not reach the store or did not hear
+     * back from it ([outageOf]), and a success when there is none, or when a stream beside them committed. A stream not
+     * tried behind such an append is no answer of the store, whatever its outcome. A call that answers every stream
+     * [AppendOutcome.Rejected], or [AppendOutcome.Unwritable] for its type, is a success: the store looked, and refused.
+     */
+    private fun record(outcomes: List<AppendOutcome>) {
+        val outages = outcomes.mapNotNull(::outageOf)
+        if (outages.isEmpty() || outcomes.any { it is AppendOutcome.Committed }) activity.succeeded()
+        outages.forEach(activity::failed)
     }
 
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =

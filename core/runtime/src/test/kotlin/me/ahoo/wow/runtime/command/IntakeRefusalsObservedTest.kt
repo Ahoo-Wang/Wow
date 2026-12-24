@@ -29,11 +29,13 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.InFlightLimit
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.admission.AuthorizerFailedException
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandValidator
@@ -44,6 +46,7 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
@@ -71,6 +74,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
     private val refused = CopyOnWriteArrayList<ObservedEvent.Refused>()
+    private val signalled = CopyOnWriteArrayList<WaitSignal>()
     private val observer = object : Observer {
         override fun observed(event: ObservedEvent) {
             if (event is ObservedEvent.Refused) refused += event
@@ -97,7 +101,7 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
             Executor(Kernel(log), limit = limit),
             WaitRegistry(),
             SubscriptionDirectory.NONE,
-            SignalSender { _, _, _ -> },
+            SignalSender { _, signal, _ -> signalled += signal },
             Origin(STOCK_SERVICE, "stock-1"),
             WaitOptions(),
         ),
@@ -223,13 +227,52 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
                 "committed" to (suspend { execute(wire()) } to null),
                 "sent again" to (suspend { execute(wire()) } to null),
                 "an operator's action" to (suspend { execute(ledger(Ledger.OPS_CONTEXT)) } to null),
-                "passed over, which only the ledger's actions are not" to
-                    (suspend { execute(wire("stock.item.Unknown"), intake(ledgerOnly = true)) } to null),
             )
             cases.mapValues { (_, case) -> runCatching { case.first() }.exceptionOrNull()?.javaClass }
                 .assert().isEqualTo(cases.mapValues { (_, case) -> case.second })
             refused.assert().isEmpty()
         }
+
+    @Test
+    fun `a command for the context at a ledger-only intake is observed once as refused, with no receipt and no signal`():
+        Unit = runBlocking {
+        val ledgerOnly = intake(ledgerOnly = true)
+        val wait = WaitContext(
+            "w-ledger-only",
+            Origin(SALES_SERVICE, "sales-1"),
+            listOf(Hop.committed(STOCK)),
+            System.currentTimeMillis() + 60_000,
+        )
+        val reply = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1)
+        val first = wire().copyWith(replyTo = reply)
+        val sameType = wire(requestId = "r-2").copyWith(id = "c-2", replyTo = reply)
+        val blankId = wire("stock.item.Unknown").copyWith(id = " ", replyTo = null)
+
+        LoggedEvents.of<CommandIntake>().use { logged ->
+            ledgerOnly.execute(first, wait).assert().isEqualTo(HandledEntry.NOTHING)
+            ledgerOnly.execute(sameType, wait).assert().isEqualTo(HandledEntry.NOTHING)
+            ledgerOnly.execute(blankId, wait).assert().isEqualTo(HandledEntry.NOTHING)
+            ledgerOnly.execute(ledger(Ledger.OPS_CONTEXT), wait).assert().isEqualTo(HandledEntry.NOTHING)
+
+            logged.messages.size.assert().isEqualTo(2)
+            logged.messages[0].assert()
+                .contains("stock.item.Reserve")
+                .contains("from $SALES")
+                .contains("wow.kafka.command-intake.enabled")
+            logged.messages[1].assert()
+                .contains("stock.item.Unknown")
+                .contains("wow.kafka.command-intake.enabled")
+                .doesNotContain("from $SALES")
+        }
+
+        refused.assert().containsExactly(
+            item(FrameworkCodes.COMMAND_UNHANDLED),
+            item(FrameworkCodes.COMMAND_UNHANDLED),
+            item(FrameworkCodes.COMMAND_UNHANDLED),
+        )
+        signalled.assert().isEmpty()
+        topics.messages(PREFIX + "wow.$SALES.receipts").assert().isEmpty()
+    }
 
     private suspend fun execute(wire: CommandWire, intake: CommandIntake = intake()) {
         intake.execute(wire, null)

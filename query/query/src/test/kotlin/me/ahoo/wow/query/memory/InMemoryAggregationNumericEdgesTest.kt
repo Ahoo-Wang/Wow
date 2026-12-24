@@ -359,7 +359,7 @@ class InMemoryAggregationNumericEdgesTest {
         }
 
     @Test
-    fun `field Histogram maps non-finite DoubleNode and FloatNode values to the null group and preserves large decimals (#8001)`() =
+    fun `field Histogram refuses stored non-finite DoubleNode and FloatNode values and preserves large decimals (#8001, #10747)`() =
         runTest {
             val nanArray = WowJson.mapper.createObjectNode().apply {
                 put("id", "r-arr")
@@ -371,41 +371,42 @@ class InMemoryAggregationNumericEdgesTest {
                 put("tenant_id", "t1")
                 put("amount", Float.POSITIVE_INFINITY)
             }
-            val hugeDecimal = WowJson.mapper.createObjectNode().apply {
-                put("id", "r-big")
-                put("tenant_id", "t1")
-                put("amount", java.math.BigDecimal("1e400"))
-            }
-            val rows = listOf(
+            val query = AggregationQuery(
+                groupBy = listOf(
+                    AggregationGroup.Histogram(
+                        field = QueryField("amount"),
+                        alias = "band",
+                        interval = 0.1,
+                    ),
+                ),
+                metrics = listOf(AggregationMetric.Count("n")),
+            )
+            listOf(
                 row("r-nan", Double.NaN),
                 row("r-pinf", Double.POSITIVE_INFINITY),
                 row("r-ninf", Double.NEGATIVE_INFINITY),
                 nanArray,
                 floatInf,
-                row("r-fin", 0.3),
-                hugeDecimal,
-            )
-            val result = gateway(rows).aggregate(
-                AggregationQuery(
-                    groupBy = listOf(
-                        AggregationGroup.Histogram(
-                            field = QueryField("amount"),
-                            alias = "band",
-                            interval = 0.1,
-                        ),
-                    ),
-                    metrics = listOf(AggregationMetric.Count("n")),
-                ),
-                QueryCaller.IN_PROCESS,
-            ).toList()
+            ).forEach { badRow ->
+                val error = assertThrows<QueryExecutionException> {
+                    gateway(listOf(badRow, row("r-fin", 0.3))).aggregate(query, QueryCaller.IN_PROCESS).toList()
+                }
+                error.message.assert().isEqualTo("Aggregation group [band] must be finite.")
+            }
 
-            result.size.assert().isEqualTo(3)
-            result[0].path("band").isNull.assert().isTrue()
-            result[0].path("n").longValue().assert().isEqualTo(5L)
-            result[1].path("band").decimalValue().assert().isEqualByComparingTo(java.math.BigDecimal("0.3"))
+            val hugeDecimal = WowJson.mapper.createObjectNode().apply {
+                put("id", "r-big")
+                put("tenant_id", "t1")
+                put("amount", java.math.BigDecimal("1e400"))
+            }
+            val result = gateway(listOf(row("r-fin", 0.3), hugeDecimal))
+                .aggregate(query, QueryCaller.IN_PROCESS)
+                .toList()
+            result.size.assert().isEqualTo(2)
+            result[0].path("band").decimalValue().assert().isEqualByComparingTo(java.math.BigDecimal("0.3"))
+            result[0].path("n").longValue().assert().isEqualTo(1L)
+            result[1].path("band").decimalValue().assert().isEqualByComparingTo(java.math.BigDecimal("1e400"))
             result[1].path("n").longValue().assert().isEqualTo(1L)
-            result[2].path("band").decimalValue().assert().isEqualByComparingTo(java.math.BigDecimal("1e400"))
-            result[2].path("n").longValue().assert().isEqualTo(1L)
         }
 
     @Test

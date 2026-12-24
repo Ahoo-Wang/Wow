@@ -37,6 +37,8 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.w3c.dom.Element
 import java.io.IOException
 import java.nio.file.Files
+import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
@@ -807,6 +809,33 @@ configure(jacksonTestProjects) {
         }
     }
     tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME) { dependsOn(springdocTest) }
+}
+
+// A hung unit test in the `runtime` check shard (`:runtime`, `:observability`, `:cocache`, `:spring-cloud`,
+// `:gateway-affinity`) fails by itself and says where (#10317), instead of holding `Check (runtime)` until the CI job
+// is cancelled, which may keep no log. JUnit fails a test or lifecycle method that runs past five minutes and prints
+// the stacks of the platform threads before it interrupts the one it timed out; the test runs in a thread of its own,
+// so one that ignores the interrupt is left behind and the next tests run. JUnit does not bound a dynamic test:
+// `:runtime`'s `boundedTest` does. The task's own timeout ends what neither bounds, before the CI job's limit. Only
+// the unit suites (`test` and `testOnSpringdocJackson`) get these, leaving `:cocache:integrationTest` and
+// `:spring-cloud:integrationTest` on their `wow.test.timeout-minutes` and `HangWatch` configuration; a debugger turns
+// JUnit's timeout off.
+configure(checkShards.getValue("runtime")) {
+    tasks.withType<Test>().configureEach {
+        if (name != JavaPlugin.TEST_TASK_NAME && name != SPRINGDOC_JACKSON_TEST) return@configureEach
+        systemProperty("junit.jupiter.execution.timeout.default", "5 m")
+        systemProperty("junit.jupiter.execution.timeout.mode", "disabled_on_debug")
+        systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")
+        systemProperty("junit.jupiter.execution.timeout.threaddump.enabled", "true")
+        timeout = Duration.ofMinutes(30)
+        // Gradle keeps a test's output in its report: the threads go to the build log too, where a CI job shows them.
+        val hung = ConcurrentHashMap.newKeySet<String>()
+        addTestOutputListener { test, output ->
+            val name = "${test.className} > ${test.displayName}"
+            if (output.message.contains(" will be interrupted.")) hung += name
+            if (name in hung) logger.lifecycle(output.message.trimEnd())
+        }
+    }
 }
 
 // The Jackson 3 minors Wow's JSON is verified on, Boot's and springdoc's (the two its codecs' tests run on, above), and

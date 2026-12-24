@@ -158,7 +158,10 @@ class CheckpointPastTheLogTest {
         val salesLeases = CountingLeases(InMemoryLeaseStore())
         val salesCheckpoints = RecordingCheckpoints(InMemoryCheckpointStore())
         val stockCheckpoints = InMemoryCheckpointStore().also {
-            it.save(CheckpointGroup.of(LeaseGroup.of(SALES_SERVICE, STOCK)), "wow.snapshot", 0, 5L)
+            it.saveAll(
+                CheckpointGroup.of(LeaseGroup.of(SALES_SERVICE, STOCK)),
+                listOf(Checkpoint.of("wow.snapshot", 0, 5L)),
+            )
         }
         val observedDuringCheck = AtomicReference<String?>()
         lateinit var multi: ServiceNode
@@ -324,11 +327,6 @@ class CheckpointPastTheLogTest {
 
     private class RecordingCheckpoints(private val store: InMemoryCheckpointStore) : CheckpointStore by store {
         val saved = CopyOnWriteArrayList<String>()
-
-        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
-            saved += "$subscription/$partition=$position"
-            store.save(group, subscription, partition, position)
-        }
 
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
             saved += checkpoints.map { "${it.subscription}/${it.partition}=${it.position}" }

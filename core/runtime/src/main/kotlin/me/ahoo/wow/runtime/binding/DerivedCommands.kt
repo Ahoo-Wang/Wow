@@ -13,12 +13,16 @@
 
 package me.ahoo.wow.runtime.binding
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.api.aggregate.AggregateIdSource
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Rejection
@@ -32,8 +36,8 @@ import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.HandlingRejectedException
+import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.runtime.admission.AdmissionIdentity
-import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.ReplyTo
@@ -44,6 +48,7 @@ import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.busyOf
 import me.ahoo.wow.runtime.wait.toError
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.wait.WaitContext
 
 /**
@@ -67,7 +72,7 @@ import me.ahoo.wow.spi.wait.WaitContext
  * - **Validation**: a command of its own context is checked by the node's validators ([admission]) before it runs, as the gateway
  *   checks an admitted one: one they find violations in is rejected as
  *   [FrameworkCodes.COMMAND_INVALID], listing them, and no aggregate
- *   decides it. One to another context is checked there, at the target's intake.
+ *   decides it, unless an earlier execution of the same commit committed it: then it is committed still (#10852). One to another context is checked there, at the target's intake.
  * - **Rejections** are business outcomes: a rejected command does not stop the others. The result lists each one
  *   ([Executed.rejected]), in the order the saga derived them, and each goes to the saga's `@OnRejected` handler on its
  *   own ([SagaReceipts]), as the receipt of a rejection by another context does; nothing is retried for it.
@@ -229,29 +234,29 @@ internal class DerivedCommands(
             .values.forEach { indices -> launch { targets.withPermit { indices.forEach { execute(it) } } } }
     }
 
+    @Suppress("TooGenericExceptionCaught") // Whatever its admission failed with, the report lists the command.
     private suspend fun executeHereDetailed(derived: Command<*>, acting: String): DetailedOutcome {
         val model = models.getValue(derived.ref.type)
         val commandType = model.commandType(derived.body.javaClass).name
-        val (command, settlement) = admitAndForward(model, derived, acting, wait = null) { refused ->
-            val rejection = Rejection(refused.code, refused.message)
-            return DetailedOutcome(
-                TriggeredCommand(derived.id, commandType, derived.ref, CommandOutcomeStatus.REJECTED, error = refused),
-                rejected = Rejected(derived, rejection, commandType, violations = refused.violations),
-            )
+        val (command, settlement) = try {
+            admitAndForward(model, derived, acting, wait = null) { refused ->
+                val rejection = Rejection(refused.code, refused.message)
+                val status = CommandOutcomeStatus.REJECTED
+                return DetailedOutcome(
+                    TriggeredCommand(derived.id, commandType, derived.ref, status, error = refused),
+                    rejected = Rejected(derived, rejection, commandType, violations = refused.violations),
+                )
+            }
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            logger.warn(failure) { "Derived command ${derived.id} on ${derived.ref} was neither admitted nor refused." }
+            return failed(derived, commandType, derived.ref, notAdmitted(derived, failure))
         }
         if (settlement.failed) {
             // What a newer owner's status says is not known, whatever error came with it (#10379).
             val error = settlement.committed.error.takeIf { settlement.committed.status == CommandResult.Status.FAILED }
                 ?: ErrorInfo(FrameworkCodes.COMMAND_UNKNOWN, unknownStatusOf(command))
-            return DetailedOutcome(
-                TriggeredCommand(
-                    command.id,
-                    commandType,
-                    settlement.committed.ref,
-                    CommandOutcomeStatus.FAILED,
-                    error = error,
-                ),
-            )
+            return failed(command, commandType, settlement.committed.ref, error)
         }
         settlement.rejection?.let { rejection ->
             return DetailedOutcome(
@@ -282,6 +287,24 @@ internal class DerivedCommands(
             committed = Committed(command, commandType, settlement.committed),
         )
     }
+
+    /** The outcome of [command], of [commandType], on [ref]: neither committed nor rejected, for [error]. */
+    private fun failed(command: Command<*>, commandType: String, ref: AggregateRef, error: ErrorInfo) =
+        DetailedOutcome(TriggeredCommand(command.id, commandType, ref, CommandOutcomeStatus.FAILED, error = error))
+
+    /**
+     * The error of [derived], whose admission gave no answer: it failed with [failure], a store it could not read (its
+     * request's lookup), or something that threw, named by its class alone, since its message may carry values (#6796).
+     * An earlier execution may have committed it, so it is unknown, not one that committed nothing.
+     */
+    private fun notAdmitted(derived: Command<*>, failure: Exception): ErrorInfo =
+        if (failure is StorageUnavailableException) {
+            ErrorInfo(FrameworkCodes.STORAGE_UNAVAILABLE, failure.message ?: "A store is unavailable.")
+        } else {
+            val root = if (failure is RetryCheckUnknownException) failure.cause ?: failure else failure
+            val message = "The outcome of ${derived.id} on ${derived.ref} is not known: ${root.javaClass.name}."
+            ErrorInfo(FrameworkCodes.COMMAND_UNKNOWN, message)
+        }
 
     private fun withDecidedAt(command: Command<*>): Command<*> =
         if (decidedAt != null && command.decidedAt == null) command.copyWith(decidedAt = decidedAt) else command
@@ -327,9 +350,7 @@ internal class DerivedCommands(
         wait: WaitContext?,
         onRefused: (ErrorInfo) -> Nothing,
     ): Pair<Command<*>, Settlement> {
-        admission.refusalOf(model, derived, acting)?.let(onRefused)
-        // In its tenant; a creation that names no aggregate takes the id its request created, or a new one.
-        val command = admission.assign(model, derived, acting) ?: onRefused(CreationIds.voided(derived.requestId))
+        val command = admission.admit(model, derived, acting, coordinator, onRefused)
         return command to coordinator.forward(model, command, wait)
     }
 
@@ -452,6 +473,8 @@ internal class DerivedCommands(
     companion object {
         /** The most aggregates the commands of one execution are executed on at once. */
         const val MAX_CONCURRENT_TARGETS: Int = 16
+
+        private val logger = KotlinLogging.logger {}
 
         /**
          * The wait context the commands a saga named [subscription] of [context] derives from an entry carry on: the

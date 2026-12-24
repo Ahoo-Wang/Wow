@@ -29,6 +29,7 @@ import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.intakeGroup
 import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.node.AdmissionPlugins
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -79,6 +80,7 @@ abstract class CommandIntakeFixtures {
         intake: Boolean = true,
         failureClassifiers: List<FailureClassifier> = emptyList(),
         source: PartitionedSource = topics,
+        admission: AdmissionPlugins = AdmissionPlugins(),
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         name,
@@ -90,6 +92,7 @@ abstract class CommandIntakeFixtures {
         options = options,
         observer = observer,
         contracts = ContractDirectory(manifest),
+        admission = admission,
         topics = SourceTopics(source, PREFIX, producer, intake = intake, admin = admin),
         failureClassifiers = failureClassifiers,
     ).also {
@@ -143,11 +146,11 @@ abstract class CommandIntakeFixtures {
         Command(id, "r-$id", ITEM.ref(TENANT, item), Reserve(quantity)).also { sender.send(it) }
 
     protected suspend fun checkpoint(node: ServiceNode, ref: AggregateRef): Long =
-        stockBackends.backends(STOCK).checkpoints.load(
+        stockBackends.backends(STOCK).checkpoints.loadCheckpoint(
             CheckpointGroup.of(node.context(STOCK).group.let { intakeGroup(it.service, it.name) }),
             CommandIntake.NAME,
             Partitioner.partitionOf(ref, PARTITIONS),
-        ) ?: 0L
+        )?.position ?: 0L
 
     protected companion object {
         const val PARTITIONS = 4
@@ -173,7 +176,7 @@ internal suspend fun receiptsRead(
 ) {
     val group = CheckpointGroup.of(topicGroup(service, topic))
     eventually {
-        topics.partitions(topic).sumOf { checkpoints.load(group, Receipts.nameOf(context), it) ?: 0L } ==
+        topics.partitions(topic).sumOf { checkpoints.loadCheckpoint(group, Receipts.nameOf(context), it)?.position ?: 0L } ==
             topics.messages(topic).size.toLong()
     }
 }

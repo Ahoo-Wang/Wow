@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import org.apache.kafka.clients.admin.Admin
+import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.ConsumerRecords
 import org.apache.kafka.clients.consumer.MockConsumer
 import org.apache.kafka.clients.producer.Producer
@@ -89,6 +90,11 @@ class KafkaTransportCloseTest {
         override fun close() {
             if (busy) throw ConcurrentModificationException("KafkaConsumer is not safe for multi-threaded access")
             super.close()
+        }
+
+        override fun close(option: CloseOptions) {
+            if (busy) throw ConcurrentModificationException("KafkaConsumer is not safe for multi-threaded access")
+            super.close(option)
         }
     }
 
@@ -336,6 +342,11 @@ class KafkaTransportCloseTest {
                 override fun close() {
                     events += "consumer closed"
                     super.close()
+                }
+
+                override fun close(option: CloseOptions) {
+                    events += "consumer closed"
+                    super.close(option)
                 }
             }
             val shared = SharedTopicConsumer(

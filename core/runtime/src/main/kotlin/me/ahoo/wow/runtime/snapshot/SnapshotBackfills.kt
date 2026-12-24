@@ -123,7 +123,8 @@ internal class SnapshotBackfills(
         val reached = progress.all { group ->
             (0 until group.log.partitions).all { partition ->
                 val head = heads[group.group to partition] ?: return@all true
-                (group.checkpoints.load(group.checkpointGroup, subscription, partition) ?: 0L) >= head
+                val saved = group.checkpoints.loadCheckpoint(group.checkpointGroup, subscription, partition)
+                (saved?.position ?: 0L) >= head
             }
         }
         if (reached && table.fill == SnapshotFill.BACKFILL && parkedBy(store, type, subscription)) {
@@ -196,7 +197,9 @@ internal class SnapshotBackfills(
         "${targets.subscriptionOf(store)}#${type.name}" + if (generation > 1) "@$generation" else ""
 
     private suspend fun hasCheckpoint(group: LogProgress, subscription: String): Boolean =
-        (0 until group.log.partitions).any { group.checkpoints.load(group.checkpointGroup, subscription, it) != null }
+        (0 until group.log.partitions).any {
+            group.checkpoints.loadCheckpoint(group.checkpointGroup, subscription, it) != null
+        }
 
     /** The subscription that backfills [type]'s target [store] alone, until it caught up. */
     private fun backfillOf(store: String, type: AggregateType, generation: Int): SnapshotSubscription =

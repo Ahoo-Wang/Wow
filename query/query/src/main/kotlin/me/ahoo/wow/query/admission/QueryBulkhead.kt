@@ -28,6 +28,7 @@ import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
+import me.ahoo.wow.query.backend.RebuildingAware
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.error.QueryBusyException
 import me.ahoo.wow.query.observe.QueryLogObserver
@@ -325,7 +326,7 @@ class QueryBulkhead(
 }
 
 /** [delegate] with each of its primitives run under [bulkhead]. */
-internal class BulkheadQueryBackend(private val delegate: QueryBackend, private val bulkhead: QueryBulkhead) :
+internal class BulkheadQueryBackend(internal val delegate: QueryBackend, private val bulkhead: QueryBulkhead) :
     QueryBackend by delegate {
     override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = bulkhead.run(delegate.stream(query))
 
@@ -341,3 +342,10 @@ internal class BulkheadQueryBackend(private val delegate: QueryBackend, private 
 /** [this] backend under [bulkhead], or as it is without one. */
 internal fun QueryBackend.under(bulkhead: QueryBulkhead?): QueryBackend =
     if (bulkhead == null) this else BulkheadQueryBackend(this, bulkhead)
+
+/** Unwraps any [BulkheadQueryBackend] layer to inspect [RebuildingAware] status. */
+internal fun QueryBackend.unwrapRebuilding(): RebuildingAware? = when (this) {
+    is RebuildingAware -> this
+    is BulkheadQueryBackend -> delegate.unwrapRebuilding()
+    else -> null
+}

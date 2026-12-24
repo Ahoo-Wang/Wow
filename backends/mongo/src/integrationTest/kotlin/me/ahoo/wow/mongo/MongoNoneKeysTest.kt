@@ -58,7 +58,7 @@ class MongoNoneKeysTest {
         log(database, context, Ddl.AUTO, listOf(ORDER))
         val mark = CountedMongo.begin()
         val log = log(database, context, Ddl.NONE, on = counted)
-        // Nothing is checked as the store starts.
+        // No key is looked for as the store starts.
         listed(mark).assert().isEmpty()
         checkedOnce(logName(context)) {
             log.append(stream(AggregateType(context, ORDER).ref("t", "a-$it")))
@@ -91,7 +91,12 @@ class MongoNoneKeysTest {
         val database = newDatabase()
         MongoCheckpointStore(client, database).createSchema()
         val checkpoints = MongoCheckpointStore(counted, database, ddl = Ddl.NONE).also { it.createSchema() }
-        checkedOnce("wow_checkpoint") { checkpoints.save(CheckpointGroup.of(LeaseGroup.of("svc", "g")), "s", it, 5) }
+        checkedOnce("wow_checkpoint") {
+            checkpoints.saveAll(
+                CheckpointGroup.of(LeaseGroup.of("svc", "g")),
+                listOf(Checkpoint.of("s", it, 5)),
+            )
+        }
         // Listed before the transaction of a first checkpoint, which may not list them, and once too.
         val beginning = MongoCheckpointStore(counted, database, ddl = Ddl.NONE).also { it.createSchema() }
         val group = CheckpointGroup.of(LeaseGroup.of("svc", "g"))
@@ -133,7 +138,7 @@ class MongoNoneKeysTest {
             val auto = log(database, context, Ddl.AUTO)
             val log = log(database, context, Ddl.NONE)
             val ref = AggregateType(context, ORDER).ref("t", "a")
-            assertThrownBy<IllegalStateException> { runBlocking { log.append(stream(ref)) } }
+            log.append(stream(ref)).unwritten<IllegalStateException>()
             auto.createCollection(ORDER)
             log.append(stream(ref)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
         }
@@ -153,11 +158,10 @@ class MongoNoneKeysTest {
             )
         }
         val log = log(database, context, Ddl.NONE)
-        assertThrownBy<IllegalStateException> {
-            runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
-        }.hasMessageContaining(
-            "The index version_key of ${logName(context)} is missing: its keys are the index by_version's"
-        )
+        log.append(stream(AggregateType(context, ORDER).ref("t", "a"))).unwritten<IllegalStateException>().assert()
+            .hasMessageContaining(
+                "The index version_key of ${logName(context)} is missing: its keys are the index by_version's"
+            )
     }
 
     @Test

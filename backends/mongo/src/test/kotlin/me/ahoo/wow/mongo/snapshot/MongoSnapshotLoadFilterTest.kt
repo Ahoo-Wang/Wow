@@ -35,6 +35,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
+import me.ahoo.wow.mongo.recordedFormats
 import me.ahoo.wow.spi.Ddl
 import org.bson.BsonDocument
 import org.bson.BsonString
@@ -136,13 +137,7 @@ class MongoSnapshotLoadFilterTest {
         val tables = mockk<MongoCollection<Document>>(relaxed = true) {
             every { find(any<Bson>()) } returns emptyFind
         }
-        val formatFind = mockk<FindIterable<Document>>(relaxed = true) {
-            every { first() } returns Document("_id", "x").append("version", MongoSnapshotStore.FORMAT)
-        }
-        val format = mockk<MongoCollection<Document>>(relaxed = true) {
-            every { find(any<Bson>()) } returns formatFind
-            every { withTimeout(any(), any()) } returns this
-        }
+        val format = recordedFormats("wow_snapshot__shop__order", MongoSnapshotStore.TABLES)
         return mockk(relaxed = true) {
             every { withCodecRegistry(any()) } returns this
             every { withReadConcern(any()) } returns this

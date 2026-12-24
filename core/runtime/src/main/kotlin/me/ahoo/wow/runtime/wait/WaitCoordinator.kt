@@ -115,7 +115,7 @@ import kotlin.coroutines.CoroutineContext
  */
 @InternalWowApi
 class WaitCoordinator(
-    private val executor: Executor,
+    internal val executor: Executor,
     private val registry: WaitRegistry,
     private val directory: SubscriptionDirectory,
     private val signals: SignalSender,

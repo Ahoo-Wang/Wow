@@ -74,7 +74,9 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
      * that races the recovery is answered `503`.
      *
      * A missing alias that [removed] says was removed under its owner's record is neither created nor refused: the
-     * answer is then false, true otherwise (`none` included, which checks nothing).
+     * answer is then [Ensured.REMOVED]; `none` does not ask. Under `none` an alias that does not exist yet answers
+     * [Ensured.MISSING], and a caller that remembers what it made sure of does not remember it: a later version of Wow
+     * may make its index in another layout.
      */
     suspend fun ensure(
         index: String,
@@ -83,13 +85,12 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
         definition: String,
         ddl: Ddl,
         removed: suspend () -> Boolean = { false },
-    ): Boolean {
+    ): Ensured {
         if (!ddl.checks) {
-            checkExistingLayout(index, kind, format)
-            return true
+            return if (checkExistingLayout(index, kind, format)) Ensured.PRESENT else Ensured.MISSING
         }
         var found = resolve(index)
-        if (found == Found.Missing && removed()) return false
+        if (found == Found.Missing && removed()) return Ensured.REMOVED
         if (found == Found.Missing && ddl.creates) {
             create(index, definition)
             found = resolve(index)
@@ -111,23 +112,26 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
             }
         }
         awaitActive(index)
-        return true
+        return Ensured.PRESENT
     }
 
     /**
-     * Checks `_meta` (`wow_index` and `wow_format`) of [index] when it already exists under [Ddl.NONE]; a missing
-     * index is ignored so `ddl: none` leaves creation and missing-alias handling to the caller's operation.
+     * Checks `_meta` (`wow_index` and `wow_format`) of [index] when it already exists, making nothing: under
+     * [Ddl.NONE] ([ensure]), and before a query reads the registry of the snapshot tables, whatever the store's ddl. A
+     * missing index is passed over, so its creation and a missing alias are left to the caller's operation. Answers
+     * whether it exists.
      */
-    private suspend fun checkExistingLayout(index: String, kind: String, format: Int) {
+    suspend fun checkExistingLayout(index: String, kind: String, format: Int): Boolean {
         val response = try {
             client.indices().getMapping(GetMappingRequest.of { it.index(index) }).awaitElasticsearch()
         } catch (failure: ElasticsearchException) {
-            if (ElasticsearchFailures.isIndexNotFound(failure)) return
+            if (ElasticsearchFailures.isIndexNotFound(failure)) return false
             throw failure
         }
         response.mappings().forEach { (concrete, record) ->
             checkLayout(concrete, record.mappings(), kind, format)
         }
+        return true
     }
 
     /** Whether [alias] names anything, the pair Wow writes through or not. */
@@ -244,6 +248,18 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
 
     private fun ElasticsearchException.isAlreadyExists(): Boolean =
         error().type() == RESOURCE_ALREADY_EXISTS || error().type() == INVALID_ALIAS_NAME
+
+    /** What [ensure] found of an alias. */
+    enum class Ensured {
+        /** It is there, in the layout asked for. */
+        PRESENT,
+
+        /** It does not exist, which `none` leaves to the caller's operation. */
+        MISSING,
+
+        /** It was removed under its owner's record. */
+        REMOVED,
+    }
 
     /** What a name is: missing, a concrete index of its own, an alias Wow cannot write through, or its pair. */
     private sealed interface Found {

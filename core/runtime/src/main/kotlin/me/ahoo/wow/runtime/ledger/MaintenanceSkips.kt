@@ -81,8 +81,15 @@ class MaintenanceSkips(
      * Runs [work] on [ref]: true when it succeeded, after which an entry parking [ref] is resolved; false when it
      * failed in a way that skips the aggregate ([skippable]), which is then parked; any other failure is thrown, and
      * the work stops there. A failure is not skipped without its entry: one the ledger does not take stops the work.
+     *
+     * Work that ended without a failure, but left the aggregate to another node, [resolves] nothing: the entry that
+     * node parked stays.
      */
-    suspend fun attempt(ref: AggregateRef, work: suspend () -> Unit): Boolean {
+    suspend fun attempt(
+        ref: AggregateRef,
+        resolves: () -> Boolean = { true },
+        work: suspend () -> Unit,
+    ): Boolean {
         try {
             work()
         } catch (cancelled: CancellationException) {
@@ -98,19 +105,18 @@ class MaintenanceSkips(
             park(target, ref, reasonOf(failure), failure)
             return false
         }
-        ledgers(ref.type)?.let { target ->
-            if (parkedIn(target.ledger).has(ref)) {
-                resolved(target.ledger, ref)
-            }
+        val target = if (resolves()) ledgers(ref.type) else null
+        if (target != null && parkedIn(target.ledger).has(ref)) {
+            resolved(target.ledger, ref)
         }
         return true
     }
 
     /**
      * An operator's retry of [ref]: runs [work], which answers whether it did all of it here; true when it did, and
-     * the entry is resolved. False when it did not (a snapshot left for the node of its table's revision, whose
-     * rewrite resolves the entry), or failed again in a way that skips the aggregate: its entry stays as it was
-     * parked. Any other failure is thrown.
+     * the entry is resolved. False when it did not (a snapshot left for the node of its table's revision, or written
+     * incomplete and left for one of a newer release, whose rewrite resolves the entry), or failed again in a way that
+     * skips the aggregate: its entry stays as it was parked. Any other failure is thrown.
      */
     suspend fun retry(ref: AggregateRef, work: suspend () -> Boolean): Boolean =
         retry(ref, failedAt = null, work) == RetryOutcome.RESOLVED

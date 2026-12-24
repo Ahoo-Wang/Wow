@@ -28,10 +28,11 @@ outline: deep
 | `ownership` | 它的租约存储不可用，或者在 `wow.health.ownership.handover-grace`（1 分钟）之后，节点仍没有拥有某个租约组中应得的任何分区 | 它在这么长时间内拥有的分区集合不是它应得的那份，租约存储最近失败过，或者节点已永久退出该组（`steppedOut`：遇到致命错误之后，或者它的租约续约结束之后），转发该组的命令 |
 | `topics` | 它读取的另一个上下文的某个主题仍在加入中（除非 `wow.health.topics.required: false`） | 在 `wow.health.topics.required: false` 时仍在加入中 |
 | `subscriptions` | 从不 | 某个订阅落后了 `lag-degraded-at`（10,000）个条目，有 `parked-degraded-at`（100）个停放条目或比上一次采样时多，暂停了某个分区，在某个分区停滞（一次尝试已运行 `wow.subscription.stalled-after`，即 1 分钟，及以上，列在 `stalled` 下，带分区与 `stalledMillis`），或者读不到：读取一直失败的分区列在 `failing` 下，带 `failingMillis` 与失败的类名，直到某次读取成功（没有条目可读、只是等待的读取，满 2 分钟算成功），需要你动手时还带 `remedy`；`unread` 表示读不到它的日志或主题的头部，因此落后多少未知 |
+| `sinks` | 从不 | 节点运行 Sink 时出现：某个 Sink 启动准备失败，有表的 `wow_catalog` 行未能写入（列出 Sink、表以及缺少的列或失败的异常类名；没有 `wow_catalog` 的数据库保持 `UP`），或者被更新写入者替换的 `_state_flat` 视图缺少当前版本期望的列（列出视图与缺少的列；不计入就绪检查） |
 | `executor` | | 执行器的在途量达到其上限的 `saturation`（90%） |
 | `liveness` | 节点卡住超过 `wow.health.liveness.stall-timeout`（3 分钟）：它的调度器没有运转，后端驱动调用的线程什么也不运行，分区的一次协调没有完成任何一步，或者在每个日志都有响应的情况下在途的命令没有完成。正在启动的节点只在它分区的一次调和这么久没有完成任何一步时失败，也就是一次永不返回的调用（失败的存储调用算一步，它让启动失败），详情为 `stalled: reconcile`、`group` 和 `stalledMillis`。或者节点遇到了[致命错误](#fatal-errors)，或者它的某个循环结束了（[见下文](#a-loop-that-ends)）：此后直到进程结束。只有这一项会让存活探针失败 | |
 
-降级的组件不会改变分组的状态：它的作用是让人看到并据此报警。存活探针从不因存储故障而失败，节点排空期间也不会失败，所以一次故障不会让所有节点同时重启。探针不能等待的东西（日志的头部、订阅的落后量、停放的条目），节点每隔 `wow.node.sample-interval`（10 秒）采样一次，所以探针能立即得到回答。同一次采样同时供健康与 gauge 使用，每个订阅按它的组和名字区分：每个上下文的 `snapshot` 订阅各自独立，有自己的停放计数，最多计到 `wow.node.max-parked`。
+降级的组件不会改变分组的状态：它的作用是让人看到并据此报警（包括 `sinks`，它从不让就绪探针失败）。存活探针从不因存储故障而失败，节点排空期间也不会失败，所以一次故障不会让所有节点同时重启。探针不能等待的东西（日志的头部、订阅的落后量、停放的条目），节点每隔 `wow.node.sample-interval`（10 秒）采样一次，所以探针能立即得到回答。同一次采样同时供健康与 gauge 使用，每个订阅按它的组和名字区分：每个上下文的 `snapshot` 订阅各自独立，有自己的停放计数，最多计到 `wow.node.max-parked`。
 
 响应除了状态之外还显示什么，由 Actuator 自己的设置决定（`management.endpoint.health.show-details`，默认 `never`）。详情包含计数、状态和异常类名，从不包含消息或地址。探针的写法见 [Kubernetes](./kubernetes#probes)。
 

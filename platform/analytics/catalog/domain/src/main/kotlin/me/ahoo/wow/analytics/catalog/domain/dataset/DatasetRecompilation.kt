@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetVersion
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
@@ -25,22 +26,27 @@ import me.ahoo.wow.api.annotation.Saga
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.client.toCommandRequest
 import me.ahoo.wow.api.query.dsl.listQuery
+import me.ahoo.wow.api.query.dsl.singleQuery
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.api.subscribe.StateEvent
+import me.ahoo.wow.api.subscribe.StateTypedEvent
 
 /**
  * Recompiles the published datasets a source's change may break (-2): every commit of a source sends
  * `RecompileDataset` to each dataset whose working definition, or that of any of its versions, reads it, read from the
  * datasets' snapshots; each dataset then compiles what it serves against the source's snapshot ([DatasetSources]).
  *
- * Another subscription writes that snapshot, in no order with this one. So this one handles a commit only once the
- * snapshot holds it, and fails until then, to be tried again. The datasets are found by their own snapshots, which it
- * does not wait for: one whose definition began to read the source and is not in its snapshot yet is not found.
+ * Another subscription writes each snapshot, in no order with this one. So [onSourceChanged] handles a source commit
+ * only once the source is readable at that version, and fails until then, to be tried again. A dataset published while
+ * its own snapshot still lags behind may not be found by a concurrent [onSourceChanged]; [onDatasetPublished] closes
+ * that race by waiting until the datasets' snapshot query store holds the publication (after which every later
+ * [onSourceChanged] finds the dataset in `versions`) and then sending `RecompileDataset` once so the publication is
+ * checked against the sources as they stand by then.
  *
- * It asks neither the dataset's status nor its pins: a publication, a rollback or a promotion under way may have read
- * the source as it was before, and shows in no snapshot yet. An aggregate takes one command at a time, so this one
- * waits for that to commit; it changes nothing of a dataset that is not published by then.
+ * [onSourceChanged] asks neither the dataset's status nor its pins: a publication, a rollback or a promotion under way
+ * may have read the source as it was before, and shows in no snapshot yet. An aggregate takes one command at a time, so
+ * this one waits for that to commit; it changes nothing of a dataset that is not published by then.
  */
 @Saga
 class DatasetRecompilation {
@@ -66,6 +72,34 @@ class DatasetRecompilation {
             val id = AnalyticsCatalogContext.datasetIdOf(dataset.context, dataset.name)
             RecompileDataset.toCommandRequest(to = DATASET.ref(AnalyticsCatalogContext.TENANT_ID, id))
         }
+    }
+
+    /**
+     * Recompiles a newly published dataset once its snapshot is visible to [onSourceChanged]'s snapshot list query:
+     * any source commit handled before that point missed this dataset, and any after it will find it in `versions`.
+     * A publication produced by recompilation itself is skipped: the dataset was already in the snapshots with the
+     * same sources.
+     */
+    @OnEvent
+    suspend fun onDatasetPublished(
+        event: StateTypedEvent<DatasetState, DatasetPublished>,
+        context: SagaContext,
+    ): List<CommandRequest<RecompileDataset>> {
+        if (event.event.recompiled) return emptyList()
+        // Query the snapshot store itself (not state(), which replays the log) so onSourceChanged's list sees it.
+        val held = context.queries.trusted().snapshots<DatasetState>().single(
+            singleQuery {
+                filter {
+                    tenantId(event.ref.tenantId)
+                    aggregateId(event.ref.id)
+                }
+            },
+        )?.version ?: 0
+        check(held >= event.version) {
+            "The snapshot of ${event.ref} is at version $held, not yet at ${event.version}: its publication is " +
+                "recompiled against the sources once it is."
+        }
+        return listOf(RecompileDataset.toCommandRequest(to = event.ref))
     }
 
     private fun DatasetVersion.reads(source: String): Boolean =

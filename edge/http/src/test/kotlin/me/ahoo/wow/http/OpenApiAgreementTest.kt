@@ -16,6 +16,7 @@ package me.ahoo.wow.http
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -61,6 +62,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.QueryGateway
 import me.ahoo.wow.query.backend.QueryBackendStorages
+import me.ahoo.wow.query.backend.RebuildingTracker
 import me.ahoo.wow.query.dataset.DatasetQueryGateway
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -485,9 +487,17 @@ class OpenApiAgreementTest {
                 completeExceptionally(IllegalStateException("The append failed."))
             }
             try {
-                operation.send("an append that fails")
+                // A throw from append leaves the commit unknown (503).
+                operation.send("an append that throws")
             } finally {
                 node.appendGate = null
+            }
+            node.unwritable = IllegalStateException("The append was refused.")
+            try {
+                // An append refused before writing fails the command (500).
+                operation.send("an append refused before writing")
+            } finally {
+                node.unwritable = null
             }
             if (operation.path.startsWith("/$CONTEXT/cart/{id}/")) {
                 // The request id another command of the aggregate committed under.
@@ -537,8 +547,8 @@ class OpenApiAgreementTest {
 
     /**
      * What a query or a descriptor of [operation] may fail with in its backend: a failure (500), a storage that is
-     * down (503); a query also its timeout (504) and its store's bulkhead (429); a dataset's, and a snapshot model's
-     * query, also not queryable now (409). What a state read's replay may: its bulkhead full (429), a failure (500).
+     * down (503); a query also its timeout (504) and its store's bulkhead (429); a query, and a dataset's descriptor,
+     * also not queryable now (409). What a state read's replay may: its bulkhead full (429), a failure (500).
      */
     private fun failuresOf(operation: Operation): List<Pair<String, () -> Throwable>> {
         if ("/${WowPaths.STATE}" in operation.path) {
@@ -554,12 +564,12 @@ class OpenApiAgreementTest {
             "a query past its timeout" to { QueryTimeoutException(java.time.Duration.ofSeconds(1)) },
             "a store's bulkhead that is full" to { QueryBusyException("store", 1) },
         )
-        // A snapshot model's query is refused so too while its table is removed (#7317).
-        val removable = operation.path.startsWith(WowPaths.DATASETS) ||
-            operation.streamedQuery && "/snapshot/" in operation.path
+        // A model's query is refused so too: a snapshot table removed (#7317), or a snapshot or log table the store's
+        // query-data-source does not see (#10345).
+        val refusable = operation.path.startsWith(WowPaths.DATASETS) || operation.streamedQuery
         val dataset = listOf<Pair<String, () -> Throwable>>(
             "a dataset not queryable now" to { QueryDatasetUnavailableException(SALES, "needs revision") },
-        ).takeIf { removable }.orEmpty()
+        ).takeIf { refusable }.orEmpty()
         return (if (operation.streamedQuery) queried else described) + dataset
     }
 
@@ -619,6 +629,8 @@ class OpenApiAgreementTest {
             described.assert().containsExactlyInAnyOrder(
                 "POST /$CONTEXT/cart/snapshot/query",
                 "GET /$CONTEXT/cart/snapshot/query",
+                "POST /wow/dataset/{context}/{dataset}/query",
+                "GET /wow/dataset/{context}/{dataset}/query",
             )
             operations.filter { it.streamedQuery || it.path.endsWith("/query") }.forEach { operation ->
                 val answer = operation.send("while rebuilding")
@@ -759,10 +771,14 @@ class OpenApiAgreementTest {
             failure?.let { throw it() } ?: gateway.describe(entry, caller, defaultListSize)
     }
 
-    /** A dataset's gateway that fails as [Failing] does. */
+    /** A dataset's gateway that fails as [Failing] does and mirrors [rebuilding] when cold-starting. */
     private inner class FailingDataset(private val gateway: DatasetQueryGateway) : DatasetQueryGateway by gateway {
-        override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult =
-            failure?.let { throw it() } ?: gateway.count(query, caller)
+        override suspend fun checkRebuilding(): Boolean = rebuilding
+
+        override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult {
+            if (rebuilding) currentCoroutineContext()[RebuildingTracker]?.markRebuilding()
+            return failure?.let { throw it() } ?: gateway.count(query, caller)
+        }
 
         override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor =
             failure?.let { throw it() } ?: gateway.describe(entry, caller, defaultListSize)

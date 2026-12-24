@@ -31,7 +31,7 @@ private val server = wowServer<OrderingServer>(
 ```
 
 - 这个 fixture 把两个端口都绑定在回环网卡上的空闲端口。这并不表示开发模式：测试服务器像部署一样按它的 profile 运行。在开发 profile（如上面的 `dev`）中、又没有存储 Bean 时，节点使用内存后端，它从内存提供快照查询和事件查询，除非 `wow.query.memory.enabled` 为 `false`。没有开发 profile 时，它拒绝部署会拒绝的东西：没有持久后端、没有 `CallerResolver`、主题在内存中。
-- 它缩短节点关闭时等待的超时（`wow.cluster.drain-timeout`、`wow.subscription.stop-timeout`），让测试类之间的关闭很快；`properties` 加上测试自己的属性，这里是 `wow.timers.poll-interval=200ms`，让定时命令及时触发。
+- 它缩短节点关闭时等待的超时（`wow.cluster.drain-timeout`、`wow.subscription.stop-timeout`），让测试类之间的关闭很快，并把 `wow.wait.max-timeout` 设为 15 秒（`TEST_PROPERTIES`），因此等待较长 Saga 链的命令会在 15 秒后回答 `wow.wait.timeout`，除非在 `properties` 里调高它；`properties` 也加上测试自己的属性，这里是 `wow.timers.poll-interval=200ms`，让定时命令及时触发。
 - 应用自己的设置缩短测试要等待的东西：这里的支付宽限期是两秒，而不是三十分钟。
 
 ordering 的 Saga 会发送 inventory 的命令，所以节点需要命令传输。开发 profile 中的测试服务器为此什么都不用写：`wow.transport=auto` 就把命令主题和发布流留在它的 JVM 里，除非应用配置了传输。测试工具不会自己加 profile：没有开发 profile 启动的服务器没有内存中的主题。测试要在节点启动前往主题里写入（例如 Saga 要从头读的别的上下文的发布流），或者几个服务器共用主题，就用 `topics` 给出：
@@ -76,7 +76,7 @@ fun `an order not paid within its grace period should cancel itself`() {
 
 ## 以调用者身份发送与读取 {#send-and-read-as-a-caller}
 
-服务器的类型化客户端以调用者的身份发送服务 api 模块里的命令、读取它的状态，测试里不写路径也不写 JSON：`commands(caller)` 是一个 `CommandClient`，`queries(caller)` 是这个调用者的 `Queries`，都在服务器的公开端口上。它们就是 `wow-client`，服务调用对端用的那个客户端，处于用户模式。调用者以开发身份头发送（`Wow-User`、`Wow-Owner`、`Wow-Roles`、`Wow-Tenant`、`Wow-App`，即 `UserCredential.DEVELOPMENT`），宿主在开发 profile 下、应用没有 `CallerResolver` 且 CoSec 关闭时读取它们（[调用者是谁](./http#who-the-caller-is)），所以测试在开发 profile `dev` 下启动服务器。快速开始的 bank 服务这样测试：
+服务器的类型化客户端以调用者的身份发送服务 api 模块里的命令、读取它的状态，测试里不写路径也不写 JSON：`commands(caller)` 是一个 `CommandClient`，`queries(caller)` 是这个调用者的 `Queries`，都在服务器的公开端口上。`serviceCommands(serviceName, caller)` 和 `serviceQueries(serviceName, caller)` 以另一个服务的身份调用内部端口，受 `wow.callers.<service>` 的许可约束。它们就是 `wow-client`，服务调用对端用的那个客户端，处于用户模式。调用者以开发身份头发送（`Wow-User`、`Wow-Owner`、`Wow-Roles`、`Wow-Tenant`、`Wow-App`，即 `UserCredential.DEVELOPMENT`），宿主在开发 profile 下、应用没有 `CallerResolver` 且 CoSec 关闭时读取它们（[调用者是谁](./http#who-the-caller-is)），所以测试在开发 profile `dev` 下启动服务器。快速开始的 bank 服务这样测试：
 
 <!-- sample: test/test-spring-boot/src/test/kotlin/me/ahoo/wow/test/server/TypedClientsTest.kt#typed-clients -->
 

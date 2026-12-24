@@ -144,9 +144,9 @@ class LogGroupsTest {
         )
         groups.forEach { it.subscriptions.subscriptionIds.assert().contains(SubscriptionId.of(CONTEXT, PROJECTOR)) }
         eventually {
-            invoices.checkpoints.load(CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE")), PROJECTOR, invoicePartition) == 1L
+            invoices.checkpoints.loadCheckpoint(CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE")), PROJECTOR, invoicePartition)?.position == 1L
         }
-        default.checkpoints.load(
+        default.checkpoints.loadCheckpoint(
             CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE")),
             PROJECTOR,
             invoicePartition

@@ -140,4 +140,40 @@ class DatasetRecompilationSpec {
             whenEvent(changed) { expectCommands(RecompileDataset) }
         }
     }
+
+    @Test
+    fun `a dataset publication should wait for its snapshot and then recompile against current sources`() {
+        val tenant = AnalyticsCatalogContext.TENANT_ID
+        val ref = dataset.ref(tenant, "shop.orders")
+        val publishedState = published("orders")
+        val event = publication(DEFINITION)
+        val queries = memoryQueries { }
+        val publishedEvent = stateEvent(ref, publishedState, event, version = 2)
+        sagaSpec(datasetRecompilationHandlers()) {
+            givenQueries(queries)
+            whenEvent(publishedEvent) { expectRetried() }
+            queries.snapshot(dataset, "shop.orders", state("orders"), tenant, version = 1)
+            whenEvent(publishedEvent) { expectRetried() }
+            queries.snapshot(dataset, "shop.orders", publishedState, tenant, version = 2)
+            whenEvent(publishedEvent) {
+                expectCommands(RecompileDataset)
+                commands.single().ref.assert().isEqualTo(ref)
+            }
+        }
+    }
+
+    @Test
+    fun `a recompiled dataset publication should not trigger another recompilation`() {
+        val tenant = AnalyticsCatalogContext.TENANT_ID
+        val ref = dataset.ref(tenant, "shop.orders")
+        val publishedState = published("orders")
+        val recompiled = publication(DEFINITION, version = 2).copy(recompiled = true)
+        val queries = memoryQueries { }
+        sagaSpec(datasetRecompilationHandlers()) {
+            givenQueries(queries)
+            whenEvent(stateEvent(ref, publishedState, recompiled, version = 3)) {
+                expectNoCommand()
+            }
+        }
+    }
 }

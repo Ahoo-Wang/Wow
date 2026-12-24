@@ -25,7 +25,6 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.manifest.FrameworkErrors
-import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
@@ -98,7 +97,8 @@ internal class ContextCommandTypes(models: Collection<AggregateModel<*>>, privat
  * ([ServiceCommandAdmission], [admission]) before it is forwarded, for the tenant of the aggregate that scheduled it:
  * it goes to its target's type's fixed tenant unless it names another, which refuses it
  * ([me.ahoo.wow.api.result.FrameworkCodes.COMMAND_MALFORMED]); the node's command validators check it, as the gateway
- * checks an admitted one ([me.ahoo.wow.api.result.FrameworkCodes.COMMAND_INVALID]); one to an aggregate whose id is
+ * checks an admitted one ([me.ahoo.wow.api.result.FrameworkCodes.COMMAND_INVALID]), and a slot fired again whose
+ * command committed is that commit's duplicate even when they refuse it by now (#10852); one to an aggregate whose id is
  * its owner's that names none takes its owner's, and is refused without one; one that names no aggregate and does not
  * create one is refused as the gateway refuses its request; and a creation that names no aggregate
  * takes the id its request created, or a new one: its request id is the slot's, so every firing of one slot creates
@@ -149,9 +149,7 @@ internal class ContextTimerFirer(
         }
         // The tenant its target names counts unless it is the scheduling aggregate's.
         val acting = timer.owner.tenantId
-        admission.refusalOf(model, received, acting)?.let { return refusedResult(timer, wire, it) }
-        val command = admission.assign(model, received, acting)
-            ?: return refusedResult(timer, wire, CreationIds.voided(received.requestId))
+        val command = admission.admit(model, received, acting, coordinator) { return refusedResult(timer, wire, it) }
         val settlement = coordinator.forward(model, command, null)
         return settledResult(timer, command, settlement)
     }

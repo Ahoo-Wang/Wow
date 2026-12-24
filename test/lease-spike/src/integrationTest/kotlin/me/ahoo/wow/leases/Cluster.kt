@@ -247,12 +247,6 @@ class CountingLog(private val delegate: EventLog, private val timeline: Timeline
 /** A [CheckpointStore] that stops saving once its node is dead, as a crashed process would. */
 class DeadDropsCheckpoints(private val delegate: CheckpointStore, private val dead: () -> Boolean) :
     CheckpointStore by delegate {
-    override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
-        if (!dead()) {
-            delegate.save(group, subscription, partition, position)
-        }
-    }
-
     override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
         if (!dead()) {
             delegate.saveAll(group, checkpoints)

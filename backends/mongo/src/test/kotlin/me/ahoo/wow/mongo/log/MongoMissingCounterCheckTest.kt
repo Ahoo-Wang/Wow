@@ -23,6 +23,7 @@ import com.mongodb.client.MongoIterable
 import io.mockk.every
 import io.mockk.mockk
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.spi.Ddl
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -56,8 +57,11 @@ class MongoMissingCounterCheckTest {
         val orderLog = mockk<MongoCollection<Document>>(relaxed = true) {
             every { find(any<Bson>()) } returns orderFind
         }
+        val recorded = iterableOf(listOf(Document("_id", orderCollectionName).append("version", MongoEventLog.FORMAT)))
+        val formats = mockk<MongoCollection<Document>> { every { find(any<Bson>()) } returns recorded }
         val database = mockk<MongoDatabase>(relaxed = true) {
             every { getCollection(orderCollectionName) } returns orderLog
+            every { getCollection(MongoFormat.COLLECTION) } returns formats
         }
         return MongoLogCollections(
             client = mockk<MongoClient>(relaxed = true),

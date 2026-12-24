@@ -52,12 +52,15 @@ import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.snapshot.SnapshotOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.eventually
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /** Version N's event. */
@@ -117,6 +120,37 @@ class OlderSnapshotOfNewerCommitTest {
     /** Control 3: the same steps, no node in between. */
     @Test
     fun `control - N+1 decides on its own commit with no snapshot`() = scenario(revisionOfN1 = 1, through = null)
+
+    /**
+     * No command comes after N's snapshot, so nothing but the rebuild corrects the stored state: the one a list, a count
+     * and an aggregation read, and the cache of a state view loads.
+     */
+    @Test
+    fun `N+1 rewrites the snapshot N wrote of its commit, with no commit after it`(): Unit = runBlocking {
+        try {
+            val ref = ORDER.ref(TENANT, "o-1")
+            servedByNBefore()
+            Kernel(log()).execute(model(Version.N1, 1), Command("c-1", "r-1", ref, PlaceOrder(10, 3)))
+                .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            val between = node("between", Version.N, 1, MAINTAINED_BY_HAND)
+            eventually { snapshots().load(ref)?.version == 1 }
+            // The older node's own rounds leave it to the newer one.
+            between.maintain()
+            between.stop()
+            snapshots().load(ref)!!.state.assert().isEqualTo("""{"total":10}""")
+
+            node("newer", Version.N1, 1, MAINTAINED_BY_HAND).maintain()
+
+            snapshots().load(ref)!!.state.assert().isEqualTo("""{"total":7}""")
+            val rebuilds = snapshots().rebuilds!!
+            rebuilds.pending(ORDER, 1, limit = 10).assert().isEmpty()
+            rebuilds.table(ORDER)!!.rebuilding.assert().isFalse()
+        } finally {
+            nodes.forEach { it.stop() }
+        }
+    }
+
+    private suspend fun ServiceNode.maintain() = context(ORDER.context).snapshotMaintenance!!.maintain()
 
     private fun scenario(revisionOfN1: Int, through: Version?) = runBlocking {
         try {
@@ -178,7 +212,12 @@ class OlderSnapshotOfNewerCommitTest {
         ),
     )
 
-    private suspend fun node(name: String, version: Version, revision: Int): ServiceNode {
+    private suspend fun node(
+        name: String,
+        version: Version,
+        revision: Int,
+        options: ServiceNodeOptions = fastNodeOptions(),
+    ): ServiceNode {
         val model = model(version, revision)
         val node = ServiceNode(
             "shop-service",
@@ -188,7 +227,7 @@ class OlderSnapshotOfNewerCommitTest {
             manifest(model),
             backends,
             channel,
-            options = fastNodeOptions(),
+            options = options,
         )
         nodes += node
         channel.bind(node.address, node.forwardHandler)
@@ -261,5 +300,10 @@ class OlderSnapshotOfNewerCommitTest {
         val ORDER = AggregateType("shop", "order")
         const val PLACED = "shop.order.OrderPlaced"
         const val TENANT = "t"
+
+        /** The snapshot maintenance runs only when the test drives it: its own rounds are an hour apart. */
+        val MAINTAINED_BY_HAND: ServiceNodeOptions = fastNodeOptions().copyWith(
+            snapshots = SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
+        )
     }
 }

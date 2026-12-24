@@ -179,8 +179,8 @@ private class FaultyRegistry(
 private val REGISTRIES = setOf("wow_log_aggregate", "wow_timer_aggregate")
 
 /**
- * A server's refusal of an attempt it says wrote nothing (labelled `NoWritesPerformed`): an append throws it, where a
- * refusal that may hide an applied attempt is unknown (#8079).
+ * A server's refusal of an attempt it says wrote nothing (labelled `NoWritesPerformed`): an append answers
+ * `Unwritable` with it, where a refusal that may hide an applied attempt is unknown (#8079).
  */
 internal fun wroteNothing(): MongoException =
     MongoException(QUOTA_EXCEEDED, "refused").apply { addLabel(MongoFailures.NO_WRITES_PERFORMED) }

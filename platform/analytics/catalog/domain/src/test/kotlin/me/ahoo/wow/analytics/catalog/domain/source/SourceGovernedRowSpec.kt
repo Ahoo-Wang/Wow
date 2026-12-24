@@ -71,7 +71,9 @@ class SourceGovernedRowSpec {
         val claims = mapOf(
             "policy" to listOf(stateRow(writer = "intruder", access = "policy")),
             "says nothing" to listOf(stateRow(writer = "intruder", access = "")),
-            "other columns" to listOf(stateRow(access = "policy").copy(columnsHash = "other")),
+            "other columns" to listOf(
+                stateRow(access = "policy").copy(columns = listOf(SourceColumn("missing", "String"))),
+            ),
             "one of two writers" to
                 listOf(stateRow(writer = "a", access = "default"), stateRow(writer = "b", access = "policy")),
             "the table before, with none since" to
@@ -290,7 +292,8 @@ class SourceGovernedRowSpec {
             expectState { governedUntrusted().assert().isFalse() }
         }
         // The same writer's own later row says so too, though it expects other columns than the table has.
-        catalog.rows += stateRow(access = "policy", writtenAt = LAST).copy(columnsHash = "other")
+        catalog.rows += stateRow(access = "policy", writtenAt = LAST)
+            .copy(columns = listOf(SourceColumn("missing", "String")))
         whenCommand(sync) { expectState { governedUntrusted().assert().isTrue() } }
         catalog.rows.removeLast()
         whenCommand(sync) { expectEvents(WowEnrichmentRefused(emptyList(), emptyList())) }
@@ -366,11 +369,12 @@ class SourceGovernedRowSpec {
     @Test
     fun `a row the adopted one came after should say nothing once that one is lost`() = spec(STATE_ID) {
         catalog.rows += stateRow(writer = "former", access = "policy", writtenAt = EARLIER)
-        catalog.rows += stateRow(access = "policy", writtenAt = EARLIER).copy(columnsHash = "former")
+        catalog.rows += stateRow(access = "policy", writtenAt = EARLIER)
+            .copy(columns = listOf(SourceColumn("missing", "String")))
         adoptedState()
-        // The table's columns change before the sink writes its next row, and the same content written by another
+        // The table drops a column before the sink writes its next row, and the same content written by another
         // account takes the place of the adopted row: its writer's last row left is the earlier one.
-        catalog.put(STATE_TABLE.copy(columns = STATE_TABLE.columns + SourceColumn("added", "UInt8")))
+        catalog.put(STATE_TABLE.copy(columns = STATE_TABLE.columns.filter { it.name != "space_id" }))
         catalog.rows.removeLast()
         catalog.rows += stateRow(writer = "moved", writtenAt = LATER)
         whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {

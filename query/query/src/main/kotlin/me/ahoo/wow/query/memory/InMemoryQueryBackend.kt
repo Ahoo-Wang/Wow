@@ -40,6 +40,7 @@ import me.ahoo.wow.query.backend.RecordProjection
 import me.ahoo.wow.query.backend.orderOf
 import me.ahoo.wow.query.backend.toQueryRecord
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
@@ -157,7 +158,21 @@ class InMemoryQueryBackend internal constructor(
         val filters = InMemoryFilters(query, access)
         val view = view(query, query.query.filter)
         val matched = view.rows.filter { filters.matches(view.filter, RecordScope(it)) }
+        requireFiniteSortKeys(query, matched)
         return matched.sortedWith(comparator(query, query.query.sort).then(tieBreaker(query.tieBreakers)))
+    }
+
+    /** Refuses any non-finite float value read by a sort key, even on a single matched row before `LIMIT`. */
+    private fun requireFiniteSortKeys(query: AdmittedQuery<Queryable<*>>, rows: List<ObjectNode>) {
+        if (rows.isEmpty() || query.query.sort.isEmpty()) return
+        query.query.sort.forEach { order ->
+            val field = query.field(order.field)
+            rows.forEach { row ->
+                if (row.valuesAt(field.physicalField).flattened().any(JsonNode::isNonFiniteNumber)) {
+                    throw QueryExecutionException(InMemoryFilters.fieldNonFiniteMessage(order.field.path))
+                }
+            }
+        }
     }
 
     /** The order of records tied on a query's sort, by its [ties]; without any, its ties keep the stored order. */

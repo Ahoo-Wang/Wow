@@ -90,9 +90,50 @@ export const SOURCE_ROWS = [
       references: [],
       sensitivity: [
         { event: "OrderCreated", path: "address", level: "confidential" },
+        {
+          event: "OrderCreated",
+          revision: 1,
+          path: "phone",
+          level: "confidential",
+        },
+        {
+          event: "OrderCreated",
+          revision: 1,
+          path: "email",
+          level: "confidential",
+        },
+        {
+          event: "OrderCreated",
+          revision: 1,
+          path: "token",
+          level: "display",
+          strategy: "maskToken",
+        },
       ],
-      claimed: [],
-      pending: ["phone@OrderCreated#1"],
+      claimed: [
+        { event: "OrderCreated", path: "address", level: "confidential" },
+        {
+          event: "OrderCreated",
+          revision: 1,
+          path: "email",
+          level: "display",
+          keepPrefix: 1,
+          keepSuffix: 2,
+        },
+        {
+          event: "OrderCreated",
+          revision: 1,
+          path: "token",
+          level: "display",
+          keepPrefix: 0,
+          keepSuffix: 4,
+        },
+      ],
+      pending: [
+        "phone@OrderCreated#1",
+        "email@OrderCreated#1",
+        "token@OrderCreated#1",
+      ],
       refusals: [],
       governedBy: [
         "The wow_catalog row of moved_sink says the access policy of shop.order decides the rows.",

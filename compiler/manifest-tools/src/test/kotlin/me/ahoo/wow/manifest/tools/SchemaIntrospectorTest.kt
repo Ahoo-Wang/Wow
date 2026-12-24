@@ -52,6 +52,7 @@ import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.moneySchema
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.SystemCommandGroups
+import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -186,6 +187,24 @@ class SchemaIntrospectorTest {
             emptyList(),
         )
         completed.contexts.single().aggregates.single().state.fingerprint.assert()
+            .isEqualTo(EventCodec().stateSchemaFingerprint(model))
+    }
+
+    @Test
+    fun `the fingerprint of a state that holds polymorphic values should be the kernel's, their subtypes included`() {
+        val type = SealedTypeSchemasTest.Garage::class.java
+        val model = AggregateModel<SealedTypeSchemasTest.Garage>(
+            AggregateType("shop", "plan"),
+            type,
+            { error("No garage is created.") },
+            emptyMap(),
+            emptyMap(),
+            emptyList(),
+            emptyList(),
+        )
+        StateJson.shape(type).assert().contains("vehicle:oneOf(PROPERTY @class;")
+        introspector.complete(stateFragment(type)).contexts.single().aggregates.single().state.fingerprint.assert()
+            .isEqualTo(StateJson.fingerprint(type))
             .isEqualTo(EventCodec().stateSchemaFingerprint(model))
     }
 

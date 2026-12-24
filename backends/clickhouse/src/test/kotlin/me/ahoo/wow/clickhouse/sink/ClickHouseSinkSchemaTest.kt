@@ -82,7 +82,7 @@ class ClickHouseSinkSchemaTest {
         )
         ClickHouseSinkSchema.STATE_COLUMNS.assert().isEqualTo(
             ClickHouseSinkSchema.BASE_COLUMNS.filterNot { it.name == "events" || it.name == "headers" } +
-                ClickHouseColumn("access_is_stamp", "Bool", added = "false"),
+                ClickHouseColumn("access_is_stamp", "Bool"),
         )
         ddl[2].assert().contains("`event_name` LowCardinality(String)")
         ddl[2].assert().endsWith(
@@ -338,14 +338,9 @@ class ClickHouseSinkSchemaTest {
             "ALTER TABLE `default`.`shop__order__state_events` ADD COLUMN IF NOT EXISTS `headers` Map(String, String) " +
                 "DEFAULT map() CODEC(ZSTD(1))",
         )
-        // What the Sink added within the format: the version a row's access attributes are of, and who wrote them.
+        // No column of the format is carried as an additive migration before 10.0.0.
         schema.expected.associate { table -> table.name to table.columns.orEmpty().filter { it.added != null } }
-            .filterValues { it.isNotEmpty() }.mapValues { (_, columns) -> columns.map { it.name } }.assert().isEqualTo(
-                mapOf(
-                    "shop__order__state_events" to listOf("access_as_of"),
-                    "shop__order__state" to listOf("access_as_of", "access_is_stamp"),
-                ),
-            )
+            .filterValues { it.isNotEmpty() }.assert().isEmpty()
     }
 
     @Test

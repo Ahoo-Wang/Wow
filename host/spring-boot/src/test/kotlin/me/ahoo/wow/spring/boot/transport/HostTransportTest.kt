@@ -15,19 +15,31 @@ package me.ahoo.wow.spring.boot.transport
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.subscribe.CommandReceipt
+import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.query.mask.PayloadMasks
+import me.ahoo.wow.runtime.command.ReceiptHandler
+import me.ahoo.wow.runtime.node.ContextNode
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.node.SubscriptionFactory
+import me.ahoo.wow.runtime.node.TopicRequirement
+import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.read.StateMasks
 import me.ahoo.wow.spi.sink.SinkProvider
+import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.TopicAdmin
+import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.transport.TopicTransport
 import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportProvider
+import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.spring.boot.AnonymousCallers
 import me.ahoo.wow.spring.boot.BANK
 import me.ahoo.wow.spring.boot.HostTestApp
@@ -43,10 +55,13 @@ import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.AutoConfigurations
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ConditionContext
+import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
 import org.springframework.core.io.DefaultResourceLoader
 import org.springframework.core.io.ResourceLoader
@@ -352,9 +367,131 @@ class HostTransportTest {
         }
     }
 
+    @Test
+    fun `OwnedTopics partitions own commands, receipts and published streams and excludes peer topics (#10639)`() {
+        val topics = SourceTopics(InMemoryTopics(), prefix = "staging.")
+        val requirements = listOf(
+            TopicRequirement("staging.wow.ordering.commands", 64, TopicRequirement.Count.EXACT, "own command"),
+            TopicRequirement("staging.wow.ordering.receipts", 64, TopicRequirement.Count.ANY, "own receipts"),
+            TopicRequirement("staging.wow.ordering.order.state", 64, TopicRequirement.Count.AT_LEAST, "published"),
+            // Peer command topic present under ddl=validate must be excluded.
+            TopicRequirement("staging.wow.inventory.commands", 1, TopicRequirement.Count.ANY, "peer command"),
+            // Overlap: a context without intake whose published stream is named like its command topic stays in
+            // commands alone (no duplication in published).
+            TopicRequirement("staging.wow.billing.commands", 64, TopicRequirement.Count.AT_LEAST, "overlap"),
+        )
+        val owned = OwnedTopics.of(setOf("ordering", "billing"), requirements, topics)
+        owned.commands.assert().containsExactly("staging.wow.ordering.commands", "staging.wow.billing.commands")
+        owned.receipts.assert().containsExactly("staging.wow.ordering.receipts")
+        owned.published.assert().containsExactly("staging.wow.ordering.order.state")
+        // Null node or SourceTopics falls back to OwnedTopics.NONE and still invokes transport.warnings.
+        val beanFactory = DefaultListableBeanFactory()
+        val recorded = RecordedWarnings()
+        val listener = TransportAutoConfiguration.Transport().wowTransportWarnings(
+            transport = RecordingTransportConfiguration().recordingTransportProvider(recorded).open(
+                TransportConfig.of("recording", "recording"),
+            ),
+            node = beanFactory.getBeanProvider(ServiceNode::class.java),
+            topics = beanFactory.getBeanProvider(SourceTopics::class.java),
+        )
+        listener.onApplicationEvent(
+            ApplicationReadyEvent(
+                org.springframework.boot.SpringApplication(),
+                emptyArray(),
+                org.springframework.context.support.GenericApplicationContext(),
+                null,
+            ),
+        )
+        recorded.invoked.assert().isTrue()
+        recorded.commandTopics.assert().isEmpty()
+        recorded.receiptsTopics.assert().isEmpty()
+        recorded.publishedTopics.assert().isEmpty()
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `wowTransportWarnings hands over command, receipts and published topics on startup (#10639)`(
+        output: CapturedOutput,
+    ) {
+        startHost(
+            "wow.transport" to "recording",
+            "wow.recording.topics.prefix" to "test.",
+            sources = listOf(
+                HostTestApp::class.java,
+                HostClickHouseSinkTest.PublishingManifest::class.java,
+                RecordingTransportConfiguration::class.java,
+            ),
+        ).use { host ->
+            val recorded = host.context.getBean(RecordedWarnings::class.java)
+            recorded.commandTopics.assert().containsExactly("test.wow.$BANK.commands")
+            recorded.receiptsTopics.assert().containsExactly("test.wow.$BANK.receipts")
+            recorded.publishedTopics.assert().containsExactly("test.wow.$BANK.account.state")
+        }
+        output.out.assert().contains("recorded transport warning")
+    }
+
     private companion object {
         /** A node bound to every interface, in memory on purpose, so that the backend is not what it refuses. */
         val DEPLOYED = arrayOf("wow.internal.host" to "0.0.0.0", "wow.backend" to "memory", NO_DEVELOPMENT)
+    }
+}
+
+class RecordedWarnings {
+    var invoked: Boolean = false
+    var commandTopics: Set<String> = emptySet()
+    var receiptsTopics: Set<String> = emptySet()
+    var publishedTopics: Set<String> = emptySet()
+}
+
+@Configuration(proxyBeanMethods = false)
+class RecordingTransportConfiguration {
+    @Bean
+    fun recordedWarnings(): RecordedWarnings = RecordedWarnings()
+
+    @Bean
+    fun recordingTransportProvider(recorded: RecordedWarnings): TransportProvider = object : TransportProvider {
+        override val type: String = "recording"
+
+        override fun available(config: TransportConfig): Boolean = true
+
+        override fun open(config: TransportConfig): TopicTransport {
+            val topics = InMemoryTopics()
+            return object : TopicTransport {
+                override val producer: TopicProducer = object : TopicProducer by topics {}
+                override val source: PartitionedSource = object : PartitionedSource by topics {}
+                override val admin: TopicAdmin = object : TopicAdmin by topics {}
+
+                override suspend fun warnings(
+                    commandTopics: Set<String>,
+                    receiptsTopics: Set<String>,
+                    publishedTopics: Set<String>,
+                ): List<String> {
+                    recorded.invoked = true
+                    recorded.commandTopics = commandTopics
+                    recorded.receiptsTopics = receiptsTopics
+                    recorded.publishedTopics = publishedTopics
+                    return listOf("recorded transport warning")
+                }
+            }
+        }
+    }
+
+    @Bean
+    fun receiptsSubscriptions(): SubscriptionFactory = object : SubscriptionFactory {
+        override fun subscriptions(context: ContextNode): List<Subscription> = emptyList()
+
+        override fun receipts(context: ContextNode): ReceiptHandler = object : ReceiptHandler {
+            override suspend fun rejected(rejected: CommandReceipt.Rejected<*>, command: Class<*>): List<String>? =
+                null
+
+            override suspend fun committed(
+                committed: CommandReceipt.Committed<*>,
+                command: Class<*>,
+                wait: WaitContext?,
+            ): List<String>? = null
+        }
+
+        override fun viewTypes(context: String, models: List<AggregateModel<*>>): Set<AggregateType> = emptySet()
     }
 }
 

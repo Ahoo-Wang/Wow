@@ -36,6 +36,7 @@ import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.ImportCutover
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -150,11 +151,9 @@ class ImportedHistoryTest {
         val stores = backends.opened.getValue(SHOP)
         (0 until stores.log.partitions).forEach { partition ->
             stores.log.head(partition)?.let {
-                stores.checkpoints.save(
+                stores.checkpoints.saveAll(
                     CheckpointGroup.of(ImportCutover.groupOf(SHOP)),
-                    ImportCutover.SUBSCRIPTION,
-                    partition,
-                    it
+                    listOf(Checkpoint.of(ImportCutover.SUBSCRIPTION, partition, it)),
                 )
             }
         }
@@ -165,11 +164,11 @@ class ImportedHistoryTest {
         val stores = backends.opened.getValue(SHOP)
         return (0 until stores.log.partitions).all { partition ->
             val head = stores.log.head(partition) ?: return@all true
-            val read = stores.checkpoints.load(
+            val read = stores.checkpoints.loadCheckpoint(
                 CheckpointGroup.of(LeaseGroup(SHOP_SERVICE, SHOP)),
                 subscription,
                 partition
-            )
+            )?.position
             read != null && read >= head
         }
     }

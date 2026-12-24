@@ -11,7 +11,13 @@
  * limitations under the License.
  */
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import type { ViewMessages } from "@ahoo-wang/wow-view-engine/ui/embed";
 import {
   en as engineEn,
@@ -45,6 +51,12 @@ const ZH_MESSAGES: PortalMessages = {
     light: "浅色",
     dark: "深色",
     toggleLabel: "切换明暗外观",
+  },
+  error: {
+    title: "页面发生错误",
+    description: "此视图因意外错误中断。",
+    retry: "重试",
+    home: "返回数据广场",
   },
   plaza: {
     heading: "数据广场",
@@ -92,7 +104,7 @@ const ZH_MESSAGES: PortalMessages = {
     storageShared: "团队共享已开启",
     storageLocal: "保存在当前浏览器",
     storageSession: "仅当前会话保存",
-    storageLocalHint: "未连接团队视图服务，看板改动保存在本机浏览器中并支持导出分享。",
+    storageLocalHint: "未连接团队视图服务，看板改动保存在本机浏览器中。",
   },
   embed: {
     heading: "嵌入中心",
@@ -151,6 +163,12 @@ const EN_MESSAGES: PortalMessages = {
     dark: "Dark",
     toggleLabel: "Toggle color mode",
   },
+  error: {
+    title: "Something went wrong",
+    description: "An unexpected error interrupted this view.",
+    retry: "Try again",
+    home: "Back to Data Plaza",
+  },
   plaza: {
     heading: "Data Plaza",
     subtitle:
@@ -205,7 +223,7 @@ const EN_MESSAGES: PortalMessages = {
     storageLocal: "Saved in This Browser",
     storageSession: "Session Only",
     storageLocalHint:
-      "Team view service is not connected; dashboards are stored locally in your browser and can be exported.",
+      "Team view service is not connected; dashboards are stored locally in your browser.",
   },
   embed: {
     heading: "Embed Center",
@@ -268,6 +286,10 @@ export function I18nProvider({
   const [locale, setLocaleState] = useState<Locale>(
     () => initialLocale ?? detectDefaultLocale(),
   );
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);

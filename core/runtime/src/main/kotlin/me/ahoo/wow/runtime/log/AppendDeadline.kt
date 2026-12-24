@@ -27,8 +27,8 @@ import kotlin.time.TimeMark
  * Carried in the caller's coroutine context, as [me.ahoo.wow.spi.log.ExecutionLease] and
  * [me.ahoo.wow.spi.store.StoreCallMarks] travel, without changing the log port: when a unit's deadline has passed
  * before its log call starts, the queue skips the store round trip and answers each stream of the unit
- * [me.ahoo.wow.spi.log.AppendOutcome.Unwritable] with [AppendDeadlineExceededException] (which
- * [PartitionAppendQueue.append] throws and the kernel compensates). Units without this element pay one null check.
+ * [me.ahoo.wow.spi.log.AppendOutcome.Unwritable] with [AppendDeadlineExceededException], so the kernel compensates it.
+ * Units without this element pay one null check.
  */
 @InternalWowApi
 class AppendDeadline private constructor(

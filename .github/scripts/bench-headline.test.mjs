@@ -1161,6 +1161,34 @@ test('gcp-ha, gcp-idle, gcp-recovery and gcp-axon produce valid wow-headline/1 f
   }
 });
 
+test('haReport marks a suite run without a window verdict as not recorded (#9981)', () => {
+  const root = rootWith({
+    'gcp-ha/bus-ha/suite.json': {
+      kind: 'ha',
+      dimension: 'bus',
+      measurement: 'clean',
+      arms: [{ id: 'head', backend: 'postgres' }],
+      runner: { cpu: GCP_CPU, jdk: '25.0.5+8' },
+      refs: { headSha: 'abcdef0123456789' },
+      runs: [
+        {
+          name: 'r1',
+          status: 'ok',
+          scenario: 'E1',
+          metrics: { throughput: 3000, p50: 1.5, p99: 4.2, failed: 0 },
+        },
+      ],
+    },
+  });
+  try {
+    const figures = haReport(root, 'gcp-ha');
+    assert.equal(figures.length, 1);
+    assert.equal(figures[0].verdict, NOT_RECORDED);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('cpuPerCommand aggregates multi-node store and Kafka containers while keeping single-node keys identical', () => {
   assert.deepEqual(
     cpuPerCommand(

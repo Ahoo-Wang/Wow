@@ -75,13 +75,7 @@ class ClickHouseSinkEngineTest {
     @Test
     fun `an earlier _state is refused, and filled again once it and its view are dropped`(): Unit = runTest {
         val schema = sinks().schemaOf(ORDER)
-        val added = listOf("access_as_of", "access_is_stamp", "replacing_order").map { "    `$it`" }
-        schema.ddl.map { ddl ->
-            ddl.lines().filterNot { line -> added.any(line::startsWith) }.joinToString("\n")
-                .replace(", access_as_of\nFROM", "\nFROM").replace("(replacing_order)", "(version)")
-                // The base table's columns ended with the one left out.
-                .replace("CODEC(ZSTD(1)),\n)", "CODEC(ZSTD(1))\n)")
-        }.forEach(::execute)
+        schema.ddl.map { ddl -> ddl.replace("(replacing_order)", "(version)") }.forEach(::execute)
         listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
             refusal(ddl).assert().contains(
                 "shop__order__state is a ReplacingMergeTree(version), where the Sink makes a " +

@@ -15,6 +15,7 @@ package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.naming.Escapes
+import me.ahoo.wow.spi.snapshot.SnapshotRecord.Companion.WITHOUT
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
@@ -94,16 +95,42 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
      * computes the state from the log until it did.
      */
     fun leavesOut(model: AggregateModel<*>, name: String): Boolean {
+        val named = namedBy(model, name) ?: return false
+        val type = named.type
+        return heardAs(type, name) in heard || type.revision == 1 && readFields.leavesOut(type.type, named.field)
+    }
+
+    /**
+     * [names], the fields the state of a snapshot this node goes on from lacks, but those the class that lacked them
+     * gives up by name now ([ReadFields.givesUp]): no release is to read such a field, a replay here does not tell of
+     * it, and the state is whole without it. Carried on, it would have every later snapshot of the aggregate say that
+     * a field is missing, and be rebuilt, for as long as the state stays in the cache. A field this node merely does
+     * not know is carried on, for the node that knows it.
+     */
+    fun carriedOn(model: AggregateModel<*>, names: Set<String>): Set<String> =
+        if (names.isEmpty()) names else names.filterNotTo(LinkedHashSet()) { givesUp(model, it) }
+
+    private fun givesUp(model: AggregateModel<*>, name: String): Boolean {
+        val named = namedBy(model, name) ?: return false
+        return readFields.givesUp(named.type.type, named.owner, named.field)
+    }
+
+    /** What a name says: the [type] [namedBy] finds its event at, the full name of its [owner], and its [field]. */
+    private class Named(val type: EventType, val owner: String, val field: String)
+
+    /** [name] taken apart; null when it has not the form of one, or [model] knows no such event. */
+    private fun namedBy(model: AggregateModel<*>, name: String): Named? {
         val colon = name.indexOf(':')
         // The last dot: one within a field's name is escaped.
         val dot = name.lastIndexOf('.')
-        if (colon < 0 || dot < colon) return false
-        val event = Escapes.unescaped(name.substring(0, colon)) ?: return false
-        val field = Escapes.unescaped(name.substring(dot + 1)) ?: return false
+        if (colon < 0 || dot < colon) return null
+        val event = Escapes.unescaped(name.substring(0, colon)) ?: return null
+        val owner = Escapes.unescaped(name.substring(colon + 1, dot)) ?: return null
+        val field = Escapes.unescaped(name.substring(dot + 1)) ?: return null
         val type = model.findEventType("${model.type.context}.${model.type.name}.$event")
             ?: model.findEventType(event)
-            ?: return false
-        return heardAs(type, name) in heard || type.revision == 1 && readFields.leavesOut(type.type, field)
+            ?: return null
+        return Named(type, owner, field)
     }
 
     companion object {
@@ -120,9 +147,10 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
         /** What a mark's own form uses, and the blanks a reader of it may split at. */
         private const val RESERVED = "%:,* \t\r\n"
 
-        private const val WITHOUT = " without "
         private const val SEPARATOR = ", "
-        private val MANY = setOf("*")
+
+        /** What a mark holds in place of its names once there were more than [MAX_NAMES]. */
+        val MANY = setOf("*")
         private val logger = KotlinLogging.logger {}
 
         /** The name of [field], which [owner] lacks, in [event]. */
@@ -136,6 +164,14 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
             names.size == MAX_NAMES -> MANY
             else -> names + name
         }
+
+        /**
+         * Whether a state computed without [names] lacks less than one without [others]: a proper part of them, none at
+         * all included. [MANY] is more than any names, and no less than itself. Neither of two that each lack a field
+         * the other has lacks less, nor of two that call one field by a class's names before and after it moved.
+         */
+        fun fewer(names: Set<String>, others: Set<String>): Boolean = names != others && names != MANY &&
+            (others == MANY || others.containsAll(names))
 
         /** [fingerprint] of a state computed without the fields [names]: `<fingerprint> without <name>, <name>`. */
         fun mark(fingerprint: String, names: Set<String>): String =

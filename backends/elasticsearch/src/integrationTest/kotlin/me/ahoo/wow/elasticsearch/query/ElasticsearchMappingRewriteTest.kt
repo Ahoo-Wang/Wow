@@ -265,7 +265,7 @@ class ElasticsearchMappingRewriteTest {
             ElasticsearchSnapshotIndex.FORMAT,
             ElasticsearchSnapshotIndex.DEFINITION,
             Ddl.VALIDATE,
-        ).assert().isTrue()
+        ).assert().isEqualTo(ElasticsearchIndices.Ensured.PRESENT)
     }
 
     @Test

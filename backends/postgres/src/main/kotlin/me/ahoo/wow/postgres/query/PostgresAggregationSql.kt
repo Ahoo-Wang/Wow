@@ -79,15 +79,22 @@ internal interface PostgresAggregationTarget {
         metrics: Map<String, AggregationMetric>,
         groups: Map<String, AggregationGroup>,
     ): String
+
+    /** Whether [query] needs materialized inner `HAVING` guards evaluated before outer `HAVING` and `LIMIT`. */
+    fun needsMaterializedGuards(query: AggregationQuery): Boolean = false
+
+    /** Inner `HAVING` predicates evaluated on every group when [needsMaterializedGuards] is true. */
+    fun havingGuards(query: AggregationQuery): List<String> = emptyList()
 }
 
 /**
  * Shared three-layer PostgreSQL aggregation SQL compiler used by both [PostgresAggregationCompiler] and
  * [PostgresDatasetAggregationCompiler].
  *
- * Parameter binding follows exact left-to-right SQL order: layer-2 derived metrics first, then layer-1 SELECT
- * (groups and base metrics), then FROM/WHERE (which may bind access-plan guards and filter parameters), then HAVING,
- * then LIMIT.
+ * Parameter binding follows exact left-to-right SQL order:
+ * - plain form: layer-2 derived metrics, layer-1 SELECT (groups and base metrics), FROM/WHERE, outer HAVING, LIMIT;
+ * - materialized-guard form (`WITH _agg AS MATERIALIZED`): layer-1 SELECT, FROM/WHERE, inner HAVING guards, outer
+ *   derived metrics, outer HAVING, LIMIT.
  */
 internal object PostgresAggregationSql {
     private const val PERCENT = 100.0
@@ -102,12 +109,8 @@ internal object PostgresAggregationSql {
         query.groupBy.forEachIndexed { index, group -> columns[group.alias] = group(index) }
         query.metrics.forEachIndexed { index, metric -> columns[metric.alias] = metric(index) }
 
-        val derived = query.metrics.mapIndexedNotNull { index, metric ->
-            (metric as? AggregationMetric.Derived)?.let {
-                compileDerived(parameters, query, columns, it.expression, hashSetOf(metric.alias)) +
-                    " AS " + metric(index)
-            }
-        }
+        val materialized = target.needsMaterializedGuards(query)
+        val derived = if (materialized) emptyList() else compileDerivedMetrics(parameters, query, columns)
 
         target.prepareFrom()
 
@@ -123,11 +126,58 @@ internal object PostgresAggregationSql {
         }
 
         val (fromClause, whereClause) = target.fromAndWhere(present)
-        var sql = "SELECT " + select.joinToString(", ") + " FROM " + fromClause + " WHERE " + whereClause
-        if (query.groupBy.isNotEmpty()) sql += " GROUP BY " + (1..query.groupBy.size).joinToString(", ")
-        if (derived.isNotEmpty()) sql = "SELECT a.*, " + derived.joinToString(", ") + " FROM ($sql) AS a"
+        var inner = "SELECT " + select.joinToString(", ") + " FROM " + fromClause + " WHERE " + whereClause
+        if (query.groupBy.isNotEmpty()) inner += " GROUP BY " + (1..query.groupBy.size).joinToString(", ")
+        if (materialized) {
+            val guards = target.havingGuards(query)
+            if (guards.isNotEmpty()) inner += " HAVING " + guards.joinToString(" AND ")
+            val materializedDerived = compileDerivedMetrics(parameters, query, columns)
+            val source = if (materializedDerived.isEmpty()) {
+                "_agg"
+            } else {
+                "(SELECT a.*, " + materializedDerived.joinToString(", ") + " FROM _agg AS a)"
+            }
+            return finishOuter(
+                StringBuilder("WITH _agg AS MATERIALIZED (").append(inner).append(") SELECT * FROM ")
+                    .append(source).append(" AS h"),
+                query,
+                window,
+                parameters,
+                target,
+                columns,
+            )
+        }
+        if (derived.isNotEmpty()) inner = "SELECT a.*, " + derived.joinToString(", ") + " FROM ($inner) AS a"
+        return finishOuter(
+            StringBuilder("SELECT * FROM (").append(inner).append(") AS h"),
+            query,
+            window,
+            parameters,
+            target,
+            columns,
+        )
+    }
 
-        val outer = StringBuilder("SELECT * FROM (").append(sql).append(") AS h")
+    private fun compileDerivedMetrics(
+        parameters: SqlParameters,
+        query: AggregationQuery,
+        columns: Map<String, String>,
+    ): List<String> = query.metrics.mapIndexedNotNull { index, metric ->
+        (metric as? AggregationMetric.Derived)?.let {
+            compileDerived(parameters, query, columns, it.expression, hashSetOf(metric.alias)) +
+                " AS " + metric(index)
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun finishOuter(
+        outer: StringBuilder,
+        query: AggregationQuery,
+        window: GroupWindow,
+        parameters: SqlParameters,
+        target: PostgresAggregationTarget,
+        columns: Map<String, String>,
+    ): SqlStatement {
         query.having?.let { outer.append(" WHERE ").append(compileHaving(parameters, columns, it)) }
         val order = compileOrder(target, query, columns)
         if (order.isNotEmpty()) outer.append(" ORDER BY ").append(order.joinToString(", "))

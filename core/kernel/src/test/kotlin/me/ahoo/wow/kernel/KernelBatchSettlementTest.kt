@@ -305,137 +305,96 @@ class KernelBatchSettlementTest {
         }
 
     @Test
-    fun `an append that throws answers each command with the append's failure, no other command's undo in it`() =
-        runTest {
-            create()
-            undoFailures["a"] = IllegalStateException("undo-a")
-            undoFailures["b"] = IllegalStateException("undo-b")
-            log.failure = IOException("unreachable")
-            val (a, b) = queued("a") to queued("b")
-            val logged = kernelWarnings {
-                val outcomes = kernel.executeBatch(model, listOf(a, b, queued("c")))
-                outcomes.forEach { outcome ->
-                    val failure = (outcome as BatchOutcome.Failed).failure
-                    failure.message.assert().isEqualTo("unreachable")
-                    failure.suppressed.assert().describedAs("another command's undo").isEmpty()
-                }
-            }
-            undone.assert().containsExactly("a", "b", "c")
-            // Once for each command whose compensations failed, with its own failures; nothing for the third.
-            logged.assert()
-                .containsExactly(warningOf(a, "unreachable", "undo-a"), warningOf(b, "unreachable", "undo-b"))
-        }
-
-    @Test
-    fun `an append of one command that throws answers it with its own undo's failure`() = runTest {
+    fun `an append that throws answers each command unknown, and undoes none`() = runTest {
         create()
         undoFailures["a"] = IllegalStateException("undo-a")
-        log.failure = IOException("unreachable")
+        val failure = IOException("unreachable")
+        log.failure = failure
+        val logged = kernelWarnings {
+            val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b"), queued("c")))
+            outcomes.forEach { (it.outcome() as CommandOutcome.Unknown).cause.assert().isSameAs(failure) }
+        }
+        undone.assert().describedAs("an undo for a commit that may have happened").isEmpty()
+        logged.assert().isEmpty()
+    }
+
+    @Test
+    fun `an append of one command that throws answers it unknown, not undone, and the next runs again`() = runTest {
+        create()
+        val failure = IOException("unreachable")
+        log.failure = failure
         // The same request ends the batch: the batch appends the first command's stream alone.
         val outcomes = kernel.executeBatch(model, listOf(queued("a", "same"), queued("b", "same")))
+        (outcomes[0].outcome() as CommandOutcome.Unknown).cause.assert().isSameAs(failure)
+        outcomes[1].assert().isEqualTo(BatchOutcome.Again)
+        undone.assert().isEmpty()
+    }
+
+    @Test
+    fun `a stream the store cannot take answers each command with its cause, no other command's undo in it`() = runTest {
+        // #7622: one answer for each stream of the batch.
+        create()
+        undoFailures["a"] = IllegalStateException("undo-a")
+        undoFailures["b"] = IllegalStateException("undo-b")
+        val cause = IllegalStateException("The collection does not exist.")
+        log.script = { streams -> streams.map { AppendOutcome.Unwritable(cause) } }
+        val (a, b) = queued("a") to queued("b")
+        val logged = kernelWarnings {
+            val outcomes = kernel.executeBatch(model, listOf(a, b, queued("c")))
+            outcomes.forEach { outcome ->
+                val failure = (outcome as BatchOutcome.Failed).failure
+                failure.assert().isSameAs(cause)
+                failure.suppressed.assert().describedAs("another command's undo").isEmpty()
+            }
+        }
+        undone.assert().containsExactly("a", "b", "c")
+        // Once for each command whose compensations failed, with its own failures; nothing for the third.
+        logged.assert()
+            .containsExactly(warningOf(a, cause.message, "undo-a"), warningOf(b, cause.message, "undo-b"))
+        versions().assert().containsExactly(1)
+    }
+
+    @Test
+    fun `a stream of one command the store cannot take answers it with its own undo's failure`() = runTest {
+        create()
+        undoFailures["a"] = IllegalStateException("undo-a")
+        val cause = IllegalStateException("The collection does not exist.")
+        log.script = { streams -> streams.map { AppendOutcome.Unwritable(cause) } }
+        val outcomes = kernel.executeBatch(model, listOf(queued("a", "same"), queued("b", "same")))
         val failure = (outcomes[0] as BatchOutcome.Failed).failure
-        failure.message.assert().isEqualTo("unreachable")
+        failure.assert().isSameAs(cause)
         failure.suppressed.map { it.message }.assert().containsExactly("undo-a")
         outcomes[1].assert().isEqualTo(BatchOutcome.Again)
     }
 
     @Test
-    fun `a stream the store cannot take as it stands answers each command as an append that throws it`() = runTest {
-        // #7622: each stream of the batch is answered with what the append alone throws, settled as that thrown failure.
-        // Unwritable first: the cached state it leaves is the thrown case's to start from.
-        listOf<(Exception) -> Unit>(
-            { cause -> log.script = { streams -> streams.map { AppendOutcome.Unwritable(cause) } } },
-            { cause -> log.failure = cause },
-        ).forEach { refuse ->
-            undone.clear()
-            create()
-            undoFailures["a"] = IllegalStateException("undo-a")
-            undoFailures["b"] = IllegalStateException("undo-b")
-            val cause = IllegalStateException("The collection does not exist.")
-            refuse(cause)
-            val (a, b) = queued("a") to queued("b")
-            val logged = kernelWarnings {
-                val outcomes = kernel.executeBatch(model, listOf(a, b, queued("c")))
-                outcomes.forEach { outcome ->
-                    val failure = (outcome as BatchOutcome.Failed).failure
-                    failure.assert().isSameAs(cause)
-                    failure.suppressed.assert().describedAs("another command's undo").isEmpty()
-                }
-            }
-            log.failure = null
-            log.script = null
-            undone.assert().containsExactly("a", "b", "c")
-            logged.assert().containsExactly(
-                warningOf(a, cause.message, "undo-a"),
-                warningOf(b, cause.message, "undo-b"),
-            )
-            log.read(ref).toList().map { it.version }.assert().containsExactly(1)
-        }
-    }
-
-    @Test
-    fun `a stream of one command the store cannot take answers it with its own undo's failure, as a thrown one`() =
+    fun `an error short of fatal is as any failure - each command fails with an answered one, a thrown one is unknown`() =
         runTest {
-            // Unwritable first: the cached state it leaves is the thrown case's to start from.
-            listOf<(Exception) -> Unit>(
-                { cause -> log.script = { streams -> streams.map { AppendOutcome.Unwritable(cause) } } },
-                { cause -> log.failure = cause },
-            ).forEach { refuse ->
-                create()
-                undoFailures["a"] = IllegalStateException("undo-a")
-                val cause = IllegalStateException("The collection does not exist.")
-                refuse(cause)
-                val outcomes = kernel.executeBatch(model, listOf(queued("a", "same"), queued("b", "same")))
-                log.failure = null
-                log.script = null
-                val failure = (outcomes[0] as BatchOutcome.Failed).failure
-                failure.assert().isSameAs(cause)
-                failure.suppressed.map { it.message }.assert().containsExactly("undo-a")
-                outcomes[1].assert().isEqualTo(BatchOutcome.Again)
-            }
-        }
-
-    @Test
-    fun `a stream the store cannot take for an error leaves the batch as that error thrown`() = runTest {
-        // An Error is not settled per command: thrown by the append, it leaves the batch; answered, the same.
-        val ends = listOf<(Error) -> Unit>(
-            { cause -> log.script = { streams -> streams.map { AppendOutcome.Unwritable.of(cause) } } },
-            { cause -> log.failure = cause },
-        ).map { refuse ->
-            undone.clear()
             create()
             val cause = Error("The store is out of order.")
-            refuse(cause)
-            val thrown = runCatching { kernel.executeBatch(model, listOf(queued("a"), queued("b"))) }.exceptionOrNull()
-            log.failure = null
-            log.script = null
-            Triple(thrown?.javaClass, thrown?.message, undone.toList())
+            log.script = { streams -> streams.map { AppendOutcome.Unwritable.of(cause) } }
+            kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+                .forEach { (it as BatchOutcome.Failed).failure.assert().isSameAs(cause) }
+            undone.assert().containsExactly("a", "b")
+            undone.clear()
+            log.failure = cause
+            kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+                .forEach { (it.outcome() as CommandOutcome.Unknown).cause.assert().isSameAs(cause) }
+            undone.assert().isEmpty()
         }
-        ends[0].first.assert().isEqualTo(Error::class.java)
-        ends[0].assert().isEqualTo(ends[1])
-    }
 
     @Test
     fun `a command alone whose stream the store cannot take fails with it, its own undo's failure in it`() = runTest {
-        // As a thrown one: the same failure, compensated with it (a debug run's recovered copy wraps the original).
-        listOf<(Exception) -> Unit>(
-            { cause -> log.aloneFailure = cause },
-            { cause -> log.alone = AppendOutcome.Unwritable(cause) },
-        ).forEach { refuse ->
-            undone.clear()
-            create()
-            undoFailures["a"] = IllegalStateException("undo-a")
-            val cause = IllegalStateException("The collection does not exist.")
-            refuse(cause)
-            val failure = runCatching { kernel.execute(model, queued("a").command) }.exceptionOrNull()
-            log.alone = null
-            log.aloneFailure = null
-            failure.assert().isInstanceOf(IllegalStateException::class.java)
-            failure?.message.assert().isEqualTo(cause.message)
-            cause.suppressed.map { it.message }.assert().containsExactly("undo-a")
-            undone.assert().containsExactly("a")
-            log.read(ref).toList().map { it.version }.assert().containsExactly(1)
-        }
+        create()
+        undoFailures["a"] = IllegalStateException("undo-a")
+        val cause = IllegalStateException("The collection does not exist.")
+        log.alone = AppendOutcome.Unwritable(cause)
+        val failure = runCatching { kernel.execute(model, queued("a").command) }.exceptionOrNull()
+        failure.assert().isInstanceOf(IllegalStateException::class.java)
+        failure?.message.assert().isEqualTo(cause.message)
+        cause.suppressed.map { it.message }.assert().containsExactly("undo-a")
+        undone.assert().containsExactly("a")
+        versions().assert().containsExactly(1)
     }
 
     @Test
@@ -564,21 +523,18 @@ class KernelBatchSettlementTest {
 
     /**
      * An in-memory log whose appendAll fails with [failure] or answers what [script] says, writing nothing, whose
-     * append answers [alone] or throws [aloneFailure], and whose readEntries fails with [readFailure], when set.
+     * append answers [alone], and whose readEntries fails with [readFailure], when set.
      */
     private class ScriptedLog(private val delegate: EventLog = InMemoryEventLog()) : EventLog by delegate {
         var failure: Throwable? = null
         var script: (suspend (List<Append>) -> List<AppendOutcome>)? = null
         var readFailure: Exception? = null
 
-        /** What an append of one stream answers, or [aloneFailure] it throws, writing nothing, when set. */
+        /** What an append of one stream answers, writing nothing, when set. */
         var alone: AppendOutcome? = null
-        var aloneFailure: Exception? = null
 
-        override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-            aloneFailure?.let { throw it }
-            return alone ?: delegate.append(stream, transport)
-        }
+        override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
+            alone ?: delegate.append(stream, transport)
 
         /** How many times readEntries was asked. */
         var reads = 0

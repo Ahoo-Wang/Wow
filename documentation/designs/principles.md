@@ -38,7 +38,7 @@
 
 ## 第一条　事实
 
-- 〔不得丢失〕写入落盘或到达多数副本，才答“已提交”；说不准就答“结果不明”。内存存储只供开发与测试，不在此列。守 `MongoWriteConcernTest` `MongoFailoverTest`（每晚）`KernelBatchSettlementTest` `KernelFailedRetryTest` `PostgresSynchronousCommitTest`。缺▲ 写入途中把同步备库升为主库；MongoDB 上只撞了请求键、多数副本里还查不到的重试，答“结果不明”。
+- 〔不得丢失〕写入落盘或到达多数副本，才答“已提交”；说不准就答“结果不明”。内存存储只供开发与测试，不在此列。守 `MongoWriteConcernTest` `MongoFailoverTest`（每晚）`KernelBatchSettlementTest` `KernelFailedRetryTest` `PostgresSynchronousCommitTest` `KernelThrownAppendTest` `StoreTck`。缺▲ 写入途中把同步备库升为主库；MongoDB 上只撞了请求键、多数副本里还查不到的重试，答“结果不明”。
 - 〔只能追加〕没有代码改写或删除日志行，只有“现在谁能看”一栏除外。守 `EventLogAccessCases`。缺▲ 改写这一栏后其余不变；扫描后端的写语句。
   解：这一栏由事实算出，供授权用；提交时记下的归属才是事实。
 - 〔谁、何时、因何〕命令不论从哪来，提交里都有这三样，操作人是认定的那个。守 `KernelTest` `CommandGatewayTest`。缺▲ 每种来路与匿名各一例。
@@ -53,7 +53,7 @@
 
 ## 第三条　一致
 
-- 〔只改一个聚合〕没有让调用方把几个聚合绑成同成同败的入口。日志成组写入只为省往返：一条被拒，别的照样提交；一起断了线的，各自答“结果不明”。守 `KernelBatchTest` `EventLogBatchCases`。缺 合同测试里，成组写入与逐条写入的答复相同。
+- 〔只改一个聚合〕没有让调用方把几个聚合绑成同成同败的入口。日志成组写入只为省往返：一条被拒，别的照样提交；一起断了线的，各自答“结果不明”。守 `KernelBatchTest` `EventLogBatchCases` `DefaultAppendAllTest`。缺 合同测试里，成组写入与逐条写入的答复相同。
   解：决定途中调用别的聚合，是另一个命令，各自提交。
 - 〔最新的状态〕凭缓存或快照作出的提交、拒绝与“没有变化”，都经日志确认没有更新的版本。守 `KernelStateCacheTest` `KernelClusterTest`。缺 模拟里也判“没有变化”。
   解：成组决定可以依据前一条刚算出的状态；前一条没写成，后面的重来。
@@ -94,18 +94,18 @@
   解：“已受理”不等于落盘，节点断电会丢，这一级的含义里写明；节点没断电的失败，照样要留下。
 - 〔必须弃用〕存下的数据，核对过属于日志现在这段历史才用；对不上的不用，在健康检查或指标里报出是哪个存储、哪个类型，并自动重写，重写好才再用。日志恢复到旧备份后，比它新的快照、检查点、索引、数仓与缓存都是对不上。守 `StaleSnapshotVerificationTest`（报出那一半只断言有日志，要改）`StaleSnapshotStateReadsTest` `CheckpointPastTheLogTest` `LostHistoryTest` `SinkHistoryTest`。缺▲ 没说最低版本的状态读取与快照查询，遇到超前的、或版本相同而内容属于旧历史的快照；对不上的不等下次提交就重写；日志与状态视图缓存以外的每种存储各恢复一次。
   解：模型改了、还没重写到的快照是落后，不是对不上：命令不用它，查询可以用，但要标明。分不清哪些受影响，可以不启动。
-- 〔不得当作没有〕历史断档时，命令、读取、订阅与导出都停在断档处，答“历史不完整”。守 `BrokenHistoryTest` `StateLostHistoryRoutesTest` `PostgresTailReadsTest` `TopicVersionGapTest` `KafkaTransportUnitTest` `TopicBeginningsTest`。缺▲ `EventLogSpec` 里抽掉一条；导出也遇到一次；首次读排队时开头又被清掉的，仍停住（#10855）。见例外 1。
+- 〔不得当作没有〕历史断档时，命令、读取、订阅与导出都停在断档处，答“历史不完整”。守 `BrokenHistoryTest` `StateLostHistoryRoutesTest` `PostgresTailReadsTest` `TopicVersionGapTest` `KafkaTransportUnitTest` `TopicBeginningsTest` `TopicBeginningsWaitTest`。缺▲ `EventLogSpec` 里抽掉一条；导出也遇到一次。见例外 1。
   解：分区里缺一个序号，不知道属于谁，停住整个分区不算拖住别的聚合。从头读主题的，还留着的最早一条就是起点，不算断档，每个分区报一次；读过以后，没读到的被清掉了才是断档，用户写明才可越过。主题被人删掉又重建的，按新主题从头读，并报出。
 - 〔不得拖住〕处理函数超时或抛错，只停放它自己的聚合；同一条在原地连试，占位总共不超过一个上限（默认 5 分钟，到时正在跑的那次跑完为止），到了就停放，以后再试。停分区只为公共故障；凭几个聚合一起失败推断出来的停顿必须有上限，到了就各自停放。守 `InferredPauseBoundTest` `SubscriptionOrderingTest`。缺▲ 每次都拖满自己时限的处理函数，到上限就停放。见例外 2。
   解：不理会取消的处理函数停不下来，不支持：健康检查报停住，要改代码并重启。
-- 〔构建或启动时拒绝〕不认识的键、不可能的值、确定不起作用的设置，模型里绑不上、存不下、查不了的写法，都点名拒绝；滚动升级中正常会出现的，以及节点自己判不准的，只告警并点名；可能读错已存数据的（如没验证过的 Jackson 版本）照样拒绝。守 `ConfigurationKeysTest` `DocumentedKeysGuardTest` `InertSettingsTest` `ShapeMatrixTest` `ManifestCheckTest`。缺 文本、枚举与组合里不可能的值。
+- 〔构建或启动时拒绝〕不认识的键、不可能的值、确定不起作用的设置，模型里绑不上、存不下、查不了的写法，都点名拒绝；滚动升级中正常会出现的，以及节点自己判不准的，只告警并点名；可能读错已存数据的（如没验证过的 Jackson 版本）照样拒绝。守 `ConfigurationKeysTest` `DocumentedKeysGuardTest` `InertSettingsTest` `ShapeMatrixTest` `ManifestCheckTest` `StoreTck`。缺 文本、枚举与组合里不可能的值。
 
 ## 第八条　诚实
 
 - 〔不确定〕请求可能已送出、又没等到确定答复的，转发、HTTP、事件流、两种客户端与界面都答“结果不明”，不说成失败，也不说成没送出；带着原请求 ID，再发时用它。界面可以只让人先核对，不给再发。守 `UnansweredRequestsTest` `settledCommands.test.ts` `HttpCommandStreamEventsTest` `commandBounds.test.ts` `actionRunner.test.tsx`。
 - 〔近似或不全〕截断、近似与只数到上限，答复或描述符里有字段写明，进程内调用与界面也一样；只写在文档里不算。守 `SnapshotRecordCases` `QueryModelDescriptionTest` `resultIssues.test.tsx` `chartHonesty.test.tsx`。缺▲ 与精确参照不同的都写明近似；日期只截到半段的，每种图表各一例。
   解：调用方要前 N 组，得到 N 组不算不全；系统替他截的才要标。
-- 〔判得出〕算不出的，不答成空、零或不存在，也不悄悄漏算：已有提交而表没建，或表被删，就拒绝或标明，一条提交也没有的答空就是对的；没有记录可算的合计与平均答 null，算明说；策略要隐去的小计数，按实际命中判，不按调用方要数几条。守 `PostgresSnapshotTableRemovedTest`；`SnapshotAggregationCases` 与 `DatasetMinimumGroupTest` 各有一例现在断言相反，要改。缺▲ 已有提交、数仓表还没建时查数据集。
+- 〔判得出〕算不出的，不答成空、零或不存在，也不悄悄漏算：已有提交而表没建，或表被删，就拒绝或标明，一条提交也没有的答空就是对的；没有记录可算的合计与平均答 null，算明说；策略要隐去的小计数，按实际命中判，不按调用方要数几条。守 `PostgresSnapshotTableRemovedTest` `RemovedSinkDestinationTest`；`SnapshotAggregationCases` 与 `DatasetMinimumGroupTest` 各有一例现在断言相反，要改。缺▲ 已有提交、数仓表还没建时查数据集。
 - 〔落后〕查询、视图与仪表盘落后时看得出来，不拿读取时间冒充数据的时间；说不出的（如外来数据）写明不知道，重建中的写明在重建。守 `SnapshotRebuildRoutesTest`（只管重建）。缺▲ 停住导出再提交，看每种查询模型与仪表盘怎么答。
 
 ## 第九条　接续

@@ -13,12 +13,19 @@
 
 package me.ahoo.wow.mongo
 
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.ledger.MongoFailureLedger
+import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
+import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StoreResources
+import me.ahoo.wow.tck.LaterFormat
+import me.ahoo.wow.tck.StorePort
 import me.ahoo.wow.tck.StoreTck
 
 /** The whole MongoDB store, opened through its provider as the host opens it, against every port's contract. */
@@ -42,4 +49,19 @@ class MongoStoreTck : StoreTck() {
             EventRecord("x.aggregate.Priced", 1, """{"amount":1.234567890123456789012345678901234567890}""")
         ),
     )
+
+    /** The collection's record in `wow_format`. */
+    override fun laterFormat(port: StorePort, type: AggregateType): LaterFormat {
+        val structure = when (port) {
+            StorePort.LOG -> MongoNames.of(MongoEventLog.PREFIX, type.context, type.name)
+            StorePort.SNAPSHOTS -> MongoSnapshotStore.collectionName(type.context, type.name)
+            StorePort.TIMERS -> MongoNames.of(MongoTimerStore.PREFIX, type.context, type.name)
+            StorePort.CHECKPOINTS -> "wow_checkpoint"
+            StorePort.LEASES -> "wow_lease"
+            StorePort.LEDGER -> MongoFailureLedger.DEFAULT_COLLECTION
+            StorePort.RESERVATIONS -> MongoNames.of("wow_reservation", type.context, type.name)
+        }
+        MongoLogFixture.bumpFormat(structure)
+        return LaterFormat.of(structure) { MongoLogFixture.bumpFormat(structure, by = -1) }
+    }
 }

@@ -317,6 +317,9 @@ function renderPortal(
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  document.documentElement.lang = "zh-CN";
+  document.documentElement.classList.remove("dark");
+  vi.restoreAllMocks();
 });
 
 describe("Wow Insights Portal", () => {
@@ -375,9 +378,11 @@ describe("Wow Insights Portal", () => {
 
       // Close dialog and toggle language to English
       await user.keyboard("{Escape}");
+      expect(document.documentElement.lang).toBe("zh-CN");
       await user.click(
         screen.getByRole("button", { name: "Switch to English" }),
       );
+      expect(document.documentElement.lang).toBe("en");
       expect(screen.getByRole("heading", { name: "Data Plaza" })).toBeTruthy();
       expect(screen.getByText("Analysis Explorer")).toBeTruthy();
       expect(screen.getByText("Dashboard Space")).toBeTruthy();
@@ -398,6 +403,7 @@ describe("Wow Insights Portal", () => {
     });
 
     try {
+      expect(document.documentElement.lang).toBe("en");
       expect((await screen.findByRole("alert")).textContent).toContain(
         "could not be read",
       );
@@ -534,6 +540,12 @@ describe("Wow Insights Portal", () => {
       await waitFor(() => {
         expect(screen.getByText("Saved in This Browser")).toBeTruthy();
       });
+      expect(
+        screen.getByText(
+          "Team view service is not connected; dashboards are stored locally in your browser.",
+        ),
+      ).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/can be exported|导出分享/);
 
       // Navigate to Embed Center and verify generated snippet + copy
       await user.click(screen.getByRole("link", { name: "Embed Center" }));
@@ -596,6 +608,69 @@ describe("Wow Insights Portal", () => {
       await waitFor(() => {
         expect(screen.getByText("Team Sharing Active")).toBeTruthy();
       });
+    } finally {
+      services.dispose();
+    }
+  });
+
+  it("renders a localized route error fallback on the root route (#10663)", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(insightsRoutes[0].errorElement).toBeDefined();
+
+    function BrokenRoute(): never {
+      throw new Error("route exploded");
+    }
+
+    for (const [locale, title, retry, home] of [
+      ["zh-CN", "页面发生错误", "重试", "返回数据广场"],
+      ["en", "Something went wrong", "Try again", "Back to Data Plaza"],
+    ] as const) {
+      const router = createMemoryRouter(
+        [
+          {
+            path: "/",
+            element: <BrokenRoute />,
+            errorElement: insightsRoutes[0].errorElement,
+          },
+        ],
+        { initialEntries: ["/"] },
+      );
+
+      render(
+        <I18nProvider initialLocale={locale}>
+          <RouterProvider router={router} />
+        </I18nProvider>,
+      );
+
+      expect(screen.getByRole("alert")).toHaveTextContent(title);
+      expect(screen.getByText("route exploded")).toBeTruthy();
+      expect(screen.getByRole("button", { name: retry })).toBeTruthy();
+      expect(screen.getByRole("link", { name: home })).toHaveAttribute(
+        "href",
+        "/plaza",
+      );
+      cleanup();
+    }
+  });
+
+  it("leaves wow-insights-color-mode unset on first mount and stores it on toggle (#10663)", async () => {
+    const user = userEvent.setup();
+    const { services } = renderPortal({
+      initialPath: "/plaza",
+      locale: "en",
+    });
+
+    try {
+      await screen.findByRole("heading", { name: "Data Plaza" });
+      expect(window.localStorage.getItem("wow-insights-color-mode")).toBeNull();
+
+      await user.click(
+        screen.getByRole("button", { name: "Toggle color mode" }),
+      );
+      expect(window.localStorage.getItem("wow-insights-color-mode")).toBe(
+        "dark",
+      );
+      expect(document.documentElement.classList.contains("dark")).toBe(true);
     } finally {
       services.dispose();
     }

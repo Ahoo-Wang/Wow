@@ -44,8 +44,8 @@ import kotlin.time.Duration.Companion.seconds
  * - #8746: starting under `ddl: auto` (and `validate`/`none`) over a dropped or emptied counter table refuses to
  *   initialize counters at sequence 0 when surviving log entries exist;
  * - #8739: `tail(partition)` refuses a partition whose counter row is gone with the same message as `head`;
- * - #8760: a counter table dropped under a running node is refused cleanly as D529 specifies (thrown by an append
- *   alone, answered [AppendOutcome.Unwritable] for every stream in a group) instead of [AppendOutcome.Unknown];
+ * - #8760: a counter table dropped under a running node is refused cleanly as D529 specifies (answered
+ *   [AppendOutcome.Unwritable], alone and for every stream in a group) instead of [AppendOutcome.Unknown];
  * - an append to a partition whose counter row alone is gone commits nothing (#8888): the row gives the sequence. It is
  *   answered as a conflict, not refused by name as `head` and `tail` refuse the partition.
  */
@@ -181,7 +181,7 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
         // The sequence comes from the counter's row, so without it no statement writes: neither the append alone nor a
         // group's, bound as values or as arrays, of one partition or of several. A statement that wrote nothing reads
         // as a version refused, so the outcome is a conflict at the version the stream already follows: the caller is
-        // not told that the counter is gone, which MongoDB's append throws.
+        // not told that the counter is gone, which MongoDB's append answers as unwritable.
         listOf(PostgresBatches.ARRAYS_ABOVE, 0).forEach { arraysAbove ->
             val ctx = PostgresFixture.newContext("append-missing")
             val log = PostgresFixture.log(2, ctx, options = PostgresEventLogOptions(arraysAbove = arraysAbove))
@@ -229,9 +229,7 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
                 val tables = PostgresEventLogTables(ctx)
                 execute("DROP TABLE ${tables.partitions}")
 
-                val alone = assertThrows<IllegalStateException> {
-                    runBlocking { log.append(stream(refIn(order, 0, "z"), 1), null) }
-                }
+                val alone = log.append(stream(refIn(order, 0, "z"), 1), null).unwritten<IllegalStateException>()
                 alone.message.assert()
                     .contains(tables.partitionsBase)
                     .contains(ctx)
@@ -290,10 +288,8 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
         val tables = PostgresEventLogTables(ctx)
         execute("DROP TABLE ${tables.partitions}")
 
-        // Single append throws IllegalStateException naming the counters table.
-        val alone = assertThrows<IllegalStateException> {
-            runBlocking { log.append(stream(order.ref("t", "z"), 1), null) }
-        }
+        // A single append is refused with an IllegalStateException naming the counters table.
+        val alone = log.append(stream(order.ref("t", "z"), 1), null).unwritten<IllegalStateException>()
         alone.message.assert()
             .contains(tables.partitionsBase)
             .contains(ctx)

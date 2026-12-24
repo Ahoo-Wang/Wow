@@ -78,7 +78,8 @@ class PostgresSnapshotDurabilityTest {
                     val snapshots = PostgresSnapshotStore(dataSource, context)
                     val checkpoints = PostgresCheckpointStore(dataSource)
                     runBlocking {
-                        checkpoints.load(GROUP, SUBSCRIPTION, 0).assert().isEqualTo(COVERED_POSITION)
+                        checkpoints.loadCheckpoint(GROUP, SUBSCRIPTION, 0)?.position
+                            .assert().isEqualTo(COVERED_POSITION)
                         covered.map { snapshots.load(it.ref)?.version }.assert().containsExactly(1, 1, 1)
                     }
                 }

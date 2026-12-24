@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.analytics.catalog.domain.warehouse
 
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
@@ -85,6 +86,66 @@ interface WarehouseCatalog {
 }
 
 /**
+ * One database's watch pass: its listed [tables] and per-table `wow_catalog` [changes] tokens, or [failure] when
+ * reading that database's metadata failed (leaving its previously seen tables untouched).
+ */
+data class DatabaseWatchSnapshot(
+    val tables: List<WarehouseTableInfo>,
+    val changes: Map<String, String>,
+    val failure: Exception? = null,
+)
+
+/**
+ * Optional batched capabilities a [WarehouseCatalog] may implement to scan all configured databases in one pass
+ * ([watchSnapshot]) and reuse a previously fetched table UUID when querying `wow_catalog` ([catalogRows]).
+ */
+interface BatchedWarehouseCatalog : WarehouseCatalog {
+    /** One watch pass across all [databases]: each database's tables and `wow_catalog` change tokens. */
+    suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot>
+
+    /** Like [WarehouseCatalog.catalogRows], reusing a previously fetched [tableUuid] when present. */
+    suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow>
+}
+
+/**
+ * Reads one watch pass across all [WarehouseCatalog.databases], using [BatchedWarehouseCatalog.watchSnapshot] when
+ * implemented and otherwise falling back to per-database [WarehouseCatalog.tables] and
+ * [WarehouseCatalog.catalogChanges] calls, isolating non-cancellation failures per database.
+ */
+suspend fun WarehouseCatalog.watchSnapshot(): Map<String, DatabaseWatchSnapshot> =
+    if (this is BatchedWarehouseCatalog) {
+        watchSnapshot()
+    } else {
+        databases.associateWith { database ->
+            try {
+                DatabaseWatchSnapshot(tables(database), catalogChanges(database))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // One unreadable database never stops healthy ones.
+                failure: Exception,
+            ) {
+                DatabaseWatchSnapshot(emptyList(), emptyMap(), failure)
+            }
+        }
+    }
+
+/**
+ * Reads `wow_catalog` rows for [database]'s [table], passing a previously fetched [tableUuid] to
+ * [BatchedWarehouseCatalog.catalogRows] when supported.
+ */
+suspend fun WarehouseCatalog.catalogRows(
+    database: String,
+    table: String,
+    tableUuid: String?,
+): List<CatalogRow> =
+    if (this is BatchedWarehouseCatalog) {
+        catalogRows(database, table, tableUuid)
+    } else {
+        catalogRows(database, table)
+    }
+
+/**
  * A table or view of the warehouse as its list says: its [name], [uuid], [tableEngine] (the kind of table, as the
  * warehouse names it), when its metadata last changed ([modifiedAt]) and a fingerprint of its columns ([columns]: their
  * positions, names and types), both opaque text compared for change only. The fingerprint tells a change the time
@@ -131,7 +192,7 @@ data class CatalogRow(
     val references: List<SourceReference>,
     val eventRevisions: Map<String, Int>,
     val fingerprint: String,
-    val columnsHash: String,
+    val columnsHash: String = "",
     val writtenAt: String,
     val writer: String,
     /**
@@ -152,4 +213,6 @@ data class CatalogRow(
     val accessPolicyDigest: String = "",
     /** Canonical JSON IR of the declarative read rule, or empty. */
     val accessPolicyRule: String = "",
+    /** Columns with their ClickHouse types that the Sink expects the table to have (`wow_catalog.columns`). */
+    val columns: List<SourceColumn> = emptyList(),
 )

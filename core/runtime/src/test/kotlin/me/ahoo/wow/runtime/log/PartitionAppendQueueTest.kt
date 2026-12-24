@@ -180,9 +180,7 @@ class PartitionAppendQueueTest {
                 val (grouped, alone) = refsOfOnePartition(2)
                 queue.appendAll(listOf(Append.of(stream(grouped, 1))))
                     .assert().containsExactly(AppendOutcome.Unwritable.of(refusal))
-                // An append alone keeps the log's contract: the refusal is thrown (or its recovered copy).
-                assertThrows<IllegalStateException> { runBlocking { queue.append(stream(alone, 1)) } }.message
-                    .assert().isEqualTo(refusal.message)
+                queue.append(stream(alone, 1)).assert().isEqualTo(AppendOutcome.Unwritable.of(refusal))
                 logged.messages.filter { it.contains("appends failed") }.assert().isEmpty()
             }
         } finally {
@@ -257,7 +255,7 @@ class PartitionAppendQueueTest {
     }
 
     @Test
-    fun `close commits what is queued and refuses later appends`(): Unit = runBlocking {
+    fun `close commits what is queued and answers that later appends were not sent`(): Unit = runBlocking {
         val log = GatedLog(InMemoryEventLog(PARTITIONS))
         val queue = PartitionAppendQueue(log, AppendQueueOptions())
         val refs = refsOfOnePartition(2)
@@ -273,8 +271,13 @@ class PartitionAppendQueueTest {
 
         appends.awaitAll().forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
         val late = refsOfOnePartition(3).last()
-        assertThrows<IllegalStateException> { queue.append(stream(late, 1)) }
-        assertThrows<IllegalStateException> { queue.appendAll(listOf(Append.of(stream(late, 1)))) }
+        val unsent = listOf(queue.append(stream(late, 1))) +
+            queue.appendAll(listOf(Append.of(stream(late, 1)), Append.of(stream(late, 2))))
+        unsent.size.assert().isEqualTo(3)
+        unsent.forEach { outcome ->
+            (outcome as AppendOutcome.Unwritable).cause.assert().isInstanceOf(IllegalStateException::class.java)
+                .hasMessageContaining("closed")
+        }
         queue.queued.assert().isZero()
     }
 
@@ -398,7 +401,7 @@ class PartitionAppendQueueTest {
         }
 
     @Test
-    fun `appendAll answers Committed and Unknown when queue closes after an earlier unit was taken`(): Unit =
+    fun `appendAll answers each unit for itself when the queue closes after an earlier one was taken`(): Unit =
         runBlocking {
             // #8109: queue closes after unit 0 was already taken & committed while unit 1 blocks on a full lane.
             val p0 = refIn(0)
@@ -442,13 +445,13 @@ class PartitionAppendQueueTest {
             val partialOutcomes = withTimeout(5.seconds) { multi.await() }
             partialOutcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
             // Kotlin Channel.close() lets an already-suspended send() complete once the lane drains, so p1 is either
-            // Committed (already in lane.send before close) or Unknown (closed before lane.send); p2 never reaches
-            // enqueue() until after close() sets closed = true, so p2 is deterministically Unknown(IllegalStateException).
-            if (partialOutcomes[1] !is AppendOutcome.Committed) {
-                (partialOutcomes[1] as AppendOutcome.Unknown).cause.assert()
-                    .isInstanceOf(IllegalStateException::class.java)
+            // Committed (already in lane.send before close) or was not sent (closed before lane.send); p2 never reaches
+            // enqueue() until after close() sets closed = true, so p2 was not sent, whatever became of p0.
+            val unsent = partialOutcomes.drop(1).filter { it !is AppendOutcome.Committed }
+            unsent.forEach { outcome ->
+                (outcome as AppendOutcome.Unwritable).cause.assert().isInstanceOf(IllegalStateException::class.java)
             }
-            (partialOutcomes[2] as AppendOutcome.Unknown).cause.assert().isInstanceOf(IllegalStateException::class.java)
+            unsent.last().assert().isSameAs(partialOutcomes[2])
             p1Blocker.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
             p1Queued.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
             closing.join()

@@ -492,6 +492,7 @@ export interface SourceState {
   connection: string;
   database: string;
   declaredPaths: string[];
+  describedColumns: SourceColumn[];
   engine: string;
   enrichment?: null | WowEnrichment;
   enrichmentLost: boolean;
@@ -507,6 +508,7 @@ export interface SourceState {
   sensitivity: FieldSensitivity[];
   spaceColumn?: string | null;
   status: 'DRAFT' | 'REVIEWED' | 'ADOPTED';
+  supersededFingerprints: string[];
   table: string;
   tableEngine: string;
   tableUuid: string;
@@ -585,6 +587,7 @@ export interface WowEnrichmentAdopted {
   created?: boolean;
   database: string;
   declaredPaths?: string[];
+  describedColumns?: SourceColumn[];
   engine: string;
   enrichment: WowEnrichment;
   fromAnalyst?: boolean;
@@ -593,6 +596,7 @@ export interface WowEnrichmentAdopted {
   references?: SourceReference[];
   sensitivity?: FieldSensitivity[];
   spaceColumn?: string | null;
+  supersededFingerprints?: string[];
   table: string;
   tableEngine: string;
   tableUuid: string;
@@ -616,6 +620,7 @@ export interface WowEnrichmentLost {
 export interface WowEnrichmentRefused {
   governedBy?: string[];
   reasons: string[];
+  tightened?: FieldSensitivity[];
 }
 
 

@@ -23,11 +23,20 @@ description: 为 Wow 添加一个存储后端：存储要实现的 SPI 端口、
 
 端口的抽象成员是后端必须实现的；带默认实现的成员是可选优化，默认实现本身是正确的，例如 `EventLog.appendAll`、`SnapshotStore.saveAll` 和 `SnapshotStore.loadAll`。以委托方式包装端口（`SnapshotStore by store`）并改变某个成员的包装类，也要改变对应的批量成员：它没有覆盖的成员会直接交给被委托对象。有两项能力是可选的，并且显式提供：把一个上下文的日志和快照放在同一个数据库、并能在一次往返中同时读出聚合的快照和其后尾部的存储，从 `Store.openSnapshotTails` 返回一个 `SnapshotTailReader`（节点只对日志和自己的快照都在这个存储上的聚合类型使用它）；能原地重建快照的快照存储，从 `SnapshotStore.rebuilds` 返回一个 `SnapshotRebuildStore`（状态修订号变化时的表声明、过期标记与重写）。没有这些能力时，节点分开读取快照和尾部，并保留其他状态修订号的快照，直到有新的提交替换它们。某项能力失败时，节点以同样的方式退回，第一次记日志，每次都计数（`wow.store.fallbacks`）。
 
+每个端口都建立在 [`Store`](https://github.com/Ahoo-Wang/Wow/blob/main/core/spi/src/main/kotlin/me/ahoo/wow/spi/store/Store.kt) 的四条规则上；不是 `durable` 的存储（内存中的）不受其约束：
+
+1. 调用返回时，写入已经持久。
+2. 读取能看到在它之前已返回的每次写入。
+3. 一个存储的各个端口是同一个数据库，只有一个恢复点。
+4. 抛出异常的写入可能已经写成。
+
+前两条在 Wow 自己的后端中各有一个例外，写在 `Store` 的注释里。
+
 存储可以保存日志、快照或两者：Elasticsearch 存储保存快照，从不保存日志。在存储之外，`Sink` 把提交复制到别处（`SinkSpec`），topic 传输在上下文之间传递发布的事件流和命令（`TopicTransportSpec`），查询后端提供某个模型的查询（`:query-tck` 中的 `QueryBackendSpec`、`EventQueryBackendSpec` 和 `DatasetQueryBackendSpec`）。
 
 ## 提供者 {#the-provider}
 
-后端向宿主提供一个 `StoreProvider`：配置所指明的 `type`（`wow.stores.<name>.type`）、它需要应用提供什么、它是否仅凭应用的资源就可用（`wow.backend: auto` 据此选择），以及 `open`，它为一个配置的实例返回一个 `Store`。`open` 不触碰数据库中的任何东西：存储在每个端口首次使用时才打开它，每个上下文一个日志。每个 `open*` 都返回端口及创建其 schema 的动作，`Opened.of(port, port::createSchema)`（没有 schema 的端口用 `Opened.of(port)`），节点启动时创建这些 schema，每个只创建一次，所以由 `wow.ddl` 决定它们是被创建、被校验还是保持不动。`Ddl.apply(describe, exists, create, validate)` 按模式运行一个结构的原生检查，`EnsuredOnce` 让每个结构在首次使用时只确认一次，无论同时有多少调用。
+后端向宿主提供一个 `StoreProvider`：配置所指明的 `type`（`wow.stores.<name>.type`）、它需要应用提供什么、它是否仅凭应用的资源就可用（`wow.backend: auto` 据此选择），以及 `open`，它为一个配置的实例返回一个 `Store`。`open` 不触碰数据库中的任何东西：存储在每个端口首次使用时才打开它，每个上下文一个日志。每个 `open*` 都返回端口及创建其 schema 的动作，`Opened.of(port, port::createSchema)`（没有 schema 的端口用 `Opened.of(port)`），节点启动时创建这些 schema，每个只创建一次，所以由 `wow.ddl` 决定它们是被创建、被校验还是保持不动。`Ddl.creates` 说明该模式是否创建缺失的结构，`Ddl.checks` 说明它是否检查已有的结构、缺了就拒绝继续；在 `none` 下两者都是 `false`，而以另一种格式记录的结构照样被拒绝。`EnsuredOnce` 让每个结构在首次使用时只确认一次，无论同时有多少调用。
 
 节点为健康检查探测它放置的每个存储（`Store.probe`：一个池化连接的有效性、一次 `ping`、一次集群信息查询）：存放日志或某个类型自己快照的存储决定节点是否就绪，其他存储只显示状态。宿主打开的每个存储，无论为何而打开，都由宿主按打开的逆序关闭一次（`Store.closeStore`）：宿主停止时，在节点与查询都不再读它之后；以及该存储打开之后宿主启动失败时。宿主交给存储的资源由它们的所有者关闭，而不是存储，并且在存储之后关闭：宿主把关闭存储的 bean 声明为依赖它交给存储的每个资源 bean（`DataSource`、`MongoClient`），因此无论 Spring 先创建哪一个，都会先销毁该 bean。下一层的规则相同：持有自身资源的端口（例如它一直占用的连接）实现 `AutoCloseable`，存储在 `closeStore` 之前按打开的逆序把它打开的每个这样的端口关闭一次；已关闭的存储不再打开端口。
 
@@ -116,7 +125,7 @@ private fun namesOf(plan: QueryIndexPlan): Set<String> = plan.indexes.mapTo(Link
 
 ## 传输与 Sink 的提供者 {#transport-and-sink-providers}
 
-topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:spi`，`me.ahoo.wow.spi.transport`）打开承载发布事件流、发往其他上下文的命令及其回执的消息代理：它的 `open` 返回一个 `TopicTransport`，即节点使用的 `TopicProducer`、`PartitionedSource` 和 `TopicAdmin`，并且可以在节点就绪后对节点的命令主题给出警告。`SinkProvider`（`me.ahoo.wow.spi.sink`）打开一个目的地的 Sink：`open` 返回一个 `StreamSinks`，每个发布的事件流一个 `Sink`，其订阅命名为 `<processor>.<aggregate>`。`SinkProvider` 打开的每个 `Sink` 收到的都是提交时的原始 `StateEventRecord`（`@Sensitive` 和只写值均未脱敏），因为 Sink 按属主自己的存储对待（与节点用于发布事件流的传输 Sink 不同）；写入外部目的地的第三方 `Sink` 若不自行遮蔽或剔除，就会发布原始值（[脱敏止步之处](../guide/queries#where-masking-stops)）。宿主通过 `ServiceLoader` 从 `META-INF/services/me.ahoo.wow.spi.transport.TransportProvider` 和 `META-INF/services/me.ahoo.wow.spi.sink.SinkProvider` 中找到它们，也会在应用的 bean 中寻找；宿主自己不构建任何消息代理或数据仓库专有的东西。Wow 的 Kafka 传输（`kafka`）和 ClickHouse Sink（`clickhouse`）与其他提供者没有区别。
+topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:spi`，`me.ahoo.wow.spi.transport`）打开承载发布事件流、发往其他上下文的命令及其回执的消息代理：它的 `open` 返回一个 `TopicTransport`，即节点使用的 `TopicProducer`、`PartitionedSource` 和 `TopicAdmin`，并且可以在节点就绪后对节点拥有的主题（命令、回执和已发布状态主题）给出警告。`SinkProvider`（`me.ahoo.wow.spi.sink`）打开一个目的地的 Sink：`open` 返回一个 `StreamSinks`，每个发布的事件流一个 `Sink`，其订阅命名为 `<processor>.<aggregate>`。`SinkProvider` 打开的每个 `Sink` 收到的都是提交时的原始 `StateEventRecord`（`@Sensitive` 和只写值均未脱敏），因为 Sink 按属主自己的存储对待（与节点用于发布事件流的传输 Sink 不同）；写入外部目的地的第三方 `Sink` 若不自行遮蔽或剔除，就会发布原始值（[脱敏止步之处](../guide/queries#where-masking-stops)）。宿主通过 `ServiceLoader` 从 `META-INF/services/me.ahoo.wow.spi.transport.TransportProvider` 和 `META-INF/services/me.ahoo.wow.spi.sink.SinkProvider` 中找到它们，也会在应用的 bean 中寻找；宿主自己不构建任何消息代理或数据仓库专有的东西。Wow 的 Kafka 传输（`kafka`）和 ClickHouse Sink（`clickhouse`）与其他提供者没有区别。
 
 类型为 `<type>` 的提供者声明它读取的选项（`options`，与存储提供者相同），宿主把 `wow.<type>` 下它声明的键以相对于该前缀的选项交给它（`bootstrap-servers`、`properties.linger.ms`）；没有任何提供者声明的键会使启动失败。由它的 `available` 说明这些键是否配置了它。主题传输只声明自己的选项：每个主题传输都有的设置（`TopicTransportOptions`：`topics.prefix`、`command-intake.enabled`、`ddl`、`topics.partition-refresh-interval`）会与之合并。一个节点最多运行一个传输，并运行所有已配置的 Sink。提供者以 `IllegalArgumentException` 拒绝的设置会使启动失败，并指出对应的键。`TopicTransportSpec` 和 `SinkSpec` 检查提供者只读取它声明的选项。
 
@@ -148,7 +157,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 
    这些测试套件带来的是 JUnit 的 API，不是它的引擎：构建要像上面那样在 JUnit Platform 上运行这些 spec，用 `./gradlew test`（或放置它们的那个源码集）运行。
 
-2. **通过 `StoreTck` 运行整个存储。** 给它一个存储的配置，测试工具会通过你的 `StoreProvider` 打开它（按类型经 `ServiceLoader` 找到，和宿主的做法一样），并对存储打开的每个端口运行对应的 spec：存储保存日志时运行 `EventLogSpec`，保存快照时运行 `SnapshotStoreSpec`，只要保存日志就运行控制面（定时器、检查点、租约、失败账本、预留）。不保存日志的存储必须以一个点出它名字的 `UnsupportedOperationException` 拒绝日志和控制面，测试工具会检查这一点。提供者忘记打开或打开错的端口会在这里失败，而以后端自己的类来喂的单端口 spec 看不到这种错误。测试工具通过存储读取时间（`StoreConfig.clock`），所以要把 `config.clock` 传给每个读取当前时间的端口。报告以后端的类和端口命名，例如 `PostgresStoreTck > EventLog > ...`。
+2. **通过 `StoreTck` 运行整个存储。** 给它一个存储的配置，测试工具会通过你的 `StoreProvider` 打开它（按类型经 `ServiceLoader` 找到，和宿主的做法一样），并对存储打开的每个端口运行对应的 spec：存储保存日志时运行 `EventLogSpec`，保存快照时运行 `SnapshotStoreSpec`，只要保存日志就运行控制面（定时器、检查点、租约、失败账本、预留）。不保存日志的存储必须以一个点出它名字的 `UnsupportedOperationException` 拒绝日志和控制面，测试工具会检查这一点。提供者忘记打开或打开错的端口会在这里失败，而以后端自己的类来喂的单端口 spec 看不到这种错误。对 `durable` 的存储，测试工具还检查单个实例显示不出来的东西：每个端口写下的内容，在第一个存储仍然打开时由第二个存储读回，在两者都关闭之后再由第三个存储读回；以更新的格式记录的结构，在每种 `ddl` 下都会被拒绝并点出它的名字，或在启动时，或在每次使用它时。测试工具通过存储读取时间（`StoreConfig.clock`），所以要把 `config.clock` 传给每个读取当前时间的端口。报告以后端的类和端口命名，例如 `PostgresStoreTck > EventLog > ...`。
 
    <!-- sample: fragment -->
 
@@ -166,12 +175,21 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
        /** PostgreSQL's jsonb refuses a NUL character. */
        override fun refused(stream: EventStreamRecord): EventStreamRecord =
            stream.withEvents(listOf(EventRecord.of("x.aggregate.Named", 1, """{"name":"a\u0000b"}""")))
+
+       /** The table's record in `wow_format`; a partition's head and frontier read no log table. */
+       override fun laterFormat(port: StorePort, type: AggregateType): LaterFormat {
+           val table = tableOf(port, type)
+           PostgresFixture.bumpFormat(table)
+           return LaterFormat.of(table, positionsApart = port == StorePort.LOG) {
+               PostgresFixture.bumpFormat(table, by = -1)
+           }
+       }
    }
    ```
 
-   `facets` 列出存储必须提供的可选 facet（`Store.facet`）：后端提供查询时是它的查询侧 `StoreQueries`，连接池报告其连接时是它的 `StorePool`；测试工具断言每一项都存在，而不是跳过。类路径上没有登记的提供者，覆盖 `provider(type)`；`refused(stream)` 的用法与日志的 spec 相同。
+   `facets` 列出存储必须提供的可选 facet（`Store.facet`）：后端提供查询时是它的查询侧 `StoreQueries`，连接池报告其连接时是它的 `StorePool`；测试工具断言每一项都存在，而不是跳过。类路径上没有登记的提供者，覆盖 `provider(type)`；请求键窄于聚合类型的日志，把 `requestKeySpansType` 覆盖为 `false`。`refused(stream)` 就是日志 spec 的那个钩子。`laterFormat(port, type)` 把存放该类型在该端口的数据的结构记录为更新的格式，就像更新的版本留下的那样，并回答它的名字和怎样改回来；不记录格式的存储回答 `null`。
 
-   最小的完整例子是 Wow 仓库里的 `test/spi-consumer`：一个像 Wow 之外的后端那样写的存储，主代码只依赖 `:spi` 与 `:query`，不选择加入任何 API，它的提供者登记在 `META-INF/services/me.ahoo.wow.spi.store.StoreProvider` 中。它只保存快照（`holdsLogs = false`），所以整个存储测试就是一个配置和一个 facet，测试工具按设计跳过日志的 spec：
+   最小的完整例子是 Wow 仓库里的 `test/spi-consumer`：一个像 Wow 之外的后端那样写的存储，主代码只依赖 `:spi` 与 `:query`，不选择加入任何 API，它的提供者登记在 `META-INF/services/me.ahoo.wow.spi.store.StoreProvider` 中。它只保存快照（`holdsLogs = false`），所以整个存储测试就是一个配置、一个 facet 和两个它无可回答的钩子，测试工具按设计跳过日志的 spec：
 
    <!-- sample: fragment -->
 
@@ -183,10 +201,13 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 
        /** It holds no log, so no stream to refuse. */
        override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
+
+       /** It keeps its snapshots in the instance, so it records no format. */
+       override fun laterFormat(port: StorePort, type: AggregateType): LaterFormat? = null
    }
    ```
 
-3. **继承各端口的 spec。** 每个 spec 都是一个抽象的 JUnit 5 类：实现它的抽象成员，把一个全新的存储交给 spec，别的什么都不用做。它的测试是 final 的，所以后端不能修改或关闭其中某个测试。spec 与端口一样是 `@WowSpi`：次版本可能给某个 spec 加一个钩子。端口是 `@WowSpi`，编译器会对这种选择加入给出警告，所以测试类用 `@OptIn(WowSpi::class)`（或由测试源码集）选择加入，让构建没有警告。PostgreSQL 日志的测试就是一个日志所需的全部。`EventLogSpec` 中凡是可能跳过用例的钩子都是抽象的，所以后端要逐一回答，没有时回答 `null` 或 `false`，被跳过的用例会在原因里点出这个钩子：同一上下文的第二次 `createLog` 是否像另一个节点那样打开同一个存储（`false` 时跳过需要两个节点的用例，把写入者分到各节点的用例只用一个节点运行）、另一个节点的日志，它的写入会调用一个钩子并在那里被卡住（`holdingLog`，用于一个写入者在途被卡住、其他写入者照常提交的用例）、它拒绝的流、它无法写入的类型、写入后读取失败一次的日志，以及读取它尾部时所用的快照存储。一次往返读取快照和尾部的方式仍是可选的：
+3. **继承各端口的 spec。** 每个 spec 都是一个抽象的 JUnit 5 类：实现它的抽象成员，把一个全新的存储交给 spec，别的什么都不用做。它的测试是 final 的，所以后端不能修改或关闭其中某个测试。spec 与端口一样是 `@WowSpi`：次版本可能给某个 spec 加一个钩子。端口是 `@WowSpi`，编译器会对这种选择加入给出警告，所以测试类用 `@OptIn(WowSpi::class)`（或由测试源码集）选择加入，让构建没有警告。PostgreSQL 日志的测试就是一个日志所需的全部。`EventLogSpec` 中凡是可能跳过用例的钩子都是抽象的，所以后端要逐一回答，没有时回答 `null` 或 `false`，被跳过的用例会在原因里点出这个钩子：同一上下文的第二次 `createLog` 是否像另一个节点那样打开同一个存储（`false` 时跳过需要两个节点的用例，把写入者分到各节点的用例只用一个节点运行）、另一个节点的日志，它的写入会调用一个钩子并在那里被卡住（`holdingLog`，用于一个写入者在途被卡住、其他写入者照常提交的用例）、它拒绝的流、它无法写入的类型、写入后读取失败一次的日志、下一次写入落地却丢了答复的日志（`losingAnswer`，丢掉答复时调用交给它的 `lost`）、一个请求 ID 是在整个聚合类型里还是只在其中一个分区里找得到，以及读取它尾部时所用的快照存储。一次往返读取快照和尾部的方式仍是可选的：
 
    <!-- sample: fragment -->
 
@@ -209,6 +230,11 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 
        // failingReadAfterWrite: a connection proxy that fails the first query after a group's statement, once.
 
+       /** Another node's log, whose first insert commits and then fails as a cut connection does. */
+       override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog =
+           PostgresEventLog(losingFirstAnswer(PostgresFixture.dataSource, lost), context, partitions)
+               .also { it.createSchema() }
+
        override fun createSnapshots(context: String): SnapshotStore =
            PostgresSnapshotStore(PostgresFixture.dataSource, context)
 
@@ -227,8 +253,8 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 
 | Spec | 制品 | 需实现 | 可选 |
 | --- | --- | --- | --- |
-| `StoreTck` | `wow-tck` | `config()`：后端类型的一个存储；`refused(stream)` | `provider(type)`、`facets`、`requestKeySpansType` |
-| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`、`opensOneStorePerContext`、`requestKeySpansType`、`holdingLog(context, partitions, hold)`、`refused(stream)`、`unwritableType(context, partitions, unwritable)`、`failingReadAfterWrite(context, partitions)`、`createSnapshots(context)`（不适用的钩子回答 `null` 或 `false`） | `snapshotTailsOf(log, snapshots)`、`tailTimeout` |
+| `StoreTck` | `wow-tck` | `config()`：后端类型的一个存储；`refused(stream)` 与 `laterFormat(port, type)`：后端没有时回答 `null` | `provider(type)`、`facets`、`requestKeySpansType` |
+| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`、`opensOneStorePerContext`、`holdingLog(context, partitions, hold)`、`refused(stream)`、`unwritableType(context, partitions, unwritable)`、`failingReadAfterWrite(context, partitions)`、`losingAnswer(context, partitions, lost)`、`requestKeySpansType`、`createSnapshots(context)`：后端没有时回答 `null` 或 `false` | `snapshotTailsOf(log, snapshots)`、`tailTimeout` |
 | `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`、`createGatedStore(context, beforeRecordWrite)`、`refusedTypeStore(context, made)`、`writeRecordField(aggregate, field, value)` 与 `recordField(aggregate, field)` |
 | `CheckpointStoreSpec` | `wow-tck` | `createStore()` | |
 | `LeaseStoreSpec` | `wow-tck` | `createStore(clock)`：spec 会拨动时钟 | |
@@ -245,10 +271,11 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 | `DatasetQueryBackendSpec` | `wow-query-tck` | `createDatasetBindings()`、`createTable(table)` | `semanticDivergences`、`matrixColumn` |
 | `AccessFilterSpec` | `wow-query-tck` | `store(type, records)`、`binding(type)` | `keepsUnstamped` |
 | `DatasetAccessSpec` | `wow-query-tck` | `createDatasetBindings()`、`createTable(table)`、`storeAccess(…)` | |
+| `RemovedSnapshotTableSpec` | `wow-query-tck` | `open(ddl)`、`openUnused()`、`structures(unused)`、`recordLater(unused)`、`remove(type)`、`record(type)`：表的记录，按其存储的样子 | `refusing` |
 
 三个查询 spec 的最后是后端矩阵的各行：每行是一个每个后端都应同样回答的查询。每个单元格给出该行期望的回答：对每个后端都相同，或者在回答取决于存储所说的事实时，从后端自己的 binding 读出：字段的 `SORT` binding 说 `indexed == false` 时，没有索引领头的排序会被拒绝。Wow 列出它自己的后端回答不同的单元格，每个记在它的 issue 和该后端的列（`matrixColumn`）下；你的后端以它的类名作为列，不列出任何差异，所以它的每个单元格都必须通过。不能规划 OR 之下的搜索的存储，在 #7592 给这样的存储一个在准入时据以拒绝的事实之前，会对那一行给出不同的回答；之后该行读取那个事实。
 
-为后端提供的每种存储类型运行 `StoreTck`，再用单端口的 spec 覆盖只有它们能到达的部分：后端自己的钩子。其余的 spec，运行后端所实现端口的，而不是全部。在 Wow 自己的后端中，内存后端运行 `StoreTck`、七个存储 spec（连同 `FailureLedgerContextsSpec`、`FailureLedgerParkingSpec` 和 `ReservationHoldsSpec`）、`TopicTransportSpec` 和五个查询 spec；PostgreSQL 和 MongoDB 运行 `StoreTck`、七个存储 spec（连同 `FailureLedgerContextsSpec`、`FailureLedgerParkingSpec` 和 `ReservationHoldsSpec`）、`QueryBackendSpec`、`EventQueryBackendSpec`、`AccessFilterSpec` 和 `QueryIndexManagementSpec`（PostgreSQL 还运行 `DatasetQueryBackendSpec` 和 `DatasetAccessSourcesSpec`）；Elasticsearch 运行 `StoreTck`、`SnapshotStoreSpec`、`SinkSpec`、两个查询 spec 和 `AccessFilterSpec`；Kafka 运行 `TopicTransportSpec`；ClickHouse 运行 `SinkSpec`、`DatasetQueryBackendSpec`、`DatasetAccessSpec` 和 `DatasetAccessSourcesSpec`。
+为后端提供的每种存储类型运行 `StoreTck`，再用单端口的 spec 覆盖只有它们能到达的部分：后端自己的钩子。其余的 spec，运行后端所实现端口的，而不是全部。在 Wow 自己的后端中，内存后端运行 `StoreTck`、七个存储 spec（连同 `FailureLedgerContextsSpec`、`FailureLedgerParkingSpec` 和 `ReservationHoldsSpec`）、`TopicTransportSpec` 和五个查询 spec；PostgreSQL 和 MongoDB 运行 `StoreTck`、七个存储 spec（连同 `FailureLedgerContextsSpec`、`FailureLedgerParkingSpec` 和 `ReservationHoldsSpec`）、`QueryBackendSpec`、`EventQueryBackendSpec`、`AccessFilterSpec`、`QueryIndexManagementSpec` 和 `RemovedSnapshotTableSpec`（PostgreSQL 还运行 `DatasetQueryBackendSpec` 和 `DatasetAccessSourcesSpec`）；Elasticsearch 运行 `StoreTck`、`SnapshotStoreSpec`、`SinkSpec`、两个查询 spec、`AccessFilterSpec` 和 `RemovedSnapshotTableSpec`；Kafka 运行 `TopicTransportSpec`；ClickHouse 运行 `SinkSpec`、`DatasetQueryBackendSpec`、`DatasetAccessSpec` 和 `DatasetAccessSourcesSpec`。
 
 ### 能力与跳过的测试 {#capabilities}
 
@@ -258,7 +285,8 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 - **存储的可选能力。** 快照尾读的测试用日志的尾部读取 `createSnapshots` 返回的快照：在 `EventLogSpec` 里经由 `snapshotTailsOf`，在 `StoreTck` 下经由存储的 `openSnapshotTails`，即节点使用的一次往返读取；两者都没有时，spec 像节点那时一样分开读取快照和尾部，`createSnapshots` 回答 `null` 时则跳过这些测试。`EventLog.appendsAcrossPartitions` 让跨分区的单次 `appendAll` 测试运行。是 `AccessStamps` 的日志运行盖章的测试，是 `AccessWalks` 的日志还运行分页取聚合与认领遍历的测试。在 10.0 中两者都是 `@InternalWowApi`，是 Wow 自己的日志的能力（内存日志、MongoDB 与 PostgreSQL 的日志；Elasticsearch 的事件 Sink 也会盖章），这些用例为 Wow 的后端运行：Wow 之外写的日志两者都没有。事件查询按这些属性判定，所以当某个类型的事件模型由无法让它们保持最新的存储提供时，节点拒绝启动，并点名类型、存储和所缺的能力：由该类型的日志提供时，日志须两者兼备；由另一个存储提供时（某个 Sink 写入的事件索引），Sink 须是 `AccessStamps`，日志须是 `AccessWalks`，因为遍历要逐页读日志。事件模型不由这类存储提供的类型照常启动，其历史上的属性也就不再保持最新：没有东西读它们。`SnapshotStore.rebuilds`（一个 `SnapshotRebuildStore`）让重建的测试运行。`SnapshotStoreSpec` 的 `removeTable` 像运维那样在记录之下删掉一张表的结构，让已删除表的测试运行；`createGatedStore` 给出一个存储，它对表记录的每次写入都先调用一个钩子，在驱动层卡住（命令监听器、传输层、连接代理），让在那里卡住两个节点交错的测试运行；`writeRecordField` 像之后的版本那样往表记录里写一个字段，`recordField` 把它读回来，让“记录的每次写入都保留它”的测试运行。`renew` 对已认领的表回答其记录的存储（SPI 的默认实现不会）运行续期的测试：spec 直接问存储，存储的 spec 无须声明。
 - **提供者。** `SinkSpec` 和 `TopicTransportSpec` 里的 `provided()` 通过提供者、按它声明的选项打开 Sink 或传输，并运行「提供者只读取这些选项」的测试；没有它时跳过这个测试（`No provider opens this sink.`）。
 - **存储拒绝什么。** `refused` 返回一个后端的存储无法保存的流，比如 PostgreSQL `jsonb` 字符串中的 NUL，spec 期望它的追加被拒绝（`AppendOutcome.Rejected`），并且在 `appendAll` 中只有它单独失败；没有它时，spec 跳过这个测试。
-- **存储无法接收的类型。** 当存储以现有状态无法接收某个聚合类型（在不建表的模式下其表或集合缺失、缺少授权、键或格式不符），且在流的任何部分写入之前就已知道时，`append` 抛出这个拒绝，`appendAll` 把该类型的每个流回答为 `AppendOutcome.Unwritable`，携带 `append` 会抛出的内容，并继续处理其他类型。无论存储是在确认该类型时发现，还是在写入时才发现（比如 PostgreSQL 因缺少权限拒绝该语句），都是如此。可能掩盖了一次已落地写入的拒绝（比如重试后的 MongoDB 插入得到 `Unauthorized`）仍是 `AppendOutcome.Unknown`。SPI 默认的 `appendAll` 无法把这种拒绝与存储故障区分开，所以 `append` 可能抛出这种拒绝的后端要重写 `appendAll`。
+- **存储无法接收的类型。** 当存储以现有状态无法接收某个聚合类型（在不建表的模式下其表或集合缺失、缺少授权、键或格式不符），且在流的任何部分写入之前就已知道时，该类型的每个流都回答为 `AppendOutcome.Unwritable`，携带这个拒绝，`append` 与 `appendAll` 都是如此，后者继续处理其他类型。无论存储是在确认该类型时发现，还是在写入时才发现（比如 PostgreSQL 因缺少权限拒绝该语句），都是如此。可能掩盖了一次已落地写入的拒绝（比如重试后的 MongoDB 插入得到 `Unauthorized`）仍是 `AppendOutcome.Unknown`。SPI 默认的 `appendAll` 也守住这一点，所以由 `append` 回答它的后端不必重写 `appendAll`：重写只为省往返。
+- **抛出异常说明不了什么。** 抛出异常的 `append` 或 `appendAll` 可能已经写成：内核把它读作 `AppendOutcome.Unknown`，去看这个流本该占的版本，那里仍然空着时回答 `wow.command.unknown`，并保留命令预留的唯一键。所以日志把它知道的作为值回答：什么都没有发出时，回答携带该失败的 `AppendOutcome.Unwritable`，访问不到的存储携带 `StorageUnavailableException`，调用方看到的是 `wow.storage.unavailable`。只有另一个上下文的流和断开的版本链，即调用方自己的错误，才以 `IllegalArgumentException` 抛出。`losingAnswer` 给 spec 一个写入落地而答复丢失的日志：这个流必须留在日志里，而调用要么抛出异常，要么回答 `Committed` 或 `Unknown`。在丢掉答复的地方调用 `lost`：从不调用它的日志不能通过这个测试。没有这个钩子时，spec 跳过这个测试。
 - **查询后端的存储。** 绑定的存储事实（`StorageSupport`）说明存储对哪些特性是原生支持、部分支持还是不支持，声明为 `NONE` 的特性，spec 会跳过它的测试，并说明是哪个事实、取什么值：`Skipped: the storage declares storage.paging.keyset = NONE (keyset pages).` spec 读取的事实有 keyset 分页、无界流、`having`、展开元素后在记录根上的分组，以及去重计数。
 - **查询后端的字段。** 字段的绑定说明存储能对它做什么（`QueryCapability`），字段没有绑定某项能力时，spec 跳过这项能力的测试：`Skipped: the storage binds no AGGREGATE_TEMPORAL to state.createdAt (…)`。对排序或 `terms` 分组，spec 不跳过：它期望准入以 `unsupported-capability` 拒绝查询，这正是调用方会得到的回答。
 - **已知差异。** 与过滤语义或日期分桶规则之间的差异按用例 ID 列在 `semanticDivergences` 中。该用例照样运行：仍有差异时，它以 `Known divergence from the canonical semantics: <id>.`（或 `the bucket rule`）报告为跳过，而不是隐藏起来；一旦符合标准，它就以 `[<id>] is declared as a divergence, but it meets the standard: remove it from the list.` 失败，所以任何列表都不会留着过时的条目。有一个 ID 说明后端如何计算普通字段的聚合：`decimal.plain-aggregate`：列出它的后端按双精度计算，并按双精度的答案校验；没有列出的，按十进制数的答案校验。计算值没有 ID：它在每个后端上都是双精度。查询语言参考写明了哪个后端列出了它（[检索与表达式](../reference/query-language#search-and-expressions)），并有测试让该页与这些列表保持一致。
@@ -284,7 +312,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 ## 规则 {#the-rules}
 
 - 后端依赖 `:spi`，提供查询时还依赖 `:query`；它从不依赖另一个后端或运行时。`:architecture` 保证这一点，新模块要加入 `ALLOWED_PROJECT_DEPENDENCIES`。
-- 它记录自己创建的每个结构的格式，并拒绝另一种格式的结构，所以节点永远不会写入它不理解的布局。它通过 `Ddl.ensure` 或 `Ddl.apply` 决定一个 `ddl` 模式做什么，所以每种模式在每个存储里含义相同；`:architecture` 保证它的代码不在别处提到某个模式。
+- 它记录自己创建的每个结构的格式，并拒绝另一种格式的结构，所以节点永远不会写入它不理解的布局。后来才读到的结构，比如另一个节点登记的类型的表，在每种 `ddl` 下都在第一次读取之前检查。它通过 `Ddl.creates` 与 `Ddl.checks` 决定一个 `ddl` 模式做什么，所以每种模式在每个存储里含义相同；`:architecture` 保证它的代码不在别处提到某个模式。
 - 它是一个已发布的模块：它保留 ABI 转储、一个链接到站点的 README，并在“运维”下为它的运维人员提供一个页面。
 - 它用 SPI 的类型化异常报告失败，由运行时自己分类；后端不为自己存储的失败注册分类器。（PostgreSQL 的 `JdbcFailureClassifier` 只分类应用自己的处理器遇到的原始 JDBC 连接失败。）无法访问的存储或 broker 是 `StorageUnavailableException` 或 `TransportUnavailableException`，属于系统性失败：订阅暂停并重试，不停放任何东西。它永久拒绝的值是 `StorageRefusedException` 或 `TransportRefusedException`，聚合立即停放。它在调用方的超时处停止的语句是 `StorageTimeoutException`，查询核心将其回答为 `wow.query.timeout`。其他失败保持驱动自己的异常。
 

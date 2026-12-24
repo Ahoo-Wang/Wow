@@ -31,7 +31,9 @@ internal class ClickHouseTableMetadata(
     private val load: suspend () -> ClickHouseTable,
 ) {
     @Volatile
-    private var cached: Pair<ClickHouseTable, Long>? = null
+    private var cached: Entry? = null
+
+    private data class Entry(val table: ClickHouseTable, val readAt: Long, val expired: Boolean = false)
 
     /**
      * The load the callers finding no fresh table wait for, completed with its table, its failure, or `null` when its
@@ -56,12 +58,17 @@ internal class ClickHouseTableMetadata(
     }
 
     /** The table as last read; a caller reads it ([table]) before. */
-    fun current(): ClickHouseTable = checkNotNull(cached) { "The table is read before it is used." }.first
+    fun current(): ClickHouseTable = checkNotNull(cached) { "The table is read before it is used." }.table
+
+    /** Marks the cached table expired so the next [table] call reads ClickHouse without clearing [current]. */
+    fun invalidate() {
+        synchronized(this) { cached = cached?.copy(expired = true) }
+    }
 
     private fun fresh(): ClickHouseTable? =
-        cached?.takeIf { (_, readAt) -> clock() - readAt < ttl.toNanos() }?.first
+        cached?.takeIf { !it.expired && clock() - it.readAt < ttl.toNanos() }?.table
 
-    private suspend fun read(): ClickHouseTable = load().also { cached = it to clock() }
+    private suspend fun read(): ClickHouseTable = load().also { cached = Entry(it, clock()) }
 
     /** Loads the table for [pending]'s callers, and ends [pending] however the load ends. */
     @Suppress("TooGenericExceptionCaught") // Any failure ends the load its waiters share, then is rethrown.

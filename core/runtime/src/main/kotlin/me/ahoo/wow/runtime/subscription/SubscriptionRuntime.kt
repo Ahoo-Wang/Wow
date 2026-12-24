@@ -371,13 +371,7 @@ class SubscriptionRuntime internal constructor(
         restart?.cancelAndJoin()
     }
 
-    private fun open(
-        run: Running,
-        partition: Int,
-        starts: Map<String, WorkerStart>,
-        life: String?,
-        reads: Job? = null,
-    ) {
+    private fun open(run: Running, partition: Int, starts: Map<String, WorkerStart>, life: String?, reads: Job? = null) {
         run.restarting.remove(partition)
         // Told by its stop already, unless that was cancelled midway.
         val opened = setOf(partition)
@@ -385,7 +379,7 @@ class SubscriptionRuntime internal constructor(
         val part = PartitionRun(partition, run, reads, life, source, options, catchUps)
         run.partitions[partition] = part
         val workers = subscriptions.values.map { worker(run, part, starts.getValue(it.name)) }
-        part.runner.start(workers, workerStarts.placing(run, partition, workers, starts))
+        part.runner.start(workers, workerStarts.opening(run, part, workers, starts))
     }
 
     /**
@@ -403,7 +397,11 @@ class SubscriptionRuntime internal constructor(
             subscription.memberNames.forEach { memberToSubscription.remove(it, subscription.name) }
             throw failure
         }
-        run.partitions.values.forEach { part -> part.runner.attach(worker(run, part, starts.getValue(part.partition))) }
+        run.partitions.values.forEach { part ->
+            val start = starts.getValue(part.partition)
+            val attached = worker(run, part, start)
+            part.runner.attach(attached, workerStarts.placing(run, part.partition, attached, start))
+        }
     }
 
     /**
@@ -610,7 +608,7 @@ class SubscriptionRuntime internal constructor(
             marks = marks,
             life = part.life,
         ).also {
-            part.workers += it
+            part.take(it, start)
             run.workers[subscription.name to partition] = it
         }
     }

@@ -49,6 +49,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.sink.CommitMark
 import me.ahoo.wow.spi.sink.MarkingSink
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.AfterEach
@@ -193,7 +194,7 @@ class SinkHistoryTest {
         // The log and the sink's checkpoints restored together: the sink has nothing to write again.
         val restored = filled().restored(2, 1)
         listOf(2L, 1L).forEachIndexed { partition, at ->
-            restored.backends(SHOP).checkpoints.save(GROUP, SINK, partition, at)
+            restored.backends(SHOP).checkpoints.saveAll(GROUP, listOf(Checkpoint.of(SINK, partition, at)))
         }
         destination.written.clear()
         destination.away = setOf(0, 1)

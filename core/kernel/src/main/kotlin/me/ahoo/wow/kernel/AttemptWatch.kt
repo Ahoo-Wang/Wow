@@ -18,11 +18,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.suspendCancellableCoroutine
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Fatals
 import java.util.function.LongSupplier
+import kotlin.coroutines.resume
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -42,18 +43,15 @@ open class AttemptSlot {
         private set
 
     /**
-     * The running attempt's own job, which the watch cancels ([UNWATCHED] for one no watch times); null while none
-     * runs. Written after [startedAt], which its write publishes.
+     * The running attempt's own job, which the watch cancels; null while none runs. Written after [startedAt], which
+     * its write publishes.
      */
     @Volatile
     @PublishedApi
     internal var attempt: Job? = null
 
-    /** What the lane's last attempt threw, as it threw it; the lane's alone. */
-    private var thrown: Throwable? = null
-
-    /** Whether the lane's last attempt threw with its scope cancelled already; the lane's alone. */
-    private var cancelled = false
+    /** Whether the lane's last attempt threw once its watch had timed it out; the lane's alone. */
+    private var timedOut = false
 
     /** Whether an attempt runs in the lane now. */
     val running: Boolean get() = attempt != null
@@ -71,20 +69,34 @@ open class AttemptSlot {
     /** The lane starts [job]'s attempt at [now] ([System.nanoTime]). */
     @PublishedApi
     internal fun begin(job: Job, now: Long) {
-        thrown = null
-        cancelled = false
+        timedOut = false
         startedAt = now
         attempt = job
     }
 
-    /** The lane's attempt threw [failure], its scope [cancelled] already or not. */
+    /**
+     * The lane's attempt threw: whether its watch had timed it out by then is read now, while its scope still runs. A
+     * scope that ended names the failure it ended with, no longer what cancelled it first.
+     */
     @PublishedApi
-    internal fun failed(failure: Throwable, cancelled: Boolean) {
-        thrown = failure
-        this.cancelled = cancelled
+    internal fun threw(job: Job) {
+        timedOut = isOwnTimeout(cancellationOf(job), job)
     }
 
-    /** The lane's attempt ended. */
+    /**
+     * What the lane's attempt ended with, its scope having thrown [failure] ([failureOf]). A fatal error is thrown at
+     * once: it stops the lane, and never passes for a timeout, for another child's failure or for the lane's stop.
+     */
+    @PublishedApi
+    internal fun ended(failure: Throwable): Throwable {
+        val ended = attempt?.let { failureOf(it, failure) } ?: failure
+        if (Fatals.isFatal(ended)) {
+            throw ended
+        }
+        return ended
+    }
+
+    /** The lane's attempt ended, and so did every coroutine it launched on its context. */
     @PublishedApi
     internal fun end() {
         attempt = null
@@ -101,32 +113,67 @@ open class AttemptSlot {
     }
 
     /**
-     * After the lane's last attempt ended with [failure], the lane's own cancellation thrown on before: null when its
-     * watch timed it out, else the failure as the attempt threw it, not the copy coroutines' stack-trace recovery (on
-     * with assertions) makes of it as it leaves the attempt's scope.
+     * After the lane's last attempt [ended] with a failure, the lane's own cancellation thrown on before: null when its
+     * watch timed it out, else that failure, thrown.
      *
-     * Only the watch and the lane cancel an attempt's scope, so a failure thrown with the scope cancelled is the
-     * watch's timeout, whatever it is (a handler that wraps the cancellation in a failure of its own still timed out),
-     * and so is a cancellation that came once the attempt had returned. A fatal error is never taken for a timeout: it
-     * stops the lane.
+     * The watch timed it out when it threw after the watch's cancel, whatever it threw (a handler, or a coroutine it
+     * launched, that wraps the cancellation in a failure of its own still timed out), or when that cancel is what it
+     * ended with, having thrown nothing itself: it came as the attempt ended. Any other failure is the attempt's own,
+     * its scope cancelled or not: a coroutine it launched on its context that fails cancels the scope too (#10761), and
+     * so may the attempt itself. So is another attempt's [TimedOutAttempt], met by waiting for that one's work.
      */
     @PublishedApi
-    internal fun outcome(failure: Throwable): Nothing? {
-        val cause = thrown ?: failure
-        val timedOut = if (thrown == null) failure is CancellationException else cancelled
-        thrown = null
-        if (timedOut && !Fatals.isFatal(cause)) {
-            return null
-        }
-        throw cause
-    }
+    internal fun outcome(ended: Throwable): Nothing? =
+        if (timedOut || isOwnTimeout(ended, attempt)) null else throw ended
 
-    @InternalWowApi
-    companion object {
-        /** The job of an attempt no watch times: recorded as running, never cancelled. */
-        @PublishedApi
-        internal val UNWATCHED: Job = Job().apply { complete() }
+    private fun isOwnTimeout(failure: Throwable?, job: Job?): Boolean =
+        failure is TimedOutAttempt && failure.attempt === job
+}
+
+/** What cancelled [job], or ended it with a failure, as its cancellation; null while it is active. */
+@InternalWowApi
+fun cancellationOf(job: Job): CancellationException? = try {
+    job.ensureActive()
+    null
+} catch (cancelled: CancellationException) {
+    cancelled
+}
+
+/**
+ * What the scope of [job] ended with, once it threw [failure]: the instance the work in it threw, a coroutine launched
+ * in it included, not the copy coroutines' stack-trace recovery (on with assertions) makes of it as it leaves the
+ * scope. A fatal error comes first wherever it is: a scope ends with the failure that came first, and only suppresses
+ * in it one that came second.
+ */
+@InternalWowApi
+fun failureOf(job: Job, failure: Throwable): Throwable {
+    val cancellation = cancellationOf(job)
+    val ended = (if (failure is CancellationException) cancellation else cancellation?.cause) ?: failure
+    // Of both: recovery's copy carries no suppressed failure, and names its original only as its cause.
+    return (listOf(ended, failure) + ended.suppressed + failure.suppressed).firstOrNull(Fatals::isFatal) ?: ended
+}
+
+/**
+ * Waits, in the scope of [job], until every coroutine launched on its context ended, those launched meanwhile too, and
+ * throws what cancelled the scope if anything did. The scope waits for them anyway as it ends, but then keeps only the
+ * failure that wins: of a timeout, and a child that wrapped its cancellation in a failure of its own, the child's.
+ *
+ * With no child it costs the sequence of [Job.children], some 170 bytes, and returns without suspending. A child being
+ * cancelled is no longer active but still runs, so it is waited for until it completed.
+ */
+@InternalWowApi
+suspend fun awaitChildren(job: Job) {
+    while (true) {
+        // One at a time: a sequence read before a child ended may miss a sibling that child launched.
+        val child = job.children.firstOrNull { !it.isCompleted } ?: break
+        // Wait without calling child.join(), which starts an unstarted CoroutineStart.LAZY child.
+        suspendCancellableCoroutine<Unit> { cont ->
+            val handle = child.invokeOnCompletion { cont.resume(Unit) }
+            cont.invokeOnCancellation { handle.dispose() }
+        }
     }
+    // A child may have failed, and ended, after the timeout but before the block returned.
+    job.ensureActive()
 }
 
 /**
@@ -137,6 +184,13 @@ open class AttemptSlot {
  *
  * An attempt [run] in a lane's [AttemptSlot] costs its own scope ([coroutineScope]: one job, which the watch cancels
  * alone) and one reading of [nanos], a monotonic clock: a timeout is time that passed, whatever the wall clock does.
+ *
+ * The scope is also what holds the coroutines an attempt launches on its own context (#10761): the attempt ends once
+ * they ended, within its timeout, and one that fails fails the attempt, never the lane that runs it. One that ends with
+ * a [CancellationException], its own `withTimeout` running out say, did not fail, by Kotlin's rule: the attempt goes on
+ * without what it was to do. And what one does or throws is not the handler's own: a saga's call rejected in it does
+ * not reach the `@OnRejected` handler, and a schedule it sets once the handler returned is lost. A handler that runs
+ * work concurrently does so in a `coroutineScope { }` of its own, and awaits it (`async { }.await()`).
  */
 @InternalWowApi
 class AttemptWatch(
@@ -158,15 +212,15 @@ class AttemptWatch(
 
     /**
      * Runs [block] as one attempt in [slot]: its result, or null once this watch timed it out. The lane's own
-     * cancellation is thrown on; any other failure leaves as [block] threw it ([AttemptSlot.outcome]). Inline, so the
-     * caller's [block] is not a lambda of its own on every entry.
+     * cancellation is thrown on; any other failure leaves as [block], or a coroutine it launched, threw it
+     * ([AttemptSlot.outcome]). Inline, so the caller's [block] is not a lambda of its own on every entry.
      */
     suspend inline fun <T : Any> run(slot: AttemptSlot, crossinline block: suspend () -> T): T? =
         watched(slot, nanos, block)
 
     /** Times out each attempt of [slots] that has run [timeout] or longer by [now] ([nanos]). */
     fun sweep(slots: Collection<AttemptSlot>, now: Long = nanos.asLong) {
-        slots.forEach { slot -> slot.overdue(now, timeoutNanos)?.cancel(TimedOutAttempt()) }
+        slots.forEach { slot -> slot.overdue(now, timeoutNanos)?.let { it.cancel(TimedOutAttempt(it)) } }
     }
 
     @InternalWowApi
@@ -188,9 +242,10 @@ class AttemptWatch(
 
         /**
          * Runs [block] as one attempt in [slot], begun at a reading of [nanos]: its result, or null once a watch timed
-         * it out. The lane's own cancellation is thrown on; any other failure leaves as [block] threw it
-         * ([AttemptSlot.outcome]). What [run] does, for a lane whose watch is not at hand where its attempt runs: an
-         * executor's, whose decisions the kernel runs and whose node sweeps it.
+         * it out. The lane's own cancellation is thrown on; any other failure leaves as [block], or a coroutine it
+         * launched on its context, threw it ([AttemptSlot.outcome]). What [run] does, for a lane whose watch is not at
+         * hand where its attempt runs: an executor's, whose decisions the kernel runs and whose node sweeps it. Where
+         * no watch sweeps [slot], the attempt is recorded as running all the same, and nothing times it out.
          */
         @Suppress("TooGenericExceptionCaught") // Each failure is the attempt's, rethrown as it is unless it timed out.
         suspend inline fun <T : Any> watched(
@@ -199,39 +254,34 @@ class AttemptWatch(
             crossinline block: suspend () -> T,
         ): T? = try {
             coroutineScope {
-                slot.begin(coroutineContext.job, nanos.asLong)
+                val job = coroutineContext.job
+                slot.begin(job, nanos.asLong)
                 try {
-                    block()
+                    val result = block()
+                    awaitChildren(job)
+                    result
                 } catch (failure: Throwable) {
-                    slot.failed(failure, !isActive)
+                    slot.threw(job)
                     throw failure
-                } finally {
-                    slot.end()
                 }
             }
         } catch (failure: Throwable) {
+            val ended = slot.ended(failure)
             currentCoroutineContext().ensureActive()
-            slot.outcome(failure)
-        }
-
-        /**
-         * Runs [block] as one attempt in [slot] that no watch times, recorded as running from one reading of
-         * [SYSTEM_NANOS], so what reports the attempts in flight sees it too.
-         */
-        inline fun <T> unwatched(slot: AttemptSlot, block: () -> T): T {
-            slot.begin(AttemptSlot.UNWATCHED, SYSTEM_NANOS.asLong)
-            try {
-                return block()
-            } finally {
-                slot.end()
-            }
+            slot.outcome(ended)
+        } finally {
+            // Only now: the coroutines the block launched have ended too, timed as the block is.
+            slot.end()
         }
     }
 }
 
-/** The cancellation of an attempt its [AttemptWatch] timed out. */
+/**
+ * The cancellation of an attempt its [AttemptWatch] timed out, naming its [attempt] job so another attempt never
+ * mistakes it for its own.
+ */
 @InternalWowApi
-class TimedOutAttempt : CancellationException("The attempt ran past its timeout.")
+class TimedOutAttempt(internal val attempt: Job? = null) : CancellationException("The attempt ran past its timeout.")
 
 /**
  * An executor's lane as the kernel sees it: the [AttemptSlot] its commands' decisions run in, bounded by [timeout], the
@@ -240,7 +290,13 @@ class TimedOutAttempt : CancellationException("The attempt ran past its timeout.
  * command is answered `wow.command.decide-timeout` ([DecideTimeoutException]).
  */
 @InternalWowApi
-open class DecideSlot(val timeout: Duration) : AttemptSlot() {
+open class DecideSlot(
+    val timeout: Duration,
+    /**
+     * The monotonic clock decisions are timed by: [AttemptWatch.SYSTEM_NANOS]; a test's own to time them by hand.
+     */
+    val nanos: LongSupplier = AttemptWatch.SYSTEM_NANOS,
+) : AttemptSlot() {
     init {
         require(timeout.isPositive()) { "A decision's bound is positive, or infinite for none; not $timeout." }
     }
@@ -251,9 +307,9 @@ open class DecideSlot(val timeout: Duration) : AttemptSlot() {
     /** [timeout] in nanoseconds, as a sweep compares it; one no decision reaches when there is none. */
     private val timeoutNanos: Long = if (bounded) timeout.inWholeNanoseconds else Long.MAX_VALUE
 
-    /** Times out the decision running here if it has run its own [timeout] or longer by [now] ([System.nanoTime]). */
-    fun sweep(now: Long) {
-        overdue(now, timeoutNanos)?.cancel(TimedOutAttempt())
+    /** Times out the decision running here if it has run its own [timeout] or longer by [now] ([nanos]). */
+    fun sweep(now: Long = nanos.asLong) {
+        overdue(now, timeoutNanos)?.let { it.cancel(TimedOutAttempt(it)) }
     }
 }
 

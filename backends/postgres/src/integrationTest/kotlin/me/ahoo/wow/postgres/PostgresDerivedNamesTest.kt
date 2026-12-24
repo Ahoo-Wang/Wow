@@ -314,7 +314,6 @@ class PostgresDerivedNamesTest {
                     PostgresReservationTables(context, "order").name,
                     PostgresFailureLedger.DEFAULT_TABLE,
                     PostgresCheckpointStore.TABLE,
-                    PostgresCheckpointStore.INCARNATIONS,
                     PostgresLeaseStore.LEASES,
                     PostgresLeaseStore.MEMBERS_TABLE,
                     PostgresDatabaseLife.TABLE,

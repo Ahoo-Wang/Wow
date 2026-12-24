@@ -75,8 +75,7 @@ abstract class SnapshotStoreFixtures internal constructor() {
     ) = SnapshotRecord(
         ref = aggregate.ref(tenant, id),
         version = version,
-        // As a state is stored that lacks a field of its events: a store keeps the text as it is.
-        schemaFingerprint = "fingerprint-$version without Placed:shop.Placed\$Line.discount",
+        schemaFingerprint = "fingerprint-$version",
         state = """{"id":"$id","version":$version,"text":"ü \" é","items":[{"sku":"a","quantity":2}],"note":null}""",
         scope = scope,
         deleted = deleted,
@@ -87,6 +86,13 @@ abstract class SnapshotStoreFixtures internal constructor() {
         firstOperator = firstOperator,
         schedules = schedules,
     )
+
+    /**
+     * This snapshot as a node writes it that lacks a field of the state's events ([SnapshotRecord.schemaFingerprint]
+     * tells which): incomplete, so its stored one is stale from its write on.
+     */
+    internal fun SnapshotRecord.lacking(): SnapshotRecord =
+        copyWith(schemaFingerprint = "$schemaFingerprint without Placed:shop.Placed\$Line.discount")
 
     internal fun SnapshotRecord?.assertSameAs(expected: SnapshotRecord) {
         this.assert().isNotNull()

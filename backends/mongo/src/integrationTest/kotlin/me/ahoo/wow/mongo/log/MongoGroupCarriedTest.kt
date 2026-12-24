@@ -22,8 +22,8 @@ import com.mongodb.bulk.WriteConcernError
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.unwritten
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
@@ -125,7 +125,7 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
         }
 
     @Test
-    fun `an insert the driver may have cut in batches, none of which landed nor was applied, is thrown`(): Unit =
+    fun `an insert the driver may have cut in batches, none of which landed nor was applied, is unwritable`(): Unit =
         runBlocking {
             // A failure that may hide an applied attempt answers each unknown instead (MongoAppendAppliedTest).
             val context = MongoLogFixture.newContext()
@@ -133,14 +133,14 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
             val log = splitting(context, landed = 0) { wroteNothing() }
             val group = listOf("a", "b", "c").map { Append.of(large(stream(it, 1, aggregate = order))) }
 
-            assertThrownBy<MongoException> { runBlocking { log.appendAll(group) } }
+            log.appendAll(group).assert().hasSize(3).allSatisfy { it.unwritten<MongoException>() }
         }
 
     @Test
-    fun `an insert the driver sends whole, which a failure refuses, is thrown without reading what landed`(): Unit =
+    fun `an insert the driver sends whole, which a failure refuses, is unwritable without reading what landed`(): Unit =
         runBlocking {
             // Under the gate the driver sends one batch: a failure that surely applied none of it, the server's or not,
-            // is thrown, and none is read back. One that may hide an applied attempt is unknown (#8079).
+            // leaves each stream unwritable, and none is read back. One that may hide an applied attempt is unknown (#8079).
             listOf<() -> RuntimeException>(
                 { wroteNothing() },
                 { IllegalStateException("state should be: open") },
@@ -162,7 +162,7 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
                 val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
                 val group = listOf("a", "b", "c").map { Append.of(stream(it, 1, aggregate = order)) }
 
-                assertThrownBy<RuntimeException> { runBlocking { log.appendAll(group) } }
+                log.appendAll(group).assert().hasSize(3).allSatisfy { it.unwritten<RuntimeException>() }
                 reads.get().assert().isZero()
             }
         }

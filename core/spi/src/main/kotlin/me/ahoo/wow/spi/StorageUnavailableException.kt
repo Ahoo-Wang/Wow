@@ -20,9 +20,10 @@ import me.ahoo.wow.api.annotation.WowSpi
  * connection refused, reset or closed by a restarting server, or a connection pool or socket that timed out. The same
  * call may succeed once the store is back.
  *
- * A backend throws it, with the driver's exception as [cause], from the calls that read (for the event log, every call
- * but an append, whose outcome stays a value: [me.ahoo.wow.spi.log.AppendOutcome.Unknown]). Any other failure stays
- * the driver's own exception: a defect, not something a retry fixes.
+ * A backend throws it, with the driver's exception as [cause], from every call but an append of the event log, whose
+ * outcome stays a value: [me.ahoo.wow.spi.log.AppendOutcome.Unwritable] with it when the append was surely not sent,
+ * [me.ahoo.wow.spi.log.AppendOutcome.Unknown] otherwise. Any other failure stays the driver's own exception: a defect,
+ * not something a retry fixes.
  *
  * The runtime answers it as the error `wow.storage.unavailable`, which a caller may retry: a command with the same
  * request id, which the kernel deduplicates, a query as it is. A store that is up but at its capacity is the subtype

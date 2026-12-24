@@ -16,8 +16,8 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 - **重填只有一条路**：删掉表和填它的物化视图，把 `sink.generation` 加一，从日志重放。不从 `_state_events` 灌 `_state`：历史里是每次提交当时的访问属性，撤销过的权限会回来；设了保留期的，早的提交也已经没了。
 - **数字另存一份原文**：ClickHouse 的 JSON 函数把数字读成 `Float64`，多的位数就丢了。状态顶层的数字以文本存进 `state_numbers`，精确数的列从那里取。
 - **列名只由属性自己决定**，分析师的 SQL 与数据集都按列名引用，加一个属性或访问属性不能让别的列改名。属性名（或去掉开头的 `state_` 之后）是 Wow 的列名，或以 `access_`、`wow_` 开头的，前面加 `state_`；Wow 以后给 `_state` 加列，一律以 `wow_` 开头。守 `FlatColumnsTest` `FlatColumnSpellingsTest`。
-- **格式号写在每张表与视图的注释里**（`wow-sink-format:1`），对不上就拒写；`ddl: none` 时不核对。同一格式里只加有默认值的列，`ddl: auto` 就地补上。
-- 今天的 Sink 还认候选版留下的表：给缺的列补上，对旧的表名与 `wow_catalog` 旧的键告警。[08](08-data-protocols.md) §9 说 10.0.0 之前不为旧形状留代码，这里不合。
+- **格式号写在每张表与视图的注释里**（`wow-sink-format:1`），对不上就拒写；`ddl: none` 下也在首次写入前核对一次，遇到其他格式同样拒写，但不检查缺少注释或其余结构。同一格式里只加有默认值的列，`ddl: auto` 就地补上。
+- **已推进检查点下被删的表与物化视图不重建为空**：表先于检查点存在，本代任一分区检查点大于 0 时，`_state_events`、`_state`、`_events`、`_state_mv`、`_events_mv` 缺一即以 `SinkDestinationRemovedException` 暂停分区，依赖它的数据集答 409（以 `EXISTS TABLE` 区分缺失与无权限，无权限视为存在）；`_state_flat` 与 `wow_catalog` 不存日志行，`auto` 仍重建。守 `ClickHouseRemovedTableIntegrationTest` `RemovedSinkDestinationTest`。
 
 ### Sink 只写一张基表，其余由物化视图生成
 
@@ -53,10 +53,10 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 
 ### Wow 对表的说明写进 `wow_catalog`，不写在注释里
 
-分析目录以数仓自己的元数据为准，一张物理表只有一个来源。表属于哪个聚合、哪些列是作用域、哪些路径敏感，元数据里没有，由 Sink 追加一行，带着表的 uuid 与列的哈希；目录采纳哪一行，哪句话谁写的都听，见[宽表的来源](11-datasets-and-platform.md#宽表从定义到页面)。写入者由 ClickHouse 填，也在排序键里，一个账号的行顶替不了另一个的；真正的边界是谁有这张表的 `INSERT` 权限。写失败只告警，不挡提交的数据。
+分析目录以数仓元数据为准，一物理表一来源。表的归属、作用域与敏感路径由 Sink 追加并带表 uuid 与期望列清单（`columns`），采纳与可读列规则见[宽表的来源](11-datasets-and-platform.md#宽表从定义到页面)。写入者由 ClickHouse 填并入排序键，边界在 `INSERT` 权限。Sink 定期刷新保持 `written_at` 最新；写失败不挡数据，告警一次、后台重试并在 `sinks` 报 `DEGRADED`（无此表仍 `UP`）。
 
-- 没取：写在表与列的注释里，别的账号能改、看不出谁写的、重建视图就没了、`ddl: none` 时写不了；由各服务发命令登记，同一张表多一个入口，能绕过 `@Sensitive`，还是得读元数据来核对
-- 守住：`CatalogTrustTest` `ClickHouseCatalogIntegrationTest`
+- 没取：写注释（可被改且重建丢失、`ddl: none` 不可写）；各服务发命令登记；整表全列哈希严格匹配（运维加列失配）；不记列清单（难定可读列）
+- 守住：`CatalogTrustTest` `SourceCatalogColumnTrustSpec` `ClickHouseCatalogIntegrationTest`
 - 来历：D241、D639
 
 ### ClickHouse 数据集只接受名单里的资源设置

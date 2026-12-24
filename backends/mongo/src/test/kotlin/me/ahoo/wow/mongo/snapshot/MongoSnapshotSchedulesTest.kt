@@ -16,6 +16,7 @@ package me.ahoo.wow.mongo.snapshot
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.mongodb.MongoNamespace
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
@@ -30,6 +31,7 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.UnknownStoredValues
+import me.ahoo.wow.mongo.recordedFormats
 import me.ahoo.wow.spi.Ddl
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -73,10 +75,9 @@ class MongoSnapshotSchedulesTest {
     }
 
     private fun storeWith(docs: List<Document>): MongoSnapshotStore {
-        val formatCollection = mockk<MongoCollection<Document>>(relaxed = true) {
-            every { find(any<Bson>()) } returns iterableOf(emptyList())
-        }
+        val formatCollection = recordedFormats("wow_snapshot__shop__order", MongoSnapshotStore.TABLES)
         val snapshotCollection = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { namespace } returns MongoNamespace("wow", "wow_snapshot__shop__order")
             every { find(any<Bson>()) } returns iterableOf(docs)
         }
         val tablesCollection = mockk<MongoCollection<Document>>(relaxed = true) {

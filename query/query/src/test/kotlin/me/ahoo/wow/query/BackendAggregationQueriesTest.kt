@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
@@ -36,10 +37,16 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.schema.AggregationSupport
+import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
+import me.ahoo.wow.query.schema.boundSchemaFixture
+import me.ahoo.wow.query.schema.objectFixture
+import me.ahoo.wow.query.schema.scalarFixture
 import me.ahoo.wow.query.spec.MetricSpec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -163,6 +170,115 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
             val ranked = RecordingBackend(groups = { groups(default) })
             ranked.aggregate(QueryAdmission.Trusted.aggregate(sorted("count"), topN)).toList()
                 .map { it["count"].intValue() }.assert().containsExactlyElementsOf((default downTo 1).toList())
+        }
+    }
+
+    @Test
+    fun `a budget maxListSize below 100 caps an unnamed aggregation limit without hiding truncation (#10795)`() {
+        runTest {
+            val cap = 5
+            val tight = QueryBudget(QueryBudget.HTTP_LABEL, maxListSize = cap)
+            val native = schema
+            val topN = schema.withStorage(StorageSupport(aggregation = AggregationSupport(topN = SupportMode.RESIDUAL)))
+            val termsTopN = schema.withStorage(
+                StorageSupport(
+                    aggregation = AggregationSupport(topN = SupportMode.RESIDUAL, termsTopN = setOf(MetricSpec.COUNT)),
+                ),
+            )
+            fun groups(count: Int) = (1..count).map { group("n${100 + it}", it.toLong()) }.asFlow()
+            fun sorted(by: String, limit: Int? = null) = AggregationQuery.builder().terms("name", "name").count("count")
+                .sortDesc(by).apply { limit?.let(::limit) }.build()
+
+            listOf(
+                Triple("name", native, GroupWindow.First(cap + 1)),
+                Triple("count", native, GroupWindow.First(cap + 1)),
+                Triple("count", termsTopN, GroupWindow.First(cap + 1)),
+                Triple("count", topN, GroupWindow.All),
+            ).forEach { (by, support, window) ->
+                val more = RecordingBackend(groups = { groups(cap + 1) })
+                assertThrows<QueryRequestException> {
+                    more.aggregate(QueryAdmission.Trusted.aggregate(sorted(by), support), tight).toList()
+                }.violation.assert().isEqualTo(QueryViolation.TooManyGroups(cap))
+                more.groupWindows.single().assert().isEqualTo(window)
+
+                val whole = RecordingBackend(groups = { groups(cap) })
+                whole.aggregate(QueryAdmission.Trusted.aggregate(sorted(by), support), tight).toList()
+                    .assert().hasSize(cap)
+
+                val top = RecordingBackend(groups = { groups(cap + 1) })
+                top.aggregate(QueryAdmission.Trusted.aggregate(sorted(by, cap), support), tight).toList()
+                    .assert().hasSize(cap)
+            }
+
+            val denseHour = AggregationQuery(
+                groupBy = listOf(
+                    AggregationGroup.DatePart(
+                        QueryField("createdAt"),
+                        "hour",
+                        AggregationDatePart.HOUR_OF_DAY,
+                        dense = true,
+                    ),
+                ),
+                metrics = listOf(AggregationMetric.Count("count")),
+            )
+            val denseBackend = RecordingBackend(groups = { flowOf(group("0", 1)) })
+            assertThrows<QueryRequestException> {
+                denseBackend.aggregate(QueryAdmission.Trusted.aggregate(denseHour, native), tight).toList()
+            }.violation.assert().isEqualTo(QueryViolation.TooManyGroups(cap))
+        }
+    }
+
+    @Test
+    fun `an HTTP gateway with maxListSize below 100 answers summaries and refuses sorted truncations (#10795)`() {
+        runTest {
+            val cap = 5
+            val tight = QueryBudget(QueryBudget.HTTP_LABEL, maxListSize = cap)
+            val type = AggregateType("context", "aggregate")
+            val httpPolicy = QueryEntryPolicy(http = tight)
+            val httpCaller = QueryCaller.of(null, QueryEntry.HTTP)
+            fun groups(count: Int) = (1..count).map { group("n${100 + it}", it.toLong()) }.asFlow()
+            fun sorted(limit: Int? = null) = AggregationQuery.builder().terms("name", "name").count("count")
+                .sortDesc("name").apply { limit?.let(::limit) }.build()
+
+            val httpSchema = boundSchemaFixture(
+                objectFixture(
+                    "aggregateId" to scalarFixture(),
+                    "deleted" to scalarFixture(QueryValueType.BOOLEAN),
+                    "name" to scalarFixture(),
+                ),
+            )
+            val summary = AggregationQuery(metrics = listOf(AggregationMetric.Count("n")))
+            val summaryGateway = DefaultQueryGateway(
+                type,
+                RecordingBackend(groups = { emptyFlow() }),
+                FixedQueryModelSchemaProvider(httpSchema),
+                entryPolicy = httpPolicy,
+            )
+            summaryGateway.aggregate(summary, httpCaller).toList().single()["n"].longValue().assert().isEqualTo(0L)
+
+            val groupedGateway = DefaultQueryGateway(
+                type,
+                RecordingBackend(groups = { groups(cap + 1) }),
+                FixedQueryModelSchemaProvider(httpSchema),
+                entryPolicy = httpPolicy,
+            )
+            assertThrows<QueryRequestException> {
+                groupedGateway.aggregate(sorted(), httpCaller).toList()
+            }.violation.assert().isEqualTo(QueryViolation.TooManyGroups(cap))
+            groupedGateway.aggregate(sorted(cap), httpCaller).toList().assert().hasSize(cap)
+            assertThrows<QueryRequestException> {
+                groupedGateway.aggregate(sorted(cap + 1), httpCaller).toList()
+            }.violation.assert().isEqualTo(
+                QueryViolation.SizeOutOfRange("HTTP", "aggregation query limit", 6, 1, 5, "limit"),
+            )
+
+            // Disabled maxListSize (0) falls back to DEFAULT_LIMIT and still checks truncation.
+            val unlimited = QueryBudget(QueryBudget.HTTP_LABEL, maxListSize = 0)
+            val atDefault = RecordingBackend(groups = { groups(AggregationQuery.DEFAULT_LIMIT + 1) })
+            assertThrows<QueryRequestException> {
+                atDefault.aggregate(QueryAdmission.Trusted.aggregate(sorted(), schema), unlimited).toList()
+            }.violation.assert().isEqualTo(QueryViolation.TooManyGroups(AggregationQuery.DEFAULT_LIMIT))
+            atDefault.groupWindows.single().assert().isEqualTo(GroupWindow.First(AggregationQuery.DEFAULT_LIMIT + 1))
         }
     }
 

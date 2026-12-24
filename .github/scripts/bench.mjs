@@ -196,6 +196,20 @@ const ACCESS_POLICY_MONGO = withProps(HEAD_MONGO, 'policy', {
 const ACCESS_DATASET_PG = withProps(HEAD_PG, 'policy', {
   'benchmark.access': 'dataset',
 });
+// Same-join wide-table baseline (no hidden access columns, outer semi-join on `_state FINAL`, #10382).
+const ACCESS_DATASET_JOINED_PG = {
+  ...withProps(HEAD_PG, 'semi-join', {
+    'benchmark.access': 'dataset',
+  }),
+  args: ['--dataset=account_rows_joined'],
+};
+// Same wide-table view carrying hidden `__access_a_*` columns evaluated directly without a second `_state FINAL` read (#10382).
+const ACCESS_DATASET_INLINED_PG = {
+  ...withProps(HEAD_PG, 'inlined', {
+    'benchmark.access': 'dataset-inlined',
+  }),
+  args: ['--dataset=account_rows_inlined'],
+};
 // The `jdk-saturation` suites' closed-loop searches an arm, in turn (ABBA), each from empty stores: the arm's
 // saturation is their median, and their spread its A/A band on the runner (saturationSamples).
 const SATURATION_SAMPLES = 4;
@@ -751,6 +765,8 @@ export const SUITES = {
     BASE_MONGO,
     ACCESS_CLAIMS_PG,
     ACCESS_DATASET_PG,
+    ACCESS_DATASET_JOINED_PG,
+    ACCESS_DATASET_INLINED_PG,
   }),
   'jdk-e1-pg-saturation': {
     group: 'jdk-saturation',

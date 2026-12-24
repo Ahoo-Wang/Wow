@@ -56,7 +56,7 @@ class PostgresTimerRegistryLossTest {
                 }.message().contains(orderTable, longTable, PostgresTimerTables.REGISTRY)
             }
 
-            // Under ddl none, startup checks nothing.
+            // Under ddl none, a start looks for no unrecorded table.
             PostgresTimerStore(dataSource, context, ddl = Ddl.NONE).createSchema()
 
             // Restoring the registry records lets startup pass again.

@@ -406,18 +406,30 @@ export function insertTables(suite) {
   for (const columns of INSERT.widths) {
     for (const target of ['table', 'view']) {
       const none = of('none', columns, target);
-      const perColumn = of('per-column', columns, target) - none;
-      const tuple = of('tuple', columns, target) - none;
+      const perColumnRaw = of('per-column', columns, target);
+      const tupleRaw = of('tuple', columns, target);
+      const perColumn = perColumnRaw - none;
+      const tuple = tupleRaw - none;
       const ratio = tuple > 0 ? perColumn / tuple : NaN;
       lines.push(
-        `| ${columns} | ${target} | ${micros(none)} | ${micros(perColumn + none)} | ${micros(tuple + none)} | ${micros(perColumn)} | ${micros(tuple)} | ${Number.isFinite(ratio) ? `×${num(ratio, 2)}` : '-'} |`,
+        `| ${columns} | ${target} | ${micros(none)} | ${micros(perColumnRaw)} | ${micros(tupleRaw)} | ${micros(perColumn)} | ${micros(tuple)} | ${Number.isFinite(ratio) ? `×${num(ratio, 2)}` : '-'} |`,
       );
       if (columns === INSERT.bound.columns) {
-        const crossed =
-          perColumn > INSERT.bound.micros && ratio > INSERT.bound.ratio;
-        verdicts.push(
-          `- ${columns} columns into the ${target}: the bound (more than ×${INSERT.bound.ratio} the tuple's and over ${INSERT.bound.micros} µs a row) is ${crossed ? '**crossed**: the tuple form' : 'not crossed: per column'}.`,
-        );
+        if (
+          !Number.isFinite(perColumn) ||
+          !Number.isFinite(tuple) ||
+          (perColumn > INSERT.bound.micros && !Number.isFinite(ratio))
+        ) {
+          verdicts.push(
+            `- ${columns} columns into the ${target}: not measured; no verdict.`,
+          );
+        } else {
+          const crossed =
+            perColumn > INSERT.bound.micros && ratio > INSERT.bound.ratio;
+          verdicts.push(
+            `- ${columns} columns into the ${target}: the bound (more than ×${INSERT.bound.ratio} the tuple's and over ${INSERT.bound.micros} µs a row) is ${crossed ? '**crossed**: the tuple form' : 'not crossed: per column'}.`,
+          );
+        }
       }
     }
   }
@@ -445,17 +457,34 @@ function codecLines(codecs) {
     '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
     ...codecs.map(
       it =>
-        `| ${it.arm} | ${micros(it.userMicrosPerRow)} | ${num(it.rowsPerSecond, 0)} | ${micros(it.merge?.userMicrosPerRow)} | ${it.merge ? `${num(it.merge.durationMs, 0)} ms` : '-'} | ${it.merge ? `${num(it.merge.compressedBytes, 0)} B` : '-'} | ${it.merge ? `×${num(it.merge.uncompressedBytes / it.merge.compressedBytes, 2)}` : '-'} |`,
+        `| ${it.arm} | ${micros(it.userMicrosPerRow)} | ${Number.isFinite(it.rowsPerSecond) ? num(it.rowsPerSecond, 0) : '-'} | ${micros(it.merge?.userMicrosPerRow)} | ${Number.isFinite(it.merge?.durationMs) ? `${num(it.merge.durationMs, 0)} ms` : '-'} | ${Number.isFinite(it.merge?.compressedBytes) ? `${num(it.merge.compressedBytes, 0)} B` : '-'} | ${Number.isFinite(it.merge?.uncompressedBytes) && Number.isFinite(it.merge?.compressedBytes) && it.merge.compressedBytes > 0 ? `×${num(it.merge.uncompressedBytes / it.merge.compressedBytes, 2)}` : '-'} |`,
     ),
   ];
   const lz4 = codecs.find(it => it.arm === 'lz4');
   const wow = codecs.find(it => it.arm === 'wow');
   if (!lz4 || !wow) return lines;
-  const fall = 1 - wow.rowsPerSecond / lz4.rowsPerSecond;
+  const fall =
+    Number.isFinite(lz4.rowsPerSecond) &&
+    lz4.rowsPerSecond > 0 &&
+    Number.isFinite(wow.rowsPerSecond)
+      ? 1 - wow.rowsPerSecond / lz4.rowsPerSecond
+      : NaN;
+  const bytesDrop =
+    Number.isFinite(lz4.merge?.compressedBytes) &&
+    lz4.merge.compressedBytes > 0 &&
+    Number.isFinite(wow.merge?.compressedBytes)
+      ? 1 - wow.merge.compressedBytes / lz4.merge.compressedBytes
+      : NaN;
+  const rateSummary = Number.isFinite(fall)
+    ? `${num(fall * 100, 1)}% fewer rows a second than LZ4, ${fall > CODEC.bar ? `**over** the ${num(CODEC.bar * 100, 0)}% bar` : `within the ${num(CODEC.bar * 100, 0)}% bar`}`
+    : 'insert rate not measured; no verdict';
+  const bytesSummary = Number.isFinite(bytesDrop)
+    ? `the bytes ${num(bytesDrop * 100, 1)}% fewer`
+    : 'bytes not measured';
   return [
     ...lines,
     '',
-    `- The Sink's codecs: ${num(fall * 100, 1)}% fewer rows a second than LZ4, ${fall > CODEC.bar ? `**over** the ${num(CODEC.bar * 100, 0)}% bar` : `within the ${num(CODEC.bar * 100, 0)}% bar`}; the bytes ${num((1 - wow.merge?.compressedBytes / lz4.merge?.compressedBytes) * 100, 1)}% fewer.`,
+    `- The Sink's codecs: ${rateSummary}; ${bytesSummary}.`,
   ];
 }
 
@@ -586,7 +615,7 @@ function ceilingTable(suite) {
     lines.push(
       `| ${run.name} | ${num(measured.expected, 0)} | ${num(measured.written, 0)} | ${num(measured.inserts, 0)} | ${measured.commitsPerInsert === null ? '-' : num(measured.commitsPerInsert, 1)} | ${drain(measured.drainMs ?? null)} | ${measured.commitsPerSecond === null ? '-' : num(measured.commitsPerSecond, 0)} |`,
     );
-    if (measured.commitsPerSecond !== null) {
+    if (Number.isFinite(measured.commitsPerSecond)) {
       byArm.set(run.arm, [
         ...(byArm.get(run.arm) ?? []),
         measured.commitsPerSecond,
@@ -613,10 +642,14 @@ function ceilingTable(suite) {
     medians.every(([, , rates]) => rates.length > 0)
   ) {
     const [[base, of], [head, at]] = medians;
-    const change = at / of - 1;
-    lines.push(
-      `- ${head} against ${base}: ${change < 0 ? '' : '+'}${num(change * 100, 1)}%, ${-change > CODEC.bar ? `**over** the ${num(CODEC.bar * 100, 0)}% bar` : `within the ${num(CODEC.bar * 100, 0)}% bar`}.`,
-    );
+    if (Number.isFinite(at) && Number.isFinite(of) && of > 0) {
+      const change = at / of - 1;
+      lines.push(
+        `- ${head} against ${base}: ${change < 0 ? '' : '+'}${num(change * 100, 1)}%, ${-change > CODEC.bar ? `**over** the ${num(CODEC.bar * 100, 0)}% bar` : `within the ${num(CODEC.bar * 100, 0)}% bar`}.`,
+      );
+    } else {
+      lines.push(`- ${head} against ${base}: not measured; no verdict.`);
+    }
   }
   return lines;
 }

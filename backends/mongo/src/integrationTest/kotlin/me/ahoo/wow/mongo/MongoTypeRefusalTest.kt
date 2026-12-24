@@ -30,7 +30,6 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.bson.Document
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 
@@ -50,9 +49,7 @@ class MongoTypeRefusalTest {
             val log = log(database, context, ddl)
             val served = AggregateType(context, ORDER)
             val clashing = AggregateType(context, CLASHING)
-            val alone = assertThrows<IllegalStateException> {
-                runBlocking { log.append(stream(clashing.ref("t", "z"))) }
-            }
+            val alone = log.append(stream(clashing.ref("t", "z"))).unwritten<IllegalStateException>()
             val collection = MongoNames.of("wow_log", context, CLASHING)
             alone.message.assert().isEqualTo(
                 "The aggregate $CLASHING of $context takes the log collection $collection, " +
@@ -68,7 +65,7 @@ class MongoTypeRefusalTest {
         }
 
     @Test
-    fun `a failure of a type's check that is not a missing action still throws the whole call`(): Unit = runBlocking {
+    fun `a failure of a type's check that is not a missing action leaves the whole call unwritable`(): Unit = runBlocking {
         // Refund's collection is a view, its format recorded: its index creation fails with an error of the server's
         // that is not Unauthorized (13), which nothing of the call follows.
         val database = newDatabase()
@@ -83,16 +80,15 @@ class MongoTypeRefusalTest {
         val served = AggregateType(context, ORDER)
         val group = listOf(stream(served.ref("t", "a")), stream(failing.ref("t", "x")))
 
-        val thrown = assertThrows<MongoException> { runBlocking { log.appendAll(group.map { Append.of(it) }) } }
+        val outcomes = log.appendAll(group.map { Append.of(it) })
 
-        thrown.code.assert().isNotEqualTo(UNAUTHORIZED)
+        outcomes.assert().hasSize(2)
+        outcomes.forEach { it.unwritten<MongoException>().code.assert().isNotEqualTo(UNAUTHORIZED) }
         log.read(group[0].ref).toList().assert().isEmpty()
     }
 
     private fun AppendOutcome.assertRefusedAs(alone: IllegalStateException) {
-        val cause = (this as AppendOutcome.Unwritable).cause
-        cause.assert().isInstanceOf(IllegalStateException::class.java)
-        cause.message.assert().isEqualTo(alone.message)
+        unwritten<IllegalStateException>().message.assert().isEqualTo(alone.message)
     }
 
     private companion object {

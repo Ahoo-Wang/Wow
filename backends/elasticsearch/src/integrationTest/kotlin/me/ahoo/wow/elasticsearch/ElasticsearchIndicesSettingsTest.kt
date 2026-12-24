@@ -16,6 +16,7 @@ package me.ahoo.wow.elasticsearch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices.Ensured
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.spi.Ddl
@@ -51,7 +52,7 @@ class ElasticsearchIndicesSettingsTest {
         )
     }
 
-    private suspend fun ensure(layout: Layout, ddl: Ddl): Boolean = ElasticsearchIndices(ElasticsearchFixture.client)
+    private suspend fun ensure(layout: Layout, ddl: Ddl): Ensured = ElasticsearchIndices(ElasticsearchFixture.client)
         .ensure(layout.index, layout.kind, layout.format, layout.definition, ddl)
 
     @ParameterizedTest
@@ -109,7 +110,7 @@ class ElasticsearchIndicesSettingsTest {
             it.index(ElasticsearchIndices.concreteOf(layout.index)).withJson(withExtra.reader())
                 .aliases(layout.index) { alias -> alias.isWriteIndex(true) }
         }.get()
-        ensure(layout, Ddl.VALIDATE).assert().isTrue()
-        ensure(layout, Ddl.AUTO).assert().isTrue()
+        ensure(layout, Ddl.VALIDATE).assert().isEqualTo(Ensured.PRESENT)
+        ensure(layout, Ddl.AUTO).assert().isEqualTo(Ensured.PRESENT)
     }
 }

@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
@@ -78,7 +79,7 @@ class ParkedAmendmentFenceTest {
             appender.append(ref.id)
         }
         val checkpoints = InMemoryCheckpointStore()
-        checkpoints.save(testGroup(groupName), NAME, 0, refs.size * 2L)
+        checkpoints.saveAll(testGroup(groupName), listOf(Checkpoint.of(NAME, 0, refs.size * 2L)))
         val subscription = Subscription(NAME, SubscriptionFilter("shop"), handler = handler)
         return SubscriptionRuntime(
             testGroup(groupName),

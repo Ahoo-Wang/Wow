@@ -14,6 +14,9 @@
 package me.ahoo.wow.runtime.command
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.runtime.cluster.intakeGroup
@@ -24,8 +27,9 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
-import me.ahoo.wow.spi.subscription.RecordedIncarnation
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.SourceMessage
 
 /**
  * The incarnation of a context's command [topic] its intake reads ([PartitionedSource.incarnation]): a topic deleted
@@ -41,9 +45,8 @@ import me.ahoo.wow.spi.transport.PartitionedSource
  * Its checkpoints are offsets of the topic, not positions in the log, so they are kept in a group of the intake's own,
  * `intake:<context>` beside the log group `<context>` ([intakeGroup]), under the incarnation it reads, or under none for
  * a source that tells none (#8613): never among the log subscriptions' checkpoints of [group], where a subscription
- * that joins the stream would take them for a subscription that has read the log's partition. The incarnation is
- * recorded for the intake's group ([TopicIncarnations.record]), and the checkpoints of the incarnations before it are
- * told once, at that start.
+ * that joins the stream would take them for a subscription that has read the log's partition. The checkpoints of the
+ * incarnations before it are told once, at that start.
  */
 internal class IntakeIncarnation(
     private val source: PartitionedSource,
@@ -80,17 +83,19 @@ internal class IntakeIncarnation(
     var incarnation: String? = null
         private set
 
-    /** The incarnation the intake reads, asked of the source the first time and kept from then on. */
+    /**
+     * The incarnation the intake reads, asked of the source the first time and kept from then on. Returns null without
+     * touching the broker while [reads] is false (a ledger-only node whose command topic is not ready, #10655).
+     */
     suspend fun resolve(): String? {
+        if (!reads()) return null
         if (resolved) return incarnation
         lock.withLock {
+            if (!reads()) return null
             if (!resolved) {
                 val current = source.incarnation(topic)
                 // Before the intake reads: checkpoints of no incarnation refuse it until an operator decides (#8064).
-                if (reads()) {
-                    incarnations.requireAdopted(current)
-                }
-                incarnations.record(current)
+                incarnations.requireAdopted(current)
                 incarnations.earlierReport(current, left = null)?.let { report -> logger.warn { report } }
                 incarnation = current
                 resolved = true
@@ -99,11 +104,24 @@ internal class IntakeIncarnation(
         return incarnation
     }
 
+    private val base: PartitionedSource = incarnations.guarded(source, JOINS) { resolve() }
+
     /**
      * [source] as the intake reads it: each read it places is checked against the incarnation resolved, and one of
      * another incarnation is refused, its refusal saying the intake joins it when its node starts again ([JOINS]).
+     * When [reads] is false (a ledger-only node whose command topic is not ready), reads and offset queries do not
+     * touch the broker (#10655).
      */
-    val guarded: PartitionedSource = incarnations.guarded(source, JOINS) { resolve() }
+    val guarded: PartitionedSource = object : PartitionedSource by base {
+        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> =
+            if (reads()) base.read(topic, partition, from) else flow { awaitCancellation() }
+
+        override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
+            if (reads()) base.offsets(topic, partition) else PartitionOffsets.of(0L, 0L)
+
+        override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
+            if (reads()) base.offsets(topic, partitions) else partitions.associateWith { PartitionOffsets.of(0L, 0L) }
+    }
 
     /** The intake's entries of [topic], of a log of [partitions] partitions: read [guarded], parked with [incarnation]. */
     fun entries(partitions: Int, observer: Observer): MessageEntries =
@@ -111,16 +129,12 @@ internal class IntakeIncarnation(
 
     /**
      * The intake's checkpoints: those its runtime keeps in [group] are kept in the intake's own group, under the
-     * incarnation it reads, or under none for a source that tells none; the incarnations recorded are [store]'s. Every
-     * member is forwarded, the leader epoch's too: a command topic's entries carry their leader epochs, and a member
-     * left to its default would drop the epoch and with it the fence a start reads (#9787).
+     * incarnation it reads, or under none for a source that tells none. Every member is forwarded, the one with a
+     * default too, which would list the whole group for one subscription.
      */
     val checkpoints: CheckpointStore = object : CheckpointStore {
         private suspend fun of(group: CheckpointGroup): CheckpointGroup =
             if (group == logGroup) incarnations.groupOf(resolve()) else group
-
-        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
-            store.load(of(group), subscription, partition)
 
         override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
             store.loadCheckpoint(of(group), subscription, partition)
@@ -130,27 +144,14 @@ internal class IntakeIncarnation(
         override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> =
             store.list(of(group), subscription)
 
-        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) =
-            store.save(of(group), subscription, partition, position)
-
-        override suspend fun save(
-            group: CheckpointGroup,
-            subscription: String,
-            partition: Int,
-            position: Long,
-            leaderEpoch: Int?,
-        ) = store.save(of(group), subscription, partition, position, leaderEpoch)
+        override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> =
+            store.listByIncarnation(if (group == logGroup.group) intake else group)
 
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) =
             store.saveAll(of(group), checkpoints)
 
         override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> =
             store.begin(of(group), checkpoints)
-
-        override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) =
-            store.recordIncarnation(group, incarnation, at)
-
-        override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = store.incarnations(group)
     }
 
     companion object {

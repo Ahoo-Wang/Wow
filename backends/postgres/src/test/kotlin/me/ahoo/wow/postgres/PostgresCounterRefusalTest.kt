@@ -81,7 +81,7 @@ class PostgresCounterRefusalTest {
             every { prepareStatement(any()) } returns statement
         }
         val catalog = mockk<PostgresLogCatalog> {
-            every { registered } returns emptyList()
+            every { known(any()) } returns emptyList()
         }
         val reads = PostgresTailReads(
             dataSource = mockk(),

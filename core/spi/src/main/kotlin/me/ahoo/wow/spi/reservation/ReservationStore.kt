@@ -74,6 +74,8 @@ import kotlin.time.Duration
  *   `release`) rewrites `holds` with only the fields it models, any new field added to `holds` within the same
  *   `wow_format` must tolerate being dropped by an older node during a mixed-minor rollout (or wait for a `wow_format`
  *   increment).
+ *
+ * It keeps the rules every port of a [Store][me.ahoo.wow.spi.store.Store] keeps.
  */
 @WowSpi
 interface ReservationStore {

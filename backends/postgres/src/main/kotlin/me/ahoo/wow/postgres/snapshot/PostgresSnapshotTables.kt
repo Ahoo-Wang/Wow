@@ -13,10 +13,14 @@
 
 package me.ahoo.wow.postgres.snapshot
 
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresIdentifiers
+import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.slf4j.LoggerFactory
@@ -98,7 +102,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     ) = """
         INSERT INTO $snapshot AS stored (tenant_id, aggregate_id, version, schema_fingerprint, state,
             owner_id, space_id, deleted, first_event_time, last_event_time, access, operator, first_operator, schedules,
-            state_revision)
+            state_revision, stale_version)
         $source
         ON CONFLICT (tenant_id, aggregate_id) DO UPDATE SET
             version = excluded.version,
@@ -114,7 +118,8 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             first_operator = excluded.first_operator,
             schedules = excluded.schedules,
             state_revision = excluded.state_revision,
-            stale_version = CASE WHEN stored.stale_version > excluded.version THEN stored.stale_version END
+            stale_version = CASE WHEN stored.stale_version > excluded.version THEN stored.stale_version
+                ELSE excluded.stale_version END
         WHERE $guard
         RETURNING $returning
     """.trimIndent()
@@ -124,6 +129,9 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
      * row only when the new version is higher and its state revision is not lower. PostgreSQL locks
      * the conflicting row and evaluates the guard against its latest committed version, so concurrent saves leave the
      * highest version whatever their order.
+     *
+     * The row's last parameter is the stale mark it is written with, its own version when the snapshot is incomplete
+     * and null otherwise ([me.ahoo.wow.spi.snapshot.SnapshotRecord.incomplete]); a mark above that version stays.
      *
      * Returns the version when the row was inserted or replaced, no row when the guard refused it.
      */
@@ -151,7 +159,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         returning = "tenant_id, aggregate_id",
         source = "SELECT $SAVED FROM unnest(?::text[], ?::text[], ?::integer[], ?::text[], ?::jsonb[], ?::text[], " +
             "?::text[], ?::boolean[], ?::bigint[], ?::bigint[], ?::jsonb[], ?::jsonb[], ?::jsonb[], ?::jsonb[], " +
-            "?::integer[]) WITH ORDINALITY AS t ($SAVED, ord) ORDER BY ord",
+            "?::integer[], ?::integer[]) WITH ORDINALITY AS t ($SAVED, ord) ORDER BY ord",
     )
 
     /** [saveRows] and [markRefusedRows] by row count, built once each: a batch is at most the writer's batch. */
@@ -196,14 +204,50 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         WHERE tenant_id = ? AND aggregate_id = ?
     """.trimIndent()
 
-    private val pendingRows = "SELECT tenant_id, aggregate_id FROM $snapshot " +
-        "WHERE (state_revision <> ? OR stale_version IS NOT NULL)"
+    private val keys =
+        "SELECT tenant_id, aggregate_id, (state_revision <> ? OR stale_version IS NOT NULL) FROM $snapshot"
 
-    /** The first page of the rows a rebuild at a revision has to rewrite, in key order. */
-    val pendingFirst = "$pendingRows ORDER BY tenant_id, aggregate_id LIMIT ?"
+    /** The table's first keys, in key order, each with whether a rebuild at a revision has to rewrite its row. */
+    private val keysFirst = "$keys ORDER BY tenant_id, aggregate_id LIMIT ?"
 
-    /** A next page of [pendingFirst], after a key. */
-    val pendingAfter = "$pendingRows AND (tenant_id, aggregate_id) > (?, ?) ORDER BY tenant_id, aggregate_id LIMIT ?"
+    /** The next keys of [keysFirst], after one. */
+    private val keysAfter =
+        "$keys WHERE (tenant_id, aggregate_id) > (?, ?) ORDER BY tenant_id, aggregate_id LIMIT ?"
+
+    /**
+     * One step of the scan for [type]'s pending snapshots at [revision] ([PendingSnapshots.scan]) on [connection]: the
+     * next [limit] keys after [after], in a transaction of its own.
+     *
+     * It reads them along the primary key, so no more rows than it asks for. The planner would rather read and sort the
+     * whole of a table of up to some tens of thousands of rows when they do not lie in key order; every such plan sorts,
+     * so the transaction rules sorting out ([KEY_ORDER_ONLY]).
+     */
+    fun pendingStep(
+        connection: Connection,
+        type: AggregateType,
+        revision: Int,
+        after: AggregateRef?,
+        limit: Int,
+    ): List<PendingSnapshots.Key> = inTransaction(connection, readOnly = true) { bound ->
+        bound.createStatement().use { it.execute(KEY_ORDER_ONLY) }
+        bound.prepareStatement(if (after == null) keysFirst else keysAfter).use { query ->
+            query.setInt(1, revision)
+            if (after == null) {
+                query.setInt(2, limit)
+            } else {
+                query.setString(2, after.tenantId)
+                query.setString(3, after.id)
+                query.setInt(4, limit)
+            }
+            query.executeQuery().use { rows ->
+                buildList {
+                    while (rows.next()) {
+                        add(PendingSnapshots.Key(type.ref(rows.getString(1), rows.getString(2)), rows.getBoolean(3)))
+                    }
+                }
+            }
+        }
+    }
 
     val load = "SELECT * FROM $snapshot WHERE tenant_id = ? AND aggregate_id = ?"
 
@@ -238,6 +282,18 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             TABLES,
         )
         return true
+    }
+
+    /**
+     * Whether this table was removed under its record on [connection], read only, as a store that does not manage its
+     * structures (`ddl: none`) asks: its record says so, or it has a record and is missing. The record is read first,
+     * then the table: a first claim makes the table before it writes the record. Both are looked for as the queries
+     * look, in every schema of the search path: under `none` someone else made them, in whichever schema.
+     */
+    fun missingUnder(connection: Connection): Boolean {
+        if (!PostgresFormat.finds(connection, TABLES)) return false
+        val recorded = recorded(connection) ?: return false
+        return recorded.removed || !PostgresFormat.finds(connection, snapshot)
     }
 
     /** The table's record. */
@@ -320,16 +376,40 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     """.trimIndent()
 
     /**
-     * Makes sure of the registry on [connection], as [ddl] says: before a first use reads a table's record.
+     * Makes sure of this table before its first use on [connection], as [ddl] says; one missing under its record was
+     * removed ([removedUnder]), of which it tells [removed] and which it does not create again. Answers whether there
+     * is nothing left to make sure of ([schema]).
      */
-    fun registry(connection: Connection, ddl: Ddl) =
-        PostgresFormat.schema(connection, ddl, listOf(TABLES to FORMAT), REGISTRY)
+    fun ensure(connection: Connection, ddl: Ddl, store: String, removed: () -> Unit): Boolean {
+        if (ddl.checks) {
+            // The registry first, with its columns: the check after it reads them.
+            registry(connection, ddl)
+            if (removedUnder(connection, store)) {
+                removed()
+                return true
+            }
+        }
+        return schema(connection, ddl)
+    }
+
+    /**
+     * Makes sure of the registry on [connection], as [ddl] says: before a first use reads a table's record. Under
+     * `ddl: none` it makes nothing, and refuses a registry recorded in another format, wherever the search path has it.
+     */
+    fun registry(connection: Connection, ddl: Ddl) {
+        if (ddl.checks) {
+            PostgresFormat.schema(connection, ddl, listOf(TABLES to FORMAT), REGISTRY)
+        } else {
+            PostgresFormat.checkFound(connection, TABLES, FORMAT)
+        }
+    }
 
     /**
      * Makes sure of this table and of the registry on [connection], as [ddl] says; refuses snapshots recorded in
-     * another format version ([PostgresFormat]).
+     * another format version ([PostgresFormat]). Answers whether their formats are checked for good
+     * ([PostgresFormat.schema]).
      */
-    fun schema(connection: Connection, ddl: Ddl) = PostgresFormat.schema(
+    fun schema(connection: Connection, ddl: Ddl): Boolean = PostgresFormat.schema(
         connection,
         ddl,
         // The registry of the snapshot tables has its format record too, as the log's and the timers' do: a registry
@@ -369,6 +449,9 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             generation = row.getInt("generation"),
         )
 
+        /** Has the transaction read in an index's order whatever the planner's costs ([pendingStep]). */
+        private const val KEY_ORDER_ONLY = "SET LOCAL enable_sort = off"
+
         /** The version of this layout: the registry of the tables ([TABLES]) is keyed by code point (`COLLATE "C"`). */
         const val FORMAT = 1
 
@@ -397,16 +480,17 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         const val PREFIX = "wow_snapshot"
 
         /** The parameters of one snapshot's row. */
-        const val ROW_PARAMETERS = 15
+        const val ROW_PARAMETERS = 16
 
         /** How many snapshots one statement saves at most: under the protocol's 65,535 parameters. */
         const val MAX_ROWS = 1_000
 
-        private const val ROW = "(?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?)"
+        private const val ROW = "(?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?)"
 
         /** The columns a save writes, in the order of its parameters. */
         private const val SAVED = "tenant_id, aggregate_id, version, schema_fingerprint, state, owner_id, space_id, " +
-            "deleted, first_event_time, last_event_time, access, operator, first_operator, schedules, state_revision"
+            "deleted, first_event_time, last_event_time, access, operator, first_operator, schedules, state_revision, " +
+            "stale_version"
 
         /** A save's guard: a higher version, of the same or a higher state revision. */
         private const val SAVE_GUARD =

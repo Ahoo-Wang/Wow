@@ -16,17 +16,20 @@ package me.ahoo.wow.elasticsearch.query
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
+import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventDocuments
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapter
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.store.EventStoreQueries
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.query.EventStreamFields
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.ConcurrentHashMap
 
@@ -49,6 +52,10 @@ internal class ElasticsearchEventQueries(
     private val indexDdl: Ddl = Ddl.AUTO,
     /** How many documents a second a mapping's rewrite indexes again ([ElasticsearchStateMappings.rewrite]). */
     rewriteRate: Int = ElasticsearchStateMappings.DEFAULT_REWRITE_RATE,
+    /** The store's name, logged when a removed events index is refused. */
+    private val store: String = ElasticsearchStoreProvider.TYPE,
+    /** Host checkpoint lookup; null outside a host, where missing indices stay empty. */
+    private val sinkCheckpoints: SinkCheckpoints? = null,
 ) : EventStoreQueries {
     private val mappingResolver = ElasticsearchIndexMappingResolver(
         client,
@@ -72,7 +79,21 @@ internal class ElasticsearchEventQueries(
     private fun bind(type: AggregateType): QueryBackendBinding<QueryBackend> {
         val index = names.events(type.context, type.name)
         return QueryBackendBinding(
-            ElasticsearchQueryBackend(type, client, index, StreamDocuments, before = { bodyMappings.follow(index) }),
+            ElasticsearchQueryBackend(
+                type,
+                client,
+                index,
+                StreamDocuments,
+                before = { bodyMappings.follow(index) },
+            ) {
+                // An events index missing under an advanced sink checkpoint (or on a node without the sink) was
+                // removed: refused with 409 under every DDL mode (none included), never answered as empty.
+                val checkpoints = sinkCheckpoints ?: return@ElasticsearchQueryBackend
+                val running = checkpoints.processorOf(type, ElasticsearchStoreProvider.TYPE)
+                if (running == null || checkpoints.hasAdvanced(type, running)) {
+                    throw QueryDatasetUnavailableException.eventsRemoved(type, store)
+                }
+            },
             ElasticsearchQuerySchemaAdapter(index, mappingResolver, QueryModel.EVENTS) { logical ->
                 if (indexDdl.creates) {
                     bodyMappings.manage(index, logical)

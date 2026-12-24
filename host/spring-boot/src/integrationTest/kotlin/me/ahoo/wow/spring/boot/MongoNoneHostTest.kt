@@ -21,8 +21,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 
 /**
- * A node on MongoDB under `ddl: none` (#7545): nothing is checked as it starts, its events queries' preparation of each
- * type's log collection included, so a schema that lacks one type's log collection starts; that type's first append is
+ * A node on MongoDB under `ddl: none` (#7545): no collection is looked for as it starts, nor by its events queries'
+ * preparation of each type's log collection, so a schema that lacks one type's log collection starts; that type's first append is
  * refused, and does not create the collection without its unique keys.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

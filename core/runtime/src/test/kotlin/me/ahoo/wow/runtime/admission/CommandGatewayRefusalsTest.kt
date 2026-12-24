@@ -48,7 +48,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * What admission refuses or reshapes before a command runs: identity sources, the authorizer, bodies that do not
  * decode or carry NUL characters, ids over 256 characters, unhandled types, validators and transformers; and that a
- * creation it refuses was given no id, so nothing was read or claimed for it.
+ * creation it refuses was given no id, so nothing was claimed for it, nor read unless its validators refused it.
  */
 class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
     /** What admission asked of the log for the id of a creation that names none: its lookups and its claims. */
@@ -511,7 +511,7 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
     }
 
     @Test
-    fun `a creation the validators refuse is neither looked up nor claimed, and is validated without an id`(): Unit =
+    fun `a creation the validators refuse is looked up once and never claimed, and is validated without an id`(): Unit =
         runBlocking {
             val validated = CopyOnWriteArrayList<AggregateRef>()
             val noted = CommandValidator { command ->
@@ -522,7 +522,8 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
             val gateway = gateway(validators = listOf(noted), ids = drawing, committed = recording)
             gateway.execute(request("OpenCart", "{}", aggregateId = null, requestId = "unnoted"))
                 .assertRefused(FrameworkCodes.COMMAND_INVALID)
-            lookups.assert().isEmpty()
+            // It may be the retry of one that committed (#10852).
+            lookups.assert().containsExactly("unnoted")
             claims.assert().isEmpty()
             validated.single().assert().isEqualTo(model.type.ref(TENANT, CommandGateway.UNADDRESSED))
         }

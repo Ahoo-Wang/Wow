@@ -24,8 +24,6 @@ codecov:
 # Files whose code JaCoCo cannot attribute to the tests that run it (Codecov ignores whole files, not lines);
 # patch-coverage.mjs leaves them out too.
 ignore:
-  # inline helper: JaCoCo cannot attribute inline bodies; the file also holds the Ddl enum; DdlTest covers both
-  - core/spi/src/main/kotlin/me/ahoo/wow/spi/Ddl.kt
   # inline eventually: JaCoCo cannot attribute inline bodies, which run at each call site; EventuallyTest covers it
   - test/test-spring-boot/src/main/kotlin/me/ahoo/wow/test/server/Eventually.kt
   # inline reified overloads: JaCoCo cannot attribute inline bodies, which run at each call site; FilterExpressionsTest covers all overloads

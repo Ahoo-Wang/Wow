@@ -13,10 +13,8 @@
 
 package me.ahoo.wow.kafka
 
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeout
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.causesOf
@@ -37,9 +35,7 @@ import org.apache.kafka.common.config.TopicConfig
 import org.slf4j.LoggerFactory
 import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * The Kafka transport, type `kafka`: available once `bootstrap-servers` is set.
@@ -54,7 +50,8 @@ import kotlin.time.Duration.Companion.seconds
  * The producer is idempotent with `acks=all`; the source reads with no consumer group ([KafkaPartitionedSource]).
  * Outside development ([TransportConfig.development]), startup refuses a configuration or existing command topic that
  * does not survive the loss of one broker unless `topics.allow-single-replica` is set to `true` (which logs warnings
- * instead), and [TopicTransport.warnings] warns about brokers running with `auto.create.topics.enable=true`.
+ * instead), warns about existing receipts and published state topics that do not survive one broker without refusing
+ * startup, and [TopicTransport.warnings] warns about brokers running with `auto.create.topics.enable=true`.
  */
 class KafkaTransportProvider : TransportProvider {
     override val type: String = TYPE
@@ -117,18 +114,24 @@ class KafkaTransportProvider : TransportProvider {
         override val producer: KafkaTopicProducer,
         override val source: KafkaPartitionedSource,
         override val admin: KafkaTopicAdmin,
-        private val durability: Durability,
+        private val durability: KafkaDurability,
     ) : TopicTransport {
         private val versionChecked = AtomicBoolean(false)
 
-        override suspend fun warnings(topics: Set<String>): List<String> = coroutineScope {
-            val topicDurability = async { durability.checkQuietly(topics = topics) { admin.durability(topics) } }
+        override suspend fun warnings(
+            commandTopics: Set<String>,
+            receiptsTopics: Set<String>,
+            publishedTopics: Set<String>,
+        ): List<String> = coroutineScope {
+            val otherTopics = (receiptsTopics + publishedTopics) - commandTopics
+            val commandDurability = async { durability.checkCommands(commandTopics, read = admin::durability) }
+            val otherDurability = async { durability.checkAdvisory(otherTopics, read = admin::durabilityPerTopic) }
             val brokerAutoCreate = async { durability.checkAutoCreateQuietly { admin.autoCreateTopicsEnabled() } }
             val brokerVersion = async {
-                KafkaServerVersion.checkOnce(versionChecked, CHECK_TIMEOUT) { admin.brokerVersion() }
+                KafkaServerVersion.checkOnce(versionChecked, KafkaDurability.CHECK_TIMEOUT) { admin.brokerVersion() }
             }
-            durability.configured() + topicDurability.await() + brokerAutoCreate.await() +
-                listOfNotNull(brokerVersion.await())
+            durability.configured() + commandDurability.await() + otherDurability.await() +
+                brokerAutoCreate.await() + listOfNotNull(brokerVersion.await())
         }
 
         override fun close() {
@@ -138,134 +141,6 @@ class KafkaTransportProvider : TransportProvider {
         }
 
         override fun toString(): String = "KafkaTopicTransport"
-    }
-
-    /**
-     * Whether the topics carry the promise "accepted is durable": a command topic keeps at
-     * least two replicas and acknowledges a write only once two have it ([TopicDurability.survivesOneBroker]), else an
-     * acknowledged command is lost with one broker. A node that runs for development ([dev]), on a single broker, gives
-     * no refusals or warnings. Outside development, startup refuses non-durable settings or existing command topics
-     * unless [allowSingleReplica] is set, in which case warnings are logged instead.
-     */
-    internal class Durability(
-        private val replicationFactor: Int?,
-        private val minInsyncReplicas: Int?,
-        private val dev: Boolean,
-        private val allowSingleReplica: Boolean = false,
-        private val configKey: String = "wow.$TYPE",
-    ) {
-        /** The warnings about the configuration topics are created with: none in development. */
-        fun configured(): List<String> = if (dev) {
-            emptyList()
-        } else {
-            buildList {
-                if (replicationFactor != null && replicationFactor < TopicDurability.DURABLE) {
-                    add(
-                        "$configKey.${REPLICATION_FACTOR.key} is $replicationFactor: topics created with fewer than " +
-                            "${TopicDurability.DURABLE} replicas lose the commands they accepted with one broker."
-                    )
-                }
-                if (minInsyncReplicas != null && minInsyncReplicas < TopicDurability.DURABLE) {
-                    add(
-                        "$configKey.${MIN_INSYNC_REPLICAS.key} is $minInsyncReplicas: an acknowledged command may be " +
-                            "on one replica only."
-                    )
-                }
-            }
-        }
-
-        /**
-         * Checks the command topics [durability] reads: outside development, refuses startup when any topic does not
-         * survive one broker's loss unless [allowSingleReplica] is enabled, in which case warnings are returned.
-         */
-        fun warnings(durability: Map<String, TopicDurability>): List<String> {
-            if (dev) {
-                return emptyList()
-            }
-            val messages = durability.filterValues { !it.survivesOneBroker }.map { (topic, it) ->
-                "Command topic $topic has replication factor ${it.replicationFactor} and min.insync.replicas " +
-                    "${it.minInsyncReplicas}: a command accepted on it is lost with one broker. A command topic " +
-                    "needs both at least ${TopicDurability.DURABLE}."
-            }
-            if (messages.isEmpty() || allowSingleReplica) {
-                return messages
-            }
-            val overrideKey = "$configKey.${ALLOW_SINGLE_REPLICA.key}"
-            throw WowConfigurationException(
-                overrideKey,
-                false,
-                messages.joinToString(" "),
-                "Raise each command topic's replication factor and min.insync.replicas to at least " +
-                    "${TopicDurability.DURABLE}, activate a development profile (wow.dev-profiles), or set " +
-                    "$overrideKey=true for a deliberate single-replica deployment.",
-            )
-        }
-
-        /**
-         * Checks what [read] reads, within [timeout]; none in development, and none when the broker cannot be asked
-         * (logged; an authorization refusal at WARN, since missing `DESCRIBE_CONFIGS` repeats at every start). Once
-         * read, non-durable command topics refuse startup outside development unless [allowSingleReplica] is enabled.
-         */
-        suspend fun checkQuietly(
-            timeout: Duration = CHECK_TIMEOUT,
-            topics: Set<String> = emptySet(),
-            read: suspend () -> Map<String, TopicDurability>,
-        ): List<String> = runQuietly(
-            what = topics.takeIf { it.isNotEmpty() }?.sorted()?.joinToString()?.let { "The durability of $it" }
-                ?: "The durability of the command topics",
-            grant = "grant DESCRIBE_CONFIGS on the service's command topics so startup can verify their " +
-                "replication factor and min.insync.replicas",
-            timeout = timeout,
-            warnOnFailure = !allowSingleReplica,
-            read = read,
-            toWarnings = ::warnings,
-        )
-
-        /** Warns when any broker has `auto.create.topics.enable=true`, within [timeout]; advice only. */
-        suspend fun checkAutoCreateQuietly(
-            timeout: Duration = CHECK_TIMEOUT,
-            read: suspend () -> Boolean,
-        ): List<String> = runQuietly(
-            what = "The broker's ${KafkaTopicAdmin.AUTO_CREATE_TOPICS_ENABLE} setting",
-            grant = "grant DESCRIBE_CONFIGS on the cluster so startup can verify topic auto-creation is disabled",
-            timeout = timeout,
-            warnOnFailure = false,
-            read = read,
-            toWarnings = { enabled -> if (enabled) listOf(AUTO_CREATE_WARNING) else emptyList() },
-        )
-
-        @Suppress("TooGenericExceptionCaught") // Reading broker metadata never stops startup; enforcing the answer may.
-        private suspend fun <T> runQuietly(
-            what: String,
-            grant: String,
-            timeout: Duration,
-            warnOnFailure: Boolean,
-            read: suspend () -> T,
-            toWarnings: (T) -> List<String>,
-        ): List<String> {
-            if (dev) return emptyList()
-            val value = try {
-                withTimeout(timeout) { read() }
-            } catch (timedOut: TimeoutCancellationException) {
-                if (warnOnFailure) {
-                    logger.warn("$what could not be read in {}; durability was not verified.", timeout, timedOut)
-                } else {
-                    logger.info("$what could not be read in {}.", timeout, timedOut)
-                }
-                return emptyList()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                when {
-                    causesOf(failure).any(KafkaFailures::isAuthFailure) ->
-                        logger.warn("$what could not be read because Kafka refused the request: $grant.", failure)
-                    warnOnFailure -> logger.warn("$what could not be read; durability was not verified.", failure)
-                    else -> logger.info("$what could not be read.", failure)
-                }
-                return emptyList()
-            }
-            return toWarnings(value)
-        }
     }
 
     companion object {
@@ -318,9 +193,9 @@ class KafkaTransportProvider : TransportProvider {
         @JvmField
         val REPLICATION_FACTOR: ProviderOption<Int> = ProviderOption.int(
             "topics.replication-factor",
-            "the replication factor auto creates a topic with; the broker's default when not set. A command " +
-                "accepted on a command topic is durable only when it and the minimum in-sync replicas are both at " +
-                "least 2; below 2 refuses startup outside development unless topics.allow-single-replica is true.",
+            "the replication factor auto creates a topic with; the broker's default when not set. Records " +
+                "acknowledged on a topic survive one broker only when it and the minimum in-sync replicas are both " +
+                "at least 2; below 2 refuses startup outside development unless topics.allow-single-replica is true.",
         )
 
         /** The `min.insync.replicas` of the topics it creates. */
@@ -333,14 +208,16 @@ class KafkaTransportProvider : TransportProvider {
                 "topics.allow-single-replica is true.",
         )
 
-        /** Whether a non-development node may start when command topics or their creation settings do not survive one broker. */
+        /** Whether a non-development node may start when command topics or creation settings do not survive one broker. */
         @JvmField
         val ALLOW_SINGLE_REPLICA: ProviderOption.Defaulted<Boolean> = ProviderOption.boolean(
             "topics.allow-single-replica",
             "whether a node outside development may start when topics.replication-factor, " +
-                "topics.min-insync-replicas or an existing command topic is below 2 (which loses accepted commands " +
-                "with one broker): false by default, so startup refuses non-durable configurations outside " +
-                "wow.dev-profiles; set to true to warn instead on a deliberate single-replica deployment.",
+                "topics.min-insync-replicas or an existing command topic is below 2 (which loses acknowledged records " +
+                "with one broker): false by default, so startup refuses non-durable configurations and command topics " +
+                "outside wow.dev-profiles; set to true to warn instead on a deliberate single-replica deployment. " +
+                "Outside development, existing receipts and published state topics below 2 warn without refusing " +
+                "startup even when this is true.",
             false,
         )
 
@@ -354,11 +231,6 @@ class KafkaTransportProvider : TransportProvider {
         )
 
         private const val MIN_INSYNC = "min.insync.replicas"
-        private const val AUTO_CREATE_WARNING =
-            "Kafka broker has auto.create.topics.enable=true: the broker auto-creates missing topics at " +
-                "num.partitions, so any client can create a Wow topic with a non-Wow partition count. " +
-                "Set auto.create.topics.enable=false on the brokers."
-        private val CHECK_TIMEOUT: Duration = 10.seconds
 
         // kafka-clients logs through SLF4J: so does its transport, with no logging dependency of its own.
         private val logger = LoggerFactory.getLogger(KafkaTransportProvider::class.java)
@@ -543,7 +415,7 @@ class KafkaTransportProvider : TransportProvider {
          * factor or `min.insync.replicas` below [TopicDurability.DURABLE] also refuses the start unless
          * [ALLOW_SINGLE_REPLICA] is set. Against the broker's defaults it is not checked here.
          */
-        internal fun durability(config: TransportConfig): Durability {
+        internal fun durability(config: TransportConfig): KafkaDurability {
             val factor = replicationFactor(config)?.toInt()
             val minInsync = creationConfigs(config)[MIN_INSYNC]?.toIntOrNull()
             val allowSingleReplica = config.settings.option(ALLOW_SINGLE_REPLICA)
@@ -575,7 +447,7 @@ class KafkaTransportProvider : TransportProvider {
                             "$overrideKey=true for a deliberate single-replica deployment.",
                     ) {
                         "${config.key}.${REPLICATION_FACTOR.key} is $factor: topics created with fewer than " +
-                            "${TopicDurability.DURABLE} replicas lose the commands they accepted with one broker."
+                            "${TopicDurability.DURABLE} replicas lose the records they acknowledged with one broker."
                     }
                 }
                 if (minInsync != null) {
@@ -586,11 +458,11 @@ class KafkaTransportProvider : TransportProvider {
                         "Set $minInsyncKey to at least ${TopicDurability.DURABLE}, activate a development profile " +
                             "(wow.dev-profiles), or set $overrideKey=true for a deliberate single-replica deployment.",
                     ) {
-                        "$minInsyncKey is $minInsync: an acknowledged command may be on one replica only."
+                        "$minInsyncKey is $minInsync: an acknowledged record may be on one replica only."
                     }
                 }
             }
-            return Durability(factor, minInsync, config.development, allowSingleReplica, config.key)
+            return KafkaDurability(factor, minInsync, config.development, allowSingleReplica, config.key)
         }
     }
 }

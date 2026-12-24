@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot.observability
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -35,6 +36,12 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.sink.PreparableSink
+import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.SinkConfig
+import me.ahoo.wow.spi.sink.SinkProvider
+import me.ahoo.wow.spi.sink.StreamSinks
+import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -43,6 +50,8 @@ import me.ahoo.wow.spring.boot.Answer
 import me.ahoo.wow.spring.boot.Host
 import me.ahoo.wow.spring.boot.HostTestApp
 import me.ahoo.wow.spring.boot.startHost
+import me.ahoo.wow.spring.boot.transport.HostClickHouseSinkTest
+import me.ahoo.wow.spring.boot.transport.SinkPreparationLifecycle
 import org.junit.jupiter.api.Test
 import org.springframework.boot.SpringApplication
 import org.springframework.boot.health.contributor.Status
@@ -204,6 +213,33 @@ class HostHealthTest {
         HealthAutoConfiguration.statusOf(HealthStatus.DOWN).assert().isEqualTo(Status.DOWN)
     }
 
+    @Test
+    fun `a superseded flat view missing columns should degrade sinks in wow health while readiness stays UP`() {
+        startHost(
+            *DETAILS,
+            sources = listOf(
+                HostTestApp::class.java,
+                HostClickHouseSinkTest.PublishingManifest::class.java,
+                DegradedSinkConfiguration::class.java,
+            ),
+        ).use { host ->
+            runBlocking { host.context.getBean(SinkPreparationLifecycle::class.java).awaitPrepared() }
+            val readiness = host.eventually("/actuator/health/readiness", 200)
+            readiness.body!!["status"].asString().assert().isEqualTo("UP")
+            readiness.body["components"]["wowReadiness"]["details"]["sinks"]["status"].asString().assert()
+                .isEqualTo("UP")
+
+            val wow = host.get("/actuator/health/wow")
+            wow.status.assert().isEqualTo(200)
+            val sinks = wow.body!!["components"]["sinks"]
+            sinks["status"].asString().assert().isEqualTo("DEGRADED")
+            val sinkDetails = sinks["details"].properties().single().value
+            sinkDetails["status"].asString().assert().isEqualTo("DEGRADED")
+            sinkDetails["flatView"]["view"].asString().assert().isEqualTo("default.bank__account__state_flat")
+            sinkDetails["flatView"]["missingColumns"].values().map { it.asString() }.assert().containsExactly("note")
+        }
+    }
+
     /** Polls [path] until it answers [status], at most ten seconds. */
     private fun Host.eventually(path: String, status: Int): Answer {
         val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10)
@@ -337,6 +373,28 @@ class HostHealthTest {
 
         companion object {
             val STORES = FlakyStores()
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    class DegradedSinkConfiguration {
+        @Bean
+        fun degradedSinkProvider(): SinkProvider = object : SinkProvider {
+            override val type: String = "degraded-test-sink"
+            override fun available(config: SinkConfig): Boolean = true
+            override fun open(config: SinkConfig): StreamSinks = object : StreamSinks {
+                override val processor: String = "wow.degraded-test-sink"
+                override fun sinkOf(context: String, aggregate: String): Sink = object : Sink, PreparableSink {
+                    override suspend fun write(records: List<StateEventRecord>) = Unit
+                    override suspend fun prepare() = Unit
+                    override fun healthIssues(): Map<String, Any?> = mapOf(
+                        "flatView" to mapOf(
+                            "view" to "default.bank__account__state_flat",
+                            "missingColumns" to listOf("note"),
+                        ),
+                    )
+                }
+            }
         }
     }
 

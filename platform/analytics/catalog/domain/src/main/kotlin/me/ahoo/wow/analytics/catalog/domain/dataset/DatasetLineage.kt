@@ -47,10 +47,68 @@ internal object DatasetLineage {
             .takeIf { ref.path.isEmpty() && ref.column == AGGREGATE_ID }
     }
 
+    /** Whether [column] is listed by the adopted `wow_catalog` row with its current warehouse type. */
+    fun isDescribed(source: SourceState, column: String): Boolean {
+        if (source.kind != SourceKind.WOW) return true
+        val actual = source.columns.firstOrNull { it.name == column } ?: return false
+        return source.describedColumns.any { it.name == actual.name && it.type == actual.type }
+    }
+
+    /** Problems for any physical scope column on a Wow [source] that is not listed by its adopted `wow_catalog` row. */
+    fun scopeProblems(source: SourceState): List<String> {
+        if (source.kind != SourceKind.WOW) return emptyList()
+        val owner = source.enrichment?.let { "${it.context}.${it.aggregate}" } ?: "${source.database}.${source.table}"
+        return listOfNotNull(
+            source.tenantColumn.takeUnless { source.tenantless },
+            source.ownerColumn,
+            source.spaceColumn,
+        ).filter { col -> source.columns.any { it.name == col } && !isDescribed(source, col) }
+            .map { col -> "The scope column $col is not listed by the adopted wow_catalog row of $owner." }
+    }
+
+    /** Whether [source] has physical `access` and `access_<attr>` columns listed by its adopted `wow_catalog` row. */
+    fun hasDescribedAccessColumns(source: SourceState, attributes: List<String>): Boolean {
+        val names = source.columns.mapTo(HashSet()) { it.name }
+        if ("access" !in names || !isDescribed(source, "access")) return false
+        return attributes.all { col -> col in names && isDescribed(source, col) }
+    }
+
+    /**
+     * Explains why [source]'s physical or `wow_catalog`-listed access columns prevent compiling a catalog-hosted
+     * dataset for [aggregate], naming missing physical columns separately from unlisted ones.
+     */
+    fun accessColumnProblem(
+        id: String,
+        source: SourceState,
+        aggregate: String,
+        attributes: List<String>,
+    ): String {
+        val columnNames = source.columns.mapTo(HashSet()) { it.name }
+        val required = listOf("access") + attributes
+        val missing = required.filter { it !in columnNames }
+        if (missing.isNotEmpty()) {
+            return "The source $id cannot be compiled into a catalog-hosted dataset yet: the access policy of " +
+                "$aggregate requires physical columns ${missing.joinToString(", ")}, which are missing from " +
+                "the ClickHouse table. Sync the owning service's ClickHouse Sink table schema and re-sync the " +
+                "source in the catalog, or serve this dataset from that service with a dataset file bound to " +
+                "$aggregate (scope.access)."
+        }
+        val unlisted = required.filter { !isDescribed(source, it) }
+        return "The source $id cannot be compiled into a catalog-hosted dataset yet: the access policy of " +
+            "$aggregate requires columns ${unlisted.joinToString(", ")}, which are not listed by the adopted " +
+            "wow_catalog row. Sync the owning service's ClickHouse Sink and re-sync the source in the catalog, " +
+            "or serve this dataset from that service with a dataset file bound to $aggregate (scope.access)."
+    }
+
     /** Why [ref] names no value of [source], or null when it does. */
     fun problem(source: SourceState, ref: DatasetExpression.Ref, checkDeclared: Boolean = true): String? {
         val column = source.columns.firstOrNull { it.name == ref.column }
             ?: return "${ref.column} is not a column of ${source.database}.${source.table}."
+        if (source.kind == SourceKind.WOW && !isDescribed(source, ref.column)) {
+            val owner = source.enrichment?.let { "${it.context}.${it.aggregate}" }
+                ?: "${source.database}.${source.table}"
+            return "${ref.column} is not listed by the adopted wow_catalog row of $owner."
+        }
         if (ref.path.isEmpty()) return null
         if (!JSON.matches(column.type)) {
             return "${ref.column} is ${column.type}, not a JSON value with a path inside."
@@ -63,6 +121,28 @@ internal object DatasetLineage {
             return "$path is not declared by the schema of $owner."
         }
         return null
+    }
+
+    /**
+     * Checks [ref] against [source] and records any problem into [problems]. A column physically present on a Wow
+     * table but not listed by its adopted `wow_catalog` row is recorded as a hard refusal (not an absence) so an
+     * existing dataset reading that column stops serving immediately.
+     */
+    fun recordProblem(
+        problems: DatasetProblems,
+        source: SourceState,
+        ref: DatasetExpression.Ref,
+        prefix: String,
+        checkDeclared: Boolean = true,
+    ): Boolean {
+        val message = problem(source, ref, checkDeclared) ?: return false
+        val present = source.columns.any { it.name == ref.column }
+        if (present && source.kind == SourceKind.WOW && !isDescribed(source, ref.column)) {
+            problems += "$prefix: $message"
+        } else {
+            problems.absent("$prefix: $message")
+        }
+        return true
     }
 
     /** Whether [source]'s schema declares the sub-path [ref] reads, with `{key}` matching any single segment. */

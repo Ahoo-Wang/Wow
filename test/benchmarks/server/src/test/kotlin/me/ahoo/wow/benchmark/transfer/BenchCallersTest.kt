@@ -37,6 +37,19 @@ class BenchCallersTest {
             it.subject.assert().isEqualTo("bench-teller")
             it.hasRole("teller").assert().isTrue()
         }
+        callerOf("dataset-inlined")!!.subject.assert().isEqualTo("bench-analyst")
         callerOf(null).assert().isSameAs(Caller.ANONYMOUS)
+    }
+
+    @Test
+    fun `the inlined dataset arm registers account_rows_inlined with hidden access columns`() {
+        val dataset = BenchCallers().inlinedAccountRowsDataset()
+        dataset.name.toString().assert().isEqualTo("transfer.account_rows_inlined")
+        dataset.scope.access.assert().isNull()
+        val source = dataset.scope.accessSources.single()
+        source.alias.assert().isEqualTo("a")
+        source.role.name.assert().isEqualTo("INNER")
+        source.accessColumnPrefix.assert().isEqualTo("__access_a_")
+        source.rawAccessColumn.assert().isEqualTo("__access_a__raw")
     }
 }

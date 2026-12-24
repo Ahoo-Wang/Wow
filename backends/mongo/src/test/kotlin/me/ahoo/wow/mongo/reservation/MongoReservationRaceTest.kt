@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo.reservation
 
+import com.mongodb.MongoNamespace
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
@@ -29,6 +30,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoSharding
+import me.ahoo.wow.mongo.recordedFormats
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
@@ -59,17 +61,14 @@ class MongoReservationRaceTest {
         every { collection.find() } returns mockk {
             every { sort(any()) } returns mockk { every { first() } returns null }
         }
-        val formats: MongoCollection<Document> = mockk {
-            val empty: FindIterable<Document> = mockk { every { first() } returns null }
-            every { find(any<Bson>()) } returns empty
-        }
+        every { collection.namespace } returns MongoNamespace(DATABASE, COLLECTION)
         val database: MongoDatabase = mockk(relaxed = true) {
             every { withCodecRegistry(any()) } answers { self as MongoDatabase }
             every { withWriteConcern(any()) } answers { self as MongoDatabase }
             every { withReadPreference(any()) } answers { self as MongoDatabase }
             every { withTimeout(any(), any()) } answers { self as MongoDatabase }
             every { getCollection(any()) } returns collection
-            every { getCollection(MongoFormat.COLLECTION) } returns formats
+            every { getCollection(MongoFormat.COLLECTION) } returns recordedFormats(COLLECTION)
         }
         val client: MongoClient = mockk {
             every { getDatabase(DATABASE) } returns database
@@ -237,6 +236,7 @@ class MongoReservationRaceTest {
     private companion object {
         val ATTEMPT = ReservationAttempt.of("hold-1", "r-hold-1", 1)
         const val DATABASE = "wow"
+        const val COLLECTION = "wow_reservation__shop__order"
         const val TENANT = "tenant"
         const val NOW = 10_000L
     }

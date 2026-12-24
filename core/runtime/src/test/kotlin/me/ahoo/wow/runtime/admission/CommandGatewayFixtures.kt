@@ -109,7 +109,10 @@ abstract class CommandGatewayFixtures {
     protected val executor = Executor(Kernel(log), laneCapacity = 1)
     protected val coordinator = coordinator()
 
-    protected fun coordinator(defaultTimeout: Duration = WaitPlan.DEFAULT_TIMEOUT) = WaitCoordinator(
+    protected fun coordinator(
+        defaultTimeout: Duration = WaitPlan.DEFAULT_TIMEOUT,
+        executor: Executor = this.executor,
+    ) = WaitCoordinator(
         executor,
         registry,
         SubscriptionDirectory.NONE,
@@ -126,6 +129,7 @@ abstract class CommandGatewayFixtures {
         coordinator: WaitCoordinator = this.coordinator,
         ids: IdGenerators = IdGenerators.DEFAULT,
         committed: CommittedRequests = CommittedRequests.NONE,
+        policies: WritePolicies = WritePolicies.NONE,
     ) = CommandGateway(
         ModelRegistry(listOf(model)),
         mapOf(CONTEXT to coordinator),
@@ -135,7 +139,7 @@ abstract class CommandGatewayFixtures {
         ids = ids,
         tenants = tenants,
         committed = committed,
-        policies = WritePolicies.NONE,
+        policies = policies,
     )
 
     protected val alice = Caller(TENANT, Scope("alice", "home"), subject = "alice")

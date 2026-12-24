@@ -68,23 +68,22 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `an append that fails before its statement leaves is thrown, whatever the failure, never unknown`(): Unit =
+    fun `an append that fails before its statement leaves is unwritable, whatever the failure, never unknown`(): Unit =
         runBlocking {
             // Nothing was written: the command is answered with the failure, translated as the log translates it.
             val context = PostgresFixture.newContext()
             val refused = SQLException("permission denied for table", "42501")
             PostgresFixture.log(1, context)
             val log = PostgresEventLog(unreachable(refused), context, 1)
-            assertThrownBy<SQLException> {
-                runBlocking { log.append(stream(AggregateType(context, "order").ref("tenant", "a"), 1), null) }
-            }.isSameAs(refused)
+            log.append(stream(AggregateType(context, "order").ref("tenant", "a"), 1), null)
+                .unwritten<Exception>().assert().isSameAs(refused)
         }
 
     @Test
-    fun `a group whose later chunk gets no connection keeps the first chunk's commits, the rest unknown`(): Unit =
+    fun `a group whose later chunk gets no connection keeps the first chunk's commits, the rest unwritable`(): Unit =
         runBlocking {
-            // The call commits a chunk a time: once one was sent, a later one that fails unsent cannot be thrown,
-            // or every command of the call would be answered as committing nothing.
+            // The call commits a chunk a time: a later one that fails unsent answers for its own streams, and for those
+            // of the chunks after it, which would wait for the same pool.
             val context = PostgresFixture.newContext()
             val lost = SQLTransientConnectionException("The pool timed out.")
             PostgresFixture.log(1, context, listOf("order"))
@@ -95,15 +94,17 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
             val streams = (0..2 * STATEMENT_STREAMS).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) }
             val outcomes = log.appendAll(streams)
             outcomes.take(STATEMENT_STREAMS).assert().isEqualTo((1L..STATEMENT_STREAMS).map { committed(it) })
-            outcomes.drop(STATEMENT_STREAMS).forEach { (it as AppendOutcome.Unknown).cause.assert().isSameAs(lost) }
+            outcomes.drop(STATEMENT_STREAMS).forEach {
+                it.unwritten<StorageUnavailableException>().cause.assert().isSameAs(lost)
+            }
             lent.get().assert().isEqualTo(2)
             PostgresFixture.log(1, context).head(0).assert().isEqualTo(STATEMENT_STREAMS.toLong())
         }
 
     @Test
-    fun `a group whose later chunk fails, whatever it throws, keeps the first chunk's commits, the rest unknown`(): Unit =
+    fun `a group whose later chunk fails unsent, whatever it throws, keeps the first chunk's commits`(): Unit =
         runBlocking {
-            // Not an SQLException: once a chunk was sent, a later chunk's failure of any class is not thrown either.
+            // Not an SQLException: a chunk that was not sent is so whatever kept it.
             val context = PostgresFixture.newContext()
             val defect = RuntimeException("The pool's hook failed.")
             PostgresFixture.log(1, context, listOf("order"))
@@ -113,13 +114,13 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
             val streams = (0..STATEMENT_STREAMS).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) }
             val outcomes = log.appendAll(streams)
             outcomes.take(STATEMENT_STREAMS).assert().isEqualTo((1L..STATEMENT_STREAMS).map { committed(it) })
-            (outcomes.last() as AppendOutcome.Unknown).cause.assert().isSameAs(defect)
+            outcomes.last().unwritten<RuntimeException>().assert().isSameAs(defect)
             PostgresFixture.log(1, context).head(0).assert().isEqualTo(STATEMENT_STREAMS.toLong())
         }
 
     @Test
-    fun `a group whose first chunk fails before it is sent, whatever it throws, is thrown`(): Unit = runBlocking {
-        // Nothing of the call was sent: its failure is thrown, of any class.
+    fun `a group whose first chunk fails before it is sent, whatever it throws, is unwritable`(): Unit = runBlocking {
+        // Nothing of the call was sent.
         val context = PostgresFixture.newContext()
         val defect = RuntimeException("The pool's hook failed.")
         PostgresFixture.log(1, context, listOf("order"))
@@ -127,12 +128,13 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
         val log = PostgresEventLog(source, context, 1)
         val order = AggregateType(context, "order")
         val streams = (1..3).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) }
-        // Coroutines' stack-trace recovery may throw a copy: its message is the failure's.
-        assertThrownBy<RuntimeException> { runBlocking { log.appendAll(streams) } }.hasMessage(defect.message)
+        val outcomes = log.appendAll(streams)
+        outcomes.size.assert().isEqualTo(3)
+        outcomes.forEach { it.unwritten<RuntimeException>().assert().isSameAs(defect) }
     }
 
     @Test
-    fun `a group whose statement fails while it is bound, whatever it throws, is thrown`(): Unit = runBlocking {
+    fun `a group whose statement fails while it is bound, whatever it throws, is unwritable`(): Unit = runBlocking {
         // Before it is sent: nothing of the call may be written.
         val context = PostgresFixture.newContext()
         val defect = RuntimeException("The driver's bind failed.")
@@ -141,7 +143,9 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
         }
         val order = AggregateType(context, "order")
         val streams = (1..3).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) }
-        assertThrownBy<RuntimeException> { runBlocking { log.appendAll(streams) } }.hasMessage(defect.message)
+        val outcomes = log.appendAll(streams)
+        outcomes.size.assert().isEqualTo(3)
+        outcomes.forEach { it.unwritten<RuntimeException>().assert().isSameAs(defect) }
     }
 
     @Test
@@ -529,11 +533,9 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
                 }
             } as DataSource
             val log = PostgresEventLog(unreachable, context, PARTITIONS)
-            runCatching { log.append(stream("a", 2, aggregate = type)) }.exceptionOrNull()
-                .assert().isInstanceOf(StorageUnavailableException::class.java)
+            log.append(stream("a", 2, aggregate = type)).unwritten<StorageUnavailableException>()
             val group = listOf(Append.of(stream("b", 1, aggregate = type)), Append.of(stream("c", 1, aggregate = type)))
-            runCatching { log.appendAll(group) }.exceptionOrNull()
-                .assert().isInstanceOf(StorageUnavailableException::class.java)
+            log.appendAll(group).forEach { it.unwritten<StorageUnavailableException>() }
             healthy.read(type.ref("tenant", "a")).toList().size.assert().isEqualTo(1)
         }
 

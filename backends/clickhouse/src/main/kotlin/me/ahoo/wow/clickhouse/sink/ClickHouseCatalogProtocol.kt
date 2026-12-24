@@ -56,14 +56,6 @@ object ClickHouseCatalogProtocol {
         "SELECT database FROM system.tables " +
             "WHERE name = '${ClickHouseCatalog.TABLE}' AND database IN {databases:Array(String)} ORDER BY database"
 
-    /** Optional format-1 access columns added after initial `wow_catalog` creation, projected only when present. */
-    val OPTIONAL_ACCESS_COLUMNS: List<String> = listOf(
-        ClickHouseCatalog.ACCESS_ATTRIBUTES,
-        ClickHouseCatalog.ACCESS_POLICY_MODE,
-        ClickHouseCatalog.ACCESS_POLICY_DIGEST,
-        ClickHouseCatalog.ACCESS_POLICY_RULE,
-    )
-
     private val BASE_CATALOG_COLUMNS: List<String> = listOf(
         "`database`",
         "`table`",
@@ -80,8 +72,13 @@ object ClickHouseCatalogProtocol {
         "event_revisions",
         "fingerprint",
         "columns_hash",
+        "`${ClickHouseCatalog.TABLE_COLUMNS}`",
         "access",
         ClickHouseCatalog.DECLARED_PATHS,
+        ClickHouseCatalog.ACCESS_ATTRIBUTES,
+        ClickHouseCatalog.ACCESS_POLICY_MODE,
+        ClickHouseCatalog.ACCESS_POLICY_DIGEST,
+        ClickHouseCatalog.ACCESS_POLICY_RULE,
     )
 
     /**
@@ -118,14 +115,6 @@ object ClickHouseCatalogProtocol {
     /** Quotes a ClickHouse SQL identifier with backticks. */
     fun identifier(name: String): String = ClickHouseSql.identifier(name)
 
-    /** The subset of [OPTIONAL_ACCESS_COLUMNS] present in [presentColumns], in canonical order. */
-    fun optionalColumnsOf(presentColumns: Set<String>): List<String> =
-        OPTIONAL_ACCESS_COLUMNS.filter { it in presentColumns }
-
-    /** Whether [presentColumns] contains every column in [OPTIONAL_ACCESS_COLUMNS]. */
-    fun hasAllOptionalColumns(presentColumns: Set<String>): Boolean =
-        OPTIONAL_ACCESS_COLUMNS.all { it in presentColumns }
-
     /**
      * Subquery returning the latest `wow_catalog` row per `(table, fingerprint, writer)` in [database].
      * Uses `LIMIT 1 BY` rather than `FINAL` so an older table ordered without `writer` never drops one account's row
@@ -139,8 +128,8 @@ object ClickHouseCatalogProtocol {
             "LIMIT 1 BY `table`, fingerprint, ${ClickHouseCatalog.WRITER})"
 
     /** Query reading all latest format-1 `wow_catalog` rows for `{database}` / `{table}` (by name or table UUID). */
-    fun catalogRowsSql(database: String, presentColumns: Set<String>): String {
-        val plain = (BASE_CATALOG_COLUMNS + optionalColumnsOf(presentColumns)).joinToString()
+    fun catalogRowsSql(database: String): String {
+        val plain = BASE_CATALOG_COLUMNS.joinToString()
         val lastRows = lastRowsSql(database, "$plain, format, table_uuid, written_at")
         return "SELECT $plain, ${ClickHouseCatalog.WRITER}, toString(c.table_uuid) AS table_uuid, " +
             "toString(c.written_at) AS written_at " +
@@ -148,6 +137,20 @@ object ClickHouseCatalogProtocol {
             "WHERE format = ${ClickHouseCatalog.FORMAT} AND (`table` = {table:String} OR " +
             "c.table_uuid != toUUID('$NO_UUID') AND c.table_uuid IN (SELECT uuid FROM system.tables " +
             "WHERE database = {database:String} AND name = {table:String}))"
+    }
+
+    /**
+     * Query reading all latest format-1 `wow_catalog` rows for `{database}` / `{table}` when the table's live UUID
+     * (`{table_uuid}`) has already been fetched, avoiding an inline `system.tables` subquery.
+     */
+    fun catalogRowsByUuidSql(database: String): String {
+        val plain = BASE_CATALOG_COLUMNS.joinToString()
+        val lastRows = lastRowsSql(database, "$plain, format, table_uuid, written_at")
+        return "SELECT $plain, ${ClickHouseCatalog.WRITER}, toString(c.table_uuid) AS table_uuid, " +
+            "toString(c.written_at) AS written_at " +
+            "FROM $lastRows AS c " +
+            "WHERE format = ${ClickHouseCatalog.FORMAT} AND (`table` = {table:String} OR " +
+            "(c.table_uuid != toUUID('$NO_UUID') AND c.table_uuid = toUUID({table_uuid:String})))"
     }
 
     /** Query summarizing per-table `wow_catalog` latest write timestamp and writer-row digest in [database]. */

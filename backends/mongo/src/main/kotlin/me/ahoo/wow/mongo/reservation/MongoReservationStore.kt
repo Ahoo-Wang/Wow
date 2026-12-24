@@ -24,11 +24,11 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.MongoDatabases
-import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoTimeouts
+import me.ahoo.wow.mongo.MongoVerifiedFormats
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
@@ -103,16 +103,19 @@ class MongoReservationStore(
     /** The collections whose format and indexes this store has made sure of, by aggregate type, each once. */
     private val ensured = EnsuredOnce<String, MongoCollection<Document>>()
 
+    /** Those whose format was found readable: under `ddl: none`, one that does not exist yet is not among them. */
+    private val formats = MongoVerifiedFormats(database, FORMAT, ddl)
+
     /**
      * Nothing to create up front: each aggregate type's collection is created on its first use, since the store does
      * not know the aggregate types. Kept for the host, which calls it at startup.
      */
     fun createSchema() = Unit
 
-    /** The collection of [type]'s reservations, its format claimed on first use. */
+    /** The collection of [type]'s reservations, its format claimed on first use ([MongoVerifiedFormats]). */
     private fun reservationsOf(type: AggregateType): MongoCollection<Document> = ensured.get(type.toString()) {
         val name = MongoNames.of(PREFIX, type.context, type.name)
-        MongoFormat.claim(database, name, FORMAT, ddl)
+        formats.claim(name)
         database.getCollection(name).also { collection ->
             refuseKeysAsText(collection)
             if (sharded) {
@@ -122,7 +125,7 @@ class MongoReservationStore(
                 MongoShards.checkReservations(database, collection)
             }
         }
-    }
+    }.also { formats.check(it.namespace.collectionName) }
 
     /**
      * Refuses reservations a release candidate of Wow 10 wrote, in this format's number, with their keys as text: none

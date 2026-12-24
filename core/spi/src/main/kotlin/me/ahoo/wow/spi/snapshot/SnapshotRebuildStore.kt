@@ -38,8 +38,9 @@ import me.ahoo.wow.api.annotation.WowSpi
  * removed: a [renew] between the check and the write made the structure and reset the record, which stays served. It
  * serves a removed table no more: a save, a batch's snapshots and a [rewrite] of it write nothing and answer not
  * written, [markStale] answers false, [pending] lists none and a load answers null, so a load reads the log. The record
- * keeps `removed` through every [claim] and [mark]. A store whose structures it does not manage (`ddl: none`) cannot tell, and a
- * structure emptied in place is not missing.
+ * keeps `removed` through every [claim] and [mark]. A store whose structures it does not manage (`ddl: none`) records
+ * nothing it finds missing, and its writes and loads take it as any missing structure; its queries are refused as every
+ * store's are, by the record read alone. A structure emptied in place is not missing.
  */
 @WowSpi
 interface SnapshotRebuildStore {
@@ -47,7 +48,10 @@ interface SnapshotRebuildStore {
      * Stores [snapshot], rebuilt from the log, in place of the stored one: when the store holds none
      * for its ref, or holds the same or a lower version, whatever its state revision; returns whether it was written.
      * A stored version above [snapshot]'s, written meanwhile, stays. Writing clears a stale mark of a version up to
-     * [snapshot]'s.
+     * [snapshot]'s, but for an incomplete one ([SnapshotRecord.incomplete]): its write leaves the snapshot marked stale
+     * at its version, or at a higher one it already carried, so it stays [pending] until a node that knows the missing
+     * fields rewrites it. A write that clears a mark in a step of its own clears none that another write set meanwhile
+     * with its snapshot.
      */
     suspend fun rewrite(snapshot: SnapshotRecord): Boolean
 
@@ -67,6 +71,11 @@ interface SnapshotRebuildStore {
      * mark rests on it, so a write that came before the mark is never hidden under a table marked rebuilt. A store whose
      * searches see a write only later refreshes first, whatever its own configuration: the writes may be another
      * node's, configured otherwise (Elasticsearch, whatever `refresh` its writers use).
+     *
+     * No statement of it grows with the table: a store that has to read past the snapshots that are not pending does so
+     * in statements of a bounded number of snapshots each, one after another, so none meets the store's operation
+     * timeout however large the table is. The call as a whole may take as long as the table is large, longer than a
+     * lease: a caller that holds one renews it meanwhile. Cancelled, it ends with the statement under way.
      */
     suspend fun pending(type: AggregateType, revision: Int, after: AggregateRef? = null, limit: Int): List<AggregateRef>
 

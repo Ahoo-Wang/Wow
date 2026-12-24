@@ -29,6 +29,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.AppendOutcome
 import org.bson.BsonMaximumSizeExceededException
 import org.bson.codecs.configuration.CodecConfigurationException
 
@@ -133,7 +134,8 @@ internal object MongoFailures {
 
     /**
      * Whether a write that failed with [failure] surely applied nothing, so that its caller may answer it as having
-     * written nothing: an event log's append throws only such a failure, and the kernel then compensates its command.
+     * written nothing: once its insert was sent, an event log's append answers [AppendOutcome.Unwritable] only for such
+     * a failure, and the kernel then compensates its command.
      * An allowlist: any other failure may hide an attempt that was applied (#8079). Retryable writes, the driver's
      * default, which a store takes as on since it is not told whether a client turned them off, try a failed insert
      * again, and the driver throws the last attempt's error alone, attaching the earlier ones nowhere: a retry refused

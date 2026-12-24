@@ -134,6 +134,8 @@ class Member @InternalWowApi constructor(
  * connection of a store that may be failing. A call given up on the client side is not undone on the server, which may
  * still apply its write: a lease may then show in the store that no node believes it holds. It expires on its own
  * within its TTL, as any lease left unrenewed, and another node may then acquire it.
+ *
+ * It keeps the rules every port of a [Store][me.ahoo.wow.spi.store.Store] keeps.
  */
 @WowSpi
 interface LeaseStore {
