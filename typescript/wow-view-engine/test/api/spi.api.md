@@ -198,6 +198,9 @@ interface AnalysisCapability {
 }
 
 // @public
+export function analysisCellValue(row: RecordData, alias: string): unknown;
+
+// @public
 interface AnalysisColumn {
     // (undocumented)
     alias: string;

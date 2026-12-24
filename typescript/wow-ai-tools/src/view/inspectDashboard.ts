@@ -35,7 +35,11 @@ import { projectDashboardView, withheldInAnswer } from './projectedView.js';
 import { withheldPaths } from './withheldConditions.js';
 import { safePanelTitle, safeViewTitle } from './withheldTitles.js';
 import { answerOnPanel } from './withheldBoard.js';
-import { analysisMarks } from './inspectAnalysis.js';
+import {
+  analysisMarks,
+  analysisRowShown,
+  namedAnalysisColumns,
+} from './inspectAnalysis.js';
 import { isClosedKanban, LANES_WITHHELD } from './inspectRecord.js';
 import {
   chartInsightsShown,
@@ -122,12 +126,13 @@ function summarizeLoadedPanel(
     const draft = childSnap.draft as AnalysisViewConfig;
     const analysis = childRuntime as AnalysisViewRuntime;
     const { config, withholdsAlias } = withheldInAnswer(analysis);
+    const namedColumns = namedAnalysisColumns(view, config);
     const chart = view.chart;
     const totals = view.totals
-      ? redactObjectFields(view.totals, withholdsAlias)
+      ? analysisRowShown(view.totals, namedColumns, withholdsAlias)
       : undefined;
     const overall = view.overall
-      ? redactObjectFields(view.overall, withholdsAlias)
+      ? analysisRowShown(view.overall, namedColumns, withholdsAlias)
       : undefined;
     const answer = answerOnPanel(binding, panelId, analysis);
     const marks = analysisMarks(view, withholdsAlias, answer);
@@ -170,7 +175,7 @@ function summarizeLoadedPanel(
       ...(overall ? { overall } : {}),
       topRows: view.rows
         .slice(0, MAX_PANEL_ANALYSIS_ROWS)
-        .map(row => redactObjectFields(row, withholdsAlias)),
+        .map(row => analysisRowShown(row, namedColumns, withholdsAlias)),
     });
   }
 

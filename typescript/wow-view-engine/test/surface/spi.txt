@@ -41,6 +41,7 @@ type  TextWords
 value URL_PLACEHOLDER
 value actionState
 value actionsOver
+value analysisCellValue
 value analysisScope
 value asksFirst
 value asksForWhole

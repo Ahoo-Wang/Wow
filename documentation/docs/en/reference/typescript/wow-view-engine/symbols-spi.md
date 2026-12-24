@@ -55,6 +55,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `URL_PLACEHOLDER` | const | `{{ name }}`, spaces inside the braces allowed; the name has none. | — |
 | `actionState` | function | What one action says about one record now. | — |
 | `actionsOver` | function | `list` as it is taken over the records of `runtime`: an action that needs a field is refused where the view, as it runs now, does not hand it out. | — |
+| `analysisCellValue` | function | `row[alias]` as a surface that shows it as text reads it: a null the source answered for a bucket with no records, in a metric that adds, is its known 0, as every chart reads it (`answeredEmpty`); everything else — a group key, a null the projection wrote, a metric that does not add — is the value the row holds. | — |
 | `analysisScope` | function | — | — |
 | `asksFirst` | function | Whether pressing the action at `place` opens a dialog before anything is sent: a selection always does (how many, and which will not take it), a form to fill does, and a record's own press does where the action asks first. | — |
 | `asksForWhole` | function | Reports whether `config` asks for whole-series totals or shares. | — |
