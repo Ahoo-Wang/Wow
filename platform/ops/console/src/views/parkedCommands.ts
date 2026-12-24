@@ -90,6 +90,16 @@ export function isUnknownOutcome(error: unknown): boolean {
   );
 }
 
+/** Whether `error` says itself that the command may have been carried out, or was. */
+function mayHaveBeenDone(error: unknown): boolean {
+  const { code } = error as { code?: unknown };
+  return (
+    failedAfterCommand(error) ||
+    code === FrameworkErrorCodes.COMMAND_UNKNOWN ||
+    code === FrameworkErrorCodes.WAIT_TIMEOUT
+  );
+}
+
 /**
  * What a press ends as whose `answer` says nothing of the attempt before it,
  * which may have been carried out (`settlesCommand`): an unknown outcome
@@ -116,8 +126,9 @@ function stillUnknown(answer: unknown): WowProblemError {
  * among it) sends it again under that id, which the service answers as the
  * first if that one committed, rather than as a second request. The id is
  * let go once an answer settles the command (`settlesCommand`); until then
- * each press after one that may have been carried out ends as unknown. A 429
- * keeps the id alone: nothing took that press. Another body is another
+ * each press after one that may have been carried out ends as unknown,
+ * whatever this one was answered. A 429 keeps the id alone: nothing took
+ * that press. Another body is another
  * request: the service matches a request id by command type, not by body, so
  * it would be answered as the first's duplicate.
  */
@@ -142,15 +153,16 @@ export function parkedCommands(fetcher: Fetcher): ParkedCommands {
     } catch (error) {
       const requestId = requestIdOf(error);
       const open = before?.open === true;
-      if (settlesCommand(error)) kept.delete(sameAs);
-      else if (isUnknownOutcome(error)) {
-        if (requestId !== undefined)
-          kept.set(sameAs, {
-            requestId,
-            open: open || httpStatusOf(error) !== 429,
-          });
-      } else if (open) throw stillUnknown(error);
-      throw error;
+      if (settlesCommand(error)) {
+        kept.delete(sameAs);
+        throw error;
+      }
+      if (isUnknownOutcome(error) && requestId !== undefined)
+        kept.set(sameAs, {
+          requestId,
+          open: open || httpStatusOf(error) !== 429,
+        });
+      throw open && !mayHaveBeenDone(error) ? stillUnknown(error) : error;
     }
   };
   return {

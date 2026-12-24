@@ -14,11 +14,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
+  CommandFailedError,
+  CommandRejectedError,
+  CommandResultStatus,
+  failedAfterCommand,
   FrameworkErrorCodes,
   isWowProblemError,
   requestIdOf,
   settlesCommand,
-  Stage,
+  type CommandResult,
 } from "@ahoo-wang/wow-client";
 import { MinusIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import type { BasketItem } from "@/generated/basket/eshop-basket";
@@ -54,6 +58,20 @@ import { ProblemAlert } from "@/shop/problems";
 import { useSession } from "@/shop/session";
 import { money, moneySum, useLoad, useTitle } from "@/shop/useLoad";
 import { CheckoutSteps } from "./CheckoutSteps";
+
+/**
+ * Whether `failure`, the last result of a checkout's stream, says what came of
+ * the checkout before it: the client's rule for an answer it throws, asked of
+ * a result it emits.
+ */
+function tellsOutcome(failure: CommandResult): boolean {
+  if (failure.status === CommandResultStatus.SUCCEEDED) return true;
+  const error =
+    failure.status === CommandResultStatus.REJECTED
+      ? new CommandRejectedError(failure)
+      : new CommandFailedError(failure);
+  return settlesCommand(error) || failedAfterCommand(error);
+}
 
 /** The buyer's basket: its items, their quantities, and the checkout with its progress. */
 export function BasketPage() {
@@ -151,13 +169,14 @@ export function BasketPage() {
           signal,
           requestId,
         );
-        // A stream's last result may leave the checkout before unknown too: a
-        // refusal at admission, or one that does not know the outcome itself.
+        // A stream's last result may leave the outcome unknown too: its own,
+        // or, sent again, that of the checkout before, until one settles it.
         if (
-          failure?.hop.stage === Stage.ACCEPTED ||
-          failure?.error?.code === FrameworkErrorCodes.COMMAND_UNKNOWN
+          failure &&
+          (failure.error?.code === FrameworkErrorCodes.COMMAND_UNKNOWN ||
+            (requestId !== undefined && !tellsOutcome(failure)))
         )
-          setUnknownCheckout(requestId);
+          setUnknownCheckout(requestId ?? failure.requestId);
       } catch (error) {
         if (signal.aborted) return;
         const sent = requestIdOf(error);

@@ -170,10 +170,31 @@ class UnansweredRequestsTest {
     }
 
     @Test
-    fun `an unknown outcome should end as the retry's answer when that asks for the same request id itself`() {
-        peer.reply(cut, Reply.problem(429, mapOf("code" to FrameworkCodes.COMMAND_BUSY), "0"))
+    fun `an unknown outcome should stay unknown when the retry is answered that it committed nothing itself`() {
+        // Each asks for the same request id again, and speaks of its own attempt alone.
+        val nothingCommitted = listOf(
+            Reply.problem(429, mapOf("code" to FrameworkCodes.COMMAND_BUSY), "0"),
+            Reply.problem(429, mapOf("code" to "RATE_LIMITED"), "0"),
+            Reply.problem(503, mapOf("code" to FrameworkCodes.STORAGE_UNAVAILABLE), "0"),
+            Reply.problem(409, mapOf("code" to FrameworkCodes.COMMAND_CONTENDED), "0"),
+        )
+        val unknown = Reply.problem(503, mapOf("code" to FrameworkCodes.COMMAND_UNKNOWN), "0")
+        listOf(cut, unknown).flatMap { first -> nothingCommitted.map { first to it } }.forEach { (first, reply) ->
+            peer.taken.clear()
+            peer.reply(first, reply)
+            val failure = caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
+            peer.taken.assert().hasSize(2)
+            failure.code.assert().describedAs("then %s", reply.body.decodeToString())
+                .isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+        }
+    }
+
+    @Test
+    fun `an unknown outcome should end as the retry's answer when that leaves it unknown itself`() {
+        peer.reply(cut, Reply.problem(504, mapOf("code" to FrameworkCodes.WAIT_TIMEOUT)))
         caught<WowProblemException> { runBlocking { client(attempts = 2).commands.wait(deliver()) } }
-            .code.assert().isEqualTo(FrameworkCodes.COMMAND_BUSY)
+            .code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
         peer.taken.assert().hasSize(2)
     }
 

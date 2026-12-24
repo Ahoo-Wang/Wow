@@ -429,15 +429,15 @@ internal class HttpTransport(
 
     /**
      * What a request whose last attempt [answer]ed ends as: that answer, unless an attempt before it left the outcome
-     * [open], one a retry with the same request id settles, and [answer] does not say what came of it
-     * ([PeerProblem.tellsOutcome]): then that attempt's problem, still unknown (#6806). A problem that asks for the same
-     * request id itself ends it as it is, but one of a node that did not handle it; so does a stream, read after this.
+     * [open], one a retry with the same request id settles. Then it is open until an answer says what came of it
+     * ([PeerProblem.tellsOutcome]): that attempt's problem, still unknown (#6806), also where this one says that it
+     * committed nothing itself, as of a busy node, a store out of reach or contended writers. One that leaves the
+     * outcome unknown itself ([PeerProblem.leavesUnknown]) ends it as it is, and so does a stream, read after this.
      */
     private fun <T> endOf(answer: Answer<T>, open: Answer.Problem?): Answer<T> {
         if (open?.problem?.retry != RetryAdvice.SAME_REQUEST) return answer
         val problem = (answer as? Answer.Problem)?.problem ?: return answer
-        val asksAgain = problem.retry == RetryAdvice.SAME_REQUEST && !problem.refusedBeforeHandling
-        return if (asksAgain || problem.tellsOutcome) answer else open
+        return if (problem.tellsOutcome || problem.leavesUnknown) answer else open
     }
 
     /**

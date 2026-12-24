@@ -441,6 +441,19 @@ describe("the basket", () => {
         ],
       },
     ],
+    [
+      "a stream that ends at a store out of reach",
+      "wow.storage.unavailable",
+      {
+        events: [
+          result({
+            status: CommandResultStatus.FAILED,
+            hop: CHECKOUT_TO_PAID[0].hop,
+            error: { code: "wow.storage.unavailable", message: "Not reached" },
+          }),
+        ],
+      },
+    ],
   ])("keeps the request of a lost checkout when %s answers (#10541, #10749)", async (_who, code, answer) => {
     const lost = hops(3)
       .map((event) => `event:${event.hop.stage.toLowerCase()}\ndata:${JSON.stringify(event)}\n\n`)
@@ -463,6 +476,31 @@ describe("the basket", () => {
       .map((r) => r.headers["wow-request-id"]);
     expect(ids).toHaveLength(3);
     expect(new Set(ids).size).toBe(1);
+  });
+
+  it("offers the same request after a first checkout whose stream ends unknown (#10749)", async () => {
+    const answers: ReturnType<Parameters<typeof basket>[0]>[] = [
+      {
+        events: [
+          result({
+            status: CommandResultStatus.FAILED,
+            hop: CHECKOUT_TO_PAID[0].hop,
+            requestId: "checkout-1",
+            error: { code: "wow.command.unknown", message: "Not known" },
+          }),
+        ],
+      },
+      { events: hops(15) },
+    ];
+    const { transport, received } = basket(() => answers.shift()!);
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Check out again as the same request" }),
+    );
+    expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
+    const [, again] = received.filter((r) => r.path.endsWith("checkout-basket"));
+    expect(again.headers["wow-request-id"]).toBe("checkout-1");
   });
 
   it("keeps the request of a first checkout lost before its first hop (#10541)", async () => {

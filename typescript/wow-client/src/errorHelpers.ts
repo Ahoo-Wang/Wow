@@ -402,6 +402,8 @@ export function failedAfterCommand(error: unknown): boolean {
  * done with, and the same command sent on purpose takes a new one. Only an
  * answer from where the command was handled does, as the id is looked up
  * there: one with a result at `committed`, whatever its status, a 403 too.
+ * One of these may hide a commit: under an access policy,
+ * `wow.aggregate.not-found` to a caller whose claims have changed since.
  *
  * Admission refuses a command before that: a result at `accepted` speaks of
  * this attempt alone, whatever its status and code, but for

@@ -113,6 +113,10 @@ class PeerProblem(
         get() = code == FrameworkCodes.COMMAND_REQUEST_VOIDED ||
             (retry != RetryAdvice.SAME_REQUEST && result?.status in ENDED && result?.let(::pastAdmission) == true)
 
+    /** Whether this answer says itself that what came of its command is unknown: it may have committed. */
+    internal val leavesUnknown: Boolean
+        get() = code == FrameworkCodes.COMMAND_UNKNOWN || code == FrameworkCodes.WAIT_TIMEOUT
+
     /**
      * Whether a query answered so is run again: a retry may get past it, a query repeating nothing; but a state read
      * below its minimum version, which the peer already waited for, is the caller's to wait for again

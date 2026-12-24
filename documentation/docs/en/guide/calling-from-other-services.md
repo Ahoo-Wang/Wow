@@ -88,6 +88,8 @@ A command that succeeded answers `200` with its result (`202` when its wait ends
 | `same-request` | Send it again with the same `Wow-Request-Id`, after `Retry-After` |
 | `new-request` | Send it again as a new request, after `Retry-After` |
 
+This holds for a command whose every answer arrived. After a lost answer, the answer to the retry may speak of the retry alone: only a `result` at `committed`, or `wow.command.request-voided`, says what came of the first. Until then the command may have committed, and a corrected one under a new id would do it twice: ask for the aggregate's state first ([Retry safely](./http#retry-safely)).
+
 The codes a caller meets most:
 
 | Code | Status | Means |

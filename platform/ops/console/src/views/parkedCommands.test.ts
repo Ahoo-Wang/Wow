@@ -386,13 +386,24 @@ describe("a command whose outcome is unknown (#9964)", () => {
     expect(new Set(sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID))).size).toBe(1);
   });
 
-  it("is still said as unknown when a press that nothing took comes between", async () => {
-    const answers = [LOST, ANSWERED(429, {}), REFUSED(400, "wow.command.invalid", "accepted")];
-    service(() => answers.shift()!());
+  it.each([
+    ["that nothing took", ANSWERED(429, {})],
+    [
+      "that lost to other writers",
+      ANSWERED(409, { code: "wow.command.contended", retry: "same-request" }),
+    ],
+    [
+      "that met no store",
+      ANSWERED(503, { code: "wow.storage.unavailable", retry: "same-request" }),
+    ],
+  ])("is still said as unknown by a press %s, and by the next", async (_what, answer) => {
+    const answers = [LOST, answer, REFUSED(400, "wow.command.invalid", "accepted")];
+    const sent = service(() => answers.shift()!());
     const parked = commands();
     await pressed(parked);
-    await pressed(parked);
-    expect(((await pressed(parked)) as WowProblemError).code).toBe("wow.command.unknown");
+    for (const error of [await pressed(parked), await pressed(parked)])
+      expect((error as WowProblemError).code).toBe("wow.command.unknown");
+    expect(new Set(sent.map(({ headers }) => headers.get(WowHeaders.REQUEST_ID))).size).toBe(1);
   });
 
   it("is a failure where no earlier press was left open", async () => {
