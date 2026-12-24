@@ -17,13 +17,17 @@
  * the panel; its filters are judged by the definition in force all the same.
  */
 
-import type { FieldDescriptor } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationGroupType,
+  type FieldDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 import {
   MemoryViewStore,
   ViewEngine,
   type DashboardField,
   type DashboardViewConfig,
   type DataViewDefinition,
+  type FilterTree,
 } from '@ahoo-wang/wow-view-engine';
 import { definitionInForce } from '@ahoo-wang/wow-view-engine/spi';
 import { describe, expect, it, vi } from 'vitest';
@@ -48,13 +52,17 @@ import { toolsOver } from './withheldOrdersFixture.js';
 const pii = { level: 'pii', comparable: true } as const;
 const marked = { sensitivity: { ...pii, aggregatable: true } };
 const aliases = ['buyer'];
+const formerly = { aliases: ['buyer', 'customer'] };
 /** How a source may describe the buyer. */
 const BUYER = {
   plain: describedField('buyer'),
   marked: describedField('buyer', marked),
   renamed: describedField('customer', { aliases }),
   both: describedField('customer', { ...marked, aliases }),
+  again: describedField('client', formerly),
+  againBoth: describedField('client', { ...marked, ...formerly }),
 };
+type Described = keyof typeof BUYER;
 
 /** Orders, of whose fields the definition marks the card alone. */
 function orders(more: Partial<DataViewDefinition> = {}): DataViewDefinition {
@@ -70,6 +78,13 @@ function orders(more: Partial<DataViewDefinition> = {}): DataViewDefinition {
         options: [{ value: 'A', label: 'Ada' }],
       },
     ],
+    analysis: {
+      ...base.analysis!,
+      fields: [
+        ...base.analysis!.fields,
+        { field: 'buyer', groups: [AggregationGroupType.TERMS], functions: [] },
+      ],
+    },
     ...more,
   });
 }
@@ -186,13 +201,19 @@ const WITHHELD = {
 };
 
 describe.each(PANELS)('a filter wired to a panel %s', (_whose, panel) => {
-  it.each([
-    ['marked', BUYER.marked],
-    ['renamed and marked', BUYER.both],
-  ])('is withheld once the source has %s its field', async (_how, buyer) => {
-    const { control, describeAs, said } = await opened(panel);
-    expect(await said()).toEqual({ ...SHOWN, listed: 'ok' });
-    await describeAs(buyer);
+  it.each<[Described, Described]>([
+    ['plain', 'marked'],
+    ['plain', 'both'],
+    ['renamed', 'marked'],
+    ['renamed', 'againBoth'],
+    ['both', 'marked'],
+    ['both', 'againBoth'],
+  ])('is withheld where its field was %s and is %s now', async (was, is) => {
+    const { control, describeAs, said } = await opened(panel, BUYER[was]);
+    expect(await said()).toEqual(
+      was === 'both' ? WITHHELD : { ...SHOWN, listed: 'ok' },
+    );
+    await describeAs(BUYER[is]);
     expect(await said()).toEqual(WITHHELD);
     expect(await control('remove_panel')).toMatchObject({
       code: 'forbidden',
@@ -201,19 +222,64 @@ describe.each(PANELS)('a filter wired to a panel %s', (_whose, panel) => {
     expect(await control('open_panel')).toMatchObject({ ok: true });
   });
 
-  it('is shown on once the source has given its field another name', async () => {
-    const { board, control, describeAs, engine, said } = await opened(panel);
-    await describeAs(BUYER.renamed);
+  it.each<[Described, Described]>([
+    ['plain', 'renamed'],
+    ['renamed', 'plain'],
+    ['renamed', 'again'],
+    ['both', 'plain'],
+    ['both', 'again'],
+  ])('is shown where its field was %s and is %s now', async (was, is) => {
+    const { board, control, describeAs, engine, said } = await opened(
+      panel,
+      BUYER[was],
+    );
+    await describeAs(BUYER[is]);
     expect(await said()).toMatchObject(SHOWN);
-    // What a panel runs under, and what its answer ran under, name it by either.
-    const handed = JSON.stringify(board.handOver('p0')?.scopeFilter);
-    for (const name of ['buyer', 'customer']) {
-      const scope = JSON.parse(handed.replace('buyer', name));
-      expect(withheldOnPanel(board, engine, 'p0', scope)).toEqual(new Set());
-    }
+    // What a panel runs under, and what its answer ran under, name it by any.
+    const handed = board.handOver('p0')?.filter?.children;
+    expect(handed).toHaveLength(1);
+    for (const { path, aliases } of [BUYER[was], BUYER[is]])
+      for (const field of [path, ...aliases]) {
+        const ran = {
+          op: 'and' as const,
+          children: [{ ...handed![0], field }],
+        };
+        expect(withheldOnPanel(board, engine, 'p0', ran as FilterTree)).toEqual(
+          new Set(),
+        );
+      }
+    expect(await control('open_panel')).toMatchObject({ ok: true });
     expect(await control('remove_panel')).toMatchObject({ ok: true });
   });
 });
+
+it.each<[string, Described, Described]>([
+  ['shown', 'renamed', 'plain'],
+  ['shown', 'renamed', 'again'],
+  ['withheld', 'renamed', 'marked'],
+  ['withheld', 'renamed', 'againBoth'],
+])(
+  'an answer on hand is %s where its field was %s and is %s now',
+  async (how, was, is) => {
+    // Its rows are the fixture's, which name the group so.
+    const group = { alias: 'warehouse', field: 'buyer' };
+    const config = analysisConfig({
+      groups: [{ ...group, type: AggregationGroupType.TERMS }],
+    });
+    const { call, describeAs } = await opened(
+      { owned: { definitionId: 'orders', config } },
+      BUYER[was],
+    );
+    const answer = async () =>
+      (await call('view_explore', { action: 'export_csv', panelId: 'p0' }))
+        .preview;
+    const before = await answer();
+    expect(JSON.stringify(before)).toContain('CN');
+    await describeAs(BUYER[is]);
+    if (how === 'shown') expect(await answer()).toEqual(before);
+    else expect(JSON.stringify(await answer())).not.toContain('CN');
+  },
+);
 
 describe('a wire of a board', () => {
   it('is not taken off a withheld field by another to a field renamed since', async () => {
@@ -239,6 +305,23 @@ describe('a wire of a board', () => {
     expect(await control('remove_panel')).toMatchObject({ code: 'forbidden' });
   });
 
+  it.each<[Described, object]>([
+    ['plain', SHOWN],
+    ['marked', WITHHELD],
+  ])(
+    'is judged by its field, %s once its data is registered and described again',
+    async (is, expected) => {
+      const { engine, said } = await opened(REFERRED, BUYER.renamed);
+      const describe = () => Promise.resolve(described('2', BUYER[is]));
+      engine.register({
+        definition: orders(),
+        source: testSource({ describe }),
+      });
+      await engine.open('system:orders:all');
+      expect(await said()).toMatchObject(expected);
+    },
+  );
+
   it('is read on once its data is no longer registered', async () => {
     const { control, engine, said } = await opened(REFERRED);
     engine.unregister('orders');
@@ -260,6 +343,12 @@ describe('a wire of a board', () => {
       'is wired to a field masked by access policy',
     ],
     ['renamed', 'buyer', { renamed: { buyer: 'warehouse' } }, null],
+    [
+      'that is gone, inside one the source marks',
+      'place.buyer',
+      { withheld: ['place'] },
+      'is wired to a field masked by access policy',
+    ],
   ])('to a field %s is judged by it', (_which, named, narrowing, withheld) => {
     const definition = {
       ...ordersDefinition(),

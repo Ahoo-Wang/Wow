@@ -20,6 +20,7 @@
  */
 export * from './aliases.js';
 export * from './cache.js';
+export * from './formerNames.js';
 export * from './limits.js';
 export * from './narrow.js';
 export * from './violations.js';

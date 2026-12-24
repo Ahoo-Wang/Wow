@@ -371,8 +371,8 @@ function withheldWireReason(
     definition.narrowing?.withheld?.includes(named)
   )
     return 'is wired to a sensitive field';
-  return field &&
-    (isWithheldIn(definition, field) || isPathWithheld(definition, named))
+  return (field && isWithheldIn(definition, field)) ||
+    isPathWithheld(definition, named)
     ? 'is wired to a field masked by access policy'
     : null;
 }

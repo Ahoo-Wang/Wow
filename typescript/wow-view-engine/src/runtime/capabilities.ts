@@ -36,6 +36,7 @@ import {
   DescriptorCache,
   narrowDefinition,
   sourceLimits,
+  withFormerNames,
   type Describe,
   type NarrowedDefinition,
 } from '../capabilities/index.js';
@@ -84,6 +85,11 @@ export class SourceCapabilities {
       result: NarrowedDefinition;
     }
   >();
+  /**
+   * The names each definition's fields had before (`withFormerNames`), by its
+   * id. Kept where the source is replaced: what is open still names them so.
+   */
+  private readonly formerNames = new Map<string, Map<string, string>>();
   private readonly limitsBySource = new Map<
     string,
     { version: string; limits: RuntimeLimits }
@@ -380,6 +386,9 @@ export class SourceCapabilities {
     if (held?.version === descriptor.version && held.definition === definition)
       return held.result;
     const result = narrowDefinition(definition, descriptor, this.host.kinds);
+    const former = this.formerNames.get(id) ?? new Map<string, string>();
+    this.formerNames.set(id, former);
+    result.definition = withFormerNames(definition, result.definition, former);
     this.narrowed.set(id, {
       version: descriptor.version,
       definition,
