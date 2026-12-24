@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { ToolJsonObject, ToolJsonValue } from './contract.js';
+import type { ToolJsonValue } from './contract.js';
 import { setOwnKey } from './ownKeys.js';
 import {
   credentialPairs,
@@ -156,6 +156,118 @@ export function isSensitiveFieldName(name: string): boolean {
   return splitPathSegments(name).some(isSensitiveSegmentName);
 }
 
+/** Policy controlling how {@link walkRedacted} normalizes and masks one value tree. */
+export interface RedactWalkOptions {
+  readonly keepLeafAtDepthLimit?: boolean;
+  readonly trackCycles?: boolean;
+  readonly stripPrototypeKeys?: boolean;
+  readonly omitUndefinedKeys?: boolean;
+  readonly indexArrayPaths?: boolean;
+  readonly placeholder: ToolJsonValue;
+  readonly maskValue: (entry: unknown) => ToolJsonValue;
+  readonly maskPairValue?: (entry: unknown) => ToolJsonValue;
+  readonly onRedactPath?: (segments: readonly string[]) => void;
+  readonly isKeySensitive: (
+    obj: Readonly<Record<string, unknown>>,
+    key: string,
+    entry: unknown,
+    fullSegments: readonly string[],
+    relSegments: readonly string[],
+  ) => boolean;
+  readonly isItemSensitive?: (
+    fullSegments: readonly string[],
+    relSegments: readonly string[],
+  ) => boolean;
+}
+
+function coerceLeaf(value: unknown): ToolJsonValue {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'boolean' || typeof value === 'string') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'bigint') return value.toString();
+  if (value instanceof Date)
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  return typeof value === 'symbol' ? value.toString() : null;
+}
+
+/** Single recursive masking walk under `redactValueTree`, `redactToolValue`, and `redactObjectFields`. */
+export function walkRedacted(
+  value: unknown,
+  baseSegments: readonly string[],
+  options: RedactWalkOptions,
+): ToolJsonValue {
+  const ancestors = options.trackCycles ? new Set<object>() : undefined;
+  const maskPair = options.maskPairValue ?? (() => REDACTED_VALUE);
+
+  const walk = (
+    current: unknown,
+    rel: readonly string[],
+    depth: number,
+  ): ToolJsonValue => {
+    const container =
+      Array.isArray(current) ||
+      (current !== null &&
+        typeof current === 'object' &&
+        !(current instanceof Date));
+    if (
+      depth > MAX_REDACT_DEPTH &&
+      (!options.keepLeafAtDepthLimit || container)
+    )
+      return '[depth_limit]';
+    if (typeof current === 'string') {
+      if (!holdsCredentialJson(current)) return current;
+      options.onRedactPath?.([...baseSegments, ...rel]);
+      return options.placeholder;
+    }
+    if (!container) return coerceLeaf(current);
+    if (ancestors?.has(current as object)) return '[circular]';
+    ancestors?.add(current as object);
+    try {
+      if (Array.isArray(current)) {
+        const pairs = credentialPairs(current);
+        return current.map((item: unknown, idx: number) => {
+          const nextRel = options.indexArrayPaths ? [...rel, String(idx)] : rel;
+          const full = baseSegments.length
+            ? [...baseSegments, ...nextRel]
+            : nextRel;
+          if (pairs.has(idx)) {
+            options.onRedactPath?.(full);
+            const [key, entry] = item as readonly [string, unknown];
+            return [key, maskPair(entry)];
+          }
+          if (options.isItemSensitive?.(full, nextRel)) {
+            options.onRedactPath?.(full);
+            return options.maskValue(item);
+          }
+          return walk(item, nextRel, depth + 1);
+        });
+      }
+      const obj = current as Record<string, unknown>;
+      const out: Record<string, ToolJsonValue> = {};
+      for (const [key, entry] of Object.entries(obj)) {
+        if (options.stripPrototypeKeys && PROTOTYPE_POLLUTION_KEYS.has(key))
+          continue;
+        if (options.omitUndefinedKeys && entry === undefined) continue;
+        const nextRel = [...rel, key];
+        const full = baseSegments.length
+          ? [...baseSegments, ...nextRel]
+          : nextRel;
+        if (options.isKeySensitive(obj, key, entry, full, nextRel)) {
+          options.onRedactPath?.(full);
+          setOwnKey(out, key, options.maskValue(entry));
+        } else {
+          setOwnKey(out, key, walk(entry, nextRel, depth + 1));
+        }
+      }
+      return out;
+    } finally {
+      ancestors?.delete(current as object);
+    }
+  };
+
+  return walk(value, [], 0);
+}
+
 /**
  * Internal recursive value-tree redactor shared by {@link redactSensitiveValues}
  * and form/view redaction helpers.
@@ -167,82 +279,24 @@ export function redactValueTree(
   placeholder: ToolJsonValue,
   redactedPaths: string[],
 ): ToolJsonValue {
-  const ancestors = new Set<object>();
-
   const redactEntry = (entry: unknown): ToolJsonValue =>
     entry === null || entry === '' ? null : placeholder;
-
-  const walk = (
-    current: unknown,
-    relSegments: readonly string[],
-    depth: number,
-  ): ToolJsonValue => {
-    if (depth > MAX_REDACT_DEPTH) return '[depth_limit]';
-    if (current === null || current === undefined) return null;
-    if (typeof current === 'boolean') return current;
-    if (typeof current === 'string') {
-      if (!holdsCredentialJson(current)) return current;
-      redactedPaths.push([...baseSegments, ...relSegments].join('.'));
-      return placeholder;
-    }
-    if (typeof current === 'number') {
-      return Number.isFinite(current) ? current : null;
-    }
-    if (typeof current === 'bigint') return current.toString();
-    if (current instanceof Date) {
-      return Number.isNaN(current.getTime()) ? null : current.toISOString();
-    }
-    if (typeof current !== 'object') {
-      return typeof current === 'symbol' ? current.toString() : null;
-    }
-    if (ancestors.has(current)) return '[circular]';
-
-    ancestors.add(current);
-    try {
-      if (Array.isArray(current)) {
-        const pairs = credentialPairs(current);
-        return current.map((item: unknown, idx) => {
-          const nextRel = [...relSegments, String(idx)];
-          const full = [...baseSegments, ...nextRel];
-          if (pairs.has(idx)) {
-            redactedPaths.push(full.join('.'));
-            const [key, entry] = item as readonly [string, unknown];
-            return [key, redactEntry(entry)];
-          }
-          if (isNestedPathDeclaredSensitive(full, nextRel, compiled)) {
-            redactedPaths.push(full.join('.'));
-            return redactEntry(item);
-          }
-          return walk(item, nextRel, depth + 1);
-        });
-      }
-
-      const out: Record<string, ToolJsonValue> = {};
-      for (const [key, entry] of Object.entries(
-        current as Record<string, unknown>,
-      )) {
-        if (PROTOTYPE_POLLUTION_KEYS.has(key)) continue;
-        if (entry === undefined) continue;
-        const nextRel = [...relSegments, key];
-        const full = [...baseSegments, ...nextRel];
-        if (
-          isSensitiveSegmentName(key) ||
-          holdsNamedCredential(current as Record<string, unknown>, key) ||
-          isNestedPathDeclaredSensitive(full, nextRel, compiled)
-        ) {
-          redactedPaths.push(full.join('.'));
-          out[key] = redactEntry(entry);
-          continue;
-        }
-        out[key] = walk(entry, nextRel, depth + 1);
-      }
-      return out;
-    } finally {
-      ancestors.delete(current);
-    }
-  };
-
-  return walk(value, [], 0);
+  return walkRedacted(value, baseSegments, {
+    trackCycles: true,
+    stripPrototypeKeys: true,
+    omitUndefinedKeys: true,
+    indexArrayPaths: true,
+    placeholder,
+    maskValue: redactEntry,
+    maskPairValue: redactEntry,
+    onRedactPath: segments => redactedPaths.push(segments.join('.')),
+    isKeySensitive: (obj, key, _entry, full, rel) =>
+      isSensitiveSegmentName(key) ||
+      holdsNamedCredential(obj, key) ||
+      isNestedPathDeclaredSensitive(full, rel, compiled),
+    isItemSensitive: (full, rel) =>
+      isNestedPathDeclaredSensitive(full, rel, compiled),
+  });
 }
 
 /**
@@ -274,52 +328,14 @@ export function redactToolValue(
   confidentialPaths?: ReadonlySet<string>,
   currentPath = '',
 ): ToolJsonValue {
-  const ancestors = new Set<object>();
-
-  const walk = (
-    current: ToolJsonValue,
-    path: string,
-    depth: number,
-  ): ToolJsonValue => {
-    if (depth > MAX_REDACT_DEPTH) return '[depth_limit]';
-    if (typeof current === 'string') {
-      return holdsCredentialJson(current) ? REDACTED_VALUE : current;
-    }
-    if (current === null || typeof current !== 'object') {
-      return current;
-    }
-    if (ancestors.has(current)) return '[circular]';
-
-    ancestors.add(current);
-    try {
-      if (Array.isArray(current)) {
-        const withheld = credentialPairs(current);
-        return current.map((item: ToolJsonValue, at: number) =>
-          withheld.has(at)
-            ? [(item as readonly ToolJsonValue[])[0], REDACTED_VALUE]
-            : walk(item, path, depth + 1),
-        );
-      }
-      const obj = current as ToolJsonObject;
-      const result: Record<string, ToolJsonValue> = {};
-      for (const [key, entry] of Object.entries(obj)) {
-        const childPath = path === '' ? key : `${path}.${key}`;
-        if (
-          entry !== null &&
-          (isSensitiveKey(key) ||
-            holdsNamedCredential(obj, key) ||
-            confidentialPaths?.has(childPath) === true)
-        ) {
-          setOwnKey(result, key, REDACTED_VALUE);
-        } else {
-          setOwnKey(result, key, walk(entry, childPath, depth + 1));
-        }
-      }
-      return result;
-    } finally {
-      ancestors.delete(current);
-    }
-  };
-
-  return walk(value, currentPath, 0);
+  return walkRedacted(value, currentPath === '' ? [] : [currentPath], {
+    trackCycles: true,
+    placeholder: REDACTED_VALUE,
+    maskValue: () => REDACTED_VALUE,
+    isKeySensitive: (obj, key, entry, full) =>
+      entry !== null &&
+      (isSensitiveKey(key) ||
+        holdsNamedCredential(obj, key) ||
+        confidentialPaths?.has(full.join('.')) === true),
+  });
 }
