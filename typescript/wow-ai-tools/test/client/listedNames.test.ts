@@ -443,7 +443,13 @@ describe('a model a read names is one the service lists', () => {
     );
 
     await registry.listDatasets('fetched');
-    await registry.getDescriptor('fetched', 'dataset', 'crm', 'orders_wide');
+    const ordersWide = await registry.findModel(
+      'fetched',
+      'dataset',
+      'crm',
+      'orders_wide',
+    );
+    await registry.describe('fetched', ordersWide);
     expect(
       registry.peekDescriptor('fetched', 'dataset', 'crm', 'orders_wide'),
     ).toBeDefined();
