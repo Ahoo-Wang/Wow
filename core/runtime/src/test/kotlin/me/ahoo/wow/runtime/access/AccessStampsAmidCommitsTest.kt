@@ -48,6 +48,7 @@ import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
@@ -56,6 +57,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.sink.Sink
@@ -149,11 +151,16 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
     private class Meanwhile {
         private val next = ArrayDeque<suspend () -> Unit>()
 
+        /** Whether the store does not answer. */
+        @Volatile
+        var down = false
+
         operator fun plusAssign(act: suspend () -> Unit) {
             next += act
         }
 
         suspend fun comes() {
+            if (down) throw StorageUnavailableException("The store is down.")
             next.removeFirstOrNull()?.invoke()
         }
     }
@@ -226,7 +233,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                 snapshots,
             ),
             masks = null,
-            retried = walking::stampRetried,
+            retried = { walking.stampRetried(it, index) },
         ).subscription
         private var commands = 0
 
@@ -279,9 +286,15 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
 
         /**
          * [subscription], which holds [id] back from its stream [from] on, runs and retries it: it reads the streams,
-         * then [meanwhile] comes, then it handles what it read.
+         * then [meanwhile] comes, then it handles what it read. It goes on running until [after].
          */
-        suspend fun retries(subscription: Subscription, id: String, from: Int = 1, meanwhile: suspend () -> Unit = {}) {
+        suspend fun retries(
+            subscription: Subscription,
+            id: String,
+            from: Int = 1,
+            after: suspend () -> Unit = {},
+            meanwhile: suspend () -> Unit = {},
+        ) {
             ledger.park(ParkedAggregate(subscription.id, ref(id), 0, from, "It failed.", 1)).assert().isTrue()
             val runs = SubscriptionRuntime(
                 testGroup("office"),
@@ -307,6 +320,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                 eventually { runs.retry(subscription.name, ref(id)).also { outcome = it } != RetryOutcome.NOT_HERE }
                 outcome.assert().isEqualTo(RetryOutcome.RESOLVED)
                 ledger.parked(subscription.id, ref(id)).assert().isNull()
+                after()
             } finally {
                 runs.stop()
             }
@@ -548,13 +562,40 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
     @Test
     fun `a commit that comes while a retry's streams are stamped leaves every copy with its attributes`(): Unit =
         runBlocking {
-            val service = Service()
-            repeat(2) { service.follow(service.commit("d-1", "sales", model)) }
-            service.walkedAs(model)
-            service.beforeLog += { service.follow(service.commit("d-1", "eng")) }
-            service.retries(service.sink, "d-1")
-            service.index(service.entry("d-1", 3))
-            service.holds("d-1", "sales", "sales", "sales")
+            for (behindSink in listOf(false, true)) {
+                val service = Service()
+                service.walkedBefore("d-1")
+                (if (behindSink) service.index.before else service.beforeLog) += { service.commit("d-1", "eng") }
+                service.retries(if (behindSink) service.sink else service.stamping, "d-1")
+                service.follow(service.entry("d-1", 3))
+                service.index(service.entry("d-1", 3))
+                service.holds("d-1", "sales", "sales", "sales")
+            }
+        }
+
+    @Test
+    fun `a store that is down holds back neither a retry of a subscription that does not write it nor what it follows`(): Unit =
+        runBlocking {
+            for (behindSink in listOf(false, true)) {
+                val service = Service()
+                service.walkedBefore("d-1")
+                // Another aggregate of the partition, whose second commit changes its attributes.
+                val other = (2..99).map { "d-$it" }
+                    .first { Partitioner.partitionOf(ref(it), service.log.partitions) == 0 }
+                service.commit(other, "sales")
+                service.commit(other, "eng")
+                (if (behindSink) service.beforeLog else service.index.before).down = true
+                val held = { id: String ->
+                    if (behindSink) service.index.history(ref(id)) else history(service.log, id)
+                }
+                service.retries(
+                    if (behindSink) service.sink else service.stamping,
+                    "d-1",
+                    after = { eventually { held(other) == List(2) { access("sales") } } },
+                )
+                held("d-1").assert().isEqualTo(List(2) { access("eng") })
+                service.walkSkips("d-1").assert().isFalse()
+            }
         }
 
     @Test
@@ -576,18 +617,21 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         }
 
     @Test
-    fun `a retry of wow access resolves its parking though the index refuses the aggregate, which is parked for the walk`(): Unit =
+    fun `a retry resolves its parking though the store it writes refuses the stamps, and parks the aggregate for the walk`(): Unit =
         runBlocking {
-            val service = Service()
-            service.walkedBefore("d-1")
-            service.index.before += { throw StorageRefusedException("The document is refused.") }
-            service.retries(service.stamping, "d-1")
-            service.walkSkips("d-1").assert().isTrue()
-            history(service.log, "d-1").assert().isEqualTo(List(2) { access("eng") })
-            // An operator's retry of what the walk skips stamps the index too, and resolves it.
-            service.walking.retry(ref("d-1")).assert().isTrue()
-            service.walkSkips("d-1").assert().isFalse()
-            service.holds("d-1", "eng", "eng")
+            for (behindSink in listOf(false, true)) {
+                val service = Service()
+                service.walkedBefore("d-1")
+                (if (behindSink) service.index.before else service.beforeLog) +=
+                    { throw StorageRefusedException("The stamp is refused.") }
+                service.retries(if (behindSink) service.sink else service.stamping, "d-1")
+                service.walkSkips("d-1").assert().isTrue()
+                service.holds("d-1", "sales", "sales")
+                // An operator's retry of what the walk skips stamps every copy, and resolves it.
+                service.walking.retry(ref("d-1")).assert().isTrue()
+                service.walkSkips("d-1").assert().isFalse()
+                service.holds("d-1", "eng", "eng")
+            }
         }
 
     @Test
@@ -598,28 +642,29 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             val walk = SubscriptionId("office", MaintenanceSkips.ACCESS_WALK)
             service.ledger.park(ParkedAggregate(walk, ref("d-1"), 0, 1, "Its snapshot was refused.", 1))
             service.retries(service.stamping, "d-1")
-            service.holds("d-1", "eng", "eng")
+            history(service.log, "d-1").assert().isEqualTo(List(2) { access("eng") })
             service.walkSkips("d-1").assert().isTrue()
         }
 
     @Test
-    fun `a retry writes the log only when one of its streams holds other attributes than the latest version's`(): Unit =
+    fun `a retry stamps the copy its subscription writes, once, the log only when a stream of it holds others`(): Unit =
         runBlocking {
-            for (subscription in listOf(Service::stamping, Service::sink)) {
-                val service = Service()
-                repeat(3) { service.followed("d-1", "sales") }
-                service.walkedAs(raised)
-                service.retries(subscription(service), "d-1")
-                service.logStamps.assert().isEmpty()
-                // Once more for each time the retry read on.
-                service.index.stamps.distinct().assert().containsExactly(listOf("d-1@3"))
-                service.holds("d-1", "eng", "eng", "eng")
+            val service = Service()
+            repeat(3) { service.followed("d-1", "sales") }
+            service.walkedAs(raised)
+            service.retries(service.stamping, "d-1")
+            service.logStamps.assert().isEmpty()
 
-                service.followed("d-1", "sales", model)
-                service.retries(subscription(service), "d-1")
-                service.logStamps.assert().containsExactly("d-1@4")
-                service.holds("d-1", "eng", "eng", "eng", "eng")
-            }
+            service.followed("d-1", "sales", model)
+            service.retries(service.stamping, "d-1")
+            service.logStamps.assert().containsExactly("d-1@4")
+            history(service.log, "d-1").assert().isEqualTo(List(4) { access("eng") })
+            service.index.stamps.assert().isEmpty()
+
+            service.retries(service.sink, "d-1")
+            service.logStamps.assert().hasSize(1)
+            service.index.stamps.assert().containsExactly(listOf("d-1@4"))
+            service.holds("d-1", "eng", "eng", "eng", "eng")
         }
 
     @Test

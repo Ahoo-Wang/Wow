@@ -58,12 +58,14 @@ internal class AccessWalkClaims(
     private val absent = AbsentTypes()
 
     /**
-     * The types whose walk of this node's schema (completed or in-flight, walked or not) a run or a heartbeat saw a
-     * member of another schema serve, mapped to that walk's heads: [pending] stays true from the crossing until the
-     * second walk completes, and the first run that sees none left and the crossed walk completed re-claims the walk
-     * over the new heads ([refresh], #7462).
+     * The types a run or a heartbeat saw a member of another schema serve while this node's schema's walk was recorded,
+     * completed or not, or none was known: [pending] stays true from the crossing until the second walk completes, which
+     * the first run that sees none left claims over the new heads ([refresh], #7462).
      */
-    private val crossed = ConcurrentHashMap<AggregateType, Map<Int, Long>>()
+    private val crossed = ConcurrentHashMap<AggregateType, Crossing>()
+
+    /** The [heads] of the walk that was crossed; null when this node knew of none, so it may be any it reads later. */
+    private class Crossing(val heads: Map<Int, Long>?)
 
     /** When this node's first run started; null before it. */
     private var since: TimeMark? = null
@@ -149,92 +151,65 @@ internal class AccessWalkClaims(
     }
 
     /**
-     * Reads the walk of each type, claiming it for this node's schema as the class says. Any walk of this node's schema
-     * (completed or in-flight, walked or not) is not final while a member of another schema serves the type: that node
-     * may append streams of its schema's attributes. Once a run, or a heartbeat meanwhile ([look]), has seen one, the
-     * type stays [pending] and the first run that sees none left once the crossed walk has completed re-claims the walk
-     * over the log's new heads. It rests on a node of this schema that saw the other and is still up once it is gone:
-     * every node up all the while saw it ([AccessMembership]). One that started later reads the claim of one that did:
-     * until it is [settled], it reads a completed walk too.
+     * Reads the walk of each type, claiming it for this node's schema as the class says. A walk of this node's schema,
+     * completed or not, is not final while a member of another schema serves the type: that node may append streams of
+     * its schema's attributes. Once a run, or a heartbeat meanwhile ([look]), has seen one, the type stays [pending], and
+     * the first run that sees none left claims the walk again over the log's new heads: a walk still under way stops at
+     * its next page, since the new one covers all it had left. It rests on a node of this schema that saw the other and
+     * still runs then: every node up all the while saw it ([AccessMembership]), and one that starts later reads that
+     * claim: until it is [settled], it reads a completed walk too.
      */
     suspend fun refresh() {
         val settles = (since ?: time.markNow().also { since = it }).elapsedNow() >= settling
-        var served: Set<String>? = null
-
-        // The members read once a run, if at all.
-        suspend fun mixed(type: AggregateType, schema: String): Boolean =
-            mixed(served ?: membership.served().also { served = it }, type, schema)
         schemas.forEach { (type, schema) ->
-            val walk = claimedOrRead(type, schema) ?: return@forEach
-            when {
-                mixed(type, schema) -> markCrossed(type, walk.heads)
-                walk.completed -> crossed[type]?.let { crossedHeads ->
-                    reclaim(type, schema, crossedHeads)
-                }
+            if (ownWalk(type)?.completed != true) {
+                claim(type, schema)
+            } else if (unsettled(type)) {
+                walksOf(type)?.walk(type)?.let { recorded(type, it) }
             }
         }
+        val mixed = look()
+        crossed.filterKeys { it !in mixed }.forEach { (type, crossing) -> reclaim(type, crossing) }
         if (settles) {
             settled = true
         }
     }
 
     /**
-     * Marks each type of a walk of this node's schema that a member of another one serves now, as a run does
-     * ([refresh]): at each heartbeat of the membership ([AccessMembership.keep]), so that a node that came and went
-     * while one run took long is seen all the same.
+     * Marks each type that a member of another schema serves now as crossed, unless the walk last read is another
+     * schema's, whose claim waits for its nodes; returns the types so served. A run does it ([refresh]), and each
+     * heartbeat of the membership ([AccessMembership.keep]), so that a node that came and went while one run took long is
+     * seen all the same.
      */
-    suspend fun look() {
+    suspend fun look(): Set<AggregateType> {
         // Read before the members: a walk claimed since was claimed once the last member of another schema was gone.
-        val walked = schemas.filterKeys { ownWalk(it) != null }
-        if (walked.isNotEmpty()) {
-            val served = membership.served()
-            walked.filter { (type, schema) -> mixed(served, type, schema) }.keys.forEach { type ->
-                ownWalk(type)?.let { markCrossed(type, it.heads) }
+        val walks = walks()
+        val served = if (schemas.isEmpty()) emptySet() else membership.served()
+        val mixed = schemas.filter { (type, schema) ->
+            served.any { it.startsWith("${type.name}@") && it != membership.servedOf(type, schema) }
+        }
+        mixed.forEach { (type, schema) ->
+            val walk = walks[type]
+            if ((walk == null || walk.schema == schema) && crossed.put(type, Crossing(walk?.heads)) == null) {
+                onChanged(type)
             }
         }
-    }
-
-    /** Whether one of the members, which serve [served], serves [type] under another schema than [schema]. */
-    private fun mixed(served: Set<String>, type: AggregateType, schema: String): Boolean =
-        served.any { it.startsWith("${type.name}@") && it != membership.servedOf(type, schema) }
-
-    /** This node's walk of [type] ([ownWalk]), of [schema], once this run claimed it or, until [settled], read it again. */
-    private suspend fun claimedOrRead(type: AggregateType, schema: String): AccessWalk? {
-        if (ownWalk(type)?.completed != true) {
-            claim(type, schema)
-        } else if (!settled) {
-            walksOf(type)?.walk(type)?.let { recorded(type, it) }
-        }
-        return ownWalk(type)
-    }
-
-    private fun markCrossed(type: AggregateType, heads: Map<Int, Long>) {
-        if (crossed.putIfAbsent(type, heads) == null) {
-            onChanged(type)
-        }
+        return mixed.keys
     }
 
     /**
-     * Claims the walk of [type] for [schema] again over the log's heads, while the log still records [schema]'s walk
-     * completed at [crossedHeads]; else adopts the one recorded, which another node of [schema] claimed again already.
-     * Removes [type] from [crossed] only after the store call succeeds, so a transient failure stays [pending] and
-     * retries on the next run. If zero appends occurred between the first and second walks and a second node checks
-     * after the second walk already completed, it may claim at most one bounded extra walk before clearing [crossed].
+     * Claims the walk of [type] again over the log's heads when the one this run read is still the one [crossing] is of;
+     * another was claimed since, by another node that saw the crossing, and is taken as it is. The crossing goes once
+     * the store took the claim, so a failure leaves the type [pending] and the next run claims. Nodes that find the same
+     * heads, no stream being appended since, or that knew no walk, each claim it once, within a run of one another.
      */
-    private suspend fun reclaim(type: AggregateType, schema: String, crossedHeads: Map<Int, Long>) {
-        val walks = checkNotNull(walksOf(type))
-        val recorded = walks.walk(type)
-        if (recorded != null && recorded.matchesCrossed(schema, crossedHeads)) {
-            record(type, walks, schema, expected = schema)
-        } else {
-            recorded?.let { recorded(type, it) }
+    private suspend fun reclaim(type: AggregateType, crossing: Crossing) {
+        val walk = ownWalk(type) ?: return
+        if (crossing.heads == null || crossing.heads == walk.heads) {
+            record(type, checkNotNull(walksOf(type)), walk.schema, expected = walk.schema)
         }
-        crossed.remove(type, crossedHeads)
+        crossed.remove(type, crossing)
     }
-
-    /** Whether this walk is [schema]'s, completed at [crossedHeads]. */
-    private fun AccessWalk.matchesCrossed(schema: String, crossedHeads: Map<Int, Long>): Boolean =
-        this.schema == schema && completed && heads == crossedHeads
 
     /** Reads the walk of [type], claiming it for [schema] as the class says. */
     private suspend fun claim(type: AggregateType, schema: String) {
@@ -272,6 +247,8 @@ internal class AccessWalkClaims(
             walks.walk(type)?.let { recorded(type, it) }
             return
         }
+        // The walk before it may read the same, claimed at the same frontiers and not a page on.
+        onClaimed(type)
         recorded(type, walk)
         logger.info { "The access walk of $type is claimed for the schema [$schema], up to the frontiers $heads." }
     }

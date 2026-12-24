@@ -90,7 +90,7 @@ import kotlin.time.TimeSource
  *   (a node of an earlier version still running, an import) is the follower's: [AccessStamping] stamps its aggregate
  *   when it reads it ([covers]).
  * - **Behind a parking**: what a parking of `wow.access` or of a stamping Sink holds back does not hold the walk
- *   ([AccessWalkWriters]); its retry stamps the aggregate once more ([stampRetried]).
+ *   ([AccessWalkWriters]); its retry stamps the copy that subscription writes once more ([stampRetried]).
  * - **An aggregate it cannot read**: one whose history does not replay, or whose read or stamps fail in a way no retry
  *   changes, is parked under `wow.access.walk` ([skips]) and the walk goes on; any other failure stops the run, which
  *   resumes at the cursor. A skipped aggregate's history keeps the attributes it was stamped with before, or none, and
@@ -317,8 +317,8 @@ class AccessWalking(
      * [stampCurrent], streaming [ref]'s whole history from its log under [gate], its snapshot rewritten through
      * [rewrites]; a failure of its replay is the caller's to skip when it is [skipped] ([replaying]), else thrown as it
      * is, the follower's to classify. When [targetStamps] is given (a walk page), stamps for [targets] are appended
-     * there so the page flushes them together through [AccessStamps.stampAllIn] (#8916). A catch-up, whose writes no
-     * pace bounds, writes nothing over a log whose streams all hold the attributes already.
+     * there so the page flushes them together through [AccessStamps.stampAllIn] (#8916). When [copy] is given (a retry),
+     * it alone is stamped, the log only when one of its streams holds others: no pace bounds those writes.
      */
     private suspend fun stampCurrent(
         model: AggregateModel<*>,
@@ -327,6 +327,7 @@ class AccessWalking(
         skipped: Boolean,
         rewrites: AccessSnapshots,
         targetStamps: MutableList<AccessStamp>? = null,
+        copy: AccessStamps? = null,
     ): Stamped? {
         val log = logOf(ref.type) ?: return null
         val stamps = log as? AccessStamps ?: return null
@@ -341,13 +342,15 @@ class AccessWalking(
         val access = if (skipped) replaying(ref, deriveAccess) else deriveAccess()
         val head = replayed.last.version
         onRefStamped.forEach { it(ref) }
-        val holds = cause == Cause.CATCH_UP && held.singleOrNull() == access
-        val written = if (holds) 0 else stamps.stampIn(ref, access, head, 1, head + 1, options.stampBatch)
         val stamp = AccessStamp(ref, access, head, 1, head + 1)
-        if (targetStamps != null) {
-            targetStamps += stamp
-        } else {
-            targets.stamp(stamp)
+        val written = when {
+            copy != null && copy !== log -> copy.stampAllIn(listOf(stamp), options.stampBatch)
+            copy != null && held.singleOrNull() == access -> 0
+            else -> stamps.stampIn(stamp, options.stampBatch)
+        }
+        when {
+            targetStamps != null -> targetStamps += stamp
+            copy == null -> targets.stamp(stamp)
         }
         rewrites.rewrite(ref, replayed)
         val millis = started.elapsedNow().inWholeMilliseconds
@@ -356,18 +359,19 @@ class AccessWalking(
     }
 
     /**
-     * Stamps the whole history of [ref] as [stampCurrent] does, without rewriting its snapshot, once more when a commit
-     * came meanwhile ([walkPage]): what a subscription that stamps does once a retry handled the entries a parking held
+     * Stamps the history of [ref] as [stampCurrent] does, in [copy] alone, the one a subscription that stamps writes (the
+     * log for `wow.access`, its own index for a Sink): what that does once a retry handled the entries a parking held
      * back ([Subscription.retried][me.ahoo.wow.runtime.subscription.Subscription.retried]). Its checkpoint passed them
-     * ([AccessWalkWriters]), so a walk may have stamped the history since the retry read them: every copy ends with the
-     * attributes of the latest version all the same. An aggregate whose own data fails it, a history that no longer
-     * replays or a stamp a store refuses, is parked for the walk's operator ([skips]), as the walk parks it: the
-     * entries the retry handled need neither.
+     * ([AccessWalkWriters]), so a walk may have stamped [copy] since the retry read them. A commit that comes meanwhile
+     * waits in the aggregate's lane, and is then compared with what this left. An aggregate whose own data fails it, a
+     * history that no longer replays or a stamp the store refuses, is parked for the walk's operator ([skips]), as the
+     * walk parks it: the entries the retry handled need neither.
      */
-    internal suspend fun stampRetried(ref: AggregateRef) {
+    internal suspend fun stampRetried(ref: AggregateRef, copy: AccessStamps? = logOf(ref.type) as? AccessStamps) {
         val model = models[ref.type] ?: return
         val stamp = suspend {
-            stampedLast(ref) { stampCurrent(model, ref, Cause.CATCH_UP, skipped = true, AccessSnapshots.NONE) }
+            stampCurrent(model, ref, Cause.CATCH_UP, skipped = true, AccessSnapshots.NONE, copy = copy)
+            Unit
         }
         skips?.attemptPart(ref, stamp) ?: stamp()
     }
@@ -390,7 +394,7 @@ class AccessWalking(
      */
     suspend fun enter(scope: CoroutineScope) {
         membership.heartbeat()
-        membership.keep(scope, "access walk membership of $context", claims::look)
+        membership.keep(scope, "access walk membership of $context") { claims.look() }
     }
 
     /**

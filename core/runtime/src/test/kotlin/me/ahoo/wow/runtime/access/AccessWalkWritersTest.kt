@@ -56,6 +56,7 @@ import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.sink.Sink
@@ -176,7 +177,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
         access(AccessAttribute.single<Document, String>("department", String::class.java)) { "new-${it.department}" }
     }
 
-    private suspend fun appendStamped(log: me.ahoo.wow.spi.log.EventLog, ref: AggregateRef, version: Int, dept: String) {
+    private suspend fun appendStamped(log: EventLog, ref: AggregateRef, version: Int, dept: String) {
         log.append(
             EventStreamRecord(
                 ref = ref,
@@ -540,6 +541,40 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             writers.ready(type, walk).assert().isFalse()
             checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, head)
             writers.ready(type, walk).assert().isTrue()
+        }
+
+    @Test
+    fun `a walk claimed again before its first page, at the same frontiers, waits for what was committed above them`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 1)
+            unstamped(log, listOf("d-1"), "a", "b")
+            // A sequence below them stays in flight (MongoDB, #8429).
+            val stuck = object : EventLog by log, AccessWalks by log {
+                override suspend fun frontier(partition: Int): Long = 1
+            }
+            val leases = InMemoryLeaseStore()
+            val checkpoints = InMemoryCheckpointStore()
+            suspend fun passes(position: Long) =
+                checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, position)
+            val walking = AccessWalking(
+                "office", OFFICE, "n-1", listOf(model), Kernel(stuck), { stuck }, leases, options,
+                progressOf = { LogProgress(OFFICE, log, checkpoints, InMemoryFailureLedger()) },
+                time = walkTime,
+            )
+            walking.maintain()
+            val claimed = log.walk(type)!!
+            leases.heartbeat("service", "n-0", "n-0", 1.hours, setOf("document@other"), "office#access")
+            unstamped(log, listOf("d-2"), "c")
+            walking.maintain()
+            leases.leave("service", "n-0", "office#access")
+
+            passes(2)
+            repeat(2) { walking.maintain() }
+            log.walk(type).assert().isEqualTo(claimed)
+            passes(3)
+            walking.maintain()
+            log.walk(type)!!.walked.assert().isEqualTo(2)
+            walking.pending(type).assert().isFalse()
         }
 
     @Test

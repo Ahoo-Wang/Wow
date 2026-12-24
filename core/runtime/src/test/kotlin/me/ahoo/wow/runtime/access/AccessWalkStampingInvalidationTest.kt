@@ -25,13 +25,18 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
@@ -145,6 +150,59 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
                 executeAndFollow(log, stamping, rev2, "d-1", 3, "rev2-sales")
                 history(log, "d-1").assert().containsExactly(access("sales"), access("sales"), access("sales"))
             }
+        }
+
+    @Test
+    fun `a node that started while a crossed walk ran compares a commit with what the one claimed again left`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 1)
+            val leases = InMemoryLeaseStore()
+            val group = LeaseGroup.of("service", "office")
+            val checkpoints = InMemoryCheckpointStore()
+            suspend fun passes() =
+                checkpoints.save(CheckpointGroup.of(group), AccessStamping.NAME, 0, checkNotNull(log.head(0)))
+            // A run walks a page of one aggregate, then its deadline passed.
+            val paged = object : EventLog by log, AccessWalks by log {
+                override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+                    log.aggregates(type, after, 1).also { walkTime += options.interval }
+            }
+            val (nodeA, nodeB) = listOf("n-1", "n-2").map { node ->
+                AccessWalking(
+                    "office", group, node, listOf(rev2), Kernel(log), { paged }, leases, options,
+                    time = walkTime,
+                    progressOf = { LogProgress(group, log, checkpoints, InMemoryFailureLedger()) },
+                )
+            }
+            executeAndFollow(log, rev2Stamping(log, nodeA), model, "d-1", 1, "sales")
+            unstamped(log, listOf("d-2", "d-3", "d-4"), "hr")
+            passes()
+            nodeA.maintain().assert().isTrue()
+            history(log, "d-1").assert().containsExactly(access("eng"))
+
+            // While the walk is under way, a node of the older revision commits d-1@2 as sales, and leaves.
+            leases.serving(AccessSchema.of(model))
+            nodeA.maintain().assert().isTrue()
+            val ref = type.ref("tenant", "d-1")
+            Kernel(log).execute(model, Command("c-2", "r-2", ref, Move("sales"), scope = Scope("alice")))
+            val second = log.readEntries(ref).toList().last()
+            leases.leave("service", "n-0", members)
+
+            // Node B starts, and is past its first runs before wow.access, which lags, reads d-1@2 on it.
+            nodeA.maintain()
+            nodeB.maintain()
+            walkTime += options.memberTtl
+            repeat(2) { nodeA.maintain() }
+            nodeB.maintain()
+            val stamping = rev2Stamping(log, nodeB)
+            stamping.subscription.handle(stamping.subscription.decoder.decode(second.stream, second.position, null))
+            passes()
+            repeat(6) { nodeA.maintain() }
+            history(log, "d-1").assert().containsExactly(access("eng"), access("eng"))
+
+            nodeB.maintain()
+            listOf(nodeA, nodeB).forEach { it.pending(type).assert().isFalse() }
+            executeAndFollow(log, stamping, rev2, "d-1", 3, "rev2-sales")
+            history(log, "d-1").assert().containsExactly(access("sales"), access("sales"), access("sales"))
         }
 
     @Test

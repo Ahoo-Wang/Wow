@@ -376,6 +376,20 @@ class ParkedRetryRunTest {
 
     @Test
     fun `what comes after a retry comes again once the retry read on to an entry held back meanwhile`(): Unit = runBlocking {
+        // Another worker of the partition holds x4 back behind the parking, not taken off yet.
+        comesAfterRetry { appender.append("x") }.assert().containsExactly(listOf(1, 2, 3), listOf(1, 2, 3, 4))
+    }
+
+    @Test
+    fun `what comes after a retry comes once when the retry read on and found no further entry`(): Unit = runBlocking {
+        comesAfterRetry {}.assert().containsExactly(listOf(1, 2, 3))
+    }
+
+    /**
+     * The versions of `x` handled each time a retry did what its subscription does after one, the first of which comes
+     * as [meanwhile] does and another worker says that it holds an entry back.
+     */
+    private suspend fun comesAfterRetry(meanwhile: suspend () -> Unit): List<List<Int>> {
         val after = CopyOnWriteArrayList<List<Int>>()
         val subscription = Subscription.builtIn(
             NAME,
@@ -388,8 +402,7 @@ class ParkedRetryRunTest {
             retried = { ref ->
                 after += handled.versionsOf("x")
                 if (after.size == 1) {
-                    // Another worker of the partition holds x4 back behind the parking, not taken off yet.
-                    appender.append("x")
+                    meanwhile()
                     inner.amend(ID, ref, ParkedAmendment.Hold)
                 }
             },
@@ -403,11 +416,9 @@ class ParkedRetryRunTest {
             testOptions(maxAttempts = 1),
         ).also { started += it }
         parkedFromTwo(runtime)
-
         runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
-
-        after.assert().containsExactly(listOf(1, 2, 3), listOf(1, 2, 3, 4))
         inner.parked(ID, cart("x")).assert().isNull()
+        return after
     }
 
     @Test

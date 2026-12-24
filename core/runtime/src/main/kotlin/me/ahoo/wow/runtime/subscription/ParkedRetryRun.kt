@@ -125,6 +125,9 @@ internal class ParkedRetryRun(
         /** The last entry it read. */
         private var last: SourcedEntry? = null
 
+        /** Whether it handled an entry since [ended] did what comes after them. */
+        private var owing = false
+
         /**
          * [parked], by the failure time the ledger holds it at: another once it went from there behind this worker,
          * which put it back ([WorkerParkCoordinator.putBack]) at its first revision. What the retry writes names it.
@@ -168,6 +171,7 @@ internal class ParkedRetryRun(
                 parked = writes.advance(named(), entry)
                 unrecorded = null
             }
+            owing = true
             val handled = handling.handle(entry, lane, replayed = true)
             if (handled.getOrNull()?.unrecorded == true) {
                 unrecorded = entry
@@ -177,11 +181,12 @@ internal class ParkedRetryRun(
 
         /**
          * Does what the subscription does once the entries read are handled ([Subscription.retried]), the parking still
-         * on the ledger, so a retry cut short before does it when it runs again. Its failure stops the retry at the
-         * last entry.
+         * on the ledger, so a retry cut short before does it when it runs again; nothing when a read on found no other.
+         * Its failure stops the retry at the last entry.
          */
         suspend fun ended(): RetryStopped? {
-            val entry = last ?: return null
+            val entry = last?.takeIf { owing } ?: return null
+            owing = false
             val failure = handling.afterRetry(entry, lane).exceptionOrNull() ?: return null
             return RetryStopped(entry, failure, source.sourcePosition(entry))
         }

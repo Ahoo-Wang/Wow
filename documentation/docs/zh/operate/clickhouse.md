@@ -585,7 +585,7 @@ ClickHouse 无法连接或不能写入时（连接被拒绝或超时、存活副
 
 Sink 是一个有自己检查点的订阅，所以数仓从来不是任何东西唯一的副本：Sink 的新一代从日志开头把它重新填满。
 
-1. 等到该 Sink 所写的聚合类型没有一个的 `wow.access.walk.pending` 为 `1`。等不了时，先停下所有节点，在第 4 步把它们全部启动，不要滚动重启（[访问属性](./replay#access-attributes)）。
+1. 等到该 Sink 所写的聚合类型没有一个的 `wow.access.walk.pending` 为 `1`。等不了时，先停下所有节点，在第 4 步把它们全部启动，不要滚动重启；最早在最后一个其他访问模式的节点停下一分钟之后（[访问属性](./replay#access-attributes)）。
 2. 删掉要重新填充的聚合类型的 Sink 表与视图（[表](#the-tables)），或者 Sink 的整个数据库。
 3. 把 `wow.clickhouse.sink.generation` 调到高于每一个运行过的代数：加一，默认 2。
 4. 滚动重启节点。

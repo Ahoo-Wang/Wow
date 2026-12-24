@@ -25,6 +25,7 @@ import me.ahoo.wow.runtime.snapshot.LruMap
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -124,7 +125,8 @@ class AccessStampOptions @InternalWowApi constructor(
  *   passes over its streams up to that version.
  * - **A retry**: once one handled what a parking held back, the aggregate's whole history is read, and stamped with the
  *   attributes of its current state where a stream holds others ([AccessWalking.stampRetried]): the retry read those
- *   streams before a walk may have stamped them.
+ *   streams before a walk may have stamped them. It stamps the log alone, as this subscription does: a Sink's index is
+ *   its own retry's.
  * - **Run as [FunctionKind.SYSTEM]**, as every built-in subscription is: its name, `wow.access`, says which one.
  */
 @InternalWowApi
@@ -190,7 +192,7 @@ class AccessStamping(
                 ?: kernel.streamAt(ref, version - 1)?.access
             if (before != access) {
                 val started = time.markNow()
-                val written = stamps.stampIn(ref, access, version, 1, version, options.stampBatch)
+                val written = stamps.stampIn(AccessStamp(ref, access, version, 1, version), options.stampBatch)
                 val millis = started.elapsedNow().inWholeMilliseconds
                 observer.observed(ObservedEvent.AccessStamped(ref.type, Cause.CHANGE, written, millis))
                 logger.debug { "Stamped the access attributes of $ref@$version over $written streams before it." }

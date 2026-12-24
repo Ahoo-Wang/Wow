@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.access
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.TestScope
@@ -32,6 +33,7 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.clockOf
+import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.log.EventLog
@@ -280,42 +282,97 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
         }
 
     @Test
-    fun `a look at the members that answers after the last node of another schema was gone starts no second walk`() =
+    fun `a look at the members that answers after the last node of another schema was gone starts no further walk`() =
         runTest(timeout = 1.minutes) {
-            val inner = leases()
-            // The members as they were 8 s before, once it is set.
-            var late = false
-            val leases = object : LeaseStore by inner {
-                override suspend fun members(service: String, membership: String): List<Member> {
-                    val members = inner.members(service, membership)
-                    if (late) {
-                        late = false
-                        delay(8.seconds)
+            // Whether the node that looks completed its own schema's walk before the other came, or is to claim it.
+            for (walked in listOf(false, true)) {
+                val inner = leases()
+                // The members as they were 8 s before, once it is set.
+                var late = false
+                val leases = object : LeaseStore by inner {
+                    override suspend fun members(service: String, membership: String): List<Member> {
+                        val members = inner.members(service, membership)
+                        if (late) {
+                            late = false
+                            delay(8.seconds)
+                        }
+                        return members
                     }
-                    return members
                 }
+                val log = InMemoryEventLog()
+                var claims = 0
+                val counted = object : EventLog by log, AccessWalks by log {
+                    override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean =
+                        log.claim(type, walk, expected).also { claims++ }
+                }
+                commit(log, model, 1, "sales")
+                val later = node(counted, swapped, "n-2", leases)
+                later.enter(backgroundScope)
+                val earlier = node(log, model, "n-1", leases)
+                (if (walked) later else earlier).maintain()
+                delay(1.seconds)
+                earlier.enter(backgroundScope)
+                commit(log, model, 2, "sales")
+                earlier.stop()
+                later.maintain()
+                // n-1 is a member until 31 s, and n-2 looks at 30 s.
+                delay(28.seconds)
+                late = true
+                delay(6.seconds)
+                late = false
+                claims = 0
+                later.maintain()
+                delay(4.seconds)
+                repeat(2) { later.maintain() }
+                claims.assert().describedAs("walked before: $walked").isEqualTo(1)
+                later.pending(type).assert().isFalse()
+                history(log, "d-1").assert().containsExactly(access("eng"), access("eng"))
+                later.stop()
             }
+        }
+
+    @Test
+    fun `a node that saw one of another schema before its first run claims the walk it then reads again`() =
+        runTest(timeout = 1.minutes) {
+            val leases = leases()
             val log = InMemoryEventLog()
-            unstamped(log, listOf("d-1"), "sales")
+            commit(log, swapped, 1, "sales")
+            node(log, swapped, "n-1", leases).maintain()
+            history(log, "d-1").assert().containsExactly(access("eng"))
+            val earlier = node(log, model, "n-0", leases)
+            earlier.enter(backgroundScope)
+            commit(log, model, 2, "sales")
+            earlier.stop()
+            // It joins for longer than n-0 stays a member.
             val later = node(log, swapped, "n-2", leases)
             later.enter(backgroundScope)
-            val earlier = node(log, model, "n-1", leases)
-            earlier.maintain()
-            delay(1.seconds)
-            earlier.enter(backgroundScope)
-            earlier.stop()
+            delay(defaults.memberTtl + 1.seconds)
+            leases.nodes().assert().containsExactly("n-2")
             later.maintain()
-            log.walk(type)!!.schema.assert().isEqualTo(AccessSchema.of(model))
-            // n-1 is a member until 31 s, and n-2 looks at 30 s.
-            delay(28.seconds)
-            late = true
-            delay(6.seconds)
-            late = false
-            later.maintain()
-            delay(4.seconds)
-            log.walk(type)!!.schema.assert().isEqualTo(AccessSchema.of(swapped))
             later.pending(type).assert().isFalse()
+            history(log, "d-1").assert().containsExactly(access("eng"), access("eng"))
             later.stop()
+        }
+
+    @Test
+    fun `a look at the members that is not answered holds back no heartbeat, so the node stays a member`() =
+        runTest(timeout = 1.minutes) {
+            val inner = leases()
+            val leases = HookedLeases(
+                object : LeaseStore by inner {
+                    override suspend fun members(service: String, membership: String): List<Member> =
+                        awaitCancellation()
+                },
+            )
+            val walking = node(InMemoryEventLog(), model, "n-1", leases)
+            walking.enter(backgroundScope)
+            repeat(9) {
+                delay(defaults.memberTtl / 3)
+                inner.nodes().assert().containsExactly("n-1")
+            }
+            delay(1.seconds)
+            leases.heartbeats.get().assert().isEqualTo(10)
+            walking.stop()
         }
 
     @Test

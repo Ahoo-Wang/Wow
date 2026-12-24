@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.access
 
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.spi.access.AccessStamp
@@ -91,21 +90,8 @@ suspend fun AccessStamps.stampAllIn(stamps: List<AccessStamp>, batch: Int): Int 
     return written
 }
 
-/** Stamps [access] as of [asOf] over the streams of [ref] from [from] until [until], at most [batch] in each stamp. */
-internal suspend fun AccessStamps.stampIn(
-    ref: AggregateRef,
-    access: Map<String, Any?>,
-    asOf: Int,
-    from: Int,
-    until: Int,
-    batch: Int,
-): Int {
-    var start = from
-    var written = 0
-    while (start < until) {
-        val end = minOf(start + batch, until)
-        written += stamp(ref, access, asOf, start, end)
-        start = end
+/** Writes [stamp], at most [batch] of its streams in each write; returns the streams stamped. */
+internal suspend fun AccessStamps.stampIn(stamp: AccessStamp, batch: Int): Int =
+    (stamp.from until stamp.until step batch).sumOf { from ->
+        stamp(stamp.ref, stamp.access, stamp.asOf, from, minOf(from + batch, stamp.until))
     }
-    return written
-}

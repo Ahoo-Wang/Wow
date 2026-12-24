@@ -81,26 +81,21 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         }
 
     @Test
-    fun `an in-flight walk crossed before completion stays pending after finishing and triggers a second walk`(): Unit =
+    fun `an in-flight walk that was crossed is claimed again once the older node left, and nodes that start then finish it`(): Unit =
         runBlocking {
             val log = InMemoryEventLog()
             val leases = InMemoryLeaseStore()
             val time = TestTimeSource()
-            unstamped(log, listOf("d-1", "d-2"), "sales")
-            var expireAfterPage = true
+            unstamped(log, listOf("d-1", "d-2", "d-3"), "sales")
+            // A run walks a page of one aggregate, then its deadline passed.
             val stepping = object : EventLog by log, AccessWalks by log {
-                override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage {
-                    val page = log.aggregates(type, after, limit)
-                    if (expireAfterPage) {
-                        time += 2.seconds
-                    }
-                    return page
-                }
+                override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+                    log.aggregates(type, after, limit).also { time += 2.seconds }
             }
-            val walking = AccessWalking(
+            fun node(id: String) = AccessWalking(
                 "office",
                 LeaseGroup.of("service", "office"),
-                "n-1",
+                id,
                 listOf(model),
                 Kernel(stepping),
                 { stepping },
@@ -110,31 +105,40 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 time = time,
             )
 
-            // First run claims W1 and walks 1 of 2 aggregates before its deadline passes.
-            walking.maintain().assert().isTrue()
-            log.walk(type)!!.completed.assert().isFalse()
-            walking.pending(type).assert().isTrue()
+            val staying = node("n-1")
+            staying.maintain().assert().isTrue()
+            val crossed = log.walk(type)!!
 
-            // While W1 is in-flight, an older node joins, appends d-3 past W1's heads, is observed, and leaves.
+            // While the walk is under way, an older node joins, appends an aggregate it has passed, is seen, and leaves.
             leases.olderNode()
-            unstamped(log, listOf("d-3"), "hr")
-            walking.maintain().assert().isTrue()
+            unstamped(log, listOf("d-0"), "hr")
+            staying.maintain().assert().isTrue()
             leases.leave("service", "n-0", members)
+            log.walk(type)!!.let {
+                it.heads.assert().isEqualTo(crossed.heads)
+                it.completed.assert().isFalse()
+            }
 
-            // W1 finishes its final page; pending() must STAY true (zero blink to false) because W1 was crossed.
-            expireAfterPage = false
-            walking.maintain().assert().isFalse()
-            log.walk(type)!!.completed.assert().isTrue()
-            walking.pending(type).assert().isTrue()
+            // The next run claims it again, over the heads by now, with an aggregate of the first left to walk.
+            staying.maintain().assert().isTrue()
+            log.walk(type)!!.let {
+                it.schema.assert().isEqualTo(schema)
+                it.heads.assert().isNotEqualTo(crossed.heads)
+                it.walked.assert().isEqualTo(1L)
+                it.completed.assert().isFalse()
+            }
+            staying.pending(type).assert().isTrue()
 
-            // Next run sees W1 completed with no older node left, re-claims W2 over new heads, and stamps d-3.
-            walking.maintain().assert().isFalse()
-            walking.pending(type).assert().isFalse()
+            // The node that saw the older one is replaced: its successor finishes the walk the log records.
+            staying.stop()
+            val successor = node("n-2")
+            repeat(4) { successor.maintain() }
+            successor.pending(type).assert().isFalse()
             log.walk(type)!!.let {
                 it.completed.assert().isTrue()
-                it.walked.assert().isEqualTo(3L)
+                it.walked.assert().isEqualTo(4L)
             }
-            history(log, "d-3").assert().containsExactly(access("hr"))
+            history(log, "d-0").assert().containsExactly(access("hr"))
         }
 
     @Test
@@ -157,10 +161,13 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 time = walkTime,
             )
 
-            first.maintain().assert().isFalse()
-            second.maintain().assert().isFalse()
-            first.pending(type).assert().isFalse()
-            second.pending(type).assert().isFalse()
+            repeat(2) {
+                first.maintain().assert().isFalse()
+                second.maintain().assert().isFalse()
+                walkTime += options.memberTtl
+            }
+            first.unsettled(type).assert().isFalse()
+            second.unsettled(type).assert().isFalse()
             stampedCount().assert().isEqualTo(2)
 
             leases.olderNode()
