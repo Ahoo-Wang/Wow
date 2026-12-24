@@ -339,6 +339,7 @@ export class PanelPresses {
       reference.fields,
       this.host.kinds,
     );
+    if (conditions === null) return null;
     const handed = this.host.handOver(panelId);
     const own = kept(handed?.filter ?? null, carries);
     const lost = uncarried(handed?.scopeFilter ?? null, carries);

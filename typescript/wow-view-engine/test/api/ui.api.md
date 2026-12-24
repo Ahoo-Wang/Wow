@@ -4482,6 +4482,7 @@ interface FieldDefinition {
     kind: FieldKindId;
     // (undocumented)
     label: string;
+    list?: boolean;
     name: string;
     numberFormat?: NumberFormat;
     numeric?: FieldNumeric;
