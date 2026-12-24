@@ -201,17 +201,31 @@ class PostgresCheckpointStore(
      * statement only moves a position forward.
      */
     override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+        saveAllWhile(group, checkpoints) { true }
+    }
+
+    /**
+     * [saveAll] while [holds], asked first in the transaction of each attempt; when it does not, nothing is written,
+     * and it returns false.
+     */
+    internal suspend fun saveAllWhile(
+        group: CheckpointGroup,
+        checkpoints: List<Checkpoint>,
+        holds: (Connection) -> Boolean,
+    ): Boolean {
         if (checkpoints.isEmpty()) {
-            return
+            return true
         }
-        dispatcher.jdbc {
+        return dispatcher.jdbc {
             var attempt = 1
-            while (true) {
+            var saved: Boolean? = null
+            while (saved == null) {
                 try {
-                    dataSource.autoCommitted { connection ->
-                        inTransaction(connection) { bound -> saveBatch(bound, group, checkpoints) }
+                    saved = dataSource.autoCommitted { connection ->
+                        inTransaction(connection) { bound ->
+                            holds(bound).also { if (it) saveBatch(bound, group, checkpoints) }
+                        }
                     }
-                    break
                 } catch (failure: SQLException) {
                     // The deadlock's victim: rolled back whole, saved again; any other failure is the caller's.
                     if (failure.sqlState != PostgresSchema.DEADLOCK_DETECTED || attempt >= DEADLOCK_ATTEMPTS) {
@@ -221,6 +235,7 @@ class PostgresCheckpointStore(
                     attempt++
                 }
             }
+            saved
         }
     }
 

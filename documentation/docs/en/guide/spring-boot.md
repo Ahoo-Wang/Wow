@@ -115,7 +115,7 @@ With `auto` and neither bean, the node refuses to start, unless a development pr
 
 A service whose aggregates keep their data in different stores names store instances under `wow.stores.<name>` (each with its `type`, such as `postgres`, `mongo`, `elasticsearch` or `memory`, and the bean it runs on) and places each aggregate type's log and snapshots on them: `wow.log.store`, `wow.snapshot.store`, and per type `wow.aggregates.[<context>.<aggregate>].log.store` and `.snapshot.store`. A type whose `query.snapshot.store` names another store keeps a copy of its snapshots there for its queries. [PostgreSQL](../operate/postgresql) shows a layout. A type whose `query.events.store` names an Elasticsearch store has its events indexed there by a sink the host starts by itself ([Elasticsearch](../operate/elasticsearch#store-combinations)). [Choose the Stores](../operate/choosing-storage) says which store to use for what: MongoDB by default, and a search copy on Elasticsearch beside it.
 
-`wow.ddl` decides whether the stores create their tables, collections and indexes (`auto`, the default), only check them (`validate`), or neither (`none`).
+`wow.ddl` decides whether the stores create their tables, collections and indexes (`auto`, the default), only check them (`validate`), or neither (`none`). Even under `none` a store refuses a recorded format it cannot read, and a PostgreSQL store with [covered snapshots](../operate/postgresql#covered-snapshots) refuses to start without a usable `wow_database_life`.
 
 ## Beans the application gives
 

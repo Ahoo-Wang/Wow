@@ -49,6 +49,12 @@ internal class Running(
      */
     val stopping = ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
 
+    /**
+     * The partitions [PartitionRestarts] took out of the run to start them again, until each is read again: a stop of
+     * one meanwhile takes it off, and its restart then opens nothing.
+     */
+    val restarting = ConcurrentHashMap<Int, PartitionRestart>()
+
     /** Per partition, the subscriptions that had read it when the runtime started ([WorkerStarts.joinedSubscriptions]). */
     var joined: Map<Int, Set<String>> = emptyMap()
 
@@ -59,14 +65,19 @@ internal class Running(
     val startHeads = ConcurrentHashMap<Int, Long>()
 }
 
+/** A restart of a partition under way: the [job] it runs in, and whether its starts fail ([failures]). */
+internal class PartitionRestart(val job: Job, val failures: ReadFailures)
+
 /**
  * One partition being read: its shared tail and catch-up reads, and its subscriptions' lanes, stopped together.
- * Its reads wait for [reads], when given ([SubscriptionRuntime.startPartition]).
+ * Its reads wait for [reads], when given ([SubscriptionRuntime.startPartition]). It started under the store's crash-life
+ * [life], read before its checkpoints were; null where the checkpoints cover no snapshot ([CheckpointFlush]).
  */
 internal class PartitionRun(
     val partition: Int,
     run: Running,
-    reads: Job?,
+    val reads: Job?,
+    val life: String?,
     source: EntrySource,
     options: SubscriptionOptions,
     catchUps: Semaphore?,

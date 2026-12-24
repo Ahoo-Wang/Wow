@@ -216,3 +216,11 @@ CREATE TABLE IF NOT EXISTS wow_lease_member (
     CONSTRAINT "wow_lease_member__pkey" PRIMARY KEY (service, membership, node)
 );
 
+-- == database_life ==
+CREATE UNLOGGED TABLE IF NOT EXISTS wow_database_life (
+    id integer NOT NULL,
+    life text COLLATE "C" NOT NULL,
+    CONSTRAINT "wow_database_life__pkey" PRIMARY KEY (id),
+    CONSTRAINT "wow_database_life__one" CHECK (id = 1)
+);
+

@@ -49,11 +49,24 @@ internal class CheckpointSaves(
     private var savedCheckpoint = Checkpoint.of(subscription.name, partition, checkpoint, leaderEpoch)
 
     /**
-     * The watermark when it moved since the last save (higher position, or a new/higher leader epoch at the same
-     * position), else null: what the runtime's saves store, periodic or on a stop, several workers at once
-     * ([CheckpointStore.saveAll]), then report with [saved].
+     * Whether the store refused the watermark: what it covers may be lost ([CheckpointFlush]). The worker's checkpoint
+     * is saved no more, and its partition starts again from the stored one.
      */
-    fun unsaved(): Checkpoint? = Checkpoint.advance(savedCheckpoint, watermark())
+    @Volatile
+    var refused = false
+        private set
+
+    /**
+     * The watermark when it moved since the last save (higher position, or a new/higher leader epoch at the same
+     * position), else null, as once [refused]: what the runtime's saves store, periodic or on a stop, several workers
+     * at once ([CheckpointStore.saveAll]), then report with [saved] or [refuse].
+     */
+    fun unsaved(): Checkpoint? = if (refused) null else Checkpoint.advance(savedCheckpoint, watermark())
+
+    /** Records that the store refused [unsaved], and would refuse any later one: see [refused]. */
+    fun refuse() {
+        refused = true
+    }
 
     /** Records that [checkpoint], from [unsaved], is stored. */
     suspend fun saved(checkpoint: Checkpoint) = lock.withLock {

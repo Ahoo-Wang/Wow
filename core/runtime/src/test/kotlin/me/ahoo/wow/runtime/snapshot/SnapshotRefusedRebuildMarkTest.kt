@@ -43,6 +43,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.hours
 
@@ -194,6 +195,54 @@ class SnapshotRefusedRebuildMarkTest {
             refused.await().exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
         }
     }
+
+    @Test
+    fun `a save alone in a batch is saved by itself, each ends as its own, and a refused one marks the rebuild`(): Unit =
+        runBlocking {
+            val memory = InMemorySnapshotStore()
+            memory.claim(type, revision = 2, fill = SnapshotFill.SUBSCRIPTION)
+            memory.mark(type, revision = 2, rebuilding = false)
+            memory.save(snapshot("parked", version = 1, revision = 2)).assert().isTrue()
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val calls = CopyOnWriteArrayList<String>()
+            val store = object : SnapshotStore by memory {
+                override suspend fun save(snapshot: SnapshotRecord): Boolean {
+                    calls += "save ${snapshot.ref.id}"
+                    return memory.save(snapshot)
+                }
+
+                override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
+                    calls += "saveAll ${snapshots.map { it.ref.id }}"
+                    if (entered.complete(Unit)) release.await()
+                    return memory.saveAll(snapshots)
+                }
+            }
+            val writes = SnapshotWrites(store, maxBatch = 8, committers = 1)
+            coroutineScope {
+                // The one writer is held in its first call, so the next three wait together and are one batch.
+                val blocker = async(Dispatchers.Default) { writes.save(snapshot("blocker", 1, 2)) }
+                entered.await()
+                val before = async(Dispatchers.Default) { writes.save(snapshot("before", 1, 2)) }
+                eventually { writes.waiting == 1 }
+                val parked = async(Dispatchers.Default) { writes.save(snapshot("parked", 2, 1), alone = true) }
+                eventually { writes.waiting == 2 }
+                val after = async(Dispatchers.Default) { writes.save(snapshot("after", 1, 2)) }
+                eventually { writes.waiting == 3 }
+                release.complete(Unit)
+                blocker.await().assert().isTrue()
+                before.await().assert().isTrue()
+                parked.await().assert().isFalse()
+                after.await().assert().isTrue()
+            }
+            calls.assert().containsExactly("saveAll [blocker]", "saveAll [before, after]", "save parked")
+            memory.table(type)!!.rebuilding.assert().isTrue()
+
+            // A batch of saves alone makes no call for the others.
+            calls.clear()
+            writes.save(snapshot("single", 1, 2), alone = true).assert().isTrue()
+            calls.assert().containsExactly("save single")
+        }
 
     @Test
     fun `same-revision refusals, removed tables, and stores without rebuilds do not mark rebuilding`(): Unit =

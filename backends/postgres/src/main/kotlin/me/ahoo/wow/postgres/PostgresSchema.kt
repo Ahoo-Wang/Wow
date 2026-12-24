@@ -88,7 +88,7 @@ object PostgresSchema {
     )
 
     private val CREATE_TABLE =
-        Regex("""^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)""", RegexOption.IGNORE_CASE)
+        Regex("""^\s*CREATE\s+(?:UNLOGGED\s+)?TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)""", RegexOption.IGNORE_CASE)
     private const val NAME = """("[^"]+"|[\w.]+)"""
     private val CREATE_INDEX = Regex(
         """^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?IF\s+NOT\s+EXISTS\s+$NAME\s+ON\s+$NAME""",
@@ -116,8 +116,8 @@ object PostgresSchema {
     internal fun describeKind(relkind: String): String = KIND_LABELS[relkind] ?: "a relation of kind '$relkind'"
 
     /**
-     * What [statement] makes. Only the idempotent forms the stores write are known: `CREATE TABLE IF NOT EXISTS`,
-     * `CREATE [UNIQUE] INDEX [CONCURRENTLY] IF NOT EXISTS … ON` and `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, the
+     * What [statement] makes. Only the idempotent forms the stores write are known: `CREATE [UNLOGGED] TABLE IF NOT
+     * EXISTS`, `CREATE [UNIQUE] INDEX [CONCURRENTLY] IF NOT EXISTS … ON` and `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, the
      * form of a column added within a format: a table of the format made before it lacks it, which `auto` adds and
      * `validate` refuses, naming the statement.
      */

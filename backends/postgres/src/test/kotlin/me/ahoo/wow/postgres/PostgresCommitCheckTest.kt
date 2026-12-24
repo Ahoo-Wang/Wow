@@ -26,7 +26,10 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.spi.store.CoveredSnapshots
 import me.ahoo.wow.spi.store.StoreConfig
+import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -323,6 +326,12 @@ class PostgresCommitCheckTest {
             it.createSchemas()
         }
         refuses("reservations") { it.reservations.find(scope, scope.digestOf("ORD-1")) }
+        // Without the checkpoints opened as a port: what covers snapshots is a checkpoint all the same (#10968).
+        val covering = { store: PostgresStore -> store.facet(CoveredSnapshots::class.java)!!.cover("shop") }
+        refuses("the life of covering checkpoints") { covering(it).life() }
+        refuses("covering checkpoints") {
+            covering(it).saveAll("life", CheckpointGroup.of(group), listOf(Checkpoint.of("wow.snapshot", 0, 1)))
+        }
 
         val pool = Pool(commit = "off", source = "user")
         val store = storeOver(pool)

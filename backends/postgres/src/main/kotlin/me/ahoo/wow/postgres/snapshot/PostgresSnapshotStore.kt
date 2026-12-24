@@ -215,11 +215,11 @@ class PostgresSnapshotStore(
      * snapshots go to all on this one store ([me.ahoo.wow.spi.store.CoveredSnapshots]). Then the snapshots are its log
      * folded, and the subscription saves the checkpoint covering them, which waits for its own flush, only after they
      * are written. The WAL being written in order, that flush carries them, as any append's does, or the WAL writer's
-     * after `wal_writer_delay`. A crash of PostgreSQL loses at most the snapshots after the last durable checkpoint,
-     * which the subscription then takes again and writes again; meanwhile a load replays more of the log. Waiting for
-     * the flush there too doubled a command's WAL flushes, its append's and its snapshot's. PostgreSQL flushes one at a
-     * time, so on a disk whose flushes take half a millisecond a node at a thousand commands a second spent more than a
-     * second of flushing a second, and its commits queued.
+     * after `wal_writer_delay`. Waiting for the flush there too doubled a command's WAL flushes, its append's and its
+     * snapshot's. PostgreSQL flushes one at a time, so on a disk whose flushes take half a millisecond a node at a
+     * thousand commands a second spent more than a second of flushing a second, and its commits queued. A crash loses
+     * at most the snapshots past the last durable checkpoint; the subscription writes them again, on a node that lives
+     * on too ([me.ahoo.wow.postgres.subscription.PostgresDatabaseLife]). Meanwhile a load replays more of the log.
      *
      * A store not covered commits as any write, waiting for its flush. A checkpoint durable elsewhere, in another
      * database or backend, would otherwise cover snapshots this one could lose with nothing to write them again, and
