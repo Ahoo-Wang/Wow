@@ -524,6 +524,53 @@ describe('defineView', () => {
     ]);
   });
 
+  it('drops host operators on a path the snapshot marks not comparable (#9904)', () => {
+    const definition = define({
+      fields: {
+        secret: {
+          label: 'Secret',
+          operators: [FilterOperator.EQ, FilterOperator.IN],
+        },
+      },
+    });
+    expect(definition.fields[0].operators).toEqual([]);
+    expect(definition.described?.findings).toEqual([
+      expect.objectContaining({
+        code: 'definition.field.operator-wider',
+        params: { field: 'secret', operator: FilterOperator.EQ },
+        severity: 'warning',
+      }),
+      expect.objectContaining({
+        code: 'definition.field.operator-wider',
+        params: { field: 'secret', operator: FilterOperator.IN },
+        severity: 'warning',
+      }),
+    ]);
+
+    // Even if a snapshot erroneously lists operators alongside comparable: false.
+    const inconsistent = descriptor();
+    inconsistent.fields = inconsistent.fields.map(field =>
+      field.path === 'secret'
+        ? { ...field, filter: { operators: [ComparisonOperator.EQ] as never } }
+        : field,
+    );
+    const stripped = defineView(inconsistent, {
+      id: 'orders',
+      source: 'orders',
+      title: 'Orders',
+      fields: {
+        secret: { label: 'Secret', operators: [FilterOperator.EQ] },
+      },
+    });
+    expect(stripped.fields[0].operators).toEqual([]);
+    expect(stripped.described?.findings).toContainEqual(
+      expect.objectContaining({
+        code: 'definition.field.operator-wider',
+        params: { field: 'secret', operator: FilterOperator.EQ },
+      }),
+    );
+  });
+
   it('leaves out a path the descriptor lacks, and says so', () => {
     const definition = define({ fields: { id: 'Order', gone: 'Gone' } });
     expect(definition.fields.map(field => field.name)).toEqual(['id']);

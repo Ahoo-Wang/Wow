@@ -28,12 +28,10 @@ import type { TextResolver } from '../model/index.js';
 
 export class EngineText {
   private resolver: TextResolver | undefined;
-  private knownKeys: ReadonlySet<string> | undefined;
 
   /**
    * `start` is the words the engine was built with, said wherever the words
-   * set later lack a key; `known` the keys the definitions write (read once,
-   * on first use).
+   * set later lack a key; `known` the keys the definitions write.
    */
   constructor(
     readonly start: TextResolver | undefined,
@@ -54,8 +52,7 @@ export class EngineText {
 
   /** Whether `resolver` has words for any key the definitions write. */
   saysAny(resolver: TextResolver): boolean {
-    this.knownKeys ??= this.known();
-    for (const key of this.knownKeys)
+    for (const key of this.known())
       if (resolver(key) !== undefined) return true;
     return false;
   }

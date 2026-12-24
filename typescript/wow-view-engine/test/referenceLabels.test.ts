@@ -502,3 +502,39 @@ describe('ReferenceLabels without a source', () => {
     expect(failed).not.toHaveBeenCalled();
   });
 });
+
+describe('ReferenceLabels bounded cache (#9904)', () => {
+  it('evicts the least recently used entries once the cache reaches its bound', async () => {
+    const customers = source();
+    const { labels } = labelsOver(customers.options, 5_000, 4);
+
+    // Fill 10,000 entries: c0..c9999.
+    const initial = Array.from({ length: 10_000 }, (_, i) => `c${i}`);
+    await labels.want('customers', initial);
+    // Touch c0 so c1 becomes the least recently used entry.
+    expect(labels.label('customers', 'c0')).toEqual({
+      status: 'resolved',
+      option: named('c0'),
+    });
+    customers.asked.length = 0;
+
+    // Resolve two more ids past the 10,000 cap: c1 and c2 must be evicted,
+    // while touched c0 and newly resolved ids remain cached.
+    await labels.want('customers', ['c10000', 'c10001']);
+    expect(labels.label('customers', 'c0')).toEqual({
+      status: 'resolved',
+      option: named('c0'),
+    });
+    expect(labels.label('customers', 'c1')).toEqual({ status: 'unresolved' });
+    expect(labels.label('customers', 'c2')).toEqual({ status: 'unresolved' });
+    expect(labels.label('customers', 'c10001')).toEqual({
+      status: 'resolved',
+      option: named('c10001'),
+    });
+
+    // Re-asking c1 fetches it again, while c0 is still served from cache.
+    customers.asked.length = 0;
+    await labels.want('customers', ['c0', 'c1']);
+    expect(customers.asked).toEqual([['c1']]);
+  });
+});

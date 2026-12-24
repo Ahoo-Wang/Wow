@@ -604,7 +604,7 @@ export class DataViewRuntime<
    * judgement in this class goes through here, so the draft, the applied
    * config and an injected condition are all held to one rule.
    */
-  private admit(
+  protected admit(
     config: C,
     scope: FilterTree | null = this.injectedScope,
   ): Issue[] {

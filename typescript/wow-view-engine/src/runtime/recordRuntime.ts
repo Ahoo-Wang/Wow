@@ -16,11 +16,13 @@ import { QueryErrorCodes } from '@ahoo-wang/wow-client/dsl';
 import { dequal } from 'dequal';
 import type {
   DataViewConfig,
+  Issue,
   RecordData,
   RecordKey,
   RecordPageTarget,
   RecordViewConfig,
 } from '../model/index.js';
+import { issue } from '../filter/index.js';
 import { pageAfterShrink, restyleRecord } from '../record/index.js';
 import { executeSummaries, firstPageOf } from './execute.js';
 import {
@@ -31,7 +33,7 @@ import {
   type ExportedRows,
 } from './exportRows.js';
 import { fetchRecord } from './fetchRecord.js';
-import { executeLanePage } from './kanban.js';
+import { carryKanbanAskedAt, executeLanePage } from './kanban.js';
 import { fieldHolders, idsOf } from './labelIds.js';
 import { failureReporter, isCalledOff, viewPlace } from './failure/failures.js';
 import { restyledOnly } from './restyle.js';
@@ -120,7 +122,7 @@ export class RecordDataViewRuntime
    * — a query out, a failure, a lane with nothing more — leaves it be.
    */
   loadLane(laneId: string): void {
-    if (this.disposed) return;
+    if (this.disposed || !this.appliedAdmitted) return;
     const result = this.state.result;
     const { query, applied } = this.state;
     if (!result || query.status !== 'success' || result.own !== applied) return;
@@ -164,6 +166,8 @@ export class RecordDataViewRuntime
       return Promise.reject(new Error(`View ${this.id} is closed`));
     const held = this.hold.issue;
     if (held) return Promise.reject(new ViewCommandError(held));
+    const refused = this.appliedRefusal();
+    if (refused) return Promise.reject(new ViewCommandError(refused));
     const config = withScopeFilter(this.state.applied, this.scopeFilter);
     return fetchExportRows(this.context, config, options)
       .then(async exported => {
@@ -193,6 +197,8 @@ export class RecordDataViewRuntime
       return Promise.reject(new Error(`View ${this.id} is closed`));
     const held = this.hold.issue;
     if (held) return Promise.reject(new ViewCommandError(held));
+    const refused = this.appliedRefusal();
+    if (refused) return Promise.reject(new ViewCommandError(refused));
     return fetchRecord(
       this.context,
       this.state.applied,
@@ -250,7 +256,10 @@ export class RecordDataViewRuntime
     if (data.kind !== 'record' || dequal(result.own, draft)) return null;
     const change = restyledOnly(this.context.definition, result.own, draft);
     if (change === null) return null;
-    const view = restyleRecord(this.context.definition, draft, data.view);
+    const view = carryKanbanAskedAt(
+      data.view,
+      restyleRecord(this.context.definition, draft, data.view),
+    );
     if (change === 'summaries')
       return () =>
         this.execute({
@@ -287,8 +296,25 @@ export class RecordDataViewRuntime
     return {
       config: result.config,
       own: applied,
-      data: { ...data, view: restyleRecord(definition, applied, data.view) },
+      data: {
+        ...data,
+        view: carryKanbanAskedAt(
+          data.view,
+          restyleRecord(definition, applied, data.view),
+        ),
+      },
     };
+  }
+
+  /** First admission error when `applied` was not admitted; `null` when admitted. */
+  private appliedRefusal(): Issue | null {
+    if (this.appliedAdmitted) return null;
+    return (
+      this.admit(this.state.applied).find(
+        found => found.severity === 'error',
+      ) ??
+      issue('view.definition.invalid', [], { id: this.context.definition.id })
+    );
   }
 
   /** A new question starts on the first page, with nothing picked. */

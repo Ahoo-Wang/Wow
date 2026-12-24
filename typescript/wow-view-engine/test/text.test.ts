@@ -262,5 +262,54 @@ describe('text', () => {
       ]);
       expect(engine.definitionIssues('orders')).toEqual(reported);
     });
+
+    it('checks fallback words for datasets registered after the first setText (#9904)', () => {
+      const reported: Issue[] = [];
+      const engine = new ViewEngine({
+        resources: [{ definition: ordersDefinition(), source: testSource() }],
+        text: key =>
+          ({
+            'sales.title': 'Sales',
+            'sales.amount': 'Amount',
+          })[key],
+        store: new MemoryViewStore(),
+        onIssue: found => reported.push(found),
+      });
+
+      // First setText runs while no registered definition uses host text keys.
+      engine.setText(() => undefined, 'en');
+      expect(reported).toEqual([]);
+
+      // Register a dataset later with two text keys present in starting words.
+      const base = ordersDefinition({
+        id: 'sales',
+        source: 'sales',
+        title: text('sales.title'),
+      });
+      engine.register({
+        definition: {
+          ...base,
+          fields: base.fields.map(field =>
+            field.name === 'amount'
+              ? { ...field, label: text('sales.amount') }
+              : field,
+          ),
+        },
+        source: testSource(),
+      });
+
+      // A language that translates one of the dataset's keys and misses the
+      // other must report `definition.text.fallback` for the missing key.
+      engine.setText(
+        key => (key === 'sales.title' ? '销售' : undefined),
+        'zh-CN',
+      );
+      expect(reported).toContainEqual(
+        expect.objectContaining({
+          code: 'definition.text.fallback',
+          params: { key: 'sales.amount' },
+        }),
+      );
+    });
   });
 });

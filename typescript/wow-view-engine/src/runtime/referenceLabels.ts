@@ -68,6 +68,11 @@ export interface ReferenceLabelsHost {
   timeout?: number;
   /** The clock the timeout runs on; the ambient one when left out. */
   timers?: Pick<RuntimeEnvironment, 'setTimeout' | 'clearTimeout'>;
+  /**
+   * Maximum resolved/unresolved label entries kept in memory across all
+   * remotes (`DEFAULT_MAX_KNOWN_LABELS` when left out).
+   */
+  maxKnown?: number;
   /** A read that failed, for the host to hear of; never a caller's abort. */
   failed(remote: string, error: unknown): void;
 }
@@ -161,8 +166,22 @@ const AMBIENT_TIMERS: Pick<RuntimeEnvironment, 'setTimeout' | 'clearTimeout'> =
 const PENDING: ReferenceLabel = { status: 'pending' };
 const UNRESOLVED: ReferenceLabel = { status: 'unresolved' };
 
+/**
+ * Default ceiling for cached reference labels across all remotes (#9904).
+ * Matches `DEFAULT_RUNTIME_LIMITS.maxExportRows` (10,000) so a single export's
+ * labels stay cached until the file is written while preventing unbounded
+ * growth over long-lived sessions.
+ */
+const DEFAULT_MAX_KNOWN_LABELS = 10_000;
+
 /** Ids are matched as text: a row may hold `7` where the source says `'7'`. */
 const keyOf = (id: ReferenceId): string => String(id);
+
+/** Collision-free prefix for one remote in the unified LRU map. */
+const knownPrefix = (remote: string): string => `${remote.length}:${remote}:`;
+
+const knownKey = (remote: string, key: string): string =>
+  `${knownPrefix(remote)}${key}`;
 
 /**
  * The labels of reference ids, one cache for the whole engine: every
@@ -186,8 +205,9 @@ const keyOf = (id: ReferenceId): string => String(id);
  * its source stops. One past `timeout` fails as any read does.
  */
 export class ReferenceLabels implements ReferenceLabelReader {
-  /** By remote, then id: the option, or `null` for one the source left out. */
-  private readonly known = new Map<string, Map<string, FieldOption | null>>();
+  /** Bounded LRU of resolved options, or `null` for ids the source left out. */
+  private readonly known = new Map<string, FieldOption | null>();
+  private readonly maxKnown: number;
   private readonly asked = new Map<string, Map<string, Asked>>();
   private readonly sources = new Map<string, OptionSource | null>();
   private readonly listeners = new Set<() => void>();
@@ -196,7 +216,13 @@ export class ReferenceLabels implements ReferenceLabelReader {
   private running = 0;
   private seq = 0;
 
-  constructor(private readonly host: ReferenceLabelsHost) {}
+  constructor(private readonly host: ReferenceLabelsHost) {
+    this.maxKnown = Math.max(
+      1,
+      Math.floor(host.maxKnown ?? DEFAULT_MAX_KNOWN_LABELS) ||
+        DEFAULT_MAX_KNOWN_LABELS,
+    );
+  }
 
   /**
    * The host's source for `remote`, asked of `optionSource` once; `null`
@@ -219,7 +245,7 @@ export class ReferenceLabels implements ReferenceLabelReader {
   /** What `id` of `remote` reads as now. */
   label(remote: string, id: ReferenceId): ReferenceLabel {
     const key = keyOf(id);
-    const option = this.known.get(remote)?.get(key);
+    const option = this.readKnown(remote, key);
     if (option) return { status: 'resolved', option };
     if (option === null) return UNRESOLVED;
     return this.asked.get(remote)?.has(key) ? PENDING : UNRESOLVED;
@@ -247,7 +273,6 @@ export class ReferenceLabels implements ReferenceLabelReader {
     if (signal?.aborted) return Promise.reject(signal.reason as Error);
     const source = this.sourceOf(remote);
     if (!source) return Promise.resolve();
-    const known = this.known.get(remote);
     const inFlight = this.inFlight(remote);
     const waits = new Set<Asked>();
     const fresh: ReferenceId[] = [];
@@ -255,7 +280,7 @@ export class ReferenceLabels implements ReferenceLabelReader {
     for (const id of ids) {
       if (id === null || id === undefined || id === '') continue;
       const key = keyOf(id);
-      if (seen.has(key) || known?.has(key)) continue;
+      if (seen.has(key) || this.readKnown(remote, key) !== undefined) continue;
       seen.add(key);
       const joined = inFlight.get(key);
       if (joined) waits.add(joined);
@@ -298,10 +323,12 @@ export class ReferenceLabels implements ReferenceLabelReader {
    */
   invalidate(remote?: string, ids?: Iterable<ReferenceId>): void {
     if (remote === undefined) this.known.clear();
-    else if (ids === undefined) this.known.delete(remote);
-    else {
-      const known = this.known.get(remote);
-      for (const id of ids) known?.delete(keyOf(id));
+    else if (ids === undefined) {
+      const prefix = knownPrefix(remote);
+      for (const cacheKey of this.known.keys())
+        if (cacheKey.startsWith(prefix)) this.known.delete(cacheKey);
+    } else {
+      for (const id of ids) this.known.delete(knownKey(remote, keyOf(id)));
     }
     this.changed();
   }
@@ -442,13 +469,8 @@ export class ReferenceLabels implements ReferenceLabelReader {
             options.map(option => [keyOf(option.value), option]),
           );
           if (controller.signal.aborted) return;
-          let known = this.known.get(remote);
-          if (!known)
-            this.known.set(
-              remote,
-              (known = new Map<string, FieldOption | null>()),
-            );
-          for (const key of keys) known.set(key, byKey.get(key) ?? null);
+          for (const key of keys)
+            this.remember(remote, key, byKey.get(key) ?? null);
         },
         (error: unknown) => {
           if (!controller.signal.aborted) this.host.failed(remote, error);
@@ -490,6 +512,32 @@ export class ReferenceLabels implements ReferenceLabelReader {
     const inFlight = this.asked.get(asked.remote);
     for (const key of asked.keys)
       if (inFlight?.get(key) === asked) inFlight.delete(key);
+  }
+
+  private readKnown(
+    remote: string,
+    key: string,
+  ): FieldOption | null | undefined {
+    const cacheKey = knownKey(remote, key);
+    const entry = this.known.get(cacheKey);
+    if (entry === undefined) return undefined;
+    this.known.delete(cacheKey);
+    this.known.set(cacheKey, entry);
+    return entry;
+  }
+
+  private remember(
+    remote: string,
+    key: string,
+    value: FieldOption | null,
+  ): void {
+    const cacheKey = knownKey(remote, key);
+    if (this.known.has(cacheKey)) this.known.delete(cacheKey);
+    else if (this.known.size >= this.maxKnown) {
+      const oldest = this.known.keys().next().value;
+      if (oldest !== undefined) this.known.delete(oldest);
+    }
+    this.known.set(cacheKey, value);
   }
 
   private changed(): void {
