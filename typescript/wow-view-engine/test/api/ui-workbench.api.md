@@ -3699,6 +3699,7 @@ const enCatalogue: {
     'label.value.mixed-currencies': string;
     'label.export.currency-column': string;
     'label.analysis.missing-group': string;
+    'label.value.blank': string;
     'label.chart.ongoing': string;
     'label.summary.of': string;
     'label.analysis.row-count': string;

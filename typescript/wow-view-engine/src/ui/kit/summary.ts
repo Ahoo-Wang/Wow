@@ -330,14 +330,15 @@ function valueWords(
       if (item.kind === 'deletion' && isDeletionState(value.value))
         return messages.label(deletionLabel(value.value));
       return (
-        value.label ??
+        nonEmptyLabel(value.label) ??
         asField(value.value, item, messages, context, value.timeZone)
       );
     case 'list':
       return value.values
         .map(
           (raw, index) =>
-            value.labels?.[index] ?? asField(raw, item, messages, context),
+            nonEmptyLabel(value.labels?.[index]) ??
+            asField(raw, item, messages, context),
         )
         .join(messages.label('label.filter.join'));
     case 'range': {
@@ -472,6 +473,9 @@ function periodValue(
  * reads on the clock its condition names, as the control that sets it shows
  * it.
  */
+const nonEmptyLabel = (label: string | undefined): string | undefined =>
+  label === '' ? undefined : label;
+
 function asField(
   value: string | number | boolean,
   item: FilterSummaryItem,
@@ -479,12 +483,14 @@ function asField(
   context: DisplayContext,
   timeZone = context.timeZone,
 ): string {
-  return (
+  const shown =
     displayValue(
       value,
       // A condition's times are set to the minute, and read so.
       { kind: item.kind, cell: item.cell, timePrecision: 'minute' },
       { ...context, timeZone },
-    ) ?? valueText(value, messages, item.numberFormat, context.locale)
-  );
+    ) ?? valueText(value, messages, item.numberFormat, context.locale);
+  return shown === '' && value === ''
+    ? messages.label('label.value.blank')
+    : shown;
 }
