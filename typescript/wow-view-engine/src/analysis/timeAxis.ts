@@ -33,7 +33,12 @@ import {
   type DateInstant,
   type DateTimeFilterValue,
 } from '../filter/index.js';
-import { bucketRange, bucketStart, wallClockAt } from './buckets.js';
+import {
+  bucketRange,
+  bucketStart,
+  canReadTimeZone,
+  wallClockAt,
+} from './buckets.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -230,6 +235,7 @@ export function withoutHoles<T>(
   const sample = timed.length > 0 ? timed[0] : undefined;
   const wallClock = sample?.instant.wallClock === true;
   const cut = group.timeZone ?? timeZone;
+  if (!canReadTimeZone(cut)) return [...items];
   const zone = wallClock ? 'UTC' : cut;
   const byMs = new Map<number, T[]>();
   for (const { item, instant } of timed)
@@ -411,6 +417,7 @@ export function bucketSpan(
   const instant = readInstant(key);
   if (!instant) return undefined;
   const cut = group.timeZone ?? timeZone;
+  if (!canReadTimeZone(cut)) return undefined;
   const zone = instant.wallClock ? 'UTC' : cut;
   const onAxis = (ms: number) =>
     instant.wallClock ? wallClockAt(ms, cut) : ms;
@@ -536,6 +543,7 @@ export function consecutive<T>(
   group: DateGroup,
   timeZone: string,
 ): boolean {
+  if (!canReadTimeZone(group.timeZone ?? timeZone)) return false;
   let before: number | undefined;
   for (const item of items) {
     const span = bucketSpan(group, at(item), timeZone);

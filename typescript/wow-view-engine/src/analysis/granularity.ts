@@ -19,7 +19,7 @@ import type {
 } from '../model/index.js';
 import { AggregationDateUnits, AggregationGroupTypes } from '../model/index.js';
 import { readInstant } from '../filter/index.js';
-import { bucketRange } from './buckets.js';
+import { bucketRange, canReadTimeZone } from './buckets.js';
 import { appliedWindow } from './timeAxis.js';
 
 /**
@@ -127,6 +127,8 @@ export function resultSpan(
     last = last === null ? start : Math.max(last, start);
   }
   if (first === null || last === null) return null;
-  const end = bucketRange(group.unit, last, group.timeZone ?? timeZone).to;
+  const zone = group.timeZone ?? timeZone;
+  if (!canReadTimeZone(zone)) return null;
+  const end = bucketRange(group.unit, last, zone).to;
   return end > first ? end - first : null;
 }

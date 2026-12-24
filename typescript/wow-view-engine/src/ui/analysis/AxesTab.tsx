@@ -11,7 +11,9 @@
  * limitations under the License.
  */
 
+import { useId } from 'react';
 import { cartesianAxisValues, logScaleFits } from '../../analysis/logScale.js';
+import { issue } from '../../filter/index.js';
 import { without } from '../../model/index.js';
 import type {
   AxisSpec,
@@ -163,12 +165,21 @@ function AxisSection({
   onChange(axis: AxisSpec | undefined): void;
 }) {
   const messages = useViewMessages();
+  const rangeErrorId = `${useId()}-range`;
   const set = <K extends keyof AxisSpec>(key: K, value: AxisSpec[K]) => {
     const next: AxisSpec =
       value === undefined ? without(axis, key) : { ...axis, [key]: value };
     onChange(Object.keys(next).length === 0 ? undefined : next);
   };
   const scale = axis.scale === 'log' ? 'log' : 'linear';
+  const invertedRange =
+    typeof axis.min === 'number' &&
+    typeof axis.max === 'number' &&
+    Number.isFinite(axis.min) &&
+    Number.isFinite(axis.max) &&
+    axis.min > axis.max
+      ? { min: axis.min, max: axis.max }
+      : undefined;
   return (
     <OptionsSection name={name} title={title}>
       <TextField
@@ -180,13 +191,22 @@ function AxisSection({
       <NumberField
         label={messages.label('label.chart.axis-min')}
         value={axis.min}
+        invalid={invertedRange !== undefined}
+        describedBy={invertedRange !== undefined ? rangeErrorId : undefined}
         onChange={min => set('min', min)}
       />
       <NumberField
         label={messages.label('label.chart.axis-max')}
         value={axis.max}
+        invalid={invertedRange !== undefined}
+        describedBy={invertedRange !== undefined ? rangeErrorId : undefined}
         onChange={max => set('max', max)}
       />
+      {invertedRange !== undefined && (
+        <p id={rangeErrorId} role="alert" className="fve:text-destructive">
+          {messages.issue(issue('chart.axis.min-above-max', [], invertedRange))}
+        </p>
+      )}
       <ChoiceField
         label={messages.label('label.chart.format')}
         items={formatChoices(messages)}

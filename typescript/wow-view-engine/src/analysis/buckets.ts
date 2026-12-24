@@ -14,7 +14,7 @@
 import type { AggregationDateUnit } from '@ahoo-wang/wow-client/dsl';
 import type { AggregationDateUnitName } from '../model/index.js';
 import { AggregationDateUnits } from '../model/index.js';
-import { anchorWallMs, wallMs } from '../filter/time.js';
+import { anchorWallMs, isValidTimeZone, wallMs } from '../filter/time.js';
 
 /*
  * Date-histogram buckets as instants: where one starts and ends in a zone,
@@ -163,6 +163,23 @@ function advance(
  */
 export function wallClockAt(ms: number, timeZone: string): number {
   return wallMs(ms - (((ms % 1000) + 1000) % 1000), timeZone);
+}
+
+const readableZones = new Map<string, boolean>();
+
+/**
+ * Whether this runtime's `Intl.DateTimeFormat` can read `timeZone`'s clock.
+ * Java's `ZoneId` accepts spellings (`UTC+8`, `GMT+8`, `Z`) and newer IANA
+ * zones that a browser may refuse with `RangeError` (#10778); callers that
+ * need the zone's clock check this first and leave that enrichment out rather
+ * than failing the whole result.
+ */
+export function canReadTimeZone(timeZone: string): boolean {
+  const cached = readableZones.get(timeZone);
+  if (cached !== undefined) return cached;
+  const readable = isValidTimeZone(timeZone);
+  readableZones.set(timeZone, readable);
+  return readable;
 }
 
 /**
