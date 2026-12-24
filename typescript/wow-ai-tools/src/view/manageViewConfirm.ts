@@ -12,7 +12,12 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import { isNamedError, isViewPanel } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  definitionInForce,
+  definitionOnceDescribed,
+  isNamedError,
+  isViewPanel,
+} from '@ahoo-wang/wow-view-engine/spi';
 import {
   isSystemInstanceId,
   type ViewConfig,
@@ -69,8 +74,8 @@ function shown(
   >,
   engine: ViewEngine,
   config: ViewConfig | undefined,
+  definition = definitionInForce(engine, summary.definitionId),
 ): ShownView {
-  const definition = engine.definitions.get(summary.definitionId);
   const withheld =
     definition !== undefined &&
     listedTitleWithheld(
@@ -111,6 +116,7 @@ async function readView(
       declared
         ? declaredConfig(engine, found.definitionId, id)
         : stored?.config,
+      await definitionOnceDescribed(engine, found.definitionId),
     );
     // A write that reads the store itself (a publish, a copy) acts on what
     // the store holds now: shown from an older read, it is refused.
@@ -300,7 +306,7 @@ function declaredConfig(
   definitionId: string,
   id: string,
 ): ViewConfig | undefined {
-  const definition = engine.definitions.get(definitionId);
+  const definition = definitionInForce(engine, definitionId);
   return (definition?.views ?? []).find(
     view => `system:${definitionId}:${view.id}` === id,
   )?.config;
@@ -462,7 +468,7 @@ export async function resolveManageEffect(
           'set_default requires definitionId.',
           hint,
         );
-      const definition = engine.definitions.get(definitionId);
+      const definition = definitionInForce(engine, definitionId);
       if (!definition)
         return unknownDefinition(
           host,

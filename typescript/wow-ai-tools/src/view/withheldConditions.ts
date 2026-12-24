@@ -28,6 +28,7 @@ import type {
   ViewRuntimeState,
 } from '@ahoo-wang/wow-view-engine';
 import {
+  currencyPathOf,
   describeFilter,
   groupFieldsOf,
   isFilterGroup,
@@ -39,7 +40,6 @@ import {
 import {
   collectDefinitionFields,
   collectDerivedMetricRefs,
-  currencyPathAt,
   currentPath,
   fieldsByPath,
   metricSourceFields,
@@ -47,7 +47,7 @@ import {
 } from './definitionFields.js';
 import {
   hiddenFilterReason,
-  isMaskedFieldInDefinition,
+  isPathWithheld,
   isWithheldIn,
   withholdsAnywhere,
 } from './lookupModes.js';
@@ -118,10 +118,11 @@ export function withheldPaths(
     const field = byPath.get(path);
     return field
       ? isWithheldIn(definition, field)
-      : isMaskedFieldInDefinition(definition, path) ||
-          isSensitiveFieldDefinition(undefined, path);
+      : isPathWithheld(definition, path);
   };
-  return path => isWithheld(path) || isWithheld(currentPath(definition, path));
+  return path =>
+    typeof path === 'string' &&
+    (isWithheld(path) || isWithheld(currentPath(definition, path)));
 }
 
 /** {@link withheldPaths}, and each path `definition` names nowhere: it may be another name of one. */
@@ -192,7 +193,8 @@ export function withheldCurrencies(
   const fields = fieldsByPath(definition, reachable);
   const isWithheld = withheldAliases(config, named => {
     const path = currentPath(definition, named);
-    const currency = currencyPathAt(path, fields.get(path));
+    const field = fields.get(path);
+    const currency = field && currencyPathOf(field, path);
     return currency !== undefined && withholds(currency);
   });
   return alias =>

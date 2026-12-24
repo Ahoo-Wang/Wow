@@ -24,7 +24,10 @@ import {
   isSystemInstanceId,
   isViewCommandError,
 } from '@ahoo-wang/wow-view-engine';
-import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  definitionOnceDescribed,
+  type TextWords,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine, ViewListing } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
 import { missingServices } from './hostDatasets.js';
@@ -307,13 +310,16 @@ async function executeCatalogList(
     const cut: { definitionId: string; at: number }[] = [];
     const beyondLimit: { definitionId: string; found: number }[] = [];
     const views: ToolJsonObject[] = [];
-    for (const defId of targetDefs) {
+    const definitions = await Promise.all(
+      targetDefs.map(defId => definitionOnceDescribed(engine, defId)),
+    );
+    for (const [at, defId] of targetDefs.entries()) {
       const listing = await listViewsOf(engine, defId, ctx.signal);
       if (listing.failed)
         failed.push({ definitionId: defId, code: listing.failed.code });
       if (listing.cut !== undefined)
         cut.push({ definitionId: defId, at: listing.cut });
-      const definition = engine.definitions.get(defId);
+      const definition = definitions[at];
       if (!definition) continue;
       const permissions = engine.permissions(defId);
       const words = (text: Parameters<typeof resolveText>[0]) =>

@@ -25,6 +25,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import {
   analysisScope,
+  definitionInForce,
   drillFilter,
   drillGroups,
   focusOn,
@@ -108,7 +109,7 @@ async function handleCrossDatasetDrill(
       },
     );
   }
-  const targetDef = entry.binding.engine.definitions.get(targetDefId);
+  const targetDef = definitionInForce(entry.binding.engine, targetDefId);
   if (!targetDef || targetDef.kind !== 'data') {
     const message = `Target dataset definition "${targetDefId}" was not found.`;
     const extra = {

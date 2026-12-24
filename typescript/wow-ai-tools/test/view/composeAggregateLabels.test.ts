@@ -50,6 +50,11 @@ import {
   type WowToolObservation,
 } from '../../src/view/index.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
+import {
+  describedField,
+  ordersDescriptor,
+  read,
+} from '../fixtures/descriptor.js';
 
 function callCtx(signal?: AbortSignal): ToolCallContext {
   return { signal: signal ?? new AbortController().signal };
@@ -652,6 +657,77 @@ describe('composeWowTools wow_aggregate resolveLabels (5a)', () => {
     });
 
     engine.close(openRuntime);
+    engine.dispose();
+  });
+
+  it('names a group by the definition in force: under what its source renames it to, and not where the source marks it', async () => {
+    mockAggregateFetch(() => [{ owner: 'AZV', st: 'PAID', cat: 'HW', cnt: 2 }]);
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: makeOrdersLabelDef(),
+          source: {
+            ...memorySource([]),
+            describe: () =>
+              Promise.resolve(
+                read(
+                  ordersDescriptor({
+                    fields: [
+                      { ...describedField('phase'), aliases: ['status'] },
+                      describedField('sales_owner_id', {
+                        sensitivity: { level: 'pii', comparable: true },
+                      }),
+                      { ...describedField('lines'), aliases: ['items'] },
+                      describedField('lines.category', { scope: 'lines' }),
+                    ],
+                  }),
+                ),
+              ),
+          },
+        },
+      ],
+      store: new MemoryViewStore(),
+      optionSource: () => ({
+        search: async () => ({ items: [], nextCursor: null }),
+        resolve: async ids => ids.map(value => ({ value, label: 'Ada' })),
+      }),
+    });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
+    const aggregate = composeWowTools({
+      viewEngine: { registry, profile: 'analyst' },
+      wowClient: {
+        services: {
+          shop: {
+            fetcher: new Fetcher({ baseURL: 'http://localhost' }),
+            manifest: AGGREGATE_MANIFEST,
+            allowManifestFetch: false,
+          },
+        },
+        defaultService: 'shop',
+      },
+    }).find(tool => tool.name === 'wow_aggregate')!;
+    const root = AggregationGroupScope.ROOT;
+    const type = AggregationGroupType.TERMS;
+    expect(
+      await aggregate.execute(
+        {
+          target: { kind: 'snapshot', context: 'shop', name: 'order' },
+          elements: [{ path: 'items' }],
+          groupBy: [
+            { type, field: 'sales_owner_id', scope: root, alias: 'owner' },
+            { type, field: 'status', scope: root, alias: 'st' },
+            { type, field: 'category', alias: 'cat' },
+          ],
+          metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+          resolveLabels: true,
+        },
+        callCtx(),
+      ),
+    ).toHaveProperty('resolvedLabels', {
+      st: { PAID: 'Paid' },
+      cat: { HW: 'Hardware' },
+    });
     engine.dispose();
   });
 

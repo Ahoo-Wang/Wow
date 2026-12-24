@@ -46,12 +46,6 @@ export interface MaskOptions {
    * where they are known; unknown, such a search is masked.
    */
   readonly searchFields?: readonly string[];
-  /**
-   * Whether the field a condition names is one the reader's source lists:
-   * one it does not list cannot be judged, so its condition is masked.
-   * Left out, every field counts as listed.
-   */
-  readonly listed?: (path: string) => boolean;
 }
 
 /** Whether `path`, or a field above it, is withheld; an index in it names no field. */
@@ -83,9 +77,7 @@ function reachesWithheld(
 ): boolean {
   const at = (field: string) => (base === '' ? field : `${base}.${field}`);
   const hidden = (field: unknown) =>
-    typeof field === 'string' &&
-    (underWithheld(at(field), withholds) ||
-      (options.listed !== undefined && !options.listed(at(field))));
+    typeof field === 'string' && underWithheld(at(field), withholds);
   switch (node.op) {
     case 'search': {
       const named = Array.isArray(node.fields) ? node.fields : [];

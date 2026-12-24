@@ -1,0 +1,439 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * What only the source marks as withheld, told by no definition: withheld by
+ * every tool, of a view nobody has opened too.
+ */
+
+import { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
+import {
+  MemoryViewStore,
+  ViewEngine,
+  type DashboardViewConfig,
+  type DataViewDefinition,
+  type RecordViewRuntime,
+  type RuntimeEnvironment,
+} from '@ahoo-wang/wow-view-engine';
+import { describe, expect, it, vi } from 'vitest';
+import type { ToolJsonObject } from '../../src/core/contract.js';
+import {
+  createViewEngineTools,
+  createViewToolRegistry,
+} from '../../src/view/index.js';
+import { ownedLaneRefusal } from '../../src/view/inspectRecord.js';
+import { resolveManageEffect } from '../../src/view/manageViewConfirm.js';
+import { REDACTED_VALUE } from '../../src/view/redact.js';
+import {
+  analysisConfig,
+  dashboardConfig,
+  deferred,
+  ordersDefinition,
+  recordConfig,
+  testEnvironment,
+  testSource,
+} from '../fixtures.js';
+import {
+  describedField,
+  ordersDescriptor,
+  read,
+} from '../fixtures/descriptor.js';
+import { is } from './withheldOrdersFixture.js';
+
+const pii = {
+  sensitivity: { level: 'pii', comparable: true, aggregatable: true },
+} as const;
+const byBuyer = analysisConfig({
+  groups: [{ alias: 'g', field: 'buyer', type: AggregationGroupType.TERMS }],
+  layout: 'chart',
+  chart: { type: 'pie', pie: { category: 'g', value: 'orders' } },
+} as never);
+const byCustomer = recordConfig({ filter: is('customer', 'Ada') });
+
+/** Orders whose definition marks nothing. */
+function orders(more: Partial<DataViewDefinition> = {}): DataViewDefinition {
+  const base = ordersDefinition();
+  return ordersDefinition({
+    fields: [
+      ...base.fields,
+      {
+        name: 'buyer',
+        label: 'Buyer',
+        kind: 'enum',
+        options: [{ value: 'A', label: 'Ada' }],
+      },
+      { name: 'place', label: 'Place', kind: 'string' },
+    ],
+    record: { ...base.record!, layouts: ['table', 'kanban'] },
+    analysis: {
+      count: true,
+      fields: [
+        ...base.analysis!.fields,
+        { field: 'buyer', groups: [AggregationGroupType.TERMS], functions: [] },
+      ],
+    },
+    metrics: [
+      'buyer',
+      'customer',
+      'place.phone',
+      'place.tel',
+      'place.hall',
+    ].map(field => ({
+      name: field,
+      title: field,
+      metric: {
+        type: 'count',
+        alias: 'n',
+        filter: { op: 'eq', field, value: 'Ada' },
+      },
+    })) as never,
+    views: [
+      { id: 'all', title: 'All', config: recordConfig() },
+      {
+        id: 'hers',
+        title: 'Orders of Ada',
+        config: recordConfig({ filter: is('buyer', 'A') }),
+      },
+    ],
+    ...more,
+  });
+}
+
+/** What the source says of itself: a buyer, and a phone inside a place, are personal. */
+const described = () => {
+  const said = ordersDescriptor();
+  return read({
+    ...said,
+    fields: [
+      ...said.fields,
+      describedField('buyer', pii),
+      describedField('place'),
+      describedField('place.phone', { ...pii, aliases: ['place.tel'] }),
+    ],
+  });
+};
+
+/** The tools over an engine none of whose views is open, and its source's reads. */
+function closed({
+  definition = orders(),
+  board,
+  describe = vi.fn(() => Promise.resolve(described())),
+  answer = Promise.resolve(),
+  environment,
+}: {
+  readonly definition?: DataViewDefinition;
+  readonly board?: Partial<DashboardViewConfig>;
+  readonly describe?: () => Promise<ReturnType<typeof read>>;
+  readonly answer?: Promise<void>;
+  readonly environment?: RuntimeEnvironment;
+} = {}) {
+  const engine = new ViewEngine({
+    ...(environment ? { environment } : {}),
+    resources: [
+      {
+        definition,
+        source: testSource({
+          describe,
+          aggregate: () =>
+            answer.then(() => ({ rows: [{ g: 'A', orders: 2 }] })) as never,
+          paged: () =>
+            Promise.resolve({
+              total: 1,
+              exact: true,
+              list: [
+                {
+                  id: 'o-1',
+                  buyer: 'A',
+                  place: { hall: 'H1', phone: '138', tel: '138' },
+                },
+              ],
+            }),
+        }),
+      },
+      {
+        definition: {
+          id: 'board',
+          kind: 'dashboard',
+          title: 'Board',
+          views: [
+            { id: 'main', title: 'Main', config: dashboardConfig(board) },
+          ],
+        },
+      },
+    ],
+    store: new MemoryViewStore({
+      instances: [
+        {
+          id: 'dropped',
+          definitionId: 'orders',
+          title: 'For Ada',
+          scope: 'personal',
+          revision: '1',
+          config: byCustomer,
+        },
+      ],
+    }),
+  });
+  const registry = createViewToolRegistry();
+  registry.setHostContext({ engine });
+  const tools = createViewEngineTools({ registry, profile: 'full' });
+  const tool = (name: string) => tools.find(each => each.name === name)!;
+  const call = async (name: string, args: ToolJsonObject) =>
+    (await tool(name).execute(args, {
+      signal: new AbortController().signal,
+    })) as ToolJsonObject;
+  const open = async (id: string, more: object = {}) => {
+    const runtime = await engine.open(id);
+    registry.registerSurface({
+      kind: runtime.kind,
+      targetId: id,
+      surfaceRole: 'workbench',
+      engine,
+      runtime,
+      ...more,
+    } as Parameters<typeof registry.registerSurface>[0]);
+    return runtime;
+  };
+  return { engine, describe, tool, call, open };
+}
+
+const adHoc = (config: object) => ({
+  action: 'open_ad_hoc',
+  targetDefinitionId: 'orders',
+  resolveLabels: true,
+  adHoc: {
+    kind: (config as { kind: string }).kind,
+    config,
+    showInWorkbench: false,
+  },
+});
+
+describe('a field only the source marks, in a view nobody has opened', () => {
+  it('is withheld in an analysis asked beside the page', async () => {
+    const { call } = closed();
+    const answer = await call('view_explore', adHoc(byBuyer) as never);
+    expect(answer).toMatchObject({
+      ok: true,
+      insights: { withheld: expect.any(String) },
+    });
+    expect(JSON.stringify(answer)).not.toContain('Ada');
+  });
+
+  /** What an analysis tells whose source describes itself while it runs. */
+  const describedMeanwhile = async (said: ReturnType<typeof read>) => {
+    const { environment, advance } = testEnvironment();
+    const describe = deferred<ReturnType<typeof read>>();
+    const answer = deferred<void>();
+    const { engine, call } = closed({
+      describe: () => describe.promise,
+      answer: answer.promise,
+      environment,
+    });
+    const told = call('view_explore', adHoc(byBuyer) as never);
+    // Asked past the time an opening view waits for its source's words.
+    await expect
+      .poll(() => {
+        advance(10_000);
+        return engine.openRuntimes()[0]?.getSnapshot().query.status;
+      })
+      .toBe('loading');
+    describe.resolve(said);
+    await expect
+      .poll(() => engine.openRuntimes()[0]?.definition)
+      .toHaveProperty('narrowing');
+    answer.resolve();
+    return told;
+  };
+
+  it('is withheld in one asked before the source said so, by when it answers', async () => {
+    const answer = await describedMeanwhile(described());
+    expect(answer).toMatchObject({
+      ok: true,
+      insights: { withheld: expect.any(String) },
+    });
+    expect(JSON.stringify(answer)).not.toContain('Ada');
+  });
+
+  it('is told by its label where the source renames it and marks nothing', async () => {
+    const said = ordersDescriptor();
+    const answer = await describedMeanwhile(
+      read({
+        ...said,
+        fields: [
+          ...said.fields,
+          { ...describedField('customer'), aliases: ['buyer'] },
+        ],
+      }),
+    );
+    expect(answer).toMatchObject({ resolvedLabels: { g: { A: 'Ada' } } });
+  });
+
+  it('opens nothing for a call taken back while the source is asked', async () => {
+    const describe = deferred<ReturnType<typeof read>>();
+    const { tool, open } = closed({ describe: () => describe.promise });
+    const navigate = vi.fn();
+    await open('system:board:main', { explore: { navigate } });
+    const call = new AbortController();
+    const { adHoc: asked, ...rest } = adHoc(byBuyer);
+    const answer = tool('view_explore').execute(
+      { ...rest, adHoc: { ...asked, showInWorkbench: true } } as never,
+      { signal: call.signal },
+    );
+    call.abort();
+    describe.resolve(described());
+    expect(await answer).toMatchObject({ code: 'aborted' });
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('is no lane of a kanban asked beside the page', async () => {
+    const { call } = closed();
+    const kanban = recordConfig({
+      layout: 'kanban',
+      kanban: { lane: 'buyer' },
+    } as never);
+    expect(await call('view_explore', adHoc(kanban) as never)).toMatchObject({
+      ok: false,
+    });
+  });
+
+  it('is withheld in the titles the catalogue lists', async () => {
+    const { call } = closed();
+    const { views } = await call('catalog_discover', {
+      action: 'list',
+      scope: 'views',
+      definitionId: 'orders',
+    });
+    expect(views).toEqual([
+      expect.objectContaining({ id: 'system:orders:all', title: 'All' }),
+      expect.objectContaining({ id: 'system:orders:hers', title: 'Orders' }),
+      // Its condition is on a name the definition lacks.
+      expect.objectContaining({ id: 'dropped', title: 'Orders' }),
+    ]);
+  });
+
+  it('is withheld in the schema of its definition, a part of a field too', async () => {
+    const { call } = closed();
+    const schema = await call('catalog_discover', {
+      action: 'view_schema',
+      definitionId: 'orders',
+    });
+    expect(schema.systemViews).toMatchObject([
+      { title: 'All' },
+      { title: 'Orders' },
+    ]);
+    expect(
+      (schema.metrics as readonly { metric: ToolJsonObject }[]).map(
+        ({ metric }) => metric.filter,
+      ),
+    ).toEqual([
+      { op: 'eq', field: 'buyer', withheld: true },
+      { op: 'eq', field: 'customer', withheld: true },
+      { op: 'eq', field: 'place.phone', withheld: true },
+      { op: 'eq', field: 'place.tel', withheld: true },
+      { op: 'eq', field: 'place.hall', value: 'Ada' },
+    ]);
+  });
+
+  it('has no values looked up by its definition', async () => {
+    const { call, describe } = closed();
+    expect(
+      await call('field_lookup_values', {
+        definitionId: 'orders',
+        field: 'buyer',
+        mode: 'resolve_ids',
+        ids: ['A'],
+      }),
+    ).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(describe).toHaveBeenCalledTimes(1);
+  });
+
+  it('is withheld in the title a view is managed under', async () => {
+    const { engine } = closed();
+    const asked = await resolveManageEffect(
+      engine,
+      null,
+      { action: 'rename', instanceId: 'dropped', title: 'Hers' },
+      new AbortController().signal,
+      {},
+    );
+    expect(asked).toMatchObject({ effect: { view: { title: 'Orders' } } });
+    const declared = await resolveManageEffect(
+      engine,
+      null,
+      { action: 'duplicate', instanceId: 'system:orders:hers' },
+      new AbortController().signal,
+      {},
+    );
+    expect(declared).toMatchObject({ effect: { view: { title: 'Orders' } } });
+  });
+
+  it('is no lane of a panel a board owns, once the source has said so', async () => {
+    const { engine, open } = closed();
+    const panel = {
+      owned: {
+        definitionId: 'orders',
+        config: recordConfig({
+          layout: 'kanban',
+          kanban: { lane: 'buyer' },
+        } as never),
+      },
+    };
+    expect(ownedLaneRefusal(engine, panel)).toBeUndefined();
+    await open('system:orders:all');
+    expect(ownedLaneRefusal(engine, panel)).toMatchObject({ ok: false });
+  });
+});
+
+describe('a field only the source marks, beside a board', () => {
+  it('hides what a filter wired to nothing holds, once the source has said so', async () => {
+    const { call, open } = closed({
+      board: {
+        fields: [
+          { name: 'who', label: 'Who', kind: 'string' },
+        ] as DashboardViewConfig['fields'],
+      },
+    });
+    const board = await open('system:board:main');
+    if (board.kind !== 'dashboard') throw new Error('expected dashboard');
+    board.setFilterValue('who', ['Ada']);
+    const who = async () =>
+      JSON.stringify(
+        (await call('view_inspect', { targetId: 'system:board:main' })).filters,
+      );
+    expect(await who()).toContain('Ada');
+    await open('system:orders:all');
+    expect(await who()).not.toContain('Ada');
+  });
+});
+
+describe('a part of a field that names none, which the source marks', () => {
+  it('is masked in the record, under each of its names', async () => {
+    const { call, open } = closed();
+    const runtime = (await open('system:orders:all')) as RecordViewRuntime;
+    await expect.poll(() => runtime.getSnapshot().query.status).toBe('success');
+    const { rows } = await call('view_inspect', {
+      targetId: 'system:orders:all',
+      include: ['data'],
+    });
+    expect(rows).toMatchObject({
+      items: [
+        {
+          cells: {
+            buyer: REDACTED_VALUE,
+            place: { hall: 'H1', phone: REDACTED_VALUE, tel: REDACTED_VALUE },
+          },
+        },
+      ],
+    });
+  });
+});

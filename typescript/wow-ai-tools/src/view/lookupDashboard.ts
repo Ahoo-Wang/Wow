@@ -17,6 +17,7 @@ import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import type { DashboardRuntime, ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type { FormRegistrationEntry } from './types.js';
 import {
+  dataDefinitionsOf,
   resolveDashboardFilterLookupModes,
   safeResolveOptionSource,
   withheldFilterReason,
@@ -141,12 +142,8 @@ function findDashboardFilterSuggestions(
       });
     }
   }
-  const matchingDefinitionIds = [...engine.definitions.values()]
-    .filter(
-      def =>
-        def.kind === 'data' &&
-        def.fields.some(entry => entry.name === filterName),
-    )
+  const matchingDefinitionIds = dataDefinitionsOf(engine)
+    .filter(def => def.fields.some(entry => entry.name === filterName))
     .map(def => def.id);
   return { matchingPanels, matchingDefinitionIds };
 }

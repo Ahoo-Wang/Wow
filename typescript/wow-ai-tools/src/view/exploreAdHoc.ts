@@ -13,12 +13,16 @@
 
 import type { ToolJsonObject } from '../core/contract.js';
 import type {
+  AnalysisViewRuntime,
   DataViewConfig,
   DataViewDefinition,
   FilterTree,
   TextResolver,
 } from '@ahoo-wang/wow-view-engine';
-import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  definitionOnceDescribed,
+  validateDataConfig,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
 import type { SurfaceRegistrationEntry, ToolHostContext } from './types.js';
 import { chartInsightsShown } from './insights.js';
@@ -32,7 +36,7 @@ import {
   resolveAnalysisLabelFields,
   WORKBENCH_RESOLVE_LABELS_WARNING,
 } from './resolveLabels.js';
-import { toolError, toToolJsonObject } from './text.js';
+import { ABORTED_HINT, toolError, toToolJsonObject } from './text.js';
 import { mapFilterAcross } from '@ahoo-wang/wow-view-engine/spi';
 import { boardScopeOnto } from './boardScope.js';
 import {
@@ -42,10 +46,10 @@ import {
   scopeNotCarried,
 } from './carriedScope.js';
 import { isSensitiveKanban } from './inspectRecord.js';
+import { withheldInAnswer } from './projectedView.js';
 import {
   admitsUnshown,
   whyNotCarried,
-  withheldAnalysisAliases,
   withheldPaths,
 } from './withheldConditions.js';
 import { titledByTool } from './withheldTitles.js';
@@ -81,7 +85,11 @@ export async function handleOpenAdHoc(
       },
     );
   }
-  const def = engine.definitions.get(defId);
+  const def = await definitionOnceDescribed(engine, defId);
+  if (signal.aborted)
+    return toolError('aborted', 'View exploration was aborted.', {
+      hint: ABORTED_HINT,
+    });
   if (!def || def.kind !== 'data') {
     const dataDefIds = [...engine.definitions.values()]
       .filter(d => d.kind === 'data')
@@ -211,12 +219,17 @@ export async function handleOpenAdHoc(
     const data = settled.result?.data;
     const labelFields =
       resolveLabels && config.kind === 'analysis' && data?.kind === 'analysis'
-        ? await resolveAnalysisLabelFields(def, config, data.view.rows, {
-            engine,
-            runtime: dataRuntime,
-            resolver: options?.resolver,
-            signal,
-          })
+        ? await resolveAnalysisLabelFields(
+            dataRuntime.definition,
+            config,
+            data.view.rows,
+            {
+              engine,
+              runtime: dataRuntime,
+              resolver: options?.resolver,
+              signal,
+            },
+          )
         : {};
     return toToolJsonObject({
       ...basePayload,
@@ -228,7 +241,8 @@ export async function handleOpenAdHoc(
             insights: chartInsightsShown(
               data.view.chart,
               config,
-              withheldAnalysisAliases(def, config),
+              withheldInAnswer(dataRuntime as AnalysisViewRuntime)
+                .withholdsAlias,
               // None: a scope the board withholds is not carried here.
               undefined,
             ),

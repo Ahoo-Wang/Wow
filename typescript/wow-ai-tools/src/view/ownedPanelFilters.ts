@@ -14,7 +14,10 @@
 import type { ToolJsonObject } from '../core/contract.js';
 import type { NewPanel } from '@ahoo-wang/wow-view-engine';
 import type { OwnedView } from '@ahoo-wang/wow-view-engine';
-import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  definitionInForce,
+  validateDataConfig,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import {
   configBlankRefusal,
@@ -42,7 +45,7 @@ function readOwnedFilters(
 ): { readonly panel: NewPanel } | { readonly error: ToolJsonObject } {
   if (!('owned' in panel) || !panel.owned) return { panel };
   const { owned } = panel;
-  const definition = engine.definitions.get(owned.definitionId);
+  const definition = definitionInForce(engine, owned.definitionId);
   const raw: unknown = owned.config;
   if (definition?.kind !== 'data' || !isRecordObject(raw)) return { panel };
   const mask = shownMaskRefusal(withheldPaths(definition), raw);

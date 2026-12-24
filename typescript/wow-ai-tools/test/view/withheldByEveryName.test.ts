@@ -46,6 +46,7 @@ import type { SurfaceToolBinding } from '../../src/view/types.js';
 import {
   withheldAnalysisAliases,
   withheldMetricConditions,
+  withheldOrUnnamed,
   withheldSafeError,
 } from '../../src/view/withheldConditions.js';
 import {
@@ -66,6 +67,7 @@ import {
   ordersDescriptor,
   read,
 } from '../fixtures/descriptor.js';
+import { engineOf, toolsOver } from './withheldOrdersFixture.js';
 
 const pii = { level: 'pii', comparable: true } as const;
 const label = (value: string, says: string) => [{ value, label: says }];
@@ -109,6 +111,14 @@ function orders(
         kind: 'number',
         numeric: { type: 'money', scale: 2, currencyField: 'feeUnit' },
       },
+      {
+        name: 'tip',
+        label: 'Tip',
+        kind: 'number',
+        // Written as its author says, in no currency a record holds.
+        numberFormat: { maximumFractionDigits: 0 },
+        numeric: { type: 'money', scale: 2, currencyField: 'unit' },
+      },
       { name: 'ship.city', label: 'City', kind: 'string' },
       {
         name: 'items',
@@ -135,7 +145,7 @@ function orders(
           groups: [AggregationGroupType.TERMS],
           functions: [],
         })),
-        ...['amount', 'rate', 'fee'].map(field => ({
+        ...['amount', 'rate', 'fee', 'tip'].map(field => ({
           field,
           groups: [AggregationGroupType.HISTOGRAM],
           functions: [AggregationFunction.SUM],
@@ -589,9 +599,9 @@ describe('a name the definition does not know', () => {
     expect(['g', 'd', 'a'].map(judged)).toEqual([true, true, false]);
   });
 
-  const isAda = (field: string) => ({
+  const isAda = (field: string, value = 'A') => ({
     op: 'and' as const,
-    children: [{ field, operator: FilterOperator.IN, value: ['A'] }],
+    children: [{ field, operator: FilterOperator.IN, value: [value] }],
   });
 
   it('is withheld in the condition a metric counts under', async () => {
@@ -625,12 +635,107 @@ describe('a name the definition does not know', () => {
     expect(metrics.map(unsaid)).toEqual([true, false]);
   });
 
-  const openOn = (field: string, definition: DataViewDefinition) => {
-    const applied = recordConfig({ filter: isAda(field) });
+  it('is sent back as it was told where nothing reads it', async () => {
+    const { call, runtime } = await answered(
+      orders(analysisConfig(by('warehouse'))),
+      rowsOf({ g: 'CN', orders: 2 }),
+    );
+    // Left on a metric that counts under none.
+    const metrics = [
+      ...analysisConfig().metrics,
+      {
+        alias: 'half',
+        type: AggregationMetricType.DERIVED,
+        expression: { type: 'metric-ref', metric: 'orders' },
+        filter: isAda('customer'),
+      },
+    ];
+    runtime.edit({ metrics } as never);
+    const { question } = await call('view_inspect', { targetId: 'view' });
+    const told = (question as ToolJsonObject).metrics;
+    expect(told).toMatchObject([
+      {},
+      { filter: { children: [{ field: 'customer', withheld: true }] } },
+    ]);
+    expect(
+      await call('view_query', {
+        targetId: 'view',
+        analysis: { metrics: told },
+      }),
+    ).not.toMatchObject({ code: 'invalid_arguments' });
+  });
+
+  it('is said to have been taken off with the condition that held it', async () => {
+    for (const config of [
+      recordConfig({ filter: isAda('customer') }),
+      analysisConfig({ ...by('warehouse'), filter: isAda('customer') }),
+    ]) {
+      const engine = engineOf(orders(recordConfig()));
+      const runtime = engine.create('orders', {
+        title: 'Asked',
+        audience: 'personal',
+        config,
+      });
+      const answer = await toolsOver(engine, runtime)('view_query', {
+        clearFilter: true,
+      });
+      expect(answer.warnings).toEqual([
+        expect.stringContaining('condition in force on customer was taken off'),
+      ]);
+    }
+  });
+
+  it('is told as a finding where a stored metric names none at all', async () => {
+    const config = analysisConfig({
+      ...by('warehouse'),
+      metrics: [
+        ...analysisConfig().metrics,
+        {
+          alias: 'lost',
+          type: AggregationMetricType.NUMERIC,
+          function: AggregationFunction.SUM,
+          expression: { type: 'field' },
+        },
+      ],
+      having: { metric: 'lost', operator: 'gt', value: 7 },
+    } as never);
+    const engine = engineOf(orders(recordConfig()));
+    const runtime = engine.create('orders', {
+      title: 'Asked',
+      audience: 'personal',
+      config,
+    });
+    const answer = await toolsOver(engine, runtime)('view_inspect');
+    expect(JSON.stringify(answer)).toContain('analysis.field.unknown');
+    expect(answer).toMatchObject({
+      question: { having: { metric: 'lost', withheld: true } },
+    });
+  });
+
+  it('is judged by what it lies in, and a part of a named field by the source', () => {
+    const definition = orders(recordConfig());
+    const withholds = withheldOrUnnamed({
+      ...definition,
+      narrowing: { version: '1', findings: [], withheld: ['place.card'] },
+    });
+    for (const path of ['place.card', 'place.card.no', 'buyer.name', 'other'])
+      expect(withholds(path), path).toBe(true);
+    for (const path of ['place', 'place.hall', 'ship', 'warehouse.row'])
+      expect(withholds(path), path).toBe(false);
+    expect(withheldOrUnnamed(definition)('place.card')).toBe(false);
+  });
+
+  const openOn = (
+    field: string,
+    definition: DataViewDefinition,
+    saved: object | null = {},
+    value?: string,
+  ) => {
+    const applied = recordConfig({ filter: isAda(field, value) });
     return {
       definition,
       scopeFilter: null,
-      getSnapshot: () => ({ saved: {}, title: 'Ada', applied }),
+      getSnapshot: () => ({ saved, title: 'Ada', applied }),
     } as unknown as RecordViewRuntime;
   };
 
@@ -643,6 +748,22 @@ describe('a name the definition does not know', () => {
       error: { code: 'failed' },
     });
     await expect(reading('warehouse')).rejects.toThrow('no Ada');
+  });
+
+  it('is judged withheld in a title where the definition withholds nothing', () => {
+    const plain = ordersDefinition();
+    const engine = { callerEpoch: 0 } as ViewEngine;
+    const titled = (field: string) => {
+      const saved = openOn(field, plain, {}, 'Ada');
+      const { applied } = saved.getSnapshot();
+      return [
+        safeListedTitle('Ada', applied, plain, plain.title),
+        safeViewTitle(saved, engine),
+        safeViewTitle(openOn(field, plain, null, 'Ada'), engine),
+      ];
+    };
+    expect(titled('customer')).toEqual(['Orders', 'Orders', 'Orders']);
+    expect(titled('warehouse')).toEqual(['Ada', 'Ada', 'Ada']);
   });
 
   it('is judged withheld in the title of a view saved by it', () => {
@@ -682,6 +803,7 @@ describe('a column asked beside a metric', () => {
           metrics: [
             sumOf('rate', 'rate_sum'),
             sumOf('fee', 'fees'),
+            sumOf('tip', 'tips'),
             sumOf('amount', 'total'),
           ],
           chart: {
@@ -705,7 +827,13 @@ describe('a column asked beside a metric', () => {
       'total__currency',
     ])
       expect(withholdsAlias(beside), beside).toBe(true);
-    for (const beside of ['fees__share', 'fees__currency', 'fees', 'total'])
+    for (const beside of [
+      'fees__share',
+      'fees__currency',
+      'tips__share',
+      'fees',
+      'total',
+    ])
       expect(withholdsAlias(beside), beside).toBe(false);
   });
 });

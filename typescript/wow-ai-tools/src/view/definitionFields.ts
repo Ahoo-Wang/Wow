@@ -19,6 +19,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import {
   canonicalFieldPath,
+  currencyPathOf,
   expressionFieldsOf,
   isWithheldField,
 } from '@ahoo-wang/wow-view-engine/spi';
@@ -64,21 +65,11 @@ export function currentPath(
   return canonicalFieldPath(path, definition.narrowing?.renamed ?? {});
 }
 
-/** Where a record holds the currency of the money `field` reads at `path`. */
-export function currencyPathAt(
-  path: string,
-  field: FieldDefinition | undefined,
-): string | undefined {
-  const numeric = field?.numeric;
-  return numeric?.type === 'money' && numeric.currencyField !== undefined
-    ? `${path.slice(0, path.lastIndexOf('.') + 1)}${numeric.currencyField}`
-    : undefined;
-}
-
 /**
- * Whether `definition` names a path, by its name now or the one before
- * ({@link currentPath}): as a field or the currency of one, as what holds a
- * field, or as a part of a field it names no part of.
+ * Whether `definition` names a path, by its name now or, but for what holds a
+ * field, the one before ({@link currentPath}): as a field or the currency of
+ * one, as what holds a field, or as a part of a field it names no part of. A
+ * stored config may give anything in place of a path, which names nothing.
  */
 export function namedPaths(
   definition: DataViewDefinition,
@@ -89,7 +80,7 @@ export function namedPaths(
   const names = new Set<string>();
   for (const [path, field] of fieldsByPath(definition, reachable)) {
     names.add(path);
-    const currency = currencyPathAt(path, field);
+    const currency = currencyPathOf(field, path);
     if (currency !== undefined) names.add(currency);
   }
   const holders = new Set([...names].flatMap(above));
@@ -97,7 +88,9 @@ export function namedPaths(
     names.has(path) ||
     holders.has(path) ||
     above(path).some(at => names.has(at) && !holders.has(at));
-  return path => isNamed(path) || isNamed(currentPath(definition, path));
+  return path =>
+    typeof path === 'string' &&
+    (isNamed(path) || isNamed(currentPath(definition, path)));
 }
 
 /**

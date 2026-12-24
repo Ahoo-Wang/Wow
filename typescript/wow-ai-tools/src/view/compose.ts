@@ -40,9 +40,13 @@ import type {
   FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
 import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
+import {
+  definitionInForce,
+  definitionOnceDescribed,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type { CreateViewEngineToolsOptions } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
-import { collectDefinitionFields } from './definitionFields.js';
+import { collectDefinitionFields, currentPath } from './definitionFields.js';
 import { findLookupEngine } from './lookupOptions.js';
 import {
   RESOLVED_LABELS_SHRINK_STEPS,
@@ -182,7 +186,7 @@ function getDataDefinition(
   id: string | null | undefined,
 ): DataViewDefinition | null {
   if (!id) return null;
-  const def = engine.definitions.get(id);
+  const def = definitionInForce(engine, id);
   return def?.kind === 'data' ? def : null;
 }
 
@@ -260,7 +264,8 @@ function extractAggregateTermsGroups(
         ? `${innerScope}.${entry.field}`
         : undefined;
     const field =
-      scopedCandidate !== undefined && allFields.has(scopedCandidate)
+      scopedCandidate !== undefined &&
+      allFields.has(currentPath(definition, scopedCandidate))
         ? scopedCandidate
         : entry.field;
     groups.push({
@@ -342,13 +347,15 @@ function wrapAggregateWithResolveLabels(
         ]);
       }
 
-      const definition = findMatchingDataDefinition(
+      const matched = findMatchingDataDefinition(
         engine,
         target,
         rawResult,
         wowClientOpts.resolveDefinitionId,
       );
-      if (!definition) {
+      const definition =
+        matched && (await definitionOnceDescribed(engine, matched.id));
+      if (definition?.kind !== 'data') {
         return appendWarnings(rawResult, [
           `Could not resolve labels for ${target.kind} "${target.context}.${target.name}": no matching DataViewDefinition is registered in ViewEngine. Raw IDs remain in result rows.`,
         ]);

@@ -16,6 +16,7 @@ import {
   actionsOver,
   columnHidden,
   columnPinned,
+  definitionInForce,
   drawnResultIssues,
   operatorsOf,
   validateKanban,
@@ -229,7 +230,7 @@ export function ownedLaneRefusal(
     panel as { owned?: { definitionId?: unknown; config?: unknown } }
   ).owned;
   if (!owned || typeof owned.definitionId !== 'string') return undefined;
-  const found = engine.definitions.get(owned.definitionId);
+  const found = definitionInForce(engine, owned.definitionId);
   const definition = found && found.kind !== 'dashboard' ? found : undefined;
   const config = owned.config as RecordViewConfig | undefined;
   if (!definition || config?.kind !== 'record') return undefined;
