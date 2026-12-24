@@ -25,7 +25,9 @@ import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
+import me.ahoo.wow.analytics.catalog.domain.warehouse.BatchedWarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
+import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
@@ -68,7 +70,7 @@ class ClickHouseWarehouseCatalog(
     override val databases: List<String>,
     private val metadataTtl: Duration = DEFAULT_METADATA_TTL,
     private val clock: () -> Long = System::nanoTime,
-) : WarehouseCatalog {
+) : BatchedWarehouseCatalog {
     private enum class CatalogState {
         ABSENT,
         PRESENT,
@@ -119,11 +121,62 @@ class ClickHouseWarehouseCatalog(
         return WarehouseTable(database, table, info.text("uuid"), info.text("engine"), columns)
     }
 
-    override suspend fun catalogRows(database: String, table: String): List<CatalogRow> {
+    override suspend fun catalogRows(database: String, table: String): List<CatalogRow> =
+        catalogRows(database, table, tableUuid = null)
+
+    override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> {
         if (!ensureTrustworthyCatalog(database)) {
             return emptyList()
         }
-        return queryCatalogRows(database, table)
+        return queryCatalogRows(database, table, tableUuid)
+    }
+
+    override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> {
+        if (databases.isEmpty()) {
+            return emptyMap()
+        }
+        val scanned = rows(WATCH_TABLES_SQL, mapOf("databases" to databases))
+        val tablesByDb = databases.associateWith { mutableListOf<WarehouseTableInfo>() }
+        val catalogDatabases = linkedSetOf<String>()
+        val spreads = mutableListOf<Spread>()
+        scanned.forEach { row ->
+            val database = row.text("database")
+            val name = row.text("name")
+            val engine = row.text("engine")
+            if (name == CATALOG) {
+                catalogDatabases += database
+            } else if (isSourceTable(name, engine)) {
+                tablesByDb[database]?.add(
+                    WarehouseTableInfo(name, row.text("uuid"), engine, row.text("modified"), row.text("columns")),
+                )
+            }
+            if (engine == DISTRIBUTED_ENGINE) {
+                spreadOf(database, name, row.text("engine_full"))?.let(spreads::add)
+            }
+        }
+        databases.forEach { database -> updateCatalogPresence(database, database in catalogDatabases) }
+        val listingsByDb = HashMap<String, Map<String, String>>(catalogDatabases.size)
+        val failuresByDb = HashMap<String, Exception>()
+        catalogDatabases.forEach { database ->
+            try {
+                listingsByDb[database] = queryCatalogListing(database)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // One unreadable wow_catalog never stalls healthy databases.
+                failure: Exception,
+            ) {
+                failuresByDb[database] = failure
+            }
+        }
+        return databases.associateWith { database ->
+            val failure = failuresByDb[database]
+            DatabaseWatchSnapshot(
+                tables = tablesByDb[database].orEmpty(),
+                changes = if (failure == null) changesFor(database, listingsByDb, spreads) else emptyMap(),
+                failure = failure,
+            )
+        }
     }
 
     override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> =
@@ -151,28 +204,54 @@ class ClickHouseWarehouseCatalog(
 
     private suspend fun spreads(): List<Spread> = rows(
         "SELECT database, name, engine_full FROM system.tables " +
-            "WHERE engine = 'Distributed' AND database IN {databases:Array(String)} ORDER BY database, name",
+            "WHERE engine = '$DISTRIBUTED_ENGINE' AND database IN {databases:Array(String)} ORDER BY database, name",
         mapOf("databases" to databases),
-    ).mapNotNull { row ->
-        val whole = WarehouseTableName(row.text("database"), row.text("name"))
-        val local = DistributedTable.localOf(whole.database, row.text("engine_full"))
+    ).mapNotNull { row -> spreadOf(row.text("database"), row.text("name"), row.text("engine_full")) }
+
+    private fun spreadOf(database: String, name: String, engineFull: String): Spread? {
+        val whole = WarehouseTableName(database, name)
+        val local = DistributedTable.localOf(whole.database, engineFull)
         if (local == null && unreadDefinitions.add("${whole.database}.${whole.table}")) {
             logger.warn {
                 "The catalog cannot tell which table ${whole.database}.${whole.table} is over: what a wow_catalog row says " +
                     "of either holds for that one alone. Its reviewer has to look."
             }
         }
-        local?.let { Spread(whole, it) }
+        return local?.let { Spread(whole, it) }
     }
 
     private suspend fun queryCatalogRows(
         database: String,
         table: String,
+        tableUuid: String?,
     ): List<CatalogRow> = try {
+        val normalizedUuid = tableUuid?.takeIf(UUID_PATTERN::matches)
+        val (sql, params) = if (normalizedUuid != null) {
+            ClickHouseCatalogProtocol.catalogRowsByUuidSql(database) to
+                mapOf("database" to database, "table" to table, "table_uuid" to normalizedUuid)
+        } else {
+            ClickHouseCatalogProtocol.catalogRowsSql(database) to
+                mapOf("database" to database, "table" to table)
+        }
+        rows(sql, params).map(::catalogRowOf)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Any warehouse error invalidates cached catalog metadata.
+        failure: Exception,
+    ) {
+        catalogStates.remove(database)
+        throw failure
+    }
+
+    private suspend fun queryCatalogListing(database: String): Map<String, String> = try {
         rows(
-            ClickHouseCatalogProtocol.catalogRowsSql(database),
-            mapOf("database" to database, "table" to table),
-        ).map(::catalogRowOf)
+            ClickHouseCatalogProtocol.catalogChangesSql(database),
+            mapOf("database" to database),
+        ).associate { row ->
+            row.text("table") to
+                listOf(row.text("written_at"), row.text("rows")).filter(String::isNotEmpty).joinToString("|")
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (
@@ -187,22 +266,9 @@ class ClickHouseWarehouseCatalog(
         if (!hasCatalog(database)) {
             return emptyMap()
         }
+        val listing = queryCatalogListing(database)
         return try {
-            val read = rows(
-                ClickHouseCatalogProtocol.catalogChangesSql(database),
-                mapOf("database" to database),
-            )
-            val listing = read.associate { row ->
-                row.text("table") to listOf(row.text("written_at"), row.text("rows")).filter(String::isNotEmpty).joinToString("|")
-            }
-            // What changes of the rows of a table changes what is said of each one that has the same rows.
-            val spreads = spreads()
-            val linked = spreads.flatMap { listOf(it.whole, it.local) }.filter { it.database == database }.distinct()
-            val said = linked.associate { table ->
-                table.table to sameRows(table, spreads).filter { it.database == database && it.table in listing }
-                    .map { "${it.table}=${listing.getValue(it.table)}" }.sorted()
-            }.filterValues { it.isNotEmpty() }
-            listing + said.mapValues { (table, others) -> (listOfNotNull(listing[table]) + others).joinToString("|") }
+            changesFor(database, mapOf(database to listing), spreads())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
@@ -213,6 +279,34 @@ class ClickHouseWarehouseCatalog(
             throw failure
         }
     }
+
+    private fun changesFor(
+        database: String,
+        listingsByDb: Map<String, Map<String, String>>,
+        spreads: List<Spread>,
+    ): Map<String, String> {
+        val listing = listingsByDb[database].orEmpty()
+        // What changes of the rows of a table changes what is said of each one that has the same rows.
+        val linked = spreads.flatMap { listOf(it.whole, it.local) }.filter { it.database == database }.distinct()
+        val said = linked.associate { table ->
+            table.table to sameRows(table, spreads).mapNotNull { other ->
+                val token = listingsByDb[other.database]?.get(other.table) ?: return@mapNotNull null
+                if (other.database == database) "${other.table}=$token" else "${other.database}.${other.table}=$token"
+            }.sorted()
+        }.filterValues { it.isNotEmpty() }
+        return listing + said.mapValues { (table, others) -> (listOfNotNull(listing[table]) + others).joinToString("|") }
+    }
+
+    private fun updateCatalogPresence(database: String, present: Boolean) {
+        if (!present) {
+            cacheState(database, CatalogState.ABSENT)
+        } else if (freshEntry(database)?.state != CatalogState.TRUSTWORTHY) {
+            cacheState(database, CatalogState.PRESENT)
+        }
+    }
+
+    private fun isSourceTable(name: String, engine: String): Boolean =
+        engine != MATERIALIZED_VIEW_ENGINE && name != CATALOG && !name.startsWith('.')
 
     /**
      * Checks whether [database] has a trustworthy `wow_catalog`, caching absence and verified trustworthiness for
@@ -311,6 +405,23 @@ class ClickHouseWarehouseCatalog(
         const val ENGINE: String = "clickhouse"
         const val CATALOG: String = ClickHouseCatalog.TABLE
         const val FORMAT: Int = ClickHouseCatalog.FORMAT
+        private const val DISTRIBUTED_ENGINE: String = "Distributed"
+        private const val MATERIALIZED_VIEW_ENGINE: String = "MaterializedView"
+        private val UUID_PATTERN: Regex =
+            Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+        private const val WATCH_TABLES_SQL: String =
+            "SELECT database, name, toString(uuid) AS uuid, engine, " +
+                "toString(metadata_modification_time) AS modified, toString(fingerprint) AS columns, " +
+                "if(engine = '$DISTRIBUTED_ENGINE', engine_full, '') AS engine_full " +
+                "FROM system.tables " +
+                "LEFT JOIN (SELECT database AS col_database, table AS col_table, " +
+                "cityHash64(arraySort(groupArray((position, name, type)))) AS fingerprint " +
+                "FROM system.columns WHERE database IN {databases:Array(String)} GROUP BY database, table) AS columns " +
+                "ON columns.col_database = system.tables.database AND columns.col_table = system.tables.name " +
+                "WHERE database IN {databases:Array(String)} " +
+                "AND ((${ClickHouseCatalogProtocol.SOURCE_TABLES_FILTER}) OR name = '${ClickHouseCatalog.TABLE}' " +
+                "OR engine = '$DISTRIBUTED_ENGINE') " +
+                "ORDER BY database, name"
 
         /** How long a database's `wow_catalog` existence and trustworthiness check stays cached. */
         val DEFAULT_METADATA_TTL: Duration = Duration.ofMinutes(5)

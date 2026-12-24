@@ -47,6 +47,16 @@ internal class ClickHouseCatalogProtocolTest {
             .contains(ClickHouseCatalog.ACCESS_POLICY_RULE)
             .doesNotContain(" FINAL ")
 
+        val rowsByUuidSql = ClickHouseCatalogProtocol.catalogRowsByUuidSql("analytics")
+        rowsByUuidSql.assert()
+            .contains("FROM `analytics`.wow_catalog")
+            .contains("LIMIT 1 BY `table`, fingerprint, writer")
+            .contains("WHERE format = 1")
+            .contains("c.table_uuid != toUUID('${ClickHouseCatalogProtocol.NO_UUID}')")
+            .contains("c.table_uuid = toUUID({table_uuid:String})")
+            .doesNotContain("system.tables")
+            .doesNotContain(" FINAL ")
+
         val changesSql = ClickHouseCatalogProtocol.catalogChangesSql("analytics")
         changesSql.assert()
             .contains("FROM `analytics`.wow_catalog")

@@ -32,10 +32,13 @@ import java.util.concurrent.CompletableFuture
 class CatalogInserterWatcherTest {
     private var grants = ""
     private var roles = ""
+    private var catalogDatabases = """{"database":"db"}"""
     private var refused: Exception? = null
+    private val seenSql = mutableListOf<String>()
     private val client = mockk<Client> {
         every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
             val sql = firstArg<String>()
+            seenSql += sql
             val refusal = refused
             if (refusal != null) {
                 CompletableFuture.failedFuture(refusal)
@@ -44,7 +47,7 @@ class CatalogInserterWatcherTest {
                     when {
                         "system.grants" in sql -> grants
                         "system.role_grants" in sql -> roles
-                        else -> """{"database":"db"}"""
+                        else -> catalogDatabases
                     },
                 )
             }
@@ -132,4 +135,17 @@ class CatalogInserterWatcherTest {
         watcher.stop()
         watcher.isRunning.assert().isFalse()
     }
+
+    @Test
+    fun `it should skip grant scans when no configured database has wow_catalog or databases is empty`(): Unit =
+        runBlocking {
+            CatalogInserterWatcher(client, emptyList(), setOf("sink")).look().assert().isEmpty()
+            seenSql.assert().isEmpty()
+
+            catalogDatabases = ""
+            CatalogInserterWatcher(client, listOf("db1", "db2"), setOf("sink")).look().assert().isEmpty()
+            seenSql.assert().hasSize(1)
+            seenSql.single().assert().contains("system.tables")
+            seenSql.none { "system.grants" in it || "system.role_grants" in it }.assert().isTrue()
+        }
 }

@@ -138,8 +138,56 @@ class ClickHouseCatalogIntegrationTest {
 
             append("part", "policy")
             execute("RENAME TABLE $db.part TO $db.renamed")
+            val renamed = checkNotNull(spread.table(db, "renamed"))
             spread.catalogRows(db, "renamed").single().table.assert().isEqualTo("part")
+            spread.catalogRows(db, "renamed", renamed.uuid).single().table.assert().isEqualTo("part")
             spread.catalogRows(db, "whole").map { it.table }.assert().containsExactly("whole")
+        }
+
+    @Test
+    fun `watchSnapshot batches multi-database metadata, detects same-second ALTERs, and propagates Distributed changes`(): Unit =
+        runBlocking {
+            val dbA = "watch_snap_a"
+            val dbB = "watch_snap_b"
+            execute("DROP DATABASE IF EXISTS $dbA")
+            execute("DROP DATABASE IF EXISTS $dbB")
+            execute("CREATE DATABASE $dbA")
+            execute("CREATE DATABASE $dbB")
+            try {
+                execute("CREATE TABLE $dbA.wow_catalog AS $DATABASE.wow_catalog")
+                execute("CREATE TABLE $dbA.part (id String) ENGINE = MergeTree ORDER BY id")
+                execute("CREATE TABLE $dbA.whole AS $dbA.part ENGINE = Distributed('default', '$dbA', 'part')")
+                execute(
+                    "CREATE MATERIALIZED VIEW $dbA.part_mv TO $dbA.part AS SELECT id FROM $dbA.part",
+                )
+                execute("CREATE TABLE $dbB.remote AS $dbA.part ENGINE = Distributed('default', '$dbA', 'part')")
+                execute("CREATE TABLE $dbB.plain (id String) ENGINE = MergeTree ORDER BY id")
+
+                val multi = ClickHouseWarehouseCatalog(client, "warehouse", listOf(dbA, dbB))
+                val initial = multi.watchSnapshot()
+                initial.getValue(dbA).tables.map { it.name }.assert().containsExactly("part", "whole")
+                initial.getValue(dbB).tables.map { it.name }.assert().containsExactly("plain", "remote")
+                initial.getValue(dbA).tables.assert().isEqualTo(multi.tables(dbA))
+                initial.getValue(dbB).tables.assert().isEqualTo(multi.tables(dbB))
+
+                val wholeUuid = checkNotNull(multi.table(dbA, "whole")).uuid
+                execute(
+                    "INSERT INTO $dbA.wow_catalog (format, `database`, `table`, table_uuid, fingerprint, access) " +
+                        "VALUES (1, '$dbA', 'whole', '$wholeUuid', 'whole', 'policy')",
+                )
+                val afterCatalog = multi.watchSnapshot()
+                afterCatalog.getValue(dbA).changes.assert().isEqualTo(multi.catalogChanges(dbA))
+                afterCatalog.getValue(dbA).changes.keys.assert().containsExactlyInAnyOrder("whole", "part")
+                afterCatalog.getValue(dbB).changes.keys.assert().containsExactly("remote")
+
+                val beforeColumns = afterCatalog.getValue(dbB).tables.single { it.name == "plain" }.columns
+                execute("ALTER TABLE $dbB.plain ADD COLUMN note String DEFAULT ''")
+                val afterAlter = multi.watchSnapshot().getValue(dbB).tables.single { it.name == "plain" }.columns
+                afterAlter.assert().isNotEqualTo(beforeColumns)
+            } finally {
+                execute("DROP DATABASE IF EXISTS $dbA")
+                execute("DROP DATABASE IF EXISTS $dbB")
+            }
         }
 
     @Test

@@ -346,4 +346,156 @@ class ClickHouseWarehouseCatalogCacheTest {
         catalog.catalogChanges("db").assert().containsKey("t1")
         queries.count { (sql, _) -> isProbe(sql) && "system.tables" in sql }.assert().isEqualTo(2)
     }
+
+    private fun multiDatabaseWatchRows(): String = listOf(
+        """{"database":"db1","name":"wow_catalog","uuid":"u-cat1","engine":"ReplacingMergeTree","modified":"0","columns":"1","engine_full":""}""",
+        """{"database":"db1","name":"part","uuid":"u-part","engine":"MergeTree","modified":"2026-01-01 00:00:00","columns":"fp-1","engine_full":""}""",
+        """{"database":"db1","name":"whole","uuid":"u-whole","engine":"Distributed","modified":"2026-01-01 00:00:00","columns":"fp-1","engine_full":"Distributed('default', 'db1', 'part')"}""",
+        """{"database":"db1","name":"mv_part","uuid":"u-mv","engine":"MaterializedView","modified":"0","columns":"1","engine_full":""}""",
+        """{"database":"db1","name":".inner.part","uuid":"u-in","engine":"MergeTree","modified":"0","columns":"1","engine_full":""}""",
+        """{"database":"db2","name":"wow_catalog","uuid":"u-cat2","engine":"ReplacingMergeTree","modified":"0","columns":"1","engine_full":""}""",
+        """{"database":"db2","name":"orders","uuid":"u-ord","engine":"MergeTree","modified":"2026-01-01 00:00:00","columns":"fp-2","engine_full":""}""",
+        """{"database":"db3","name":"remote_view","uuid":"u-rem","engine":"Distributed","modified":"2026-01-01 00:00:00","columns":"fp-1","engine_full":"Distributed('default', 'db1', 'part')"}""",
+        """{"database":"db3","name":"unreadable_dist","uuid":"u-unr","engine":"Distributed","modified":"2026-01-01 00:00:00","columns":"fp-1","engine_full":"Distributed('default')"}""",
+        """{"database":"db4","name":"plain","uuid":"u-plain","engine":"MergeTree","modified":"2026-01-01 00:00:00","columns":"fp-4","engine_full":""}""",
+    ).joinToString("\n")
+
+    @Test
+    fun `watchSnapshot scans system tables once across all databases without per-database spreads queries`(): Unit =
+        runBlocking {
+            var nowNanos = 0L
+            var watchRows = multiDatabaseWatchRows()
+            val db1Change = """{"table":"whole","written_at":"2026-01-01 00:00:00.000","rows":"11"}"""
+            val db2Change = """{"table":"orders","written_at":"2026-01-01 00:01:00.000","rows":"22"}"""
+            val client = clientOf { sql, params ->
+                when {
+                    "FROM system.tables LEFT JOIN" in sql -> responseOf("$watchRows\n")
+                    "SELECT engine FROM system.tables" in sql ->
+                        responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
+                    "FROM system.columns" in sql ->
+                        responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                    "max(written_at)" in sql -> when (params["database"]) {
+                        "db1" -> responseOf("$db1Change\n")
+                        "db2" -> responseOf("$db2Change\n")
+                        else -> responseOf("")
+                    }
+                    else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
+                }
+            }
+            val databases = listOf("db1", "db2", "db3", "db4", "db5")
+            val catalog = ClickHouseWarehouseCatalog(
+                client = client,
+                connection = "ch",
+                databases = databases,
+                metadataTtl = Duration.ofSeconds(60),
+                clock = { nowNanos },
+            )
+
+            // Warm TRUSTWORTHY for db1 before watching to verify watchSnapshot preserves TRUSTWORTHY.
+            catalog.catalogRows("db1", "part").single().table.assert().isEqualTo("part")
+            queries.clear()
+
+            val snapshots = catalog.watchSnapshot()
+            snapshots.keys.assert().containsExactlyElementsOf(databases)
+            snapshots.getValue("db1").tables.map { it.name }.assert().containsExactly("part", "whole")
+            snapshots.getValue("db1").changes.assert()
+                .containsEntry("whole", "2026-01-01 00:00:00.000|11")
+                .containsEntry("part", "whole=2026-01-01 00:00:00.000|11")
+            snapshots.getValue("db2").changes.assert()
+                .containsEntry("orders", "2026-01-01 00:01:00.000|22")
+            // Cross-database Distributed table in db3 picks up db1.whole's change token even without db3.wow_catalog.
+            snapshots.getValue("db3").changes.assert()
+                .containsEntry("remote_view", "db1.whole=2026-01-01 00:00:00.000|11")
+            snapshots.getValue("db4").tables.map { it.name }.assert().containsExactly("plain")
+            snapshots.getValue("db5").tables.assert().isEmpty()
+
+            // Exactly 1 system.tables query across all 5 databases, 0 spreads() queries, 0 EXISTS probes, 2 catalogChanges queries.
+            queries.count { (sql, _) -> "system.tables" in sql }.assert().isEqualTo(1)
+            queries.count { (sql, _) -> "WHERE engine = 'Distributed'" in sql }.assert().isEqualTo(0)
+            queries.count { (sql, _) -> "max(written_at)" in sql }.assert().isEqualTo(2)
+            queries.assert().hasSize(3)
+            queries.clear()
+
+            // db1 kept TRUSTWORTHY (no re-probe), db3/db4/db5 cached ABSENT (no queries).
+            catalog.catalogRows("db1", "part").single().table.assert().isEqualTo("part")
+            catalog.catalogRows("db3", "remote_view").assert().isEmpty()
+            queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(0)
+            queries.clear()
+
+            // If db1's wow_catalog disappears in a later watchSnapshot, TRUSTWORTHY is replaced with ABSENT immediately.
+            watchRows = """{"database":"db1","name":"part","uuid":"u-part","engine":"MergeTree","modified":"0","columns":"fp-1","engine_full":""}"""
+            catalog.watchSnapshot().getValue("db1").changes.assert().isEmpty()
+            queries.clear()
+            catalog.catalogRows("db1", "part").assert().isEmpty()
+            queries.assert().isEmpty()
+
+            // Empty database list issues zero queries.
+            ClickHouseWarehouseCatalog(client, "ch", emptyList()).watchSnapshot().assert().isEmpty()
+            queries.assert().isEmpty()
+        }
+
+    @Test
+    fun `catalogRows uses UUID query without system tables subquery when given a valid UUID`(): Unit = runBlocking {
+        val capturedParams = mutableListOf<Map<String, Any>>()
+        val client = clientOf { sql, params ->
+            capturedParams += params
+            when {
+                "SELECT engine FROM system.tables" in sql -> responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
+                "FROM system.columns" in sql ->
+                    responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
+            }
+        }
+        val catalog = ClickHouseWarehouseCatalog(
+            client = client,
+            connection = "ch",
+            databases = listOf("db"),
+            metadataTtl = Duration.ofSeconds(60),
+            clock = { 0L },
+        )
+
+        val uuid = "550e8400-e29b-41d4-a716-446655440000"
+        catalog.catalogRows("db", "t1", uuid).single().table.assert().isEqualTo("t1")
+        val directQuery = queries.last().first
+        directQuery.assert()
+            .contains("c.table_uuid = toUUID({table_uuid:String})")
+            .doesNotContain("system.tables")
+        capturedParams.last()["table_uuid"].assert().isEqualTo(uuid)
+
+        // Non-UUID or null falls back to catalogRowsSql with the system.tables subquery.
+        catalog.catalogRows("db", "t1", "not-a-uuid").single().table.assert().isEqualTo("t1")
+        queries.last().first.assert().contains("SELECT uuid FROM system.tables")
+
+        catalog.catalogRows("db", "t1", null).single().table.assert().isEqualTo("t1")
+        queries.last().first.assert().contains("SELECT uuid FROM system.tables")
+    }
+
+    @Test
+    fun `watchSnapshot isolates catalog listing failure per database in both orders`(): Unit = runBlocking {
+        val watchRows = listOf(
+            """{"database":"bad_db","name":"wow_catalog","uuid":"u-c1","engine":"ReplacingMergeTree","modified":"0","columns":"1","engine_full":""}""",
+            """{"database":"bad_db","name":"t_bad","uuid":"u-b1","engine":"MergeTree","modified":"0","columns":"1","engine_full":""}""",
+            """{"database":"good_db","name":"wow_catalog","uuid":"u-c2","engine":"ReplacingMergeTree","modified":"0","columns":"1","engine_full":""}""",
+            """{"database":"good_db","name":"t_good","uuid":"u-g1","engine":"MergeTree","modified":"0","columns":"1","engine_full":""}""",
+        ).joinToString("\n")
+        val client = clientOf { sql, params ->
+            when {
+                "FROM system.tables LEFT JOIN" in sql -> responseOf("$watchRows\n")
+                "max(written_at)" in sql && params["database"] == "bad_db" ->
+                    CompletableFuture.failedFuture(IllegalStateException("ACCESS_DENIED on bad_db.wow_catalog"))
+                "max(written_at)" in sql && params["database"] == "good_db" ->
+                    responseOf("""{"table":"t_good","written_at":"2026-01-01 00:00:00.000","rows":"9"}""" + "\n")
+                else -> responseOf("")
+            }
+        }
+        for (order in listOf(listOf("bad_db", "good_db"), listOf("good_db", "bad_db"))) {
+            val catalog = ClickHouseWarehouseCatalog(client, "ch", order)
+            val snapshots = catalog.watchSnapshot()
+            snapshots.getValue("bad_db").failure.assert().isNotNull()
+            snapshots.getValue("good_db").failure.assert().isNull()
+            snapshots.getValue("good_db").tables.map { it.name }.assert().containsExactly("t_good")
+            snapshots.getValue("good_db").changes.assert()
+                .containsEntry("t_good", "2026-01-01 00:00:00.000|9")
+        }
+    }
 }

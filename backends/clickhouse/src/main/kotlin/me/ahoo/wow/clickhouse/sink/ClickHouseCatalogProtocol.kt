@@ -139,6 +139,20 @@ object ClickHouseCatalogProtocol {
             "WHERE database = {database:String} AND name = {table:String}))"
     }
 
+    /**
+     * Query reading all latest format-1 `wow_catalog` rows for `{database}` / `{table}` when the table's live UUID
+     * (`{table_uuid}`) has already been fetched, avoiding an inline `system.tables` subquery.
+     */
+    fun catalogRowsByUuidSql(database: String): String {
+        val plain = BASE_CATALOG_COLUMNS.joinToString()
+        val lastRows = lastRowsSql(database, "$plain, format, table_uuid, written_at")
+        return "SELECT $plain, ${ClickHouseCatalog.WRITER}, toString(c.table_uuid) AS table_uuid, " +
+            "toString(c.written_at) AS written_at " +
+            "FROM $lastRows AS c " +
+            "WHERE format = ${ClickHouseCatalog.FORMAT} AND (`table` = {table:String} OR " +
+            "(c.table_uuid != toUUID('$NO_UUID') AND c.table_uuid = toUUID({table_uuid:String})))"
+    }
+
     /** Query summarizing per-table `wow_catalog` latest write timestamp and writer-row digest in [database]. */
     fun catalogChangesSql(database: String): String {
         val lastRows = lastRowsSql(database, "`table`, fingerprint, access, written_at")

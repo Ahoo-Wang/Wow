@@ -43,6 +43,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
 import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
+import me.ahoo.wow.analytics.catalog.domain.warehouse.catalogRows
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.Description
@@ -94,7 +95,7 @@ class Source(private val state: SourceState) {
             notFound(body.database, body.table)
         }
         val table = catalog.table(body.database, body.table) ?: notFound(body.database, body.table)
-        val rows = catalog.catalogRows(body.database, body.table)
+        val rows = catalog.catalogRows(body.database, body.table, table.uuid)
         val verdict = CatalogTrust.evaluate(table, rows, writers)
         if (verdict is CatalogTrust.Verdict.Trusted) {
             reject(
@@ -235,7 +236,7 @@ class Source(private val state: SourceState) {
     ): List<String> {
         val table = catalog.table(state.database, state.table)
         val uuid = table?.uuid ?: state.tableUuid
-        val rows = catalog.catalogRows(state.database, state.table)
+        val rows = catalog.catalogRows(state.database, state.table, table?.uuid)
         val adopted = state.kind == SourceKind.WOW && !state.enrichmentLost
         val adoptedWrittenAt = SourceCatalogSync.effectiveWrittenAt(state.enrichment, rows)
         val policyClaims =
@@ -275,9 +276,9 @@ class Source(private val state: SourceState) {
         val own = rows.takeIf { it.isNotEmpty() }
             ?.let { CatalogTrust.governedBy(database, table, uuid, it, since, adopted) }
         val others = catalog.sameRows(database, table).mapNotNull { other ->
-            val said = catalog.catalogRows(other.database, other.table).ifEmpty { return@mapNotNull null }
-            val otherUuid = catalog.table(other.database, other.table)?.uuid.orEmpty()
-            CatalogTrust.governedBy(other.database, other.table, otherUuid, said, since, adopted)
+            val otherUuid = catalog.table(other.database, other.table)?.uuid
+            val said = catalog.catalogRows(other.database, other.table, otherUuid).ifEmpty { return@mapNotNull null }
+            CatalogTrust.governedBy(other.database, other.table, otherUuid.orEmpty(), said, since, adopted)
                 .map { "$it $database.$table $SAME_ROWS" }
         }
         return Claims(own, others.takeIf { it.isNotEmpty() }?.flatten())
@@ -287,7 +288,8 @@ class Source(private val state: SourceState) {
     private suspend fun rejectRowsOfWow(table: WarehouseTable, catalog: WarehouseCatalog, writers: TrustedWriters) {
         catalog.sameRows(table.database, table.name).forEach { name ->
             val other = catalog.table(name.database, name.table) ?: return@forEach
-            val verdict = CatalogTrust.evaluate(other, catalog.catalogRows(name.database, name.table), writers)
+            val otherRows = catalog.catalogRows(name.database, name.table, other.uuid)
+            val verdict = CatalogTrust.evaluate(other, otherRows, writers)
             if (verdict is CatalogTrust.Verdict.Trusted) {
                 reject(
                     SourceRejections.WOW_SOURCE,
@@ -321,7 +323,7 @@ class Source(private val state: SourceState) {
         if (table == null) {
             return if (state.exists && !state.missing) Decision.events(SourceTableMissing) else Decision.NoOp
         }
-        val rows = catalog.catalogRows(body.database, body.table)
+        val rows = catalog.catalogRows(body.database, body.table, table.uuid)
         val verdict = CatalogTrust.evaluate(table, rows, writers)
         if (verdict is CatalogTrust.Verdict.Trusted) {
             return SourceCatalogSync.syncTrusted(state, catalog, table, verdict) { writtenAt ->
@@ -386,9 +388,14 @@ class Source(private val state: SourceState) {
                 "${state.database}.${state.table} is a draft: it is reviewed before it is approved.",
             )
         }
-        if (state.kind == SourceKind.ANALYST) rejectGoverned(governedNow(catalog, writers).ifEmpty { state.refusals })
+        val live = if (state.kind == SourceKind.ANALYST || state.governedBy.isNotEmpty()) {
+            governedNow(catalog, writers)
+        } else {
+            emptyList()
+        }
+        if (state.kind == SourceKind.ANALYST) rejectGoverned(live.ifEmpty { state.refusals })
         val events = buildList {
-            val ended = state.governedBy.isNotEmpty() && governedNow(catalog, writers).isEmpty()
+            val ended = state.governedBy.isNotEmpty() && live.isEmpty()
             if (ended) add(WowEnrichmentRefused(state.refusals))
             if (!state.approved) add(SourceApproved)
         }

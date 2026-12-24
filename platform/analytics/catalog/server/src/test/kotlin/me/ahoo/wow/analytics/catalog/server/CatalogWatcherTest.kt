@@ -18,6 +18,9 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
+import me.ahoo.wow.analytics.catalog.domain.warehouse.BatchedWarehouseCatalog
+import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
+import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
 import me.ahoo.wow.api.caller.Caller
@@ -357,6 +360,97 @@ class CatalogWatcherTest {
         nowNanos += Duration.ofSeconds(1).toNanos()
         wideWatcher.look().assert().isEqualTo(1)
     }
+
+    @Test
+    fun `uses batched watchSnapshot once per tick across multiple databases and skips empty database list`(): Unit =
+        runBlocking {
+            val commands = commands().also { down = false }
+            var snapshotCalls = 0
+            val batched = object : BatchedWarehouseCatalog, WarehouseCatalog by WarehouseCatalog.NONE {
+                override val connection: String = "ch"
+                override val databases: List<String> = listOf("db1", "db2", "db3")
+
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> {
+                    snapshotCalls++
+                    return mapOf(
+                        "db1" to DatabaseWatchSnapshot(
+                            tables = listOf(WarehouseTableInfo("ok", "u-1", "MergeTree", "0", "f-1")),
+                            changes = mapOf("ok" to "c-1"),
+                        ),
+                        "db2" to DatabaseWatchSnapshot(
+                            tables = listOf(WarehouseTableInfo("orders", "u-2", "MergeTree", "0", "f-2")),
+                            changes = emptyMap(),
+                        ),
+                    )
+                }
+
+                override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> =
+                    emptyList()
+
+                override suspend fun tables(database: String): List<WarehouseTableInfo> =
+                    error("tables() must not be called when BatchedWarehouseCatalog is used")
+
+                override suspend fun catalogChanges(database: String): Map<String, String> =
+                    error("catalogChanges() must not be called when BatchedWarehouseCatalog is used")
+            }
+
+            val watcher = CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE)
+            watcher.look().assert().isEqualTo(2)
+            snapshotCalls.assert().isEqualTo(1)
+            sent.map { (it.second.command as SyncSource).let { cmd -> "${cmd.database}.${cmd.table}" } }
+                .assert().containsExactly("db1.ok", "db2.orders")
+
+            watcher.look().assert().isEqualTo(0)
+            snapshotCalls.assert().isEqualTo(2)
+
+            val emptyWatcher = CatalogWatcher(WarehouseCatalog.NONE, { commands }, Duration.ofSeconds(1), NONE)
+            emptyWatcher.look().assert().isEqualTo(0)
+        }
+
+    @Test
+    fun `isolates per-database watch failure in both orders without dropping failed db tables or stalling healthy dbs`(): Unit =
+        runBlocking {
+            val commands = commands().also { down = false }
+            for (order in listOf(listOf("bad_db", "good_db"), listOf("good_db", "bad_db"))) {
+                sent.clear()
+                var failBad = false
+                var goodFingerprint = "f-1"
+                val batched = object : BatchedWarehouseCatalog, WarehouseCatalog by WarehouseCatalog.NONE {
+                    override val connection: String = "ch"
+                    override val databases: List<String> = order
+
+                    override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = mapOf(
+                        "bad_db" to if (failBad) {
+                            DatabaseWatchSnapshot(emptyList(), emptyMap(), IllegalStateException("forged wow_catalog"))
+                        } else {
+                            DatabaseWatchSnapshot(
+                                listOf(WarehouseTableInfo("kept", "u-kept", "MergeTree", "0", "k-1")),
+                                emptyMap(),
+                            )
+                        },
+                        "good_db" to DatabaseWatchSnapshot(
+                            listOf(WarehouseTableInfo("ok", "u-ok", "MergeTree", "0", goodFingerprint)),
+                            emptyMap(),
+                        ),
+                    )
+
+                    override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> =
+                        emptyList()
+                }
+                val watcher = CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE)
+                watcher.look().assert().isEqualTo(2)
+                sent.clear()
+
+                // bad_db fails while good_db changes: good_db MUST still sync, bad_db.kept MUST NOT be synced as dropped,
+                // and look() still throws the bad_db failure so the watcher logs it.
+                failBad = true
+                goodFingerprint = "f-2"
+                assertThrows<IllegalStateException> { runBlocking { watcher.look() } }
+                    .message.assert().contains("forged wow_catalog")
+                sent.map { (it.second.command as SyncSource).let { cmd -> "${cmd.database}.${cmd.table}" } }
+                    .assert().containsExactly("good_db.ok")
+            }
+        }
 
     private companion object {
         /** A catalog that holds no source yet. */
