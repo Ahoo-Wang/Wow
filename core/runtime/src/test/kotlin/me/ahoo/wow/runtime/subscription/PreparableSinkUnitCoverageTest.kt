@@ -230,11 +230,11 @@ class PreparableSinkUnitCoverageTest {
                 allowTold.set(true)
                 eventually { plainHandled == listOf("o-1") }
                 eventually { runtime.paused().any { it.subscription == "sink-sub" } }
-                checkpoints.load(group, "sink-sub", 0).assert().isNull()
+                checkpoints.loadCheckpoint(group, "sink-sub", 0).assert().isNull()
 
                 allowPrepare.set(true)
                 eventually { sinkHandled == listOf("o-1") }
-                eventually { (checkpoints.load(group, "sink-sub", 0) ?: 0L) >= 1L }
+                eventually { (checkpoints.loadCheckpoint(group, "sink-sub", 0)?.position ?: 0L) >= 1L }
             } finally {
                 runtime.stop()
             }
