@@ -187,6 +187,8 @@ internal class PostgresStore(
     private val covered: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private val covering = CoveredSnapshots { context ->
+        // Its checkpoints are facts, whether or not the store opened them as a port of their own ([facts]).
+        commits.requireDurable()
         covered += context
         snapshotStores[context]?.covered = true
         coveringCheckpoints

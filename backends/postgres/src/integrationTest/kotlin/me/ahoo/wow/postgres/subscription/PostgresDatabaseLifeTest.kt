@@ -22,6 +22,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.AsynchronousCommitException
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.postgres.PostgresStore
 import me.ahoo.wow.postgres.PostgresStoreProvider
@@ -138,6 +139,36 @@ class PostgresDatabaseLifeTest {
             }
         }
     }
+
+    @Test
+    fun `on connections that commit without waiting neither the life is read nor a checkpoint saved`(): Unit =
+        runBlocking {
+            PostgresFixture.isolated("life_asynchronous").use { pool ->
+                val ready = store(pool)
+                val life = ready.covering("shop").let { covering ->
+                    ready.snapshots("shop")
+                    ready.checkpoints
+                    ready.createSchemas()
+                    covering.life()
+                }
+                HikariDataSource(
+                    HikariConfig().apply {
+                        jdbcUrl = pool.jdbcUrl
+                        username = pool.username
+                        password = pool.password
+                        connectionInitSql = "SET synchronous_commit = off"
+                        maximumPoolSize = 1
+                    },
+                ).use { off ->
+                    val covering = store(off, Ddl.NONE).covering("shop")
+                    assertThrows<AsynchronousCommitException> { covering.life() }
+                    assertThrows<AsynchronousCommitException> { covering.saveAll(life, GROUP, listOf(at(0, 3))) }
+                }
+                ready.checkpoints.load(GROUP, SUBSCRIPTION, 0).assert().isNull()
+                // The life is no fact of its own: the connections that wait find it as it was, and save in it.
+                ready.covering("shop").saveAll(life, GROUP, listOf(at(0, 3))).assert().isTrue()
+            }
+        }
 
     @ParameterizedTest
     @EnumSource(Ddl::class)

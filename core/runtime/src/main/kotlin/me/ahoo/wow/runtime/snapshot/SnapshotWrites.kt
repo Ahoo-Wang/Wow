@@ -49,7 +49,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   as with [catchUp] always (measured 2026-11-13). A store whose two counts are equal does none of this: its takes
  *   only compare the counts.
  * - **Coalesced**: of one aggregate's snapshots in a batch only the highest version is written; the lower ones end as
- *   it does, not written (a version-guarded save of them would change nothing).
+ *   it does, not written (a version-guarded save of them would change nothing). It is saved alone when any of them asks
+ *   to be.
  * - **One aggregate in one write at a time**: the subscription handles an aggregate's entries one at a time, and a
  *   save returns only once written, so two versions of one aggregate are never in two writes at once from it. Two
  *   writers of one store (a backfill beside the store's subscription, two owners during a hand-over) can still meet:
@@ -153,9 +154,7 @@ internal class SnapshotWrites(
                 val held = byRef.putIfAbsent(ref, write)
                 if (held != null) {
                     coalesced = true
-                    if (write.snapshot.version > held.snapshot.version) {
-                        byRef[ref] = write
-                    }
+                    byRef[ref] = held.mergedWith(write)
                 }
             }
             if (coalesced) {
@@ -278,8 +277,22 @@ internal class SnapshotWrites(
     }
 
     /** A save of [snapshot], of [partition]; one [alone] is in no batch's call, whatever batch takes it. */
-    class Write(val snapshot: SnapshotRecord, val partition: Int?, val alone: Boolean = false) :
+    class Write(val snapshot: SnapshotRecord, val partition: Int?, alone: Boolean = false) :
         LeaderBatches.Request<Boolean>() {
+        /** Whether it is saved by itself; read and set by the leader whose batch it is in alone. */
+        var alone: Boolean = alone
+            private set
+
+        /**
+         * Of this and [other], two saves of one aggregate, the one written for both: the higher version, and [alone]
+         * when either is, since what the other asked for then rests on this write.
+         */
+        fun mergedWith(other: Write): Write {
+            val written = if (other.snapshot.version > snapshot.version) other else this
+            written.alone = alone || other.alone
+            return written
+        }
+
         fun end(outcome: SnapshotSaveOutcome) {
             if (outcome is SnapshotSaveOutcome.Failed) {
                 // A cancellation the store met is its failure, not the waiting lane's own cancellation.

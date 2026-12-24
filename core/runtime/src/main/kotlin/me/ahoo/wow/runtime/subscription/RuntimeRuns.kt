@@ -65,10 +65,8 @@ internal class Running(
     val startHeads = ConcurrentHashMap<Int, Long>()
 }
 
-/** A restart of a partition under way: the [job] it runs in, and whether its starts fail ([ReadFailures]). */
-internal class PartitionRestart(val job: Job) {
-    val failures = ReadFailures()
-}
+/** A restart of a partition under way: the [job] it runs in, and whether its starts fail ([failures]). */
+internal class PartitionRestart(val job: Job, val failures: ReadFailures)
 
 /**
  * One partition being read: its shared tail and catch-up reads, and its subscriptions' lanes, stopped together.

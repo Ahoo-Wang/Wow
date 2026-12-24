@@ -52,8 +52,9 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  *   [SnapshotStore.saveAll] of at most [writeBatch] ([SnapshotWrites]), one commit on a transactional store. The
  *   partitions share one queue and its committers, at most the store's [SnapshotStore.writesInFlight] writes at once,
  *   as the log's appends merge across partitions: a write carries what any partition handed meanwhile. Each entry's
- *   handling, and so its wait signal and checkpoint, ends only once the write that covers it is durable, and a
- *   snapshot the store fails parks only its own aggregate.
+ *   handling, and so its wait signal and checkpoint, ends only once the write that covers it has returned: its snapshot
+ *   is then in the store, durable at the latest with the checkpoint saved after it. A snapshot the store fails parks
+ *   only its own aggregate.
  * - **Batched loads**: an entry without a view loads its aggregate's snapshot with the loads waiting with it, one
  *   [SnapshotStore.loadAll] of at most [writeBatch] ([SnapshotLoads]), at most the store's steady writes in flight at
  *   once.

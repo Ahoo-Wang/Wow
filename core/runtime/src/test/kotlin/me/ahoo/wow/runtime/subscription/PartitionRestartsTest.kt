@@ -35,6 +35,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.store.CoveringCheckpoints
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.CheckpointStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
@@ -63,7 +64,7 @@ class PartitionRestartsTest {
     private fun TestScope.runtime(vararg subscriptions: Subscription) = SubscriptionRuntime(
         testGroup("group"),
         log,
-        covering.stored,
+        covering.checkpoints,
         InMemoryFailureLedger(),
         subscriptions.toList(),
         testOptions(checkpointInterval = TICK, stopTimeout = STOP_TIMEOUT),
@@ -192,6 +193,78 @@ class PartitionRestartsTest {
     }
 
     @Test
+    fun `partitions refused together are told in one line`(): Unit = restartsTest { runtime ->
+        runtime.start(setOf(0, 1))
+        appender.append(first)
+        appender.append(second)
+        runCurrent()
+        covering.crash()
+        val lines = logged { advanceTimeBy(TICK * 3) }
+        lines.map { it.formattedMessage }.filter { RECOVERED in it }.single().assert().contains("$RECOVERED [0, 1] ")
+        runtime.partitions.assert().containsExactlyInAnyOrder(0, 1)
+    }
+
+    @Test
+    fun `a partition stopped between its refusal and its restart is not told as one that starts again`(): Unit =
+        restartsTest { runtime ->
+            crashedPastCheckpoint(runtime)
+            // A subscription being added holds the lifecycle, the stop waits for it, and only then comes the refusal,
+            // whose restart waits behind the stop: the mutex is fair.
+            val added = CompletableDeferred<Unit>()
+            covering.beforeCheckpoints = { added.await() }
+            val adding = launch { runtime.add(recording("late")) }
+            runCurrent()
+            val stopping = launch { runtime.stopPartition(0) }
+            runCurrent()
+            val lines = logged {
+                advanceTimeBy(TICK * 2)
+                covering.asked.last().assert().isEqualTo(Asked("life-1", setOf(0), saved = false))
+                adding.isCompleted.assert().isFalse()
+                covering.beforeCheckpoints = null
+                added.complete(Unit)
+                stopping.join()
+                advanceTimeBy(TICK * 3)
+            }
+            adding.isCompleted.assert().isTrue()
+            lines.map { it.formattedMessage }.filter { RECOVERED in it }.assert().isEmpty()
+            runtime.partitions.assert().isEmpty()
+            covering.savedOf("s", 0).assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a crash between a runtime's reads of the life and of the checkpoints hides no loss`(): Unit =
+        restartsTest { runtime -> crashedBetweenReads { runtime.start(setOf(0)) } }
+
+    @Test
+    fun `a crash between a partition's reads of the life and of the checkpoints hides no loss`(): Unit =
+        restartsTest { runtime ->
+            runtime.start()
+            crashedBetweenReads { runtime.startPartition(0) }
+        }
+
+    /**
+     * [start]s partition 0 while the store crashes as its checkpoints are first read. What they cover may be lost with
+     * it, so the life must have been read before them: then it is over, and the first save is refused. One read after
+     * them would be the life after the crash, and the save would go past the loss.
+     */
+    private suspend fun TestScope.crashedBetweenReads(start: suspend () -> Unit) {
+        covering.beforeCheckpoints = {
+            covering.beforeCheckpoints = null
+            covering.crash()
+        }
+        start()
+        covering.beforeCheckpoints.assert().isNull()
+        appender.append(first)
+        advanceTimeBy(TICK * 4)
+        covering.asked.assert().containsExactly(
+            Asked("life-1", setOf(0), saved = false),
+            Asked("life-2", setOf(0), saved = true),
+        )
+        handled.versionsOf(first).assert().containsExactly(1, 1)
+        covering.savedOf("s", 0).assert().isEqualTo(1)
+    }
+
+    @Test
     fun `a restart is tried until its start succeeds, and tells the partition failing meanwhile`(): Unit =
         restartsTest { runtime ->
             crashedPastCheckpoint(runtime)
@@ -207,7 +280,7 @@ class PartitionRestartsTest {
                 it.failure.assert().isEqualTo(StorageUnavailableException::class.java.name)
             }
             lines.filter { it.level == Level.WARN }.map { it.formattedMessage }
-                .count { "recovered from a crash since partitions [0]" in it }.assert().isEqualTo(1)
+                .count { "$RECOVERED [0]" in it }.assert().isEqualTo(1)
 
             covering.down = false
             advanceTimeBy(TICK * 2)
@@ -340,6 +413,23 @@ class PartitionRestartsTest {
     /** Checkpoints in memory, saved in the current life alone. */
     private class Covering : CoveringCheckpoints {
         val stored = InMemoryCheckpointStore()
+
+        /** What runs before each read of the checkpoints, when set. */
+        @Volatile
+        var beforeCheckpoints: (suspend () -> Unit)? = null
+
+        /** [stored], as the runtime reads it. */
+        val checkpoints: CheckpointStore = object : CheckpointStore by stored {
+            override suspend fun list(group: CheckpointGroup): List<Checkpoint> {
+                beforeCheckpoints?.invoke()
+                return stored.list(group)
+            }
+
+            override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? {
+                beforeCheckpoints?.invoke()
+                return stored.load(group, subscription, partition)
+            }
+        }
         val asked = CopyOnWriteArrayList<Asked>()
 
         /** How many times the life was asked for. */
@@ -366,6 +456,7 @@ class PartitionRestartsTest {
             down = false
             failingSaves.set(0)
             gate?.complete(Unit)
+            beforeCheckpoints = null
         }
 
         suspend fun savedOf(subscription: String, partition: Int): Long? =
@@ -391,6 +482,9 @@ class PartitionRestartsTest {
 
     private companion object {
         const val PARTITIONS = 2
+
+        /** What tells partitions that start again, before their list: the PostgreSQL page quotes it. */
+        const val RECOVERED = "recovered from a crash since partitions"
         val TICK = 5.seconds
         val STOP_TIMEOUT = 30.seconds
     }

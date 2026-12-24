@@ -46,33 +46,49 @@ internal class PartitionRestarts(
     /** Starts a partition, its reads held back by the job given, as long as the predicate holds. */
     private val start: suspend (partition: Int, reads: Job?, wanted: (Running) -> Boolean) -> Unit,
 ) {
-    /** Restarts the partitions of [run] that [refused] are of, each once: the worker that takes it finds it refused. */
+    /**
+     * Restarts the partitions of [run] that [refused] are of, each once, and tells them in one line. One no longer read,
+     * stopped since the refusal, or read again by workers of the life after it, is left to who did that, and not told.
+     */
     fun restart(run: Running, refused: List<SubscriptionWorker>) {
         val partitions = refused.mapTo(TreeSet()) { it.partition }
-        logger.warn {
-            "The store recovered from a crash since partitions $partitions of group ${group.display} started: " +
-                "snapshots written since may be lost. Their checkpoints past the stored ones are not saved, and the " +
-                "partitions start again from those."
-        }
-        partitions.forEach { partition ->
-            run.scope.launchWorker("restart of partition $partition") {
-                restart(run, partition)
-                false
+        run.scope.launchWorker("restart of partitions $partitions") {
+            lifecycle.withLock {
+                val taken = partitions.mapNotNull { partition ->
+                    halts.take(run, partition) { part -> part.workers.any { it.saves.refused } }
+                }
+                if (taken.isNotEmpty()) {
+                    tell(taken.map { it.part.partition })
+                    taken.forEach { run.restarting[it.part.partition] = restart(it) }
+                }
             }
+            false
         }
     }
 
-    private suspend fun restart(run: Running, partition: Int) {
-        val restart = PartitionRestart(currentCoroutineContext().job)
-        val halting = lifecycle.withLock {
-            halts.take(run, partition) { part -> part.workers.any { it.saves.refused } }
-                ?.also { run.restarting[partition] = restart }
-        } ?: return
-        endQuietly(halting)
-        val reads = halting.part.reads
+    private fun tell(partitions: List<Int>) = logger.warn {
+        "The store recovered from a crash since partitions $partitions of group ${group.display} started: snapshots " +
+            "written since may be lost. Their checkpoints past the stored ones are not saved, and the partitions start " +
+            "again from those."
+    }
+
+    /** Ends [halting], then starts its partition again, both off the lifecycle mutex the caller holds. */
+    private fun restart(halting: PartitionHalts.Halting): PartitionRestart {
+        val failures = ReadFailures()
+        val job = halting.run.scope.launchWorker("restart of partition ${halting.part.partition}") {
+            endQuietly(halting)
+            startAgain(halting.part, failures)
+            false
+        }
+        return PartitionRestart(job, failures)
+    }
+
+    private suspend fun startAgain(part: PartitionRun, failures: ReadFailures) {
+        val partition = part.partition
+        val job = currentCoroutineContext().job
         val action = { "start partition $partition of group ${group.display} again from its stored checkpoints" }
-        retryForever(options.readRetry, action, restart.failures::failed) {
-            start(partition, reads) { it.restarting[partition] === restart }
+        retryForever(options.readRetry, action, failures::failed) {
+            start(partition, part.reads) { it.restarting[partition]?.job === job }
         }
     }
 

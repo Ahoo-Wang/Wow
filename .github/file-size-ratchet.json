@@ -31,7 +31,7 @@
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/node/NodeLifecycle.kt": 653,
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/node/ScheduleOps.kt": 743,
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/subscription/Subscription.kt": 648,
-    "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/subscription/SubscriptionRuntime.kt": 656,
+    "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/subscription/SubscriptionRuntime.kt": 627,
     "core/spi/src/main/kotlin/me/ahoo/wow/spi/ledger/FailureLedger.kt": 747,
     "core/spi/src/main/kotlin/me/ahoo/wow/spi/observation/ObservedEvent.kt": 627,
     "edge/client/src/main/kotlin/me/ahoo/wow/client/HttpQueryApi.kt": 650,

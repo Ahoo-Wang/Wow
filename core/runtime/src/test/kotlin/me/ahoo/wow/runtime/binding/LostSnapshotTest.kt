@@ -14,6 +14,8 @@
 package me.ahoo.wow.runtime.binding
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -290,11 +292,17 @@ class LostSnapshotTest {
                 db.snapshots.load(cart)!!.version.assert().isEqualTo(2)
                 db.crash()
                 db.snapshots.load(cart)!!.version.assert().isEqualTo(1)
-                // Simulate an outage stopping the partition and starting it again on the same node.
+                // An outage stops the partition and starts it again on the same node. The checkpoint saves are held
+                // until the stop has taken the partition out of the run: a save refused after that finds none to
+                // restart, so only this stop can have the subscription forget what it wrote.
                 val runtime = node.context(SHOP).subscriptions
+                val lives = db.livesRead.get()
+                val stopping = async(Dispatchers.Default) { runtime.stopPartition(0) }
+                eventually { runtime.partitions.isEmpty() }
                 db.checkpointSaveGate = null
                 gate.complete(Unit)
-                runtime.stopPartition(0)
+                stopping.await()
+                db.livesRead.get().assert().isEqualTo(lives)
                 runtime.startPartition(0)
                 // SnapshotSubscription.written must have been emptied when partition 0 stopped so v2 is rewritten.
                 withTimeout(5.seconds) {
@@ -347,15 +355,18 @@ class LostSnapshotTest {
         first.add("pear")
         db.crash()
         db.snapshots.load(cart)!!.version.assert().isEqualTo(1)
-        // Stop first node (without saving v2 because of crash) or abandon, then start a new node.
-        db.checkpointSaveGate = null
-        gate.complete(Unit)
-        // Force checkpoint back to 1 to model a dead first node whose stop never ran after the crash.
-        first.stop()
+        // What the crash left on disk, copied while the first node's checkpoint save is still held, so that nothing it
+        // does later is in it: the log up to 2, the snapshot at 1 and the checkpoint at 1.
+        val group = first.context(SHOP).subscriptions.group
+        val checkpoint = db.checkpoints.load(group, "wow.snapshot", 0)!!
+        checkpoint.assert().isEqualTo(1L)
         val secondDb = CoveredDatabase()
-        // Copy only durable state: log up to 2, snapshot at 1, checkpoint at 1.
         db.log.read(cart, 1, 2).toList().forEach { secondDb.log.append(it) }
         secondDb.snapshots.save(db.snapshots.load(cart)!!)
+        secondDb.checkpoints.save(group, "wow.snapshot", 0, checkpoint)
+        db.checkpointSaveGate = null
+        gate.complete(Unit)
+        first.stop()
         val second = node(secondDb, "node-2")
         second.start()
         try {
