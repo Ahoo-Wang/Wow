@@ -41,14 +41,20 @@ export type BooleanFilterValue = boolean;
 
 export type EnumFilterValue = (string | number)[];
 
-/** One selected item of a `reference` condition. */
+/**
+ * One selected item of a `reference` condition.
+ * @experimental
+ */
 export interface ReferenceItem {
   id: string | number;
   /** Snapshot of the label, so reopening a view needs no lookup. */
   label: string;
 }
 
-/** Stored value of a `reference` condition: the selected items and their label snapshots. */
+/**
+ * Stored value of a `reference` condition: the selected items and their label snapshots.
+ * @experimental
+ */
 export interface ReferenceFilterValue {
   items: ReferenceItem[];
 }
@@ -83,7 +89,10 @@ export interface RelativeDateTimeValue {
   direction?: RelativeDateDirection;
 }
 
-/** Which way a relative date range runs from now. */
+/**
+ * Which way a relative date range runs from now.
+ * @experimental
+ */
 export type RelativeDateDirection = 'past' | 'future';
 
 /**
@@ -103,7 +112,10 @@ const RELATIVE_DATE_DIRECTIONS: readonly RelativeDateDirection[] = [
   'future',
 ];
 
-/** The unit of a relative date range. */
+/**
+ * The unit of a relative date range.
+ * @experimental
+ */
 export type RelativeDateUnit =
   'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
@@ -137,6 +149,7 @@ export interface PresetDateTimeValue {
  *
  * `dayBeforeYesterday` is 「前天」 (D39), the day a daily board is read on
  * after 「昨日」.
+ * @experimental
  */
 export type DateTimePreset =
   | 'today'
@@ -340,7 +353,10 @@ export interface DurationFilterValue {
   unit: DateDiffUnitName;
 }
 
-/** A comparison a time since another moment may make. */
+/**
+ * A comparison a time since another moment may make.
+ * @experimental
+ */
 export type ComparisonOperatorName = 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'ne';
 
 /** The comparisons a time since another moment may make, in the order offered. */

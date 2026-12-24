@@ -41,10 +41,16 @@ import type { ViewRouter } from '../runtime/routes.js';
 import type { RecordActionsController } from './useRecordActions.js';
 import type { ViewListState } from './useViewList.js';
 
-/** Placement role of a mounted view surface. */
+/**
+ * Placement role of a mounted view surface.
+ * @experimental
+ */
 export type SurfaceHostRole = 'workbench' | 'embed' | 'modal';
 
-/** Summary of a host-served dataset exposed through {@link SurfaceHostContextData}. */
+/**
+ * Summary of a host-served dataset exposed through {@link SurfaceHostContextData}.
+ * @experimental
+ */
 export interface SurfaceHostDatasetSummary {
   /** Dataset identifier. */
   readonly id: string;
@@ -56,7 +62,10 @@ export interface SurfaceHostDatasetSummary {
   readonly description?: string;
 }
 
-/** The datasets a host serves, exposed through {@link SurfaceHostContextData}. */
+/**
+ * The datasets a host serves, exposed through {@link SurfaceHostContextData}.
+ * @experimental
+ */
 export interface SurfaceHostDatasetList {
   /** The datasets served. */
   readonly datasets: readonly SurfaceHostDatasetSummary[];
@@ -64,7 +73,10 @@ export interface SurfaceHostDatasetList {
   readonly missing?: readonly string[];
 }
 
-/** Host-level context attached to a {@link ViewSurfaceHost}. */
+/**
+ * Host-level context attached to a {@link ViewSurfaceHost}.
+ * @experimental
+ */
 export interface SurfaceHostContextData {
   /** Active view engine instance. */
   readonly engine?: ViewEngine;
@@ -76,7 +88,10 @@ export interface SurfaceHostContextData {
   readonly listDatasets?: () => Promise<SurfaceHostDatasetList>;
 }
 
-/** Result of switching the active view inside a workbench. */
+/**
+ * Result of switching the active view inside a workbench.
+ * @experimental
+ */
 export type SurfaceSwitchResult =
   | { readonly ok: true; readonly instanceId: string; readonly title: string }
   | {
@@ -86,7 +101,10 @@ export type SurfaceSwitchResult =
       readonly message: string;
     };
 
-/** Bridge to a record surface's slide-over detail drawer. */
+/**
+ * Bridge to a record surface's slide-over detail drawer.
+ * @experimental
+ */
 export interface SurfaceDetailBridge {
   /** Row key currently open in the detail drawer, or `null` when closed. */
   readonly openKey: RecordKey | null;
@@ -102,7 +120,10 @@ export interface SurfaceDetailBridge {
   close(): void;
 }
 
-/** Bridge to a workbench's drill, follow-up, and navigation stack. */
+/**
+ * Bridge to a workbench's drill, follow-up, and navigation stack.
+ * @experimental
+ */
 export interface SurfaceExploreBridge {
   /** Whether `back()` can return to a previous held view. */
   readonly canBack: boolean;
@@ -129,7 +150,10 @@ export interface SurfaceExploreBridge {
   navigate?(to: ViewNavigation): void;
 }
 
-/** Shared fields carried by every mounted view surface reported to {@link ViewSurfaceHost}. */
+/**
+ * Shared fields carried by every mounted view surface reported to {@link ViewSurfaceHost}.
+ * @experimental
+ */
 export interface MountedSurfaceBase {
   /** Stable identifier of the mounted surface instance. */
   readonly targetId: string;
@@ -158,7 +182,10 @@ export interface MountedSurfaceBase {
   readonly unsavedWork?: () => boolean;
 }
 
-/** Mounted record view surface reported to {@link ViewSurfaceHost}. */
+/**
+ * Mounted record view surface reported to {@link ViewSurfaceHost}.
+ * @experimental
+ */
 export interface MountedRecordSurface extends MountedSurfaceBase {
   /** Discriminator for record surfaces. */
   readonly kind: 'record';
@@ -172,7 +199,10 @@ export interface MountedRecordSurface extends MountedSurfaceBase {
   readonly explore?: SurfaceExploreBridge;
 }
 
-/** Mounted analysis view surface reported to {@link ViewSurfaceHost}. */
+/**
+ * Mounted analysis view surface reported to {@link ViewSurfaceHost}.
+ * @experimental
+ */
 export interface MountedAnalysisSurface extends MountedSurfaceBase {
   /** Discriminator for analysis surfaces. */
   readonly kind: 'analysis';
@@ -182,7 +212,10 @@ export interface MountedAnalysisSurface extends MountedSurfaceBase {
   readonly explore?: SurfaceExploreBridge;
 }
 
-/** Mounted dashboard surface reported to {@link ViewSurfaceHost}. */
+/**
+ * Mounted dashboard surface reported to {@link ViewSurfaceHost}.
+ * @experimental
+ */
 export interface MountedDashboardSurface extends MountedSurfaceBase {
   /** Discriminator for dashboard surfaces. */
   readonly kind: 'dashboard';
@@ -196,7 +229,10 @@ export interface MountedDashboardSurface extends MountedSurfaceBase {
   ) => Promise<boolean> | boolean;
 }
 
-/** Discriminated union of all mounted view surfaces reported to {@link ViewSurfaceHost}. */
+/**
+ * Discriminated union of all mounted view surfaces reported to {@link ViewSurfaceHost}.
+ * @experimental
+ */
 export type MountedViewSurface =
   MountedRecordSurface | MountedAnalysisSurface | MountedDashboardSurface;
 
@@ -208,6 +244,7 @@ export type MountedViewSurface =
  * {@link ViewSurfaceHostContext} or `<ViewHost surfaceHost={...}>` to observe
  * mounted workbenches, embeds, dashboards, and action dialogs with zero runtime
  * cost when absent.
+ * @experimental
  */
 export interface ViewSurfaceHost {
   /** Merges host-level context (`engine`, `router`, `textWords`, `listDatasets`). */
@@ -226,7 +263,10 @@ export interface ViewSurfaceHost {
   ): void;
 }
 
-/** Context cascading an optional {@link ViewSurfaceHost} from `ViewHost` or a host shell to nested surfaces. */
+/**
+ * Context cascading an optional {@link ViewSurfaceHost} from `ViewHost` or a host shell to nested surfaces.
+ * @experimental
+ */
 export const ViewSurfaceHostContext =
   /* @__PURE__ */ createContext<ViewSurfaceHost | null>(null);
 
@@ -237,6 +277,7 @@ const InactiveSurfaceScopeContext = /* @__PURE__ */ createContext(false);
  * Returns an explicit `own` host if provided, otherwise the nearest
  * {@link ViewSurfaceHostContext}; returns `null` inside an inactive
  * {@link SurfaceScope}.
+ * @experimental
  */
 export function useSurfaceHost(
   own?: ViewSurfaceHost | null,
@@ -245,7 +286,10 @@ export function useSurfaceHost(
   return useContext(InactiveSurfaceScopeContext) ? null : (own ?? inherited);
 }
 
-/** Props for {@link SurfaceScope}. */
+/**
+ * Props for {@link SurfaceScope}.
+ * @experimental
+ */
 export interface SurfaceScopeProps {
   /** Whether surfaces and action controllers inside this subtree remain registered. */
   readonly active: boolean;
@@ -256,6 +300,7 @@ export interface SurfaceScopeProps {
 /**
  * Scopes {@link ViewSurfaceHostContext} so inactive KeepAlive or hidden tabs
  * unregister their mounted surfaces without unmounting React state.
+ * @experimental
  */
 export function SurfaceScope(props: SurfaceScopeProps): ReactElement {
   const inherited = useSurfaceHost();
@@ -275,6 +320,7 @@ export function SurfaceScope(props: SurfaceScopeProps): ReactElement {
  * Registers a mounted view surface (`record`, `analysis`, or `dashboard`) into
  * the active {@link ViewSurfaceHost}. StrictMode-safe and zero-cost when no
  * host is active.
+ * @experimental
  */
 export function useRegisterMountedSurface(
   binding: MountedViewSurface | null,
@@ -304,6 +350,7 @@ export function useRegisterMountedSurface(
 /**
  * Synchronizes a mounted {@link RecordActionsController} with the active
  * {@link ViewSurfaceHost} so host extensions can observe open action forms.
+ * @experimental
  */
 export function useRegisterMountedActionController(
   controller: RecordActionsController | null,

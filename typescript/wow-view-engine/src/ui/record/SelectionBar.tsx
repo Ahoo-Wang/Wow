@@ -18,7 +18,10 @@ import type {
   RecordTableController,
 } from '../../react/index.js';
 
-/** What the selection's bar hands its actions: the selection itself. */
+/**
+ * What the selection's bar hands its actions: the selection itself.
+ * @experimental
+ */
 export type SelectionContext = Omit<RecordBulkActionContext, 'run' | 'busy'>;
 import type { RecordViewRuntime } from '../../runtime/index.js';
 import { Badge } from '../components/badge.js';

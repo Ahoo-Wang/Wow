@@ -40,6 +40,7 @@ import type { WorkbenchController } from './useWorkbench.js';
 /**
  * The part of a workbench the follow-up menu drives (`useAnalysisResult`):
  * what a dashboard panel hands it in place of one.
+ * @experimental
  */
 export type FollowUpHost = Pick<
   WorkbenchController,

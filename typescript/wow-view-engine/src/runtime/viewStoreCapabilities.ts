@@ -24,14 +24,20 @@ import type {
 } from '../store/ViewStore.js';
 import { sourceFailure } from './failure/sourceReason.js';
 
-/** Minimal HTTP response contract read by headless capability/catalog helpers (DOM-lib-free). */
+/**
+ * Minimal HTTP response contract read by headless capability/catalog helpers (DOM-lib-free).
+ * @experimental
+ */
 export interface HttpResponseLike {
   readonly ok: boolean;
   readonly status: number;
   json(): Promise<unknown>;
 }
 
-/** Minimal HTTP fetcher contract matching `@ahoo-wang/fetcher`'s `Fetcher` without DOM types. */
+/**
+ * Minimal HTTP fetcher contract matching `@ahoo-wang/fetcher`'s `Fetcher` without DOM types.
+ * @experimental
+ */
 export interface HttpFetcherLike {
   fetch(
     url: string,
@@ -125,6 +131,7 @@ const UNAVAILABLE_CAPABILITIES: ViewStoreCapabilitiesSnapshot = Object.freeze({
 /**
  * Maps a {@link ViewStoreCapabilitiesSnapshot} 1:1 onto {@link ViewPermissions},
  * matching `@ahoo-wang/wow-view-store`'s `toViewPermissions` contract.
+ * @experimental
  */
 export function viewPermissionsFromCapabilities(
   capabilities: ViewStoreCapabilitiesSnapshot,
@@ -196,6 +203,7 @@ function unread(
  * that is no capabilities, says nothing about whether the store is there: it
  * is thrown, as a {@link ViewStoreError}, so nobody falls back over a server
  * that was busy or refused the caller.
+ * @experimental
  */
 export async function probeRemoteViewStoreCapabilities(
   fetcher: HttpFetcherLike,

@@ -62,6 +62,7 @@ import { allTaken, equal, noValue } from './drillValue.js';
  * never import each other.
  */
 
+/** @experimental */
 export interface DrillContext {
   /** The engine's zone: the one a histogram that names none was cut in. */
   timeZone: string;
@@ -550,14 +551,20 @@ function readsValuesOf(
  * look at it otherwise. Shaped by the one builder, `groupOfType`. The alias is the one a fresh config's dimension
  * carries (`aliasOf(field, 'group')`), so the split is savable as it stands.
  */
-/** One source-to-target field mapping used in {@link crossDatasetDrillConditions}. */
+/**
+ * One source-to-target field mapping used in {@link crossDatasetDrillConditions}.
+ * @experimental
+ */
 export interface CrossDatasetDrillMatch {
   readonly sourceField: string;
   readonly targetField: string;
   readonly by: 'reference' | 'name';
 }
 
-/** Result of mapping drilled analysis group conditions onto another dataset. */
+/**
+ * Result of mapping drilled analysis group conditions onto another dataset.
+ * @experimental
+ */
 export interface CrossDatasetDrillResult {
   readonly conditions: FilterLeaf[];
   readonly matched: readonly CrossDatasetDrillMatch[];
@@ -584,6 +591,7 @@ export interface CrossDatasetDrillResult {
  *
  * Returns `null` when the source row cannot be drilled or when no group maps
  * onto any target field.
+ * @experimental
  */
 export function crossDatasetDrillConditions(
   config: AnalysisViewConfig,

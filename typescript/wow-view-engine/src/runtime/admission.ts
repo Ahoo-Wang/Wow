@@ -38,10 +38,12 @@ import { validateDefinition } from './validateDefinition.js';
  * What `admit` takes one of: a definition, or a resource holding one — the
  * shape a host registers (host-integration.md 4), so a host's list of
  * resources is passed as it is, sources and all.
+ * @experimental
  */
 export type Admissible =
   ViewDefinition | { definition: ViewDefinition; source?: ViewSource };
 
+/** @experimental */
 export interface AdmitOptions {
   /** The words the definitions' keys are said in (`ViewEngineOptions.text`). */
   text?(key: string): string | undefined;
@@ -49,7 +51,10 @@ export interface AdmitOptions {
   limits?: Partial<RuntimeLimits>;
 }
 
-/** One finding, with the id of the definition it is about. */
+/**
+ * One finding, with the id of the definition it is about.
+ * @experimental
+ */
 export type AdmitFinding = Issue & { definitionId: string };
 
 /**
@@ -69,6 +74,7 @@ export type AdmitFinding = Issue & { definitionId: string };
  * nothing of sources and is not checked for them. A definition over a
  * source with no descriptor given is said to be, since its capabilities go
  * unchecked.
+ * @experimental
  */
 export function admit(
   definitions: readonly Admissible[],

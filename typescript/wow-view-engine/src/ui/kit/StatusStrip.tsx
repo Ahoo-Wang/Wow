@@ -31,7 +31,10 @@ import { useViewMessages } from './MessagesProvider.js';
 import { TEXT_UI } from './layout.js';
 import { useKindWord } from './kinds.js';
 
-/** Props of `StatusStrip`. */
+/**
+ * Props of `StatusStrip`.
+ * @experimental
+ */
 export interface StatusStripProps {
   /** How loud it is: the colour, the icon and the role come with it. */
   tone: AlertTone;
@@ -62,6 +65,7 @@ export interface StatusStripProps {
  * where the tone's colour, its icon and its role are decided for every
  * callout at once — an error is announced as an alert, everything else as a
  * status, so a screen reader interrupts only for what stopped the view.
+ * @experimental
  */
 export function StatusStrip({
   tone,

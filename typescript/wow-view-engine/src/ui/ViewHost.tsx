@@ -144,6 +144,7 @@ export interface ViewHostProps {
    * Optional surface host observer cascading to nested workbenches, embeds,
    * dashboards, and action dialogs (used by host extensions such as
    * `@ahoo-wang/wow-ai-tools`).
+   * @experimental
    */
   surfaceHost?: ViewSurfaceHost;
   children: ReactNode;

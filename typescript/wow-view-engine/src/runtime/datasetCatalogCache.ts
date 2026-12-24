@@ -33,7 +33,10 @@ export interface CachedDatasetEntry {
   readonly missing?: readonly string[];
 }
 
-/** The dataset directory as the widgets of a page share it (`listDatasetsCached`). */
+/**
+ * The dataset directory as the widgets of a page share it (`listDatasetsCached`).
+ * @experimental
+ */
 export interface CachedDatasetList {
   readonly datasets: readonly CachedDatasetEntry[];
   /**
@@ -81,6 +84,7 @@ function cacheKey(
  * lookup. A lookup that failed, that misses an upstream, or that every caller
  * gave up is let go so the next one asks again; one caller's `signal` ends its
  * own wait alone.
+ * @experimental
  */
 export function listDatasetsCached(
   fetcher: HttpFetcherLike,
@@ -135,6 +139,7 @@ export function listDatasetsCached(
  * `path`) or `null` when absent from the directory. One absent from a
  * directory that misses an upstream may be there: that rejects, naming the
  * upstreams.
+ * @experimental
  */
 export async function resolveDatasetEntry(
   fetcher: HttpFetcherLike,
@@ -176,7 +181,10 @@ export async function resolveDatasetEntry(
   return missing.length > 0 ? { ...found, missing } : found;
 }
 
-/** Evicts cached `/wow/dataset` entries for `fetcher` (all or one `basePath`/`tag`). */
+/**
+ * Evicts cached `/wow/dataset` entries for `fetcher` (all or one `basePath`/`tag`).
+ * @experimental
+ */
 export function invalidateDatasetDirectoryCache(
   fetcher: HttpFetcherLike,
   options?: { basePath?: string; tag?: string },

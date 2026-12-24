@@ -304,13 +304,17 @@ const SurfaceDisplayContext = React.createContext<DisplayContext>({});
  */
 const LABELS_VERSION = Symbol('labelsVersion');
 
-/** The language and zone the nearest surface shows values in. */
+/**
+ * The language and zone the nearest surface shows values in.
+ * @experimental
+ */
 export function useSurfaceDisplay(): DisplayContext {
   return React.useContext(SurfaceDisplayContext);
 }
 
 /**
  * The boundary a view draws inside: its theme, wording, language and time zone.
+ * @experimental
  */
 export function ViewSurface({ engine, ...props }: ViewSurfaceProps) {
   return (

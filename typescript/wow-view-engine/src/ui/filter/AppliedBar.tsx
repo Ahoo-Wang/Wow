@@ -25,7 +25,10 @@ import { FOCUS_CARD } from '../kit/frames.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { fell } from './conditionFocus.js';
 
-/** Props of `AppliedBar`. */
+/**
+ * Props of `AppliedBar`.
+ * @experimental
+ */
 export interface AppliedBarProps {
   filter: FilterEditorController;
   /**
@@ -65,6 +68,7 @@ export interface AppliedBarProps {
  *
  * For a record or an analysis view only. A dashboard draws none: its filters
  * run as they are changed, so its filter bar already says what is in force.
+ * @experimental
  */
 export function AppliedBar({
   filter,

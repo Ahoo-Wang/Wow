@@ -44,7 +44,10 @@ import type { DashboardEditExtensions, NewPanelSpot } from './extensions.js';
 import { NewAnalysisDialog, type NewAnalysis } from './NewAnalysisDialog.js';
 import { PresentationDialog } from './PresentationDialog.js';
 
-/** Options of `useDashboardExtensions`. */
+/**
+ * Options of `useDashboardExtensions`.
+ * @experimental
+ */
 export interface DashboardExtensionsOptions {
   engine: ViewEngine;
   /** The board's runtime, while one is open. */
@@ -148,6 +151,7 @@ function useBoardDialog(board: DashboardRuntime | null) {
  *
  * Every command goes through the board's own edits (`DashboardEditing`),
  * so nothing is written until 保存 saves the board.
+ * @experimental
  */
 export function useDashboardExtensions({
   engine,

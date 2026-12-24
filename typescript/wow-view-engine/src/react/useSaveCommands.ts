@@ -57,7 +57,7 @@ import {
 
 export type { RecoveredWrite } from './writes.js';
 
-/** Which save commands the reader may use on the open view. */
+/** Which save commands the reader may use on the open view. @experimental */
 export interface SaveAbilities {
   save: boolean;
   /** True when a copy may be made in at least one scope. */
@@ -94,7 +94,7 @@ export interface SaveAbilities {
 
 /**
  * Where the save commands stand: whether a write is in flight, its error, and
- * whether the draft is dirty.
+ * whether the draft is dirty. @experimental
  */
 export interface SaveCommandState {
   /** A write is in flight; a UI disables its buttons on this alone. */
@@ -159,7 +159,7 @@ export interface SaveCommandState {
   lastSavedAt: number | null;
 }
 
-/** A board 「放进仪表盘…」 offers: its id, its title, and its definition's. */
+/** A board 「放进仪表盘…」 offers: its id, its title, and its definition's. @experimental */
 export interface DashboardChoice {
   id: string;
   title: string;
@@ -171,7 +171,7 @@ export interface DashboardChoice {
 /**
  * What `SaveCommands.dashboards` read across the engine's dashboard
  * definitions: every saved board this reader may save in place, beside the
- * failures of any definition whose list could not be read.
+ * failures of any definition whose list could not be read. @experimental
  */
 export interface DashboardListing {
   items: readonly DashboardChoice[];
@@ -179,7 +179,7 @@ export interface DashboardListing {
 }
 
 /**
- * The commands `useSaveCommands` offers: save, save as, rename and the rest.
+ * The commands `useSaveCommands` offers: save, save as, rename and the rest. @experimental
  */
 export interface SaveCommands {
   save(): Promise<ViewInstance | null>;
@@ -238,7 +238,7 @@ const IDLE: CommandProgress = {
  *
  * Every command resolves rather than rejects: the outcome lands in `state`, so
  * a click handler needs no try/catch and an unresolved write stays visible
- * until the user retries, overwrites or abandons it.
+ * until the user retries, overwrites or abandons it. @experimental
  */
 export function useSaveCommands(
   engine: ViewEngine,

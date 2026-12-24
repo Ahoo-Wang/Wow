@@ -427,7 +427,12 @@ function parseReportBlocks(lines) {
  * declaration — either imported from another entry or defined in `entry`
  * itself.
  */
-export function unmarkedReportDependencies(report, entry, markedByEntry) {
+export function unmarkedReportDependencies(
+  report,
+  entry,
+  markedByEntry,
+  siblingMarked,
+) {
   const match = REPORT_CODE.exec(report);
   if (!match) return [];
   const code = match[1];
@@ -466,9 +471,20 @@ export function unmarkedReportDependencies(report, entry, markedByEntry) {
     if (localMarked.has(publicName) && !experimentalRefs.has(localName))
       experimentalRefs.set(localName, `${entry} ${publicName}`);
   }
-  if (experimentalRefs.size === 0) return [];
 
   const blocks = parseReportBlocks(code.split('\n'));
+  // API Extractor inlines sibling-entry types of the same package as
+  // non-exported declarations; seed them when the sibling entry marks them.
+  if (siblingMarked) {
+    for (const { isExported, name } of blocks) {
+      if (isExported || aliasToPublic.has(name) || experimentalRefs.has(name))
+        continue;
+      const siblingEntry = siblingMarked.get(name);
+      if (siblingEntry && siblingEntry !== entry)
+        experimentalRefs.set(name, `${siblingEntry} ${name}`);
+    }
+  }
+  if (experimentalRefs.size === 0) return [];
   // Propagate references through unexported helper declarations in the same report.
   let grew = true;
   while (grew) {
@@ -559,6 +575,21 @@ export function unmarkedExperimentalDependencies(
   packages = TYPESCRIPT_PACKAGES,
 ) {
   const markedByEntry = markedNamesByEntry(declarations);
+  const markedByPackage = new Map();
+  for (const [entry, names] of markedByEntry) {
+    const pkg = packages.find(
+      ({ name }) => entry === name || entry.startsWith(`${name}/`),
+    )?.name;
+    if (!pkg) continue;
+    let map = markedByPackage.get(pkg);
+    if (!map) {
+      map = new Map();
+      markedByPackage.set(pkg, map);
+    }
+    for (const name of names) {
+      if (!name.includes('.') && !map.has(name)) map.set(name, entry);
+    }
+  }
   return packages
     .flatMap(({ name: pkg, dir }) => {
       const surfaces = packageSurfaceEntries(root, read, pkg, dir);
@@ -566,8 +597,9 @@ export function unmarkedExperimentalDependencies(
         surfaces.map(surface => [surface.stem, surface]),
       );
       const reports = packageApiReports(root, read, pkg, dir, surfaceByStem);
+      const siblingMarked = markedByPackage.get(pkg);
       return reports.flatMap(({ entry, text }) =>
-        unmarkedReportDependencies(text, entry, markedByEntry),
+        unmarkedReportDependencies(text, entry, markedByEntry, siblingMarked),
       );
     })
     .sort(

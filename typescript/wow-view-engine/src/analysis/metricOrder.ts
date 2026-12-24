@@ -19,6 +19,7 @@ import { derivedRefs } from './additive.js';
  * Why a metric could not go as far as it was asked: the metric it reads,
  * which it must stay after (`after`), or the derived metric that reads it,
  * which it must stay before (`before`).
+ * @experimental
  */
 export interface MetricMoveStop {
   side: 'after' | 'before';
@@ -26,7 +27,10 @@ export interface MetricMoveStop {
   at: string;
 }
 
-/** A metric moved in the list, as far as the rule lets it go. */
+/**
+ * A metric moved in the list, as far as the rule lets it go.
+ * @experimental
+ */
 export interface MetricMove {
   metrics: AnalysisMetric[];
   /** Where it landed; its old index when it did not move at all. */

@@ -80,6 +80,7 @@ export interface ExportedRows {
 /**
  * What a cancelled export rejects with. It is not a failure — nobody has to
  * be told about it — so the caller tells it apart rather than reporting it.
+ * @experimental
  */
 export class ExportCancelledError extends Error {
   constructor() {
@@ -88,7 +89,10 @@ export class ExportCancelledError extends Error {
   }
 }
 
-/** By name, as every guard of the engine's errors (`isViewStoreError`). */
+/**
+ * By name, as every guard of the engine's errors (`isViewStoreError`).
+ * @experimental
+ */
 export function isExportCancelledError(
   error: unknown,
 ): error is ExportCancelledError {

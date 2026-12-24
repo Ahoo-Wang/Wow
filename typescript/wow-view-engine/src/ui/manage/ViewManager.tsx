@@ -46,7 +46,10 @@ import { TEXT_UI } from '../kit/layout.js';
 import { cn } from 'cn';
 import { useKindWord } from '../kit/kinds.js';
 
-/** Props of `ViewManager`. */
+/**
+ * Props of `ViewManager`.
+ * @experimental
+ */
 export interface ViewManagerProps {
   manager: ViewManagerController;
   list: ViewListState;
@@ -87,6 +90,7 @@ interface RowGroup {
  * navigation — every button here writes. Each one exists only where it is
  * permitted: a row the user may not rename has no rename button, not a
  * greyed one, so what the list offers is exactly what the store will take.
+ * @experimental
  */
 export function ViewManager({
   manager,

@@ -42,6 +42,7 @@ export type OptionsTab = 'data' | 'display' | 'axes';
  * Why a chart type cannot draw the shape on hand, as a catalogue key. Each
  * names what the shape lacks, or has too much of, in the analyst's words,
  * because that is what the greyed tile says under itself (D20 屏 I).
+ * @experimental
  */
 export type ChartUnfit =
   | 'chart.fit.needs-dimension'

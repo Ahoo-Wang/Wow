@@ -50,6 +50,7 @@ export type {
 /**
  * What `useViewManager` answers: the commands that rename, move, share, publish
  * and delete saved views.
+ * @experimental
  */
 export interface ViewManagerController {
   rename(id: string, title: string): Promise<boolean>;
@@ -123,7 +124,10 @@ export interface ViewManagerController {
   wording?: ManagedWording;
 }
 
-/** What `useViewManager` manages: the list it reads and reloads. */
+/**
+ * What `useViewManager` manages: the list it reads and reloads.
+ * @experimental
+ */
 export interface ViewManagerOptions {
   /** The definition's list (`useViewList`), whose rows the commands act on. */
   list: ViewListState;
@@ -150,6 +154,7 @@ type PendingOrder = OptimisticOrder & ManagerTag;
  * `manager/queue.ts` serializes, `manager/order.ts` does the arithmetic of a
  * move, and `manager/useCommandRunner.ts` is the protocol all five commands
  * and the recovery actions run under.
+ * @experimental
  */
 export function useViewManager(
   engine: ViewEngine,

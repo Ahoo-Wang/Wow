@@ -23,7 +23,10 @@ import {
   type FieldDefinition,
 } from '../model/index.js';
 
-/** One field and what the definition allows doing with it. */
+/**
+ * One field and what the definition allows doing with it.
+ * @experimental
+ */
 export interface AnalysisFieldOption {
   field: string;
   label: string;

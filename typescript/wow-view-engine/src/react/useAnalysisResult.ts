@@ -59,6 +59,7 @@ const NO_COLUMNS: readonly AnalysisColumnView[] = [];
 /**
  * What of the analysis editor the result reads and drives: the draft's
  * shape and look, and the commands a chart pick and a repair call.
+ * @experimental
  */
 export type AnalysisResultInput = Pick<
   AnalysisEditorController,
@@ -80,6 +81,7 @@ export type AnalysisResultInput = Pick<
 /**
  * Options of `useAnalysisResult`: the draft it reads the result through, and
  * where a follow-up opens.
+ * @experimental
  */
 export interface AnalysisResultOptions {
   /** The draft the result is looked at through. */
@@ -94,6 +96,7 @@ export interface AnalysisResultOptions {
 /**
  * What `useAnalysisResult` answers: the result on screen, its chart and the
  * follow-ups a group offers.
+ * @experimental
  */
 export interface AnalysisResultController {
   /** The rows on screen, or null while there are none of an analysis. */
@@ -192,6 +195,7 @@ function useSteadyShape(
  *
  * A follow-up is read off the same config the rows ran on, not the draft:
  * the group pressed is a group of that result, not of what is being edited.
+ * @experimental
  */
 export function useAnalysisResult(
   runtime: ViewRuntime<AnalysisViewConfig> | null,

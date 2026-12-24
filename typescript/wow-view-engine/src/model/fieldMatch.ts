@@ -14,7 +14,10 @@
 import { sameFilterType } from './dashboard.js';
 import type { FieldDefinition, FieldReference } from './field.js';
 
-/** Whether two aggregate references name the exact same `contextName.aggregateName` entity. */
+/**
+ * Whether two aggregate references name the exact same `contextName.aggregateName` entity.
+ * @experimental
+ */
 export function sameEntityReference(
   a: FieldReference | undefined,
   b: FieldReference | undefined,

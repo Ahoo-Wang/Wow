@@ -39,19 +39,28 @@ import type { ViewStore } from './ViewStore.js';
 const BUNDLE_FORMAT = 'wow-view-bundle/1';
 const VALID_SCOPES = new Set(['personal', 'shared', 'system']);
 
-/** Options for {@link localViewStore} (Tier 1 `localStorage` view store). */
+/**
+ * Options for {@link localViewStore} (Tier 1 `localStorage` view store).
+ * @experimental
+ */
 export interface LocalViewStoreOptions
   extends
     Omit<MemoryViewStoreOptions, 'snapshot' | 'local'>,
     LocalStorageSnapshotOptions {}
 
-/** Options for {@link LocalViewStore.importBundle}. */
+/**
+ * Options for {@link LocalViewStore.importBundle}.
+ * @experimental
+ */
 export interface ViewBundleImportOptions {
   /** `'merge'` keeps existing ids and adds new ones; `'replace'` replaces all stored views. */
   readonly mode?: 'merge' | 'replace';
 }
 
-/** Result of {@link LocalViewStore.importBundle}. */
+/**
+ * Result of {@link LocalViewStore.importBundle}.
+ * @experimental
+ */
 export interface ViewBundleImportResult {
   readonly imported: number;
   readonly skipped: number;
@@ -61,6 +70,7 @@ export interface ViewBundleImportResult {
 /**
  * Tier 1 browser-persisted `ViewStore` with JSON bundle import/export
  * (`exportBundle` / `importBundle`) for zero-backend sharing.
+ * @experimental
  */
 export interface LocalViewStore extends ViewStore {
   /** Namespace key isolating this store's `localStorage` document. */
@@ -92,6 +102,7 @@ interface ViewBundleDocument {
  * Once any view or preference is saved to storage, later reloads read the
  * persisted snapshot and ignore `instances`, so system views added or changed
  * in later releases do not reach browsers that already have saved state.
+ * @experimental
  */
 export function localViewStore(
   namespace: string,

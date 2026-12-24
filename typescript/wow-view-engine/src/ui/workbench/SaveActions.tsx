@@ -54,6 +54,7 @@ const SAVED_FOR = 2500;
  * declared. The whole group used to be threaded through here as well, three
  * props of it never read: a host wiring `onDeleted` to this component would
  * have waited for a call that could not come.
+ * @experimental
  */
 export interface SaveActionsProps extends Pick<
   ViewWriteCallbacks,
@@ -84,6 +85,7 @@ export interface SaveActionsProps extends Pick<
  * Commands resolve rather than reject, so nothing here is wrapped in a
  * try/catch: an outcome that needs a decision lands in `commands.state` and
  * `WriteOutcome` keeps it on screen until the user answers it.
+ * @experimental
  */
 export function SaveActions({
   commands,
