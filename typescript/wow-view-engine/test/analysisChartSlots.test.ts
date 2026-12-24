@@ -737,9 +737,87 @@ describe('a type switch keeps the metric', () => {
   });
 
   it('carries it into a family never visited', () => {
+    const three = [COUNT, AVERAGE, TOTAL];
     expect(switched(bars, 'pie').pie?.value).toBe('total');
-    expect(switched(bars, 'funnel').funnel?.stages).toMatchObject({
+    expect(
+      fitChartSlots(switchChartType(bars, 'funnel'), groups, three).funnel
+        ?.stages,
+    ).toEqual({
       from: 'group',
+      category: 'wh',
+      value: 'total',
+      order: [],
+    });
+    expect(
+      fitChartSlots(switchChartType(bars, 'scatter'), groups, three).scatter,
+    ).toEqual({
+      category: 'wh',
+      x: 'total',
+      y: 'orders',
+    });
+
+    // Two dimensions: a heatmap of `total` switched to split bars for the
+    // first time keeps `total` as the one pivoted series.
+    const heatmap: ChartSpec = {
+      type: 'heatmap',
+      heatmap: { x: 'wh', y: 'month', value: 'total' },
+    };
+    const splitBars = fitChartSlots(
+      switchChartType(heatmap, 'bar'),
+      [WAREHOUSE, MONTH],
+      three,
+    );
+    expect(splitBars.cartesian?.splitBy).toBe('month');
+    expect(splitBars.cartesian?.series.map(series => series.metric)).toEqual([
+      'total',
+    ]);
+
+    // One dimension without a split: unvisited bars still draw every metric,
+    // carry no synthetic `splitBy`, and honor an explicit `series` merged over
+    // the switch (as `wow-ai-tools` `mergeChartSpec` does).
+    const pie: ChartSpec = {
+      type: 'pie',
+      pie: { category: 'wh', value: 'total' },
+    };
+    const pieToBar = switchChartType(pie, 'bar');
+    expect(pieToBar.cartesian?.splitBy).toBeUndefined();
+    expect(
+      fitChartSlots(pieToBar, groups, three).cartesian?.series.map(
+        series => series.metric,
+      ),
+    ).toEqual(['orders', 'average', 'total']);
+    const withExplicitSeries: ChartSpec = {
+      ...pieToBar,
+      cartesian: { ...pieToBar.cartesian!, series: [{ metric: 'average' }] },
+    };
+    expect(
+      fitChartSlots(withExplicitSeries, groups, three).cartesian?.series.map(
+        series => series.metric,
+      ),
+    ).toEqual(['average']);
+    const withOrientation: ChartSpec = {
+      ...pieToBar,
+      cartesian: { ...pieToBar.cartesian!, orientation: 'horizontal' },
+    };
+    const oriented = fitChartSlots(withOrientation, groups, three).cartesian;
+    expect(oriented?.orientation).toBe('horizontal');
+    expect(oriented?.series.map(series => series.metric)).toEqual([
+      'orders',
+      'average',
+      'total',
+    ]);
+
+    // Non-additive lead falls back to the first additive metric on a funnel.
+    const averages: ChartSpec = {
+      type: 'bar',
+      cartesian: { x: 'wh', series: [{ metric: 'average' }] },
+    };
+    expect(
+      fitChartSlots(switchChartType(averages, 'funnel'), groups, three).funnel
+        ?.stages,
+    ).toMatchObject({
+      from: 'group',
+      value: 'orders',
     });
   });
 
@@ -751,6 +829,54 @@ describe('a type switch keeps the metric', () => {
     const pie = switched(visited, 'pie').pie;
     expect(pie?.value).toBe('total');
     expect(pie?.donut).toBe(true);
+
+    // Visited group-backed funnel keeps its stage order and cumulative flag.
+    const visitedFunnel: ChartSpec = {
+      ...bars,
+      funnel: {
+        stages: {
+          from: 'group',
+          category: 'wh',
+          value: 'orders',
+          order: ['SH', 'BJ'],
+          cumulative: true,
+        },
+      },
+    };
+    expect(switched(visitedFunnel, 'funnel').funnel?.stages).toEqual({
+      from: 'group',
+      category: 'wh',
+      value: 'total',
+      order: ['SH', 'BJ'],
+      cumulative: true,
+    });
+
+    // Visited metric-backed funnel keeps its stage items untouched.
+    const metricFunnel: ChartSpec = {
+      ...bars,
+      funnel: {
+        stages: {
+          from: 'metrics',
+          items: [{ metric: 'orders' }, { metric: 'total' }],
+        },
+      },
+    };
+    expect(switchChartType(metricFunnel, 'funnel').funnel).toEqual(
+      metricFunnel.funnel,
+    );
+
+    // Visited unsplit bars that already draw the lead metric stay unchanged.
+    const alreadyDrawn: ChartSpec = {
+      type: 'pie',
+      pie: { category: 'wh', value: 'total' },
+      cartesian: {
+        x: 'wh',
+        series: [{ metric: 'orders' }, { metric: 'total' }],
+      },
+    };
+    expect(
+      switchChartType(alreadyDrawn, 'bar').cartesian?.series.map(s => s.metric),
+    ).toEqual(['orders', 'total']);
   });
 
   it('brings it back to the bars, at the front of the list', () => {
