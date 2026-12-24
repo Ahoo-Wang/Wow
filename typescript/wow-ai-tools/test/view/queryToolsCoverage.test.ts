@@ -38,7 +38,7 @@ import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/view/index.js';
-import { buildNextFilter } from '../../src/view/queryRecord.js';
+import { buildNextFilterWithWarnings } from '../../src/view/normalizeConfig.js';
 import {
   ConfirmationSnapshotStore,
   stableFingerprint,
@@ -48,7 +48,7 @@ import {
   toToolJson,
   truncateText,
 } from '../../src/view/text.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 function callCtx(extra: Partial<ToolCallContext> = {}): ToolCallContext {
@@ -184,9 +184,9 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
     engine.dispose();
   });
 
-  it('covers queryRecord buildNextFilter, columns, summaries, selection remove, cursor paging, detail errors, and queryError', async () => {
-    // buildNextFilter direct edge cases
-    const mergedSameOp = buildNextFilter(
+  it('covers queryRecord buildNextFilterWithWarnings, columns, summaries, selection remove, cursor paging, detail errors, and queryError', async () => {
+    // buildNextFilterWithWarnings direct edge cases
+    const mergedSameOp = buildNextFilterWithWarnings(
       {
         op: 'and',
         children: [
@@ -199,14 +199,18 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
         op: 'and',
         conditions: [{ field: 'warehouse', operator: 'eq' }], // value omitted -> null
       },
-    );
+    ).filter;
     expect(mergedSameOp.children).toHaveLength(2);
     expect((mergedSameOp.children[1] as { value: unknown }).value).toBeNull();
 
-    const nonArrayConds = buildNextFilter({ op: 'and', children: [] }, false, {
-      op: 'and',
-      conditions: 'bad',
-    });
+    const nonArrayConds = buildNextFilterWithWarnings(
+      { op: 'and', children: [] },
+      false,
+      {
+        op: 'and',
+        conditions: 'bad',
+      },
+    ).filter;
     expect(nonArrayConds.children).toEqual([]);
 
     const def = makeOrdersWithExtras();
@@ -711,19 +715,19 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
       getSnapshot: () => fakeState,
       subscribe: () => () => {},
     };
-    const noopRes = await waitForRuntimeQuery(fakeRt, () => {}, {
+    const noopRes = await waitForRuntimeQueryOutcome(fakeRt, () => {}, {
       signal: new AbortController().signal,
       quiet: false,
       timeoutMs: 500,
     });
-    expect(noopRes).toBe(fakeState);
+    expect(noopRes.state).toBe(fakeState);
 
-    const noopQuiet = await waitForRuntimeQuery(fakeRt, () => {}, {
+    const noopQuiet = await waitForRuntimeQueryOutcome(fakeRt, () => {}, {
       signal: new AbortController().signal,
       quiet: true,
       timeoutMs: 500,
     });
-    expect(noopQuiet).toBe(fakeState);
+    expect(noopQuiet.state).toBe(fakeState);
 
     const errState = {
       query: { status: 'error', requestId: 2 },
@@ -736,10 +740,10 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
         return () => {};
       },
     };
-    const syncErrRes = await waitForRuntimeQuery(syncErrRt, () => {}, {
+    const syncErrRes = await waitForRuntimeQueryOutcome(syncErrRt, () => {}, {
       signal: new AbortController().signal,
       timeoutMs: 500,
     });
-    expect(syncErrRes).toBe(errState);
+    expect(syncErrRes.state).toBe(errState);
   });
 });

@@ -28,7 +28,7 @@ import {
 import {
   findSensitiveNestedPaths,
   isFormPathDeclaredSensitive,
-  isSensitiveKeyName,
+  isSensitiveFieldName,
   isSensitivePrefillPathTarget,
   redactFormValue,
   splitPathSegments,
@@ -130,7 +130,7 @@ describe('nested sensitive key detection, path splitting, and form redaction hel
       'connection.apiKey',
       'headers.Authorization',
     ]) {
-      expect(isSensitiveKeyName(sensitiveName), sensitiveName).toBe(true);
+      expect(isSensitiveFieldName(sensitiveName), sensitiveName).toBe(true);
     }
 
     for (const safeName of [
@@ -146,7 +146,7 @@ describe('nested sensitive key detection, path splitting, and form redaction hel
       'rowKey',
       'label',
     ]) {
-      expect(isSensitiveKeyName(safeName), safeName).toBe(false);
+      expect(isSensitiveFieldName(safeName), safeName).toBe(false);
     }
   });
 

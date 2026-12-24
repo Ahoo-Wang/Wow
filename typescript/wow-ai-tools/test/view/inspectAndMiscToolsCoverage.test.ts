@@ -33,7 +33,6 @@ import type {
   AnalysisViewConfig,
   DashboardDefinition,
   DataViewDefinition,
-  FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
 import type { ChartData } from '@ahoo-wang/wow-view-engine';
 import type {
@@ -57,11 +56,10 @@ import { buildRecordActionsSummary } from '../../src/view/inspectRecordActions.j
 import {
   isSensitiveFieldDefinition,
   redactObjectFields,
-  redactRecordCells,
 } from '../../src/view/redact.js';
 import {
   resolveSurfaceOrError,
-  waitForRuntimeQuery,
+  waitForRuntimeQueryOutcome,
 } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
@@ -234,7 +232,7 @@ describe('inspectAnalysis, inspectDashboard, inspectForm, inspectRecord, inspect
     const anaRt = (await engine.open(
       'system:orders:by-wh',
     )) as AnalysisViewRuntime;
-    await waitForRuntimeQuery(anaRt, () => anaRt.apply(), {
+    await waitForRuntimeQueryOutcome(anaRt, () => anaRt.apply(), {
       signal: new AbortController().signal,
     });
 
@@ -462,7 +460,7 @@ describe('inspectAnalysis, inspectDashboard, inspectForm, inspectRecord, inspect
     });
 
     const recRt = (await engine.open('system:orders:all')) as RecordViewRuntime;
-    await waitForRuntimeQuery(recRt, () => recRt.apply(), {
+    await waitForRuntimeQueryOutcome(recRt, () => recRt.apply(), {
       signal: new AbortController().signal,
     });
 
@@ -1171,19 +1169,12 @@ describe('catalog, catalogSchema, budget, insights, redact, registry, snapshots,
 
     // 3. redact.ts: empty fallbackName, empty sensitive record cell & nested object field
     expect(isSensitiveFieldDefinition(undefined)).toBe(false);
-    const piiFields = new Map<string, FieldDefinition>([
-      [
-        'ssn',
-        {
-          name: 'ssn',
-          label: 'SSN',
-          kind: 'string',
-          sensitivity: { level: 'pii', comparable: false },
-        },
-      ],
-    ]);
-    expect(redactRecordCells({ ssn: '' }, piiFields)).toEqual({ ssn: null });
-    expect(redactObjectFields({ user: { ssn: '' } }, piiFields)).toEqual({
+    const piiWithholds = (path: string) =>
+      path === 'ssn' || path.endsWith('.ssn');
+    expect(redactObjectFields({ ssn: '' }, piiWithholds)).toEqual({
+      ssn: null,
+    });
+    expect(redactObjectFields({ user: { ssn: '' } }, piiWithholds)).toEqual({
       user: { ssn: null },
     });
 

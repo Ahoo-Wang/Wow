@@ -43,11 +43,10 @@ import { extractChartInsights } from '../../src/view/insights.js';
 import {
   hasFormValue,
   isSensitiveFieldDefinition,
+  isSensitiveFieldName,
   isSensitiveFormField,
-  isSensitiveKeyName,
   REDACTED_VALUE,
   redactObjectFields,
-  redactRecordCells,
 } from '../../src/view/redact.js';
 import {
   ConfirmationSnapshotStore,
@@ -269,17 +268,15 @@ describe('budget, redact, text, and snapshots helpers', () => {
     expect(isSensitiveFieldDefinition(piiField)).toBe(true);
     expect(isSensitiveFieldDefinition(maskedField)).toBe(true);
     expect(isSensitiveFieldDefinition(publicField)).toBe(false);
-    expect(isSensitiveKeyName('apiKey')).toBe(true);
-    expect(isSensitiveKeyName('access_token')).toBe(true);
-    expect(isSensitiveKeyName('orderId')).toBe(false);
+    expect(isSensitiveFieldName('apiKey')).toBe(true);
+    expect(isSensitiveFieldName('access_token')).toBe(true);
+    expect(isSensitiveFieldName('orderId')).toBe(false);
 
-    const fieldsByName = new Map<string, FieldDefinition>([
-      ['phone', piiField],
-      ['city', publicField],
-    ]);
-    const redacted = redactRecordCells(
+    const withholds = (path: string) =>
+      path === 'phone' || isSensitiveFieldName(path);
+    const redacted = redactObjectFields(
       { phone: '13800138000', city: 'Shanghai', passwordHash: 'abc' },
-      fieldsByName,
+      withholds,
     );
     expect(redacted.phone).toBe(REDACTED_VALUE);
     expect(redacted.passwordHash).toBe(REDACTED_VALUE);
@@ -287,7 +284,7 @@ describe('budget, redact, text, and snapshots helpers', () => {
 
     const nested = redactObjectFields(
       { profile: { secretToken: 'xyz', ok: 1 }, city: 'Beijing' },
-      fieldsByName,
+      withholds,
     );
     expect((nested.profile as Record<string, unknown>).secretToken).toBe(
       REDACTED_VALUE,

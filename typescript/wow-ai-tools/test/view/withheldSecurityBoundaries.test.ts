@@ -32,8 +32,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import { createViewToolRegistry } from '../../src/registry/index.js';
 import { createViewEngineTools } from '../../src/view/index.js';
-import { redactRecordCells } from '../../src/view/redact.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { redactObjectFields } from '../../src/view/redact.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { withheldAnalysisAliases } from '../../src/view/withheldConditions.js';
 import { createWithheldEngine, toolCtx } from './withheldFixture.js';
 
@@ -51,7 +51,7 @@ describe('PR A security boundaries: maskedColumns, transitive derived metrics, a
       { requestId: 'req-masked-rec' },
     );
     const recordRt = (await engine.open(savedRec.id)) as RecordViewRuntime;
-    await waitForRuntimeQuery(recordRt, () => recordRt.apply(), {
+    await waitForRuntimeQueryOutcome(recordRt, () => recordRt.apply(), {
       signal: toolCtx().signal,
     });
 
@@ -80,7 +80,7 @@ describe('PR A security boundaries: maskedColumns, transitive derived metrics, a
     await boardRt.ready();
     const childRec = boardRt.panelRuntime('p-rec') as RecordViewRuntime | null;
     if (childRec) {
-      await waitForRuntimeQuery(childRec, () => childRec.apply(), {
+      await waitForRuntimeQueryOutcome(childRec, () => childRec.apply(), {
         signal: toolCtx().signal,
       });
     }
@@ -224,7 +224,7 @@ describe('PR A security boundaries: maskedColumns, transitive derived metrics, a
       { requestId: 'req-trans-ana' },
     );
     const anaRt = (await engine.open(savedAna.id)) as AnalysisViewRuntime;
-    await waitForRuntimeQuery(anaRt, () => anaRt.apply(), {
+    await waitForRuntimeQueryOutcome(anaRt, () => anaRt.apply(), {
       signal: toolCtx().signal,
     });
 
@@ -277,7 +277,7 @@ describe('PR A security boundaries: maskedColumns, transitive derived metrics, a
       metrics: reversedMetrics,
     });
     expect(
-      redactRecordCells(
+      redactObjectFields(
         { region: 'north', derivedB: 8401, derivedA: 8400, totalAmount: 10000 },
         reversedWithholds,
       ),

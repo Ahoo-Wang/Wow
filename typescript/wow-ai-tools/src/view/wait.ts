@@ -22,7 +22,7 @@ import type {
 import { toolError } from './text.js';
 import { safeViewTitle } from './withheldTitles.js';
 
-/** Options controlling {@link waitForRuntimeQuery}. */
+/** Options controlling {@link waitForRuntimeQueryOutcome}. */
 export interface WaitForQueryOptions {
   readonly signal: AbortSignal;
   /** True for quiet requests (`loadLane`, summary-only) where status stays `'success'`. */
@@ -159,24 +159,6 @@ export function waitForRuntimeQueryOutcome<
       });
     }
   });
-}
-
-/**
- * Triggers a synchronous `void` runtime method (`apply`, `page`, `refresh`, or
- * `loadLane`) and waits via `runtime.subscribe` until the resulting query
- * settles or `signal` aborts.
- */
-export function waitForRuntimeQuery<C extends DataViewConfig = DataViewConfig>(
-  runtime: Pick<ViewRuntime<C>, 'getSnapshot' | 'subscribe'>,
-  trigger: () => void,
-  options: WaitForQueryOptions,
-): Promise<ViewRuntimeState<C>> {
-  if (options.signal.aborted) {
-    return Promise.resolve(runtime.getSnapshot());
-  }
-  return waitForRuntimeQueryOutcome(runtime, trigger, options).then(
-    outcome => outcome.state,
-  );
 }
 
 /** Converts an aborted or timed-out query wait into a structured tool error. */

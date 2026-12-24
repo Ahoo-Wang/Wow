@@ -45,7 +45,7 @@ import {
   normalizeFilterInput,
   normalizeQueryCondition,
 } from '../../src/view/normalizeFilter.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 function callCtx(overrides?: Partial<ToolCallContext>): ToolCallContext {
@@ -372,10 +372,10 @@ describe('wow-view-engine tools self-audit: hints, normalizers, validation, and 
     ) {
       throw new Error('unexpected runtime kinds');
     }
-    await waitForRuntimeQuery(recRt, () => recRt.apply(), {
+    await waitForRuntimeQueryOutcome(recRt, () => recRt.apply(), {
       signal: callCtx().signal,
     });
-    await waitForRuntimeQuery(anaRt, () => anaRt.apply(), {
+    await waitForRuntimeQueryOutcome(anaRt, () => anaRt.apply(), {
       signal: callCtx().signal,
     });
 
@@ -685,7 +685,7 @@ describe('wow-view-engine tools self-audit: hints, normalizers, validation, and 
     const recRt = await engine.open('system:orders:all');
     const dashRt = (await engine.open('system:board:main')) as DashboardRuntime;
     if (recRt.kind !== 'record') throw new Error('expected record');
-    await waitForRuntimeQuery(recRt, () => recRt.apply(), {
+    await waitForRuntimeQueryOutcome(recRt, () => recRt.apply(), {
       signal: callCtx().signal,
     });
 

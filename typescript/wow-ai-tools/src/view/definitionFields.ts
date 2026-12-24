@@ -16,22 +16,29 @@ import type {
   AnalysisMetric,
   FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
-import { expressionFieldsOf } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  expressionFieldsOf,
+  isWithheldField,
+} from '@ahoo-wang/wow-view-engine/spi';
 import { AggregationMetricTypes, DerivedExpressionTypes } from './wire.js';
 
 /** Recursively collects fields (including dot-qualified nested `elements` fields) into `out`. */
 export function collectDefinitionFields(
   fields: readonly FieldDefinition[],
-  prefix: string,
-  out: Map<string, FieldDefinition>,
-): void {
+  prefix = '',
+  out: Map<string, FieldDefinition> = new Map(),
+): Map<string, FieldDefinition> {
   for (const field of fields) {
     const qualified = prefix === '' ? field.name : `${prefix}.${field.name}`;
-    out.set(qualified, { ...field, name: qualified });
+    const existing = out.get(qualified);
+    if (existing === undefined || !isWithheldField(existing)) {
+      out.set(qualified, { ...field, name: qualified });
+    }
     if (field.elements) {
       collectDefinitionFields(field.elements, qualified, out);
     }
   }
+  return out;
 }
 
 /**

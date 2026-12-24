@@ -57,8 +57,6 @@ import {
 import { unknownColumns, unknownLane, unselectedKeys } from './passedOver.js';
 import { waitFailureError, waitForRuntimeQueryOutcome } from './wait.js';
 
-export { buildNextFilter } from './normalizeConfig.js';
-
 function applySelectionPatch(
   binding: RecordSurfaceBinding,
   sel: Record<string, unknown>,
