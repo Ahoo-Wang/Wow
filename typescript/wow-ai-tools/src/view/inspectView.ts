@@ -53,6 +53,11 @@ import {
   resolveText,
   toolError,
 } from './text.js';
+import {
+  surfaceListingGaps,
+  viewListingFields,
+  viewListingWarnings,
+} from './viewListing.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_ROW_LIMIT = 20;
@@ -100,7 +105,7 @@ const VIEW_INSPECT_SCHEMA: ToolSchemaObject = {
         ],
       },
       description:
-        'Optional sections to include; all core sections are included by default within the 24 KB soft budget.',
+        'Optional sections to include; all core sections are included by default within the 24 KB soft budget. In "views", isDefault marks the default view the user stored; where no view has it, the first of the list opens.',
     },
     rowLimit: {
       type: 'integer',
@@ -130,11 +135,36 @@ export interface InspectViewDeps {
   readonly allowDashboardDraftEdit?: boolean;
 }
 
+/** The default view stored for a definition, or that it could not be read. */
+type StoredDefault =
+  | { readonly isRead: true; readonly instanceId: string | null }
+  | { readonly isRead: false };
+
+const DEFAULT_UNREAD =
+  'The stored default view could not be read, so no view says whether it is the default (isDefault is left out).';
+
+async function readStoredDefault(
+  { engine, runtime }: SurfaceRegistrationEntry['binding'],
+  signal: AbortSignal,
+): Promise<StoredDefault> {
+  try {
+    const { defaultInstanceId } = await engine.preferences(
+      runtime.definition.id,
+      { signal },
+    );
+    return { isRead: true, instanceId: defaultInstanceId };
+  } catch {
+    return { isRead: false };
+  }
+}
+
 function buildInspectBase(
   registry: ViewToolRegistry,
   entry: SurfaceRegistrationEntry,
   include: ReadonlySet<string>,
   resolver: TextResolver,
+  storedDefault: StoredDefault | undefined,
+  listingGaps: ReturnType<typeof surfaceListingGaps> | undefined,
 ): ViewInspectBase {
   const snapshot = registry.getSnapshot();
   const runtime = entry.binding.runtime;
@@ -169,7 +199,9 @@ function buildInspectBase(
           scope: summary.scope,
           isSystem:
             isSystemInstanceId(summary.id) || summary.scope === 'system',
-          isDefault: false,
+          ...(storedDefault?.isRead
+            ? { isDefault: summary.id === storedDefault.instanceId }
+            : {}),
           isCurrent: summary.id === currentInstanceId,
         }))
       : undefined;
@@ -193,7 +225,12 @@ function buildInspectBase(
       dirty: runtimeState.dirty,
       ...(page ? { page } : {}),
     },
-    ...(views ? { views } : {}),
+    ...(views
+      ? {
+          views,
+          ...(listingGaps ? viewListingFields(listingGaps) : {}),
+        }
+      : {}),
     outputTruncated: false,
   };
 }
@@ -285,12 +322,13 @@ const INSPECT_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[] = [
 function finalizeInspectOutput(
   raw: ToolJsonObject,
   maxBytes: number,
+  said: readonly string[],
 ): ToolJsonObject {
   const budgeted = applyOutputBudget(raw, maxBytes, INSPECT_SHRINK_STEPS);
   const existing = Array.isArray(budgeted.warnings)
     ? (budgeted.warnings as readonly string[])
     : [];
-  const nextWarnings = [...existing];
+  const nextWarnings = [...existing, ...said];
   if (Array.isArray(budgeted.panels)) {
     const panels = budgeted.panels as readonly ToolJsonObject[];
     if (panels.some(p => p.status === 'error')) {
@@ -383,7 +421,27 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
         hostWords,
         entry.binding.engine,
       );
-      const base = buildInspectBase(deps.registry, entry, include, resolver);
+      const storedDefault =
+        include.has('views') && entry.binding.listViews
+          ? await readStoredDefault(entry.binding, ctx.signal)
+          : undefined;
+      const listingGaps =
+        include.has('views') && entry.binding.listViews
+          ? surfaceListingGaps(entry.binding)
+          : undefined;
+      const base = buildInspectBase(
+        deps.registry,
+        entry,
+        include,
+        resolver,
+        storedDefault,
+        listingGaps,
+      );
+      const finalize = (raw: ToolJsonObject) =>
+        finalizeInspectOutput(raw, maxBytes, [
+          ...(storedDefault?.isRead === false ? [DEFAULT_UNREAD] : []),
+          ...(listingGaps ? viewListingWarnings(listingGaps) : []),
+        ]);
 
       if (entry.binding.kind === 'record') {
         const out = buildRecordInspect({
@@ -397,10 +455,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
           actionRowKeys,
           resolver,
         });
-        return finalizeInspectOutput(
-          out as unknown as ToolJsonObject,
-          maxBytes,
-        );
+        return finalize(out as unknown as ToolJsonObject);
       }
 
       if (entry.binding.kind === 'analysis') {
@@ -422,7 +477,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
             signal: ctx.signal,
           });
         }
-        return finalizeInspectOutput(raw, maxBytes);
+        return finalize(raw);
       }
 
       const board = entry.binding;
@@ -509,7 +564,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
           out = { ...out, panelDetail: enrichedDetail };
         }
       }
-      return finalizeInspectOutput(out, maxBytes);
+      return finalize(out);
     },
   };
 }

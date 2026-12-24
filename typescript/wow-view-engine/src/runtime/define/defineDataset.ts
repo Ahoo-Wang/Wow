@@ -35,6 +35,16 @@ function nonBlank(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
 
+/** One field of a dataset: what `FieldSpec` says of it, and its place. */
+export interface DatasetFieldSpec extends FieldSpec {
+  /**
+   * Its place among the fields named, the lowest first. A stored wording
+   * says it for every field: a store may order the keys of `fields` itself,
+   * as PostgreSQL's `jsonb` does.
+   */
+  position?: number;
+}
+
 /** What a host says of a dataset beyond its descriptor. */
 export interface DefineDatasetSpec {
   id: string;
@@ -53,11 +63,12 @@ export interface DefineDatasetSpec {
    * The host's words over the derived fields, which only narrow and name:
    * a string is a field's label, a `FieldSpec` narrows it as in **defineView**
    * (with `hidden: true` hiding it while keeping its spec intact), and legacy
-   * `false` hides it. The fields named come first, in the order named; the
-   * rest follow in the descriptor's order. A path the descriptor no longer
-   * lists is ignored, so an override outlives a column the dataset dropped.
+   * `false` hides it. The fields named come first: by the `position` their
+   * entries give, then those without one in the order named. The rest follow
+   * in the descriptor's order. A path the descriptor no longer lists is
+   * ignored, so an override outlives a column the dataset dropped.
    */
-  fields?: Readonly<Record<string, FieldSpec | string | false>>;
+  fields?: Readonly<Record<string, DatasetFieldSpec | string | false>>;
   /**
    * Optional value display labels (and optional tones) keyed by field name,
    * applied in place without changing column order. Fields absent from the
@@ -67,6 +78,22 @@ export interface DefineDatasetSpec {
    * findings.
    */
   valueLabels?: Readonly<Record<string, FieldSpec['options']>>;
+}
+
+/**
+ * The entries of a dataset's wording in the order they give: by `position`,
+ * then those without one in key order.
+ */
+export function wordedInOrder<T>(
+  fields: Readonly<Record<string, T>>,
+): [name: string, entry: T][] {
+  const positionOf = (entry: unknown): number =>
+    isPlainObject(entry) && Number.isFinite(entry.position)
+      ? (entry.position as number)
+      : Number.MAX_VALUE;
+  return Object.entries(fields).sort(
+    ([, left], [, right]) => positionOf(left) - positionOf(right),
+  );
 }
 
 /**
@@ -123,7 +150,7 @@ export function defineDataset(
       ),
     );
   } else {
-    for (const [path, override] of Object.entries(spec.fields ?? {})) {
+    for (const [path, override] of wordedInOrder(spec.fields ?? {})) {
       if (
         override !== false &&
         typeof override !== 'string' &&

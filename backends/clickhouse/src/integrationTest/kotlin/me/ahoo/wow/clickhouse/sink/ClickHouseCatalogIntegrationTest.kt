@@ -212,9 +212,8 @@ class ClickHouseCatalogIntegrationTest {
             .isEqualTo(mapOf(me() to 4L, "another" to 4L))
     }
 
-    /** The steps of `operate/clickhouse.md`: the rows keep their writers, and those no running sink would write again. */
     @Test
-    fun `an existing wow_catalog is given the constraint in place, and copied into one with the key`(): Unit = runTest {
+    fun `an existing wow_catalog is given the constraint in place, and warned of for its key`(): Unit = runTest {
         val statements = ClientStatements(client)
         val ddl = ClickHouseCatalog.ddl(database)
         val bare = ddl.replace(Regex(",\n +CONSTRAINT .*"), "")
@@ -231,20 +230,6 @@ class ClickHouseCatalogIntegrationTest {
         ClickHouseCatalog.checksWriter(definition()).assert().isFalse()
         keyWarning().assert().contains("is ordered by (database, `table`, fingerprint)")
 
-        execute(bare.replace("`wow_catalog`", "`wow_catalog_new`"))
-        execute("INSERT INTO $database.wow_catalog (`table`, fingerprint) VALUES ('crm_retired_state', 'f')")
-        execute(
-            "INSERT INTO $database.wow_catalog_new ($COPIED, written_at, writer) " +
-                "SELECT $COPIED, written_at, writer FROM $database.wow_catalog FINAL " +
-                "SETTINGS insert_allow_materialized_columns = 1",
-        )
-        execute("EXCHANGE TABLES $database.wow_catalog AND $database.wow_catalog_new")
-        execute("DROP TABLE $database.wow_catalog_new")
-        sinks().sinkOf("crm", "member").prepare()
-        keyWarning().assert().isNull()
-        ClickHouseCatalog.checksWriter(definition()).assert().isTrue()
-        client.queryAll("SELECT count() AS n, uniqExact(writer) AS writers FROM $database.wow_catalog FINAL").single()
-            .let { it.getLong("n") to it.getLong("writers") }.assert().isEqualTo(5L to 1L)
         statements.definition(database, "absent").assert().isNull()
     }
 

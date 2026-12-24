@@ -23,37 +23,107 @@ import me.ahoo.wow.migrate.NineXMongoFields.CREATE_TIME
 import me.ahoo.wow.migrate.NineXMongoFields.ID
 import me.ahoo.wow.migrate.NineXMongoFields.TENANT_ID
 import me.ahoo.wow.migrate.NineXMongoFields.VERSION
+import org.bson.BsonType
 import org.bson.Document
+import org.bson.conversions.Bson
+import org.bson.types.ObjectId
+import tools.jackson.databind.JsonNode
+
+/** The streams committed at or after [from], or after [after] when it is given, up to [until]'s commit time. */
+internal fun commitRange(from: Long, after: NineXPosition?, until: NineXPosition?): Bson = Filters.and(
+    after?.let {
+        val tie = Filters.and(Filters.eq(CREATE_TIME, it.createTime), Filters.gt(ID, it.streamId))
+        Filters.or(Filters.gt(CREATE_TIME, it.createTime), tie)
+    } ?: Filters.gte(CREATE_TIME, from),
+    until?.let { Filters.lte(CREATE_TIME, it.createTime) } ?: Filters.empty(),
+)
+
+/** The streams whose commit time is a finite number, which a range by commit time can hold. */
+internal val PLACED: Bson =
+    Filters.and(Filters.gte(CREATE_TIME, Double.NEGATIVE_INFINITY), Filters.lt(CREATE_TIME, Double.POSITIVE_INFINITY))
+
+/**
+ * The others: MongoDB compares a number with numbers alone. It holds an array by its members, so one with an old number
+ * is not found unless another member is a current one or an infinity: a query for arrays would read the whole collection.
+ */
+private val UNTIMED: Bson = Filters.or(
+    Filters.not(Filters.gte(CREATE_TIME, Double.NEGATIVE_INFINITY)),
+    Filters.`in`(CREATE_TIME, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY),
+)
+
+/**
+ * The streams [commitRange] can pass over ([NineXEventSource.unplaced]): those [UNTIMED], and those whose id is no text,
+ * which no id of a position is compared with.
+ */
+internal val UNPLACED: Bson = Filters.or(UNTIMED, Filters.not(Filters.gte(ID, "")))
+
+/**
+ * [document], a 9.x stream or a part of one, as JSON. An id that is no text, but for the one mongosh gives, or a value
+ * that has no JSON is refused by the stream's name.
+ */
+internal fun nodeOf(document: Document): JsonNode {
+    val stream = "9.x stream ${textOf(document[ID], ID, "A 9.x stream")}"
+    return try {
+        NineXBson.toNode(document)
+    } catch (unsupported: MigrationException) {
+        throw MigrationException("$stream: ${unsupported.message}")
+    }
+}
+
+/** The id [value] at [field] of [subject], as [NineXStream.parse] reads it, empty for none; any other type is refused. */
+private fun textOf(value: Any?, field: String, subject: String): String = when (value) {
+    null -> ""
+    is String -> value
+    is ObjectId -> value.toHexString()
+    else -> throw MigrationException(
+        "$subject has the $field $value (${value.javaClass.simpleName}), no text, as 9.x writes it: correct it in the " +
+            "9.x store.",
+    )
+}
+
+/**
+ * Every document but those whose aggregate id, at [field], is one of the [excluded], each as [NineXStream.parse] reads
+ * it: an id that is no text, or none at all, is the empty one, and one mongosh made is its hexadecimal text.
+ */
+internal fun butOf(excluded: Set<String>, field: String = AGGREGATE_ID): Bson {
+    val ids = excluded + excluded.filter(ObjectId::isValid).map(::ObjectId)
+    return when {
+        excluded.isEmpty() -> Filters.empty()
+        "" in excluded -> Filters.and(
+            Filters.or(Filters.gt(field, ""), Filters.type(field, BsonType.OBJECT_ID)),
+            Filters.nin(field, ids),
+        )
+        else -> Filters.nin(field, ids)
+    }
+}
 
 /** [NineXEventSource.changedSince] over a 9.x event stream [collection]. */
 internal class MongoNineXChanges(private val collection: MongoCollection<Document>) {
-    /**
-     * The changes of [context]'s instances since [from], those [excludes] names left out unread. A commit time that is
-     * no number is not before [from], so its stream is one of them, and is refused by its name when it is read.
-     */
-    fun since(
-        context: String,
-        from: Long,
-        excludes: (NineXAggregateId) -> Boolean
-    ): Map<NineXAggregateId, NineXChange> =
+    /** The changes of [context]'s instances since [from], and those [UNTIMED], but the [excluded] ids'. */
+    fun since(context: String, from: Long, excluded: Set<String>): Map<NineXAggregateId, NineXChange> =
         collection.aggregate(
             listOf(
                 Aggregates.match(
-                    Filters.and(Filters.eq(CONTEXT_NAME, context), Filters.not(Filters.lt(CREATE_TIME, from))),
+                    Filters.and(
+                        Filters.eq(CONTEXT_NAME, context),
+                        Filters.or(Filters.gte(CREATE_TIME, from), UNTIMED),
+                        butOf(excluded),
+                    ),
                 ),
                 Document("\$group", CHANGE),
             ),
-        ).allowDiskUse(true).mapNotNull { group ->
+        ).allowDiskUse(true).associate { group ->
             val instance = group.get(ID, Document::class.java)
+            val subject = "9.x stream ${group.get("last", Document::class.java)[ID]}"
             val id = NineXAggregateId(
-                instance.getString(AGGREGATE_ID).orEmpty(),
-                instance.getString(TENANT_ID).orEmpty(),
+                textOf(instance[AGGREGATE_ID], AGGREGATE_ID, subject),
+                textOf(instance[TENANT_ID], TENANT_ID, subject),
             )
-            if (excludes(id)) null else id to changeOf(id, group)
-        }.toMap()
+            id to changeOf(id, group)
+        }
 
     private fun changeOf(id: NineXAggregateId, group: Document): NineXChange {
-        val last = NineXBson.toNode(group["last"])
+        val last = nodeOf(group.get("last", Document::class.java))
         val stream = last.required(ID).asString()
         val subject = "9.x stream $stream"
         return NineXChange(

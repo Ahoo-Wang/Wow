@@ -199,7 +199,7 @@ class MongoTimerStore(
      * The record is read first and written only when missing, as on PostgreSQL: MongoDB checks an account's privilege
      * before the key, so an insert of a record already there by an account that may only read the registry is refused
      * as unauthorized, not answered as a duplicate (#7069). A record this store cannot write is refused, naming the
-     * document to insert; a failure of the store's connection is thrown as it is.
+     * grant it lacks; a failure of the store's connection is thrown as it is.
      */
     private fun record(collection: TimerCollection, aggregate: String) {
         val holder = holderOf(collection) ?: run {
@@ -229,9 +229,8 @@ class MongoTimerStore(
             if (MongoFailures.isTransient(failure)) throw failure
             throw IllegalStateException(
                 "The registry $REGISTRY has no record of the timer collection ${collection.name}, and this store " +
-                    "could not write it (${MongoFailures.summaryOf(failure)}): its timers would never be due. Let " +
-                    "the store's account insert into $REGISTRY, or insert {_id: \"${collection.name}\", context: " +
-                    "\"$context\", aggregate: \"$aggregate\"} into it.",
+                    "could not write it (${MongoFailures.summaryOf(failure)}): its timers would never be due. Grant " +
+                    "the store's account insert on $REGISTRY: the store then writes the record itself.",
                 failure,
             )
         }

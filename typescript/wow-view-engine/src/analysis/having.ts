@@ -62,6 +62,42 @@ export interface HavingRow {
   value: number | string | null;
 }
 
+const CONDITION_KNOWN_MEMBERS = new Set([
+  'type',
+  'metric',
+  'operator',
+  'value',
+]);
+const AND_KNOWN_MEMBERS = new Set(['type', 'operands']);
+
+const ROW_EXTRAS = new WeakMap<HavingRow, Record<string, unknown>>();
+const GROUP_EXTRAS = new WeakMap<
+  readonly HavingRow[],
+  Record<string, unknown>
+>();
+
+function unknownMembers(
+  node: object,
+  known: ReadonlySet<string>,
+): Record<string, unknown> | undefined {
+  const entries = Object.entries(node).filter(([key]) => !known.has(key));
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+}
+
+/** Unknown members carried on a having condition row from a newer engine. */
+export function havingRowExtras(
+  row: HavingRow,
+): Record<string, unknown> | undefined {
+  return ROW_EXTRAS.get(row);
+}
+
+/** Unknown members carried on a having `AND` root from a newer engine. */
+export function havingGroupExtras(
+  rows: readonly HavingRow[],
+): Record<string, unknown> | undefined {
+  return GROUP_EXTRAS.get(rows);
+}
+
 /**
  * The rows a having expression is made of, or `null` when it is a shape the
  * rows cannot say: a range, a set, a null check, an OR anywhere. A stored
@@ -72,14 +108,16 @@ export function havingRows(
   having: AnalysisHavingExpression | undefined,
 ): HavingRow[] | null {
   if (!having) return [];
-  if (having.type === HavingExpressionTypes.CONDITION)
-    return [
-      {
-        metric: having.metric,
-        operator: having.operator,
-        value: having.value,
-      },
-    ];
+  if (having.type === HavingExpressionTypes.CONDITION) {
+    const row: HavingRow = {
+      metric: having.metric,
+      operator: having.operator,
+      value: having.value,
+    };
+    const extra = unknownMembers(having, CONDITION_KNOWN_MEMBERS);
+    if (extra) ROW_EXTRAS.set(row, extra);
+    return [row];
+  }
   if (having.type !== HavingExpressionTypes.AND) return null;
   const rows: HavingRow[] = [];
   for (const operand of having.operands) {
@@ -88,6 +126,8 @@ export function havingRows(
       return null;
     rows.push(...inner);
   }
+  const groupExtra = unknownMembers(having, AND_KNOWN_MEMBERS);
+  if (groupExtra) GROUP_EXTRAS.set(rows, groupExtra);
   return rows;
 }
 
@@ -98,13 +138,18 @@ export function havingRows(
  * of the query and kept only by the editor, so the config on disk is
  * always one Wow accepts.
  */
-export function withHavingRows(
-  rows: readonly HavingRow[],
+export function withHavingRows<R extends HavingRow = HavingRow>(
+  rows: readonly R[],
+  extras?: {
+    group?: Record<string, unknown>;
+    row?: (row: R) => Record<string, unknown> | undefined;
+  },
 ): AnalysisHavingExpression | undefined {
   const complete = rows.filter(
-    (row): row is HavingRow & { value: number | string } => row.value !== null,
+    (row): row is R & { value: number | string } => row.value !== null,
   );
   const conditions: AnalysisHavingExpression[] = complete.map(row => ({
+    ...(extras?.row?.(row) ?? ROW_EXTRAS.get(row)),
     type: HavingExpressionTypes.CONDITION,
     metric: row.metric,
     operator: row.operator,
@@ -113,6 +158,7 @@ export function withHavingRows(
   if (conditions.length === 0) return undefined;
   if (conditions.length === 1) return conditions[0];
   return {
+    ...(extras?.group ?? GROUP_EXTRAS.get(rows)),
     type: HavingExpressionTypes.AND,
     operands: conditions as [
       AnalysisHavingExpression,

@@ -290,7 +290,7 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 
 - `RuntimeLimits` 新增两项源预算：`maxQueryFilterNodes`（缺省 128，守卫的 `max-filter-nodes`；描述的 `limits.maxFilterNodes`）与 `maxFilterValues`（缺省 1,000，`max-filter-values`；描述的 `limits.maxFilterValues`）。**与方案不同**：方案写的是让 `maxFilterNodes` 改口径，实际分成两项——`maxFilterNodes`（缺省 256）一直也是表达式与「只保留」树的守卫（与 Wow 的 `MAX_EXPRESSION_NODES` 同值），改成 128 或读描述会连带收紧它们，D42 当时就记了这一条；它留作引擎对存储里来的树的守卫，源预算另起一名。
 - 数法照 wow-query 的 `QueryBudget`：编译后的查询里每个过滤节点算一个（`AND`／`OR`／`NOR` 的操作数、`ELEMENT_MATCH` 的谓词逐个下探），聚合查询依次数自己的过滤、每个元素的过滤（没写即 `MATCH_ALL`，算一个）、每个收窄了什么的指标过滤，再接着数「只保留」的节点；值取单个节点最长的列表。服务端按调用者身份加的作用域引擎看不到，不在数里。
-- 落点是 `runtime/execute.ts` 的 `validateDataConfig`：内核放行后编译一次再数（`runtime/queryWeight.ts`，不出包），超出报 error `runtime.query.too-many-nodes`／`runtime.query.too-many-values`，视图进入待修复、不发查询。放在运行时而不是内核，因为要数的是编译后的整条查询（注入的作用域在内），而编译需要三个内核里的两个。
+- 落点是 `runtime/execute.ts` 的 `validateDataConfig`：内核放行后编译一次再数（`filter/queryWeight.ts`，不出包），超出报 error `runtime.query.too-many-nodes`／`runtime.query.too-many-values`，视图进入待修复、不发查询。放在运行时而不是内核，因为要数的是编译后的整条查询（注入的作用域在内），而编译需要三个内核里的两个。
 - 端到端（Wow 仓 `typescript/integration-test` 的 `view-engine/recordView.test.ts`）加了一条 130 个节点的用例：在本地就被拦下，不发请求。
 
 ## 15. C4 的落地记录（2026-09-25）
@@ -322,10 +322,10 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 
 ## 18. 别名的落地记录（2026-09-25）
 
-- **匹配**：`describedField` 先按路径找，找不到再按 `aliases` 找（同一作用域）；按别名找到时带上规范路径。
-- **定义**：用别名写的字段改名为规范路径（元素字段改为相对元素的名字），显示名不变；定义里其余引用它的地方一起改——字段分组、行键与 `rowFields`、分析能力的字段与元素、系统视图的配置；检索字段的 `searchFields` 也按规范路径与 `record.search.fields` 取交集。报 note `capability.field.alias`，改名记进 `narrowing.renamed`。
-- **配置**：打开视图时（`RuntimeFactory`，看板面板也在内）与版本变化重新收窄时（`renameFields`），草稿、已应用与保存基线的配置都经 `withCanonicalNames` 改成规范路径——条件（视图的与指标的）、排序、列、卡片、汇总、维度、指标（`ANY` 的字段、表达式里的字段）、展开路径。基线一起改，所以打开不算改动；下次保存写的是规范名。元素谓词里的条件点名的是元素自己的字段，不改。
-- **定义的起始配置**：`record.defaults`（部分配置）里点名字段的地方——条件、排序、列、卡片、汇总——在收窄时一起改成规范路径（`withCanonicalDefaults`，与 `withCanonicalNames` 共用记录配置的改名），新建的视图从一开始就按规范路径问。
+- **匹配**：`describedField` 先按路径找，找不到再用同一套最长前缀改名规则（`canonicalFieldPath`：直接命中别名，否则把最长改名前缀换成规范路径并保留后续段，与服务端 `QueryModelSchema.canonical` 一致）解析后再在同一作用域里查；按别名或改名前缀找到时带上规范路径。
+- **定义**：用别名写的字段（包括改名对象下的子路径）改名为规范路径（元素字段改为相对元素的名字），显示名不变；定义里其余引用它的地方一起改——字段分组、行键、`rowName` 与 `rowFields`、分析能力的字段与元素（嵌套展开路径按完整路径改名后再写回相对路径）、系统视图的配置；检索字段的 `searchFields` 也按规范路径与 `record.search.fields` 取交集。报 note `capability.field.alias`，改名记进 `narrowing.renamed`。
+- **配置**：打开视图时（`RuntimeFactory`，看板面板也在内）与版本变化重新收窄时（`renameFields`），草稿、已应用与保存基线的配置都经 `withCanonicalNames` 按 `canonicalFieldPath` 改成规范路径——条件（视图的、元素匹配谓词里的、展开元素的与指标的）、排序、列、卡片、看板泳道（`kanban.lane`）、汇总、维度、指标（`ANY`／`FIRST`／`LAST` 的字段、表达式里的字段）、展开路径（按完整路径改名后再写回相对路径）。基线一起改，所以打开不算改动；下次保存写的是规范名。元素匹配谓词与展开元素的条件在配置里都写完整路径，同样随改名一起更新。
+- **定义的起始配置**：`record.defaults`（部分配置）里点名字段的地方——条件、排序、列、卡片、看板泳道、汇总——在收窄时一起改成规范路径（`withCanonicalDefaults`，与 `withCanonicalNames` 共用记录配置的改名），新建的视图从一开始就按规范路径问。
 - **看板**：看板随面板的引用解析（`settled`；自有视图的定义在打开时就知道）按各面板定义的 `narrowing.renamed` 读成规范路径（`withCanonicalPanelFields`，`dashboard/panelFieldNames.ts`，不从入口导出）——接线的 `panelField`、打开另一块板时取值的维度（`dimension`）、页面跳转里的 `{{字段}}`、面板自有的视图。草稿、已应用与保存基线一起改，打开不算改动，下次保存写规范名；撤销到解析之前写下的一步时再读一遍。引用的已保存视图在解析时也读成规范路径（`RuntimeFactory.resolvePanel`），所以按下一组时组的字段与接线的字段对得上。存储里不合形状的部分原样留给准入报告；自有视图改名失败也原样留下，只影响它自己的面板。
 
 ## 19. 变体（V10 已移除，#8568）

@@ -24,6 +24,7 @@ import {
 } from '../core/textUtils.js';
 import {
   formatAllowedOperators,
+  HINT_OUTCOME_UNKNOWN,
   PROBLEM_CODE_HINTS,
   VIOLATION_HINTS,
 } from './errorHintCatalog.js';
@@ -240,6 +241,12 @@ export function enrichClientError(
   if (error.code === 'aborted') {
     return error;
   }
+  // Nothing a status or a code says of a retry holds over this.
+  if (error.code === 'outcome_unknown') {
+    return { ...error, hints: [HINT_OUTCOME_UNKNOWN] };
+  }
+  // It says all there is to do: a code's own hint would send it again.
+  if (detailsObject(error)?.mayBeCarriedOut === true) return error;
   const hints: string[] = [...(error.hints ?? [])];
   const status = readHttpStatus(error);
   const problemCode = readProblemCode(error);

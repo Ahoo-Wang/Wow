@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
@@ -31,6 +32,7 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.kernel.FailureClassification
+import me.ahoo.wow.manifest.CommandIndex
 import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.observation.TraceContext
@@ -40,6 +42,7 @@ import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.spi.wire.CallWires
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
 import java.net.InetSocketAddress
 import java.net.URI
@@ -255,6 +258,34 @@ class HttpCommandCallerTest {
         assertThrownBy<WowProblemException> { runBlocking { caller().call(call()) } }
         answer = Triple(200, "application/json", "not json".toByteArray())
         assertThrownBy<WowProblemException> { runBlocking { caller().call(call()) } }
+    }
+
+    @Test
+    fun `an answer that says nothing of the outcome should be retried by the saga's subscription (#10452)`() {
+        val bounded = HttpCommandCaller(
+            HttpTransport(
+                EndpointResolver.of(emptyMap(), mapOf("mail" to base)),
+                ClientMode.Service(SERVICE),
+                HttpCommandCaller.client(),
+                5.seconds,
+                RetryPolicy.NONE,
+                maxResponseBytes = 32,
+            ),
+            CommandIndex(MAIL),
+        )
+        listOf(
+            Triple(500, "text/html", "<html>Oops</html>") to "http.500",
+            Triple(200, "application/json", """{"pad":"${"x".repeat(64)}"}""") to FrameworkCodes.COMMAND_UNKNOWN,
+        ).forEach { (sent, code) ->
+            taken.clear()
+            answer = Triple(sent.first, sent.second, sent.third.toByteArray())
+            val failure = assertThrows<WowProblemException> { runBlocking { bounded.call(call()) } }
+            failure.code.assert().isEqualTo(code)
+            failure.retry.assert().describedAs(code).isEqualTo(RetryAdvice.SAME_REQUEST)
+            FailureClassification.DEFAULT.classify(failure, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+            // Not sent again here: the subscription's retries are the ones that count.
+            taken.assert().hasSize(1)
+        }
     }
 
     @Test

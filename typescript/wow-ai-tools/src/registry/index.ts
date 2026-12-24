@@ -71,6 +71,7 @@ export type {
   FormSnapshot,
   FormSubmitResult,
   FormToolHandle,
+  HostDatasetList,
   HostDatasetSummary,
   RecordDetailBridge,
   RecordSurfaceBinding,

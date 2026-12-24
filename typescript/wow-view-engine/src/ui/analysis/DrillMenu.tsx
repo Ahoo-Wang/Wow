@@ -32,7 +32,7 @@ import {
 } from '../components/dropdown-menu.js';
 import type { PickAnchor } from '../kit/anchor.js';
 import { useSurfaceAnnouncer } from '../kit/Announcer.js';
-import type { DisplayContext } from '../kit/display.js';
+import type { DisplayContext } from '../../runtime/reading/display.js';
 import {
   useViewMessages,
   type MessageFormatters,
@@ -76,7 +76,8 @@ interface DrillMenuProps {
   onClose(): void;
   /**
    * What the menu offers on that group (`useAnalysisResult`): the group's
-   * conditions and the follow-ups, in order. Null while nothing is pressed.
+   * conditions and the follow-ups, in order. Null while nothing is pressed;
+   * without a follow-up the menu does not open.
    */
   followUp: FollowUp | null;
   /**
@@ -89,6 +90,23 @@ interface DrillMenuProps {
    * workbench through the host's route — which each item says with ↗.
    */
   away?: boolean;
+}
+
+/**
+ * Whether the menu opens over the group pressed: not where nothing can be
+ * asked of it, and then the press is let go, so the chart or the table under
+ * it does not wait for a menu to close.
+ */
+function useOpen({
+  pick,
+  onClose,
+  followUp,
+}: Omit<DrillMenuProps, 'context' | 'away'>): boolean {
+  const barren = followUp !== null && followUp.actions.length === 0;
+  useEffect(() => {
+    if (pick && barren) onClose();
+  }, [pick, barren, onClose]);
+  return pick !== null && !barren;
 }
 
 /**
@@ -111,6 +129,7 @@ export function DrillMenu({
 }: DrillMenuProps) {
   const messages = useViewMessages();
   const display = useSurfaceDisplay();
+  const open = useOpen({ pick, onClose, followUp });
   // What the keyboard gets back when the menu closes: the row that opened
   // it, which is still where the user was. Kept in a ref rather than read
   // off `pick`, because by the time focus is restored the pick is already
@@ -165,7 +184,7 @@ export function DrillMenu({
     messages.label('label.drill.titled', { subject, group });
   // A span is chosen by a drag nobody hears (D33 Q52): what it came to is
   // said once the menu over it opens, in the surface's one voice.
-  const spanned = pick?.through !== undefined && followUp !== null;
+  const spanned = open && pick?.through !== undefined && followUp !== null;
   // A row of a time dimension can be one end of a span, and Shift is the
   // way to the other (D33 Q52) — a key that was only in a reader's
   // description, so nobody looking at the table knew it. The menu a single
@@ -179,9 +198,9 @@ export function DrillMenu({
   return (
     <>
       <DropdownMenu
-        open={pick !== null}
-        onOpenChange={open => {
-          if (!open) onClose();
+        open={open}
+        onOpenChange={next => {
+          if (!next) onClose();
         }}
       >
         {/* Base UI hangs a menu's node in its floating tree off the trigger,

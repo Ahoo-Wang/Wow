@@ -13,7 +13,6 @@
 
 import {
   audienceOf,
-  isSystemInstanceId,
   isSystemScope,
   toSummary,
   ViewStoreError,
@@ -32,6 +31,7 @@ import {
   nextRevision,
   preferencesRefusal,
   preferencesRevisionRefusal,
+  reservedRefusal,
   readCursor,
   reasonOf,
   revisionRefusal,
@@ -123,7 +123,7 @@ export interface MemoryState {
  * and is refused as `UNAVAILABLE`, as `WowViewStore` refuses one its fetch
  * never sent. What `WowViewStore` refuses before it sends comes first, as
  * it does: a list cursor or a preferences revision it did not issue
- * (`INVALID`), and an id the service never serves (`NOT_FOUND`: `system:…`,
+ * (`INVALID`), and an id the service never issues (`NOT_FOUND`: `system:…`,
  * empty, `.` or `..`).
  *
  * System views come two ways (D81). One seeded with `scope: 'system'` and
@@ -164,8 +164,8 @@ export class MemoryViewStore implements ViewStore {
   private sequence = 0;
   /**
    * Each view's place in the order views were created or seeded in, given
-   * the first time it is seen and kept: a delete, a write undone or a
-   * reload from the snapshot moves no view, so a cursor can name one.
+   * once and kept: a delete, a write undone or a reload moves no view, so a
+   * cursor can name one, and a deleted view's id goes to no other.
    */
   private readonly places = new Map<string, number>();
 
@@ -273,17 +273,15 @@ export class MemoryViewStore implements ViewStore {
     if (refused) return Promise.reject(refused);
     this.reload();
 
-    // Seeded instances occupy ids too, so the counter walks past anything
-    // already taken rather than overwriting it.
-    let id: string;
-    do {
+    // A snapshot outlives the count, so its views are named by their request.
+    const request = this.snapshot ? `-${context.requestId}` : '';
+    let id = `${input.definitionId}${request}`;
+    while (id === input.definitionId || this.places.has(id)) {
       this.sequence += 1;
-      id = `${input.definitionId}-${this.sequence}`;
-    } while (this.instances.has(id));
-    if (isSystemInstanceId(id))
-      return Promise.reject(
-        new ViewStoreError('INVALID', `Reserved id namespace: ${id}`),
-      );
+      id = `${input.definitionId}${request}-${this.sequence}`;
+    }
+    const reserved = reservedRefusal(id);
+    if (reserved) return Promise.reject(reserved);
 
     // `stored` is the store's to say, never the caller's: a system view
     // created here is one it keeps, and nothing else is one.
@@ -592,8 +590,10 @@ export class MemoryViewStore implements ViewStore {
   private restore(state: MemoryState): void {
     this.instances.clear();
     this.preferences.clear();
-    for (const instance of state.instances)
+    for (const instance of state.instances) {
+      this.placeOf(instance.id);
       this.instances.set(instance.id, copy(instance));
+    }
     for (const [definitionId, preferences] of Object.entries(state.preferences))
       this.preferences.set(definitionId, copy(preferences));
   }

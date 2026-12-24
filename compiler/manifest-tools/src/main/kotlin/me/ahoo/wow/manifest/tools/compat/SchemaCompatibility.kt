@@ -32,6 +32,7 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.LOWER_BOUNDS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.NULL
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PROPERTIES
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PROPERTY_NAMES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REQUIRED
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.TYPE
@@ -92,6 +93,8 @@ import me.ahoo.wow.manifest.tools.schema.WireTypes
  * | a number's range narrowed / widened ([WireTypes.rangeOf]: its `format`, else a `Double`'s or any integer's; a `Short`'s, a `Byte`'s, a `Year`'s or an unsigned number's by its `x-wow-class`) | breaking / additive |
  * | a number's range changed to one neither holds the other of | breaking |
  * | a plain string's parsed class (`x-wow-class`, [WireTypes.parsedOf]) changed to one that does not read what was written, for an input or a stored record; to one its readers do not read, for an output | breaking (stored: unreadable) |
+ * | a map's key (`propertyNames`) changed | as the same change of a value, at `{key}` |
+ * | a map's key said where the baseline says nothing of it, or no longer said | additive |
  * | a number's range spelt another way (`number` and `number` of `format: double`) | none |
  * | any other validation keyword (`format`, `pattern`, …) changed | breaking |
  * | a validation keyword, a bound included, added / removed | breaking / additive |
@@ -144,7 +147,9 @@ internal class SchemaCompatibility(
      * The changes from the schema [baseline] refers to to the one [current] refers to, at [path]. With [queryRoot],
      * the schema is an aggregate state: its properties are query fields at `state.<name>`, and a property whose
      * `x-wow-alias` keeps a removed one's path is that one renamed, which breaks whoever reads the JSON. With
-     * [commandBody], it is a command's body, which a node of the release before reads during a rollout.
+     * [commandBody], it is a command's body, which a node of the release before reads during a rollout. With
+     * [rewriteRevision], it is the state of stored snapshots that stay as they are, and that is the state revision that
+     * would have them written again: a property added whose value they then lack says so ([snapshotsStay]).
      */
     fun compare(
         path: String,
@@ -153,8 +158,9 @@ internal class SchemaCompatibility(
         queryRoot: Boolean = false,
         direction: SchemaDirection = SchemaDirection.INPUT,
         commandBody: Boolean = false,
+        rewriteRevision: Int? = null,
     ): List<ManifestChange> {
-        val comparison = Comparison(direction, commandBody)
+        val comparison = Comparison(direction, commandBody, rewriteRevision = rewriteRevision)
         comparison.compare(path, refSchema(baseline), refSchema(current), if (queryRoot) STATE else null)
         return comparison.reported
     }
@@ -177,15 +183,16 @@ internal class SchemaCompatibility(
     private fun refSchema(ref: String): Map<String, Any?> = mapOf(REF to ref)
 
     /**
-     * One comparison in [direction], of a command's body and the value types it reaches when [commandBody]. [comparing]
-     * holds the pairs of references being compared, each as written (a nullable reference is another pair than the
-     * bare one), so a recursive type ends the comparison instead of looping; a trial of one alternative starts with the
-     * pairs its enclosing comparison holds.
+     * One comparison in [direction], of a command's body and the value types it reaches when [commandBody], of a state
+     * whose stored snapshots stay when a [rewriteRevision] is given. [comparing] holds the pairs of references being
+     * compared, each as written (a nullable reference is another pair than the bare one), so a recursive type ends the
+     * comparison instead of looping; a trial of one alternative starts with the pairs its enclosing comparison holds.
      */
     inner class Comparison(
         val direction: SchemaDirection,
         val commandBody: Boolean,
         val comparing: MutableSet<Pair<Any?, Any?>> = mutableSetOf(),
+        val rewriteRevision: Int? = null,
     ) {
         val changes = mutableListOf<ManifestChange>()
 
@@ -263,6 +270,7 @@ internal class SchemaCompatibility(
                 if (ITEMS in old || ITEMS in new) compare("$path[]", old[ITEMS] ?: true, new[ITEMS] ?: true, null)
                 additionalPairOf(old, new, baselineDefs, currentDefs, baselineSource, currentSource, path)
                     ?.let { (o, n) -> compare("$path{}", o, n, null) }
+                compareKeys(path, old, new)
                 ALTERNATIVES.forEach { compareAlternatives(path, old, new, it) }
                 compareMembers(path, old, new, queryPath)
                 compareKeywords(path, old, new)
@@ -341,10 +349,6 @@ internal class SchemaCompatibility(
             refused(path, "read as $read, where ${written ?: "a string"} was $wrote")
         }
 
-        /** Whether the class [read] parses every text the class [written] writes: itself, or [PARSED_READS]. */
-        private fun takes(read: String, written: String?): Boolean =
-            read == written || written != null && written in PARSED_READS[read].orEmpty()
-
         private fun isString(schema: Map<String, Any?>, defs: Map<String, Any?>, source: String, path: String) =
             ownOrObjectTypes(schema, defs, source, path)?.minus("null") == setOf("string")
 
@@ -403,10 +407,15 @@ internal class SchemaCompatibility(
             }
         }
 
-        /** A [property] added at [path], [required] or not ([rollout]), beside an [unwrapped] member or not. */
+        /**
+         * A [property] added at [path], [required] or not ([rollout]), beside an [unwrapped] member or not. Snapshots that
+         * stay without a required one are told of as of an optional one: most states are classes whose body declares their
+         * properties, and the schema requires each of those that is never null (#7706, #10332).
+         */
         private fun added(path: String, property: Any?, required: Boolean, unwrapped: Boolean) = when {
             !required -> rollout(path, property, unwrapped)
             commandBody -> narrowed(path, "required field added: $REQUIRED_ROLLOUT")
+            rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
             else -> narrowed(path, "required field added")
         }
 
@@ -444,17 +453,24 @@ internal class SchemaCompatibility(
         }
 
         /**
-         * Optional [property] added at [path]: breaks command-body rollouts when [unwrapped] (#7793) or non-null
-         * (#7534); a stored record's is told apart when [unwrapped] ([UNWRAPPED_ADDED]), for what an event asks then.
+         * Optional [property] added at [path]: breaks command-body rollouts when [unwrapped] (#7793) or non-null (#7534).
+         * Snapshots that stay without one that is never null, or computed, are told of: a query takes it as null there,
+         * as only a nullable field nobody has set is (#10332).
          */
         private fun rollout(path: String, property: Any?, unwrapped: Boolean) {
-            val read = !isReadOnly(property, currentDefs, source = currentSource, path = path)
+            val computed = { isReadOnly(property, currentDefs, source = currentSource, path = path) }
             when {
-                commandBody && read && unwrapped ->
-                    rollouts += ManifestChange(ChangeKind.BREAKING, path, UNWRAPPED_ROLLOUT)
-                commandBody && read && !admitsNull(path, property) ->
-                    rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
-                direction == SchemaDirection.STORED && read && unwrapped -> additive(path, UNWRAPPED_ADDED)
+                commandBody && !computed() -> when {
+                    unwrapped -> rollouts += ManifestChange(ChangeKind.BREAKING, path, UNWRAPPED_ROLLOUT)
+                    !admitsNull(
+                        path,
+                        property
+                    ) -> rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
+                    else -> additive(path, "optional field added")
+                }
+                rewriteRevision != null && (computed() || !admitsNull(path, property)) ->
+                    additive(path, "optional field added: ${snapshotsStay(rewriteRevision)}")
+                direction == SchemaDirection.STORED && unwrapped && !computed() -> additive(path, UNWRAPPED_ADDED)
                 else -> additive(path, "optional field added")
             }
         }
@@ -558,11 +574,11 @@ internal class SchemaCompatibility(
 
         /** The keywords that say what a value is: a schema with none of them takes any value. */
         val SHAPES = setOf(
-            REF, TYPE, ENUM, CONST, PROPERTIES, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, ALL_OF,
+            REF, TYPE, ENUM, CONST, PROPERTIES, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, PROPERTY_NAMES, ALL_OF,
         ) + ALTERNATIVES
 
         val HANDLED = setOf(
-            REF, TYPE, ENUM, PROPERTIES, REQUIRED, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, ALL_OF,
+            REF, TYPE, ENUM, PROPERTIES, REQUIRED, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, PROPERTY_NAMES, ALL_OF,
             QueryKeywords.ALIAS_KEYWORD,
         ) + ALTERNATIVES
         val IGNORED: Set<String> = SchemaShapes.IGNORED
@@ -573,12 +589,3 @@ internal class SchemaCompatibility(
         val QUERY_SEMANTICS = SchemaDialect.keywords(Role.WOW_VALUE).toSet()
     }
 }
-
-/**
- * The platform classes of a plain string ([WireTypes.parsedOf]) that parse every text another one writes, by the class
- * that parses: a `ZoneId` reads a `ZoneOffset`'s `+08:00` (#9834). A `TimeZone` and a `Locale` take any text only by
- * turning one they do not know into another value, so they read no other class's text here.
- */
-private val PARSED_READS: Map<String, Set<String>> = mapOf(
-    "java.time.ZoneId" to setOf("java.time.ZoneOffset"),
-)

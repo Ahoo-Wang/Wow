@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/spi — 114 names, from src/spi.ts.
+# @ahoo-wang/wow-view-engine/spi — from src/spi.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  AbsoluteDateTimeValue
@@ -19,6 +19,7 @@ type  DateTimeFilterValue
 type  DescribeFilterOptions
 type  DrillGap
 type  DrilledGroup
+type  FileColumn
 type  KernelContext
 value LedgerFeed
 value MAX_HEADING_LENGTH
@@ -27,11 +28,14 @@ value MAX_PANEL_LINKS
 type  MappedFilter
 type  MetricFunction
 type  PanelTime
+type  PlainFile
+type  PlainReading
 type  PresetDateTimeValue
 type  QueryFailureReporter
 type  QueryReadOperation
 type  RecordSource
 type  RelativeDateTimeValue
+type  SettledAction
 type  SettledWriteOutcome
 type  TextWords
 value URL_PLACEHOLDER
@@ -50,6 +54,7 @@ value confirmOf
 value countLeaves
 value describeFilter
 value drawnResultIssues
+value drillFilter
 value drillGap
 value drillGroups
 value drillRecordConditions
@@ -89,6 +94,7 @@ value offeredAt
 value operatorsOf
 value panelTab
 value panelsOf
+value plainFile
 value readInstant
 value refusalsByReason
 value rootSearch
@@ -99,6 +105,7 @@ value say
 value scopeHandedOn
 value scopeRefusal
 value searchFieldOf
+value settleAction
 value splitBy
 value splitFor
 value stageValue

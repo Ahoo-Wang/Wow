@@ -343,9 +343,10 @@ export function movePanelToTab(
   const moved = mapPanel(config, id, entry => ({
     ...entry,
     tab,
-    layout: hasFixedHeight(panel.layout)
-      ? { ...layout, fixedHeight: true }
-      : layout,
+    layout: overlaid(panel.layout, {
+      ...layout,
+      fixedHeight: hasFixedHeight(panel.layout) ? true : undefined,
+    }),
   }));
   return compactTab(moved, from);
 }

@@ -20,12 +20,14 @@ import type { Fetcher } from '@ahoo-wang/fetcher';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { aggregation, filter, type FieldSortDescriptor } from '../src/dsl.js';
 import {
+  type AggregateType,
   CommandClient,
   CommandRejectedError,
   CommandResultStatus,
   DatasetClient,
   EventQueryClient,
   FrameworkErrorCodes,
+  type RequestOptions,
   SnapshotQueryClient,
   StateClient,
   textNumbersOr,
@@ -41,6 +43,59 @@ import {
   stubFetch,
 } from './fixtures/fetchStub';
 import { client, PRODUCT, problemResponse } from './fixtures/clients';
+
+const productQueries = (textNumbers?: AggregateType['textNumbers']) =>
+  new SnapshotQueryClient<{ name: string }, 'state.name'>(
+    { ...PRODUCT, ...(textNumbers === undefined ? {} : { textNumbers }) },
+    client(),
+  );
+const ALL = { filter: filter.matchAll() };
+
+/** Every query whose answer is read whole, not streamed, by its name. */
+const WHOLE_READS: readonly (readonly [
+  name: string,
+  read: (options?: RequestOptions) => Promise<unknown>,
+])[] = [
+  ['list', options => productQueries().list(ALL, options)],
+  ['paged', options => productQueries().paged(ALL, options)],
+  ['cursor', options => productQueries().cursor(ALL, options)],
+  ['single', options => productQueries().single(ALL, options)],
+  ['count', options => productQueries().count(ALL, options)],
+  [
+    'aggregate',
+    options =>
+      productQueries().aggregate(
+        { metrics: [aggregation.count('n')] },
+        options,
+      ),
+  ],
+  ['describe', options => productQueries().describe(undefined, options)],
+  ['dataset list', options => new DatasetClient(client()).list(options)],
+  [
+    'tagged dataset list',
+    options => new DatasetClient(client()).listTagged(undefined, options),
+  ],
+  // Its text is read by the package's own parser, not `Response.json()`.
+  [
+    'list of exact numbers',
+    options => productQueries({ state: { price: true } }).list(ALL, options),
+  ],
+];
+
+/** An answer whose head arrives and whose body fails with `broken()` after its first bytes. */
+function cutAnswer(broken: () => unknown): Response {
+  let begun = false;
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (begun) return controller.error(broken());
+        begun = true;
+        controller.enqueue(new TextEncoder().encode('{"list":['));
+      },
+    }),
+    { headers: { 'Content-Type': 'application/json' } },
+  );
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -267,11 +322,14 @@ describe('query clients', () => {
   });
 
   it('ends a stream whose error event is no problem with a 500', async () => {
-    stubFetch(() => sseResponse('event:error\ndata:{}\n\n'));
+    const { requests } = stubFetch(() =>
+      sseResponse('event:error\ndata:{}\n\n'),
+    );
     const stream = await new EventQueryClient(PRODUCT, client()).stream({
       filter: filter.eq('aggregateId', 'p1'),
     });
     await expect(readAll(stream)).rejects.toMatchObject({ status: 500 });
+    expect(requests).toHaveLength(1);
   });
 
   it('describes a model, conditionally on the version held', async () => {
@@ -473,21 +531,7 @@ describe('query clients', () => {
     const datasets = new DatasetClient(client());
     const query = { filter: filter.matchAll() };
 
-    const calls: [string, () => Promise<unknown>][] = [
-      ['list', () => products.list(query)],
-      ['paged', () => products.paged(query)],
-      ['cursor', () => products.cursor(query)],
-      ['single', () => products.single(query)],
-      ['count', () => products.count(query)],
-      [
-        'aggregate',
-        () => products.aggregate({ metrics: [aggregation.count('n')] }),
-      ],
-      ['describe', () => products.describe()],
-      ['dataset list', () => datasets.list()],
-    ];
-
-    for (const [name, invoke] of calls) {
+    for (const [name, invoke] of WHOLE_READS) {
       // Literal null
       stubFetch(() => jsonResponse(null));
       await expect(invoke(), `${name}: null`).rejects.toMatchObject({
@@ -521,7 +565,9 @@ describe('query clients', () => {
 
     // Gateway 200 wrapper for structured operations (never leaks payload values).
     const wrapper = { status: 'ok', data: { secret: 'TOP_SECRET_VALUE' } };
-    for (const [name, invoke] of calls.filter(([op]) => op !== 'single')) {
+    for (const [name, invoke] of WHOLE_READS.filter(
+      ([op]) => op !== 'single',
+    )) {
       stubFetch(() => jsonResponse(wrapper));
       const error: unknown = await invoke().catch((e: unknown) => e);
       expect(error, `${name}: wrapper`).toBeInstanceOf(WowProblemError);
@@ -572,4 +618,23 @@ describe('query clients', () => {
       });
     }
   });
+
+  it.each(WHOLE_READS)(
+    'rejects a %s whose answer is cut off with what cut it off, not as invalid JSON (#10454)',
+    async (_, read) => {
+      const lost = new TypeError('terminated');
+      stubFetch(() => cutAnswer(() => lost));
+      await expect(read()).rejects.toBe(lost);
+
+      const aborting = new AbortController();
+      const left = new DOMException('The page was left.', 'AbortError');
+      stubFetch(request =>
+        cutAnswer(() => {
+          aborting.abort(left);
+          return request.signal?.reason;
+        }),
+      );
+      await expect(read({ signal: aborting.signal })).rejects.toBe(left);
+    },
+  );
 });

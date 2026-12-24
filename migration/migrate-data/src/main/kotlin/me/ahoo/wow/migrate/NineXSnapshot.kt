@@ -98,9 +98,15 @@ internal interface NineXSnapshotSource {
     /**
      * At most [limit] snapshots of [aggregate] after the instance [after] (from the first when null), in aggregate id
      * order, that 9.x took at or after [from] by their `snapshotTime`, or that have none: what a comparison again reads
-     * of the 9.x side.
+     * of the 9.x side. Those of the [excluded] ids are not read.
      */
-    fun takenSince(aggregate: NineXAggregate, from: Long, after: String?, limit: Int): List<NineXSnapshot>
+    fun takenSince(
+        aggregate: NineXAggregate,
+        from: Long,
+        after: String?,
+        limit: Int,
+        excluded: Set<String>,
+    ): List<NineXSnapshot>
 
     /** How many instances of [aggregate] the 9.x event store holds: the base of the share that has a snapshot. */
     fun instances(aggregate: NineXAggregate): Long

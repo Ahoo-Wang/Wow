@@ -113,7 +113,7 @@ data class CatalogEntry(
  * INSERT privilege on it is the boundary, the Sinks' accounts' alone, and an account that holds it is as trusted as
  * every writer the catalog trusts. The writer is in the key, so no account's row takes the
  * place of another's. ClickHouse does not add an existing column to a table's key: one created before keeps the key
- * without it and is written as before, and the Sink says once how to create it again ([keyWarningOf]).
+ * without it and is written as before, and the Sink says once what guards it meanwhile ([keyWarningOf]).
  *
  * `table_uuid` is the table's `system.tables.uuid` when the row was written, so a table dropped and created again is not
  * described by its predecessor's row.
@@ -230,7 +230,8 @@ object ClickHouseCatalog {
         if (engine.sortingKey.split(',').any { it.trim().removeSurrounding("`") == WRITER }) return null
         return "$database.$TABLE is ordered by (${engine.sortingKey}), where this Sink orders a new one by its $WRITER " +
             "too: until it is, a row another account inserts may replace a service's. ClickHouse does not change the " +
-            "key in place: copy the table into a new one, as the ClickHouse page of the documentation shows."
+            "key in place: let the services' accounts alone insert into it. A new database gets a table with the " +
+            "key, as the ClickHouse page of the documentation says."
     }
 
     /**

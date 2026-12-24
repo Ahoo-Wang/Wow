@@ -1,0 +1,321 @@
+{
+  "description": "Which numbers of a value a Manifest's schema gives and takes as their digits, a double not holding them (int64, bigint, decimal). Each value is one of `schema`, its digits as text; `json` is what goes over the wire. Both packages that derive this from a schema hold to this table: @ahoo-wang/wow-generator's TextNumbers, by the marks it writes into a client, and @ahoo-wang/wow-ai-tools, by the body it sends and the answer it gives.",
+  "schema": {
+    "$ref": "#/$defs/Pay"
+  },
+  "$defs": {
+    "Pay": {
+      "type": "object",
+      "properties": {
+        "amount": {
+          "type": "number",
+          "format": "decimal"
+        },
+        "code": {
+          "type": "string"
+        },
+        "count": {
+          "type": ["integer", "null"],
+          "format": "int64"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Line"
+          }
+        },
+        "refs": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "card"
+                  },
+                  "no": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": ["kind", "no"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "named"
+                  },
+                  "no": {
+                    "type": "string"
+                  }
+                },
+                "required": ["kind", "no"]
+              }
+            ]
+          }
+        },
+        "pages": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "pair": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "const": "card"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "no": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          ]
+        },
+        "price": {
+          "anyOf": [
+            {
+              "type": "number",
+              "format": "decimal"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "amount": {
+                  "type": "number",
+                  "format": "decimal"
+                }
+              }
+            }
+          ]
+        },
+        "rates": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "size": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "additionalProperties": {
+            "type": "number",
+            "format": "decimal"
+          }
+        },
+        "tree": {
+          "$ref": "#/$defs/Node"
+        },
+        "last": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Line"
+            }
+          ]
+        }
+      }
+    },
+    "Node": {
+      "type": "object",
+      "properties": {
+        "weight": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Node"
+          }
+        }
+      }
+    },
+    "Line": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "card"
+            },
+            "no": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "required": ["kind", "no"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "named"
+            },
+            "code": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "code"]
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "a decimal",
+      "value": {
+        "amount": "19.90"
+      },
+      "json": "{\"amount\":19.90}"
+    },
+    {
+      "name": "a decimal written with an exponent",
+      "value": {
+        "amount": "1E-7"
+      },
+      "json": "{\"amount\":1E-7}"
+    },
+    {
+      "name": "a wide integer",
+      "value": {
+        "count": "9007199254740993"
+      },
+      "json": "{\"count\":9007199254740993}"
+    },
+    {
+      "name": "null in the place of one",
+      "value": {
+        "count": null
+      },
+      "json": "{\"count\":null}"
+    },
+    {
+      "name": "a text of digits",
+      "value": {
+        "code": "9007199254740993"
+      },
+      "json": "{\"code\":\"9007199254740993\"}"
+    },
+    {
+      "name": "a number of 32 bits",
+      "value": {
+        "pages": 7
+      },
+      "json": "{\"pages\":7}"
+    },
+    {
+      "name": "the alternatives of a union, each by its own",
+      "value": {
+        "lines": [
+          {
+            "kind": "card",
+            "no": "9007199254740993"
+          },
+          {
+            "kind": "named",
+            "code": "9007199254740993"
+          }
+        ]
+      },
+      "json": "{\"lines\":[{\"kind\":\"card\",\"no\":9007199254740993},{\"kind\":\"named\",\"code\":\"9007199254740993\"}]}"
+    },
+    {
+      "name": "one name of two alternatives, by the alternative it stands in",
+      "value": {
+        "refs": [
+          {
+            "kind": "card",
+            "no": "9007199254740993"
+          },
+          {
+            "kind": "named",
+            "no": "9007199254740993"
+          },
+          {
+            "kind": "named",
+            "no": "0017"
+          },
+          {
+            "kind": "named",
+            "no": "A-17"
+          }
+        ]
+      },
+      "json": "{\"refs\":[{\"kind\":\"card\",\"no\":9007199254740993},{\"kind\":\"named\",\"no\":\"9007199254740993\"},{\"kind\":\"named\",\"no\":\"0017\"},{\"kind\":\"named\",\"no\":\"A-17\"}]}"
+    },
+    {
+      "name": "the alternatives of a union that may be null",
+      "value": {
+        "last": {
+          "kind": "card",
+          "no": "9007199254740993"
+        }
+      },
+      "json": "{\"last\":{\"kind\":\"card\",\"no\":9007199254740993}}"
+    },
+    {
+      "name": "the places of an array",
+      "value": {
+        "pair": [
+          "card",
+          {
+            "no": "9007199254740993"
+          }
+        ]
+      },
+      "json": "{\"pair\":[\"card\",{\"no\":9007199254740993}]}"
+    },
+    {
+      "name": "a number or an object, as the number",
+      "value": {
+        "price": "2.50"
+      },
+      "json": "{\"price\":2.50}"
+    },
+    {
+      "name": "a number or an object, as the object",
+      "value": {
+        "price": {
+          "amount": "2.50"
+        }
+      },
+      "json": "{\"price\":{\"amount\":2.50}}"
+    },
+    {
+      "name": "the values of a map, not what is declared beside them",
+      "value": {
+        "rates": {
+          "name": "7",
+          "size": 7,
+          "EUR": "1.10",
+          "*": "0.5"
+        }
+      },
+      "json": "{\"rates\":{\"name\":\"7\",\"size\":7,\"EUR\":1.10,\"*\":0.5}}"
+    },
+    {
+      "name": "a recursive type",
+      "value": {
+        "tree": {
+          "weight": "1",
+          "children": [
+            {
+              "weight": "9007199254740993"
+            }
+          ]
+        }
+      },
+      "json": "{\"tree\":{\"weight\":1,\"children\":[{\"weight\":9007199254740993}]}}"
+    }
+  ]
+}

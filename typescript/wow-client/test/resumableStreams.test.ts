@@ -290,8 +290,8 @@ describe('resumable query streams (decision D253)', () => {
     });
   });
 
-  it("fails at once on a gateway's bare 502 or 504, which the caller resends, and resumes on a bare 503", async () => {
-    for (const status of [502, 504]) {
+  it("fails at once on a gateway's bare 5xx, which the caller resends, and resumes on a bare 503", async () => {
+    for (const status of [500, 502, 504, 524]) {
       answers(
         () => sseResponse(row('p1') + end('hold-expired')),
         () => new Response('<html>Bad Gateway</html>', { status }),
@@ -328,6 +328,14 @@ describe('resumable query streams (decision D253)', () => {
     );
     expect(ids(await readAll(stream))).toEqual(['p1', 'p2']);
     expect(lastEventIds(requests)).toEqual([null, 'p1']);
+    // One without a code says nothing a retry could get past: it ends it.
+    const bare = answers(() =>
+      sseResponse(row('p1') + 'event:error\ndata:{"status":500}\n\n'),
+    );
+    await expect(
+      readAll(await new SnapshotQueryClient(PRODUCT, client()).stream(query)),
+    ).rejects.toMatchObject({ status: 500 });
+    expect(bare.requests).toHaveLength(1);
     // A stream without positions cannot be resumed: the problem ends it.
     answers(() => sseResponse('event:row\ndata:{"id":"x"}\n\n' + storage));
     await expect(

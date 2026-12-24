@@ -46,8 +46,9 @@ import kotlin.time.Duration
  * read are rejections, which the intake answers as it answers any, its receipt going back to the sender, so the ops
  * entry records a refusal of its own action.
  *
- * Retry and Skip act at once when this node owns the entry's partition, else leave a request for its owner
- * ([ParkedOps.retry], [ParkedOps.skip]); marking an entry recoverable and applying a retry spec write the ledger.
+ * Retry and Skip act at once when this node owns the entry's partition, a retry only once the partition is read up to
+ * where the aggregate is parked, else leave a request for its owner ([ParkedOps.retry], [ParkedOps.skip]); marking an
+ * entry recoverable and applying a retry spec write the ledger.
  * Whatever came of it is published at once, by the node's [LedgerPublisher]: the entry as it now stands, or that it
  * is resolved, also when it was not parked any more, so the ops view of an entry it missed the resolution of catches
  * up.

@@ -30,7 +30,7 @@ import type {
 } from '../../runtime/index.js';
 import { describeFilter } from '../../filter/index.js';
 import { namedReferences } from '../../react/referenceNames.js';
-import type { DisplayContext } from '../kit/display.js';
+import type { DisplayContext } from '../../runtime/reading/display.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import { summaryText } from '../kit/summary.js';
 

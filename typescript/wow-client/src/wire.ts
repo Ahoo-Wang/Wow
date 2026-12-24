@@ -39,7 +39,11 @@ export interface AggregateType {
 export interface AggregateTextNumbers {
   /** Those of its state. */
   readonly state?: TextNumbers;
-  /** Those of each event's body, by the event's name as the server sends it. */
+  /**
+   * Those of each event's body, by the event's name as the server sends it,
+   * or under `'*'` those of every event no other name marks, as an events
+   * descriptor marks them (`events.body`), but for Wow's own `ScheduleSet`.
+   */
   readonly events?: Readonly<Record<string, TextNumbers>>;
   /** Those of each command's body, by the command's full name, as a request names it. */
   readonly commands?: Readonly<Record<string, TextNumbers>>;
@@ -196,6 +200,7 @@ export interface CommandResult<R = Record<string, unknown>> {
   readonly duplicate: boolean;
   /** Set when `status` is `rejected` or `failed`. */
   readonly error?: ErrorInfo | null;
+  /** What decide answered with: a number JavaScript's `number` does not hold comes as its digits, a `string`. */
   readonly results: R;
   /** On a saga's hop, the ids of the commands it derived. */
   readonly derived: readonly string[];
@@ -287,13 +292,13 @@ export interface SpaceTransferred {
 }
 
 /**
- * The body of `wow.schedule.ScheduleSet`: the aggregate set its
- * schedule `key`, to send `target` the command of type `commandType`
- * (`command` its body, a JSON object) as `rule` says. `command` is `null`
- * when the node holds no schema of `commandType` (no Manifest or peer
- * contract it reads defines it), or `commandType` is one of Wow's own
- * (`wow.schedule.SetSchedule`, `wow.lifecycle.*`): it cannot tell what in it
- * is sensitive, so it answers none of it.
+ * The body of `wow.schedule.ScheduleSet`: the aggregate set its schedule
+ * `key`, to send `target` the command of type `commandType` (`command` its
+ * body, a JSON object) as `rule` says. `command` is `null` when the node holds
+ * no schema of `commandType` (no Manifest or peer contract it reads defines
+ * it), or `commandType` is one of Wow's own (`wow.schedule.SetSchedule`,
+ * `wow.lifecycle.*`): it cannot tell what in it is sensitive. What a `number`
+ * does not hold in `rule` or `command` comes as its digits, a `string`.
  */
 export interface ScheduleSet {
   readonly key: string;
@@ -404,7 +409,8 @@ export interface Snapshot<S = unknown, A = AccessValues> {
   readonly firstOperator: Operator | null;
   /**
    * The schedules the aggregate keeps (decision D198): each rule, `{type,
-   * ...}`, by its key.
+   * ...}`, by its key. Its `epochMillis` or `millis` comes as its digits, a
+   * `string`, where a `number` does not hold it.
    */
   readonly schedules: Readonly<Record<string, ScheduleRule>>;
   readonly state: S;
@@ -501,34 +507,7 @@ export type EventStreamField =
   | 'access.space'
   | 'events';
 
-/**
- * One dataset of `GET /wow/dataset`.
- *
- * `path` is the authoritative route to query it by, a federated BFF's
- * rewritten prefix included.
- */
-export interface DatasetEntry {
-  /** `{context}.{dataset}`. */
-  readonly name: string;
-  readonly context: string;
-  readonly dataset: string;
-  readonly title?: string | null;
-  /** Human-readable description of the dataset, when declared. */
-  readonly description?: string;
-  /** The authoritative path of its query route. */
-  readonly path: string;
-  /** Current descriptor version (matching the descriptor ETag), when provided. */
-  readonly version?: string;
-  /** Discovery tags for grouping and filtering datasets. */
-  readonly tags?: readonly string[];
-}
-
-/**
- * What `GET /wow/dataset` answers: the datasets the caller sees.
- */
-export interface DatasetList {
-  readonly datasets: readonly DatasetEntry[];
-}
+export type { DatasetEntry, DatasetList } from './datasetWire.js';
 
 /**
  * Write permissions for personal or shared views reported by

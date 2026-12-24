@@ -26,9 +26,11 @@ import {
   admitFilters,
   bindingsOf,
   boardCondition,
+  type BoardClick,
   type DataPanelSource,
   defaultFilters,
   filtersOf,
+  isBlankFilterValue,
   isViewPanel,
   panelsOf,
   wiredOptions,
@@ -190,6 +192,33 @@ export class FilterValues {
    */
   unheld(name: string): boolean {
     return this.refusedHeld.has(name);
+  }
+
+  /**
+   * What a click onto another board leaves behind of what the host holds,
+   * each filter by its label: one held to a value that reaches none of that
+   * board's filters, unmapped or mapped to one that does not take it —
+   * `opened` is what that board opens at. A blank one narrows nothing here
+   * either.
+   */
+  leftBehind(click: BoardClick, opened: DashboardFilters): string[] {
+    const { values } = this.host.current();
+    const carried = (name: string) =>
+      Object.entries(click.values).some(
+        ([target, source]) =>
+          'filter' in source &&
+          source.filter === name &&
+          opened.values[target] === values[name],
+      );
+    return filtersOf(this.host.applied())
+      .filter(
+        field =>
+          this.held.has(field.name) &&
+          (this.refusedHeld.has(field.name) ||
+            (!isBlankFilterValue(field, values[field.name], this.host.kinds) &&
+              !carried(field.name))),
+      )
+      .map(field => field.label);
   }
 
   /**

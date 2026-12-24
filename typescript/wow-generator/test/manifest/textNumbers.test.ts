@@ -17,9 +17,22 @@
  * reach: what a reader needs, not how it is held.
  */
 
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import {
+  parseJson,
+  stringifyJson,
+  type TextNumbers as ClientNumbers,
+  textNumbersBy,
+  textNumbersMap,
+  textNumbersOr,
+} from '@ahoo-wang/wow-client';
 import { describe, expect, it } from 'vitest';
 import { GeneratorError } from '../../src/api/errors';
-import { TextNumbers } from '../../src/manifest/textNumbers';
+import {
+  TextNumbers,
+  type TextNumbersModel,
+} from '../../src/manifest/textNumbers';
 
 const ref = (key: string) => ({ $ref: `#/$defs/${key}` });
 const long = { type: 'integer', format: 'int64' };
@@ -707,4 +720,333 @@ describe('map values and declared properties beside a map (#9030)', () => {
       ],
     ]);
   });
+});
+
+/** The table `@ahoo-wang/wow-ai-tools` holds to as well, which reads a value along its schema. */
+const SHARED = JSON.parse(
+  readFileSync(
+    path.join(
+      import.meta.dirname,
+      '../../../wow-client/fixtures/exact-number-cases.json',
+    ),
+    'utf8',
+  ),
+) as {
+  schema: unknown;
+  $defs: Record<string, unknown>;
+  cases: { name: string; value: unknown; json: string }[];
+};
+
+describe('the cases shared with the tools', () => {
+  const derived = numbers(SHARED.$defs);
+  const model = derived.marks(SHARED.schema, 'the cases');
+  const declared = new Map(
+    derived.declarations().map(({ name, marks }) => [name, marks]),
+  );
+
+  /** `marks` as the generated client holds them. */
+  function written(marks: TextNumbersModel): ClientNumbers {
+    const each = (named: Readonly<Record<string, TextNumbersModel>> = {}) =>
+      Object.fromEntries(
+        Object.entries(named).map(([name, own]) => [name, written(own)]),
+      );
+    if (marks === true) return true;
+    if ('lazy' in marks) return () => written(declared.get(marks.lazy.name)!);
+    if ('or' in marks) return textNumbersOr(written(marks.or));
+    if ('by' in marks) return textNumbersBy(marks.by, each(marks.cases));
+    return 'map' in marks
+      ? textNumbersMap(written(marks.map), each(marks.members))
+      : each(marks.members);
+  }
+
+  it.each(SHARED.cases)('marks $name', ({ value, json }) => {
+    const marks = written(model!);
+    expect(stringifyJson(value, marks)).toBe(json);
+    expect(parseJson(json, marks)).toEqual(value);
+  });
+});
+
+describe('exact numbers against strings across union alternatives (#10583)', () => {
+  const string = { type: 'string' };
+  const bigint = { type: 'integer', format: 'bigint' };
+  const int32 = { type: 'integer', format: 'int32' };
+  const mapOf = (value: unknown) => ({
+    type: 'object',
+    additionalProperties: value,
+  });
+  const subtype = (kind: string, properties: Record<string, unknown>) => ({
+    allOf: [object({ kind: { const: kind } }), object(properties)],
+  });
+
+  it.each<[string, unknown, TextNumbersModel]>([
+    [
+      'int64 against string',
+      {
+        oneOf: [
+          object({ kind: { const: 'card' }, no: long }),
+          object({ kind: { const: 'named' }, no: string }),
+        ],
+      },
+      { by: 'kind', cases: { card: { members: { no: true } } } },
+    ],
+    [
+      'bigint against string',
+      {
+        anyOf: [
+          object({ kind: { const: 'big' }, no: bigint }),
+          object({ kind: { const: 'named' }, no: string }),
+        ],
+      },
+      { by: 'kind', cases: { big: { members: { no: true } } } },
+    ],
+    [
+      'decimal against nullable string type array',
+      {
+        oneOf: [
+          object({ kind: { const: 'price' }, no: decimal }),
+          object({
+            kind: { const: 'named' },
+            no: { type: ['string', 'null'] },
+          }),
+        ],
+      },
+      { by: 'kind', cases: { price: { members: { no: true } } } },
+    ],
+    [
+      'int64 against nullable string anyOf',
+      {
+        oneOf: [
+          object({ kind: { const: 'card' }, no: long }),
+          object({
+            kind: { const: 'named' },
+            no: { anyOf: [{ type: 'null' }, string] },
+          }),
+        ],
+      },
+      { by: 'kind', cases: { card: { members: { no: true } } } },
+    ],
+    [
+      'int64 against string const without type',
+      {
+        oneOf: [
+          object({ kind: { const: 'card' }, no: long }),
+          object({ kind: { const: 'auto' }, no: { const: 'auto' } }),
+        ],
+      },
+      { by: 'kind', cases: { card: { members: { no: true } } } },
+    ],
+    [
+      'int64 against string enum without type',
+      {
+        oneOf: [
+          object({ kind: { const: 'card' }, no: long }),
+          object({
+            kind: { const: 'named' },
+            no: { enum: ['auto', 'manual'] },
+          }),
+        ],
+      },
+      { by: 'kind', cases: { card: { members: { no: true } } } },
+    ],
+    [
+      'allOf subtypes with int64 against string',
+      {
+        anyOf: [
+          subtype('card', { no: long }),
+          subtype('named', { no: string }),
+        ],
+      },
+      { by: 'kind', cases: { card: { members: { no: true } } } },
+    ],
+    [
+      'nested array items int64[] against string[]',
+      {
+        oneOf: [
+          object({
+            kind: { const: 'cards' },
+            nos: { type: 'array', items: long },
+          }),
+          object({
+            kind: { const: 'names' },
+            nos: { type: 'array', items: string },
+          }),
+        ],
+      },
+      {
+        by: 'kind',
+        cases: { cards: { members: { nos: { members: { '*': true } } } } },
+      },
+    ],
+    [
+      'map values int64 against string',
+      {
+        oneOf: [
+          {
+            type: 'object',
+            properties: { kind: { const: 'counts' } },
+            additionalProperties: long,
+          },
+          {
+            type: 'object',
+            properties: { kind: { const: 'labels' } },
+            additionalProperties: string,
+          },
+        ],
+      },
+      {
+        by: 'kind',
+        cases: {
+          counts: { map: true, members: { kind: { members: {} } } },
+        },
+      },
+    ],
+    [
+      'three-way union with string before plain number before exact number',
+      {
+        oneOf: [
+          object({ kind: { const: 'named' }, no: string }),
+          object({ kind: { const: 'small' }, no: int32 }),
+          object({ kind: { const: 'card' }, no: long }),
+        ],
+      },
+      { by: 'kind', cases: { card: { members: { no: true } } } },
+    ],
+    [
+      'discriminated objects beside a bare string alternative',
+      {
+        anyOf: [
+          string,
+          object({ kind: { const: 'card' }, no: long }),
+          object({ kind: { const: 'named' }, no: string }),
+        ],
+      },
+      { by: 'kind', cases: { card: { members: { no: true } } } },
+    ],
+    [
+      'discriminated objects beside a bare decimal alternative',
+      {
+        anyOf: [
+          decimal,
+          object({ kind: { const: 'card' }, no: long }),
+          object({ kind: { const: 'named' }, no: string }),
+        ],
+      },
+      { or: { by: 'kind', cases: { card: { members: { no: true } } } } },
+    ],
+  ])('discriminates %s by its constant member', (_name, schema, expected) => {
+    expect(numbers({ U: schema }).marks(ref('U'), 'U')).toEqual(expected);
+  });
+
+  it('keeps non-disagreeing string combinations unmarked or unsplit', () => {
+    expect(
+      numbers({ Plain: { anyOf: [int32, string] } }).marks(
+        ref('Plain'),
+        'Plain',
+      ),
+    ).toBeUndefined();
+    expect(
+      numbers({
+        PlainTypeArray: { type: ['string', 'integer'], format: 'int32' },
+      }).marks(ref('PlainTypeArray'), 'PlainTypeArray'),
+    ).toBeUndefined();
+    // An object with an exact member beside a bare string at root: disjoint JSON kinds.
+    expect(
+      numbers({
+        Disjoint: { anyOf: [string, object({ no: long })] },
+      }).marks(ref('Disjoint'), 'Disjoint'),
+    ).toEqual({ members: { no: true } });
+  });
+
+  it('discriminates a recursive union whose branches disagree between an exact number and a string', () => {
+    const derived = numbers({
+      Node: {
+        oneOf: [
+          object({ kind: { const: 'num' }, v: long, next: ref('Node') }),
+          object({ kind: { const: 'str' }, v: string, next: ref('Node') }),
+        ],
+      },
+    });
+    const lazy = { lazy: { name: 'nodeNumbers', file: 'shop/textNumbers.ts' } };
+    expect(derived.marks(ref('Node'), 'Node')).toEqual({
+      by: 'kind',
+      cases: {
+        num: { members: { v: true, next: lazy } },
+        str: { members: { next: lazy } },
+      },
+    });
+    expect(derived.declarations().map(declared => declared.name)).toEqual([
+      'nodeNumbers',
+    ]);
+  });
+
+  it.each<[string, unknown, string]>([
+    [
+      'undiscriminated union at root',
+      { anyOf: [long, string] },
+      'The alternatives of U disagree at their root: one is `int64`, read as its exact text, another a string',
+    ],
+    [
+      'undiscriminated union at a member',
+      { oneOf: [object({ no: long }), object({ no: string })] },
+      'The alternatives of U disagree at no: one is `int64`, read as its exact text, another a string',
+    ],
+    [
+      'undiscriminated union at nested array items',
+      {
+        oneOf: [
+          object({ xs: { type: 'array', items: decimal } }),
+          object({ xs: { type: 'array', items: string } }),
+        ],
+      },
+      'The alternatives of U disagree at xs.*: one is `decimal`, read as its exact text, another a string',
+    ],
+    [
+      'undiscriminated union at map values',
+      { oneOf: [mapOf(bigint), mapOf(string)] },
+      'The alternatives of U disagree at *: one is `bigint`, read as its exact text, another a string',
+    ],
+    [
+      'bare exact number beside bare string beside discriminated objects',
+      {
+        anyOf: [
+          decimal,
+          string,
+          object({ kind: { const: 'card' }, no: long }),
+          object({ kind: { const: 'named' }, no: string }),
+        ],
+      },
+      'The alternatives of U without `kind` disagree at their root: one is `decimal`, read as its exact text, another a string',
+    ],
+    [
+      'tuple prefixItems with string const and exact number at root',
+      { type: 'array', prefixItems: [{ const: 'card' }, long] },
+      'The items of U disagree at their root: one is `int64`, read as its exact text, another a string',
+    ],
+    [
+      'tuple prefixItems with object members disagreeing between exact number and string',
+      {
+        type: 'array',
+        prefixItems: [object({ no: long }), object({ no: string })],
+      },
+      'The items of U disagree at no: one is `int64`, read as its exact text, another a string',
+    ],
+    [
+      'single schema admitting both an exact number and a string',
+      { type: ['string', 'integer'], format: 'int64' },
+      'U is both `int64`, read as its exact text, and a string',
+    ],
+  ])(
+    'refuses %s as a specification error',
+    (_name, schema, expectedMessage) => {
+      let thrown: unknown;
+      try {
+        numbers({ U: schema }).marks(ref('U'), 'U');
+      } catch (caught) {
+        thrown = caught;
+      }
+      expect(thrown).toBeInstanceOf(GeneratorError);
+      expect((thrown as GeneratorError).kind).toBe('specification');
+      expect((thrown as GeneratorError).message).toContain(expectedMessage);
+    },
+  );
 });

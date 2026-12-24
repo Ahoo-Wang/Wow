@@ -318,7 +318,7 @@ test('additions only to each surface record add no label', () => {
       REPORT,
       '@@ -10,6 +10,10 @@ export interface A {\n }\n \n+// @public\n+export function added(): void;\n+\n // @public\n export interface B {',
     ),
-    // The header's name count changes with every addition.
+    // The header holds no name, whatever changes in it.
     modified(
       SURFACE,
       '@@ -1,4 +1,5 @@\n-# @ahoo-wang/wow-client — 151 names, from src/index.ts.\n+# @ahoo-wang/wow-client — 152 names, from src/index.ts.\n # Written by test/publicSurface.test.ts; a change here is a change to\n value A\n+value Added\n value B',
@@ -541,6 +541,12 @@ test('re-indented or moved lines and blank lines do not count', () => {
     '@@ -1,2 +1,2 @@\n-// @public (undocumented)\n+// @public @deprecated\n export const a: number;',
   );
   assert.deepEqual(removedSurfaceLines(documented), []);
+  // The words of its TSDoc, which some reports carry (#10586).
+  const reworded = modified(
+    REPORT,
+    '@@ -1,3 +1,3 @@\n-/** Opens.\n- * along. */\n+/** Opens it. */\n export const a: number;',
+  );
+  assert.deepEqual(removedSurfaceLines(reworded), []);
   // A line that appears twice and comes back once still lost one copy.
   const twice = modified(
     SURFACE,

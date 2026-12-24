@@ -15,6 +15,8 @@ import { useState } from 'react';
 import { PlusIcon, XIcon } from 'lucide-react';
 import {
   HAVING_OPERATORS,
+  havingGroupExtras,
+  havingRowExtras,
   withHavingRows,
   type HavingRow,
 } from '../../analysis/index.js';
@@ -64,6 +66,9 @@ export function useHaving(analysis: AnalysisEditorController) {
   // edit from elsewhere — the editor starts over from the config.
   const stored = analysis.having;
   const [local, setLocal] = useState<KeyedRow[]>([]);
+  const [groupExtra, setGroupExtra] = useState<
+    Record<string, unknown> | undefined
+  >();
   // The rows are plain JSON, each built in the same key order as the
   // config's (`havingRows`), so their texts compare them.
   const inStep =
@@ -81,8 +86,18 @@ export function useHaving(analysis: AnalysisEditorController) {
   // Ids past every one held, so a row started over is a new row and keeps
   // nothing of the box that stood in its place.
   const nextId = Math.max(-1, ...local.map(row => row.id)) + 1;
-  if (stored !== null && !inStep)
-    setLocal(stored.map((row, at) => ({ ...row, id: nextId + at })));
+  if (stored !== null && !inStep) {
+    setLocal(
+      stored.map((row, at) => ({
+        ...row,
+        id: nextId + at,
+        extra: havingRowExtras(row),
+      })),
+    );
+    setGroupExtra(havingGroupExtras(stored));
+  } else if (stored === null && groupExtra !== undefined) {
+    setGroupExtra(undefined);
+  }
   // A row taken out leaves the keyboard on the row that took its place, or
   // on the way to add one once the last one goes (`listFocus.ts`). The list
   // is the result slot, which stays when the block goes with its last row.
@@ -119,7 +134,9 @@ export function useHaving(analysis: AnalysisEditorController) {
         );
   const write = (next: KeyedRow[]) => {
     setLocal(next);
-    analysis.setHaving(withHavingRows(next));
+    const group = next.length === 0 ? undefined : groupExtra;
+    if (next.length === 0 && groupExtra !== undefined) setGroupExtra(undefined);
+    analysis.setHaving(withHavingRows(next, { group, row: row => row.extra }));
   };
   const first = keepable[0];
   return {
@@ -150,7 +167,7 @@ export function useHaving(analysis: AnalysisEditorController) {
 }
 
 /** A row as the editor holds it: the same row under the same id while it lives. */
-type KeyedRow = HavingRow & { id: number };
+type KeyedRow = HavingRow & { id: number; extra?: Record<string, unknown> };
 
 type Having = ReturnType<typeof useHaving>;
 

@@ -18,7 +18,7 @@
  * (`ViewConfigs`, `ViewPreferences.problemOf` of `platform/view-store`), in
  * its words, each as an `INVALID` `ViewStoreError`, which panels the
  * service reads as showing a view, the refusals `WowViewStore` answers
- * itself (an id the service never serves, a call whose signal is aborted),
+ * itself (an id the service never issues, a call whose signal is aborted),
  * and the store's own reading of its list cursors and revisions.
  */
 
@@ -74,7 +74,7 @@ export function abortRefusal(
 }
 
 /**
- * The refusal of an id the service never serves, which `WowViewStore`
+ * The refusal of an id the service never issues, which `WowViewStore`
  * answers before it sends anything, whatever the signal: one in the
  * reserved `system:` namespace (a view a host declares in code), and an
  * empty id, `.` or `..`, which a path cannot carry (#6889).
@@ -82,6 +82,13 @@ export function abortRefusal(
 export function unservedRefusal(id: string): ViewStoreError | undefined {
   return isSystemInstanceId(id) || id === '' || id === '.' || id === '..'
     ? new ViewStoreError('NOT_FOUND', `No such view: ${id}`)
+    : undefined;
+}
+
+/** Why no view can be created under `id`: the namespace of system views. */
+export function reservedRefusal(id: string): ViewStoreError | undefined {
+  return isSystemInstanceId(id)
+    ? invalid(`Reserved id namespace: ${id}`)
     : undefined;
 }
 

@@ -491,4 +491,381 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
 
     engine.dispose();
   });
+
+  async function openStrictBoard() {
+    const def = ordersDefinition();
+    const boardDef: DashboardDefinition = {
+      id: 'strict-board',
+      kind: 'dashboard',
+      title: 'Strict Board',
+      views: [{ id: 'main', title: 'Main', config: emptyDashboardConfig() }],
+    };
+    const engine = new ViewEngine({
+      resources: [
+        { definition: def, source: memorySource([]) },
+        { definition: boardDef },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const dash = (await engine.open(
+      'system:strict-board:main',
+    )) as DashboardRuntime;
+    const registry = createViewToolRegistry();
+    const unreg = registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'strict-dash',
+      surfaceRole: 'workbench',
+      runtime: dash,
+      engine,
+      editable: true,
+    });
+    const tools = createViewEngineTools({
+      registry,
+      allowDashboardDraftEdit: true,
+    });
+    const dashCtrl = tools.find(t => t.name === 'dashboard_control')!;
+    const secondTab = (await dashCtrl.execute(
+      { action: 'manage_tab', tabSpec: { op: 'add', title: 'Second' } },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(secondTab.ok).toBe(true);
+    return {
+      engine,
+      dash,
+      dashCtrl,
+      firstTabId: dash.getSnapshot().draft.tabs[0].id,
+      secondTabId: secondTab.tabId as string,
+      cleanup: () => {
+        unreg();
+        engine.dispose();
+      },
+    };
+  }
+
+  it('add_panel reads panelSpec.tabId, refuses conflicting tabIds, and refuses layout/presentation/click before adding', async () => {
+    const { dash, dashCtrl, firstTabId, secondTabId, cleanup } =
+      await openStrictBoard();
+    try {
+      // 1. panelSpec.tabId used when top-level tabId is absent
+      const viewInSecondTab = (await dashCtrl.execute(
+        {
+          action: 'add_panel',
+          panelSpec: {
+            kind: 'view',
+            instanceId: 'system:orders:all',
+            tabId: secondTabId,
+          },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(viewInSecondTab.ok).toBe(true);
+      const viewPanelId = viewInSecondTab.panelId as string;
+      expect(
+        dash.getSnapshot().draft.panels.find(p => p.id === viewPanelId)?.tab,
+      ).toBe(secondTabId);
+
+      // 2. Matching top-level tabId and panelSpec.tabId succeeds
+      const matchingTab = (await dashCtrl.execute(
+        {
+          action: 'add_panel',
+          tabId: secondTabId,
+          panelSpec: {
+            kind: 'heading',
+            content: 'Matched',
+            tabId: secondTabId,
+          },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(matchingTab.ok).toBe(true);
+
+      const countBefore = dash.getSnapshot().draft.panels.length;
+
+      // 3. Unknown panelSpec.tabId -> not_found, no panel added
+      const unknownSpecTab = (await dashCtrl.execute(
+        {
+          action: 'add_panel',
+          panelSpec: { kind: 'heading', content: 'Hi', tabId: 'ghost-tab' },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(unknownSpecTab).toMatchObject({ ok: false, code: 'not_found' });
+      expect(dash.getSnapshot().draft.panels.length).toBe(countBefore);
+
+      // 4. Differing tabId and panelSpec.tabId -> invalid_arguments, no panel added
+      const conflictingTabs = (await dashCtrl.execute(
+        {
+          action: 'add_panel',
+          tabId: firstTabId,
+          panelSpec: { kind: 'heading', content: 'Hi', tabId: secondTabId },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(conflictingTabs).toMatchObject({
+        ok: false,
+        code: 'invalid_arguments',
+      });
+      expect(dash.getSnapshot().draft.panels.length).toBe(countBefore);
+
+      // 5. layout, presentation, click refused before adding with update_panel hint
+      const rejectedExtras: ToolJsonObject[] = [
+        { layout: { x: 0, y: 0, w: 12, h: 6 } },
+        { presentation: { chrome: 'plain' } },
+        { click: { kind: 'url', url: '/orders' } },
+      ];
+      for (const extra of rejectedExtras) {
+        const refusedAdd = (await dashCtrl.execute(
+          {
+            action: 'add_panel',
+            panelSpec: {
+              kind: 'view',
+              instanceId: 'system:orders:all',
+              ...extra,
+            },
+          },
+          callCtx(),
+        )) as ToolJsonObject;
+        expect(refusedAdd).toMatchObject({
+          ok: false,
+          code: 'invalid_arguments',
+          hint: expect.stringContaining('update_panel'),
+        });
+        expect(dash.getSnapshot().draft.panels.length).toBe(countBefore);
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('manage_filter bind refuses missing or incompatible panelField and accepts a valid bind wiring no other panel', async () => {
+    const { dashCtrl, cleanup } = await openStrictBoard();
+    try {
+      const added = (await dashCtrl.execute(
+        {
+          action: 'add_panel',
+          panelSpec: { kind: 'view', instanceId: 'system:orders:all' },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(added.ok).toBe(true);
+      const viewPanelId = added.panelId as string;
+
+      const textFilter = (await dashCtrl.execute(
+        {
+          action: 'manage_filter',
+          filterSpec: { op: 'add', label: 'Status', type: 'text' },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(textFilter.ok).toBe(true);
+      const filterName = textFilter.filterName as string;
+
+      // 1. Missing / misspelled field -> refused, naming the field
+      const missingFieldBind = (await dashCtrl.execute(
+        {
+          action: 'manage_filter',
+          filterSpec: {
+            op: 'bind',
+            name: filterName,
+            panelId: viewPanelId,
+            panelField: 'nonexistent_field',
+          },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(missingFieldBind).toMatchObject({
+        ok: false,
+        code: 'refused',
+        message: expect.stringContaining('nonexistent_field'),
+      });
+
+      // 2. Field of an incompatible type (number field for text filter) -> refused, naming the field
+      const wrongTypeBind = (await dashCtrl.execute(
+        {
+          action: 'manage_filter',
+          filterSpec: {
+            op: 'bind',
+            name: filterName,
+            panelId: viewPanelId,
+            panelField: 'amount',
+          },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(wrongTypeBind).toMatchObject({
+        ok: false,
+        code: 'refused',
+        message: expect.stringContaining('amount'),
+      });
+
+      // 3. Valid bind that wires no other panel -> ok: true, connectedPanels: []
+      const validBind = (await dashCtrl.execute(
+        {
+          action: 'manage_filter',
+          filterSpec: {
+            op: 'bind',
+            name: filterName,
+            panelId: viewPanelId,
+            panelField: 'status',
+          },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(validBind).toMatchObject({
+        ok: true,
+        action: 'manage_filter',
+        op: 'bind',
+        filterName,
+        connectedPanels: [],
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('update_panel refuses presentation/click/instanceId on content panels and owned on any panel before mutating, keeping URL check first', async () => {
+    const { dash, dashCtrl, cleanup } = await openStrictBoard();
+    try {
+      const viewAdded = (await dashCtrl.execute(
+        {
+          action: 'add_panel',
+          panelSpec: {
+            kind: 'view',
+            title: 'Original View',
+            instanceId: 'system:orders:all',
+          },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      const viewPanelId = viewAdded.panelId as string;
+
+      const headingAdded = (await dashCtrl.execute(
+        {
+          action: 'add_panel',
+          panelSpec: {
+            kind: 'heading',
+            title: 'Original Heading',
+            content: 'Hi',
+          },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      const headingId = headingAdded.panelId as string;
+
+      const badPatches: ToolJsonObject[] = [
+        { title: 'Should Not Apply', presentation: { chrome: 'plain' } },
+        { title: 'Should Not Apply', click: { kind: 'url', url: '/orders' } },
+        { title: 'Should Not Apply', instanceId: 'system:orders:all' },
+        {
+          title: 'Should Not Apply',
+          owned: { definitionId: 'orders', config: {} },
+        },
+      ];
+      for (const badPatch of badPatches) {
+        const res = (await dashCtrl.execute(
+          {
+            action: 'update_panel',
+            panelId: headingId,
+            panelSpec: badPatch,
+          },
+          callCtx(),
+        )) as ToolJsonObject;
+        expect(res.ok).toBe(false);
+        expect(res.code).toBe('unsupported');
+        expect(
+          dash.getSnapshot().draft.panels.find(p => p.id === headingId)?.title,
+        ).toBe('Original Heading');
+      }
+
+      // URL check stays in front of view-only rejection on content panels
+      const badClickUrlOnContent = (await dashCtrl.execute(
+        {
+          action: 'update_panel',
+          panelId: headingId,
+          panelSpec: { click: { kind: 'url', url: 'javascript:alert(1)' } },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(badClickUrlOnContent).toMatchObject({
+        ok: false,
+        code: 'invalid_arguments',
+        message: expect.stringContaining('refused'),
+      });
+
+      // owned refused on view panel too before mutating title
+      const ownedOnView = (await dashCtrl.execute(
+        {
+          action: 'update_panel',
+          panelId: viewPanelId,
+          panelSpec: {
+            title: 'Should Not Rename View',
+            owned: { definitionId: 'orders', config: {} },
+          },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      expect(ownedOnView).toMatchObject({ ok: false, code: 'unsupported' });
+      expect(
+        dash.getSnapshot().draft.panels.find(p => p.id === viewPanelId)?.title,
+      ).toBe('Original View');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('show_tab and refresh_panel answer not_found for unknown ids while keeping tabId: null valid', async () => {
+    const { dashCtrl, secondTabId, cleanup } = await openStrictBoard();
+    try {
+      const added = (await dashCtrl.execute(
+        {
+          action: 'add_panel',
+          panelSpec: { kind: 'view', instanceId: 'system:orders:all' },
+        },
+        callCtx(),
+      )) as ToolJsonObject;
+      const viewPanelId = added.panelId as string;
+
+      expect(
+        await dashCtrl.execute(
+          { action: 'show_tab', tabId: 'missing-tab' },
+          callCtx(),
+        ),
+      ).toMatchObject({ ok: false, code: 'not_found' });
+
+      expect(
+        await dashCtrl.execute({ action: 'show_tab', tabId: null }, callCtx()),
+      ).toMatchObject({ ok: true, action: 'show_tab' });
+
+      expect(
+        await dashCtrl.execute(
+          { action: 'show_tab', tabId: secondTabId },
+          callCtx(),
+        ),
+      ).toMatchObject({
+        ok: true,
+        action: 'show_tab',
+        activeTabId: secondTabId,
+      });
+
+      expect(
+        await dashCtrl.execute(
+          { action: 'refresh_panel', panelId: 'missing-panel' },
+          callCtx(),
+        ),
+      ).toMatchObject({ ok: false, code: 'not_found' });
+
+      expect(
+        await dashCtrl.execute(
+          { action: 'refresh_panel', panelId: viewPanelId },
+          callCtx(),
+        ),
+      ).toMatchObject({
+        ok: true,
+        action: 'refresh_panel',
+        panelId: viewPanelId,
+      });
+    } finally {
+      cleanup();
+    }
+  });
 });

@@ -32,10 +32,16 @@ import {
   type DashboardPanel,
   type DashboardViewConfig,
   type DataViewDefinition,
+  type FieldDefinition,
   type ViewInstance,
 } from '../src/index.js';
+import {
+  builtinFieldKindRegistry,
+  validateFilter,
+} from '../src/filter/index.js';
 import { AUTO_APPLY_DELAY_MS } from '../src/runtime/autoApply.js';
 import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
+import { withHandedFilter } from '../src/runtime/navigation.js';
 import {
   analysisConfig,
   dashboardConfig,
@@ -57,6 +63,7 @@ function orders(): DataViewDefinition {
     fields: [
       ...base.fields,
       { name: 'createdAt', label: 'Created', kind: 'datetime' },
+      { name: 'tags', label: 'Tags', kind: 'array' },
     ],
     analysis: {
       count: true,
@@ -67,6 +74,11 @@ function orders(): DataViewDefinition {
           groups: [AggregationGroupType.DATE_HISTOGRAM],
           functions: [],
           dateUnits: [AggregationDateUnit.DAY],
+        },
+        {
+          field: 'tags',
+          groups: [AggregationGroupType.TERMS],
+          functions: [],
         },
       ],
     },
@@ -104,6 +116,22 @@ const views: ViewInstance[] = [
     }),
   },
   {
+    id: 'by-tag',
+    definitionId: 'orders',
+    title: 'By tag',
+    scope: 'shared',
+    revision: '1',
+    config: analysisConfig({
+      groups: [
+        { alias: 'tags', field: 'tags', type: AggregationGroupType.TERMS },
+      ],
+      chart: {
+        type: 'bar',
+        cartesian: { x: 'tags', series: [{ metric: 'orders' }] },
+      },
+    }),
+  },
+  {
     id: 'list',
     definitionId: 'orders',
     title: 'Order list',
@@ -124,6 +152,12 @@ const views: ViewInstance[] = [
         { name: 'area', label: 'Area', kind: 'string' },
         { name: 'period', label: 'Period', kind: 'datetime' },
         { name: 'stage', label: 'Stage', kind: 'string', default: ['OPEN'] },
+        {
+          name: 'depot',
+          label: 'Depot',
+          kind: 'enum',
+          options: [{ value: 'CN', label: 'China' }],
+        },
       ],
       // Two tabs: a press may name the one it opens on (D39).
       tabs: [
@@ -174,7 +208,10 @@ function board(...panels: DashboardPanel[]): DashboardViewConfig {
   });
 }
 
-async function harness(config: DashboardViewConfig = board()) {
+async function harness(
+  config: DashboardViewConfig = board(),
+  elsewhere?: DataViewDefinition,
+) {
   const clock = testEnvironment();
   const source = testSource({
     aggregate: vi.fn(query =>
@@ -189,9 +226,26 @@ async function harness(config: DashboardViewConfig = board()) {
       }),
     ),
   });
-  const store = new MemoryViewStore({ instances: views });
+  const store = new MemoryViewStore({
+    instances: elsewhere
+      ? [
+          ...views,
+          {
+            id: 'elsewhere',
+            definitionId: elsewhere.id,
+            title: 'Elsewhere',
+            scope: 'shared',
+            revision: '1',
+            config: recordConfig(),
+          },
+        ]
+      : views,
+  });
   const engine = new ViewEngine({
-    resources: resourcesOf([orders(), overviewDefinition()], () => source),
+    resources: resourcesOf(
+      [orders(), overviewDefinition(), ...(elsewhere ? [elsewhere] : [])],
+      () => source,
+    ),
     store,
     environment: clock.environment,
   });
@@ -284,6 +338,19 @@ describe('cross-filtering (D22 I)', () => {
     expect(runtime.crossFilter('list', { warehouse: 'CN' }).kind).toBe('none');
     expect(runtime.crossFilter('nope', { warehouse: 'CN' }).kind).toBe('none');
     expect(runtime.getSnapshot().filters).toEqual({ values: {} });
+  });
+
+  it('fills an address with nothing for the records without a value, a list’s too', async () => {
+    const { runtime } = await harness(
+      board(
+        view('tags', 'by-tag', { click: { kind: 'url', url: '/t/{{tags}}' } }),
+      ),
+    );
+    const url = async (tags: string | null) =>
+      runtime.destination('tags', { tags });
+
+    expect(await url(null)).toEqual({ to: { kind: 'url', url: '/t/' } });
+    expect(await url('new')).toEqual({ to: { kind: 'url', url: '/t/new' } });
   });
 
   it('holds each panel’s click in force, and none where admission warned', async () => {
@@ -421,6 +488,127 @@ describe('a custom destination (D22 I)', () => {
     });
   });
 
+  it('goes nowhere from a group no condition can say: the records without a date', async () => {
+    const { runtime } = await harness(
+      board(
+        view('trend', 'by-day', {
+          click: { kind: 'view', instanceId: 'list' },
+        }),
+      ),
+    );
+    expect(await runtime.destination('trend', { createdAt: null })).toBeNull();
+    expect(
+      await runtime.destination('trend', { createdAt: DAY }),
+    ).toHaveProperty('to.kind', 'view');
+  });
+
+  it('hands two filters on one field and the group pressed on it, which the view takes, each of them (#10512)', async () => {
+    const base = board(
+      view('trend', 'by-day', {
+        click: { kind: 'view', instanceId: 'list' },
+        bindings: [
+          { dashboardField: 'created', panelField: 'createdAt' },
+          { dashboardField: 'recent', panelField: 'createdAt' },
+        ],
+      }),
+    );
+    const { runtime, clock } = await harness({
+      ...base,
+      fields: [
+        ...base.fields,
+        { name: 'recent', label: 'Recent', kind: 'datetime' },
+      ],
+    });
+    // Holds the day pressed whole, and stays: the reader set it.
+    const september = {
+      type: 'absolute',
+      from: '2026-09-01T00:00:00.000Z',
+      to: '2026-09-30T23:59:59.999Z',
+    };
+    const recent = {
+      type: 'relative',
+      amount: 30,
+      unit: 'day',
+      direction: 'past',
+    };
+    runtime.setFilterValue('created', september);
+    runtime.setFilterValue('recent', recent);
+    clock.advance(AUTO_APPLY_DELAY_MS);
+
+    const went = await runtime.destination('trend', { createdAt: DAY });
+    if (!went || !('to' in went) || went.to.kind !== 'view')
+      throw new Error('expected a view');
+    const { filter } = withHandedFilter(recordConfig(), went.to.filter);
+
+    expect(
+      validateFilter(orders().fields, filter, builtinFieldKindRegistry),
+    ).toEqual([]);
+    const on = (value: unknown) => ({
+      field: 'createdAt',
+      operator: FilterOperator.BETWEEN,
+      value,
+    });
+    expect(filter).toEqual({
+      op: 'and',
+      children: [
+        on(september),
+        { op: 'and', children: [on(recent)] },
+        {
+          op: 'and',
+          children: [
+            on(expect.objectContaining({ from: new Date(DAY).toISOString() })),
+          ],
+        },
+      ],
+    });
+  });
+
+  /**
+   * The view a click opens may be over another dataset, whose field takes
+   * less than the panel's (#10512).
+   */
+  it.each([
+    [
+      'by the IN a field cut to it takes',
+      { kind: 'string', operators: [FilterOperator.IN] },
+      { operator: FilterOperator.IN, value: ['CN'] },
+      [],
+    ],
+    [
+      'as it is where the field takes it in no way, for the view to say so',
+      { kind: 'enum', options: [{ value: 'EU', label: 'EU' }] },
+      { operator: FilterOperator.EQ, value: 'CN' },
+      ['filter.value.unknown-option'],
+    ],
+  ])(
+    'hands the group pressed %s',
+    async (_how, warehouse, condition, refused) => {
+      const fields = orders().fields.map((field): FieldDefinition =>
+        field.name === 'warehouse' ? { ...field, ...warehouse } : field,
+      );
+      const { runtime } = await harness(
+        board(
+          view('chart', 'by-warehouse', {
+            click: { kind: 'view', instanceId: 'elsewhere' },
+          }),
+        ),
+        { ...orders(), id: 'elsewhere', fields },
+      );
+      const went = await runtime.destination('chart', { warehouse: 'CN' });
+      if (!went || !('to' in went) || went.to.kind !== 'view')
+        throw new Error('expected a view');
+      expect(went.to.filter).toEqual({
+        op: 'and',
+        children: [{ field: 'warehouse', ...condition }],
+      });
+      expect(
+        validateFilter(fields, went.to.filter!, builtinFieldKindRegistry).map(
+          found => found.code,
+        ),
+      ).toEqual(refused);
+    },
+  );
+
   it('refuses a view that is gone, or a dashboard, and says why', async () => {
     const gone = await harness(
       board(
@@ -504,6 +692,52 @@ describe('a press that opens another board (D23 Q17)', () => {
     // Nothing of it is written into this board.
     expect(runtime.getSnapshot().dirty).toBe(false);
   });
+
+  it.each<[string, string, Record<string, DashboardValueSource>]>([
+    // A text filter holds no empty string: it reads as nothing typed.
+    ['the empty string', '', { area: { dimension: 'warehouse' } }],
+    [
+      'the empty string, over a filter with a default',
+      '',
+      { stage: { dimension: 'warehouse' } },
+    ],
+    [
+      'a value the filter does not list',
+      'EU',
+      { depot: { dimension: 'warehouse' } },
+    ],
+    [
+      'a value one of two filters does not take',
+      'EU',
+      {
+        area: { dimension: 'warehouse' },
+        depot: { dimension: 'warehouse' },
+      },
+    ],
+  ])(
+    'opens nothing, naming what was pressed, where a filter does not take %s (#10511)',
+    async (_what, warehouse, values) => {
+      const { runtime } = await harness(
+        board(view('chart', 'by-warehouse', toRegional(values))),
+      );
+      const pressed = await runtime.destination('chart', { warehouse });
+      expect(pressed).toEqual({
+        refused: expect.objectContaining({
+          code: 'dashboard.click.scope-not-carried',
+          params: { fields: 'Warehouse' },
+        }),
+      });
+      // What the filters do take opens it, under that value.
+      const taken = await runtime.destination('chart', { warehouse: 'CN' });
+      expect(taken && 'to' in taken && taken.to).toMatchObject({
+        filters: {
+          values: Object.fromEntries(
+            Object.keys(values).map(name => [name, ['CN']]),
+          ),
+        },
+      });
+    },
+  );
 
   it('opens it on the tab the click names while the board has it (D39)', async () => {
     const onTab = (tab: string): Partial<DashboardPanel> => ({

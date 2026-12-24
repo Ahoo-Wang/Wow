@@ -181,6 +181,7 @@ export {
   type SurfaceDetailBridge,
   type SurfaceExploreBridge,
   type SurfaceHostContextData,
+  type SurfaceHostDatasetList,
   type SurfaceHostDatasetSummary,
   type SurfaceHostRole,
   SurfaceScope,

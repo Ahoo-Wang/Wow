@@ -44,8 +44,9 @@ import {
 } from '../filter/index.js';
 import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
+import { answeredEmpty } from './chartRows.js';
 import { companionAliases } from './currency.js';
-import { timeGroup } from './timeAxis.js';
+import { partGroup, timeGroup } from './timeAxis.js';
 
 /*
  * The derived lines Wow computes over every group (D87): a running total, a
@@ -84,27 +85,6 @@ const NEEDS = {
   previous: [WindowFunctions.PREVIOUS],
   'previous-year': [WindowFunctions.PREVIOUS],
 } as const;
-
-/**
- * How many hidden metrics `compileAnalysis` may still add without exceeding
- * the query's `maxMetrics` ceiling (the capability's limit and Wow's own
- * `MAX_METRICS`), after the config's own metrics, the currency companions,
- * and a per-group top-N rank metric are counted (#8014).
- */
-export function hiddenMetricRoom(
-  config: Pick<AnalysisViewConfig, 'metrics' | 'top'>,
-  companionCount: number,
-  maxMetrics?: number,
-): number {
-  const ceiling = Math.min(
-    maxMetrics ?? Number.POSITIVE_INFINITY,
-    AGGREGATION_LIMITS.MAX_METRICS,
-  );
-  return Math.max(
-    0,
-    ceiling - config.metrics.length - companionCount * 2 - (config.top ? 1 : 0),
-  );
-}
 
 interface PlannedServerLine {
   line: DerivedSeries;
@@ -536,7 +516,11 @@ function orderOf(
   if (time && x !== undefined)
     return { field: x, direction: SortDirection.ASC };
   const first = config.sort[0];
-  if (line.kind === 'moving-average' || first?.alias !== line.metric)
+  if (
+    line.kind === 'moving-average' ||
+    partGroup(config, x) !== undefined ||
+    first?.alias !== line.metric
+  )
     return undefined;
   return {
     field: line.metric,
@@ -570,6 +554,21 @@ function expressionOf(
         function: RunningFunction.AVG,
       });
   }
+}
+
+/**
+ * Whether `rows` hold a dense empty bucket (`answeredEmpty`) for a moving
+ * average (#10803): Wow's `SlidingWindow` skips `null` in the mean, while the
+ * engine counts an empty bucket as a known 0, so the engine computes the line.
+ */
+export function hasEmptyBucket(
+  config: AnalysisViewConfig,
+  rows: readonly RecordData[],
+  { kind, metric }: Line,
+): boolean {
+  if (kind !== 'moving-average') return false;
+  const empty = answeredEmpty(config);
+  return rows.some(row => empty(row, metric));
 }
 
 /**

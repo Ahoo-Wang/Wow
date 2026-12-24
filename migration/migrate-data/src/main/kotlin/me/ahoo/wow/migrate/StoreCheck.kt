@@ -26,8 +26,9 @@ internal data class NineXEventType(val name: String, val revision: String) {
  * [tenantless]: the number of streams of each 9.x aggregate id that record no tenant, which V10 refuses too,
  * [instancesByTenant]: the number of instances in each tenant, by their version-1 streams, [broken]: each
  * instance whose streams are not every version from 1 to their last, as a V10 log holds them, [unseenIds]: the number of
- * streams of each aggregate id that is no text, shown with its type, which the import's walk is not made for, and [strayIn]:
- * the collection that holds these streams when it is not the aggregate's own.
+ * streams of each aggregate id that is no text, shown with its type, which the import's walk is not made for, [strayIn]:
+ * the collection that holds these streams when it is not the aggregate's own, and [headers]: the number of streams that
+ * record each header but 9.x's framework ones ([NineXHeaders.isFramework]).
  */
 internal data class NineXInventory(
     val aggregate: NineXAggregate,
@@ -42,11 +43,13 @@ internal data class NineXInventory(
     val broken: Map<NineXAggregateId, NineXBreak> = emptyMap(),
     val unseenIds: Map<String, Long> = emptyMap(),
     val strayIn: String? = null,
+    val headers: Map<String, Long> = emptyMap(),
 )
 
 /**
  * The problems and warnings of one mapped aggregate against what the 9.x store holds of it ([MappingCheck]): its
- * events, commands and streams, its instances V10 refuses, and those that lack a version.
+ * events, commands and streams, the headers the map does not keep, its instances V10 refuses, and those that lack a
+ * version.
  */
 internal class StoreCheck(private val plan: MigrationPlan) {
     fun storeProblems(
@@ -88,6 +91,16 @@ internal class StoreCheck(private val plan: MigrationPlan) {
             .forEach { warnings += "$subject: no stream holds the 9.x event ${it.from}@${it.fromRevision ?: "*"}" }
         aggregate.mapping.commands.filter { it.from !in inventory.commands }
             .forEach { warnings += "$subject: no stream records the 9.x command ${it.from}" }
+        warnings += listOfNotNull(headerWarning(aggregate, inventory))
+    }
+
+    /** The warning of the headers of [aggregate]'s streams the import drops, as the map does not keep them; null when none. */
+    private fun headerWarning(aggregate: AggregatePlan, inventory: NineXInventory): String? {
+        val dropped = inventory.headers.filterKeys { it !in aggregate.headers }.ifEmpty { return null }
+        val listed = dropped.toSortedMap().map { (key, streams) -> "${RefusedIds.quoted(key)} ($streams streams)" }
+        return "${aggregate.source}: the import drops these headers of the 9.x streams, which the map does not keep: " +
+            "${listed.joinToString(", ")}; to keep one, list it under the map's headers before the import, since a " +
+            "stream the log holds is not written again"
     }
 
     /**
@@ -105,6 +118,22 @@ internal class StoreCheck(private val plan: MigrationPlan) {
         } else if (stray.aggregate in plan.aggregates) {
             warnings += "$held, which 9.x and the import read from $own alone: they are not imported"
         }
+    }
+
+    /**
+     * The problem of the keys of the `PrepareKey` [name] whose `ttlAt` is no date ([undated], each with the type it
+     * has), which the import refuses: how many, and the first [MappingCheck.LISTED] by name. Null when there is none.
+     */
+    fun undatedProblem(name: String, undated: Map<String, String>): String? {
+        if (undated.isEmpty()) {
+            return null
+        }
+        val listed = undated.entries.take(MappingCheck.LISTED).joinToString(", ") { (key, type) ->
+            "${NineXPreparedKey.shown(name, key)} ($type)"
+        }
+        val more = undated.size - MappingCheck.LISTED
+        return "the 9.x PrepareKey $name holds ${undated.size} keys whose ttlAt is no date, so the import would stop " +
+            "at them: ${NineXPreparedKey.MEND_TTL}: $listed" + if (more > 0) " and $more more" else ""
     }
 
     /**

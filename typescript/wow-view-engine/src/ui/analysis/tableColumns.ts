@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { rowCurrency, type AnalysisColumnView } from '../../analysis/index.js';
+import type { AnalysisColumnView } from '../../analysis/index.js';
 import { useState } from 'react';
 import {
   isDateCell,
@@ -21,13 +21,12 @@ import {
 import type { RecordColumnView } from '../../record/index.js';
 import type { CsvCell } from '../../record/export.js';
 import { bandText } from '../kit/band.js';
+import { missingText, valueText } from '../kit/display.js';
 import {
   displayValue,
-  missingText,
-  valueText,
   type DisplayContext,
-} from '../kit/display.js';
-import { currencyText } from '../kit/currency.js';
+} from '../../runtime/reading/display.js';
+import { amountCell, ongoingCell } from '../../runtime/viewFile.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 
 /**
@@ -78,17 +77,11 @@ export function analysisCsvCell(
   display: DisplayContext,
   row?: RecordData,
 ): CsvCell {
-  const currency = rowCurrency(row, column);
-  const cell = cellReading(value, column, messages, display, currency);
-  // The period still under way says so, as a chart marks its axis's end:
-  // 「2026年9月（进行中）」, not half a month read as a month.
-  return column.unfinished !== undefined && value === column.unfinished
-    ? {
-        value,
-        text: messages.label('label.chart.ongoing', { period: cell.text }),
-        numeric: false,
-      }
-    : cell;
+  return ongoingCell(
+    cellReading(value, column, messages, display, row),
+    column,
+    messages,
+  );
 }
 
 /** `analysisCsvCell` before an ongoing period is marked. */
@@ -97,25 +90,10 @@ function cellReading(
   column: AnalysisColumnView,
   messages: MessageFormatters,
   display: DisplayContext,
-  currency: ReturnType<typeof rowCurrency>,
+  row: RecordData | undefined,
 ): CsvCell {
-  if (currency?.type === 'mixed' || column.currency?.writes) {
-    const text = currencyText(
-      value,
-      currency,
-      column.numberFormat,
-      messages,
-      display.locale,
-    );
-    if (text !== undefined)
-      return {
-        value,
-        text,
-        numeric:
-          currency?.type === 'one' &&
-          (typeof value === 'number' || isExactNumberText(value)),
-      };
-  }
+  const amount = amountCell(value, column, row, messages, display.locale);
+  if (amount) return amount;
   const text =
     missingText(value, column, messages) ??
     bandText(value, column, messages, display) ??

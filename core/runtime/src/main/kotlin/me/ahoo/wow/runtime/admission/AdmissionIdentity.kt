@@ -96,6 +96,14 @@ internal object AdmissionIdentity {
     }
 
     /**
+     * [command], which names no aggregate of a type whose id is its owner's, to its owner's ([ownId]); null when it has
+     * no owner to take it from, or one admission refuses as an id, which refuses it ([unaddressed]).
+     */
+    fun <C : Any> toItsOwners(command: Command<C>): Command<C>? =
+        (ownId(null, command.scope, command.caller) as? OwnId.Of)
+            ?.let { command.copyWith(ref = command.ref.type.ref(command.ref.tenantId, it.id)) }
+
+    /**
      * [caller] as its command's caller ([Command.caller]): acting in the tenant of [ref] and in [scope], the target's
      * when `Wow-Scope` names one, as a read of it acts. The access policy of the aggregate compares its claims.
      */

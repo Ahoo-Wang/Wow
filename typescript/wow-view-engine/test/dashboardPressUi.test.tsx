@@ -160,7 +160,7 @@ function setup(
         (open): open is DashboardViewRuntime =>
           open instanceof DashboardViewRuntime,
       ) as DashboardViewRuntime;
-  render(
+  const view = render(
     <DashboardWorkbench
       engine={engine}
       definitionId="overview"
@@ -169,7 +169,7 @@ function setup(
     />,
   );
   const user = userEvent.setup({ pointerEventsCheck: 0 });
-  return { engine, runtime, user };
+  return { engine, store, runtime, user, unmount: view.unmount };
 }
 
 /** The panel's rows once its answer is on screen. */
@@ -363,11 +363,90 @@ describe('a custom destination on screen (D22 I)', () => {
       board({ click: { kind: 'view', instanceId: 'gone' } }),
       onNavigate,
     );
+    const frame = await screen.findByRole('group', { name: 'By warehouse' });
     await user.click(await rowOf('By warehouse', 'CN'));
-    await screen.findByText(
-      'The view a press goes to was deleted, or you may not open it.',
+    const sentence =
+      'The view a press goes to was deleted, or you may not open it.';
+    await waitFor(() =>
+      expect(
+        frame.querySelector('[data-slot="panel-press-refusal"]')?.textContent,
+      ).toContain(sentence),
     );
+    expect(
+      document.querySelector('[data-slot="dashboard-announcement"]')
+        ?.textContent,
+    ).toBe(sentence);
     expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('ignores a destination read that answers after the board unmounts (#10575)', async () => {
+    const onNavigate = vi.fn();
+    // Single-panel board so `'list'` is not pre-loaded into panel references
+    // until the press actually asks for it.
+    const { user, store, unmount } = setup(
+      dashboardConfig({
+        fields: [{ name: 'region', label: 'Region', kind: 'string' }],
+        panels: [
+          view('chart', 'by-warehouse', {
+            click: { kind: 'view', instanceId: 'list' },
+          }),
+        ],
+      }),
+      onNavigate,
+    );
+    const row = await rowOf('By warehouse', 'CN');
+    let finish: ((value: ViewInstance) => void) | undefined;
+    const realGet = store.get.bind(store);
+    const listView = views.find(entry => entry.id === 'list')!;
+    vi.spyOn(store, 'get').mockImplementation(id =>
+      id === 'list'
+        ? new Promise<ViewInstance>(resolve => {
+            finish = resolve;
+          })
+        : realGet(id),
+    );
+    await user.click(row);
+    expect(finish).toBeDefined();
+    expect(onNavigate).not.toHaveBeenCalled();
+    unmount();
+    finish!(listView);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('acts only on the latest press when a slow destination read answers after a second press (#10575)', async () => {
+    const onNavigate = vi.fn();
+    const { user, runtime } = setup(
+      board({ click: { kind: 'view', instanceId: 'list' } }),
+      onNavigate,
+    );
+    const cn = await rowOf('By warehouse', 'CN');
+    const eu = await rowOf('By warehouse', 'EU');
+    const realDestination = runtime().destination.bind(runtime());
+    const pending: Array<() => void> = [];
+    vi.spyOn(runtime(), 'destination').mockImplementation((panelId, row) => {
+      const answer = realDestination(panelId, row);
+      return new Promise(resolve => {
+        pending.push(() => void answer.then(resolve));
+      });
+    });
+
+    await user.click(cn);
+    await user.click(eu);
+    expect(pending).toHaveLength(2);
+    // Second press answers first, then the earlier press answers late.
+    pending[1]!();
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledTimes(1));
+    pending[0]!();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    const [to] = onNavigate.mock.calls[0] as [ViewNavigation];
+    expect(to.kind).toBe('view');
+    expect(JSON.stringify(to.kind === 'view' && to.filter)).toContain('"EU"');
+    expect(JSON.stringify(to.kind === 'view' && to.filter)).not.toContain(
+      '"CN"',
+    );
   });
 });
 

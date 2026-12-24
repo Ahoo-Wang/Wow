@@ -18,6 +18,22 @@ A field added beside a `@JsonUnwrapped` member, on the event's class or on a cla
 
 Everything else (removing, renaming or retyping a field, a field whose meaning changes, a required field) needs a new revision.
 
+### What an older node does with a new field {#what-an-older-node-does-with-a-new-field}
+
+During a rolling upgrade, an older node that takes an aggregate over reads a newer node's event without the new field and computes the state by its own code. The snapshot it writes says which field was left out ([Snapshot](../reference/protocols#snapshot)), and a newer node does not go on from it: commands and `GET .../state` compute the state from the log there. Snapshot queries, the published stream and the warehouse show the older node's state of that aggregate until its next commit. Where that is not acceptable, raise the event's revision with an upgrade that returns the record unchanged: an older node then stops at the event, and commands on that aggregate fail there until a newer node owns it.
+
+A node logs one `WARN` for each field it leaves out, naming the event, the class and the field. There are two ways out: finish the upgrade; or, when no release is to read the field any more, name it on the class with `@JsonIgnoreProperties("field")`. `@JsonIgnoreProperties(ignoreUnknown = true)` names no field, so it changes nothing here.
+
+It holds the other way round. Where a newer release dropped a field from an event's class, its snapshots name that field, and an older node, which still reads it, computes the state from the log. If the log holds an event the older node does not know by then, the read fails, and so do the commands on that aggregate there. So when you drop a field, raise the revision, or name the field in `@JsonIgnoreProperties`. Let every node read a new revision or a new event before one commits it: the reading side goes first ([Upgrade a Deployment](../operate/upgrades#your-code-events)).
+
+Only a field is told. An older node also reads some values otherwise without a word, so a change that relies on one of these raises the revision too:
+
+- a new enum constant or subtype that an older class reads as its default (`@JsonEnumDefaultValue`, `defaultImpl`);
+- a new field of a class that takes any field (`@JsonAnySetter`) or lists the ones it reads (`@JsonIncludeProperties`), or that has an `@JsonUnwrapped` member and is read through its constructor, as a data class is;
+- a field the older class has a property for that it does not read: a computed one, or one under `@JsonIgnore` or `@JsonProperty(access = READ_ONLY)`.
+
+Nor is a field told that an upgrade leaves over in a record of an earlier revision, such as the old name of a renamed one. The records are there already, so a new revision of the event does not help: a release that reads such a field again [raises the state's revision](#change-the-state-s-structure), which has the snapshots computed again.
+
 ## Raise the revision
 
 An event's class carries its current revision with `@Revision(n)`; an event without it is at revision 1. The view store's `ViewCreated` gained the view's `kind` in revision 2:
@@ -115,7 +131,9 @@ Retire an event in a release **after** the one whose code last produced it: firs
 
 ## Change the state's structure
 
-Snapshots hold the state as it was serialized. When the stored snapshots no longer read as the state, or no longer hold what the state now derives (a sourcing function whose meaning changed, a field renamed or retyped, a new field the history must compute), raise `@AggregateRoot(stateRevision = n)`. The service then rebuilds the stored snapshots from the log, in place and in the background. An optional field added to the state needs no new revision.
+Snapshots hold the state as it was serialized. When the stored snapshots no longer read as the state, or no longer hold what the state now derives (a sourcing function whose meaning changed, a field renamed or retyped, a new field the history must compute), raise `@AggregateRoot(stateRevision = n)`. The service then rebuilds the stored snapshots from the log, in place and in the background.
+
+An optional field added to the state needs no new revision for the service to run, but the stored snapshots stay as they are until their aggregates commit again. Until then each load of such an aggregate that misses the cache replays its log from version 1, for a nullable field too, and a state read of its history is [bounded](./reading-state#replaying-is-bounded): for a type with long histories, raise the revision too. A query takes the field as null in those snapshots. That is right for a nullable field nobody has set. It is wrong for one that is never null (`val urgent: Boolean = false`) and for a computed property: a query `urgent = false` leaves out every aggregate whose snapshot lacks the field. The report of `checkWowManifest` names each of these with the state revision that has the snapshots written again, and `updateWowManifestBaseline` warns of it when it records the change. A never-null field declared in the class body (`var urgent: Boolean = false`) or by a constructor parameter without a default is not optional but required: the report names the revision for it too, and takes the change as [breaking](./manifest#the-compatibility-check) whatever the revision. Neither task can tell a nullable field that should hold a value there, one with another default (`val level: Int? = 0`) or one the history must compute: raise the revision for it yourself.
 
 ## Peers see it too
 

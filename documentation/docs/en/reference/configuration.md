@@ -7,7 +7,7 @@ description: "Every key of the host's wow.* configuration, its type, default and
 
 # Configuration Keys
 
-Every key of the `wow.*` configuration a Spring Boot host reads, 337 in all, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
+Every key of the `wow.*` configuration a Spring Boot host reads, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
 
 ## `wow`
 
@@ -46,7 +46,7 @@ Per aggregate type, by `<context>.<aggregate>` (bracketed in a property name: `w
 | --- | --- | --- | --- |
 | `wow.aggregates.[<context>.<aggregate>].decide-timeout` | `Duration` |  | How long a decision of the type's commands may run, over `wow.executor.decide-timeout`; `0` for none. A decision past it is ended and its command answered `wow.command.decide-timeout`, nothing appended. |
 | `wow.aggregates.[<context>.<aggregate>].id-generator` | `String` |  | The id generator that gives the type's new ids, by name. |
-| `wow.aggregates.[<context>.<aggregate>].log.store` | `String` |  | The store of `wow.stores` the type's log is on, over `wow.log.store`. |
+| `wow.aggregates.[<context>.<aggregate>].log.store` | `String` |  | The store of `wow.stores` the type's log is on, over `wow.log.store`. Choose it before the type's first commit. A later change is not supported, and the start does not check it: the type's aggregates then load as absent from the new, empty log, and new commits begin a second history. |
 | `wow.aggregates.[<context>.<aggregate>].query.events.store` | `String` |  | The store of `wow.stores` the type's `events` queries read; its log store when not set. |
 | `wow.aggregates.[<context>.<aggregate>].query.events.unpinned` | `UnpinnedEvents` |  | Whether an `events` query of the type that names no aggregate runs, over its store's. |
 | `wow.aggregates.[<context>.<aggregate>].query.snapshot.generation` | `Integer` | `1` | The generation of the copy's snapshot table, 1 by default, only raised: raised above its record's, the next start fills the copy again from the beginning of the log, as a new backfill (`wow.snapshot:<store>#<aggregate>@<n>`), the step for a copy removed under its record. A lowered one leaves the record's generation as it is. |
@@ -66,7 +66,7 @@ Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): 
 | `wow.bff.datasets.connect-timeout` | `Duration` | `PT5S` | Maximum duration to wait when establishing a TCP connection to a dataset upstream. Positive. |
 | `wow.bff.datasets.prefix` | `String` | `/api/datasets` | URL path prefix under which upstream dataset routes are proxied (`{prefix}/{upstream}/wow/dataset/...`), starting with `/` and without a trailing `/`. |
 | `wow.bff.datasets.timeout` | `Duration` | `PT30S` | Maximum duration to wait for an upstream dataset directory or proxy response. Positive. |
-| `wow.bff.datasets.upstreams` | `Map<String,java.net.URI>` |  | Ordered map of upstream service names to their public HTTP base URLs (for example `wow.bff.datasets.upstreams.ordering=http://ordering:8080`). When two upstreams serve the same dataset name, the upstream listed first wins. Leave empty to disable the federated dataset BFF routes. |
+| `wow.bff.datasets.upstreams` | `Map<String,java.net.URI>` |  | Ordered map of upstream service names to their public HTTP base URLs (for example `wow.bff.datasets.upstreams.ordering=http://ordering:8080`). When two upstreams serve the same dataset name, the upstream listed first wins, of those that answered. `GET /wow/dataset` names each upstream that gave no listing in the member `missing` of its answer, which then has no `ETag`; one that refused the caller (401, 403) is not named. When none lists, it answers the refusal, or `503 wow.peer.unavailable` when none refused the caller. An upstream is a service itself: the paths of another such BFF are not proxied. Leave empty to disable the federated dataset BFF routes. |
 
 ## `wow.callers.<service>`
 
@@ -232,7 +232,7 @@ The node's subscriptions, never a reason to take it out of service.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `wow.health.subscriptions.lag-degraded-at` | `Long` | `10000` | The entries a subscription may be behind the log's head before it is degraded. |
+| `wow.health.subscriptions.lag-degraded-at` | `Long` | `10000` | The entries a subscription may be behind the head of its log or topic before it is degraded. |
 | `wow.health.subscriptions.parked-degraded-at` | `Integer` | `100` | The parked entries of a subscription, counted up to this, at which it is degraded (as when they grow). |
 
 ## `wow.health.topics`
@@ -359,7 +359,7 @@ The aggregates' logs: their partitions, their store, and how their appends and t
 | `wow.log.partitions` | `Integer` | `64` | The partitions of each context's log: fixed once the log is created, a power of two that divides 4096, refused at start otherwise. |
 | `wow.log.poll-interval` | `Duration` | `PT0.05S` | How often the tail of a PostgreSQL or MongoDB log polls while it finds entries. |
 | `wow.log.read-timeout` | `Duration` |  | How long an event log read in the command or `/state` path (tail, replay, duplicate lookup) waits before failing as unavailable (`wow.storage.unavailable`): below `wow.wait.default-timeout`, so a slow or hung log store fails within the caller's wait. When unset, defaults to 5 seconds or half of `wow.wait.default-timeout`, whichever is shorter. |
-| `wow.log.store` | `String` |  | The store of every aggregate's log that `wow.aggregates.[<context>.<aggregate>].log.store` does not name: one of `wow.stores`, the only one when not set. |
+| `wow.log.store` | `String` |  | The store of every aggregate's log that `wow.aggregates.[<context>.<aggregate>].log.store` does not name: one of `wow.stores`, the only one when not set. Choose it before the first commit. A later change is not supported, and the start does not check it: the aggregates then load as absent from the new, empty log, and new commits begin a second history. |
 
 ## `wow.memory`
 

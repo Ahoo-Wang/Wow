@@ -26,7 +26,6 @@ import {
 import { issue, type FieldKindRegistry } from '../filter/index.js';
 import {
   filtersOf,
-  panelsOf,
   referencedInstance,
   type DataPanelSource,
   type PanelTime,
@@ -195,6 +194,7 @@ export class DashboardViewRuntime
       child: panelId => this.panelRuntime(panelId),
       press: (name, value, panelId) => this.values.press(name, value, panelId),
       held: name => this.values.holds(name),
+      leftBehind: (click, opened) => this.values.leftBehind(click, opened),
       panel: panelId =>
         this.state.panels.find(entry => entry.id === panelId) ?? null,
       handOver: panelId => this.handOver(panelId),
@@ -202,6 +202,7 @@ export class DashboardViewRuntime
         await this.references.fetch(id);
         return this.references.get(id) ?? null;
       },
+      unregistered: id => this.references.unregistered(id),
     });
     this.rules = new BoardRules({
       limits: options.limits,
@@ -392,21 +393,23 @@ export class DashboardViewRuntime
 
   /**
    * Asks again for the views a panel could not read just now — one of a
-   * definition registered since (D93) — without re-running the others.
+   * definition registered since (D93) — without re-running the others. An
+   * analysis the board owns names its definition itself: judged again.
    */
   retryReferences(): void {
     if (this.disposed) return;
-    if (this.references.retryFailed(this.neededReferences()))
-      this.store.setState({ resolving: true });
+    this.askFailed();
+    const isUnknown = ({ code }: Issue) =>
+      code === 'dashboard.panel.definition-unknown' ||
+      code === 'dashboard.click.view-unknown' ||
+      code === 'dashboard.panel.opens-unknown';
+    if (this.state.issues.some(isUnknown)) this.settled();
   }
 
   /** `refresh`, leaving out the panels `skip` names. */
   private rerun(skip?: (panel: DataViewRuntime) => boolean): void {
     if (this.disposed) return;
-    // A view a panel still on the board could not read just now is asked for
-    // again; views of removed panels are skipped (#9134).
-    if (this.references.retryFailed(this.neededReferences()))
-      this.store.setState({ resolving: true });
+    this.askFailed();
     // An anchored card's window was read off the clock at the last sync
     // (D39): 「昨日」 read again after midnight is another day, so the board
     // is brought in line first, as every other panel reads its relative
@@ -415,15 +418,10 @@ export class DashboardViewRuntime
     this.children.refresh(this.onTab(), skip);
   }
 
-  /** The saved view ids the current draft or applied board still names. */
-  private neededReferences(): ReadonlySet<string> {
-    const ids = new Set<string>();
-    for (const config of [this.state.draft, this.state.applied])
-      for (const panel of panelsOf(config)) {
-        const id = referencedInstance(panel);
-        if (id !== undefined) ids.add(id);
-      }
-    return ids;
+  /** Asks again for a view a panel still on the board could not read just now. */
+  private askFailed(): void {
+    if (this.references.retryFailed([this.state.draft, this.state.applied]))
+      this.store.setState({ resolving: true });
   }
 
   /** Whether a panel is on the tab shown. */

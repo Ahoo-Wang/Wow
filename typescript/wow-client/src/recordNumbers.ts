@@ -11,8 +11,18 @@
  * limitations under the License.
  */
 
-import { textNumbersBy, type TextNumbers } from './exactJson.js';
+import {
+  parseJson,
+  pastSafeIntegers,
+  textNumbersBy,
+  textNumbersMap,
+  undeclaredNumbers,
+  type TextNumbers,
+} from './exactJson.js';
 import type { AggregateType } from './wire.js';
+
+/** The marks of an object's members, by name. */
+type MemberNumbers = Readonly<Record<string, TextNumbers>>;
 
 /**
  * The marks of a record's `members` that mark something, by member, or
@@ -20,7 +30,7 @@ import type { AggregateType } from './wire.js';
  */
 export function recordNumbers(
   members: Readonly<Record<string, TextNumbers | undefined>>,
-): TextNumbers | undefined {
+): MemberNumbers | undefined {
   const marked = Object.entries(members).filter(
     (entry): entry is [string, TextNumbers] => entry[1] !== undefined,
   );
@@ -28,17 +38,102 @@ export function recordNumbers(
 }
 
 /**
- * The exact numbers ({@link TextNumbers}) of an aggregate type's events: each
- * event's `body` by its `name`.
+ * The marks of a command's result, wherever one is read: its `results`, and
+ * the `extensions` a rejection gives, are the service's own values, which the
+ * Manifest gives no schema. Its other numbers are the framework's, which a
+ * `number` holds.
  */
-export function eventNumbers(type: AggregateType): TextNumbers | undefined {
-  const events = type.textNumbers?.events;
-  return events === undefined
-    ? undefined
-    : textNumbersBy(
-        'name',
-        Object.fromEntries(
-          Object.entries(events).map(([name, body]) => [name, { body }]),
-        ),
-      );
+export const RESULT_NUMBERS: TextNumbers = {
+  results: undeclaredNumbers,
+  error: { extensions: undeclaredNumbers },
+};
+
+/** The members of a problem that are not extension members. */
+export const PROBLEM_MEMBERS: ReadonlySet<string> = new Set([
+  'type',
+  'title',
+  'status',
+  'detail',
+  'instance',
+  'code',
+  'retry',
+  'violations',
+  'result',
+  'version',
+  'extensions',
+]);
+
+/**
+ * The marks of a problem: every member Wow does not name
+ * ({@link PROBLEM_MEMBERS}) is an extension of the service's own
+ * (`Problem.extensions`), and the command's result it may carry is read as an
+ * answered one. The others are the framework's, which a `number` holds.
+ */
+export const PROBLEM_NUMBERS: TextNumbers = textNumbersMap(undeclaredNumbers, {
+  ...Object.fromEntries([...PROBLEM_MEMBERS].map(name => [name, {}])),
+  extensions: undeclaredNumbers,
+  result: RESULT_NUMBERS,
+});
+
+/** A problem's JSON text, read by its marks. */
+export function parseProblem(text: string): unknown {
+  return parseJson(text, PROBLEM_NUMBERS);
+}
+
+/**
+ * The marks of a snapshot whose type has none: the integers of its schedules'
+ * rules, whose shape is the framework's ({@link ScheduleRule}), as the last
+ * instant there is (`Long.MAX_VALUE`) of a rule `at`.
+ */
+export const SNAPSHOT_NUMBERS: MemberNumbers = {
+  schedules: textNumbersMap({
+    epochMillis: pastSafeIntegers(),
+    millis: pastSafeIntegers(),
+  }),
+};
+
+/**
+ * The marks of a commit's events, each by its name in `named`, or by `'*'`
+ * where that names it not. The framework's `ScheduleSet` is described as an
+ * object alone: its rule, and the command it will send, are read as what no
+ * schema describes.
+ */
+export function eventNumbers(named: MemberNumbers): MemberNumbers {
+  const scheduled = { rule: undeclaredNumbers, command: undeclaredNumbers };
+  return {
+    '*': textNumbersBy('name', {
+      'wow.schedule.ScheduleSet': { body: scheduled },
+      ...named,
+    }),
+  };
+}
+
+/** The marks of a commit whose type has none: its events' ({@link eventNumbers}). */
+export const COMMIT_NUMBERS: MemberNumbers = { events: eventNumbers({}) };
+
+/**
+ * The exact numbers ({@link TextNumbers}) of a snapshot of `type`, whichever
+ * read gives it: its state's, its access attributes' and its schedules'.
+ */
+export function snapshotNumbers({ textNumbers }: AggregateType): MemberNumbers {
+  const { state, access } = textNumbers ?? {};
+  return state === undefined && access === undefined
+    ? SNAPSHOT_NUMBERS
+    : { ...recordNumbers({ state, access }), ...SNAPSHOT_NUMBERS };
+}
+
+/**
+ * The exact numbers of a commit of `type`, whichever read gives it: its
+ * events' and its access attributes'.
+ */
+export function commitNumbers({ textNumbers }: AggregateType): MemberNumbers {
+  const { events, access } = textNumbers ?? {};
+  if (events === undefined && access === undefined) return COMMIT_NUMBERS;
+  const bodies = Object.entries(events ?? {});
+  return {
+    ...recordNumbers({ access }),
+    events: eventNumbers(
+      Object.fromEntries(bodies.map(([name, body]) => [name, { body }])),
+    ),
+  };
 }

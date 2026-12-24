@@ -125,6 +125,30 @@ class MongoNineXEventSourceTest {
     }
 
     @Test
+    fun `the check should warn of the headers the import drops, each with its streams, by the inventory's count`() {
+        val text = NineXExample.resource("order-stream-v1.json")
+        val streams = listOf(
+            """"app_id":"web","app.id":"w","trace.id":"t","command.wait.stage":"s",""",
+            """"remote_ip":"10.0.0.1","app_id":"web",""",
+            """"app_id":"web","remote_ip":"10.0.0.1","local_first":"true",""",
+        ).mapIndexed { index, headers ->
+            text.replace("\"header\":{", "\"header\":{$headers").replace("0VY3GwaK4OmV00E", "order-$index")
+                .replace("0VY3Gwb94OmV00H", "stream-$index")
+        } + text.replace(Regex("\"header\":\\{[^}]*}"), "\"header\":null").replace("0VY3GwaK4OmV00E", "headless")
+            .replace("0VY3Gwb94OmV00H", "headless-stream")
+        streams.forEach { NineXMongoStore.insert(database, it) }
+        val inventory = source.inventory().first { it.aggregate == order }
+        val map = NineXExample.map.copy(headers = mapOf("remote_ip" to "ip"))
+        MappingCheck(MigrationPlan(map, NineXExample.manifest)).check(listOf(inventory)).warnings
+            .single { "drops these headers" in it }.assert()
+            .contains("example-service.order: ", "keep: \"app.id\" (1 streams), \"app_id\" (3 streams); to keep one")
+        // The streams of a command are one count, whatever headers they record.
+        inventory.commands.assert().containsEntry("create_order", 4L)
+        inventory.streamsWithoutCommand.assert().isEqualTo(1)
+        inventory.streams.assert().isEqualTo(8)
+    }
+
+    @Test
     fun `the inventory should list the instances whose id V10 refuses, an absent or null id as the empty one`() {
         NineXMongoStore.collidable(database, order.name)
         val text = NineXExample.resource("order-stream-v1.json")
@@ -244,14 +268,15 @@ class MongoNineXEventSourceTest {
         stored(latest.createTime.toDouble())
         source.lastCommitted(order).assert().isEqualTo(latest)
         // Cut to a whole one, it would bound a tail's pass before the very stream it came from.
-        mapOf<Any, String>(latest.createTime + 0.5 to "${latest.createTime + 0.5}", "now" to "\"now\"")
-            .forEach { (createTime, printed) ->
-                stored(createTime)
-                assertThrows<MigrationException> { source.lastCommitted(order) }.message.assert()
-                    .isEqualTo(
-                        "9.x stream ${latest.streamId} has createTime $printed, not a whole number a Long holds."
-                    )
-            }
+        stored(latest.createTime + 0.5)
+        val refusal = "9.x stream ${latest.streamId} has createTime"
+        assertThrows<MigrationException> { source.lastCommitted(order) }.message.assert()
+            .isEqualTo("$refusal ${latest.createTime + 0.5}, not a whole number a Long holds.")
+        // A text bounds nothing: it is no commit time, and is refused as a stream in no range.
+        stored("now")
+        checkNotNull(source.lastCommitted(order)).createTime.assert().isLessThan(latest.createTime)
+        assertThrows<MigrationException> { source.unplaced(order, 10, emptySet()) }.message.assert()
+            .isEqualTo("$refusal \"now\", not a whole number a Long holds.")
     }
 
     @Test

@@ -403,6 +403,7 @@ export {
   defineView,
 } from './runtime/define/defineView.js';
 export {
+  type DatasetFieldSpec,
   type DefineDatasetSpec,
   defineDataset,
 } from './runtime/define/defineDataset.js';
@@ -417,6 +418,7 @@ export {
 } from './runtime/define/enumOptions.js';
 export {
   type CachedDatasetEntry,
+  type CachedDatasetList,
   invalidateDatasetDirectoryCache,
   listDatasetsCached,
   resolveDatasetEntry,
@@ -431,10 +433,14 @@ export {
   probeRemoteViewStoreCapabilities,
   viewPermissionsFromCapabilities,
 } from './runtime/viewStoreCapabilities.js';
+export type {
+  DatasetDirectoryEntry,
+  DatasetDirectoryList,
+} from './runtime/datasetListing.js';
 export {
   type DatasetCatalog,
   type DatasetDuplicate,
-  type DatasetDirectoryEntry,
+  type DatasetMissing,
   type DatasetOverrides,
   type DatasetRefresh,
   type DatasetRegistrar,
@@ -574,11 +580,8 @@ export type {
   ViewSource,
 } from './runtime/source.js';
 export {
-  type LocalSourceOptions,
-  type LocalViewSource,
   type SnapshotSourceOptions,
   type SourceScope,
-  localSource,
   scopedSource,
   snapshotSource,
 } from './runtime/sources.js';

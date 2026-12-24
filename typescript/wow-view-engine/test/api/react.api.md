@@ -184,6 +184,7 @@ interface AnalysisColumnView {
     currency?: ColumnCurrency;
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
+    dense?: true;
     function?: MetricFunction;
     interval?: number;
     kind?: string;
@@ -1366,7 +1367,7 @@ type DashboardWidth = 'fixed' | 'full';
 
 // @public
 interface DatasetCatalog {
-    list(options?: ReadOptions): Promise<readonly DatasetDirectoryEntry[]>;
+    list(options?: ReadOptions): Promise<DatasetDirectoryList>;
     overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
     source(entry: DatasetDirectoryEntry): ViewSource;
     wordings?: DatasetWordingStore;
@@ -1380,12 +1381,20 @@ interface DatasetDirectoryEntry {
     dataset: string;
     // (undocumented)
     description?: string;
+    path?: string;
     // (undocumented)
     tags?: readonly string[];
     // (undocumented)
     title?: string;
     // (undocumented)
     version?: string;
+}
+
+// @public
+interface DatasetDirectoryList {
+    // (undocumented)
+    datasets: readonly DatasetDirectoryEntry[];
+    missing?: readonly string[];
 }
 
 // @public
@@ -1398,12 +1407,26 @@ interface DatasetDuplicate {
 }
 
 // @public
+interface DatasetFieldSpec extends FieldSpec {
+    position?: number;
+}
+
+// @public
+interface DatasetMissing {
+    catalog: number;
+    // (undocumented)
+    kind: 'upstream';
+    upstream: string;
+}
+
+// @public
 type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
 interface DatasetRefresh {
     datasets: readonly DatasetResource[];
     duplicates: readonly DatasetDuplicate[];
+    missing: readonly DatasetMissing[];
 }
 
 // @public
@@ -1448,6 +1471,7 @@ export interface DatasetsState {
     datasets: readonly DatasetResource[];
     duplicates: readonly DatasetDuplicate[];
     error: Issue | null;
+    missing: readonly DatasetMissing[];
     refresh(): void;
     status: QueryStatus;
 }
@@ -1527,7 +1551,7 @@ interface DecimalNumeric {
 // @public
 interface DefineDatasetSpec {
     fieldGroups?: FieldGroupDefinition[];
-    fields?: Readonly<Record<string, FieldSpec | string | false>>;
+    fields?: Readonly<Record<string, DatasetFieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
@@ -2216,7 +2240,6 @@ interface FixedMoneyNumeric {
 
 // @public
 export interface FollowUp {
-    // (undocumented)
     actions: readonly FollowUpAction[];
     groups: readonly FollowUpGroup[];
 }
@@ -2701,6 +2724,7 @@ export interface MountedSurfaceBase {
     readonly targetId: string;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly unsavedWork?: () => boolean;
+    readonly viewListState?: () => Pick<ViewListState, 'status' | 'error' | 'cut'>;
 }
 
 // @public
@@ -2875,7 +2899,8 @@ type PanelClick =
 * filters the press sets, by name — and says where each one's value comes
 * from (`DashboardValueSource`). A filter not named is not carried and starts
 * at its default. Never matched by name: only what the author mapped goes
-* along.
+* along. So a filter of this board's that the page holds to a value has to be
+* the source of one of them, or the press opens nothing (#10238).
 */
 | {
     kind: 'dashboard';
@@ -3394,6 +3419,7 @@ export interface RecordGlobalActionContext {
 
 // @public
 export interface RecordKanbanController {
+    folded: boolean;
     laneFields: readonly FieldDefinition[];
     laneOptions: readonly FieldOption[];
     lanes: readonly RecordLaneView[];
@@ -3992,9 +4018,15 @@ export interface SurfaceExploreBridge {
 // @public
 export interface SurfaceHostContextData {
     readonly engine?: ViewEngine;
-    readonly listDatasets?: () => Promise<readonly SurfaceHostDatasetSummary[]>;
+    readonly listDatasets?: () => Promise<SurfaceHostDatasetList>;
     readonly router?: ViewRouter;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
+}
+
+// @public
+export interface SurfaceHostDatasetList {
+    readonly datasets: readonly SurfaceHostDatasetSummary[];
+    readonly missing?: readonly string[];
 }
 
 // @public

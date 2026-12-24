@@ -39,6 +39,7 @@ import type {
 } from '../runtime/index.js';
 import type { ViewRouter } from '../runtime/routes.js';
 import type { RecordActionsController } from './useRecordActions.js';
+import type { ViewListState } from './useViewList.js';
 
 /** Placement role of a mounted view surface. */
 export type SurfaceHostRole = 'workbench' | 'embed' | 'modal';
@@ -55,6 +56,14 @@ export interface SurfaceHostDatasetSummary {
   readonly description?: string;
 }
 
+/** The datasets a host serves, exposed through {@link SurfaceHostContextData}. */
+export interface SurfaceHostDatasetList {
+  /** The datasets served. */
+  readonly datasets: readonly SurfaceHostDatasetSummary[];
+  /** The services that gave no listing: datasets of theirs may exist. Absent when the list is whole. */
+  readonly missing?: readonly string[];
+}
+
 /** Host-level context attached to a {@link ViewSurfaceHost}. */
 export interface SurfaceHostContextData {
   /** Active view engine instance. */
@@ -64,7 +73,7 @@ export interface SurfaceHostContextData {
   /** Optional host text wording overrides. */
   readonly textWords?: Readonly<Record<string, string | undefined>>;
   /** Optional provider listing available host datasets. */
-  readonly listDatasets?: () => Promise<readonly SurfaceHostDatasetSummary[]>;
+  readonly listDatasets?: () => Promise<SurfaceHostDatasetList>;
 }
 
 /** Result of switching the active view inside a workbench. */
@@ -132,6 +141,14 @@ export interface MountedSurfaceBase {
   readonly textWords?: Readonly<Record<string, string | undefined>>;
   /** Lists saved views available on this workbench. */
   readonly listViews?: () => readonly ViewInstanceSummary[];
+  /**
+   * How that list stands: still loading, failed, or cut at a number of views
+   * (`ViewListState`). Absent, nothing is known to be missing from it.
+   */
+  readonly viewListState?: () => Pick<
+    ViewListState,
+    'status' | 'error' | 'cut'
+  >;
   /** Switches this workbench to `targetInstanceId`. */
   readonly switchView?: (
     targetInstanceId: string,

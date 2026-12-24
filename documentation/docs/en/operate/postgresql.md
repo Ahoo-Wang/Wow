@@ -46,7 +46,7 @@ The stores create their tables on first use. Names derive from the context and t
 | `wow_timer_aggregate` | Which timer tables each context has; the due read unions them in one statement |
 | `wow_checkpoint`, `wow_topic_incarnation`, `wow_lease`, `wow_lease_member` | Where each subscription stands, the incarnations of each topic its subscriptions have read, and which node owns which partition |
 | `wow_failure_ledger` | The parked aggregates |
-| `wow_reservation__<context>__<aggregate>` | The unique keys aggregates of one type reserved: one row per (tenant, namespace, key), with its owner |
+| `wow_reservation__<context>__<aggregate>` | The unique keys aggregates of one type reserved: one row per (tenant, namespace, `key_digest`), with its owner; [the key itself is not stored](../guide/unique-keys#what-is-stored-of-a-key) |
 | `wow_format` | The format version of each structure |
 
 A log table's keys are the position (`partition`, `sequence`), the version (`tenant_id`, `aggregate_id`, `version`) and the request (`tenant_id`, `request_id`): the database itself refuses a second commit of the same version or the same request.
@@ -81,7 +81,7 @@ A deployment whose database account may not create tables runs once with an acco
 
 **When the tables are checked.** As a store starts under `auto` or `validate`, it checks that no timer table of its context exists without a row in `wow_timer_aggregate` (refusing the start, naming every unrecorded table, so its timers are never silently dropped) and makes sure of each timer table `wow_timer_aggregate` lists for its context and, of the types its node serves, each log table `wow_log_aggregate` lists, as their first use would: a missing key, index or column refuses the start, naming it, whether or not the query engine is on. A table the registries do not list yet, a type that has not appended or scheduled, is made sure of at its first append or timer: created under `auto`, refused there under `validate`. A running timer store also keeps any timer table it already has in hand when a `due` or `parked` read reloads the registry.
 
-**The registries are data.** The tails find a context's log tables only in `wow_log_aggregate`, and the timer loop its timer tables only in `wow_timer_aggregate`. Under every `wow.ddl`, a store reads its registry at startup and writes a missing row at a table's first use, so the account needs `SELECT` and `INSERT` on both. A schema applied by hand, such as a schema-only copy of a database, has the registries' tables but not their rows. `validate` and `none` refuse a table whose row they cannot write, naming the row to insert. A tail that waits at a sequence its counter has passed, an entry no registered table holds, warns after 30 seconds, naming the partition and the sequence.
+**The registries are data.** The tails find a context's log tables only in `wow_log_aggregate`, and the timer loop its timer tables only in `wow_timer_aggregate`. Under every `wow.ddl`, a store reads its registry at startup and writes a missing row at a table's first use, so the account needs `SELECT` and `INSERT` on both. A schema applied by hand, such as a schema-only copy of a database, has the registries' tables but not their rows. `validate` and `none` refuse a table whose row they cannot write, naming the registry: grant the account `INSERT` there, and the store writes the row itself at the next use. Do not insert it by hand. A tail that waits at a sequence its counter has passed, an entry no registered table holds, warns after 30 seconds, naming the partition and the sequence.
 
 **Access walks and stamps need `UPDATE`.** A log store claims and advances each aggregate type's access walk in `wow_log_aggregate`, so a node's account needs `UPDATE` on `wow_log_aggregate` (or on its `access_walk` column). Every stamp of the streams, the walk's and the subscription `wow.access`'s, updates the log table of its type (`wow_log__<context>__<aggregate>`), so the account needs `UPDATE` on the log tables (or on their `access` and `access_version` columns) as well, whereas appends themselves need `INSERT` and `SELECT` on the log tables together with `SELECT` and `UPDATE` on the context's partition counter table (`wow_log_partition__<context>`). The node checks both each time it starts under every `wow.ddl` (on standby too), reading `has_column_privilege` on `wow_log_aggregate` and on each existing log table of the types it walks — writing nothing, taking no table lock and creating no table, so a type whose log table does not exist yet is left to its first use. It refuses to start without them, naming the table, the `UPDATE` grant and its context's types: without them a walk could never complete, and the older streams would keep the access attributes they were written with ([Rebuild and Replay](./replay#access-attributes)). A tool's log, such as `migrate-data`'s, is not checked. A grant taken away under a running node fails the claims, advances and stamps (`42501`), naming the table, the grant and the type, and the node's next start refuses.
 
@@ -166,7 +166,8 @@ A failover to a standby keeps that guarantee only with synchronous replication. 
 - a saga's derived command, committed in another context;
 - a message on Kafka, read by other contexts;
 - a projection's write to another system, such as a view or an index;
-- a snapshot kept in another store.
+- a snapshot kept in another store;
+- a state in the shared cache of a type listed in `wow.cocache.publish`, which the running nodes do not check again.
 
 The log then gives the lost positions and versions to new commits, so one aggregate version can appear twice outside the service, with different events.
 
@@ -175,7 +176,7 @@ The log then gives the lost positions and versions to new commits, so one aggreg
 - a subscription whose checkpoints are in another store stands past its partition's head (`GET /wow/ops/subscriptions` shows each partition's position and head, [The Ops Service and Console](./ops-console#without-the-ops-service));
 - the service's Kafka topics, and the read models and systems the subscriptions write, hold commits the log no longer has.
 
-Then recover as after a restore to an earlier point: rebuild the read models kept outside, and tell the owners of the contexts that read the service's streams ([Restore a database](./backup#restore-a-database)).
+Then recover as after a restore to an earlier point: rebuild the read models kept outside, clear the state view caches with the service's nodes stopped ([After a restore](../guide/extensions/cocache#after-a-restore)), and tell the owners of the contexts that read the service's streams ([Restore a database](./backup#restore-a-database)).
 
 **Closing it.** Make the failover target a synchronous standby. On the primary's `postgresql.conf`:
 
@@ -198,7 +199,7 @@ synchronous_commit = on
 
 **What it costs a commit.** Each commit waits at least one round trip to its synchronous standbys, longer with `remote_apply`, and holds its locks meanwhile. Keep the standbys close to the primary. A commit waits for as long as its standbys are missing, so with one standby named, a stopped standby stops every commit. Name one more than a commit waits for (`ANY 1` of two, or `FIRST 1` of two). The node's calls wait at most `wow.postgres.operation-timeout`, then fail ([Size the pools](#size-the-pools)).
 
-**The covered snapshots.** A context's log, its snapshot subscription's checkpoints and its snapshots are on one store by default, and its snapshot saves then commit with `synchronous_commit = off`: they wait for neither the local flush nor a standby. This leaves no gap. The checkpoint that covers those snapshots commits after them and waits for the standbys, and the WAL reaches a standby in order, so a standby that has the checkpoint has the snapshots. A snapshot it lacks is past its last checkpoint, and the subscription writes it again from the log.
+**The covered snapshots.** A context's log, its snapshot subscription's checkpoints and its snapshots are on one store by default, and its snapshot saves then commit with `synchronous_commit = off`: they wait for neither the local flush nor a standby. This leaves no gap. The checkpoint that covers those snapshots commits after them and waits for the standbys, and the WAL reaches a standby in order, so a standby that has the checkpoint has the snapshots. A snapshot it lacks is past its last checkpoint, and the subscription writes it again from the log. A context with one type's log, snapshots or query copy on another store has no covered snapshots, for any of its types: each snapshot save then waits as every other commit does.
 
 **On a managed service.**
 
@@ -261,9 +262,19 @@ wow:
     "[shop.invoice]":
       log:
         store: archive
+      snapshot:
+        store: archive
 ```
 
-Each store runs on the `DataSource` bean it names, and two log stores may not share one database. An aggregate type placed on another store keeps its log, its subscriptions' checkpoints, its failure ledger, its timers and its reservations there; the leases stay on the default log store.
+Each store runs on the `DataSource` bean it names, and two log stores may not share one database. An aggregate type whose `log.store` names another store keeps its log, its subscriptions' checkpoints, its failure ledger, its timers and its reservations there; the leases stay on the default log store. Its snapshots do not follow the log: without a `snapshot.store` of its own they stay on the default snapshot store.
+
+**One aggregate type's log stays in one database.** A log is placed whole: Wow does not spread the partitions of one type over several PostgreSQL databases. When [one database is not enough](./performance#scaleout-ceiling):
+
+- place other aggregate types, their logs and their snapshots, on databases of other servers, since the databases of one PostgreSQL server share its CPU and its WAL. A context split so has no [covered snapshots](#failover) any more;
+- give a type that still fills its server a faster one, or move its snapshots to a store on another server ([how](./replay#a-new-snapshot-store));
+- place a type that needs more than one server on a sharded MongoDB cluster, which spreads its log [by partition](./mongodb#sharded-clusters). Measure that cluster at your own rate first: Wow has measured no sharded one, and on the same kind of store VM one MongoDB carried about half of what one PostgreSQL did (<!-- perf:gcp-snapshot/sweep.mongo.3.e1-sweep:sustainable.value -->30,773.8/s<!-- /perf --> against <!-- perf:gcp-snapshot/sweep.postgres.3.e1-sweep:sustainable.value -->57,856.7/s<!-- /perf -->, [three nodes](./performance#round-robin-yield)).
+
+**Choose a type's log store before its first commit.** Changing `log.store`, the type's own or the default, once there are commits is not supported, and the start does not check it ([#10783](https://github.com/Ahoo-Wang/Wow/issues/10783)): the node reads the new, empty log, every existing aggregate loads as absent, a command sent again is carried out again, and new commits begin a second history. Wow has no tool that moves a 10.x log to another store ([#8673](https://github.com/Ahoo-Wang/Wow/issues/8673) asks for one), so a type that already has a log is left with a faster or less shared server, or with its snapshots on another server.
 
 ## Backups
 

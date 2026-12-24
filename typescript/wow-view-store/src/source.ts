@@ -15,7 +15,6 @@ import type { DatasetClient } from '@ahoo-wang/wow-client';
 import {
   snapshotSource,
   type DatasetCatalog,
-  type DatasetDirectoryEntry,
   type SnapshotSourceOptions,
   type ViewSource,
 } from '@ahoo-wang/wow-view-engine';
@@ -36,22 +35,29 @@ import {
  * });
  * ```
  *
- * A V10 directory lists only the datasets it serves and names no version of
- * them, so a changed dataset is told by its descriptor's version, which the
- * engine checks on its own schedule.
+ * Each entry is handed on as the directory lists it: a dataset whose version
+ * moved is read again by the next refresh, and each is queried on the path
+ * listed. The services a dataset BFF could not list are named
+ * (`DatasetDirectoryList.missing`).
  */
 export function datasetCatalogOf(
   client: DatasetClient,
 ): Pick<DatasetCatalog, 'list' | 'source'> {
   return {
-    async list(options): Promise<DatasetDirectoryEntry[]> {
-      return (await client.list(options)).datasets.map(entry => ({
-        context: entry.context,
-        dataset: entry.dataset,
-        ...(entry.title ? { title: entry.title } : {}),
-      }));
+    async list(options) {
+      const listed = await client.list(options);
+      return {
+        ...listed,
+        datasets: listed.datasets.map(({ title, ...entry }) => ({
+          ...entry,
+          ...(title ? { title } : {}),
+        })),
+      };
     },
-    source: entry => client.dataset(entry.context, entry.dataset),
+    source: ({ context, dataset, path }) =>
+      path === undefined
+        ? client.dataset(context, dataset)
+        : client.fromEntry({ path }),
   };
 }
 

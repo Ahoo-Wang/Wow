@@ -73,8 +73,8 @@ curl -X POST localhost:8083/eshop-ordering/order/order-1/cancel-order \
 - `504 wow.command.decide-timeout`：命令的决策没有按时完成，命令**什么都没有提交**。用同一个请求 ID 重试；Wow 的 Kotlin 客户端把它留给调用方，因为挂起的决策会再次挂起。
 - `503 wow.command.unknown`、`wow.storage.unavailable`、`wow.node.closing`：用同一个请求 ID 重试。
 - `429 wow.command.busy`：在 `Retry-After` 之后重试。
-- 网关自己的 502 或 504，其正文不是 Wow 的问题（Ingress 或负载均衡器的页面）：网关并不说明它背后的节点是否收下了命令，所以命令的结果未知。用同一个 `Wow-Request-Id` 再次发送是安全的，已经提交的命令会被当作重复请求来回答。Wow 的客户端把这一次重试留给调用方，和 `wow.wait.timeout` 一样。
-- 拒绝（带领域错误码的 `4xx`）：不要重试；同一个请求会再次被拒绝。
+- 网关自己的 5xx，其正文不是 Wow 的问题（Ingress、负载均衡器或 CDN 的页面），例如 500、502、504 或 524，或者带有网关自己的 `code`、却没有每个 Wow 问题都带的 `retry` 的 JSON：网关并不说明它背后的节点是否收下了命令，所以命令的结果未知。用同一个 `Wow-Request-Id` 再次发送是安全的，已经提交的命令会被当作重复请求来回答。Wow 的客户端把这一次重试留给调用方，和 `wow.wait.timeout` 一样；只有 503，Kotlin 客户端会自己再次发送。
+- 拒绝（带领域错误码的 `4xx`）：不要重试；同一个请求会再次被拒绝。等待越过了提交时，先看 `result`：[被拒绝的可能是命令之后的一步](./calling-services#when-what-failed-came-after-the-command)，这时命令已经提交。
 
 请求 ID 标识的是这次请求：修改后的命令请使用新的请求 ID 发送。服务端只按命令类型识别复用的请求 ID，不比较命令体，因此同一命令类型沿用同一请求 ID 重试时，无论命令体是什么，都以第一次的结果回答；同一请求 ID 用于另一种命令类型或同类型的另一个聚合时会被拒绝（`409 wow.command.request-id-reused`；MongoDB 上限于同一分区）。
 

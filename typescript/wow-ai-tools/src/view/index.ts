@@ -117,6 +117,7 @@ export function createViewEngineTools(
         textWords: options.textWords,
         maxOutputBytes: options.maxOutputBytes,
         onExportCsv: options.onExportCsv,
+        locale,
       }),
     );
     if (options.onExportCsv) {
@@ -275,6 +276,7 @@ export type {
   FormSubmitPolicy,
   FormSubmitResult,
   FormToolHandle,
+  HostDatasetList,
   HostDatasetSummary,
   RecordDetailBridge,
   RecordSurfaceBinding,

@@ -118,7 +118,7 @@ class AggregationQueryDsl internal constructor() : AggregationExpressionDsl() {
     private val groups = mutableListOf<AggregationGroup>()
     private val metrics = mutableListOf<AggregationMetric>()
     private var sort: List<Sort> = emptyList()
-    private var limit: Int = AggregationQuery.DEFAULT_LIMIT
+    private var limit: Int? = null
     private var having: HavingExpression? = null
 
     fun filter(filter: FilterExpression) {
@@ -418,6 +418,7 @@ class AggregationQueryDsl internal constructor() : AggregationExpressionDsl() {
     /** Sorts the groups by group and metric aliases: `sort { "count".desc() }`. */
     fun sort(block: SortDsl.() -> Unit) = sort(SortDsl().apply(block).build())
 
+    /** The most groups; with [sort], the first [limit] in its order. See [AggregationQuery.limit]. */
     fun limit(limit: Int) {
         this.limit = limit
     }

@@ -190,6 +190,7 @@ interface AnalysisColumnView {
     currency?: ColumnCurrency;
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
+    dense?: true;
     function?: MetricFunction;
     interval?: number;
     kind?: string;
@@ -1148,6 +1149,11 @@ interface DashboardViewPanelBase extends DashboardPanelBase {
 type DashboardWidth = 'fixed' | 'full';
 
 // @public
+interface DatasetFieldSpec extends FieldSpec {
+    position?: number;
+}
+
+// @public
 type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
@@ -1219,7 +1225,7 @@ interface DecimalNumeric {
 // @public
 interface DefineDatasetSpec {
     fieldGroups?: FieldGroupDefinition[];
-    fields?: Readonly<Record<string, FieldSpec | string | false>>;
+    fields?: Readonly<Record<string, DatasetFieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
@@ -1668,6 +1674,7 @@ const enCatalogue: {
     'label.dataset.plaza.total-one': string;
     'label.dataset.none': string;
     'label.dataset.none-hint': string;
+    'label.dataset.missing': string;
     'label.dataset.loading': string;
     'label.dataset.refresh': string;
     'label.dataset.view.overview': string;
@@ -2002,6 +2009,7 @@ const enCatalogue: {
     'label.panel.way-out.widen': string;
     'label.panel.way-out.author': string;
     'label.panel.way-out.dashboard': string;
+    'label.panel.way-out.unserved': string;
     'label.panel.way-out.retry': string;
     'label.panel.retry': string;
     'label.panel.finding': string;
@@ -2337,7 +2345,6 @@ const enCatalogue: {
     'label.chart.sentence.down': string;
     'label.chart.sentence.flat': string;
     'label.chart.sentence.uncertain': string;
-    'label.chart.ongoing': string;
     'label.chart.ongoing.band': string;
     'label.chart.cut-period': string;
     'label.chart.cut-period.note': string;
@@ -2676,7 +2683,6 @@ const enCatalogue: {
     'label.chart.compare.unmatched': string;
     'label.chart.compare.mixed-currency': string;
     'label.chart.metric.mixed-currency': string;
-    'label.analysis.row-count': string;
     'label.analysis.caption': string;
     'label.analysis.caption-one': string;
     'label.analysis.caption-whole': string;
@@ -2731,18 +2737,6 @@ const enCatalogue: {
     "label.date-part.hour-of-day": string;
     "label.date-part.day-of-month": string;
     "label.date-part.month-of-year": string;
-    "label.analysis.part.day-of-week": string;
-    "label.analysis.part.hour-of-day": string;
-    "label.analysis.part.day-of-month": string;
-    "label.analysis.part.month-of-year": string;
-    "label.analysis.dated.year": string;
-    "label.analysis.dated.quarter": string;
-    "label.analysis.dated.month": string;
-    "label.analysis.dated.week": string;
-    "label.analysis.dated.day": string;
-    "label.analysis.dated.hour": string;
-    "label.analysis.dated.minute": string;
-    "label.analysis.dated.second": string;
     'label.analysis.band': string;
     'label.analysis.interval': string;
     'label.analysis.percentile': string;
@@ -2842,8 +2836,6 @@ const enCatalogue: {
     'label.analysis.condition-close': string;
     'label.analysis.condition-remove': string;
     'label.analysis.only-where': string;
-    'label.analysis.metric-where': string;
-    'label.analysis.metric-conditioned': string;
     'label.analysis.name-it': string;
     'label.analysis.copy-with-condition': string;
     'label.analysis.five-numbers': string;
@@ -2851,7 +2843,6 @@ const enCatalogue: {
     'label.analysis.rename': string;
     'label.analysis.display-name': string;
     'label.analysis.missing-bucket': string;
-    'label.analysis.missing-group': string;
     'label.analysis.dense': string;
     'label.analysis.dense-alone': string;
     'label.analysis.dense-part': string;
@@ -3093,12 +3084,15 @@ const enCatalogue: {
     'runtime.query.too-many-values': string;
     'runtime.summary.page-only': string;
     'runtime.kanban.counts-unavailable': string;
+    'runtime.kanban.lanes-folded': string;
+    'runtime.kanban.lanes-folded-one': string;
     'view.abandon.failed': string;
     'view.change.notify-failed': string;
     'view.config.invalid': string;
     'view.create.forbidden': string;
     'view.definition.invalid': string;
     'view.definition.not-found': string;
+    'view.definition.unlisted': string;
     'view.changeAudience.failed': string;
     'view.addToDashboard.failed': string;
     'view.addToDashboard.not-board': string;
@@ -3342,7 +3336,6 @@ const enCatalogue: {
     'label.relation.has-all': string;
     'label.relation.has-no-entries': string;
     'label.relation.has-entries': string;
-    'label.filter.join': string;
     'label.filter.any-entry': string;
     'label.filter.range-from': string;
     'label.filter.range-to': string;
@@ -3464,7 +3457,6 @@ const enCatalogue: {
     'label.relative.preset.yearToDate': string;
     'label.relative.preset.lastYearToDate': string;
     'label.export.title': string;
-    'label.export.currency-column': string;
     'label.export.data': string;
     'label.export.image-png': string;
     'label.export.image-svg': string;
@@ -3510,6 +3502,43 @@ const enCatalogue: {
     'label.refresh.on': string;
     'label.refresh.panels': string;
     'label.refresh.read-at': string;
+    'label.value.yes': string;
+    'label.value.no': string;
+    'label.filter.join': string;
+    'label.value.mixed-currencies': string;
+    'label.export.currency-column': string;
+    'label.analysis.missing-group': string;
+    'label.chart.ongoing': string;
+    'label.summary.of': string;
+    'label.analysis.row-count': string;
+    "label.summary.fn.sum": string;
+    "label.summary.fn.avg": string;
+    "label.summary.fn.min": string;
+    "label.summary.fn.max": string;
+    "label.summary.fn.count": string;
+    "label.summary.fn.date.min": string;
+    "label.summary.fn.date.max": string;
+    "label.summary.fn.stddev": string;
+    "label.summary.fn.variance": string;
+    "label.summary.fn.distinct-count": string;
+    "label.summary.fn.percentile": string;
+    "label.summary.fn.first": string;
+    "label.summary.fn.last": string;
+    "label.summary.fn.any": string;
+    "label.analysis.part.day-of-week": string;
+    "label.analysis.part.hour-of-day": string;
+    "label.analysis.part.day-of-month": string;
+    "label.analysis.part.month-of-year": string;
+    "label.analysis.dated.year": string;
+    "label.analysis.dated.quarter": string;
+    "label.analysis.dated.month": string;
+    "label.analysis.dated.week": string;
+    "label.analysis.dated.day": string;
+    "label.analysis.dated.hour": string;
+    "label.analysis.dated.minute": string;
+    "label.analysis.dated.second": string;
+    'label.analysis.metric-where': string;
+    'label.analysis.metric-conditioned': string;
     'label.layout.table': string;
     'label.layout.chart': string;
     'label.layout.cards': string;
@@ -3531,6 +3560,7 @@ const enCatalogue: {
     'label.kanban.load-more': string;
     'label.kanban.load-more-rest': string;
     'label.kanban.empty-lane': string;
+    'label.kanban.empty-shown': string;
     'label.kanban.lane': string;
     'label.kanban.lane-loaded': string;
     'label.kanban.more': string;
@@ -3590,14 +3620,10 @@ const enCatalogue: {
     'label.copy-of': string;
     'label.copied': string;
     'label.copy-failed': string;
-    'label.summary.of': string;
-    'label.value.yes': string;
-    'label.value.no': string;
     'label.value.items': string;
     'label.value.items-one': string;
     'label.value.fields': string;
     'label.value.fields-one': string;
-    'label.value.mixed-currencies': string;
     'label.value.untitled': string;
     'label.value.more': string;
     'label.sort.ascending': string;
@@ -3616,20 +3642,6 @@ const enCatalogue: {
     'label.summary.scope.page': string;
     'label.summary.scope.total': string;
     'label.summary.fn.none': string;
-    "label.summary.fn.sum": string;
-    "label.summary.fn.avg": string;
-    "label.summary.fn.min": string;
-    "label.summary.fn.max": string;
-    "label.summary.fn.count": string;
-    "label.summary.fn.date.min": string;
-    "label.summary.fn.date.max": string;
-    "label.summary.fn.stddev": string;
-    "label.summary.fn.variance": string;
-    "label.summary.fn.distinct-count": string;
-    "label.summary.fn.percentile": string;
-    "label.summary.fn.first": string;
-    "label.summary.fn.last": string;
-    "label.summary.fn.any": string;
     "label.summary.fn.any.item": string;
     'label.summary.unavailable': string;
     'label.summary.offscreen.more': string;
@@ -4848,7 +4860,8 @@ type PanelClick =
 * filters the press sets, by name — and says where each one's value comes
 * from (`DashboardValueSource`). A filter not named is not carried and starts
 * at its default. Never matched by name: only what the author mapped goes
-* along.
+* along. So a filter of this board's that the page holds to a value has to be
+* the source of one of them, or the press opens nothing (#10238).
 */
 | {
     kind: 'dashboard';

@@ -85,8 +85,9 @@ internal class PostgresLogCatalog(
                     // so, not that the count changed.
                     check(existing != 0) {
                         "The log of $context has no partition counters (${tables.partitions} is empty): its schema " +
-                            "was applied without them. Insert them as Wow's schema does " +
-                            "(${tables.initializePartitions(partitions)}), or let ddl auto create the log."
+                            "was applied without them. ddl auto writes them at a start; where it refuses the tables for " +
+                            "want of a format record, they were made by hand: let it make the whole schema in an " +
+                            "empty one."
                     }
                     check(existing == partitions) {
                         "The log of $context has $existing partitions, not $partitions: changing it is a repartition."
@@ -277,8 +278,8 @@ internal class PostgresLogCatalog(
             throw IllegalStateException(
                 "The log table ${table.base} of ${table.aggregate} in $context has no record in " +
                     "${PostgresEventLogTables.REGISTRY}, where the tails find it, and ddl ${ddl.name.lowercase()} " +
-                    "could not write it (${failure.message}). Grant INSERT on ${PostgresEventLogTables.REGISTRY}, " +
-                    "or insert its record: ('$context', '${table.aggregate}', '${table.base}').",
+                    "could not write it (${failure.message}). Grant the store's account INSERT on " +
+                    "${PostgresEventLogTables.REGISTRY}: the store then writes the record itself.",
                 failure,
             )
         }

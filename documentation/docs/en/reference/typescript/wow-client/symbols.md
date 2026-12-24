@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 170 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports, with its kind and the first sentence of its TSDoc, generated from the built declarations. The last column links those that the curated pages describe by hand; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -47,7 +47,7 @@ Every name `@ahoo-wang/wow-client` exports — 170 — with its kind and the fir
 | `Creation` | type | Whether a command creates its aggregate. | — |
 | `DatasetClient` | class | The datasets of a Wow service: registered at run time, so not in the Manifest. | — |
 | `DatasetEntry` | interface | One dataset of `GET /wow/dataset`. | — |
-| `DatasetList` | interface | What `GET /wow/dataset` answers: the datasets the caller sees. | — |
+| `DatasetList` | interface | What `GET /wow/dataset` answers: the datasets the caller sees, and whose are missing among them. | — |
 | `DatasetListOptions` | interface | Options for listing datasets (`GET /wow/dataset`). | — |
 | `DatasetListResult` | type | Conditional read result of `GET /wow/dataset` (`ETag` / `304`): the dataset list and its current entity tag, or `notModified` when the caller's version is still current. | — |
 | `DatasetOpenResult` | interface | Result of `DatasetClient.open`: the dataset's capability descriptor, its `ETag` version when provided, and a query client pre-configured via `QueryModelClient.withDescriptor`. | — |
@@ -173,9 +173,9 @@ Every name `@ahoo-wang/wow-client` exports — 170 — with its kind and the fir
 | `previewCommandRequest` | function | Resolves the HTTP method, target URL, and JSON body that `request` would send against `command` without issuing any network call. | — |
 | `problemOf` | function | Finds the RFC 9457 `Problem` associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |
 | `readAllPages` | function | Collects all records matching `query` across pages into an array, narrowing each record to `query.projection.include` (`Projected`). | — |
-| `readProblem` | function | The problem a response that did not succeed carries: its body when it is a problem (or a code the `type` names), else one made of its status. | — |
+| `readProblem` | function | The problem a response that did not succeed carries: its body when it is a JSON object, whatever members it has, else one made of its status. | — |
 | `requestIdOf` | function | The request id (`Wow-Request-Id`) a command or service route call that failed with `error` was sent with: also after a failure no server answered (the network, a proxy, an abort), so the request can be retried with the same id. | — |
-| `retryOf` | function | What a retry of `problem` may do: its `retry` member, which every problem a Wow service writes carries, when it is one this client knows (a value a newer service added is read as absent, as the Kotlin client reads it); else the error catalog's for its code; else, for a body that is no Wow problem, `same-request` when it is a proxy's 503 or 429, which nothing behind it handled, or a gateway's 502 or 504: the gateway does not say whether the node behind it took the command and committed it, and the same request id is safe either way, a command that did commit answered as the duplicate it is. | — |
+| `retryOf` | function | What a retry of `problem` may do: its `retry` member, which every problem a Wow service writes carries, when it is one this client knows (a value a newer service added is read as absent, as the Kotlin client reads it); else the error catalog's for its code; else, for a body that is no Wow problem, `same-request` when it is a proxy's 503 or 429, which nothing behind it handled, or any other 5xx: the gateway does not say whether the node behind it took the command and committed it, and the same request id is safe either way, a command that did commit answered as the duplicate it is. | — |
 | `setDefaultWowClientOptions` | function | Sets the default `WowClientOptions` (`basePath`, `defaultWaitMs`, `spaceHeader`) for clients that rely on `@ahoo-wang/fetcher`'s default fetcher (constructed without `options.fetcher`), and any fetcher derived from it via `Object.create`. | — |
 | `setWowClientOptions` | function | Sets the default `WowClientOptions` (`basePath`, `defaultWaitMs`, `spaceHeader`) for every client sending through `fetcher` — and any derived fetcher created with `Object.create(fetcher)`. | — |
 | `stringifyJson` | function | `value` written as `JSON.stringify` writes it, but each string `marks` marks goes on the wire as the JSON number it spells, unquoted: `{"price": "19.99"}` marked `{price: true}` is `{"price":19.99}`. | — |

@@ -254,9 +254,9 @@ export function describeViewStoreServiceRules(
       );
     });
 
-    it('answers an id the service never serves as NOT_FOUND, before it reads the signal', async () => {
+    it('answers an id the service never issues as NOT_FOUND, before it reads the signal', async () => {
       // WowViewStore refuses a reserved or blank id before it sends anything:
-      // the service serves neither.
+      // the service issues neither.
       const { alice, definitionId } = await setup();
       const signal = AbortSignal.abort();
       for (const id of [`system:${definitionId}:declared`, '', '.', '..']) {

@@ -183,7 +183,7 @@ class ElasticsearchRewritesTest {
         INDEX,
         object : ElasticsearchQueryDocuments {
             override val tieBreakers = emptyList<String>()
-            override val storeFields = emptyList<String>()
+            override val payload = "state"
             override fun record(source: ObjectNode): ObjectNode = source
         },
         before = { rewrites.follow(INDEX)?.let { launched = it } },

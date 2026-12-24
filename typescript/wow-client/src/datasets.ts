@@ -94,7 +94,8 @@ export class DatasetClient {
 
   /**
    * The datasets the caller sees, optionally filtered by `options.tag`
-   * (`GET /wow/dataset?tag=<tag>`).
+   * (`GET /wow/dataset?tag=<tag>`), and the upstreams a federated dataset BFF
+   * could not list ({@link DatasetList.missing}).
    */
   async list(options?: DatasetListOptions): Promise<DatasetList> {
     const answer = await send(this.options, {
@@ -114,6 +115,7 @@ export class DatasetClient {
   /**
    * Lists the datasets the caller sees, conditionally on a previously held
    * `ETag` `version` (`If-None-Match`): a 304 response answers `notModified`.
+   * A listing that misses an upstream has no `version`.
    */
   async listTagged(
     version?: string,
@@ -135,14 +137,15 @@ export class DatasetClient {
     if (answer.response.status === 304) {
       return { notModified: true, version: tag ?? version ?? '' };
     }
+    const list = await readQueryJson<DatasetList>(
+      answer,
+      'dataset list',
+      DATASET_LIST_FIELDS,
+    );
     return {
       notModified: false,
-      ...(tag === undefined ? {} : { version: tag }),
-      list: await readQueryJson<DatasetList>(
-        answer,
-        'dataset list',
-        DATASET_LIST_FIELDS,
-      ),
+      ...(tag === undefined || list.missing?.length ? {} : { version: tag }),
+      list,
     };
   }
 
@@ -157,8 +160,10 @@ export class DatasetClient {
    * writes as its shortest text) is its exact text, in plain digits with its
    * scale, where a double does not hold it, and the `number` it is otherwise
    * (#9023). Fields declaring `exactNumber: true` always read as exact text.
-   * Such a string goes back in a filter as the number it spells; a
-   * `MIN`, `MAX` or `SUM` of a decimal field is a `number`. A field
+   * A `MIN`, `MAX` or `SUM` of an integer or a decimal field is read as a
+   * value of the field is, but for an `exactNumber: true` one's, a `number`
+   * where one holds it. Such a string goes back in a filter as the number it
+   * spells. A field
    * declared to hold a string as well is read as JSON reads it, as on
    * earlier versions: a digit string read from it could be either, and one
    * written to it would change what it is compared with. The client
@@ -245,6 +250,13 @@ export class DatasetClient {
 
 const DATASET_LIST_FIELDS: readonly ShapeField[] = [
   ['datasets', 'array', Array.isArray],
+  [
+    'missing',
+    'array of strings',
+    value =>
+      Array.isArray(value) && value.every(name => typeof name === 'string'),
+    true,
+  ],
 ];
 
 /**

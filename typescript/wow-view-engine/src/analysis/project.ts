@@ -28,7 +28,7 @@ import {
 } from '../model/index.js';
 import { inCurrency, joinCurrencies } from '../model/currency.js';
 import type { FieldKindRegistry } from '../filter/index.js';
-import { analysisScope } from './capability.js';
+import { analysisScope, type AnalysisScope } from './capability.js';
 import { companionsReading } from './currency.js';
 import {
   metricReader,
@@ -254,8 +254,10 @@ export function projectAnalysis(
   ]);
   // The analysis scope, not the raw field list: an element field is addressed
   // as `items.sku`, which no root field is named, so a grouping or metric over
-  // one used to be labelled by its alias.
-  const byName = scopeFields(definition, config);
+  // one used to be labelled by its alias. Dimensions may also name root fields
+  // while elements are expanded (D92, #10779); metrics still read the
+  // innermost element's fields only.
+  const { fields: byName, groupFields } = scopeFieldMaps(definition, config);
   const conditionOf = (metric: AnalysisMetric) =>
     metricCondition(metric, [...byName.values()], kinds);
   const groups = new Map<string, AnalysisGroup>(
@@ -342,9 +344,11 @@ export function projectAnalysis(
     const role = roles.get(alias);
     if (!role) return [];
     const source = sourceField.get(alias);
-    const field = source === undefined ? undefined : byName.get(source);
     const declaredColumn = declared.get(alias);
     const metric = byAlias.get(alias);
+    const field = source
+      ? (metric ? byName : groupFields).get(source)
+      : undefined;
     const named = (groups.get(alias) ?? metric)?.label;
     const condition = metric && conditionOf(metric);
     // A band of a computed number reads in its expression's unit (N3).
@@ -441,7 +445,7 @@ export function projectAnalysis(
             ...(splitWhole ? { splitWhole } : {}),
             approximate,
             cutShort: cut.truncated || cut.atLimit !== undefined,
-            valueOrder: listedValues(config.groups, byName),
+            valueOrder: listedValues(config.groups, groupFields),
             ...(numericMetrics.size > 0
               ? { numericMetrics: [...numericMetrics] }
               : {}),
@@ -456,7 +460,10 @@ export function valueOrderOf(
   definition: DataViewDefinition,
   config: AnalysisViewConfig,
 ): Record<string, (string | number)[]> {
-  return listedValues(config.groups, scopeFields(definition, config));
+  return listedValues(
+    config.groups,
+    groupFieldsOfScope(scopeOf(definition, config)),
+  );
 }
 
 /**
@@ -473,19 +480,46 @@ export function chartAsTable(
     config.layout === 'chart' &&
     chartUnfit(
       config,
-      momentMetrics(config.metrics, scopeFields(definition, config)),
+      momentMetrics(config.metrics, scopeOf(definition, config).fields),
     ) !== null
   );
 }
 
-function scopeFields(
+function scopeFieldMaps(
   definition: DataViewDefinition,
   config: AnalysisViewConfig,
-): ReadonlyMap<string, FieldDefinition> {
+): {
+  fields: ReadonlyMap<string, FieldDefinition>;
+  groupFields: ReadonlyMap<string, FieldDefinition>;
+} {
+  const scope = scopeOf(definition, config);
+  return { fields: scope.fields, groupFields: groupFieldsOfScope(scope) };
+}
+
+function scopeOf(
+  definition: DataViewDefinition,
+  config: AnalysisViewConfig,
+): AnalysisScope {
   const capability = definition.analysis;
   if (!capability)
     throw new Error(
       `Definition ${definition.id} declares no analysis capability`,
     );
-  return analysisScope(definition, capability, config).fields;
+  return analysisScope(definition, capability, config);
+}
+
+/**
+ * Fields a dimension may name while elements are expanded (D92, #10779):
+ * the innermost element's fields plus the root record's fields under names the
+ * element does not hold, as `drilledFields` does. Metrics still read
+ * `scope.fields` only.
+ */
+function groupFieldsOfScope(
+  scope: AnalysisScope,
+): ReadonlyMap<string, FieldDefinition> {
+  if (scope.elements.length === 0) return scope.fields;
+  const fields = new Map(scope.fields);
+  for (const field of scope.rootFields)
+    if (!fields.has(field.name)) fields.set(field.name, field);
+  return fields;
 }

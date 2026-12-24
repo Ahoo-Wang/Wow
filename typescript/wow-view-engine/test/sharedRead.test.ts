@@ -17,7 +17,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { listDatasetsCached, localSource } from '../src/index.js';
+import { listDatasetsCached } from '../src/index.js';
 
 const gone = new Error('gone');
 
@@ -55,25 +55,8 @@ const READS = [
           ),
         ask: (signal?: AbortSignal) =>
           listDatasetsCached(fetcher as never, signal ? { signal } : {}).then(
-            entries => entries.length,
+            ({ datasets }) => datasets.length,
           ),
-      };
-    },
-  ],
-  [
-    'the rows of a local source',
-    () => {
-      const held = heldRead<readonly object[]>();
-      const source = localSource(
-        options => held.read(options!.signal!) as Promise<never[]>,
-      );
-      return {
-        signals: held.signals,
-        answer: (at: number) => held.answers[at]!([]),
-        ask: (signal?: AbortSignal) =>
-          source
-            .paged({} as never, signal ? { signal } : undefined)
-            .then(page => page.list.length),
       };
     },
   ],
@@ -92,6 +75,15 @@ describe.each(READS)('%s, read for several', (_what, made) => {
     answer(0);
     await expect(stayed).resolves.toBe(0);
     expect(signals).toHaveLength(1);
+  });
+
+  it('ends as aborted for a caller whose reason is no error', async () => {
+    const { ask, signals } = made();
+    const caller = new AbortController();
+    const left = ask(caller.signal);
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    caller.abort('stopped');
+    await expect(left).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it('stops with its last caller, and is read again for the next', async () => {

@@ -146,6 +146,32 @@ describe('exact numbers through the clients (review R4-Q, Q-9)', () => {
     });
   });
 
+  it("reads every event's body by the marks of '*', whatever its name", async () => {
+    // An events descriptor marks `events.body`, and names no event.
+    const type = {
+      ...PRODUCT,
+      textNumbers: { events: { '*': { price: true } } },
+    } as const;
+    const commit =
+      '{"events":[{"name":"eshop-catalog.product.ProductPriceChanged","body":{"price":1.50}},{"body":{"price":2.50},"name":"eshop-catalog.product.ProductPublished"}]}';
+    stubFetch(request =>
+      raw(
+        request.url.endsWith('/trace')
+          ? `{"commits":[${commit}]}`
+          : `{"list":[${commit}],"limited":false}`,
+      ),
+    );
+    const trace = await new StateClient(type, client()).trace('p1');
+    const streams = await new EventQueryClient(type, client()).list({
+      filter: filter.matchAll(),
+    });
+    for (const { events } of [trace.commits[0]!, streams.list[0]!])
+      expect(events.map(event => event.body)).toEqual([
+        { price: '1.50' },
+        { price: '2.50' },
+      ]);
+  });
+
   it('reads the integer access attributes as text, in each read of the aggregate (D390)', async () => {
     const DOCUMENT: AggregateType = {
       context: 'office',

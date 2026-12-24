@@ -18,13 +18,13 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FunctionKind
-import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FirstCommit
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.state.ReplayGate
+import me.ahoo.wow.runtime.state.SerializedState
 import me.ahoo.wow.runtime.state.SharedStateOptions
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.state.SharedStates
@@ -197,7 +197,7 @@ class SnapshotSubscription(
         // The view knows the first stream when the kernel loaded the aggregate: no store read.
         val known = if (version == 1) FirstCommit.of(stream) else held?.first ?: view?.first
         if (view != null && known != null) {
-            save(snapshotOf(model, stream, view.state, known, view.deleted, view.schedules), partition)
+            save(snapshotOf(model, stream, view, known), partition)
             return
         }
         val stored = loads.load(ref)
@@ -221,33 +221,32 @@ class SnapshotSubscription(
         }
         val state = entry.state(stored)
         val first = known ?: state.first ?: firstOf(ref)
-        save(snapshotOf(model, stream, state.state, first, state.deleted, state.schedules), partition)
+        save(snapshotOf(model, stream, state, first), partition)
     }
 
     /**
-     * The snapshot of [stream]: [state] with the kernel's [deleted] mark and [schedules] after it, its scope and operator,
+     * The snapshot of [stream]: [state] with the kernel's deleted mark and schedules after it, its scope and operator,
      * its access attributes ([EventCodec.accessAfter]), and what [first] says of the aggregate's first stream.
      */
     private fun snapshotOf(
         model: AggregateModel<*>,
         stream: EventStreamRecord,
-        state: String,
+        state: SerializedState,
         first: FirstCommit,
-        deleted: Boolean,
-        schedules: Map<String, ScheduleRule>,
     ): SnapshotRecord = codec.snapshotOf(
         model,
         stream.ref,
-        state,
+        state.state,
         stream.version,
         stream.scope,
         first.eventTime,
         stream.commitTime,
-        deleted,
+        state.deleted,
         stream.operator,
         first.operator,
-        schedules,
-        codec.accessAfter(model, stream, state),
+        state.schedules,
+        codec.accessAfter(model, stream, state.state),
+        state.leftOut,
     )
 
     /**

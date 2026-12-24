@@ -33,7 +33,6 @@ import {
   type MountedAnalysisSurface,
   type MountedRecordSurface,
   type SurfaceDetailBridge,
-  type SurfaceSwitchResult,
   useRegisterMountedSurface,
   useSurfaceHost,
   useWorkbench,
@@ -47,6 +46,7 @@ import {
 import { useAddressedViewState } from './workbench/viewAddress.js';
 import { useEngine } from '../react/engineContext.js';
 import { InReachContext, workbenchReach } from './workbench/engineInReach.js';
+import { surfaceViews } from './workbench/surfaceViews.js';
 import {
   useBindings,
   useEntityBindings,
@@ -56,8 +56,8 @@ import {
   useViewsInAddress,
 } from './workbench/ViewEngineProvider.js';
 import { inRowCurrency } from './kit/currency.js';
-import { optionLabel } from './kit/badges.js';
-import { effectiveOptions, type DisplayContext } from './kit/display.js';
+import { effectiveOptions, optionLabel } from '../runtime/reading/options.js';
+import type { DisplayContext } from '../runtime/reading/display.js';
 import { useSurfaceDisplay } from './kit/ViewSurface.js';
 import type { EntityBinding } from './workbench/entityBindings.js';
 import { cellValue } from './record/cells.js';
@@ -575,47 +575,14 @@ function useDataWorkbenchSurfaceRegistration({
     ) {
       return null;
     }
-    const switchView = (
-      targetInstanceId: string,
-      options?: { readonly forceDiscardDirty?: boolean },
-    ): Promise<SurfaceSwitchResult> => {
-      const target = workbench.list.items.find(
-        item => item.id === targetInstanceId,
-      );
-      if (!target) {
-        return Promise.resolve({
-          ok: false,
-          blockedBy: 'not_found',
-          message: `View "${targetInstanceId}" was not found in "${definitionId}".`,
-        });
-      }
-      const dirty = runtime.getSnapshot().dirty;
-      if (dirty && options?.forceDiscardDirty !== true) {
-        return Promise.resolve({
-          ok: false,
-          blockedBy: 'dirty',
-          message: 'Current view has unsaved changes.',
-        });
-      }
-      if (dirty && options?.forceDiscardDirty === true) {
-        runtime.revert();
-      }
-      workbench.choose(targetInstanceId);
-      return Promise.resolve({
-        ok: true,
-        instanceId: target.id,
-        title: target.title,
-      });
-    };
     const base = {
       targetId: `workbench:${definitionId}:${uid}`,
       surfaceRole: 'workbench' as const,
       engine,
       ...(wording ? { textWords: wording } : {}),
-      listViews: () => workbench.list.items,
+      ...surfaceViews(workbench, runtime, definitionId, 'view'),
       unsavedWork: () =>
         workbench.leave.blocking ?? runtime.getSnapshot().dirty,
-      switchView,
       explore: {
         canBack: workbench.held !== null,
         canReturnToDashboard: workbench.dashboardOrigin !== null,

@@ -16,6 +16,10 @@ import { ArrowDownIcon, ArrowUpIcon } from 'lucide-react';
 import { isPlainObject } from '../../filter/index.js';
 import { without } from '../../model/index.js';
 import type { DatasetOverrides } from '../../runtime/datasetResources.js';
+import {
+  wordedInOrder,
+  type DatasetFieldSpec,
+} from '../../runtime/define/defineDataset.js';
 import type { FieldSpec } from '../../runtime/define/spec.js';
 import type { ManagedWording } from '../../react/index.js';
 import { Button } from '../components/button.js';
@@ -62,7 +66,9 @@ function rowsOf(
 ): FieldRow[] {
   const safeWritten = isPlainObject(written) ? written : {};
   const derived = new Map(fields.map(field => [field.name, field.label]));
-  const named = Object.keys(safeWritten).filter(name => derived.has(name));
+  const named = wordedInOrder(safeWritten)
+    .map(([name]) => name)
+    .filter(name => derived.has(name));
   const rest = fields
     .map(field => field.name)
     .filter(name => !(name in safeWritten));
@@ -89,11 +95,32 @@ function rowsOf(
 }
 
 /**
- * The wording the form says: every field in its order, so the order is kept.
- * An emptied box writes no label, whatever form the field's wording has, so
- * the field reads the derived word again; a spec keeps its other members.
- * Stored entries of paths the descriptor no longer lists stay unchanged (D86,
- * #8101).
+ * A field's wording with the values of its category as a list, its elements'
+ * too: their order is what a reader sees, and a store may order the keys of
+ * an object itself (#10475).
+ */
+function inOrder<T>(entry: T): T {
+  if (!isPlainObject(entry)) return entry;
+  const { options, elements } = entry;
+  return {
+    ...entry,
+    ...(isPlainObject(options) ? { options: Object.entries(options) } : {}),
+    ...(isPlainObject(elements)
+      ? {
+          elements: Object.fromEntries(
+            Object.entries(elements).map(([name, of]) => [name, inOrder(of)]),
+          ),
+        }
+      : {}),
+  };
+}
+
+/**
+ * The wording the form says: every field with its position, so the order is
+ * kept on a store that orders the keys itself (#10474). An emptied box writes
+ * no label, whatever form the field's wording has, so the field reads the
+ * derived word again; a spec keeps its other members. Stored entries of paths
+ * the descriptor no longer lists keep what they say (D86, #8101).
  */
 function wordingOf(
   title: string,
@@ -101,27 +128,21 @@ function wordingOf(
   rows: readonly FieldRow[],
   written: DatasetOverrides['fields'] = {},
 ): DatasetOverrides {
-  const fields: Record<string, FieldSpec | string | false> = {};
-  for (const row of rows) {
+  const fields: Record<string, DatasetFieldSpec | string | false> = {};
+  rows.forEach((row, position) => {
     const label = row.label.trim();
-    const spec = row.spec
-      ? label
-        ? { ...row.spec, label }
-        : without(row.spec, 'label')
-      : undefined;
-    if (!row.shown) {
-      fields[row.name] = {
-        ...(spec ?? (label ? { label } : {})),
-        hidden: true,
-      };
-    } else {
-      fields[row.name] = spec ?? (label || {});
-    }
-  }
+    fields[row.name] = {
+      ...without(inOrder(row.spec ?? {}), 'label'),
+      ...(label ? { label } : {}),
+      ...(row.shown ? {} : { hidden: true }),
+      // Last: a stored entry the row carries along has its old one.
+      position,
+    };
+  });
   for (const [name, entry] of Object.entries(
     isPlainObject(written) ? written : {},
   )) {
-    if (!(name in fields)) fields[name] = entry;
+    if (!(name in fields)) fields[name] = inOrder(entry);
   }
   return {
     ...(title.trim() ? { title: title.trim() } : {}),

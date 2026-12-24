@@ -33,7 +33,14 @@ object CountedMongo {
         var maxTimeMS: Long? = null
             private set
 
-        fun bounded(maxTimeMS: Long?) = apply { this.maxTimeMS = maxTimeMS }
+        /** The level of the read concern it carries (`majority`, ...), if any; not compared. */
+        var readConcern: String? = null
+            private set
+
+        fun carrying(maxTimeMS: Long?, readConcern: String?) = apply {
+            this.maxTimeMS = maxTimeMS
+            this.readConcern = readConcern
+        }
     }
 
     private val sent = ConcurrentLinkedQueue<Sent>()
@@ -42,7 +49,9 @@ object CountedMongo {
         override fun commandStarted(event: CommandStartedEvent) {
             val target = event.command[event.commandName]
             val bound = event.command["maxTimeMS"]?.takeIf { it.isNumber }?.asNumber()?.longValue()
-            sent += Sent(event.commandName, if (target?.isString == true) target.asString().value else null).bounded(bound)
+            val concern = event.command["readConcern"]?.asDocument()?.get("level")?.asString()?.value
+            sent += Sent(event.commandName, if (target?.isString == true) target.asString().value else null)
+                .carrying(bound, concern)
         }
     }
 

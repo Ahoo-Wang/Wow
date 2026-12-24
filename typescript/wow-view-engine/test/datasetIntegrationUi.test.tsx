@@ -713,6 +713,7 @@ describe('L1 full-featured QuickAnalysis & QuickTable and boundary states (D623/
     expect(await eph.refreshDatasets()).toEqual({
       datasets: [],
       duplicates: [],
+      missing: [],
     });
     eph.dispose();
 

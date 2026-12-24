@@ -14,6 +14,7 @@
 import {
   DatasetClient,
   type DatasetEntry,
+  type DatasetList,
   EventQueryClient,
   fetchManifest,
   httpStatusOf,
@@ -24,6 +25,7 @@ import {
 } from '@ahoo-wang/wow-client';
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import type { WowCatalogModelKind } from '../core/contract.js';
+import { readOptions } from './readOptions.js';
 import {
   buildMissingModelError,
   type DatasetListCacheEntry,
@@ -36,6 +38,7 @@ import {
   type ResolvedManifestRoute,
   toolError,
   type UncheckedLookup,
+  UnlistedDatasetError,
 } from './registryErrors.js';
 import {
   descriptorKey,
@@ -233,9 +236,11 @@ export class ServiceRegistry {
     if (endpoint.allowManifestFetch === false) {
       return undefined;
     }
-    const manifest = await fetchManifest(this.clientOptionsOf(endpoint), {
-      signal,
-    });
+    // The bound of a number may be one a double does not hold.
+    const manifest = await fetchManifest(
+      this.clientOptionsOf(endpoint),
+      readOptions(signal),
+    );
     this.manifests.set(serviceName, manifest);
     return manifest;
   }
@@ -254,33 +259,35 @@ export class ServiceRegistry {
     return manifest;
   }
 
-  /** Lists datasets for `serviceName` using ETag conditional caching when no tag filter is applied. */
+  /**
+   * Lists datasets for `serviceName` using ETag conditional caching when no tag
+   * filter is applied, and names the services the listing misses. Such a
+   * listing is not kept: the whole one read before it still is.
+   */
   async listDatasets(
     serviceName: string,
     options?: { readonly tag?: string; readonly signal?: AbortSignal },
-  ): Promise<readonly DatasetEntry[]> {
+  ): Promise<DatasetList> {
     const client = new DatasetClient(
       this.clientOptionsOf(this.endpointOf(serviceName)),
     );
     if (options?.tag !== undefined) {
-      const result = await client.list({
-        tag: options.tag,
-        signal: options.signal,
-      });
-      return result.datasets;
+      return client.list({ tag: options.tag, signal: options.signal });
     }
     const cached = this.datasetLists.get(serviceName);
     const tagged = await client.listTagged(cached?.version, {
       signal: options?.signal,
     });
     if (tagged.notModified) {
-      return cached?.datasets ?? [];
+      return { datasets: cached?.datasets ?? [] };
     }
-    this.datasetLists.set(serviceName, {
-      version: tagged.version,
-      datasets: tagged.list.datasets,
-    });
-    return tagged.list.datasets;
+    if (!tagged.list.missing?.length) {
+      this.datasetLists.set(serviceName, {
+        version: tagged.version,
+        datasets: tagged.list.datasets,
+      });
+    }
+    return tagged.list;
   }
 
   /**
@@ -303,7 +310,8 @@ export class ServiceRegistry {
    * cancelled read rejects.
    *
    * @throws an error {@link formatClientError} reports as `not_found` when a
-   *   list that was read does not hold the model
+   *   list that was read does not hold the model, or as `failed` when that is
+   *   a dataset list which misses a service
    */
   async findModel(
     serviceName: string,
@@ -445,12 +453,19 @@ export class ServiceRegistry {
       () => this.listDatasets(serviceName, { signal }),
       signal,
     );
-    let datasets: readonly DatasetEntry[];
-    if ('list' in read) datasets = read.list;
-    else if (cachedList !== undefined) datasets = cachedList;
+    let listed: DatasetList;
+    if ('list' in read) listed = read.list;
+    else if (cachedList !== undefined) listed = { datasets: cachedList };
     else return read;
+    const { datasets, missing = [] } = listed;
     const found = datasets.find(named);
     if (found === undefined) {
+      if (missing.length > 0)
+        throw new UnlistedDatasetError(
+          serviceName,
+          `${context}.${dataset}`,
+          missing,
+        );
       throw buildMissingModelError(
         serviceName,
         'dataset',

@@ -25,9 +25,10 @@
 
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { systemInstanceId } from '../src/index.js';
-import type { ViewInstanceSummary } from '../src/index.js';
+import type { Issue, ViewInstanceSummary } from '../src/index.js';
 import type { ViewListState } from '../src/react/index.js';
 import { ViewSurface } from '../src/ui/index.js';
 import { ViewSwitcher } from '../src/ui/workbench/ViewSwitcher.js';
@@ -59,7 +60,10 @@ const ITEMS: ViewInstanceSummary[] = [
   }),
 ];
 
-function listState(items = ITEMS): ViewListState {
+function listState(
+  items = ITEMS,
+  overrides: Partial<ViewListState> = {},
+): ViewListState {
   return {
     items,
     all: items,
@@ -75,6 +79,7 @@ function listState(items = ITEMS): ViewListState {
     status: 'success',
     error: null,
     refresh: () => {},
+    ...overrides,
   };
 }
 
@@ -264,5 +269,99 @@ describe('what the switcher offers besides the views', () => {
       within(menu).getByRole('menuitem', { name: 'Manage views' }),
     );
     expect(onManage).toHaveBeenCalledTimes(1);
+  });
+});
+
+const LIST_UNAVAILABLE: Issue = {
+  code: 'view.list.failed.unavailable',
+  severity: 'error',
+  path: [],
+};
+
+describe('when the list failed or was cut', () => {
+  it('shows the failure reason and Reload list, which refreshes the list', async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    switcher({
+      list: listState([ITEMS[3]], {
+        status: 'error',
+        error: LIST_UNAVAILABLE,
+        refresh,
+      }),
+      currentId: ITEMS[3].id,
+      currentTitle: ITEMS[3].title,
+    });
+    const menu = await openMenu();
+
+    const failed = menu.querySelector<HTMLElement>(
+      '[data-slot="view-list-failed"]',
+    );
+    expect(failed).not.toBeNull();
+    expect(failed?.textContent).toContain('server could not be reached');
+    expect(menu.querySelector('[data-slot="view-list-cut"]')).toBeNull();
+
+    const { violations } = await axe.run(menu);
+    expect(violations).toEqual([]);
+
+    await user.click(
+      within(menu).getByRole('menuitem', { name: 'Reload list' }),
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the failure reason and Reload list when no views could be listed', async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    switcher({
+      list: listState([], {
+        status: 'error',
+        error: LIST_UNAVAILABLE,
+        refresh,
+      }),
+      currentId: null,
+      currentTitle: '',
+    });
+    const menu = await openMenu();
+
+    expect(
+      menu.querySelector('[data-slot="view-list-failed"]')?.textContent,
+    ).toContain('server could not be reached');
+    expect(
+      menu.querySelector('[data-slot="dropdown-menu-separator"]'),
+    ).toBeNull();
+
+    await user.click(
+      within(menu).getByRole('menuitem', { name: 'Reload list' }),
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('says how many views are listed when the store cut the list', async () => {
+    switcher({
+      list: listState(ITEMS, { cut: 1000 }),
+    });
+    const menu = await openMenu();
+
+    const cut = menu.querySelector<HTMLElement>('[data-slot="view-list-cut"]');
+    expect(cut).not.toBeNull();
+    expect(cut?.textContent).toContain('1,000');
+    expect(menu.querySelector('[data-slot="view-list-failed"]')).toBeNull();
+    expect(
+      within(menu).queryByRole('menuitem', { name: 'Reload list' }),
+    ).toBeNull();
+
+    const { violations } = await axe.run(menu);
+    expect(violations).toEqual([]);
+  });
+
+  it('shows neither failure nor cut notice for a complete list', async () => {
+    switcher();
+    const menu = await openMenu();
+
+    expect(menu.querySelector('[data-slot="view-list-failed"]')).toBeNull();
+    expect(menu.querySelector('[data-slot="view-list-cut"]')).toBeNull();
+    expect(
+      within(menu).queryByRole('menuitem', { name: 'Reload list' }),
+    ).toBeNull();
   });
 });

@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { CommandClient, newRequestId } from '@ahoo-wang/wow-client';
+import { CommandClient } from '@ahoo-wang/wow-client';
 import { toToolJsonValue } from '../core/budget.js';
 import { confirmationBodyBound } from '../core/confirmationContent.js';
 import {
@@ -35,8 +35,11 @@ import {
 import { validateAndResolveCommand } from './commandValidation.js';
 import { shownRequest } from './confirmationContent.js';
 import { containsRedactedMarker, enrichClientError } from './errorHints.js';
+import { sentText } from './exactNumbers.js';
+import { readOptions } from './readOptions.js';
 import { REDACTED_VALUE, redactToolValue } from './redact.js';
 import { rejectForbiddenArgs } from './registryErrors.js';
+import { SentWrites } from './sentWrites.js';
 import {
   formatClientError,
   type ResolvedManifestCommand,
@@ -106,6 +109,8 @@ export function createWowCommandTool(
       args,
       signal,
     );
+
+  const writes = new SentWrites();
 
   return defineConfirmedTool<ToolJsonObject, PlannedCommand, FrozenCommand>({
     name: 'wow_command_execute',
@@ -364,12 +369,9 @@ export function createWowCommandTool(
           registry.clientOptionsOf(endpoint.endpoint),
           {
             manifest: checked.manifest,
-            ...(endpoint.endpoint.bodyNumbers === undefined
-              ? {}
-              : { textNumbers: endpoint.endpoint.bodyNumbers }),
+            textNumbers: { [checked.resolved.fullName]: checked.numbers },
           },
         );
-        const requestId = newRequestId();
         const waitPlan = resolveWaitPlan(checked.waitName, policy.defaultWait);
         const aggregateType =
           checked.resolved.command.system === true &&
@@ -380,51 +382,75 @@ export function createWowCommandTool(
               }
             : undefined;
 
-        const result = await commandClient.wait({
-          command: checked.resolved.fullName,
-          body: checked.body,
-          ...(checked.aggregateId === undefined
-            ? {}
-            : { aggregateId: checked.aggregateId }),
-          ...(aggregateType === undefined ? {} : { type: aggregateType }),
-          ...(checked.expectedVersion === undefined
-            ? {}
-            : { expectedVersion: checked.expectedVersion }),
-          wait: waitPlan,
-          requestId,
-          throwOnFailed: true,
+        return await writes.send({
+          kind: 'command',
+          identity: {
+            conversation: ctx.conversationId,
+            service: checked.service,
+            command: checked.resolved.fullName,
+            // A system command is named alike on every aggregate, and an
+            // aggregate may be in two contexts.
+            context: checked.resolved.context.name,
+            aggregate: checked.resolved.aggregate?.name,
+            aggregateId: checked.aggregateId,
+            expectedVersion: checked.expectedVersion,
+            body: sentText(checked.body, checked.numbers),
+          },
           signal: ctx.signal,
-        });
-
-        const redactedResults = redactToolValue(
-          toToolJsonValue(result.results),
-        );
-        const warnings: string[] = [];
-        if (result.duplicate) {
-          warnings.push(
-            'Command was deduplicated as an already-committed request (duplicate: true); no duplicate state change was applied.',
-          );
-        }
-        if (containsRedactedMarker(redactedResults, REDACTED_VALUE)) {
-          warnings.push(
-            'One or more sensitive fields in command results were redacted ([REDACTED]).',
-          );
-        }
-
-        return {
-          ok: true,
-          mode: 'executed',
-          service: checked.service,
           command: checked.resolved.fullName,
-          commandId: result.commandId,
-          requestId: result.requestId,
-          aggregateId: result.ref.id,
-          version: result.version ?? null,
-          status: result.status,
-          duplicate: result.duplicate,
-          results: redactedResults,
-          ...(warnings.length > 0 ? { warnings } : {}),
-        };
+          call: async requestId => {
+            const result = await commandClient.wait({
+              command: checked.resolved.fullName,
+              body: checked.body,
+              ...(checked.aggregateId === undefined
+                ? {}
+                : { aggregateId: checked.aggregateId }),
+              ...(aggregateType === undefined ? {} : { type: aggregateType }),
+              ...(checked.expectedVersion === undefined
+                ? {}
+                : { expectedVersion: checked.expectedVersion }),
+              wait: waitPlan,
+              requestId,
+              throwOnFailed: true,
+              ...readOptions(ctx.signal),
+            });
+
+            const redactedResults = redactToolValue(
+              toToolJsonValue(result.results),
+            );
+            const warnings: string[] = [];
+            if (result.duplicate) {
+              warnings.push(
+                'Command was deduplicated as an already-committed request (duplicate: true); no duplicate state change was applied.',
+              );
+            }
+            if (containsRedactedMarker(redactedResults, REDACTED_VALUE)) {
+              warnings.push(
+                'One or more sensitive fields in command results were redacted ([REDACTED]).',
+              );
+            }
+
+            const output: ToolJsonObject = {
+              ok: true,
+              mode: 'executed',
+              service: checked.service,
+              command: checked.resolved.fullName,
+              commandId: result.commandId,
+              // The result of a derived command names that command's own.
+              requestId,
+              aggregateId: result.ref.id,
+              version: result.version ?? null,
+              status: result.status,
+              duplicate: result.duplicate,
+              results: redactedResults,
+              ...(warnings.length > 0 ? { warnings } : {}),
+            };
+            return {
+              output,
+              decided: result.duplicate || result.hop.stage !== 'accepted',
+            };
+          },
+        });
       } catch (error) {
         return toToolJsonValue(
           enrichClientError(formatClientError(error, ctx.signal), {

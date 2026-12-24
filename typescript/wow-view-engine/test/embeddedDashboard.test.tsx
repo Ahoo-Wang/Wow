@@ -247,6 +247,233 @@ describe('EmbeddedDashboard', () => {
     ).toBeDefined();
   });
 
+  /**
+   * Every refused press (#10575) shows its sentence visibly on the panel
+   * (never hidden behind `sr-only` or a hover) and says it once in the
+   * board's live region — never twice.
+   */
+  describe('a refused press on a panel (#10575)', () => {
+    const payments = ordersDefinition({
+      id: 'payments',
+      source: 'payments',
+      fields: [
+        { name: 'id', label: 'Payment', kind: 'string', sortable: true },
+        { name: 'amount', label: 'Amount', kind: 'number' },
+      ],
+      analysis: { count: true, fields: [] },
+      views: [],
+    });
+
+    function refusalEngine(
+      click: NonNullable<Extract<DashboardPanel, { kind: 'view' }>['click']>,
+    ) {
+      const config = board();
+      const store = new MemoryViewStore({
+        instances: [
+          ...views,
+          {
+            id: 'payments-list',
+            definitionId: 'payments',
+            title: 'Payments',
+            scope: 'shared',
+            revision: '1',
+            config: recordConfig(),
+          },
+          {
+            id: 'board',
+            definitionId: 'overview',
+            title: 'Operations',
+            scope: 'shared',
+            revision: '1',
+            config: {
+              ...config,
+              panels: [
+                panel('chart', 'by-warehouse', 'By warehouse', { click }),
+              ],
+            },
+          },
+        ],
+      });
+      return new ViewEngine({
+        resources: resourcesOf(
+          [ordersDefinition(), payments, overviewDefinition()],
+          () =>
+            testSource({
+              aggregate: vi.fn(() =>
+                Promise.resolve({
+                  rows: [
+                    { warehouse: 'CN', orders: 2 },
+                    { warehouse: null, orders: 7 },
+                  ],
+                }),
+              ),
+            }),
+        ),
+        store,
+      });
+    }
+
+    type RefusalCase = {
+      name: string;
+      click: NonNullable<Extract<DashboardPanel, { kind: 'view' }>['click']>;
+      row: RegExp;
+      locked?: boolean;
+      en: string;
+      zh: string;
+    };
+
+    const cases: RefusalCase[] = [
+      {
+        name: 'scope-not-carried (dashboard)',
+        click: { kind: 'dashboard', instanceId: 'board', values: {} },
+        row: /CN/,
+        locked: true,
+        en: 'What a press opens cannot be limited by Region as this board is here, and may show more than the board does; it is not opened.',
+        zh: '点击时要打开的内容无法像这块仪表盘这样按 Region 限定，可能看到比仪表盘更多的数据，所以不打开。',
+      },
+      {
+        name: 'scope-not-carried (view)',
+        click: { kind: 'view', instanceId: 'payments-list' },
+        row: /CN/,
+        locked: true,
+        en: 'What a press opens cannot be limited by Warehouse as this board is here, and may show more than the board does; it is not opened.',
+        zh: '点击时要打开的内容无法像这块仪表盘这样按 Warehouse 限定，可能看到比仪表盘更多的数据，所以不打开。',
+      },
+      {
+        name: 'destination-unavailable',
+        click: { kind: 'view', instanceId: 'gone' },
+        row: /CN/,
+        en: 'The view a press goes to was deleted, or you may not open it.',
+        zh: '点击时要去的视图已被删除，或你没有权限打开它。',
+      },
+      {
+        name: 'destination-unsupported',
+        click: { kind: 'view', instanceId: 'board' },
+        row: /CN/,
+        en: 'A view destination is a record or an analysis view; for a dashboard, choose “Dashboard”.',
+        zh: '去视图时只能选记录视图或分析视图；要去仪表盘，选「仪表盘」。',
+      },
+      {
+        name: 'url-unsafe',
+        click: { kind: 'url', url: '/{{warehouse}}/orders' },
+        row: /\b7\b/,
+        en: 'The click’s address is not http, https, mailto or inside this application; pressing it opens the follow-up menu.',
+        zh: '点击时去的地址不是 http、https、mailto 或本应用内的地址，点一组会打开追问菜单。',
+      },
+      {
+        name: 'no-value (cross-filter)',
+        click: { kind: 'filter', filter: 'region' },
+        row: /\b7\b/,
+        en: 'This group has no value “Region” can take',
+        zh: '这一组没有「Region」能用的值',
+      },
+    ];
+
+    it.each(
+      cases.flatMap(entry => [
+        {
+          ...entry,
+          locale: 'en' as const,
+          messages: undefined,
+          said: entry.en,
+        },
+        { ...entry, locale: 'zh-CN' as const, messages: zhCN, said: entry.zh },
+      ]),
+    )(
+      'shows $name visibly on the panel and says it once in the live region ($locale)',
+      async ({ click, row, locked, locale, messages, said }) => {
+        const onNavigate = vi.fn();
+        const { runtime } = embed({
+          engine: refusalEngine(click),
+          interaction: 'interactive',
+          ...(locked
+            ? {
+                filterModes: { filters: { region: 'locked' } },
+                pageValues: { values: { region: ['CN'] } },
+              }
+            : {}),
+          onNavigate,
+          locale,
+          ...(messages ? { messages } : {}),
+        });
+        const user = userEvent.setup({ pointerEventsCheck: 0 });
+        const frame = await screen.findByRole('group', {
+          name: 'By warehouse',
+        });
+        await user.click(await within(frame).findByRole('row', { name: row }));
+
+        const notice = await waitFor(() => {
+          const found = frame.querySelector<HTMLElement>(
+            '[data-slot="panel-press-refusal"]',
+          );
+          expect(found).not.toBeNull();
+          return found!;
+        });
+        expect(within(notice).getByText(said)).toBeDefined();
+        expect(notice.className).not.toContain('sr-only');
+        expect(notice.closest('.fve\\:sr-only')).toBeNull();
+        expect(notice.getAttribute('role')).toBeNull();
+        expect(notice.getAttribute('aria-live')).toBeNull();
+
+        const live = [
+          ...document.querySelectorAll(
+            '[role="status"], [role="alert"], [aria-live]',
+          ),
+        ].filter(entry => entry.textContent?.includes(said));
+        expect(live).toHaveLength(1);
+        expect(live[0]?.getAttribute('data-slot')).toBe(
+          'dashboard-announcement',
+        );
+        expect(onNavigate).not.toHaveBeenCalled();
+        if (click.kind === 'filter') {
+          expect(runtime().getSnapshot().filters.values.region).toBeUndefined();
+        }
+      },
+    );
+
+    it('clears the refusal on dismiss (landing focus on the panel) and on the next valid press', async () => {
+      const { runtime } = embed({
+        engine: refusalEngine({ kind: 'filter', filter: 'region' }),
+        interaction: 'interactive',
+      });
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const frame = await screen.findByRole('group', { name: 'By warehouse' });
+      await user.click(
+        await within(frame).findByRole('row', { name: /\b7\b/ }),
+      );
+      const notice = await waitFor(() => {
+        const found = frame.querySelector<HTMLElement>(
+          '[data-slot="panel-press-refusal"]',
+        );
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      await user.click(within(notice).getByRole('button', { name: 'Dismiss' }));
+      await waitFor(() =>
+        expect(
+          frame.querySelector('[data-slot="panel-press-refusal"]'),
+        ).toBeNull(),
+      );
+      expect(document.activeElement).toBe(frame);
+
+      await user.click(
+        await within(frame).findByRole('row', { name: /\b7\b/ }),
+      );
+      await waitFor(() =>
+        expect(
+          frame.querySelector('[data-slot="panel-press-refusal"]'),
+        ).not.toBeNull(),
+      );
+      await user.click(await within(frame).findByRole('row', { name: /CN/ }));
+      await waitFor(() =>
+        expect(
+          frame.querySelector('[data-slot="panel-press-refusal"]'),
+        ).toBeNull(),
+      );
+      expect(runtime().getSnapshot().filters.values.region).toEqual(['CN']);
+    });
+  });
+
   it('puts the titles where the host outline wants them: the board’s, and its panels one under', async () => {
     const engine = engineOf(dashboardConfig({ panels: [note('# Hello')] }));
     const { rerender } = embed({ engine, headingLevel: 4 });

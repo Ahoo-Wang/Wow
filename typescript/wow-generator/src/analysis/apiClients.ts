@@ -23,6 +23,7 @@ import type { GeneratorConfiguration } from '../api/configuration';
 import { GeneratorError } from '../api/errors';
 import type { ModelInfo } from '../naming/modelInfo';
 import { uniqueParameterName } from '../naming/naming';
+import { compareNames } from '../naming/order';
 import { combinePaths } from '../naming/paths';
 import { extractRequestBody, extractSchema } from '../openapi/components';
 import type { OpenApiDocument } from '../openapi/document';
@@ -32,16 +33,18 @@ import {
   extractParameters,
   inPathOrder,
 } from '../openapi/operations';
-import { isReference } from '../openapi/references';
+import { isReference, refuseReference } from '../openapi/references';
 import {
   APPLICATION_JSON,
   extractResponseEventStreamSchema,
   extractResponseJsonSchema,
   extractResponseWildcardSchema,
   findMediaType,
+  findMediaTypeEntry,
   hasTextResponse,
   isJsonContentType,
   isTextContentType,
+  mediaTypeOf,
 } from '../openapi/responses';
 import {
   isArray,
@@ -68,7 +71,8 @@ const RESERVED_PARAMETER_NAMES = ['httpRequest', 'attributes'];
  * @param warnings - Receives a line for every operation left out and every
  * client renamed
  * @throws GeneratorError when two operations of a client name the same
- * method, or a configured or extension method name is not one
+ * method, a configured or extension method name is not one, or a part of an
+ * operation is a reference that is not followed
  */
 export function analyzeApiClients(
   document: OpenApiDocument,
@@ -86,6 +90,9 @@ class ApiClientAnalysis {
     private readonly warnings: string[],
   ) {}
 
+  private readonly operationIdsByTag = new Map<string, Set<string>>();
+  private readonly pathParamsByTag = new Map<string, Set<string>>();
+
   /**
    * One client per tag, sorted by tag name.
    *
@@ -97,7 +104,7 @@ class ApiClientAnalysis {
     const tags = this.tags();
     const operations = this.groupOperations();
     const claimed = new Map<string, string>();
-    return [...operations.keys()].sort().map(tagName => {
+    const models = [...operations.keys()].sort().map(tagName => {
       const modelInfo = resolveModelInfo(tagName);
       let clientInfo = modelInfo;
       for (let suffix = 2; claimed.has(clientKey(clientInfo)); suffix++) {
@@ -113,6 +120,8 @@ class ApiClientAnalysis {
         ...operations.get(tagName)!,
       ]);
     });
+    this.warnUnmatchedConfig();
+    return models;
   }
 
   /** The client of a tag, under the name it was given. */
@@ -124,6 +133,8 @@ class ApiClientAnalysis {
     const className = `${modelInfo.name}ApiClient`;
     const file = combinePaths(modelInfo.path, apiClientFileName(className));
     const methods = new Map<string, string>();
+    this.operationIdsByTag.set(tag.name, new Set());
+    this.pathParamsByTag.set(tag.name, new Set());
     return {
       tagName: tag.name,
       className,
@@ -133,6 +144,44 @@ class ApiClientAnalysis {
         this.method(tag, className, operation, methods),
       ),
     };
+  }
+
+  /**
+   * Warns of configured `apiClients` tags, `methodNames` operationIds and
+   * `ignorePathParameters` entries that match nothing in the document.
+   */
+  private warnUnmatchedConfig(): void {
+    const configured = this.config.apiClients;
+    if (!configured) return;
+    for (const tagName of Object.keys(configured).sort(compareNames)) {
+      const tagOps = this.operationIdsByTag.get(tagName);
+      if (!tagOps) {
+        this.warnings.push(
+          `Configuration apiClients[${JSON.stringify(tagName)}] matches no tag in the OpenAPI document.`,
+        );
+        continue;
+      }
+      const clientConfig = configured[tagName];
+      for (const operationId of Object.keys(
+        clientConfig.methodNames ?? {},
+      ).sort(compareNames)) {
+        if (!tagOps.has(operationId)) {
+          this.warnings.push(
+            `Configuration apiClients[${JSON.stringify(tagName)}].methodNames[${JSON.stringify(operationId)}] matches no operation under tag ${JSON.stringify(tagName)}.`,
+          );
+        }
+      }
+      const tagPathParams = this.pathParamsByTag.get(tagName)!;
+      for (const paramName of [
+        ...new Set(clientConfig.ignorePathParameters ?? []),
+      ].sort(compareNames)) {
+        if (!tagPathParams.has(paramName)) {
+          this.warnings.push(
+            `Configuration apiClients[${JSON.stringify(tagName)}].ignorePathParameters entry ${JSON.stringify(paramName)} matches no path parameter under tag ${JSON.stringify(tagName)}.`,
+          );
+        }
+      }
+    }
   }
 
   /** The method an operation generates. */
@@ -184,6 +233,7 @@ class ApiClientAnalysis {
     methods: Map<string, string>,
   ): string {
     const operationId = endpoint.operation.operationId!;
+    this.operationIdsByTag.get(tag.name)?.add(operationId);
     // Own keys only: an operationId `toString` names no entry of methodNames.
     const clients = this.config.apiClients ?? {};
     const methodNames =
@@ -227,7 +277,7 @@ class ApiClientAnalysis {
     used: Set<string>,
   ): { parameter: ParameterModel; description?: string }[] {
     const declared = extractParameters(
-      endpoint.operation,
+      endpoint,
       this.document.components ?? {},
     );
     const parameters: { parameter: ParameterModel; description?: string }[] =
@@ -237,11 +287,11 @@ class ApiClientAnalysis {
       for (const parameter of location === 'path'
         ? inPathOrder(endpoint.path, located)
         : located) {
-        if (
-          location === 'path' &&
-          this.ignoresPathParameter(tag.name, parameter.name)
-        ) {
-          continue;
+        if (location === 'path') {
+          this.pathParamsByTag.get(tag.name)?.add(parameter.name);
+          if (this.ignoresPathParameter(tag.name, parameter.name)) {
+            continue;
+          }
         }
         parameters.push({
           parameter: {
@@ -279,34 +329,39 @@ class ApiClientAnalysis {
    * `text/*`, or anything else.
    */
   private body(operation: Operation, used: Set<string>): BodyModel | undefined {
-    if (!operation.requestBody) {
-      return undefined;
-    }
     const requestBody: RequestBody | undefined = isReference(
       operation.requestBody,
     )
-      ? extractRequestBody(operation.requestBody, this.document.components!)
+      ? extractRequestBody(
+          operation.requestBody,
+          this.document.components ?? {},
+        )
       : operation.requestBody;
     if (!requestBody) {
       return undefined;
     }
     const required = requestBody.required === true;
     const content = requestBody.content ?? {};
-    const json = findMediaType(content, APPLICATION_JSON, isJsonContentType);
+    const jsonEntry = findMediaTypeEntry(
+      content,
+      APPLICATION_JSON,
+      isJsonContentType,
+    );
+    if (jsonEntry) refuseReference(jsonEntry[1], 'media type');
+    const json = jsonEntry?.[1].schema;
     const name = uniqueParameterName('body', used);
-    if (json?.schema) {
+    if (json && jsonEntry) {
+      const contentType = explicitContentType(jsonEntry[0], true);
       return {
         name,
         required,
         content: {
           kind: 'json',
-          schema: json.schema,
-          optionalFields: resolveOptionalFields(
-            json.schema,
-            this.document.components,
-          ),
-          ...requiredFieldsOf(json.schema, this.document.components),
+          schema: json,
+          optionalFields: resolveOptionalFields(json, this.document.components),
+          ...requiredFieldsOf(json, this.document.components),
         },
+        ...(contentType ? { contentType } : {}),
       };
     }
     if (findMediaType(content, 'multipart/form-data')) {
@@ -315,10 +370,25 @@ class ApiClientAnalysis {
     if (findMediaType(content, 'application/x-www-form-urlencoded')) {
       return { name, required, content: { kind: 'urlEncoded' } };
     }
-    if (Object.keys(content).some(isTextContentType)) {
-      return { name, required, content: { kind: 'text' } };
+    const textKey = Object.keys(content).find(isTextContentType);
+    if (textKey !== undefined) {
+      const contentType = explicitContentType(textKey, false);
+      return {
+        name,
+        required,
+        content: { kind: 'text' },
+        ...(contentType ? { contentType } : {}),
+      };
     }
-    return { name, required, content: { kind: 'binary' } };
+    const keys = Object.keys(content);
+    const contentType =
+      keys.length === 1 ? explicitContentType(keys[0], false) : undefined;
+    return {
+      name,
+      required,
+      content: { kind: 'binary' },
+      ...(contentType ? { contentType } : {}),
+    };
   }
 
   /**
@@ -342,20 +412,18 @@ class ApiClientAnalysis {
     }
     const eventStreamSchema = extractResponseEventStreamSchema(okResponse);
     if (eventStreamSchema) {
+      // An array written in place gives its events no type.
       if (isReference(eventStreamSchema)) {
-        const schema = extractSchema(
-          eventStreamSchema,
-          this.document.components!,
-        )!;
-        if (isArray(schema) && isReference(schema.items)) {
-          const modelInfo = resolveReferenceModelInfo(
-            schema.items,
-            this.document.components,
-          );
+        const { components } = this.document;
+        // Refuses an external schema; an alias of one is refused as a model.
+        resolveReferenceModelInfo(eventStreamSchema);
+        const schema = extractSchema(eventStreamSchema, components!);
+        if (schema && isArray(schema) && isReference(schema.items)) {
+          const { name } = resolveReferenceModelInfo(schema.items, components);
           return {
             kind: 'eventStream',
             items: schema.items,
-            serverSentEvent: modelInfo.name.includes('ServerSentEvent'),
+            serverSentEvent: name.includes('ServerSentEvent'),
           };
         }
       }
@@ -377,6 +445,12 @@ class ApiClientAnalysis {
     const operations = new Map<string, Set<OperationEndpoint>>();
     for (const endpoint of this.document.endpoints) {
       const label = `${endpoint.method.toUpperCase()} ${endpoint.path}`;
+      if (endpoint.method === 'trace') {
+        this.warnings.push(
+          `Skipping ${label}: fetch cannot send TRACE requests, and @ahoo-wang/fetcher-decorator has no @trace() decorator.`,
+        );
+        continue;
+      }
       const operationTags = endpoint.operation.tags ?? [];
       if (operationTags.length === 0) {
         this.warnings.push(
@@ -391,6 +465,7 @@ class ApiClientAnalysis {
         continue;
       }
       for (const tagName of operationTags) {
+        refuseReference(tagName, 'tag');
         if (!operations.has(tagName)) {
           operations.set(tagName, new Set());
         }
@@ -413,7 +488,11 @@ class ApiClientAnalysis {
         }
       });
     }
-    this.document.openAPI.tags?.forEach(tag => tags.set(tag.name, tag));
+    refuseReference(this.document.openAPI.tags, 'tags');
+    this.document.openAPI.tags?.forEach(tag => {
+      refuseReference(tag, 'tag');
+      tags.set(tag.name, tag);
+    });
     return tags;
   }
 }
@@ -431,6 +510,21 @@ function apiClientFileName(className: string): string {
 
 function clientKey(modelInfo: ModelInfo): string {
   return `${modelInfo.path}/${modelInfo.name}`.toLowerCase();
+}
+
+/**
+ * The `Content-Type` header a method decorator sets for a body media type, or
+ * `undefined` when fetcher's default applies (`application/json`, or a range
+ * containing `*`).
+ */
+function explicitContentType(
+  raw: string,
+  omitDefaultJson: boolean,
+): string | undefined {
+  const mediaType = mediaTypeOf(raw);
+  if (mediaType === '' || mediaType.includes('*')) return undefined;
+  if (omitDefaultJson && mediaType === APPLICATION_JSON) return undefined;
+  return mediaType;
 }
 
 /** A body's required write-only properties, when it has any. */

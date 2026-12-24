@@ -17,6 +17,7 @@ import type {
   AnalysisViewConfig,
   DataViewConfig,
   DataViewDefinition,
+  FilterNode,
   FilterTree,
   RecordData,
   RecordViewConfig,
@@ -24,10 +25,12 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import {
   analysisScope,
+  drillFilter,
   drillGroups,
   focusOn,
   groupFieldsOf,
   groupFor,
+  isSimpleTree,
   momentMetrics,
   splitBy,
 } from '@ahoo-wang/wow-view-engine/spi';
@@ -49,7 +52,8 @@ import {
   refusedFor,
   scopeNotCarried,
 } from './carriedScope.js';
-import type { SurfaceRegistrationEntry } from './types.js';
+import type { SurfaceRegistrationEntry, ToolHostContext } from './types.js';
+import { unknownDefinition } from './unknownDefinition.js';
 import { applyOutputBudget } from '../core/budget.js';
 import {
   admitsUnshown,
@@ -68,7 +72,7 @@ import {
   toToolJsonObject,
 } from './text.js';
 
-function handleCrossDatasetDrill(
+async function handleCrossDatasetDrill(
   entry: SurfaceRegistrationEntry,
   analysisRuntime: AnalysisViewRuntime,
   row: RecordData,
@@ -80,7 +84,8 @@ function handleCrossDatasetDrill(
   resolver: TextResolver,
   maxBytes: number,
   beforeLeave: (what: string) => ToolJsonObject | undefined,
-): ToolJsonObject {
+  host: ToolHostContext,
+): Promise<ToolJsonObject> {
   const dataDefIds = [...entry.binding.engine.definitions.values()]
     .filter(def => def.kind === 'data')
     .map(def => def.id);
@@ -101,17 +106,17 @@ function handleCrossDatasetDrill(
   }
   const targetDef = entry.binding.engine.definitions.get(targetDefId);
   if (!targetDef || targetDef.kind !== 'data') {
-    return toolError(
-      'not_found',
-      `Target dataset definition "${targetDefId}" was not found.`,
-      {
-        ...(dataDefIds.length > 0 ? { availableDefinitions: dataDefIds } : {}),
-        hint:
-          dataDefIds.length > 0
-            ? `Pick targetDefinitionId from registered datasets: ${formatBoundedList(dataDefIds)}.`
-            : 'Call catalog_discover to list valid dataset definition IDs.',
-      },
-    );
+    const message = `Target dataset definition "${targetDefId}" was not found.`;
+    const extra = {
+      ...(dataDefIds.length > 0 ? { availableDefinitions: dataDefIds } : {}),
+      hint:
+        dataDefIds.length > 0
+          ? `Pick targetDefinitionId from registered datasets: ${formatBoundedList(dataDefIds)}.`
+          : 'Call catalog_discover to list valid dataset definition IDs.',
+    };
+    return targetDef
+      ? toolError('not_found', message, extra)
+      : unknownDefinition(host, targetDefId, message, extra);
   }
   const snap = analysisRuntime.getSnapshot();
   const isShown = shownAcross(analysisRuntime.definition, targetDef);
@@ -152,16 +157,16 @@ function handleCrossDatasetDrill(
   // named, and the host's scope, carried whole or the drill is refused.
   const carried = carryFilterAndScope(analysisRuntime, targetDef);
   if ('error' in carried) return carried.error;
-  const baseRecord = defaultRecordConfig(targetDef);
+  // Joined as every followed-up group is: a group on a field the filter is
+  // on already is a second question, which one group may not ask (#10512).
+  const filter = drillFilter(
+    carried.filter ?? { op: FilterOperators.AND, children: [] },
+    mapped.conditions,
+  );
   const drilledConfig: RecordViewConfig = {
-    ...baseRecord,
-    filter: {
-      op: FilterOperators.AND,
-      children: [
-        ...mapped.conditions,
-        ...(carried.filter ? [carried.filter] : []),
-      ],
-    },
+    ...defaultRecordConfig(targetDef),
+    filter,
+    ...(isSimpleTree(filter) ? {} : { filterMode: 'advanced' as const }),
   };
   // Admitted on the target as the runtime will admit it, which asks
   // nothing where it refuses a scope.
@@ -266,10 +271,10 @@ async function handleSplitByAction(params: {
   readonly entry: SurfaceRegistrationEntry;
   readonly analysisRuntime: AnalysisViewRuntime;
   readonly args: ToolJsonObject;
-  readonly drilled: NonNullable<ReturnType<typeof drillGroups>>;
+  readonly conditions: FilterNode[];
   readonly resolver: TextResolver;
 }): Promise<ToolJsonObject> {
-  const { entry, analysisRuntime, args, drilled, resolver } = params;
+  const { entry, analysisRuntime, args, conditions, resolver } = params;
   const snap = analysisRuntime.getSnapshot();
   const config = snap.applied;
   const def = analysisRuntime.definition;
@@ -317,7 +322,6 @@ async function handleSplitByAction(params: {
       },
     );
   }
-  const conditions = drilled.flatMap(item => item.conditions);
   const nextGroup = groupFor(
     fieldDef,
     {
@@ -361,6 +365,7 @@ export async function handleAnalysisDrillAction(
   resolver: TextResolver,
   maxBytes: number,
   beforeLeave: (what: string) => ToolJsonObject | undefined,
+  host: ToolHostContext,
 ): Promise<ToolJsonObject> {
   const row = isRecordObject(args.row) ? (args.row as RecordData) : null;
   const snap = analysisRuntime.getSnapshot();
@@ -410,6 +415,7 @@ export async function handleAnalysisDrillAction(
       resolver,
       maxBytes,
       beforeLeave,
+      host,
     );
   }
 
@@ -483,8 +489,27 @@ export async function handleAnalysisDrillAction(
     });
   }
 
+  // The analysis asked again of this group: its conditions join the view's own
+  // filter, which is on the record whatever is expanded. A group by a field
+  // of an element, and one a field takes no condition for, would open a view
+  // that is refused (#10512).
+  const conditions = drillRecordConditions(
+    { ...config, elements: [] },
+    def.fields,
+    analysisRuntime.kinds,
+    drilled,
+  );
+  if (!conditions) {
+    return toolError(
+      'unsupported',
+      "The view's own filter cannot ask for this group: a field it is grouped by takes no such condition, or belongs to an expanded element.",
+      {
+        hint: 'Filter by a field that takes a condition via view_query. Over expanded elements, action: "drill_records" opens the records behind the group.',
+      },
+    );
+  }
+
   if (action === 'focus_group') {
-    const conditions = drilled.flatMap(item => item.conditions);
     const patched: AnalysisViewConfig = {
       ...config,
       ...focusOn(config, conditions),
@@ -514,7 +539,7 @@ export async function handleAnalysisDrillAction(
       entry,
       analysisRuntime,
       args,
-      drilled,
+      conditions,
       resolver,
     });
   }

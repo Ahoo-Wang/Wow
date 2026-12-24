@@ -615,6 +615,19 @@ export function describeViewStoreConformance(
         expect(await alice.get(made.id)).toEqual(made);
       });
 
+      // Boards and preferences keep the id of a view that is deleted, so the
+      // next view under it would show in its place (#10465).
+      it('gives the id of a deleted view to no other', async () => {
+        const { open, alice, create } = await setup();
+        const deleted = await create('Deleted');
+        await alice.delete(deleted.id, deleted.revision, write());
+
+        const next = await create('Next', own, open(ALICE));
+
+        expect(next.id).not.toBe(deleted.id);
+        await refusal(alice.get(deleted.id), 'NOT_FOUND');
+      });
+
       it('answers a write to a view another client deleted as NOT_FOUND', async () => {
         const { open, alice, create } = await setup();
         const made = await create('Mine');

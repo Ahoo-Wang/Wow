@@ -40,7 +40,7 @@ class PostgresFormatChecksTest {
     private fun execute(sql: String) = dataSource.connection.use { it.createStatement().use { s -> s.execute(sql) } }
 
     @Test
-    fun `a log without its partition counters should be refused as that, naming the statement that writes them`() {
+    fun `a log without its partition counters should be refused as that, naming the ddl that writes them`() {
         val context = PostgresFixture.newContext("formats")
         PostgresEventLog(dataSource, context, 2).createSchema()
         val tables = PostgresEventLogTables(context)
@@ -49,7 +49,7 @@ class PostgresFormatChecksTest {
         assertThrows<IllegalStateException> {
             PostgresEventLog(dataSource, context, 2, options = PostgresEventLogOptions(ddl = Ddl.VALIDATE))
                 .createSchema()
-        }.message.assert().contains("no partition counters", tables.initializePartitions(2))
+        }.message.assert().contains("no partition counters", "ddl auto writes them at a start")
             .doesNotContain("repartition")
         // auto writes them, as it does when it creates the log; validate then finds them.
         PostgresEventLog(dataSource, context, 2).createSchema()

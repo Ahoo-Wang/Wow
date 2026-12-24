@@ -44,6 +44,9 @@ internal class InMemoryNineXReservationSource(
     override fun keys(name: String, after: String?, limit: Int): List<NineXPreparedKey> =
         keys.filter { it.name == name && (after == null || it.key > after) }.sortedBy { it.key }.take(limit)
 
+    /** None: a [NineXPreparedKey] holds its expiry as a time. */
+    override fun undated(name: String): Map<String, String> = emptyMap()
+
     override fun key(name: String, key: String): NineXPreparedKey? =
         keys.lastOrNull { it.name == name && it.key == key }
 }

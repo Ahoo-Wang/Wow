@@ -69,19 +69,15 @@ internal class CheckpointSaves(
         saved.first { it >= sequence }
     }
 
-    /**
-     * Returns true once a position at or past [sequence] is stored, or false when [stop] or [wake] completes first
-     * (#8967).
-     */
-    suspend fun awaitStored(sequence: Long, stop: Deferred<Unit>, wake: Deferred<Unit>? = null): Boolean {
+    /** Returns true once a position at or past [sequence] is stored, or false when [stop] completes first (#8967). */
+    suspend fun awaitStored(sequence: Long, stop: Deferred<Unit>): Boolean {
         if (saved.value >= sequence) return true
-        if (stop.isCompleted || wake?.isCompleted == true) return false
+        if (stop.isCompleted) return false
         return coroutineScope {
             val stored = async(start = CoroutineStart.UNDISPATCHED) { saved.first { it >= sequence } }
             try {
                 select<Boolean> {
                     stop.onAwait { false }
-                    wake?.onAwait { false }
                     stored.onAwait { true }
                 }
             } finally {

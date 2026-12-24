@@ -26,7 +26,7 @@ description: 用 Wow 查询语言回答分析人员的问题：计数、按时�
 }
 ```
 
-回答在 `rows` 下给每组返回一行，包含分组别名和指标别名：`{ "rows": [{ "status": "PUBLISHED", "count": 3, "averagePrice": 7.5 }, …] }`。`limit` 限制分组数量，默认 100。`count` 查询对记录计数而不分组：
+回答在 `rows` 下给每组返回一行，包含分组别名和指标别名：`{ "rows": [{ "status": "PUBLISHED", "count": 3, "averagePrice": 7.5 }, …] }`。`limit` 是分组的最大数量，不写时为 100：与 `sort` 一起写明，就是只要排在前面的那些，即前 N 名；否则，会漏掉分组的回答被拒绝，400 `wow.query.too-many-groups`（[`aggregate`](../reference/query-language#aggregate)）。`count` 查询对记录计数而不分组：
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/count.json -->
 
@@ -121,7 +121,7 @@ description: 用 Wow 查询语言回答分析人员的问题：计数、按时�
 
 每个查询都在提供它的服务的预算之内运行：
 
-- 通过 HTTP，一个过滤至多 128 个节点、1,000 个值；除非 `limit` 另行指定，聚合回答 100 个分组。
+- 通过 HTTP，一个过滤至多 128 个节点、1,000 个值；一个聚合的分组至多 `limit` 个，不写时为 100。分组更多的聚合会被拒绝，而不是被截断，除非它同时写明 `sort` 与 `limit`。
 - 有些操作符无法使用索引，例如 `ne`、`not-in`、`contains` 和 `expression`。服务可以拒绝它们（`wow.query.budgets.http.allow-expensive-operators: false`）。
 - 运行时间超出预算的查询以 504 `wow.query.timeout` 回答，超出存储并发查询数的查询以 429 `wow.query.busy` 回答，并带有 `Retry-After`。数据集查询有自己的舱壁（`wow.query.dataset.max-concurrent`，8），所以分析永远不会挤占服务自己的读取。
 

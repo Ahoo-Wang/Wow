@@ -199,6 +199,8 @@ export const dashboardMessages = {
     "Ask the view's owner to open it and fix it, or whoever maintains this dashboard to replace this panel.",
   'label.panel.way-out.dashboard':
     'This panel runs again once the dashboard is fixed.',
+  'label.panel.way-out.unserved':
+    'This panel runs again once that data is served and the datasets are read again, as reloading the page does. If it stays away, ask whoever maintains this dashboard.',
   'label.panel.way-out.retry':
     'Try again. If it keeps failing, ask whoever maintains this dashboard.',
   'label.panel.retry': 'Try again',
@@ -420,7 +422,7 @@ export const dashboardMessages = {
   'dashboard.links.too-many': 'A links panel holds at most {max} links.',
   'dashboard.markdown.too-long': 'A text panel holds at most {max} characters.',
   'dashboard.panel.definition-unknown':
-    'The data the analysis in this panel was built on is no longer available.',
+    'The data the analysis in this panel reads is not served here now.',
   'dashboard.panel.failed': 'The view this panel shows could not be opened.',
   'dashboard.panel.id-duplicate': 'Two panels share the id {id}.',
   'dashboard.panel.id-empty': 'A panel needs an id.',
@@ -433,11 +435,11 @@ export const dashboardMessages = {
   'dashboard.panel.owned-invalid':
     'The analysis this panel holds is not in the expected shape.',
   'dashboard.panel.view-unknown':
-    'The view this panel shows cannot be found in this application.',
+    'The data the view in this panel reads is not served here now.',
   'dashboard.panel.view-undeclared':
     '“{definition}” has no view like the one this panel shows.',
   'dashboard.panel.opens-unknown':
-    "The view this panel was set to open in the workbench cannot be found in this application, so it opens the panel's own view.",
+    "The data the view this panel was set to open in the workbench reads is not served here now, so it opens the panel's own view.",
   'dashboard.panel.opens-undeclared':
     "“{definition}” has no view like the one this panel was set to open in the workbench, so it opens the panel's own view.",
   'dashboard.panel.opens-elsewhere':

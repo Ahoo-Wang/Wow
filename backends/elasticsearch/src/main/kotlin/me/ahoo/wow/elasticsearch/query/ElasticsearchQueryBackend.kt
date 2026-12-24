@@ -21,21 +21,21 @@ import co.elastic.clients.elasticsearch._types.SortOrder
 import co.elastic.clients.elasticsearch.core.CountRequest
 import co.elastic.clients.elasticsearch.core.SearchRequest
 import co.elastic.clients.elasticsearch.core.search.Hit
-import co.elastic.clients.elasticsearch.core.search.SourceFilter
 import co.elastic.clients.elasticsearch.core.search.TrackHits
 import co.elastic.clients.util.ObjectBuilder
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
-import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
-import me.ahoo.wow.api.query.isEmpty
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationCompiler
 import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationPager
@@ -61,10 +61,10 @@ internal interface ElasticsearchQueryDocuments {
     /** The document fields that end a list's or an offset page's sort, in its last field's direction, so its order is total. */
     val tieBreakers: List<String>
 
-    /** The store's own fields, which no record shows: a search never fetches them. */
-    val storeFields: List<String>
+    /** The document field the domain's own values are stored in, the only one that may hold a decimal. */
+    val payload: String
 
-    /** The record of [source]; a field a source filter left out is absent. */
+    /** The record of [source], without the store's own fields; a field a source filter left out is absent. */
     fun record(source: ObjectNode): ObjectNode
 }
 
@@ -75,10 +75,11 @@ internal interface ElasticsearchQueryDocuments {
  * `_source` read as [documents] says.
  *
  * A list streams past one page over a point in time ([ElasticsearchQueryPager]); a bounded count or total
- * tracks `limit + 1` hits; a keyset page is one `search_after` window without a point in time. Lists
- * and offset pages end their sort with the documents' tie-breakers, so their order is total. Before the aggregate's
- * first write its index does not exist yet: every read of a missing index answers nothing (no rows, a count of `0`,
- * no groups), as the snapshot store's own load does, rather than failing.
+ * tracks `limit + 1` hits; a keyset page is a `search_after` window without a point in time. A list and a keyset page
+ * whose answer does not fit in memory are read in smaller pages ([searchPages]); an offset page is one search, its rows
+ * and its total of one moment, and fails. Lists and offset pages end their sort with the documents' tie-breakers, so
+ * their order is total. Before the aggregate's first write its index does not exist yet: every read of a missing index
+ * answers nothing (no rows, a count of `0`, no groups), as the snapshot store's own load does, rather than failing.
  */
 internal class ElasticsearchQueryBackend(
     override val aggregateType: AggregateType,
@@ -105,21 +106,22 @@ internal class ElasticsearchQueryBackend(
 
     override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = flow {
         val listQuery = query.query
-        val limit = listQuery.limit
-        if (limit == null || limit > batchSize) {
-            queryPager.search(
-                limit = limit,
-                query = ElasticsearchFilterCompiler.compile(listQuery.filter, query),
-                sourceFilter = sourceFilter(listQuery.projection, query),
-                sort = totalSort(query) + SHARD_DOC_SORT,
-                timeout = query.timeout,
-            ).collect { emit(it.record(query)) }
-        } else {
+        val onePage = listQuery.limit?.takeIf { it <= batchSize }
+        val answer = onePage?.let { limit ->
             val request = searchRequest(query, listQuery, totalSort(query)) {
                 it.from(0).size(limit).trackTotalHits { trackHits -> trackHits.enabled(false) }
             }
-            search(request, query.timeout).hits().hits().forEach { emit(it.record(query)) }
+            orTooMuch(limit) { search(request, query.timeout) }
         }
+        val hits = answer?.hits()?.hits()?.asFlow() ?: queryPager.search(
+            limit = listQuery.limit,
+            query = ElasticsearchFilterCompiler.compile(listQuery.filter, query),
+            sourceFilter = ElasticsearchProjectionCompiler.compile(listQuery.projection, documents.payload, query),
+            sort = totalSort(query) + SHARD_DOC_SORT,
+            timeout = query.timeout,
+            pageSize = onePage?.let(::smallerPage) ?: batchSize,
+        )
+        hits.collect { emit(it.record(query)) }
     }.orMissing(query)
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage =
@@ -145,20 +147,26 @@ internal class ElasticsearchQueryBackend(
         return if (window.withTotal) BackendPage(rows, hits.total()?.value() ?: 0) else BackendPage(rows)
     }
 
-    /** One search_after window, without a point in time; each row's position is its hit's native sort values. */
+    /** A search_after window, without a point in time; each row's position is its hit's native sort values. */
     private suspend fun keysetPage(query: AdmittedQuery<Queryable<*>>, window: PageWindow.Keyset): BackendPage {
         val queryable = query.query
-        val request = searchRequest(query, queryable, ElasticsearchSortCompiler.compileCursor(queryable.sort, query)) {
-            it.size(window.limit).trackTotalHits { trackHits -> trackHits.enabled(false) }
-            @Suppress("UNCHECKED_CAST")
-            window.after?.let { after -> it.searchAfter(after.values as List<FieldValue>) }
-            it
-        }
-        val hits = search(request, query.timeout).hits().hits()
-        checkExecution(hits.all { it.sort().size == queryable.sort.size }) {
-            "Elasticsearch hit sort values must match the sort."
-        }
-        return BackendPage(rows = hits.map { it.record(query) }, positions = hits.map { CursorPosition(it.sort()) })
+        val sort = ElasticsearchSortCompiler.compileCursor(queryable.sort, query)
+
+        @Suppress("UNCHECKED_CAST")
+        val after = window.after?.values as List<FieldValue>?
+        val (rows, positions) = searchPages(window.limit, window.limit, after.orEmpty()) { size, searchAfter ->
+            val request = searchRequest(query, queryable, sort) {
+                it.size(size).trackTotalHits { trackHits -> trackHits.enabled(false) }
+                if (searchAfter.isEmpty()) it else it.searchAfter(searchAfter)
+            }
+            search(request, query.timeout)
+        }.map {
+            checkExecution(it.sort().size == queryable.sort.size) {
+                "Elasticsearch hit sort values must match the sort."
+            }
+            it.record(query) to CursorPosition(it.sort())
+        }.toList().unzip()
+        return BackendPage(rows = rows, positions = positions)
     }
 
     override suspend fun count(query: AdmittedQuery<CountQuery>): Long = orMissing(query, { 0L }) {
@@ -203,20 +211,9 @@ internal class ElasticsearchQueryBackend(
             .query(ElasticsearchFilterCompiler.compile(queryable.filter, admitted))
             .withTimeout(admitted.timeout)
         if (sort.isNotEmpty()) it.sort(sort)
-        sourceFilter(queryable.projection, admitted)?.let { sourceFilter ->
-            it.source { source -> source.filter(sourceFilter) }
-        }
+        ElasticsearchProjectionCompiler.compile(queryable.projection, documents.payload, admitted)
+            ?.let { sourceFilter -> it.source { source -> source.filter(sourceFilter) } }
         window(it)
-    }
-
-    /** The projection's source filter, which never fetches the store's own fields. */
-    private fun sourceFilter(projection: Projection, admitted: AdmittedQuery<*>): SourceFilter? {
-        if (projection.isEmpty()) {
-            return if (documents.storeFields.isEmpty()) null else SourceFilter.of { it.excludes(documents.storeFields) }
-        }
-        val compiled = ElasticsearchProjectionCompiler.compile(projection, admitted)
-        if (compiled.includes().isNotEmpty()) return compiled
-        return SourceFilter.of { it.excludes(compiled.excludes() + documents.storeFields) }
     }
 
     /**

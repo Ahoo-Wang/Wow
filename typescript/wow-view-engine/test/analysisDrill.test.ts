@@ -23,7 +23,14 @@ import {
   splitBy,
 } from '../src/analysis/index.js';
 import { bucketStart } from '../src/analysis/buckets.js';
-import { builtinFieldKindRegistry } from '../src/filter/index.js';
+import {
+  builtinFieldKindRegistry,
+  describeFilter,
+  stringFieldKind,
+  validateFilter,
+  withFieldKinds,
+  type FieldKind,
+} from '../src/filter/index.js';
 import type {
   AggregationDateUnitName,
   AnalysisGroup,
@@ -284,6 +291,7 @@ const FIELDS: FieldDefinition[] = [
   { name: 'customer', label: 'Customer', kind: 'reference', remote: 'c' },
   { name: 'amount', label: 'Amount', kind: 'number' },
   { name: 'createdAt', label: 'Created', kind: 'datetime' },
+  { name: 'tags', label: 'Tags', kind: 'array' },
 ];
 const context = { timeZone: SHANGHAI };
 
@@ -348,6 +356,28 @@ describe('drillConditions', () => {
     expect(asked(null)).toEqual([
       { field: 'warehouse', operator: FilterOperator.IS_NULL, value: null },
     ]);
+  });
+
+  it('keeps the empty string under EQ for a kind that takes it for a value', () => {
+    const code: FieldKind = {
+      ...stringFieldKind,
+      id: 'code',
+      isBlank: ({ value }) => value === null,
+      validate: () => [],
+    };
+    expect(
+      drillConditions(
+        analysisConfig({
+          groups: [
+            { alias: 'g', field: 'code', type: AggregationGroupType.TERMS },
+          ],
+        }),
+        [{ name: 'code', label: 'Code', kind: 'code' }],
+        withFieldKinds(builtinFieldKindRegistry, [code]),
+        { g: '' },
+        context,
+      ),
+    ).toEqual([{ field: 'code', operator: FilterOperator.EQ, value: '' }]);
   });
 
   it('reads a wall-clock DATE_HISTOGRAM key in the bucket zone rather than UTC midnight (#8061)', () => {
@@ -1097,6 +1127,11 @@ function selects(
             );
       case FilterOperator.IS_NULL:
         return actual === null || actual === undefined;
+      // As a list's field compiles it: an empty list, or none.
+      case FilterOperator.IS_EMPTY:
+        return !Array.isArray(actual) || actual.length === 0;
+      case FilterOperator.IS_EMPTY_STRING:
+        return actual === '';
       case FilterOperator.GTE:
         return typeof actual === 'number' && actual >= (value as number);
       case FilterOperator.LT:
@@ -1143,7 +1178,23 @@ describe('a dimension groupFor builds, drilled back', () => {
       type: AggregationGroupType.TERMS,
       key: 'CN',
       inside: ['CN'],
-      outside: ['US', null, undefined],
+      outside: ['US', '', null, undefined],
+    },
+    {
+      name: 'the empty string',
+      field: 'warehouse',
+      type: AggregationGroupType.TERMS,
+      key: '',
+      inside: [''],
+      outside: ['CN', null, undefined],
+    },
+    {
+      name: "a list's missing values",
+      field: 'tags',
+      type: AggregationGroupType.TERMS,
+      key: null,
+      inside: [[], null, undefined],
+      outside: [['new']],
     },
     {
       name: "a string's sentinel bucket",
@@ -1245,6 +1296,16 @@ describe('a dimension groupFor builds, drilled back', () => {
       );
 
       expect(conditions).not.toBeNull();
+      // The filter admits every one of them and drops none as not filled in.
+      const tree: FilterTree = { op: 'and', children: conditions! };
+      expect(validateFilter(FIELDS, tree, builtinFieldKindRegistry)).toEqual(
+        [],
+      );
+      // Each says what it asks, in the menu, the title and the applied bar:
+      // the field's name alone is how a condition nobody can read is said.
+      const said = describeFilter(FIELDS, tree, builtinFieldKindRegistry);
+      expect(said).not.toHaveLength(0);
+      for (const { text } of said) expect(text.trim()).not.toBe(field.label);
       for (const value of inside)
         expect(selects(conditions!, { [name]: value })).toBe(true);
       for (const value of outside)

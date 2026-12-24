@@ -201,6 +201,8 @@ test('the issue lists what the patrol reads, by number', () => {
       pull(18, { files: [file('.github/RULES.md')] }),
       pull(14, { files: [file('.github/file-size-ratchet.json')] }),
       pull(15, { files: [file('.github/scripts/ci-scope.mjs')] }),
+      pull(19, { files: [file('.github/workflows/soak.yml')] }),
+      pull(20, { files: [file('core/runtime/build.gradle.kts')] }),
     ],
     issues: [
       { number: 21, title: 'Rule: AGENTS.md, a heavy command', open: true },
@@ -248,7 +250,14 @@ test('the issue lists what the patrol reads, by number', () => {
       '#4',
     ],
     'Breaking changes that touched no design page': ['#5'],
-    'Changes of a limit or an exception list': ['#7', '#8', '#14', '#15'],
+    'Changes of CI, a build, a limit or an exception list': [
+      '#7',
+      '#8',
+      '#14',
+      '#15',
+      '#19',
+      '#20',
+    ],
   });
   assert.match(body, /\n- #16: deep\n- #3: quick\n- #4: none\n/);
   // Each question waits for its answer, and nothing else says that it does:
@@ -261,7 +270,7 @@ test('the issue lists what the patrol reads, by number', () => {
   for (const [heading, text] of asks)
     assert.ok(text.trimEnd().endsWith(`\n\n${PATROL.unanswered}`), heading);
   assert.equal(body.split(PATROL.unanswered).length - 1, asks.length);
-  assert.match(body, /^118 pull requests merged .* 100 of them are fixes/);
+  assert.match(body, /^120 pull requests merged .* 100 of them are fixes/);
   assert.ok(
     asked.some(question => question.includes('/pulls/8/files')),
     'gh gives 100 files of a pull request, and the rest is asked for',
@@ -278,11 +287,13 @@ const RUNS = [
   ['not-merged', '5', 'failure', '1'],
 ];
 
-test('the results are counted over the changes of code alone', () => {
+test('the results are counted over the changes of code, the lines over all', () => {
   const code = (headRefName, findings, title = 'fix(kernel): x') => ({
     headRefName,
     findings,
     title,
+    grown: 0,
+    pages: 0,
   });
   assert.equal(
     results(
@@ -291,18 +302,22 @@ test('the results are counted over the changes of code alone', () => {
         code('a', 3),
         code('b', 0, 'refactor!: x'),
         code('c', undefined, 'feat(api): x'),
-        code('d'),
-        code('e'),
-        code('docs', 97, 'docs: x'),
+        { ...code('d'), grown: 1300, pages: -8 },
+        { ...code('e'), grown: -65 },
+        { ...code('docs', 97, 'docs: x'), grown: 0, pages: -3 },
       ],
       RUNS,
     ),
-    // a was run again after a failure, and has two commits; d has no run.
-    '| 2027-01-01 | 5 | 40% | 1.50 | 25% | 50% |',
+    // a was run again after a failure, and has two commits; d has no run. The
+    // lines are those of every change, documents too.
+    '| 2027-01-01 | 5 | 40% | 1.50 | 25% | 50% | +1,235 | -11 |',
   );
+  // A row that a column more was not given breaks the table for good.
+  for (const row of [...RESULTS.head, RESULTS.first])
+    assert.equal(row.split('|').length, 10, row);
   assert.equal(
     results('2027-01-01T00:00:00Z', [], RUNS),
-    '| 2027-01-01 | 0 | - | - | - | - |',
+    '| 2027-01-01 | 0 | - | - | - | - | 0 | 0 |',
   );
   for (const title of ['feat: x', 'perf(http)!: x', 'refactor(a, b): x'])
     assert.ok(isCode(title), title);
@@ -325,12 +340,30 @@ test('each patrol puts its row under those of the patrols before', () => {
         body: 'Review: none x\r\n- **Review: deep abcdef1 3**',
       }),
       pull(2, { ...read, body: '<!--\nReview: quick abcdef1 9\n-->' }),
+      pull(4, {
+        headRefName: 'grows',
+        title: 'docs: x',
+        files: [
+          { path: 'a/page.md', additions: 9, deletions: 2 },
+          { path: 'a/test/api/root.api.md', additions: 50, deletions: 0 },
+          {
+            path: 'core/spi/src/main/kotlin/A.kt',
+            additions: 30,
+            deletions: 10,
+          },
+          {
+            path: 'core/spi/src/test/kotlin/ATest.kt',
+            additions: 99,
+            deletions: 0,
+          },
+        ],
+      }),
       pull(3, { headRefName: 'renovate/x', title: 'feat: x' }),
     ],
   });
   assert.deepEqual(rows(first), [
     RESULTS.first,
-    '| 2026-12-22 | 102 | 1% | 3.00 | 0% | 50% |',
+    '| 2026-12-22 | 102 | 1% | 3.00 | 0% | 50% | +20 | +109 |',
   ]);
   const days = asked.filter(question => question.includes('/runs?'));
   assert.equal(
@@ -369,7 +402,7 @@ test('each patrol puts its row under those of the patrols before', () => {
   assert.deepEqual(rows(second), [
     ...rows(first),
     // From the day the last one was opened: what merged until it was done counts.
-    '| 2027-01-04 | 100 | 0% | - | - | - |',
+    '| 2027-01-04 | 100 | 0% | - | - | - | 0 | +100 |',
   ]);
   assert.match(second.body, /the two patrols before this one #8 #9: /);
 });

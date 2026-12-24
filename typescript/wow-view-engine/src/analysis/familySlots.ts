@@ -11,27 +11,29 @@
  * limitations under the License.
  */
 
-import type {
-  BoxplotSpec,
-  CalendarSpec,
-  CandlestickSpec,
-  CartesianSeries,
-  CartesianSpec,
-  ChartType,
-  FunnelSpec,
-  GaugeSpec,
-  HeatmapSpec,
-  HierarchySpec,
-  MapSpec,
-  MetricCardSpec,
-  ParallelSpec,
-  PieSpec,
-  RadarSpec,
-  SankeySpec,
-  ScatterSpec,
-  ThemeRiverSpec,
-  TreemapSpec,
-  WaterfallSpec,
+import {
+  overlaid,
+  type AnalysisMetric,
+  type BoxplotSpec,
+  type CalendarSpec,
+  type CandlestickSpec,
+  type CartesianSeries,
+  type CartesianSpec,
+  type ChartType,
+  type FunnelSpec,
+  type GaugeSpec,
+  type HeatmapSpec,
+  type HierarchySpec,
+  type MapSpec,
+  type MetricCardSpec,
+  type ParallelSpec,
+  type PieSpec,
+  type RadarSpec,
+  type SankeySpec,
+  type ScatterSpec,
+  type ThemeRiverSpec,
+  type TreemapSpec,
+  type WaterfallSpec,
 } from '../model/index.js';
 import { boxSet, type FiveNumbers } from './boxplot.js';
 import { ohlcSet, type Ohlc } from './candlestick.js';
@@ -64,6 +66,8 @@ export interface SlotShape {
   metrics: string[];
   /** The metrics a mark can measure: every one that is not a moment. */
   quantities: string[];
+  /** Looks up a quantity metric by alias (`undefined` for absent or moment metrics). */
+  quantityOf: (alias: string) => AnalysisMetric | undefined;
   /** Each field's five numbers the quantities hold (`fiveNumberSets`). */
   fiveNumbers: FiveNumbers[];
   /** Each field's four numbers of a candle the quantities hold (`ohlcSets`). */
@@ -180,21 +184,16 @@ export function cartesianSlots(
     spec?.percentStack === true &&
     series.length > 0 &&
     series.every(entry => shape.additive.has(entry.metric));
-  return {
+  return overlaid(spec ?? ({} as CartesianSpec), {
     x,
-    ...(splitBy === undefined ? {} : { splitBy }),
+    splitBy,
     series,
-    ...(spec?.orientation === undefined
-      ? {}
-      : { orientation: spec.orientation }),
-    ...(spec?.yAxis === undefined ? {} : { yAxis: spec.yAxis }),
-    ...(lines.length > 0 ? { referenceLines: lines } : {}),
-    ...(bands.length > 0 ? { referenceBands: bands } : {}),
-    ...(spec?.extremes === true ? { extremes: true } : {}),
-    ...(derived.length > 0 ? { derived } : {}),
-    ...(spec?.missing === undefined ? {} : { missing: spec.missing }),
-    ...(shares ? { percentStack: true } : {}),
-  };
+    referenceLines: lines.length > 0 ? lines : undefined,
+    referenceBands: bands.length > 0 ? bands : undefined,
+    extremes: spec?.extremes === true ? true : undefined,
+    derived: derived.length > 0 ? derived : undefined,
+    percentStack: shares ? true : undefined,
+  });
 }
 
 /**
@@ -287,12 +286,11 @@ export function pieSlots(spec: PieSpec | undefined, shape: SlotShape): PieSpec {
     spec?.maxSlices !== undefined &&
     Number.isInteger(spec.maxSlices) &&
     spec.maxSlices >= 2;
-  return {
+  return overlaid(spec ?? ({} as PieSpec), {
     category: slot(spec?.category, shape.groups),
     value,
-    ...(spec?.donut === undefined ? {} : { donut: spec.donut }),
-    ...(merges ? { maxSlices: spec?.maxSlices } : {}),
-  };
+    maxSlices: merges ? spec?.maxSlices : undefined,
+  });
 }
 
 export function heatmapSlots(
@@ -305,10 +303,10 @@ export function heatmapSlots(
     shape.groups.filter(alias => alias !== x),
   );
   return {
+    ...spec,
     x,
     y,
     value: slot(spec?.value, shape.quantities),
-    ...(spec?.scale === undefined ? {} : { scale: spec.scale }),
   };
 }
 
@@ -325,15 +323,12 @@ export function scatterSlots(
     spec?.size !== undefined && shape.quantities.includes(spec.size)
       ? spec.size
       : undefined;
-  return {
+  return overlaid(spec ?? ({} as ScatterSpec), {
     category: slot(spec?.category, shape.groups),
     x,
     y,
-    ...(size === undefined ? {} : { size }),
-    // How the axes are drawn is the analyst's, whichever metrics they hold.
-    ...(spec?.xAxis === undefined ? {} : { xAxis: spec.xAxis }),
-    ...(spec?.yAxis === undefined ? {} : { yAxis: spec.yAxis }),
-  };
+    size,
+  });
 }
 
 /**
@@ -351,23 +346,20 @@ export function funnelSlots(
   // up is one (`chart.funnel.not-additive`), so a lead that does not gives
   // way to the first that does.
   const counted = shape.quantities.filter(alias => shape.additive.has(alias));
-  const rest = {
-    ...(spec?.orientation === undefined
-      ? {}
-      : { orientation: spec.orientation }),
-  };
   if (shape.groups.length === 0) {
     // The stages stay in the order the spec puts them in — that order is
     // the analyst's, set by hand on the options page, and this runs again
     // on every redraw — with any metric the list does not name yet added at
     // the end, where it can be moved from.
-    const named =
-      spec?.stages.from === 'metrics'
-        ? spec.stages.items.filter(item => counted.includes(item.metric))
-        : [];
+    const kept = spec?.stages.from === 'metrics' ? spec.stages : undefined;
+    const named = (kept?.items ?? []).filter(item =>
+      counted.includes(item.metric),
+    );
     const taken = new Set(named.map(item => item.metric));
     return {
+      ...spec,
       stages: {
+        ...kept,
         from: 'metrics',
         items: [
           ...named,
@@ -376,26 +368,20 @@ export function funnelSlots(
             .map(metric => ({ metric })),
         ],
       },
-      ...rest,
     };
   }
-  const category = slot(
-    spec?.stages.from === 'group' ? spec.stages.category : undefined,
-    shape.groups,
-  );
   const kept = spec?.stages.from === 'group' ? spec.stages : undefined;
+  const category = slot(kept?.category, shape.groups);
   return {
+    ...spec,
     stages: {
+      ...kept,
       from: 'group',
       category,
       value: slot(kept?.value, counted),
       // A stage listed twice is one stage (`chart.funnel.duplicate-stage`).
       order: [...new Set(kept?.order ?? [])],
-      ...(kept?.cumulative === undefined
-        ? {}
-        : { cumulative: kept.cumulative }),
     },
-    ...rest,
   };
 }
 
@@ -414,9 +400,9 @@ export function waterfallSlots(
   shape: SlotShape,
 ): WaterfallSpec {
   return {
+    ...spec,
     x: slot(spec?.x, shape.groups),
     value: slot(spec?.value, summed(shape)),
-    ...(spec?.total === undefined ? {} : { total: spec.total }),
   };
 }
 
@@ -430,11 +416,11 @@ export function treemapSlots(
 ): TreemapSpec {
   const category = slot(spec?.category, shape.groups);
   const others = shape.groups.filter(alias => alias !== category);
-  return {
+  return overlaid(spec ?? ({} as TreemapSpec), {
     category,
-    ...(others.length > 0 ? { parent: slot(spec?.parent, others) } : {}),
+    parent: others.length > 0 ? slot(spec?.parent, others) : undefined,
     value: slot(spec?.value, summed(shape)),
-  };
+  });
 }
 
 /**
@@ -462,18 +448,16 @@ export function cardSlots(
     shape.dateGroups.length === 1 &&
     shape.trendable.has(metric) &&
     (compare === undefined || shape.trendable.has(compare.metric));
-  return {
+  return overlaid(spec ?? ({} as MetricCardSpec), {
     metric,
-    ...(compare === undefined ? {} : { compare }),
-    ...(spec?.target === undefined || !quantity ? {} : { target: spec.target }),
-    ...(spec?.format === undefined || !quantity ? {} : { format: spec.format }),
-    ...(spec?.lowerIsBetter === true && quantity
-      ? { lowerIsBetter: true }
-      : {}),
+    compare,
+    target: quantity ? spec?.target : undefined,
+    format: quantity ? spec?.format : undefined,
+    lowerIsBetter: spec?.lowerIsBetter === true && quantity ? true : undefined,
     // How the trend reads — its last period or the whole — is the
     // analyst's, and survives a refit onto another date group.
-    ...(trending ? { trend: { ...spec?.trend, x: shape.dateGroups[0] } } : {}),
-  };
+    trend: trending ? { ...spec?.trend, x: shape.dateGroups[0] } : undefined,
+  });
 }
 
 /** A box: one dimension, and a field's five numbers kept or found again. */
@@ -482,8 +466,9 @@ export function boxplotSlots(
   shape: SlotShape,
 ): BoxplotSpec {
   return {
+    ...spec,
     category: slot(spec?.category, shape.groups),
-    ...boxSet(spec, shape.fiveNumbers),
+    ...boxSet(spec, shape.fiveNumbers, shape.quantityOf),
   };
 }
 
@@ -493,8 +478,9 @@ export function candlestickSlots(
   shape: SlotShape,
 ): CandlestickSpec {
   return {
+    ...spec,
     x: slot(spec?.x, shape.dateGroups),
-    ...ohlcSet(spec, shape.ohlc),
+    ...ohlcSet(spec, shape.ohlc, shape.quantityOf),
   };
 }
 
@@ -512,9 +498,9 @@ export function gaugeSlots(
 /** The map is the host's, and stays whichever region it shades. */
 export function mapSlots(spec: MapSpec | undefined, shape: SlotShape): MapSpec {
   return {
+    ...spec,
     region: slot(spec?.region, shape.groups),
     value: slot(spec?.value, shape.quantities),
-    ...(spec?.map === undefined ? {} : { map: spec.map }),
   };
 }
 
@@ -524,6 +510,7 @@ export function calendarSlots(
   shape: SlotShape,
 ): CalendarSpec {
   return {
+    ...spec,
     date: slot(spec?.date, shape.dayGroups),
     value: slot(spec?.value, shape.quantities),
   };
@@ -536,6 +523,7 @@ export function riverSlots(
 ): ThemeRiverSpec {
   const x = slot(spec?.x, shape.dateGroups);
   return {
+    ...spec,
     x,
     splitBy: slot(
       spec?.splitBy,
@@ -555,6 +543,7 @@ export function levelSlots(
   shape: SlotShape,
 ): HierarchySpec {
   return {
+    ...spec,
     levels: chartLevels(spec?.levels, shape.groups),
     value: slot(spec?.value, summed(shape)),
   };
@@ -566,6 +555,7 @@ export function profileSlots(
   shape: SlotShape,
 ): RadarSpec {
   return {
+    ...spec,
     category: slot(spec?.category, shape.groups),
     metrics: profileAxes(spec?.metrics, shape.quantities),
   };

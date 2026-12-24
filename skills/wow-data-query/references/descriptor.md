@@ -6,7 +6,7 @@
 | --- | --- |
 | A model's descriptor | `GET {base}/{context}/{aggregate}/{snapshot\|events}/query` (`ETag` = version; `If-None-Match` answers 304 while unchanged) |
 | A query | `POST` on the same route, a JSON body with `kind` |
-| The datasets the caller sees | `GET {base}/wow/dataset` (`{datasets: [{name, context, dataset, title, path}]}`) |
+| The datasets the caller sees | `GET {base}/wow/dataset` (`{datasets: [{name, context, dataset, title, path}]}`; merged from several services, also `missing: [service]` when some gave no listing: name them, their datasets may exist) |
 | A dataset's descriptor and queries | `GET` / `POST {base}/wow/dataset/{context}/{dataset}/query` |
 | One aggregate's state, at a version or time, and its trace | `GET {base}/{context}/{aggregate}/{id}/state`, `?version=`, `?at=`, `…/state/trace` |
 
@@ -44,7 +44,7 @@ A property a kind does not have is refused (`unknown-property`): send only its o
 
 **Filters** are `{"op", "field", …}`: `value` (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts-with`, …), `values` (`in`, `not-in`, `contains-all`), `lowerBound`/`upperBound` (`between`), presence (`is-null`, `is-not-null`, `exists`, `not-exists`), `element-match` with a `predicate` relative to the element, combinators `and`, `or`, `nor` with `operands`; `search` (`query`, `fields`, `mode` `terms` (default) or `phrase`), a full-text match only where `record.search` (or an element's `search`) offers it: without `fields` it searches what the backend searches the record by (on Elasticsearch the fields `record.search.fields` lists, on MongoDB its text index), and a field it does not list is `unsupported-capability`. Relative time: `today`, `yesterday`, `this-week`, `last-month`, `recent-days` (`days`), `earlier-days`, `before-today` (`time`), `before-now`/`after-now` (`offset`, ISO-8601), each with an optional `timeZone` (UTC when absent); the server writes the bounds as the field keeps time, so a filter names no unit or pattern.
 
-**Aggregation:** `groupBy` `terms`, `histogram`, `date-histogram` (`unit`, `timeZone`, `dense`), `date-part`; `metrics` `count`, `numeric` (`function`, `expression`), `distinct-count`, `percentile`, `any`, `first`, `last`, `derived`; each metric but `derived` takes its own `filter`. `sort` names aliases; `having` is its own tree (`condition`, `between`, `in`, `is-null`, `and`, `or`). `limit` defaults to 100 groups. A `date-histogram` key is the bucket's start in epoch milliseconds in its `timeZone`.
+**Aggregation:** `groupBy` `terms`, `histogram`, `date-histogram` (`unit`, `timeZone`, `dense`), `date-part`; `metrics` `count`, `numeric` (`function`, `expression`), `distinct-count`, `percentile`, `any`, `first`, `last`, `derived`; each metric but `derived` takes its own `filter`. `sort` names aliases; `having` is its own tree (`condition`, `between`, `in`, `is-null`, `and`, `or`). `limit` is the most groups, 100 when left out: name it with a `sort` for a top-N, any other query with more groups is refused. A `date-histogram` key is the bucket's start in epoch milliseconds in its `timeZone`.
 
 ```json
 {"kind": "aggregate",
@@ -86,8 +86,8 @@ A refusal is `application/problem+json` with `code`, `status`, `detail` and `vio
 | `wow.query.dataset-unavailable` | 409 | The dataset is being revised | Try later, or answer from another source and say so |
 | `wow.query.busy` | 429 | The store's query bulkhead is full | Wait `Retry-After`, then retry once |
 | `wow.query.timeout` | 504 | Too heavy for the budget | Narrow the filter or the period |
-| `wow.query.too-many-groups` | 400 | An aggregation without a sort has more groups than its `limit` | Add a sort for a top-N, or raise `limit` |
+| `wow.query.too-many-groups` | 400 | An aggregation that does not name both a `sort` and a `limit` has more groups than its limit, 100 when it names none | Name both for a top-N, or raise `limit` |
 | `wow.query.out-of-range` | 400 | A computed value went beyond a double's range on this backend (PostgreSQL); the others answer it as no value | Narrow the operands, or compute from stored fields |
 | `wow.storage.unavailable` | 503 | The store could not be reached | Wait `Retry-After`, then retry |
 | `wow.auth.unauthenticated` / `wow.auth.forbidden` | 401 / 403 | Credentials missing, or the caller may not read this (another tenant, a `Wow-Scope` it may not use) | Stop and tell the user |
-| `wow.query.failed` | 500 | The backend failed | A diagnosis for `wow-develop`; do not change the query |
+| `wow.query.failed` | 500 | The backend failed | A diagnosis for `wow-develop`; do not change the query, unless the message asks for fewer records: then a smaller `size` |

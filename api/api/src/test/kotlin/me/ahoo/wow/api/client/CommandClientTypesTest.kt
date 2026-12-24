@@ -214,6 +214,28 @@ class CommandClientTypesTest {
     }
 
     @Test
+    fun `a hop past the commit is a handled one, or one in another context than the command's`() {
+        val within = listOf(
+            null,
+            WaitPlan.DEFAULT,
+            WaitPlan.DEFAULT.within(2.seconds),
+            WaitPlan.ACCEPTED,
+            WaitPlan.COMMITTED,
+            WaitPlan.of(Hop.accepted("shop"), Hop.committed("shop")),
+        )
+        within.map { hopPastCommit(cart, it) }.assert().containsOnlyNulls()
+        val past = listOf(
+            WaitPlan.SNAPSHOT to Hop.snapshot(),
+            WaitPlan.of(Hop.queryable("shop")) to Hop.queryable("shop"),
+            WaitPlan.of(Hop.committed(), Hop.handled("Audit.onItem"), Hop.committed("stock")) to
+                Hop.handled("Audit.onItem"),
+            WaitPlan.of(Hop.committed("stock")) to Hop.committed("stock"),
+            WaitPlan.of(Hop.accepted("stock")) to Hop.accepted("stock"),
+        )
+        past.map { (plan, _) -> hopPastCommit(cart, plan) }.assert().isEqualTo(past.map { (_, hop) -> hop })
+    }
+
+    @Test
     fun `a target tenant that is the caller's own changes nothing`() {
         targetTenantOf(CommandRequest.to(cart.ref("t", "c-1"), AddItem("a")), "t").assert().isNull()
         targetTenantOf(CommandRequest.to(cart.ref("t2", "c-1"), AddItem("a")), "t").assert().isEqualTo("t2")

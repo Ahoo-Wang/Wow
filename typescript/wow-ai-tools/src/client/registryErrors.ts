@@ -14,16 +14,20 @@
 import {
   type AggregateManifest,
   type CommandManifest,
+  CommandResultStatus,
   type ContextManifest,
   type DatasetEntry,
+  FrameworkErrorCodes,
   httpStatusOf,
   isCommandFailedError,
   isCommandRejectedError,
   isNotFoundProblem,
   isWowProblemError,
   problemOf,
+  type RefusedResult,
   requestIdOf,
   type ServiceRouteManifest,
+  Stage,
   violationsMessage,
 } from '@ahoo-wang/wow-client';
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
@@ -34,7 +38,7 @@ import type {
   WowCatalogModelKind,
   WowToolErrorCode,
 } from '../core/contract.js';
-import { editDistance } from '../core/textUtils.js';
+import { editDistance, UNLISTED_DATASET_HINT } from '../core/textUtils.js';
 import { findForbiddenOverrideKeys } from './redact.js';
 import type { WowCatalogDegradedItem, WowToolErrorOutput } from './types.js';
 
@@ -130,6 +134,7 @@ export interface DescriptorCacheEntry {
   readonly descriptor: QueryModelDescriptor;
 }
 
+/** A whole dataset list; one that misses a service is not kept. */
 export interface DatasetListCacheEntry {
   readonly version?: string;
   readonly datasets: readonly DatasetEntry[];
@@ -203,6 +208,15 @@ export class LocalModelNotFoundError extends Error {
     this.name = 'LocalModelNotFoundError';
     this.hints = options?.hints;
     this.details = options?.details;
+  }
+}
+
+/** A dataset a service does not list while its listing misses others: it may exist. */
+export class UnlistedDatasetError extends Error {
+  constructor(service: string, name: string, missing: readonly string[]) {
+    super(
+      `Dataset "${name}" is not among those service "${service}" lists, but ${missing.map(each => `"${each}"`).join(', ')} gave no listing: it may be one of theirs.`,
+    );
   }
 }
 
@@ -369,6 +383,84 @@ export function buildDegradedItem(
   };
 }
 
+/** What `error` holds of the command it answers: its result and its code. */
+function answeredBy(error: unknown): {
+  readonly result?: RefusedResult;
+  readonly code?: string;
+} {
+  return isWowProblemError(error) ||
+    isCommandRejectedError(error) ||
+    isCommandFailedError(error)
+    ? error
+    : {};
+}
+
+/**
+ * Whether the command may have been carried out for all `error` says: a
+ * subscription parked, which held the command back or failed after it
+ * committed, or what failed or was rejected lies past the command's own
+ * commit, a handler's hop or a command that a saga derived from it, whose
+ * `commandId` is not the `correlationId`. A wait that ran out there, or an
+ * unknown outcome, is told as such.
+ */
+export function mayBeCarriedOut(error: unknown): boolean {
+  const { result, code } = answeredBy(error);
+  if (
+    code === FrameworkErrorCodes.WAIT_TIMEOUT ||
+    code === FrameworkErrorCodes.COMMAND_UNKNOWN
+  )
+    return false;
+  return (
+    code === FrameworkErrorCodes.SUBSCRIPTION_PARKED ||
+    (result !== undefined &&
+      (result.status === CommandResultStatus.FAILED ||
+        result.status === CommandResultStatus.REJECTED) &&
+      (result.hop?.stage === Stage.HANDLED ||
+        // One of no correlation id says nothing of a saga.
+        (result.correlationId ?? result.commandId) !== result.commandId))
+  );
+}
+
+/**
+ * What a command that {@link mayBeCarriedOut} tells: that it failed, never
+ * that it was rejected, where, and one hint, which holds over any other the
+ * code has (`enrichClientError`). The state is asked for at the version the
+ * result names: a parked snapshot answers an older one. Its request id is
+ * left to who sent it, a derived command's result naming its own.
+ */
+function perhapsCarriedOut(error: unknown): WowToolErrorOutput {
+  const { result, code } = answeredBy(error);
+  const { ref, version, hop } = result ?? {};
+  const aggregate = ref && {
+    context: ref.type.context,
+    name: ref.type.name,
+    id: ref.id,
+  };
+  const look =
+    aggregate?.id != null && typeof version === 'number'
+      ? `wow_query(target: { kind: "snapshot", context: "${aggregate.context}", name: "${aggregate.name}" }, mode: "state", aggregateId: "${aggregate.id}", stateOptions: { minVersion: ${version} }); without minVersion it may answer an older state.`
+      : 'wow_query(mode: "state"); a state that does not show it proves nothing yet.';
+  return toolError(
+    'failed',
+    violationsMessage(error) ??
+      result?.error?.message ??
+      (error instanceof Error ? error.message : String(error)),
+    {
+      hints: [
+        `The command may have been carried out, or may still run: what failed came after it, or held it back (details.hop, details.aggregate). Do not send it again. Check first with ${look}`,
+      ],
+      details: toToolJsonValue({
+        errorCode: code,
+        violations: result?.error?.violations ?? [],
+        mayBeCarriedOut: true,
+        ...(hop ? { hop } : {}),
+        ...(typeof version === 'number' ? { version } : {}),
+        ...(aggregate ? { aggregate } : {}),
+      }),
+    },
+  );
+}
+
 /**
  * Evaluates an optional host `canAccess` predicate against a catalog/protocol
  * subject, returning `true` when no predicate is configured.
@@ -387,6 +479,12 @@ export function formatClientError(
       details: error.details,
     });
   }
+  if (error instanceof UnlistedDatasetError) {
+    return toolError('failed', error.message, {
+      hints: [UNLISTED_DATASET_HINT],
+    });
+  }
+  if (mayBeCarriedOut(error)) return perhapsCarriedOut(error);
   if (isCommandRejectedError(error)) {
     const violationText = violationsMessage(error);
     return toolError(

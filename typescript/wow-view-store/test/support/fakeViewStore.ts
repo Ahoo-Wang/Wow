@@ -31,9 +31,9 @@
  * answered only to a caller who reaches the aggregate as the first attempt
  * did, `If-Match` read as `EntityTags` reads it, the share and claim moved by
  * the saga one version later, the shared-dashboard refusal (a stored system
- * board counting as a shared one) said in the problem's detail, at most
- * 1,000 stored system views listed of a definition, problem+json with the
- * service's codes, and a 404 without a code for a route it does not serve.
+ * board counting as a shared one) said in the problem's detail, problem+json
+ * with the service's codes, and a 404 without a code for a route it does not
+ * serve.
  * The service's rules suite (`test/conformance/wowViewStoreService.ts`) holds
  * it and the real service (`typescript/integration-test/test/view-store/`) to
  * the same answers.
@@ -80,6 +80,9 @@ export interface FakeDataset {
   context: string;
   dataset: string;
   title?: string;
+  description?: string;
+  tags?: readonly string[];
+  version?: string;
   source: {
     paged(query: object): Promise<{
       readonly total: number | null;
@@ -103,6 +106,8 @@ export interface FakeViewStoreOptions {
   datasets?: readonly FakeDataset[];
   /** The service's clock, for `firstEventTime`; `Date.now` by default. */
   now?: () => number;
+  /** `wow.query.budgets.http.max-page-size`; 100 by default, as shipped. */
+  maxPageSize?: number;
 }
 
 /** One request as the fake saw it. */
@@ -166,12 +171,6 @@ const KINDS = ['record', 'analysis', 'dashboard'];
 /** `ViewConfigs.MAX_TITLE_LENGTH` and `MAX_CONFIG_BYTES` of the service. */
 const MAX_TITLE = 120;
 const MAX_CONFIG_BYTES = 240 * 1024;
-/**
- * `StoredSystemViews.MAX_STORED`: the most stored system views one
- * application lists of a definition, the oldest; one read by id is not
- * bound by it.
- */
-const MAX_STORED_SYSTEM_VIEWS = 1000;
 
 class Answer {
   constructor(readonly response: Response) {}
@@ -365,6 +364,7 @@ export function fakeViewStore(
   options: FakeViewStoreOptions = {},
 ): FakeViewStore {
   const now = options.now ?? Date.now;
+  const maxPageSize = options.maxPageSize ?? 100;
   const aggregates = new Map<string, Aggregate>();
   const answered = new Map<string, Record<string, unknown>>();
   const requests: SeenRequest[] = [];
@@ -1159,7 +1159,15 @@ export function fakeViewStore(
           fail(400, 'wow.query.invalid', `Not a cursor: ${after}.`);
         start = index + 1;
       }
-      const size = (body.size as number | undefined) ?? 10;
+      // Without a size, the service's default list size, at most its limit.
+      const size =
+        (body.size as number | undefined) ?? Math.min(100, maxPageSize);
+      if (size > maxPageSize)
+        fail(
+          400,
+          'wow.query.invalid',
+          `The page size ${size} is over the limit ${maxPageSize}.`,
+        );
       const page = records.slice(start, start + size);
       return json({
         list: page.map(project),
@@ -1229,9 +1237,8 @@ export function fakeViewStore(
   }
 
   /**
-   * The caller's system views, as `StoredSystemViews` answers them: of
-   * `definitionId` when it is given, at most the oldest
-   * `MAX_STORED_SYSTEM_VIEWS` stored ones; of `id` alone when it is given.
+   * The caller's system views, as `StoredSystemViews` answers them, every
+   * stored one: of `definitionId` when it is given, of `id` alone when it is.
    */
   function systemViews(
     caller: Caller,
@@ -1278,7 +1285,6 @@ export function fakeViewStore(
       .sort(
         (a, b) => a.firstEventTime - b.firstEventTime || (a.id < b.id ? -1 : 1),
       )
-      .slice(0, MAX_STORED_SYSTEM_VIEWS)
       .map(view => ({
         id: view.id,
         definitionId: view.state.definitionId,
@@ -1357,12 +1363,15 @@ export function fakeViewStore(
     if (path === '/wow/dataset' && method === 'GET')
       return json({
         datasets: (options.datasets ?? []).map(
-          ({ context, dataset: name, title }) => ({
+          ({ context, dataset: name, title, description, tags, version }) => ({
             name: `${context}.${name}`,
             context,
             dataset: name,
             title: title ?? null,
             path: `/wow/dataset/${context}/${name}/query`,
+            description,
+            tags,
+            version,
           }),
         ),
       });
@@ -1446,7 +1455,7 @@ export function fakeViewStore(
           },
           datasetWording: { edit: sharedWriter },
           limits: {
-            maxPageSize: 100,
+            maxPageSize,
             maxViewConfigBytes: MAX_CONFIG_BYTES,
           },
         },

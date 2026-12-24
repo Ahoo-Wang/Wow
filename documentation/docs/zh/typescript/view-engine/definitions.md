@@ -256,7 +256,7 @@ export const record: Partial<RecordCapability> = {
 
 ### 看板布局 {#a-kanban-layout}
 
-记录要依次经过几个阶段时，提供第三种布局 `'kanban'`：卡片按一个枚举字段的选项排成一栏一栏，每栏有自己的条数和自己的“加载更多”：
+记录要依次经过几个阶段时，提供第三种布局 `'kanban'`：卡片按一个枚举字段的选项排成一栏一栏，一次最多 12 栏，每栏有自己的条数和自己的“加载更多”：
 
 ```ts
 import type { RecordCapability } from '@ahoo-wang/wow-view-engine';
@@ -267,6 +267,8 @@ export const pipeline: Partial<RecordCapability> = {
   layouts: ['kanban', 'table', 'card'],
 };
 ```
+
+字段的选项更多时，新视图显示前 12 栏，其余收起；显示哪些栏在**看板视图设置**里选。收起的栏里的记录不在看板上，视图会说明收起了几栏。
 
 每一栏都是一条独立的查询，所以用游标读取下一批卡片最合适。把卡片移到另一栏，是一个设置分栏字段的声明式操作（[操作](./actions#kanban)）。
 

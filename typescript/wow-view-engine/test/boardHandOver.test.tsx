@@ -33,11 +33,14 @@ import {
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  MAX_VIEW_TITLE_LENGTH,
   MemoryViewStore,
   ViewEngine,
   type DashboardFilters,
   type DashboardPanel,
   type DashboardViewConfig,
+  type FilterLeaf,
+  type FilterNode,
   type ViewInstance,
   type ViewNavigation,
 } from '../src/index.js';
@@ -79,6 +82,7 @@ const views: ViewInstance[] = [
 const BINDINGS = [
   { dashboardField: 'region', panelField: 'warehouse' },
   { dashboardField: 'state', panelField: 'status' },
+  { dashboardField: 'created', panelField: 'createdAt' },
 ];
 
 function panel(
@@ -106,6 +110,7 @@ function board(): DashboardViewConfig {
     fields: [
       { name: 'region', label: 'Region', kind: 'string' },
       { name: 'state', label: 'State', kind: 'string' },
+      { name: 'created', label: 'Created', kind: 'datetime' },
     ],
     panels: [
       panel(
@@ -213,9 +218,18 @@ function Host({
   );
 }
 
-function setup() {
+/** @param own The conditions the order list is saved with; none left out. */
+function setup(own: FilterNode[] = []) {
+  const base = ordersDefinition();
+  const orders = {
+    ...base,
+    fields: [
+      ...base.fields,
+      { name: 'createdAt', label: 'Created', kind: 'datetime' },
+    ],
+  };
   const engine = new ViewEngine({
-    resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
+    resources: resourcesOf([orders, overviewDefinition()], () =>
       testSource({
         aggregate: vi.fn(() =>
           Promise.resolve({
@@ -229,7 +243,14 @@ function setup() {
     ),
     store: new MemoryViewStore({
       instances: [
-        ...views,
+        ...views.map(view =>
+          view.id === 'list'
+            ? {
+                ...view,
+                config: recordConfig({ filter: { op: 'and', children: own } }),
+              }
+            : view,
+        ),
         {
           id: 'board',
           definitionId: 'overview',
@@ -406,6 +427,46 @@ describe('leaving a board through the host’s route (D26 Q30)', () => {
     await screen.findByRole('heading', { level: 2, name: 'Mine' });
     await expectHandedOver(user);
   });
+
+  it('draws an unsaved view handed over under a title longer than the store allows', async () => {
+    const user = userEvent.setup();
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store: new MemoryViewStore({ instances: views }),
+    });
+    const longTitle = `Orders · ${'g'.repeat(MAX_VIEW_TITLE_LENGTH)}`;
+
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        handOver={{
+          kind: 'unsaved',
+          definitionId: 'orders',
+          title: longTitle,
+          config: recordConfig(),
+          scopeFilter: null,
+        }}
+      />,
+    );
+
+    await screen.findByRole('heading', { level: 2, name: longTitle });
+    await screen.findByRole('table');
+
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      (
+        within(dialog).getByRole('textbox', {
+          name: 'Title',
+        }) as HTMLInputElement
+      ).value,
+    ).toBe(longTitle);
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      String(MAX_VIEW_TITLE_LENGTH),
+    );
+  });
 });
 
 /** The saved view the workbench opened by its id, as its runtime has it. */
@@ -498,6 +559,76 @@ describe('taking the board’s conditions off again (D26 Q30)', () => {
     // The page's hold is untouched.
     expect(bar.querySelectorAll('[data-scoped]')).toHaveLength(1);
   });
+
+  // On a field the view was saved with a condition on (#10626): beside it, in
+  // a group of its own, or in the place of a wider stretch of time.
+  const year2025 = (from: string, to: string): FilterLeaf => ({
+    field: 'createdAt',
+    operator: FilterOperator.BETWEEN,
+    value: {
+      type: 'absolute',
+      from: `2025-${from}T00:00:00Z`,
+      to: `2025-${to}T23:59:59.999Z`,
+    },
+  });
+  it.each<
+    [string, FilterLeaf, string, FilterLeaf['value'], RegExp, number, string]
+  >([
+    [
+      'beside the view’s own',
+      {
+        field: 'status',
+        operator: FilterOperator.IN,
+        value: ['PENDING', 'SHIPPED'],
+      },
+      'state',
+      ['PENDING'],
+      /^Unset Status/,
+      2,
+      'PENDING',
+    ],
+    [
+      'in the place of a wider stretch of the view’s own',
+      year2025('01-01', '12-31'),
+      'created',
+      year2025('11-01', '11-30').value,
+      /^Unset Created/,
+      1,
+      '2025-11-01',
+    ],
+  ])(
+    'is back to the saved view, clean, with the one off that came %s',
+    async (_how, own, filter, value, unset, badges, asked) => {
+      const { engine, runtime, user } = setup([own]);
+      await screen.findByRole('group', { name: 'Order list' });
+      runtime().setFilterValue(filter, value);
+      await waitFor(() =>
+        expect(
+          JSON.stringify(runtime().panelRuntime('list')?.scopeFilter),
+        ).toContain(asked),
+      );
+      await openInWorkbench(user, 'Order list');
+      await screen.findByRole('heading', { level: 2, name: 'Order list' });
+      const list = openedList(engine);
+      await waitFor(() => expect(list.getSnapshot().dirty).toBe(true));
+      const bar = document.querySelector<HTMLElement>(
+        '[data-slot="applied-bar"]',
+      )!;
+      const shown = () => within(bar).getAllByRole('button', { name: unset });
+      await waitFor(() => expect(shown()).toHaveLength(badges));
+
+      await user.click(shown()[badges - 1]!);
+
+      await waitFor(() =>
+        expect(document.querySelector('[data-slot="view-unsaved"]')).toBeNull(),
+      );
+      const { draft, saved, applied } = list.getSnapshot();
+      expect(draft).toEqual(saved?.config);
+      // What it was saved to show is what it asks again.
+      expect(applied.filter).toEqual({ op: 'and', children: [own] });
+      await waitFor(() => expect(shown()).toHaveLength(1));
+    },
+  );
 
   it('clears a condition of the view’s own as ever, leaving its field for the next question', async () => {
     const { engine, runtime, user } = setup();

@@ -373,6 +373,7 @@ describe('CommandFailedError and throwOnFailed', () => {
       commands.wait({
         command: 'shop.order.CreateOrder',
         body: {},
+        requestId: 'req-failed-1',
         throwOnFailed: true,
       }),
     ).rejects.toSatisfy((err: unknown) => {

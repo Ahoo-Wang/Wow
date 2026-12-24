@@ -101,10 +101,12 @@ describe('components', () => {
       expect(extractResponse(reference, components)).toBe(response);
     });
 
-    it('should return undefined if response not found', () => {
+    it('should refuse a response that is not found', () => {
       const components: Components = {};
       const reference: Reference = { $ref: '#/components/responses/OK' };
-      expect(extractResponse(reference, components)).toBeUndefined();
+      expect(() => extractResponse(reference, components)).toThrow(
+        `Unsupported response reference: ${reference.$ref}. `,
+      );
     });
   });
 
@@ -125,12 +127,14 @@ describe('components', () => {
       expect(extractRequestBody(reference, components)).toBe(requestBody);
     });
 
-    it('should return undefined if request body not found', () => {
+    it('should refuse a request body that is not found', () => {
       const components: Components = {};
       const reference: Reference = {
         $ref: '#/components/requestBodies/UserData',
       };
-      expect(extractRequestBody(reference, components)).toBeUndefined();
+      expect(() => extractRequestBody(reference, components)).toThrow(
+        `Unsupported request body reference: ${reference.$ref}. `,
+      );
     });
   });
 
@@ -146,10 +150,12 @@ describe('components', () => {
       expect(extractParameter(reference, components)).toBe(parameter);
     });
 
-    it('should return undefined if parameter not found', () => {
+    it('should refuse a parameter that is not found', () => {
       const components: Components = {};
       const reference: Reference = { $ref: '#/components/parameters/IdParam' };
-      expect(extractParameter(reference, components)).toBeUndefined();
+      expect(() => extractParameter(reference, components)).toThrow(
+        `Unsupported parameter reference: ${reference.$ref}. `,
+      );
     });
   });
 

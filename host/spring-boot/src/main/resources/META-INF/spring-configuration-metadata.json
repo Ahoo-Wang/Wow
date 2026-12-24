@@ -401,7 +401,7 @@
   }, {
     "name" : "wow.bff.datasets.upstreams",
     "type" : "java.util.Map<java.lang.String,java.net.URI>",
-    "description" : "Ordered map of upstream service names to their public HTTP base URLs (for example `wow.bff.datasets.upstreams.ordering=http://ordering:8080`). When two upstreams serve the same dataset name, the upstream listed first wins. Leave empty to disable the federated dataset BFF routes.",
+    "description" : "Ordered map of upstream service names to their public HTTP base URLs (for example `wow.bff.datasets.upstreams.ordering=http://ordering:8080`). When two upstreams serve the same dataset name, the upstream listed first wins, of those that answered. `GET /wow/dataset` names each upstream that gave no listing in the member `missing` of its answer, which then has no `ETag`; one that refused the caller (401, 403) is not named. When none lists, it answers the refusal, or `503 wow.peer.unavailable` when none refused the caller. An upstream is a service itself: the paths of another such BFF are not proxied. Leave empty to disable the federated dataset BFF routes.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.DatasetBffProperties"
   }, {
     "name" : "wow.callers",
@@ -719,7 +719,7 @@
   }, {
     "name" : "wow.health.subscriptions.lag-degraded-at",
     "type" : "java.lang.Long",
-    "description" : "The entries a subscription may be behind the log's head before it is degraded.",
+    "description" : "The entries a subscription may be behind the head of its log or topic before it is degraded.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthSubscriptionsProperties",
     "defaultValue" : 10000
   }, {
@@ -918,7 +918,7 @@
   }, {
     "name" : "wow.log.store",
     "type" : "java.lang.String",
-    "description" : "The store of every aggregate's log that `wow.aggregates.[<context>.<aggregate>].log.store` does not name: one of `wow.stores`, the only one when not set.",
+    "description" : "The store of every aggregate's log that `wow.aggregates.[<context>.<aggregate>].log.store` does not name: one of `wow.stores`, the only one when not set. Choose it before the first commit. A later change is not supported, and the start does not check it: the aggregates then load as absent from the new, empty log, and new commits begin a second history.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.LogProperties"
   }, {
     "name" : "wow.memory.topic-retention",

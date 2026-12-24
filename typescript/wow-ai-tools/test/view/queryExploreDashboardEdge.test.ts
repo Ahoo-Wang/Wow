@@ -18,7 +18,6 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   FilterOperator,
-  SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 import type {
   ToolCallContext,
@@ -417,7 +416,6 @@ describe('view_query edge cases (record, analysis, dashboard panelId, presets)',
                   alias: 'x',
                 },
               ],
-              sort: [{ alias: 'total', direction: SortDirection.DESC }],
             },
           },
           callCtx(),

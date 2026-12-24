@@ -40,6 +40,7 @@ import {
   type DataViewDefinition,
   type FieldSpec,
   MemoryViewStore,
+  type StoredDatasetWording,
   text,
   ViewEngine,
   type ViewPermissions,
@@ -118,14 +119,16 @@ async function setup(
   await new DatasetResources(engine, {
     catalogs: {
       list: () =>
-        Promise.resolve([
-          {
-            context: 'analytics',
-            dataset: 'order_wide',
-            title: 'Orders',
-            version: 'sha256:1',
-          },
-        ]),
+        Promise.resolve({
+          datasets: [
+            {
+              context: 'analytics',
+              dataset: 'order_wide',
+              title: 'Orders',
+              version: 'sha256:1',
+            },
+          ],
+        }),
       source: () => sourceOf(descriptor()),
       wordings,
       ...(overrides ? { overrides: () => overrides } : {}),
@@ -171,7 +174,11 @@ describe('the wording tab of the view manager (D91)', () => {
       ID,
       {
         title: '订单',
-        fields: { city: '城市', order_id: {}, channel: { hidden: true } },
+        fields: {
+          city: { label: '城市', position: 0 },
+          order_id: { position: 1 },
+          channel: { hidden: true, position: 2 },
+        },
       },
       '0',
       expect.objectContaining({ requestId: expect.any(String) }),
@@ -218,20 +225,22 @@ describe('the wording tab of the view manager (D91)', () => {
     await new DatasetResources(engine, {
       catalogs: {
         list: () =>
-          Promise.resolve([
-            {
-              context: 'analytics',
-              dataset: 'order_wide',
-              title: 'Orders',
-              version: 'sha256:1',
-            },
-            {
-              context: 'analytics',
-              dataset: 'returns_wide',
-              title: 'Returns',
-              version: 'sha256:1',
-            },
-          ]),
+          Promise.resolve({
+            datasets: [
+              {
+                context: 'analytics',
+                dataset: 'order_wide',
+                title: 'Orders',
+                version: 'sha256:1',
+              },
+              {
+                context: 'analytics',
+                dataset: 'returns_wide',
+                title: 'Returns',
+                version: 'sha256:1',
+              },
+            ],
+          }),
         source: () => sourceOf(descriptor()),
         wordings: {
           list: () => Promise.resolve(new Map()),
@@ -312,10 +321,9 @@ describe('the wording tab of the view manager (D91)', () => {
 
   /**
    * An emptied box means the derived word, whatever form the field's wording
-   * has (#7920): a spec loses its `label` and keeps its other members, as a
-   * string becomes `{}`. The stored wording replaces the host's overrides
+   * has (#7920): it loses its `label` and keeps its other members. The stored wording replaces the host's overrides
    * and is not merged with them, so a field whose label came from code reads
-   * the derived word once `{}` is saved.
+   * the derived word once it is saved without one.
    */
   it.each([
     {
@@ -397,12 +405,21 @@ describe('the wording tab of the view manager (D91)', () => {
     );
     expect(set).toHaveBeenCalledWith(
       ID,
-      { fields: { city: saved, order_id: {}, channel: {} } },
+      {
+        fields: {
+          city: { ...saved, position: 0 },
+          order_id: { position: 1 },
+          channel: { position: 2 },
+        },
+      },
       revision,
       expect.objectContaining({ requestId: expect.any(String) }),
     );
     // Strict: a `label` left as `undefined` is not a label taken out.
-    expect(set.mock.calls[0][1].fields?.city).toStrictEqual(saved);
+    expect(set.mock.calls[0][1].fields?.city).toStrictEqual({
+      ...saved,
+      position: 0,
+    });
     const definition = engine.definitions.get(ID) as DataViewDefinition;
     expect(definition.fields.find(field => field.name === 'city')?.label).toBe(
       saved.label ?? derived,
@@ -416,6 +433,12 @@ describe('the wording tab of the view manager (D91)', () => {
           city: '城市',
           dropped_label: '已删列',
           dropped_spec: { label: '已删规格', sortable: false },
+          dropped_items: {
+            elements: {
+              sku: '货号',
+              state: { options: { USED: '旧', NEW: '新' } },
+            },
+          },
           dropped_hidden: false,
         },
       },
@@ -441,11 +464,23 @@ describe('the wording tab of the view manager (D91)', () => {
       ID,
       {
         fields: {
-          city: '市区',
-          order_id: {},
-          channel: {},
+          city: { label: '市区', position: 0 },
+          order_id: { position: 1 },
+          channel: { position: 2 },
           dropped_label: '已删列',
           dropped_spec: { label: '已删规格', sortable: false },
+          // The values of a category as a list, which keeps their order (#10475).
+          dropped_items: {
+            elements: {
+              sku: '货号',
+              state: {
+                options: [
+                  ['USED', '旧'],
+                  ['NEW', '新'],
+                ],
+              },
+            },
+          },
           dropped_hidden: false,
         },
       },
@@ -473,14 +508,16 @@ describe('the wording tab of the view manager (D91)', () => {
     await new DatasetResources(engine, {
       catalogs: {
         list: () =>
-          Promise.resolve([
-            {
-              context: 'analytics',
-              dataset: 'order_wide',
-              title: 'Orders',
-              version: 'sha256:1',
-            },
-          ]),
+          Promise.resolve({
+            datasets: [
+              {
+                context: 'analytics',
+                dataset: 'order_wide',
+                title: 'Orders',
+                version: 'sha256:1',
+              },
+            ],
+          }),
         source: () => sourceOf(descriptor()),
         wordings: {
           list: () =>
@@ -552,9 +589,13 @@ describe('the wording tab of the view manager (D91)', () => {
         title: text('orders.title'),
         recordNoun: text('orders.noun'),
         fields: {
-          city: 'Ship city',
-          channel: { label: text('orders.channel'), sortable: false },
-          order_id: {},
+          city: { label: 'Ship city', position: 0 },
+          channel: {
+            label: text('orders.channel'),
+            sortable: false,
+            position: 1,
+          },
+          order_id: { position: 2 },
         },
       },
       '1',
@@ -581,14 +622,16 @@ describe('the wording tab of the view manager (D91)', () => {
       onError,
       catalogs: {
         list: () =>
-          Promise.resolve([
-            {
-              context: 'analytics',
-              dataset: 'order_wide',
-              title: 'Orders',
-              version: 'sha256:1',
-            },
-          ]),
+          Promise.resolve({
+            datasets: [
+              {
+                context: 'analytics',
+                dataset: 'order_wide',
+                title: 'Orders',
+                version: 'sha256:1',
+              },
+            ],
+          }),
         source: () => sourceOf(descriptor()),
         wordings: {
           list: () =>
@@ -656,6 +699,14 @@ describe('the wording tab of the view manager (D91)', () => {
       sortable: false,
       options: { online: '线上', store: '门店' },
     };
+    // The values as a list: a store may order an object's keys itself (#10475).
+    const saved = {
+      ...narrowed,
+      options: [
+        ['online', '线上'],
+        ['store', '门店'],
+      ],
+    };
     const storedMap = new Map<
       string,
       { wording: DatasetOverrides; revision: string }
@@ -663,7 +714,7 @@ describe('the wording tab of the view manager (D91)', () => {
     const set = vi.fn(
       (dataset: string, wording: DatasetOverrides, revision: string) => {
         const next = String(Number(revision) + 1);
-        storedMap.set(dataset, { wording, revision: next });
+        storedMap.set(dataset, { wording: jsonb(wording), revision: next });
         return Promise.resolve(next);
       },
     );
@@ -675,14 +726,16 @@ describe('the wording tab of the view manager (D91)', () => {
       await new DatasetResources(engine, {
         catalogs: {
           list: () =>
-            Promise.resolve([
-              {
-                context: 'analytics',
-                dataset: 'order_wide',
-                title: 'Orders',
-                version: 'sha256:1',
-              },
-            ]),
+            Promise.resolve({
+              datasets: [
+                {
+                  context: 'analytics',
+                  dataset: 'order_wide',
+                  title: 'Orders',
+                  version: 'sha256:1',
+                },
+              ],
+            }),
           source: () => sourceOf(descriptor()),
           overrides: () => ({ fields: { channel: narrowed } }),
           wordings: {
@@ -722,12 +775,14 @@ describe('the wording tab of the view manager (D91)', () => {
       ),
     );
     expect(set.mock.calls[0][1].fields?.channel).toStrictEqual({
-      ...narrowed,
+      ...saved,
       hidden: true,
+      position: 0,
     });
     expect(set.mock.calls[0][1].fields?.city).toStrictEqual({
       label: '配送城市',
       hidden: true,
+      position: 2,
     });
     expect(
       (first.definitions.get(ID) as DataViewDefinition).fields.map(f => f.name),
@@ -770,7 +825,7 @@ describe('the wording tab of the view manager (D91)', () => {
       ),
     );
     const restoredSpec = set.mock.calls[1][1].fields?.channel;
-    expect(restoredSpec).toStrictEqual(narrowed);
+    expect(restoredSpec).toStrictEqual({ ...saved, position: 0 });
     expect('hidden' in (restoredSpec as object)).toBe(false);
     const restoredField = (
       second.definitions.get(ID) as DataViewDefinition
@@ -823,14 +878,104 @@ describe('the wording tab of the view manager (D91)', () => {
       ),
     );
     expect(set.mock.calls[0][1].fields).toStrictEqual({
-      channel: {},
-      city: { label: '城市' },
-      order_id: {},
+      channel: { position: 0 },
+      city: { label: '城市', position: 1 },
+      order_id: { position: 2 },
     });
     expect(
       (engine.definitions.get(ID) as DataViewDefinition).fields.map(
         f => f.name,
       ),
     ).toEqual(['channel', 'city', 'order_id']);
+  });
+
+  /** `value` as PostgreSQL's `jsonb` answers it: an object's shorter keys first. */
+  function jsonb<T>(value: T): T {
+    if (typeof value !== 'object' || value === null || Array.isArray(value))
+      return value;
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1))
+        .map(([key, member]) => [key, jsonb(member as unknown)]),
+    ) as T;
+  }
+
+  it.each([
+    ['a store that keeps the order of the keys', <T,>(value: T) => value],
+    ['a store that orders the keys itself', jsonb],
+  ])('keeps the order saved on %s (#10474)', async (_store, kept) => {
+    let stored: StoredDatasetWording | undefined;
+    /** Opens a page of its own, edits and saves; answers the order it opened with. */
+    const visit = async (edit: (manager: HTMLElement) => void) => {
+      const engine = new ViewEngine({
+        resources: [],
+        store: new MemoryViewStore({ permissions: permitting(true) }),
+      });
+      await new DatasetResources(engine, {
+        catalogs: {
+          list: () =>
+            Promise.resolve({
+              datasets: [{ context: 'analytics', dataset: 'order_wide' }],
+            }),
+          source: () => sourceOf(descriptor()),
+          wordings: {
+            list: () => Promise.resolve(new Map(stored && [[ID, stored]])),
+            set: (_dataset, wording, revision) => {
+              const next = String(Number(revision) + 1);
+              stored = { wording: kept(wording), revision: next };
+              return Promise.resolve(next);
+            },
+          },
+        },
+      }).refresh();
+      const page = render(
+        <DataWorkbench engine={engine} definitionId={ID} defaultSidebarOpen />,
+      );
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Manage views' }),
+      );
+      const manager = await screen.findByRole('dialog');
+      fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+      const listed = [
+        ...manager.querySelectorAll('[data-slot="dataset-wording-field"] code'),
+      ].map(name => name.textContent);
+      const definition = engine.definitions.get(ID) as DataViewDefinition;
+      edit(manager);
+      fireEvent.click(
+        within(manager).getByRole('button', { name: 'Save wording' }),
+      );
+      await waitFor(() =>
+        expect(within(manager).getByRole('status').textContent).toBe(
+          'Saved. Views opened from now on read the new words.',
+        ),
+      );
+      page.unmount();
+      return { listed, defined: definition.fields.map(field => field.name) };
+    };
+
+    const moveUp = (manager: HTMLElement, field: string) =>
+      fireEvent.click(
+        within(manager).getByRole('button', { name: `Move ${field} up` }),
+      );
+    const inOrder = (...names: string[]) => ({ listed: names, defined: names });
+    await visit(manager => {
+      moveUp(manager, 'channel');
+      moveUp(manager, 'channel');
+    });
+    // Saving the title alone leaves the order as it was.
+    expect(
+      await visit(manager =>
+        fireEvent.change(within(manager).getByLabelText('Title'), {
+          target: { value: '订单' },
+        }),
+      ),
+    ).toEqual(inOrder('channel', 'order_id', 'city'));
+    // A field moved again takes its new place, not the one it was stored at.
+    expect(await visit(manager => moveUp(manager, 'city'))).toEqual(
+      inOrder('channel', 'order_id', 'city'),
+    );
+    expect(await visit(() => {})).toEqual(
+      inOrder('channel', 'city', 'order_id'),
+    );
   });
 });

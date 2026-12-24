@@ -14,6 +14,7 @@
 import { GeneratorError } from '../api/errors';
 import { modelFilePath } from '../naming/paths';
 import type { OpenApiDocument } from '../openapi/document';
+import { refuseReference } from '../openapi/references';
 import type { ModelDeclaration } from './model';
 import { resolveModelInfo } from './modelInfo';
 
@@ -21,10 +22,13 @@ import { resolveModelInfo } from './modelInfo';
  * The models of a document: one per component schema, in the document's
  * order.
  *
- * @throws GeneratorError when two schemas generate the same model
+ * @throws GeneratorError when two schemas generate the same model, or the
+ * components or their schemas are a reference
  */
 export function analyzeModels(document: OpenApiDocument): ModelDeclaration[] {
+  refuseReference(document.components, 'components');
   const schemas = document.components?.schemas;
+  refuseReference(schemas, 'schemas');
   if (!schemas) return [];
   const keys = Object.keys(schemas);
   assertUniqueModelNames(keys);

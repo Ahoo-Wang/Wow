@@ -220,7 +220,7 @@ export const viewMessages = {
   [wireKey('runtime.query.failed', QueryErrorCodes.RESIDUAL_GROUPS_EXCEEDED)]:
     'This summary has too many groups for the service to filter or sort by a metric; narrow the data first.',
   [wireKey('runtime.query.failed', QueryErrorCodes.TOO_MANY_GROUPS)]:
-    'This summary has more groups than it may show and no order to choose them by; sort it, or raise its limit.',
+    'This summary has more groups than it may show; set both a sort and a limit to show the first of them, or raise its limit.',
   [wireKey('runtime.query.failed', QueryErrorCodes.REPLAY_TOO_LONG)]:
     'That state is too many changes away to rebuild: {reason}',
   [wireKey(
@@ -253,6 +253,10 @@ export const viewMessages = {
   // The same for a kanban's lanes (D83): the cards stay, the counts go.
   'runtime.kanban.counts-unavailable':
     'The lane counts could not be fetched, so each lane shows only the cards loaded.',
+  'runtime.kanban.lanes-folded':
+    '{count} lanes are folded away, and their records are not shown.',
+  'runtime.kanban.lanes-folded-one':
+    '1 lane is folded away, and its records are not shown.',
   'view.abandon.failed': 'That write could not be set aside.',
   'view.change.notify-failed':
     'A listener on view changes failed: {reason}. The list may be a revision behind.',
@@ -260,7 +264,10 @@ export const viewMessages = {
   'view.create.forbidden': 'You may not create views here.',
   'view.definition.invalid':
     'The {id} definition has {issues} problem(s) and cannot be opened.',
-  'view.definition.not-found': 'No definition named {id}.',
+  'view.definition.not-found': 'No definition named {id} is served here now.',
+  // A dataset not listed while the listing misses services: not "not found".
+  'view.definition.unlisted':
+    'No dataset named {id} is listed, but {services} gave no listing: it may be one of theirs.',
   // 设为共享／设为个人 (D18 item 10): a move that did not land, one refused
   // before sending, a store that has no such move, and a store that refused
   // it — with its reason, which names the shared boards showing the view.

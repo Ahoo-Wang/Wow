@@ -70,11 +70,19 @@ export interface WowServiceEndpoint {
    * is not tried again by the same tools, another failure is.
    */
   readonly allowManifestFetch?: boolean;
-  /** Optional exact-number marks for command bodies, keyed by full command name. */
+  /**
+   * Exact-number marks for command bodies, keyed by full command name, beside
+   * those the tools read from the Manifest's schemas: for a number a schema
+   * does not say. One on what the Manifest says is a string is refused.
+   */
   readonly bodyNumbers?: Readonly<Record<string, TextNumbers>>;
   /** Optional path prefix override for custom service routes. */
   readonly routesBasePath?: string;
-  /** Optional exact-number marks for custom service routes, keyed by `<context>.<route>`. */
+  /**
+   * Exact-number marks for custom service routes, keyed by `<context>.<route>`:
+   * `request` beside those of the Manifest, as `bodyNumbers`; `response` in
+   * place of the Manifest's.
+   */
   readonly routeNumbers?: Readonly<Record<string, ServiceRouteNumbers>>;
 }
 
@@ -204,7 +212,7 @@ export interface WowCatalogDegradedItem {
     'forbidden' | 'not_found' | 'manifest_fetch_disabled' | 'error';
   /** Optional HTTP status code reported by the gateway or service (for example `403` or `404`). */
   readonly status?: number;
-  /** Optional target identifier (for example a dataset name, command name, or `<kind>:<context>.<name>`). */
+  /** Optional target identifier (for example a dataset name, a service a dataset listing misses, a command name, or `<kind>:<context>.<name>`). */
   readonly target?: string;
   /** Human-readable explanation of the degradation. */
   readonly message: string;

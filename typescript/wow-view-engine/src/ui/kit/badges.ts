@@ -13,12 +13,13 @@
 
 /**
  * What a value an option names wears: its label, said in the surface's
- * words (`DisplayContext.say`), and its tone — the badges a cell draws, and
- * the text an enum reads as.
+ * words (`DisplayContext.say`), and its tone — the badges a cell draws. The
+ * text an enum reads as is `runtime/reading/options.ts`.
  */
 
 import type { FieldOption, FieldTone } from '../../model/index.js';
-import type { DisplayField } from './display.js';
+import type { DisplayField } from '../../runtime/reading/display.js';
+import { optionLabels, optionOf, SAID } from '../../runtime/reading/options.js';
 
 /** One badge: the value the record holds, the label and tone it wears. */
 export interface BadgeEntry {
@@ -82,46 +83,4 @@ function badge(
 ): BadgeEntry {
   const tone = optionOf(value, options)?.tone;
   return { value, label, ...(tone ? { tone } : {}) };
-}
-
-function optionOf(
-  value: unknown,
-  options: readonly FieldOption[],
-): FieldOption | undefined {
-  // A yes-or-no field names its two answers as the options `'true'` and
-  // `'false'` (「新客」「老客」): an option's value is a string or a number.
-  const key = typeof value === 'boolean' ? String(value) : value;
-  return options.find(option => option.value === key);
-}
-
-/** The label of each value an enum holds; `undefined` when none is known. */
-export function optionLabel(
-  value: unknown,
-  options: readonly FieldOption[],
-  say: (value: string) => string = SAID,
-): string | undefined {
-  return optionLabels(value, options, say)?.join(', ');
-}
-
-/** A label as it is written: where no surface says how it is shown. */
-const SAID = (value: string) => value;
-
-/**
- * One label per value, in order, or `undefined` when the options name none of
- * them — a code the definition no longer lists is shown as it came, but a
- * value nothing at all is known about is left to the caller's own rendering.
- */
-function optionLabels(
-  value: unknown,
-  options: readonly FieldOption[],
-  say: (value: string) => string,
-): string[] | undefined {
-  const labelOf = (item: unknown) => {
-    const label = optionOf(item, options)?.label;
-    return label === undefined ? undefined : say(label);
-  };
-  const items = Array.isArray(value) ? value : [value];
-  return items.some(item => labelOf(item) !== undefined)
-    ? items.map(item => labelOf(item) ?? String(item))
-    : undefined;
 }

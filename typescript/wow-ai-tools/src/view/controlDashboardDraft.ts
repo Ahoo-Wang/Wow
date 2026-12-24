@@ -22,12 +22,16 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import type { ContentUrlRule } from './contentUrls.js';
 import {
+  addPanelMemberError,
   buildContentPatch,
+  resolveAddPanelTabId,
+  updatePanelMemberError,
   validateLayout,
   validateNewPanel,
   validatePanelSpecUrls,
 } from './controlDashboardPanelValidation.js';
 import { dateValueRefusal } from './filterMembers.js';
+import { misplacedFilterRefusal } from './misplacedFilter.js';
 import { isDateField } from './normalizeDateValue.js';
 import { isRecordObject, toolError, toToolJsonObject } from './text.js';
 import { readOwnedPanel } from './ownedPanelFilters.js';
@@ -56,24 +60,50 @@ function handlePanelDraftEdit(
     if (urlError) {
       return toolError('invalid_arguments', urlError);
     }
+    const addMemberError = addPanelMemberError(spec);
+    if (addMemberError) {
+      return toolError('invalid_arguments', addMemberError.message, {
+        hint: addMemberError.hint,
+      });
+    }
+    const resolvedTab = resolveAddPanelTabId(args.tabId, spec.tabId);
+    if (!resolvedTab.ok) {
+      return toolError(
+        'invalid_arguments',
+        resolvedTab.message,
+        resolvedTab.hint ? { hint: resolvedTab.hint } : undefined,
+      );
+    }
+    const targetTabId = resolvedTab.tabId;
     const validated = validateNewPanel(spec);
     if (!validated.ok) {
       return toolError('invalid_arguments', validated.message);
     }
+    const owned = isRecordObject(spec.owned) ? spec.owned : {};
+    const misplaced = misplacedFilterRefusal(
+      'dashboard_control(action: "add_panel")',
+      'give the filter of a view the panel owns as panelSpec.owned.config.filter; a saved view (instanceId) keeps its own',
+      [
+        { name: '', given: args },
+        { name: 'panelSpec', given: spec },
+        { name: 'panelSpec.owned', given: owned },
+      ],
+      { name: 'panelSpec.owned.config', given: owned.config, isRead: true },
+    );
+    if (misplaced) return misplaced;
     const read = readOwnedPanel(binding.engine, validated.panel);
     if ('error' in read) return read.error;
     if (
-      typeof args.tabId === 'string' &&
-      draft.tabs.length > 0 &&
-      !draft.tabs.some(tab => tab.id === args.tabId)
+      targetTabId !== undefined &&
+      !draft.tabs.some(tab => tab.id === targetTabId)
     ) {
       return toolError(
         'not_found',
-        `Tab "${args.tabId}" was not found on dashboard "${binding.targetId}".`,
+        `Tab "${targetTabId}" was not found on dashboard "${binding.targetId}".`,
       );
     }
     const placement =
-      typeof args.tabId === 'string' ? { tab: args.tabId } : undefined;
+      targetTabId !== undefined ? { tab: targetTabId } : undefined;
     const panelId = runtime.addPanel(read.panel, placement);
     if (!panelId) {
       return toolError(
@@ -103,6 +133,12 @@ function handlePanelDraftEdit(
     const urlError = validatePanelSpecUrls(spec, urls, existing.kind);
     if (urlError) {
       return toolError('invalid_arguments', urlError);
+    }
+    const updateMemberError = updatePanelMemberError(existing, spec);
+    if (updateMemberError) {
+      return toolError('unsupported', updateMemberError.message, {
+        hint: updateMemberError.hint,
+      });
     }
     if (spec.tabId !== undefined) {
       if (typeof spec.tabId !== 'string' || spec.tabId.trim() === '') {
@@ -445,6 +481,24 @@ function handleFilterDraftEdit(
       );
     }
     const connected = runtime.bindPanel(name, spec.panelId, spec.panelField);
+    const boundPanel = runtime
+      .getSnapshot()
+      .draft.panels.find(entry => entry?.id === spec.panelId);
+    const wired =
+      boundPanel?.kind === 'view' &&
+      (boundPanel.bindings ?? []).some(
+        wire =>
+          wire.dashboardField === name && wire.panelField === spec.panelField,
+      );
+    if (!wired) {
+      return toolError(
+        'refused',
+        `Could not bind dashboard filter "${name}" to field "${spec.panelField}" on panel "${spec.panelId}".`,
+        {
+          hint: `Inspect the panel's fields and filter type compatibility via view_inspect(panelId: "${spec.panelId}") before binding.`,
+        },
+      );
+    }
     return toToolJsonObject({
       ok: true,
       action: 'manage_filter',

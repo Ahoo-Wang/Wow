@@ -32,6 +32,7 @@ import {
   FilterOperator,
   HavingExpressionType,
 } from '@ahoo-wang/wow-client/dsl';
+import { overNoRecords } from './fixtures/analysis.js';
 
 /**
  * A metric card over a trend reads as its last period (user ruling
@@ -158,6 +159,47 @@ describe('a metric card over a trend, read as its last period', () => {
     });
   });
 
+  it('takes the first bucket still under way when rows lie ahead of now (#10667)', () => {
+    const now = new Date(Date.UTC(2026, 8, 22, 12));
+    // Starting today, with planned future days ahead: headline is today, not the furthest day.
+    const fromToday = shape(
+      card(),
+      [
+        { day: day(22), orders: 3 },
+        { day: day(24), orders: 5 },
+        { day: day(28), orders: 9 },
+      ],
+      { timeZone: 'UTC', now },
+    );
+    expect(fromToday.value).toBe(3);
+    expect(fromToday.period).toEqual({
+      at: day(22),
+      unit: AggregationDateUnit.DAY,
+      unfinished: true,
+    });
+
+    // Starting last week, with planned future days ahead: headline is yesterday and skipped is today.
+    const fromLastWeek = shape(
+      card(),
+      [
+        { day: day(15), orders: 6 },
+        { day: day(20), orders: 8 },
+        { day: day(21), orders: 10 },
+        { day: day(22), orders: 3 },
+        { day: day(28), orders: 9 },
+      ],
+      { timeZone: 'UTC', now },
+    );
+    expect(fromLastWeek.value).toBe(10);
+    expect(fromLastWeek.period).toEqual({
+      at: day(21),
+      unit: AggregationDateUnit.DAY,
+      skipped: day(22),
+      previous: { at: day(20), value: 8 },
+      change: { delta: 2, ratio: 0.25 },
+    });
+  });
+
   it('decides whether a period is over on the engine’s clock', () => {
     // A day written as a wall-clock date names no zone: the 22nd is over
     // once a clock in the engine's zone has passed midnight. At 20:00 UTC
@@ -254,17 +296,15 @@ describe('a metric card over a trend, read as its last period', () => {
 });
 
 describe('a metric card over a histogram the source filled (dense)', () => {
-  // Wow answers an empty bucket of a dense histogram with counts 0 and value
-  // metrics null (`EmptyAggregationValues`): the day is known to be empty.
-  const filledRows: RecordData[] = [
-    { day: day(22), orders: 0, total: null },
-    { day: day(21), orders: 10, total: 900 },
-  ];
+  const before = { day: day(21), orders: 10, total: 900 };
 
   it('reads a sum over an empty day as a filled 0', () => {
+    // Wow answers an empty bucket of a dense histogram with counts 0 and
+    // value metrics null (`EmptyAggregationValues`), the count beside the
+    // sum too: the day is known to be empty.
     const data = shape(
       card({ metric: 'total' }, { ...DAY, dense: true } as AnalysisGroup),
-      filledRows,
+      [overNoRecords({ day: day(22), orders: 0 }, 'total'), before],
     );
     expect(data.value).toBe(0);
     expect(data.period?.change).toEqual({ delta: -900, ratio: -1 });
@@ -275,7 +315,10 @@ describe('a metric card over a histogram the source filled (dense)', () => {
   });
 
   it('leaves the same null alone over a histogram it filled nothing of', () => {
-    const data = shape(card({ metric: 'total' }), filledRows);
+    const data = shape(card({ metric: 'total' }), [
+      { day: day(22), orders: 0, total: null },
+      before,
+    ]);
     expect(data.value).toBeNull();
   });
 });
