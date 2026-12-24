@@ -193,11 +193,19 @@ class AlternativeTombstonesTest {
 
     @Test
     fun `generator type-id allOf part handles defaultImpl without required, cyclic refs, and ignores non-discriminator parts (#8981)`() {
+        // A property of one value, its type beside the `const` or in an `allOf` with it, is no type id's part.
+        listOf<(String) -> Map<String, Any?>>(
+            { mapOf("type" to "string", "const" to it) },
+            { mapOf("allOf" to listOf(mapOf("const" to it), STRING)) },
+        ).forEach(::onlyKindNamesASubtype)
+    }
+
+    private fun onlyKindNamesASubtype(scheme: (String) -> Map<String, Any?>) {
         val defaultCard = mapOf(
             "allOf" to listOf(
                 mapOf(
                     "type" to "object",
-                    "properties" to mapOf("scheme" to mapOf("allOf" to listOf(mapOf("const" to "VISA"), STRING))),
+                    "properties" to mapOf("scheme" to scheme("VISA")),
                 ),
                 // defaultImpl discriminator has no `required`
                 mapOf("type" to "object", "properties" to mapOf("kind" to mapOf("const" to "card"))),
@@ -218,7 +226,7 @@ class AlternativeTombstonesTest {
                     cyclicBank,
                     mapOf(
                         "type" to "object",
-                        "properties" to mapOf("scheme" to mapOf("allOf" to listOf(mapOf("const" to "SWIFT"), STRING))),
+                        "properties" to mapOf("scheme" to scheme("SWIFT")),
                     ),
                     mapOf(
                         "type" to "object",
