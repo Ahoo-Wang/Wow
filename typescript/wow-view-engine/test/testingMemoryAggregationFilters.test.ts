@@ -12,11 +12,11 @@
  */
 
 /**
- * The aggregation cases of Wow's TCK, answered by the in-memory source:
- * `SnapshotQueryBackendSpec` in `test/wow-tck/src/main/kotlin/me/ahoo/wow/tck/query/`,
- * which every backend (MongoDB, Elasticsearch) runs. Same data, same
- * queries, same expected answers; each case keeps the TCK test's name. The
- * lines' times are epoch milliseconds here, where MongoDB stores dates.
+ * Additional aggregation coverage for `memorySource` beyond
+ * `SnapshotAggregationCases` (`test/testingAggregationTck.test.ts`):
+ * metric filters, `DERIVED` metrics, `HAVING` combinators, `dense` date
+ * histograms across time zones/DST, `missingKey`, group limits, and multi-group
+ * array combinations.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -63,7 +63,7 @@ import {
 } from './fixtures/wowTck.js';
 import { sourceFailure } from '../src/runtime/failure/sourceReason.js';
 
-describe('the aggregation TCK (SnapshotQueryBackendSpec), part two', () => {
+describe('memorySource aggregation filters, derived, having and dense', () => {
   describe('metric filters', () => {
     it('aggregation should count a funnel of metric filtered counts', async () => {
       expect(
