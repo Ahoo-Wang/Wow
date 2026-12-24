@@ -71,7 +71,8 @@ import kotlin.time.Duration.Companion.minutes
  * - **The flat view across versions**: during a rolling upgrade, writers of two state schemas run at
  *   once. The view's comment keeps the fingerprints of the definitions it was created with ([FlatLineage]): a writer
  *   replaces it only when its own definition is newer than every one before it, so an older instance that restarts
- *   leaves a newer one's view as it is, and validates it by existence only.
+ *   leaves a newer one's view as it is, reporting missing expected columns via [healthIssues] and logging a
+ *   `CREATE OR REPLACE VIEW` repair statement rather than refusing writes.
  * - **Catalog**: once its tables are created or validated (at once with `ddl=none`), the Sink
  *   appends the [catalog] entries of its tables to the database's `wow_catalog` ([ClickHouseCatalog]), each with the
  *   table's current uuid; `auto` creates `wow_catalog` when it is missing. A table whose uuid the account cannot read
@@ -107,6 +108,14 @@ class ClickHouseSink internal constructor(
     @Volatile
     private var superseded = false
 
+    /** Last logged missing-column repair `(missingColumns, repairSql)` for a superseded flat view. */
+    @Volatile
+    private var lastSupersededRepair: Pair<List<String>, String>? = null
+
+    /** Health details for a superseded flat view lacking expected columns; null when none are missing. */
+    @Volatile
+    private var flatViewIssue: Map<String, Any?>? = null
+
     /** With `ddl=none`, whether the `wow_catalog` rows were described without failing; a failure is tried again. */
     @Volatile
     private var catalogTried = false
@@ -134,6 +143,8 @@ class ClickHouseSink internal constructor(
         get() = catalogWriter.issue == null && (if (ddl.checks) checkedAt != null else catalogTried)
 
     override fun preparationIssues(): Map<String, Any?> = catalogWriter.issues()
+
+    override fun healthIssues(): Map<String, Any?> = flatViewIssue?.let { mapOf(FLAT_VIEW_ISSUE to it) } ?: emptyMap()
 
     override suspend fun write(records: List<StateEventRecord>) {
         if (records.isEmpty()) {
@@ -387,18 +398,49 @@ class ClickHouseSink internal constructor(
 
     private suspend fun validate(lineage: FlatLineage) {
         val newer = lineage.supersedes(schema.flatFingerprint)
-        if (newer != superseded) {
-            superseded = newer
-            if (newer) {
+        val problems = schema.expected.mapNotNull { expected -> problemOf(expected, newer) }
+        if (problems.isNotEmpty()) {
+            throw refusal(problems)
+        }
+        checkSupersededFlatView(lineage, newer)
+    }
+
+    private suspend fun checkSupersededFlatView(lineage: FlatLineage, newer: Boolean) {
+        if (!newer) {
+            superseded = false
+            lastSupersededRepair = null
+            flatViewIssue = null
+            return
+        }
+        val flat = schema.expected.single { it.name == schema.stateFlat }
+        val present = statements.columns(schema.database, schema.stateFlat).mapTo(HashSet()) { it.name }
+        val missing = flat.columns.orEmpty().map { it.name }.filter { it !in present }
+        if (missing.isEmpty()) {
+            flatViewIssue = null
+            lastSupersededRepair = null
+            if (!superseded) {
+                superseded = true
                 logger.warn {
                     "The flat view ${schema.database}.${schema.stateFlat} is a newer writer's (definitions " +
                         "${lineage.fingerprints}, this one's ${schema.flatFingerprint}): left as it is."
                 }
             }
+            return
         }
-        val problems = schema.expected.mapNotNull { expected -> problemOf(expected, newer) }
-        if (problems.isNotEmpty()) {
-            throw refusal(problems)
+        superseded = true
+        flatViewIssue = linkedMapOf(
+            "view" to "${schema.database}.${schema.stateFlat}",
+            "missingColumns" to missing,
+        )
+        val repair = schema.flatView(lineage.then(schema.flatFingerprint))
+        val key = missing to repair
+        if (key != lastSupersededRepair) {
+            lastSupersededRepair = key
+            logger.warn {
+                "The flat view ${schema.database}.${schema.stateFlat} is a newer writer's (definitions " +
+                    "${lineage.fingerprints}, this one's ${schema.flatFingerprint}) and lacks " +
+                    "${missing.joinToString()}: left as it is. Once no node of the other version runs, run:\n$repair"
+            }
         }
     }
 
@@ -473,6 +515,8 @@ class ClickHouseSink internal constructor(
 
         /** How long the Sink writes before it checks its tables again. */
         val DEFAULT_RECHECK: Duration = 15.minutes
+
+        internal const val FLAT_VIEW_ISSUE: String = "flatView"
 
         private const val INSTANCE_ID_LENGTH = 8
 

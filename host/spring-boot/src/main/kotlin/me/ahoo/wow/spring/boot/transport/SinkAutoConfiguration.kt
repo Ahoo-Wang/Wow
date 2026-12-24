@@ -388,8 +388,19 @@ class SinkPreparationLifecycle internal constructor(
         return ComponentHealth(SINKS, status, components = degraded)
     }
 
-    /** Overall health of the node's sinks for `/actuator/health/wow`. */
-    fun health(): ComponentHealth = readiness()
+    /**
+     * Overall health of the node's sinks for `/actuator/health/wow`: `DEGRADED` (never `DOWN`) while any sink has
+     * unsettled preparation or non-readiness health issues (such as a superseded flat view lacking columns), `UP`
+     * otherwise.
+     */
+    fun health(): ComponentHealth {
+        val degraded = states.mapNotNull { state ->
+            val details = state.healthDetails()
+            details.takeIf { it.isNotEmpty() }?.let { ComponentHealth(state.target.name, HealthStatus.DEGRADED, it) }
+        }
+        val status = if (degraded.isEmpty()) HealthStatus.UP else HealthStatus.DEGRADED
+        return ComponentHealth(SINKS, status, components = degraded)
+    }
 
     internal suspend fun awaitPrepared() {
         job?.join()
@@ -424,6 +435,15 @@ class SinkPreparationLifecycle internal constructor(
             failure?.let { details["error"] = it }
             if (sink is PreparableSink) {
                 details += sink.preparationIssues()
+            }
+            return details
+        }
+
+        fun healthDetails(): Map<String, Any?> {
+            val details = LinkedHashMap(preparationDetails())
+            val sink = resolved
+            if (sink is PreparableSink) {
+                details += sink.healthIssues()
             }
             return details
         }
