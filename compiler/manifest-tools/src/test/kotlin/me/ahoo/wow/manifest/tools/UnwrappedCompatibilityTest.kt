@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -39,6 +40,8 @@ import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonPOJOBuilder
 
 /**
  * Compatibility checks for `@JsonUnwrapped` (`allOf`) object composition and command-body rollout (#7793), and for a
@@ -215,6 +218,102 @@ class UnwrappedCompatibilityTest {
         val note: String? = null,
     )
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class Lenient(val sku: String)
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class LenientWithNote(val sku: String, val note: String? = null)
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class LenientWithCount(val sku: String, val count: Int = 0)
+
+    data class LenientAll(val lines: List<Lenient>)
+
+    data class LenientAllWithNote(val lines: List<LenientWithNote>)
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class LenientHome(val sku: String, @get:JsonUnwrapped(prefix = "home_") val home: Home)
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class LenientHomeWithNote(
+        val sku: String,
+        @get:JsonUnwrapped(prefix = "home_") val home: Home,
+        val note: String? = null,
+    )
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(LenientPolyBefore.Card::class, name = "card"))
+    sealed interface LenientPolyBefore {
+        data class Card(val id: String) : LenientPolyBefore
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(LenientPolyAfter.Card::class, name = "card"))
+    sealed interface LenientPolyAfter {
+        data class Card(val id: String, val note: String? = null) : LenientPolyAfter
+    }
+
+    data class LenientPaidBefore(val payment: LenientPolyBefore?)
+
+    data class LenientPaidAfter(val payment: LenientPolyAfter?)
+
+    /** Read by a builder, whose marks Jackson takes, not the class's. */
+    @JsonDeserialize(builder = Built.Builder::class)
+    data class Built(val sku: String) {
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        @JsonPOJOBuilder(withPrefix = "")
+        class Builder(private val sku: String) {
+            fun build() = Built(sku)
+        }
+    }
+
+    @JsonDeserialize(builder = BuiltWithNote.Builder::class)
+    data class BuiltWithNote(val sku: String, val note: String?) {
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        @JsonPOJOBuilder(withPrefix = "")
+        class Builder(private val sku: String, private val note: String? = null) {
+            fun build() = BuiltWithNote(sku, note)
+        }
+    }
+
+    data class MoveListed(val name: String, @get:JsonUnwrapped(prefix = "line_") val line: Listed)
+
+    data class MoveListedWithNote(
+        val name: String,
+        @get:JsonUnwrapped(prefix = "line_") val line: Listed,
+        val note: String? = null,
+    )
+
+    data class Computing(val sku: String) {
+        val line: Listed get() = Listed(sku)
+    }
+
+    data class ComputingWithNote(val sku: String) {
+        val line: ListedWithNote get() = ListedWithNote(sku)
+    }
+
+    data class Computes(val held: Computing, val last: Listed) {
+        val first: Listed get() = last
+        val priced: Priced get() = Priced(1)
+        val payments: List<PolyBefore> get() = emptyList()
+    }
+
+    data class ComputesWithNote(val held: ComputingWithNote, val last: ListedWithNote) {
+        val first: ListedWithNote get() = last
+        val priced: PricedWithMemo get() = PricedWithMemo(1)
+        val payments: List<PolyAfter> get() = emptyList()
+    }
+
+    data class ComputesPrice(val sku: String) {
+        val price: Priced get() = Priced(1)
+    }
+
+    data class ComputesPriceWithCount(val sku: String) {
+        val price: PricedWithCount get() = PricedWithCount(1)
+    }
+
     /** Takes any field, beside those of the class that extends it. */
     abstract class TakesAny {
         private val others = linkedMapOf<String, String>()
@@ -244,6 +343,11 @@ class UnwrappedCompatibilityTest {
     }
 
     data class PricedWithMemo(val price: Int, val memo: String? = null) {
+        val total: Int get() = price
+    }
+
+    data class PricedWithCount(val price: Int, val count: Int = 0) {
+        val memo: String? get() = null
         val total: Int get() = price
     }
 
@@ -303,6 +407,8 @@ class UnwrappedCompatibilityTest {
         private const val LISTED = "@JsonIncludeProperties"
 
         private const val OPEN = "@JsonAnySetter"
+
+        private const val IGNORES = "@JsonIgnoreProperties(ignoreUnknown = true)"
 
         private const val UNWRAPPED = "field added beside a @JsonUnwrapped member: a node of the earlier release " +
             "whose class is read through its constructor refuses even an unknown null there " +
@@ -425,6 +531,18 @@ class UnwrappedCompatibilityTest {
             listOf(".target.note"),
         ),
         AddedField(
+            "beside it, in a class that ignores what it does not know",
+            LenientHome::class.java,
+            LenientHomeWithNote::class.java,
+            listOf(".note"),
+        ),
+        AddedField(
+            "beside one whose class lists the properties read",
+            MoveListed::class.java,
+            MoveListedWithNote::class.java,
+            listOf(".note"),
+        ),
+        AddedField(
             "in a list's and a map's objects",
             MoveAll::class.java,
             MoveAllWithNullable::class.java,
@@ -540,11 +658,76 @@ class UnwrappedCompatibilityTest {
             ListedWithNote::class.java,
             heard = listOf(".note"),
         ),
+        AddedField(
+            "in a class it reads, and in those below a computed property, which it does not",
+            Computes::class.java,
+            ComputesWithNote::class.java,
+            listOf(".last.note"),
+            listOf(".held.line.note", ".first.note", ".payments[].anyOf[0].note", ".payments[].anyOf[1].note"),
+            says = LISTED,
+        ),
+        AddedField(
+            "with a default in a class below a computed property",
+            ComputesPrice::class.java,
+            ComputesPriceWithCount::class.java,
+            heard = listOf(".price.count"),
+        ),
+    )
+
+    /** Only a command's reader takes the mark: an event's tells its node of the field (`LeftOutFieldTest`). */
+    private val ignoredUnknown = listOf(
+        AddedField(
+            "to a class that ignores what it does not know",
+            Lenient::class.java,
+            LenientWithNote::class.java,
+            listOf(".note"),
+            says = IGNORES,
+        ),
+        AddedField(
+            "with a default to a class that ignores what it does not know",
+            Lenient::class.java,
+            LenientWithCount::class.java,
+            listOf(".count"),
+            says = IGNORES,
+        ),
+        AddedField(
+            "to such a class in a list's objects",
+            LenientAll::class.java,
+            LenientAllWithNote::class.java,
+            listOf(".lines[].note"),
+            says = IGNORES,
+        ),
+        AddedField(
+            "to a subtype whose interface ignores what it does not know",
+            LenientPaidBefore::class.java,
+            LenientPaidAfter::class.java,
+            listOf(".payment.anyOf[1].note"),
+            says = IGNORES,
+        ),
+        AddedField(
+            "to a class whose builder ignores what it does not know",
+            Built::class.java,
+            BuiltWithNote::class.java,
+            listOf(".note"),
+            says = IGNORES,
+        ),
+    )
+
+    /** Beside an unwrapped member too, a command's reader takes the mark of the class around it. */
+    private val ignoredUnknownBesideIt = AddedField(
+        "to a class that ignores what it does not know, beside an unwrapped member",
+        LenientHome::class.java,
+        LenientHomeWithNote::class.java,
+        listOf(".note"),
+        says = IGNORES,
     )
 
     @TestFactory
     fun `a field an older node does not hear that it leaves out of an event asks for a new revision`() =
-        (besideAnUnwrappedMember + passedOver).map { row -> dynamicTest(row.name) { row.checkEvent() } }
+        (
+            besideAnUnwrappedMember + passedOver +
+                ignoredUnknown.map { AddedField(it.name, it.before, it.after, heard = it.unheard) }
+            ).map { row -> dynamicTest(row.name) { row.checkEvent() } }
 
     private fun AddedField.checkEvent() {
         val schema = "$CART.events[Moved].schema"
@@ -564,7 +747,8 @@ class UnwrappedCompatibilityTest {
     /** `UnknownNullBodiesTest` holds that an older node reads such a command, value and all. */
     @TestFactory
     fun `a field an older node does not hear that it leaves out of a command breaks its rollout`() =
-        passedOver.map { row -> dynamicTest(row.name) { row.checkCommand() } }
+        (passedOver + ignoredUnknown + ignoredUnknownBesideIt)
+            .map { row -> dynamicTest(row.name) { row.checkCommand() } }
 
     private fun AddedField.checkCommand() {
         val schema = "$CART.commands[Move].schema"
@@ -603,6 +787,15 @@ class UnwrappedCompatibilityTest {
         listOf(MoveHomeWithNullable::class.java, MoveHomeWithExtra::class.java).forEach {
             StateJson.fingerprint(it).assert().isNotEqualTo(StateJson.fingerprint(MoveHome::class.java))
         }
+    }
+
+    /** `UnknownNullBodiesTest` holds that the older node refuses it, whatever the member's class lists. */
+    @Test
+    fun `a field added to a command beside an unwrapped member whose class lists its properties is refused, not passed over`() {
+        val before = manifestOf(command = MoveListed::class.java)
+        val after = manifestOf(command = MoveListedWithNote::class.java)
+        ManifestCompatibility.compare(before, after).changes.map { it.toString() }.assert()
+            .containsExactly("BREAKING $CART.commands[Move].schema.note: $UNWRAPPED")
     }
 
     @Test

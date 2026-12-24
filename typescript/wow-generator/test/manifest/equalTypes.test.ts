@@ -300,7 +300,7 @@ describe('equal definitions of one simple name', () => {
     });
     const contexts = { shop: ['cart'], billing: ['invoice'] };
     // The public port's document, and a contract's, which names each class and
-    // says which of them list the properties they read.
+    // says which names some of them pass over.
     const open = shop(
       contexts,
       definitions(() => ({})),
@@ -309,7 +309,7 @@ describe('equal definitions of one simple name', () => {
       contexts,
       definitions(type => ({
         'x-wow-class': `com.acme.${type}`,
-        ...(type === 'shop.Money' && { 'x-wow-json-include-properties': true }),
+        ...(type === 'shop.Money' && { 'x-wow-passes-over': 'unlisted' }),
       })),
     );
     const { model } = analyzeManifest(open);

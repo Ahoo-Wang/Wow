@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
@@ -29,10 +30,10 @@ import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.FunctionManifest
-import me.ahoo.wow.manifest.LISTED_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.ManifestTree
+import me.ahoo.wow.manifest.PASSES_OVER_KEYWORD
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.RouteParameterManifest
 import me.ahoo.wow.manifest.ServiceInfo
@@ -157,22 +158,31 @@ class NeutralSchemaKeysTest {
         val label: String get() = "$code!"
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class LenientClose(val reason: String)
+
     class VoidState(val id: String)
 
     /** Which Jackson annotation a class carries is the service's internals, as its name is (#10399). */
     @Test
-    fun `the contract says that a class lists its properties, and the public documents do not`() {
+    fun `the contract says which names a class passes over, and the public documents do not`() {
         val invoice = AggregateManifest(
             name = "invoice",
             state = StateManifest(schemaRef(VoidState::class.java.name)),
-            commands = listOf(CommandManifest(name = "Void", schema = schemaRef(ListedVoid::class.java.name))),
+            commands = listOf(
+                CommandManifest(name = "Void", schema = schemaRef(ListedVoid::class.java.name)),
+                CommandManifest(name = "Close", schema = schemaRef(LenientClose::class.java.name)),
+            ),
         )
         val contract = SchemaIntrospector(javaClass.classLoader)
             .complete(Manifest(contexts = listOf(ContextManifest(name = "shop", aggregates = listOf(invoice)))))
 
-        (contract.defs.getValue("shop.invoice.Void") as Map<*, *>)[LISTED_KEYWORD].assert().isEqualTo(true)
+        val names = contract.defs.mapValues { (_, schema) -> (schema as Map<*, *>)[PASSES_OVER_KEYWORD] }
+        names.filterValues { it != null }.toString().assert()
+            .isEqualTo("{shop.invoice.Close=unknown, shop.invoice.Void=unlisted}")
         listOf(ManifestTree.write(contract.withoutClassNames()), ManifestOpenApi.write(contract)).forEach {
-            ManifestJson.pretty(it).assert().contains("shop.invoice.Void").doesNotContain(LISTED_KEYWORD, CLASS_KEYWORD)
+            ManifestJson.pretty(it).assert().contains("shop.invoice.Void")
+                .doesNotContain(PASSES_OVER_KEYWORD, CLASS_KEYWORD)
         }
     }
 

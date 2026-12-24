@@ -22,7 +22,7 @@
     "deprecated": "value",
     "readOnly": "value",
     "writeOnly": "value",
-    "x-wow-json-include-properties": "value",
+    "x-wow-passes-over": "value",
     "minLength": "value",
     "minItems": "value",
     "minProperties": "value",

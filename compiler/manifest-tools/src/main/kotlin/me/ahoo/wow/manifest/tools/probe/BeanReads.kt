@@ -111,6 +111,21 @@ internal fun holderWriteIgnoredOf(
     attempt { introspector.findPropertyIgnoralByName(config, member).findIgnoredForSerialization() }
 }.orEmpty()
 
+/**
+ * Whether [readProperty] has the class it holds pass over names that class does not know, as [reading] takes its marks: by
+ * a list of what is read of it, or by `ignoreUnknown`, which only a command's reader takes.
+ */
+internal fun passesOverOf(
+    reading: tools.jackson.databind.DeserializationContext,
+    readProperty: BeanProperty?,
+): Boolean = readProperty?.member?.let { member ->
+    attempt {
+        val introspector = reading.annotationIntrospector
+        introspector.findPropertyInclusionByName(reading.config, member).included != null ||
+            introspector.findPropertyIgnoralByName(reading.config, member).ignoreUnknown
+    }
+} == true
+
 internal fun holderIncludedOf(
     reading: tools.jackson.databind.DeserializationContext,
     config: tools.jackson.databind.SerializationConfig,

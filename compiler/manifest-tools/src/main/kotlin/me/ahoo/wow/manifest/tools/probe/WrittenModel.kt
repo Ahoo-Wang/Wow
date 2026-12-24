@@ -119,7 +119,8 @@ internal sealed interface WrittenNode {
      * deserializer, a converter or a delegating creator of its own, which reads it whole); [shapes] the shapes its
      * writer's or reader's state shows that no node kind tells: an object identity, a filter, an array shape, a
      * managed reference's back side. [convertedFrom] is the class a converter of its class's own reads it from, by the
-     * properties of that one, before the converter runs; null for any other reader.
+     * properties of that one, before the converter runs; null for any other reader. [passesOver] whether the property that
+     * holds it passes over the names its class does not know when it reads it ([passesOverOf]).
      */
     data class Object(
         override val type: JavaType,
@@ -132,6 +133,7 @@ internal sealed interface WrittenNode {
         val holderWriteIgnored: Set<String> = emptySet(),
         val holderIncluded: Set<String>? = null,
         val convertedFrom: JavaType? = null,
+        val passesOver: Boolean = false,
     ) : WrittenNode {
         /** Whether its reader reads it property by property (false for delegating/scalar/custom/unreadable). */
         val readsProperties: Boolean get() = readerKind == ReaderKind.PROPERTIES

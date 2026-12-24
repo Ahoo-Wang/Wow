@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.cluster
 
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -59,8 +60,14 @@ class UnknownNullBodiesTest {
     @JsonIncludeProperties("sku")
     data class Listed(val sku: String)
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class Lenient(val sku: String)
+
+    data class HoldsLenient(@field:JsonIgnoreProperties(ignoreUnknown = true) val line: Line)
+
     data class Computed(val sku: String) {
         val note: String get() = "$sku!"
+        val line: Line get() = Line(sku)
     }
 
     data class Open(val sku: String) {
@@ -71,6 +78,8 @@ class UnknownNullBodiesTest {
             others[name] = value
         }
     }
+
+    data class MoveListed(val name: String, @JsonUnwrapped val line: Listed)
 
     class Order
 
@@ -139,6 +148,21 @@ class UnknownNullBodiesTest {
         (bodies.decode(body, Computed::class.java) as Decoded).value.assert().isEqualTo(Computed("s"))
         val open = (bodies.decode(body, Open::class.java) as Decoded).value as Open
         open.others.assert().isEqualTo(mapOf("note" to "for you"))
+        (bodies.decode(body, Lenient::class.java) as Decoded).value.assert().isEqualTo(Lenient("s"))
+        val held = CommandBody.Bytes("""{"line":{"sku":"s","note":"for you"}}""".toByteArray())
+        (bodies.decode(held, HoldsLenient::class.java) as Decoded).value.assert().isEqualTo(HoldsLenient(Line("s")))
+        val computed = CommandBody.Bytes("""{"sku":"s","line":{"sku":"s","note":"for you"}}""".toByteArray())
+        (bodies.decode(computed, Computed::class.java) as Decoded).value.assert().isEqualTo(Computed("s"))
+    }
+
+    @Test
+    fun `a property beside an unwrapped member whose class lists its own is refused, null or not`() {
+        val bodies = CommandBodies(ClusterCodec.mapper, unknownNullIsAbsent = true)
+        listOf("null", "\"for you\"").forEach { note ->
+            val body = CommandBody.Bytes("""{"name":"n","sku":"s","note":$note}""".toByteArray())
+            (bodies.decode(body, MoveListed::class.java) as Undecodable).violations.assert()
+                .containsExactly(unknown("note"))
+        }
     }
 
     @Test

@@ -41,9 +41,10 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  *      requests (#9321), which skip the write-side round-trip rules (1–3);
  *   5. an unwrapped member that may be null and that Jackson's own readers read back ([UnwrappedWalk], #10409);
  *   6. a member marked unwrapped that is written in one place and read in another ([UnwrappedPlaces], #10530);
- *   7. a class held by a property that lists what is read of it (`@JsonIncludeProperties` on the property): a field a
- *      later release adds to the class is passed over by a node of this one without a word (#10399). The class's own
- *      list is said in its schema, so the compatibility check refuses such a field there.
+ *   7. a property that passes over what the class it holds does not know, by a list of what is read of it
+ *      (`@JsonIncludeProperties`) or, in a command, by `@JsonIgnoreProperties(ignoreUnknown = true)`: a node of this
+ *      release leaves out a field a later one adds to the class without a word (#10399). The class's own mark is said in
+ *      its schema, so the compatibility check refuses such a field there.
  */
 internal object WrittenModelRefusals {
     private val FREE_SHAPE_TYPES: Set<Class<*>> = setOf(
@@ -125,6 +126,8 @@ internal object WrittenModelRefusals {
         check(unwrappedNulls.isEmpty()) { unwrappedNullProblem(unwrappedNulls) }
         val apart = unwrapped.flatMap { it.apart }
         check(apart.isEmpty()) { UnwrappedPlaces.problem(apart) }
+        val passedOver = unwrapped.flatMap { it.passedOver }
+        check(passedOver.isEmpty()) { passedOverProblem(passedOver) }
 
         val unreadableRequestRoots = requests.distinct().mapNotNull { root ->
             unreadableRootOf(root, WowJson.mapper, declared, models)
@@ -187,8 +190,13 @@ internal object WrittenModelRefusals {
             "${problems.joinToString("; ")}. Change the type so its written JSON and reader agree (add @JsonValue " +
             "or a property-based creator, remove @JsonFormat(shape = OBJECT) from enums, pair @JsonAnyGetter with " +
             "@JsonAnySetter, add a KeyDeserializer via @JsonDeserialize(keyUsing = …) or a single-String creator " +
-            "for map keys, make an inner class a nested one: Kotlin's without inner, Java's static, or take a " +
-            "property's @JsonIncludeProperties to the class it holds)."
+            "for map keys, or make an inner class a nested one: Kotlin's without inner, Java's static)."
+
+    private fun passedOverProblem(problems: List<String>): String =
+        "Properties that pass over what the class they hold does not know: ${problems.joinToString("; ")}. During a " +
+            "rolling upgrade a node of this release would leave out a field a later one adds to that class, without a " +
+            "word. Take the property's @JsonIncludeProperties or @JsonIgnoreProperties(ignoreUnknown = true) to the " +
+            "class, whose schema says so, so that checkWowManifest tells of such a field."
 
     private fun unwrappedNullProblem(problems: List<String>): String =
         "Unwrapped members that may be null: ${problems.joinToString("; ")}. Jackson writes no name of a null one, " +
@@ -400,10 +408,6 @@ internal object WrittenModelRefusals {
                 found += "$path (${raw.name}): declares @JsonAnyGetter without @JsonAnySetter, so flattened entries " +
                     "cannot be read back"
             }
-            if (owner.holderIncluded != null) {
-                found += "$path (${raw.name}): the property that holds it lists what is read of it " +
-                    "(@JsonIncludeProperties), so a field a later release writes there is dropped without a word"
-            }
         }
     }
 
@@ -415,16 +419,18 @@ internal object WrittenModelRefusals {
      * computed property's value. A marked member of another kind (a map, a list, a scalar) Jackson writes and reads
      * under its own name, and a null one reads back.
      *
-     * Of each object [written] holds, it asks as well whether a marked member is read where it is written ([places]).
+     * Of each object [written] holds, it asks as well whether a marked member is read where it is written ([places]), and
+     * of each it reads, whether the property that holds it passes over what its class does not know.
      */
     private class UnwrappedWalk(
         written: WrittenModel,
         private val places: UnwrappedPlaces,
         private val modelOf: (JavaType) -> WrittenModel,
     ) {
-        /** The members that may be null, and those written in one place and read in another. */
+        /** The members that may be null, those written in one place and read in another, and the objects passed over. */
         val nulls = mutableListOf<String>()
         val apart = mutableListOf<String>()
+        val passedOver = mutableListOf<String>()
 
         private val writtenTypes = written.objects.mapTo(HashSet()) { it.type }
 
@@ -448,6 +454,9 @@ internal object WrittenModelRefusals {
         private fun walkObject(model: WrittenModel, owner: Node.Object, path: String) {
             if (!seenObjects.add(owner)) return
             val from = owner.convertedFrom
+            if (owner.passesOver && (from != null || owner.readerKind != Node.ReaderKind.CUSTOM)) {
+                passedOver += "$path (${owner.type.rawClass.name})"
+            }
             when {
                 from != null -> walk(modelOf(from), path)
                 owner.readerKind != Node.ReaderKind.CUSTOM -> {

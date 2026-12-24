@@ -375,7 +375,6 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         objects += null
         refs[key] = ref
         val holderReadIgnored = holderReadIgnoredOf(reading, readProperty)
-        val holderWriteIgnored = holderWriteIgnoredOf(config, introspector, property)
         val holderIncluded = holderIncludedOf(reading, config, introspector, readProperty, property)
         val writes = writing.introspectBeanDescription(type).findProperties()
         val reads = attempt { reading.introspectBeanDescription(readType).findProperties() }.orEmpty()
@@ -418,9 +417,10 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             readerKind,
             shapes,
             holderReadIgnored,
-            holderWriteIgnored,
+            holderWriteIgnoredOf(config, introspector, property),
             holderIncluded,
             convertedFrom(rawDeserializer),
+            passesOverOf(reading, readProperty),
         )
         return Node.Bean(type, ref)
     }

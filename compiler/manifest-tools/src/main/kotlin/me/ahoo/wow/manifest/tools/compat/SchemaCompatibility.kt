@@ -186,12 +186,15 @@ internal class SchemaCompatibility(
      * whose stored snapshots stay when a [rewriteRevision] is given. [comparing] holds the pairs of references being
      * compared, each as written (a nullable reference is another pair than the bare one), so a recursive type ends the
      * comparison instead of looping; a trial of one alternative starts with the pairs its enclosing comparison holds.
+     * [unread] is whether it is below a property the older class computes: its node reads nothing there, and a command's
+     * body holds nothing.
      */
     inner class Comparison(
         val direction: SchemaDirection,
         val commandBody: Boolean,
         val comparing: MutableSet<Pair<Any?, Any?>> = mutableSetOf(),
         val rewriteRevision: Int? = null,
+        var unread: Boolean = false,
     ) {
         val changes = mutableListOf<ManifestChange>()
 
@@ -370,7 +373,7 @@ internal class SchemaCompatibility(
             val newProperties = objectProperties(new, currentDefs, currentSource, path)
             val oldRequired = requiredOf(old, oldProperties, baselineDefs, baselineSource, path)
             val newRequired = requiredOf(new, newProperties, currentDefs, currentSource, path)
-            val unheard = UnheardFields.inObject(old, baselineDefs, baselineSource, path)
+            val unheard = unheardIn(path, old)
             val renamedTo = mutableSetOf<String>()
             oldProperties.forEach { (name, schema) ->
                 val fieldQueryPath = queryPath?.let { "$it.$name" }
@@ -400,11 +403,19 @@ internal class SchemaCompatibility(
                 // A property write-only on both sides is never given to a reader: below it, its readers compare nothing.
                 if (compareWriteOnly(targetPath, schema, newProperties[target])) return@forEach
                 compareAliases(targetPath, schema, newProperties[target])
-                compare(targetPath, schema, newProperties[target], queryPath?.let { "$it.$target" })
+                compareValue(targetPath, schema, newProperties[target], queryPath?.let { "$it.$target" })
             }
             (newProperties.keys - oldProperties.keys - renamedTo).forEach { name ->
                 added("$path.$name", newProperties[name], name in newRequired, unheard)
             }
+        }
+
+        /** [compare] of a property's value, [unread] when [old] is one the older class computes. */
+        private fun compareValue(path: String, old: Any?, new: Any?, queryPath: String?) {
+            val above = unread
+            unread = above || isReadOnly(old, baselineDefs, source = baselineSource, path = path)
+            compare(path, old, new, queryPath)
+            unread = above
         }
 
         /**
@@ -418,18 +429,6 @@ internal class SchemaCompatibility(
             commandBody -> narrowed(path, "required field added: $REQUIRED_ROLLOUT")
             rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
             else -> narrowed(path, "required field added")
-        }
-
-        /**
-         * A `readOnly` property ([old]) that is one no more ([new]): an older node reads none of it ([UnheardFields]). One
-         * now [required] is reported as that.
-         */
-        private fun madeField(path: String, old: Any?, new: Any?, required: Boolean) = when {
-            required || !isReadOnly(old, baselineDefs, source = baselineSource, path = path) ||
-                isReadOnly(new, currentDefs, source = currentSource, path = path) -> Unit
-            commandBody -> breaksRollout(path, UnheardFields.rollout(UnheardFields.COMPUTED))
-            direction == SchemaDirection.STORED -> additive(path, UnheardFields.COMPUTED)
-            else -> Unit
         }
 
         private fun breaksRollout(path: String, description: String) {
@@ -478,7 +477,7 @@ internal class SchemaCompatibility(
         private fun rollout(path: String, property: Any?, unheard: String?) {
             val computed = { isReadOnly(property, currentDefs, source = currentSource, path = path) }
             when {
-                commandBody && !computed() -> when {
+                commandBody && !unread && !computed() -> when {
                     unheard != null -> breaksRollout(path, UnheardFields.rollout(unheard))
                     !admitsNull(path, property) -> breaksRollout(path, DEFAULTED_ROLLOUT)
                     else -> additive(path, "optional field added")

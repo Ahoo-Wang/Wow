@@ -27,12 +27,14 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 const val CLASS_KEYWORD: String = "x-wow-class"
 
 /**
- * The schema keyword saying that the JVM class of an object lists the properties Wow's JSON reads of it
- * (`@JsonIncludeProperties`): a build asks it of the baseline, to tell which fields a node of the release before leaves
- * out without knowing. The service's internals as [CLASS_KEYWORD] is, so the public port's documents leave it out too.
+ * The schema keyword saying which names Wow's JSON passes over in an object of the JVM class without telling:
+ * `unlisted`, those the class does not list (`@JsonIncludeProperties`), or `unknown`, those it has no property of
+ * (`@JsonIgnoreProperties(ignoreUnknown = true)`), which only a command's reader does. A build asks it of the baseline,
+ * to tell which fields a node of the release before leaves out without knowing. The service's internals as
+ * [CLASS_KEYWORD] is, so the public port's documents leave it out too.
  */
 @InternalWowApi
-const val LISTED_KEYWORD: String = "x-wow-json-include-properties"
+const val PASSES_OVER_KEYWORD: String = "x-wow-passes-over"
 
 /**
  * What to do about two classes of a context whose schemas would have one key of `$defs`, which a module's build and the
@@ -54,15 +56,15 @@ fun schemaClassName(ref: String, defs: Map<String, Any?>): String? =
     if (Manifest.isSchemaRef(ref)) classNameOf(Manifest.schemaKey(ref), defs) else null
 
 /**
- * This Manifest without what the schemas of its `$defs` say of the JVM classes, [CLASS_KEYWORD] and [LISTED_KEYWORD]:
- * what the public port serves.
+ * This Manifest without what the schemas of its `$defs` say of the JVM classes, [CLASS_KEYWORD] and
+ * [PASSES_OVER_KEYWORD]: what the public port serves.
  */
 @InternalWowApi
 fun Manifest.withoutClassNames(): Manifest =
     copyWith(defs = defs.mapValues { (_, schema) -> withoutClassNames(schema) })
 
 private fun withoutClassNames(node: Any?): Any? = when (node) {
-    is Map<*, *> -> node.filterKeys { it != CLASS_KEYWORD && it != LISTED_KEYWORD }
+    is Map<*, *> -> node.filterKeys { it != CLASS_KEYWORD && it != PASSES_OVER_KEYWORD }
         .mapValues { (_, value) -> withoutClassNames(value) }
     is List<*> -> node.map(::withoutClassNames)
     else -> node

@@ -120,7 +120,7 @@
           "required": ["aggregate"],
           "additionalProperties": false
         },
-        "x-wow-json-include-properties": { "const": true },
+        "x-wow-passes-over": { "enum": ["unlisted", "unknown"] },
         "x-wow-alias": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
         "x-wow-text": { "type": "object", "maxProperties": 0 },
         "x-wow-index": {

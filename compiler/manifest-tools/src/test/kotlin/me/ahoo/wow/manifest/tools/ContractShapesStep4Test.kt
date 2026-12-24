@@ -63,6 +63,7 @@ import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.util.StdConverter
 
 // Fixtures for D504 Step 4 (#7850, #7959, #7862 item 7, #7812).
 
@@ -184,7 +185,7 @@ class S4CustomReadAnyGetter(val id: String) {
     fun extra(): Map<String, Int> = emptyMap()
 }
 
-// #10399: a property that lists what is read of the class it holds, itself, in a container or as a subtype.
+// #10399: a property that passes over what the class it holds does not know, itself, in a container or as a subtype.
 class S4Line(val sku: String)
 
 class S4ListsLine(@field:JsonIncludeProperties("sku") val line: S4Line?)
@@ -200,6 +201,43 @@ sealed interface S4Payment
 class S4Cash(val amount: Int) : S4Payment
 
 class S4ListsPayment(@field:JsonIncludeProperties("amount") val payment: S4Payment)
+
+class S4IgnoresInLine(@field:JsonIgnoreProperties(ignoreUnknown = true) val line: S4Line)
+
+class S4IgnoresInLines(@get:JsonIgnoreProperties(ignoreUnknown = true) val lines: List<S4Line>)
+
+@JsonDeserialize(converter = S4LineConverter::class)
+class S4ConvertedLine(val sku: String)
+
+class S4LineConverter : StdConverter<S4Line, S4ConvertedLine>() {
+    override fun convert(value: S4Line): S4ConvertedLine = S4ConvertedLine(value.sku)
+}
+
+class S4ListsConvertedLine(@field:JsonIncludeProperties("sku") val line: S4ConvertedLine)
+
+@JsonDeserialize(using = S4LineReader::class)
+class S4OwnReadLine(val sku: String)
+
+class S4LineReader : ValueDeserializer<S4OwnReadLine>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4OwnReadLine =
+        S4OwnReadLine(p.readValueAsTree<JsonNode>()["sku"].stringValue())
+}
+
+class S4ListsOwnReadLine(@field:JsonIncludeProperties("sku") val line: S4OwnReadLine)
+
+// The same marks where nothing reads the value: on a computed property, and in a class only one holds.
+class S4ListsComputed(val sku: String) {
+    @get:JsonIncludeProperties("sku")
+    val line: S4Line get() = S4Line(sku)
+
+    @get:JsonIgnoreProperties(ignoreUnknown = true)
+    val lines: List<S4Line> get() = listOf(line)
+    val held: S4ListsLine get() = S4ListsLine(line)
+}
+
+class S4ListsBoth(val stored: S4ListsLine) {
+    val computed: S4ListsLine get() = stored
+}
 
 // D504 Q1/Q2 shapes: view, filter, managed/back reference, query-protocol CUSTOM exemption.
 class S4ViewMarker
@@ -372,12 +410,14 @@ class ContractShapesStep4Test {
 
     /** Each builds without the check, which leaves a field a later release adds there unread and untold (#10399). */
     @Test
-    fun `refuses a property that lists what is read of the class it holds, but in a response, which nothing reads`() {
+    fun `refuses a property that passes over what the class it holds does not know, where a node reads it`() {
         mapOf(
             S4ListsLine::class.java to "line (${S4Line::class.java.name})",
             S4ListsLines::class.java to "lines[] (${S4Line::class.java.name})",
             S4ListsNamedLines::class.java to "lines{} (${S4Line::class.java.name})",
             S4ListsPayment::class.java to "payment<S4Cash> (${S4Cash::class.java.name})",
+            S4ListsBoth::class.java to "stored.line (${S4Line::class.java.name})",
+            S4ListsConvertedLine::class.java to "line (${S4ConvertedLine::class.java.name})",
         ).forEach { (type, place) ->
             listOf(
                 { complete(state = type) },
@@ -385,10 +425,20 @@ class ContractShapesStep4Test {
                 { complete(command = type) },
             ).forEach { build ->
                 assertThrows<IllegalStateException> { build() }.message.orEmpty().assert()
-                    .contains("${type.name}.$place: the property that holds it lists what is read of it")
-                    .contains("take a property's @JsonIncludeProperties to the class it holds")
+                    .contains("Properties that pass over what the class they hold does not know: ${type.name}.$place. ")
             }
             complete(response = type)
+        }
+        // Only a command's reader takes this mark.
+        val ignoring = mapOf(S4IgnoresInLine::class.java to "line", S4IgnoresInLines::class.java to "lines[]")
+        ignoring.forEach { (type, place) ->
+            assertThrows<IllegalStateException> { complete(command = type) }.message.orEmpty().assert()
+                .contains("${type.name}.$place (${S4Line::class.java.name})")
+            complete(state = type, event = type, response = type)
+        }
+        // Nothing reads the value, or a reader of the application's own does, which no mark reaches.
+        listOf(S4ListsComputed::class.java, S4ListsOwnReadLine::class.java).forEach {
+            complete(state = it, event = it, command = it)
         }
     }
 

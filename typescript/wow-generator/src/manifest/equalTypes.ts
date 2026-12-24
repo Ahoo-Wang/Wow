@@ -24,7 +24,7 @@ import { packagesOf, qualifiedName } from './typeNames';
 /** The keywords that tell of the class a definition is written from, which a public port's document leaves out. */
 const CLASS_KEYWORDS: ReadonlySet<string> = new Set([
   'x-wow-class',
-  'x-wow-json-include-properties',
+  'x-wow-passes-over',
 ]);
 
 /** The keyword a definition describes itself by, a command's as its aggregate's entry does. */

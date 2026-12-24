@@ -78,7 +78,7 @@ const BOUNDS = [
 
 /**
  * What a value is, not which values are: the query engine's words, a default
- * and that its class lists the properties it reads.
+ * and which names its class passes over.
  */
 const ANNOTATIONS = [
   'default',
@@ -87,9 +87,9 @@ const ANNOTATIONS = [
   'x-wow-decimal',
   'x-wow-duration',
   'x-wow-index',
-  'x-wow-json-include-properties',
   'x-wow-mask',
   'x-wow-money',
+  'x-wow-passes-over',
   'x-wow-reference',
   'x-wow-sensitive',
   'x-wow-temporal',
