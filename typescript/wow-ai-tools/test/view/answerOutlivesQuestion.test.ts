@@ -23,6 +23,7 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import {
   MemoryViewStore,
@@ -61,7 +62,10 @@ const pii = { level: 'pii', comparable: true } as const;
 const options = (label: string) => [{ value: 'A', label }];
 
 /** Orders whose `buyer`, `born`, `tax` and, by its name, `secretTier` are withheld. */
-function definition(config: DataViewConfig): DataViewDefinition {
+function definition(
+  config: DataViewConfig,
+  unit: object = {},
+): DataViewDefinition {
   const base = ordersDefinition();
   const terms = (field: string) => ({
     field,
@@ -86,7 +90,7 @@ function definition(config: DataViewConfig): DataViewDefinition {
               }
             : field,
         ),
-      { name: 'unit', label: 'Unit', kind: 'string' },
+      { name: 'unit', label: 'Unit', kind: 'string', ...unit },
       {
         name: 'status',
         label: 'Status',
@@ -134,13 +138,17 @@ const LEFT = [
 ] as const;
 
 /** The view of `config`, answered by `first`, and the tools over it. */
-async function answered(config: DataViewConfig, first: Partial<ViewSource>) {
+async function answered(
+  config: DataViewConfig,
+  first: Partial<ViewSource>,
+  unit?: object,
+) {
   let now = testSource(first);
   const engine = new ViewEngine({
     environment: testEnvironment().environment,
     resources: [
       {
-        definition: definition(config),
+        definition: definition(config, unit),
         source: testSource({
           paged: ((...asked) => now.paged(...asked)) as ViewSource['paged'],
           aggregate: ((...asked) =>
@@ -317,37 +325,60 @@ describe('an analysis answer is masked by the question it ran as', () => {
     }
   });
 
+  const total = {
+    alias: 'total',
+    type: AggregationMetricType.NUMERIC,
+    function: AggregationFunction.SUM,
+    expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+  };
+  const sums = {
+    ...terms('warehouse'),
+    metrics: [total],
+    chart: {
+      type: 'bar',
+      cartesian: { x: 'g', series: [{ metric: 'total' }] },
+    },
+  };
+  const SUMMED = {
+    g: 'CN',
+    total: 1,
+    total__currency: 'CNY',
+    total__currencies: 1,
+    total__currencyMissing: 0,
+  };
+
   it('and keeps the currency of its amounts in a file', async () => {
-    const sums = {
-      ...terms('warehouse'),
-      metrics: [
-        {
-          alias: 'total',
-          type: AggregationMetricType.NUMERIC,
-          function: AggregationFunction.SUM,
-          expression: {
-            type: AggregationExpressionType.FIELD,
-            field: 'amount',
-          },
-        },
-      ],
-      chart: {
-        type: 'bar',
-        cartesian: { x: 'g', series: [{ metric: 'total' }] },
+    const { ask, told } = await answered(asked(sums), rowsOf(SUMMED));
+    const { preview } = await told();
+    expect(JSON.stringify(preview)).toMatch(/CN¥|CNY/);
+    for (const [status, source] of LEFT) {
+      await ask(
+        { ...terms('warehouse', 'w'), metrics: analysisConfig().metrics },
+        status,
+        source,
+      );
+      expect((await told()).preview).toEqual(preview);
+    }
+  });
+
+  it('and names no withheld currency, nor what a metric is held to', async () => {
+    const ofBuyer = {
+      alias: 'hers',
+      type: AggregationMetricType.COUNT,
+      filter: {
+        op: 'and',
+        children: [
+          { field: 'buyer', operator: FilterOperator.IN, value: ['A'] },
+        ],
       },
     };
     const { ask, told } = await answered(
-      asked(sums),
-      rowsOf({
-        g: 'CN',
-        total: 1,
-        total__currency: 'CNY',
-        total__currencies: 1,
-        total__currencyMissing: 0,
-      }),
+      asked({ ...sums, metrics: [total, ofBuyer] }),
+      rowsOf({ ...SUMMED, hers: 1 }),
+      { sensitivity: pii },
     );
     const { preview } = await told();
-    expect(JSON.stringify(preview)).toMatch(/CN¥|CNY/);
+    expect(JSON.stringify(preview)).not.toMatch(/CN¥|CNY|Ada/);
     for (const [status, source] of LEFT) {
       await ask(
         { ...terms('warehouse', 'w'), metrics: analysisConfig().metrics },
@@ -468,7 +499,10 @@ describe('a kanban over a withheld lane field stays closed', () => {
       ] as readonly ToolJsonObject[])
         expect(
           await call('view_query', { targetId: 'view', record }),
-        ).toMatchObject({ code: 'forbidden' });
+        ).toMatchObject({
+          code: 'forbidden',
+          hint: expect.stringContaining('view_query(refresh: true)'),
+        });
       expect(await call('view_query', { targetId: 'view' })).toMatchObject({
         rowCount: 0,
       });

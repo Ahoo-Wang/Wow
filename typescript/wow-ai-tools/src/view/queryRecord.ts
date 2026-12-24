@@ -28,7 +28,11 @@ import {
   withRootSearch,
 } from '@ahoo-wang/wow-view-engine/spi';
 import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
-import { isClosedKanban, isSensitiveKanban } from './inspectRecord.js';
+import {
+  isClosedKanban,
+  isSensitiveKanban,
+  LEFT_KANBAN_HINT,
+} from './inspectRecord.js';
 import type { RecordSurfaceBinding } from './types.js';
 import {
   buildNextFilterWithWarnings,
@@ -106,7 +110,7 @@ function closedKanbanError(): ToolJsonObject {
     'forbidden',
     'This record view is, or would be, a kanban over a sensitive lane field; the tools neither lay one out nor read its lanes.',
     {
-      hint: 'Use a table or card layout, or a lane field that is not sensitive; or ask the user to use the kanban in the interface.',
+      hint: `Use a table or card layout, or a lane field that is not sensitive; or ask the user to use the kanban in the interface. ${LEFT_KANBAN_HINT}`,
     },
   );
 }
