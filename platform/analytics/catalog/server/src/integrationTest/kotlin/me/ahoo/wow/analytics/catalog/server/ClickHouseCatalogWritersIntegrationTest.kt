@@ -67,7 +67,7 @@ class ClickHouseCatalogWritersIntegrationTest {
                 "`access` LowCardinality(String), `declared_paths` Array(String), " +
                 "`access_attributes` Array(Tuple(name String, type String, multiple Bool)), " +
                 "`access_policy_mode` LowCardinality(String), `access_policy_digest` String, " +
-                "`access_policy_rule` String, " +
+                "`access_policy_rule` String, `path_types` String, " +
                 "`written_at` DateTime64(3, 'UTC') DEFAULT now64(3), `writer` String MATERIALIZED currentUser()) " +
                 "ENGINE = ReplacingMergeTree(written_at) ORDER BY ($key)",
         )

@@ -188,13 +188,13 @@ class DatasetJoinKeySubPathTest {
         val sql = compiled.artifact.select
         sql.assert().contains(
             "ON `po`.`tenant_id` = `sup`.`tenant_id` AND " +
-                "JSONExtractString(`po`.`state`, 'supplierBusinessPartner', 'id') = `sup`.`aggregate_id` AND " +
-                "JSONExtractString(`po`.`state`, 'supplierBusinessPartner', 'code') = " +
-                "JSONExtractString(`sup`.`state`, 'profile', 'code')",
+                "nullIf(JSONExtractString(`po`.`state`, 'supplierBusinessPartner', 'id'), '') = `sup`.`aggregate_id` AND " +
+                "nullIf(JSONExtractString(`po`.`state`, 'supplierBusinessPartner', 'code'), '') = " +
+                "nullIf(JSONExtractString(`sup`.`state`, 'profile', 'code'), '')",
         )
         sql.assert().contains(
             "ON `po`.`tenant_id` = `inv`.`tenant_id` AND " +
-                "`po`.`aggregate_id` = JSONExtractString(`inv`.`state`, 'purchaseOrder', 'id')",
+                "`po`.`aggregate_id` = nullIf(JSONExtractString(`inv`.`state`, 'purchaseOrder', 'id'), '')",
         )
         // Each FINAL subquery selects `state` because its join key reads a sub-path inside `state`.
         val db = FakeCatalog.DATABASE
@@ -254,7 +254,7 @@ class DatasetJoinKeySubPathTest {
             1,
         ) as DatasetCompilation.Compiled
         quotedCompiled.artifact.select.assert().contains(
-            "JSONExtractString(`po`.`state`, 'supplier\\'s key', 'id') = `sup`.`aggregate_id`",
+            "nullIf(JSONExtractString(`po`.`state`, 'supplier\\'s key', 'id'), '') = `sup`.`aggregate_id`",
         )
     }
 
@@ -478,7 +478,9 @@ class DatasetJoinKeySubPathTest {
             ),
         )
         val compiled = DatasetCompiler.compile(valid, sources, "erp", "po_item_sup", 1) as DatasetCompilation.Compiled
-        compiled.artifact.select.assert().contains("JSONExtractString(`item`, 'supplier', 'id') = `sup`.`aggregate_id`")
+        compiled.artifact.select.assert().contains(
+            "nullIf(JSONExtractString(`item`, 'supplier', 'id'), '') = `sup`.`aggregate_id`",
+        )
 
         val undeclared = valid.copy(
             joins = listOf(

@@ -104,7 +104,9 @@ object DatasetCompiler {
         approvedOnly: Boolean = false,
     ): DatasetCompilation = when (val bound = DatasetBinder.bind(definition, sources, approvedOnly)) {
         is DatasetBinder.Result.Invalid -> {
-            val columns = sources.flatMap { (id, state) -> columnsOf(id, state) }
+            val columns = sources.flatMap { (id, state) ->
+                columnsOf(id, state) + DatasetJsonExtraction.allDeclaredPathColumnsOf(id, state)
+            }
             DatasetCompilation.Invalid(bound.problems, bound.absent, columns)
         }
 
@@ -145,7 +147,7 @@ object DatasetCompiler {
                     name = column.name,
                     title = column.title,
                     sensitivity = column.sensitivity,
-                    inputs = column.expression.refs().map { inputOf(it, dataset) }.distinct(),
+                    inputs = column.expression.refs().flatMap { DatasetJsonExtraction.inputsOf(it, dataset) }.distinct(),
                     computed = column.computed,
                     reference = column.reference,
                     description = column.description,
@@ -162,8 +164,10 @@ object DatasetCompiler {
             accessSources = accessSources,
             description = dataset.description,
             metrics = dataset.metrics,
-            sourceColumns = dataset.sources.flatMap { columnsOf(it.id, it.state, read.getValue(it.alias)::contains) }
-                .distinct().sortedBy { it.name },
+            sourceColumns = (
+                dataset.sources.flatMap { columnsOf(it.id, it.state, read.getValue(it.alias)::contains) } +
+                    DatasetJsonExtraction.typedSourceColumnsOf(dataset)
+                ).distinct().sortedBy { it.name },
         )
     }
 
@@ -196,28 +200,9 @@ object DatasetCompiler {
             append("\nFROM ").append(source(dataset.subject))
             appendUnnestsFor(dataset.subject.alias)
             dataset.joins.forEach { join ->
-                append('\n').append(if (join.kind == DatasetJoinKind.LEFT) "LEFT JOIN " else "INNER JOIN ")
-                val rollup = rollupsByAlias[join.source.alias]
-                if (rollup != null) {
-                    append(
-                        DatasetCompilerSql.rollupSource(
-                            rollup = rollup,
-                            read = read[rollup.alias].orEmpty(),
-                            access = accessByAlias[rollup.alias],
-                            sourceSql = ::source,
-                            exprSql = ::expression,
-                        ),
-                    )
-                } else {
-                    append(source(join.source))
-                }
-                append(" ON ")
-                append(
-                    join.on.joinToString(" AND ") { (left, right) ->
-                        "${expression(left, dataset)} = ${expression(right, dataset)}"
-                    },
-                )
+                appendJoin(join, dataset, rollupsByAlias, accessByAlias, read, emittedUnnests)
                 appendUnnestsFor(join.source.alias)
+                join.preUnnested.forEach { appendUnnestsFor(it) }
             }
             if (dataset.filters.isNotEmpty()) {
                 append("\nWHERE ").append(dataset.filters.joinToString(" AND ") { "(${expression(it, dataset)})" })
@@ -226,6 +211,54 @@ object DatasetCompiler {
                 append("\nSETTINGS join_use_nulls = 1")
             }
         }
+    }
+
+    @Suppress("LongParameterList")
+    private fun StringBuilder.appendJoin(
+        join: BoundJoin,
+        dataset: BoundDataset,
+        rollupsByAlias: Map<String, BoundRollup>,
+        accessByAlias: Map<String, PublishedDatasetAccessSource>,
+        read: Map<String, List<String>>,
+        emittedUnnests: MutableSet<String>,
+    ) {
+        append('\n').append(if (join.kind == DatasetJoinKind.LEFT) "LEFT JOIN " else "INNER JOIN ")
+        val rollup = rollupsByAlias[join.source.alias]
+        when {
+            rollup != null -> append(
+                DatasetCompilerSql.rollupSource(
+                    rollup = rollup,
+                    read = read[rollup.alias].orEmpty(),
+                    access = accessByAlias[rollup.alias],
+                    sourceSql = ::source,
+                    exprSql = ::expression,
+                ),
+            )
+
+            join.preUnnested.isNotEmpty() -> {
+                val (outerRead, projectedUnnests) =
+                    DatasetCompilerSql.preUnnestProjections(join, dataset, accessByAlias[join.source.alias])
+                append(
+                    DatasetCompilerSql.preUnnestSource(
+                        join = join,
+                        dataset = dataset,
+                        innerRead = read[join.source.alias].orEmpty(),
+                        outerRead = outerRead,
+                        projectedUnnests = projectedUnnests,
+                        sourceSql = ::source,
+                    ),
+                )
+                emittedUnnests += join.preUnnested
+            }
+
+            else -> append(source(join.source, read[join.source.alias].orEmpty()))
+        }
+        append(" ON ")
+        append(
+            join.on.joinToString(" AND ") { (left, right) ->
+                DatasetJsonExtraction.joinKeySql(left, right, dataset)
+            },
+        )
     }
 
     private class Scope(
@@ -258,31 +291,10 @@ object DatasetCompiler {
             columns,
             columns.mapNotNull { (name, ref) ->
                 DatasetLineage.of(ref, mapOf(subject.alias to subject), keepMask = true)?.let {
-                    DatasetField(name = name, sensitivity = it, inputs = listOf(inputOf(ref, dataset)))
+                    DatasetField(name = name, sensitivity = it, inputs = DatasetJsonExtraction.inputsOf(ref, dataset))
                 }
             },
         )
-    }
-
-    /** [ref]'s value as the lineage names it: `<source id>/<column>[.<path>]`. */
-    private fun inputOf(ref: DatasetExpression.Ref, dataset: BoundDataset): String {
-        val unnest = dataset.unnestsByAlias[ref.alias]
-        if (unnest != null) {
-            val expanded = unnest.expand(ref)
-            val id = dataset.sources.first { it.alias == expanded.alias }.id
-            return "$id/${(listOf(expanded.column) + expanded.path).joinToString(".")}"
-        }
-        val rollup = dataset.rollupsByAlias[ref.alias]
-        if (rollup != null) {
-            val underlying = rollup.keyByName(ref.column)?.ref ?: rollup.metricByName(ref.column)?.ref
-            return if (underlying != null) {
-                "${rollup.source.id}/${(listOf(underlying.column) + underlying.path).joinToString(".")}"
-            } else {
-                "${rollup.source.id}/*"
-            }
-        }
-        val id = dataset.sources.first { it.alias == ref.alias }.id
-        return "$id/${(listOf(ref.column) + ref.path).joinToString(".")}"
     }
 
     /**
@@ -401,27 +413,9 @@ object DatasetCompiler {
         }
     }
 
-    private fun ref(ref: DatasetExpression.Ref): String = "${quote(ref.alias)}.${quote(ref.column)}"
-
     @Suppress("CyclomaticComplexMethod") // One branch per kind of expression.
     private fun expression(expression: DatasetExpression, dataset: BoundDataset): String = when (expression) {
-        is DatasetExpression.Ref -> {
-            val unnest = dataset.unnestsByAlias[expression.alias]
-            when {
-                unnest != null -> {
-                    val keys = (listOf(expression.column) + expression.path).joinToString(", ") { literal(it) }
-                    "JSONExtractString(${quote(expression.alias)}, $keys)"
-                }
-
-                expression.path.isEmpty() -> ref(expression)
-
-                DatasetValueTypes.isJson(DatasetValueTypes.of(expression.alias, expression.column, dataset)) ->
-                    (listOf(ref(expression)) + expression.path.map(::quote)).joinToString(".")
-
-                else ->
-                    "JSONExtractString(${ref(expression)}, ${expression.path.joinToString(", ") { literal(it) }})"
-            }
-        }
+        is DatasetExpression.Ref -> DatasetJsonExtraction.refSql(expression, dataset)
 
         is DatasetExpression.Literal -> when (expression.kind) {
             DatasetExpression.Literal.Kind.STRING -> literal(expression.text)
@@ -571,6 +565,7 @@ object DatasetCompiler {
             }
             return "match(${arguments[0]}, ${literal(anchored)})"
         }
+        DatasetJsonExtraction.jsonLengthSql(call, dataset)?.let { return it }
         return when (call.function) {
             "contains" -> "(position(${arguments.joinToString(", ")}) > 0)"
             "startsWith" -> "startsWith(${arguments.joinToString(", ")})"

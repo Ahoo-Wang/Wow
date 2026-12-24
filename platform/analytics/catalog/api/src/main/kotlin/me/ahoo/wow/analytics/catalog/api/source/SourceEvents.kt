@@ -104,6 +104,7 @@ data class WowEnrichmentAdopted(
     val supersededFingerprints: List<String> = emptyList(),
     val tableReadMode: TableReadMode? = null,
     val tableReadProblem: String? = null,
+    val pathTypes: List<SourcePathType> = emptyList(),
 )
 
 /**

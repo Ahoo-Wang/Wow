@@ -62,8 +62,8 @@ object SensitiveSchemas {
     internal const val ITEMS = "items"
     internal const val PREFIX_ITEMS = "prefixItems"
     internal const val ADDITIONAL = "additionalProperties"
-    internal val ALTERNATIVES = listOf("anyOf", "oneOf")
-    internal val SCALARS = setOf("string", "integer", "number", "boolean")
+    val ALTERNATIVES: List<String> = listOf("anyOf", "oneOf")
+    val SCALARS: Set<String> = setOf("string", "integer", "number", "boolean")
 
     /**
      * The keywords of the one schema a value holds others of, an array's items and a map's values, each with the mark
@@ -309,7 +309,7 @@ object SensitiveSchemas {
      * Whether [node] is a null alternative by its `type`: `null`, or a list that names `null` alone. The one predicate
      * the mark's resolution and the build's walk of unions ask; a null reached by a `$ref` or an `allOf` is not told.
      */
-    internal fun isNullAlternative(node: Any?): Boolean = when (val type = (node as? Map<*, *>)?.get("type")) {
+    fun isNullAlternative(node: Any?): Boolean = when (val type = (node as? Map<*, *>)?.get("type")) {
         "null" -> true
         is List<*> -> type.isNotEmpty() && type.all { it == "null" }
         else -> false
@@ -450,7 +450,7 @@ object SensitiveSchemas {
 
     internal fun Map<*, *>.list(key: String): List<*> = this[key] as? List<*> ?: emptyList<Any?>()
 
-    internal fun refKey(schema: Map<*, *>): String? =
+    fun refKey(schema: Map<*, *>): String? =
         (schema[REF] as? String)?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
 
     /** What a schema's values are, as far as masking tells them apart. */

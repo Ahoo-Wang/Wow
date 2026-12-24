@@ -66,17 +66,21 @@ data class DatasetRollupKey(
 
 /**
  * One aggregated output column [name] of a [DatasetRollup], computing [function] over optional [from]
- * (`<rollupAlias>.<column>[.<path>]`). [DatasetRollupFunction.COUNT] may omit [from] to count all rows.
+ * (`<alias>.<column>[.<path>]`) or scalar [expression]. [DatasetRollupFunction.COUNT] may omit both to count all rows;
+ * other functions set exactly one of [from] or [expression].
  */
 data class DatasetRollupMetric(
     val name: String,
     val function: DatasetRollupFunction,
     val from: String? = null,
+    val expression: String? = null,
 )
 
 /**
- * Pre-aggregates a 1:N source [sourceId] under [alias] (`SELECT groupBy..., metrics... FROM source [WHERE ...] GROUP BY ...`)
- * before joining onto the primary table so 1:N relationships do not fan out primary-table metrics.
+ * Pre-aggregates a 1:N source [sourceId] under [alias] (`SELECT groupBy..., metrics... FROM source [ARRAY JOIN ...]
+ * [WHERE ...] GROUP BY ...`) before joining onto the primary table so 1:N relationships do not fan out primary-table
+ * metrics. Optional [unnests] expand JSON arrays inside the rollup with inner `ARRAY JOIN` so empty arrays do not
+ * create empty groups.
  */
 data class DatasetRollup(
     val alias: String,
@@ -84,6 +88,7 @@ data class DatasetRollup(
     val groupBy: List<DatasetRollupKey>,
     val metrics: List<DatasetRollupMetric>,
     val filters: List<String> = emptyList(),
+    val unnests: List<DatasetUnnest> = emptyList(),
 )
 
 /** One declared enumeration value on a dataset column, with an optional human-readable [description]. */

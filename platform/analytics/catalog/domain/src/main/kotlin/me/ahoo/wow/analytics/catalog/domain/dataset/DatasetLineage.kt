@@ -167,16 +167,14 @@ internal object DatasetLineage {
             when {
                 unnest != null -> marks(aliases.getValue(unnest.rootSourceAlias).state, unnest.expand(ref))
                 rollup != null -> {
-                    val keyRef = rollup.keyByName(ref.column)?.ref
-                    val metricRef = rollup.metricByName(ref.column)?.ref
-                    val underlying = keyRef ?: metricRef
-                    if (underlying != null) {
-                        marks(
-                            rollup.source.state,
-                            underlying
-                        ).map { (whole, mark) -> (whole && keyRef != null) to mark }
-                    } else {
-                        emptyList()
+                    val key = rollup.keyByName(ref.column)
+                    val metric = rollup.metricByName(ref.column)
+                    when {
+                        key != null -> marks(rollup.source.state, key.expandedRef)
+                        metric != null -> metric.expandedRefs.flatMap { underlying ->
+                            marks(rollup.source.state, underlying).map { (_, mark) -> false to mark }
+                        }
+                        else -> emptyList()
                     }
                 }
                 else -> marks(aliases.getValue(ref.alias).state, ref)
@@ -236,7 +234,7 @@ internal object DatasetLineage {
         }
 
     /** Whether [path] is the one [ref] reads, a `{key}` in it matching any segment. */
-    private fun names(path: String, ref: DatasetExpression.Ref): Boolean =
+    internal fun names(path: String, ref: DatasetExpression.Ref): Boolean =
         below(ref.column, path)?.let { it.size == ref.path.size && matches(it, ref.path) } == true
 
     /**
