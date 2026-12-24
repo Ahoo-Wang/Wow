@@ -73,7 +73,10 @@ export interface ViewInstance {
   stored?: true;
 }
 
-/** Revision of a system view that ships with the definition. */
+/**
+ * Revision of a system view that ships with the definition.
+ * @experimental
+ */
 export const CODE_REVISION = 'code';
 
 /**

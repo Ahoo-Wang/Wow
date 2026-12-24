@@ -31,7 +31,10 @@ export type PlacedKind = 'store' | 'export';
 /** What a reporter for one kind is told beside the operation. */
 type PlaceOf<K extends PlacedKind> = Omit<ViewErrorContexts[K], 'operation'>;
 
-/** A query whose failure a query reporter tells; `labels` says its remote. */
+/**
+ * A query whose failure a query reporter tells; `labels` says its remote.
+ * @experimental
+ */
 export type QueryReadOperation = Exclude<QueryOperation, 'labels'>;
 
 /**
@@ -125,6 +128,7 @@ function placedEvent<K extends PlacedKind>(
  * (`context.violation`), so it waits for the body. The read is the
  * one the Issue on screen reads too (`sourceFailure` reads a failure once),
  * and the promise it returns never rejects.
+ * @experimental
  */
 export type QueryFailureReporter = (
   operation: QueryReadOperation,

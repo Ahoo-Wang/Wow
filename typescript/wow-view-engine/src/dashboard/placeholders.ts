@@ -17,5 +17,8 @@
  * renames, and nothing outside the kernel reads.
  */
 
-/** `{{ name }}`, spaces inside the braces allowed; the name has none. */
+/**
+ * `{{ name }}`, spaces inside the braces allowed; the name has none.
+ * @experimental
+ */
 export const URL_PLACEHOLDER = /\{\{\s*([^{}\s]+)\s*\}\}/g;

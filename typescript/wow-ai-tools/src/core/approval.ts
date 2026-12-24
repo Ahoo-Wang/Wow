@@ -69,6 +69,7 @@ export function localizeTools(
 /**
  * Structured telemetry event emitted by {@link runWowToolWithApproval} on every
  * execution, refusal, cancellation, or thrown error exit path.
+ * @experimental
  */
 export interface WowToolObservation {
   /** Unique name of the invoked tool (`tool.name`). */
@@ -89,11 +90,13 @@ export interface WowToolObservation {
  * Callback invoked by {@link runWowToolWithApproval} once per tool invocation
  * with a structured {@link WowToolObservation}. Exceptions thrown by the
  * observer are caught and ignored so telemetry never disrupts tool execution.
+ * @experimental
  */
 export type WowToolObserver = (event: WowToolObservation) => void;
 
 /**
  * Context passed to {@link ToolApprovalPolicy.requestApproval} when user confirmation is required.
+ * @experimental
  */
 export interface ToolApprovalRequest<
   Args extends ToolJsonObject = ToolJsonObject,
@@ -112,6 +115,7 @@ export interface ToolApprovalRequest<
 
 /**
  * Policy options governing {@link runWowToolWithApproval}.
+ * @experimental
  */
 export interface ToolApprovalPolicy<
   Args extends ToolJsonObject = ToolJsonObject,
@@ -135,6 +139,7 @@ export interface ToolApprovalPolicy<
 
 /**
  * Discriminated outcome returned by {@link runWowToolWithApproval}.
+ * @experimental
  */
 export type ToolApprovalRunResult =
   | {
@@ -268,6 +273,7 @@ export function safeObserve(
  *
  * Precedence: `prompt.risk` > `prompt.tone === 'danger'` (`'destructive'`) > `tool.risk` >
  * `tool.confirm === 'user' || tool.safety === 'write'` (`'confirm'`) > `'safe'`.
+ * @experimental
  */
 export function resolveToolRisk(
   tool: Pick<WowTool, 'safety' | 'confirm' | 'risk'>,
@@ -284,6 +290,7 @@ export function resolveToolRisk(
  * Whether a call waits for approval: a tool that declares `confirm: 'user'`,
  * and any that writes or carries a risk, whatever it declares, so a write
  * that forgot to say so is not run unasked.
+ * @experimental
  */
 export function asksForApproval(
   tool: Pick<WowTool, 'safety' | 'confirm' | 'risk'>,
@@ -301,6 +308,7 @@ export function asksForApproval(
  * Execution order: `hostGate` -> `tool.precheck` -> `tool.confirmation` -> mode-vs-risk gate -> `tool.execute`.
  * For tools declaring `confirm: 'user'`, and any that writes or carries a risk, `tool.confirmation()` always runs even in `'auto'` and `'turbo'` modes
  * so anti-TOCTOU snapshots and dynamic risk checks are preserved, and `confirmedAt` is stamped on approval or auto-approval.
+ * @experimental
  */
 export async function runWowToolWithApproval<
   Args extends ToolJsonObject = ToolJsonObject,

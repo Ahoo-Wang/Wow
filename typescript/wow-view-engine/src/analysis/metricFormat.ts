@@ -382,6 +382,7 @@ export function readsAsItsField(metric: AnalysisMetric): boolean {
  * — the table, its totals row, a card's headline. `fields` is the analysis
  * scope's (`analysisScope(...).fields`), which is how an element field is
  * found under its path.
+ * @experimental
  */
 export function momentMetrics(
   metrics: readonly AnalysisMetric[],

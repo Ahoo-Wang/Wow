@@ -19,7 +19,10 @@ import type {
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { useTaggedResource } from '../internal/useTaggedResource.js';
 
-/** Options for {@link useQueryDescriptor}. */
+/**
+ * Options for {@link useQueryDescriptor}.
+ * @experimental
+ */
 export interface UseQueryDescriptorOptions {
   /** Whether to fetch on mount and when `client` changes; `true` by default. */
   readonly enabled?: boolean;
@@ -32,6 +35,7 @@ export interface UseQueryDescriptorOptions {
  *
  * @typeParam R - The query model's record type.
  * @typeParam FIELDS - The query model's field paths.
+ * @experimental
  */
 export interface UseQueryDescriptorReturn<
   R = Record<string, unknown>,
@@ -63,6 +67,7 @@ export interface UseQueryDescriptorReturn<
  *
  * @param client - The {@link QueryModelClient} to describe, or `null`/`undefined` to stay idle
  * @param options - Optional enable flag and request options
+ * @experimental
  */
 export function useQueryDescriptor<
   R = Record<string, unknown>,

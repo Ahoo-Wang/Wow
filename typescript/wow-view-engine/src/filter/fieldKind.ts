@@ -315,7 +315,10 @@ export function withFieldKinds(
   return merged;
 }
 
-/** Operators a field actually offers: its own list narrows its kind's. */
+/**
+ * Operators a field actually offers: its own list narrows its kind's.
+ * @experimental
+ */
 export function operatorsOf(
   field: FieldDefinition,
   kind: FieldKind,
@@ -357,7 +360,10 @@ export function writeValue<T>(value: T): FilterValue {
  * those are by describing their editor as `none`, which is a better answer
  * than a list here could be, because a custom kind gets it right too.
  */
-/** Reports whether a filter leaf value is effectively blank. */
+/**
+ * Reports whether a filter leaf value is effectively blank.
+ * @experimental
+ */
 export function isBlankLeafValue(
   value: unknown,
   operator: FilterOperatorName,

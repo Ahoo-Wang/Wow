@@ -18,7 +18,10 @@
 import type { RecordKey } from '@ahoo-wang/wow-view-engine';
 import type { ToolJsonValue } from '../core/contract.js';
 
-/** Outcome returned by `WorkbenchActionProvider.runAction`. */
+/**
+ * Outcome returned by `WorkbenchActionProvider.runAction`.
+ * @experimental
+ */
 export type WorkbenchActionRunResult =
   | {
       readonly ok: true;
@@ -50,7 +53,10 @@ export type WorkbenchActionRunResult =
       readonly message: string;
     };
 
-/** Structured outcome returned by `FormToolHandle.submit`. */
+/**
+ * Structured outcome returned by `FormToolHandle.submit`.
+ * @experimental
+ */
 export type FormSubmitResult =
   | {
       readonly ok: true;

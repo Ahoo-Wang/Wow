@@ -10,7 +10,7 @@ A dataset is a read-only table for analysis, declared over the service's warehou
 
 ## Declare a dataset
 
-A dataset is a JSON file named `<context>.<dataset>.json`, on the class path under `META-INF/wow/dataset/`. The eShop's ordering service declares its sales over the ClickHouse view of its orders:
+A dataset is a JSON file named `<context>.<dataset>.json`, on the class path under `META-INF/wow/dataset/`. The dataset file format is experimental in 10.0: a 10.x minor release may change its keys or structure. The eShop's ordering service declares its sales over the ClickHouse view of its orders:
 
 <!-- sample: examples/eshop/ordering/ordering-server/src/main/resources/META-INF/wow/dataset/eshop-ordering.sales.json -->
 

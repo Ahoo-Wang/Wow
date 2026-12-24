@@ -40,6 +40,7 @@ export interface NewFilter {
  * The board with one more filter, last on the bar, and its name — the first
  * `filter-n` not taken, by a filter or by the fixed scope — or `null` when the board holds as many as it may.
  * A new filter holds nothing, takes one value, and is wired to no panel yet.
+ * @experimental
  */
 export function addFilter(
   config: DashboardViewConfig,
@@ -76,6 +77,7 @@ const RETYPE_CLEARED = new Set([
   'multiple',
 ]);
 
+/** @experimental */
 export function retypeFilter(
   config: DashboardViewConfig,
   name: string,
@@ -102,7 +104,10 @@ export function retypeFilter(
   );
 }
 
-/** The board without a filter, and without every wire to it. */
+/**
+ * The board without a filter, and without every wire to it.
+ * @experimental
+ */
 export function removeFilter(
   config: DashboardViewConfig,
   name: string,

@@ -11,7 +11,10 @@
  * limitations under the License.
  */
 
-/** Dataset summary item optionally exposed by host context for catalog discovery. */
+/**
+ * Dataset summary item optionally exposed by host context for catalog discovery.
+ * @experimental
+ */
 export interface HostDatasetSummary {
   readonly id: string;
   readonly title: string;
@@ -19,7 +22,10 @@ export interface HostDatasetSummary {
   readonly description?: string;
 }
 
-/** The datasets a host serves, exposed by host context for catalog discovery. */
+/**
+ * The datasets a host serves, exposed by host context for catalog discovery.
+ * @experimental
+ */
 export interface HostDatasetList {
   readonly datasets: readonly HostDatasetSummary[];
   /** The services that gave no listing: datasets of theirs may exist. Absent when the list is whole. */

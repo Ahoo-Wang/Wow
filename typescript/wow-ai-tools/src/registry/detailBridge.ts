@@ -21,11 +21,15 @@ import type {
 } from '../view/types.js';
 import { useToolRegistry } from './context.js';
 
-/** Loading state reported by a host record detail drawer. */
+/**
+ * Loading state reported by a host record detail drawer.
+ * @experimental
+ */
 export type RecordDetailStatus = 'idle' | 'loading' | 'success' | 'error';
 
 /**
  * Snapshot reported by a custom host detail drawer into {@link useRecordDetailBridge}.
+ * @experimental
  */
 export interface RecordDetailReport {
   /** Optional close callback delegated to `RecordDetailBridge.close()`. */
@@ -40,11 +44,13 @@ export interface RecordDetailReport {
 
 /**
  * Callback returned by {@link useRecordDetailBridge} to synchronize host detail state.
+ * @experimental
  */
 export type ReportRecordDetail = (snapshot: RecordDetailReport) => void;
 
 /**
  * Live {@link RecordDetailBridge} paired with its stable {@link ReportRecordDetail} callback.
+ * @experimental
  */
 export interface RecordDetailBridgeHandle {
   /** Live bridge passed to `RecordSurfaceBinding.detail` or `useAttachSurfaceCapabilities`. */
@@ -55,6 +61,7 @@ export interface RecordDetailBridgeHandle {
 
 /**
  * Capabilities overlaid onto an existing record surface in {@link ViewToolRegistry}.
+ * @experimental
  */
 export interface SurfaceCapabilitiesOverlay {
   /** Host action provider exposed via `view_inspect(include: ['actions'])` and `view_run_action`. */
@@ -66,6 +73,7 @@ export interface SurfaceCapabilitiesOverlay {
 /**
  * Creates a live {@link RecordDetailBridge} and stable {@link ReportRecordDetail} callback
  * for synchronizing a custom host detail drawer with a record surface.
+ * @experimental
  */
 export function useRecordDetailBridge(
   openDetail: RecordDetailBridge['open'],
@@ -134,6 +142,7 @@ export function useRecordDetailBridge(
 /**
  * Synchronizes a custom host detail drawer's live state into a {@link ReportRecordDetail}
  * callback and automatically resets it to idle on unmount.
+ * @experimental
  */
 export function useReportRecordDetail(
   snapshot: RecordDetailReport | null,
@@ -290,6 +299,7 @@ function syncRecordCapabilities(
  * Declaratively attaches `detail` and/or `actionProvider` capabilities onto a registered
  * record surface in {@link ViewToolRegistry}, re-applying across surface updates and
  * cleanly detaching on unmount.
+ * @experimental
  */
 export function useAttachSurfaceCapabilities(
   targetId: string | null | undefined,

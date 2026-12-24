@@ -22,6 +22,7 @@ import type { QueryHookOptions, QueryHookReturn } from '../types.js';
  * @template R - One row of the page
  * @template FIELDS - The field names the query may use
  * @template Q - The query type: `PagedQuery` by default
+ * @experimental
  */
 export interface UsePagedQueryOptions<
   R,
@@ -36,6 +37,7 @@ export interface UsePagedQueryOptions<
  * @template R - One row of the page
  * @template FIELDS - The field names the query may use
  * @template Q - The query type: `PagedQuery` by default
+ * @experimental
  */
 export interface UsePagedQueryReturn<
   R,
@@ -82,6 +84,7 @@ export interface UsePagedQueryReturn<
  *   return <p>{result.list.length} of {result.total}</p>;
  * }
  * ```
+ * @experimental
  */
 export function usePagedQuery<R, FIELDS extends string = string>(
   options: UsePagedQueryOptions<R, FIELDS, PagedQuery<FIELDS>>,

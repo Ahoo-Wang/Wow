@@ -95,6 +95,7 @@ export function metricReferenceText(
  * A derived metric's text with every reference `metricReferenceText`
  * wrote in it replaced by what `word` makes of its summary, its name and
  * the condition it counts under, when it has one.
+ * @experimental
  */
 export function wordReferences(
   text: string,

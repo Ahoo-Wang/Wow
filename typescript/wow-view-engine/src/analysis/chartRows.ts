@@ -283,6 +283,7 @@ export function readWith(rows: readonly RecordData[], read: RowReader): void {
  * a group key, a null the projection wrote, a metric that does not add — is
  * the value the row holds. A row no projection read (a view built by hand)
  * is read as it is.
+ * @experimental
  */
 export function analysisCellValue(row: RecordData, alias: string): unknown {
   const value = row[alias];

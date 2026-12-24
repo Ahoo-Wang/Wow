@@ -103,7 +103,10 @@ export const DEFAULT_TEMPORAL: Required<EpochTemporal> = {
   timeUnit: TimeUnits.MILLISECONDS,
 };
 
-/** How this field keeps its time: its declaration, or the default. */
+/**
+ * How this field keeps its time: its declaration, or the default.
+ * @experimental
+ */
 export function temporalOf(field: FieldDefinition): FieldTemporal {
   return field.temporal ?? DEFAULT_TEMPORAL;
 }
@@ -114,6 +117,7 @@ export function temporalOf(field: FieldDefinition): FieldTemporal {
  * keeps no epoch at all. What reads a value as a time (`readInstant`) takes
  * it, so a cell, a footer and an earliest agree with the condition that
  * wrote the time in that unit.
+ * @experimental
  */
 export function epochUnitOf(
   field: Pick<FieldDefinition, 'kind' | 'cell' | 'temporal'>,

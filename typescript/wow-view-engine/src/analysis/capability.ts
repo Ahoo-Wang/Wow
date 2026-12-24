@@ -46,6 +46,7 @@ import { isFilterGroup } from '../filter/index.js';
  * validate and to show. Compilation strips the prefix of the scope a name is
  * sent in, because that is the spelling Wow reads (`relativeFields` and
  * `relativeTree` below).
+ * @experimental
  */
 export interface AnalysisScope {
   /**
@@ -80,7 +81,10 @@ export interface AnalysisScope {
   rootAggregations: Map<string, AggregationFieldCapability>;
 }
 
-/** One expanded level of the chain. */
+/**
+ * One expanded level of the chain.
+ * @experimental
+ */
 export interface AnalysisScopeElement {
   /** As the config and Wow write it: relative to the previous element. */
   path: string;
@@ -91,6 +95,7 @@ export interface AnalysisScopeElement {
   aggregations: Map<string, AggregationFieldCapability>;
 }
 
+/** @experimental */
 export function analysisScope(
   definition: DataViewDefinition,
   capability: AnalysisCapability,

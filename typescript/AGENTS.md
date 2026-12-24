@@ -19,7 +19,7 @@ For whoever changes `typescript/`, the pnpm workspace or one of the web apps (th
   pnpm --filter <package> test:api -u   # after a build
   ```
 
-- What may break, and when, is in the [principles](../documentation/designs/principles.md), article ten. What may still change in a minor carries `@experimental` in its doc comment, a member on the member itself; `pnpm docs:reference` lists them for users. It finds one left unmarked only when its Kotlin twin, or a type it is built on, is marked.
+- What may break, and when, is in the [principles](../documentation/designs/principles.md), article ten. What may still change in a minor carries `@experimental` in its doc comment, a member on the member itself; `pnpm docs:reference` lists them for users. `pnpm check:docs-reference` reads every entry's public names from `test/surface/*.txt` and fails when a public export is neither `@experimental` nor listed in `.github/scripts/typescript-frozen-api.json`, when an export mirrors an `@ExperimentalWowApi` Kotlin declaration without `@experimental`, or when a frozen export or member refers to an `@experimental` type (across entries or within its own entry).
 - **No compatibility layer.** Until 10.0.0, change the shape and its callers in this repository together, and leave no alias, shim, `V2` name or `@deprecated`. From then on a stable name that has a successor is marked `@deprecated` and stays until the next major. The check for this reads only Kotlin.
 - **Size ceilings** (`scripts/size-budget.json`) catch a dependency bundled by mistake or a chunk that stopped being lazy. Size is not a goal: function comes first. For growth you mean, set the ceiling 15 to 20% above what is measured, with the reason.
 

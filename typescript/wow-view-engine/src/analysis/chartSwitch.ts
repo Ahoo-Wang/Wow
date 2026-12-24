@@ -53,7 +53,10 @@ export function leadMetric(chart: ChartSpec): string | undefined {
  * not already drawn, and is the one series of a pivot. A family with nothing
  * written yet draws every metric, which already includes it.
  */
-/** Adapts an analysis config when switching to another chart type. */
+/**
+ * Adapts an analysis config when switching to another chart type.
+ * @experimental
+ */
 export function switchChartType(chart: ChartSpec, type: ChartType): ChartSpec {
   // The legend was set for the family being left: 「无」 on one bar series
   // said nothing was lost, and carried to a pie it hid the only key to the

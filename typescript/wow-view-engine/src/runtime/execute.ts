@@ -79,7 +79,7 @@ import {
   type QueryWeight,
 } from '../filter/queryWeight.js';
 
-/** Everything an execution needs besides the config itself. */
+/** Everything an execution needs besides the config itself. @experimental */
 export interface KernelContext {
   definition: DataViewDefinition;
   kinds: FieldKindRegistry;
@@ -96,7 +96,10 @@ export interface KernelContext {
   queryFailed: QueryFailureReporter;
 }
 
-/** Admission, dispatched by kind. Both kernels take the same three inputs. */
+/**
+ * Admission, dispatched by kind. Both kernels take the same three inputs.
+ * @experimental
+ */
 export function validateDataConfig(
   context: Pick<KernelContext, 'definition' | 'kinds' | 'limits'>,
   config: DataViewConfig,
@@ -574,7 +577,10 @@ function cutShortIssues(
  * `atLimit`, its sort and limit, its rows); only how the rows are drawn is
  * the draft's.
  */
-/** Collects rendering issues detected on an executed analysis result. */
+/**
+ * Collects rendering issues detected on an executed analysis result.
+ * @experimental
+ */
 export function drawnResultIssues(
   state:
     | {

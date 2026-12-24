@@ -48,7 +48,10 @@ export interface AnalysisLimitBounds {
   fallback: number;
 }
 
-/** Computes effective analysis row/group limit bounds for `definition`. */
+/**
+ * Computes effective analysis row/group limit bounds for `definition`.
+ * @experimental
+ */
 export function limitBounds(
   capability: Pick<AnalysisCapability, 'limits'> | undefined,
   limits: Pick<RuntimeLimits, 'maxAnalysisRows'> = DEFAULT_RUNTIME_LIMITS,
