@@ -14,6 +14,10 @@
 import type { FetchExchange, RequestInterceptor } from "@ahoo-wang/fetcher";
 import { developmentCaller } from "@ahoo-wang/wow-client";
 import {
+  isSystemInstanceId,
+  type ViewPermissions,
+} from "@ahoo-wang/wow-view-engine";
+import {
   AUTHORIZATION_REQUEST_INTERCEPTOR_NAME,
   type TokenStorage,
 } from "@ahoo-wang/cosec-fetcher";
@@ -61,14 +65,38 @@ export function hasRole(caller: ConsoleCaller | null, role: string): boolean {
   return caller?.roles.includes(role) ?? false;
 }
 
-/** Whether `caller` holds the role that writes shared views in the view store. */
-export function isSharedViewWriter(caller: ConsoleCaller | null): boolean {
-  return hasRole(caller, VIEW_STORE_SHARED_WRITER_ROLE);
-}
-
-/** Whether `caller` holds the role that writes stored system views in the view store. */
-export function isSystemViewWriter(caller: ConsoleCaller | null): boolean {
-  return hasRole(caller, VIEW_STORE_SYSTEM_WRITER_ROLE);
+/**
+ * View store UI permissions for a platform console, derived from the caller's
+ * view store roles. The view store service authorizes every write; this keeps
+ * buttons aligned with what the caller is allowed to do. Personal views stay
+ * offered even when `caller()` is `null`; shared, wording, and stored system
+ * view writes require the corresponding role.
+ */
+export function consoleViewStorePermissions(
+  caller: () => ConsoleCaller | null,
+): (definitionId: string) => ViewPermissions {
+  return () => {
+    const current = caller();
+    const sharedWriter = hasRole(current, VIEW_STORE_SHARED_WRITER_ROLE);
+    const systemWriter = hasRole(current, VIEW_STORE_SYSTEM_WRITER_ROLE);
+    return {
+      createPersonal: true,
+      createShared: sharedWriter,
+      reorder: true,
+      setDefault: true,
+      editSystem: systemWriter,
+      editDatasetWording: sharedWriter,
+      instance: (id) => {
+        const editable = !isSystemInstanceId(id);
+        return {
+          save: editable,
+          rename: editable,
+          delete: editable,
+          changeAudience: editable && sharedWriter,
+        };
+      },
+    };
+  };
 }
 
 /** A caller read back from storage, or `null` for anything else. */

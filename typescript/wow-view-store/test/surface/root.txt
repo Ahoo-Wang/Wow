@@ -2,23 +2,18 @@
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AudienceCapabilities
-type  SnapshotViewSourceOptions
 type  SystemAudienceCapabilities
 value UNAVAILABLE_VIEW_STORE_CAPABILITIES
-value VIEW_STORE_ROLES
 type  ViewStoreAudienceCapabilities
 type  ViewStoreCapabilities
 type  ViewStoreCapabilityLimits
 type  ViewStoreDatasetWordingCapabilities
 type  ViewStorePreferenceCapabilities
-type  ViewStoreRole
 value WowDatasetWordings
 type  WowDatasetWordingsOptions
 value WowViewStore
 type  WowViewStoreErrorCode
 value WowViewStoreErrorCodes
 type  WowViewStoreOptions
-value createRoleViewPermissions
 value datasetCatalogOf
-value snapshotViewSource
 value toViewPermissions
