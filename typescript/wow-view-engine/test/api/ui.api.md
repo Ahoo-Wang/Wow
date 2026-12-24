@@ -4035,6 +4035,7 @@ const enCatalogue: {
     'label.export.done-one': string;
     'label.export.done-capped': string;
     'label.export.done-capped-unknown': string;
+    'label.export.done-changed': string;
     'label.export.retry': string;
     'label.export.groups': string;
     'label.export.groups-one': string;
@@ -4401,6 +4402,7 @@ export interface ExportedFile {
 // @public
 interface ExportedRows {
     capped: boolean;
+    changed?: boolean;
     // (undocumented)
     rows: RecordData[];
     total?: number;
@@ -6112,6 +6114,7 @@ interface RecordExportExtents {
 // @public
 interface RecordExportOutcome {
     capped: boolean;
+    changed?: boolean;
     // (undocumented)
     extent: RecordExportExtent;
     rows: number;

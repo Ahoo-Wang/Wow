@@ -1728,6 +1728,7 @@ type EpochTimeUnit = `${typeof TimeUnit.MILLISECONDS | typeof TimeUnit.SECONDS}`
 // @public
 interface ExportedRows {
     capped: boolean;
+    changed?: boolean;
     // (undocumented)
     rows: RecordData[];
     total?: number;
@@ -3401,6 +3402,7 @@ export interface RecordExportOptions {
 // @public
 export interface RecordExportOutcome {
     capped: boolean;
+    changed?: boolean;
     // (undocumented)
     extent: RecordExportExtent;
     rows: number;

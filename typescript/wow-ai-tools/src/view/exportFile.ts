@@ -127,6 +127,7 @@ export interface BuiltExport {
   readonly rows: readonly Record<string, unknown>[];
   readonly csv: string;
   readonly truncated: boolean;
+  readonly changed?: boolean;
   readonly warnings: readonly string[];
 }
 
@@ -141,6 +142,7 @@ export function exportPayloadOf(built: BuiltExport): ExportCsvPayload {
     csv: built.csv,
     rowCount: built.rows.length,
     truncated: built.truncated,
+    ...(built.changed ? { changed: true } : {}),
   };
 }
 
@@ -180,6 +182,7 @@ export async function deliverExport(
     filename: payload.filename,
     rowCount: payload.rowCount,
     truncated: payload.truncated,
+    ...(payload.changed ? { changed: true } : {}),
   });
 }
 
