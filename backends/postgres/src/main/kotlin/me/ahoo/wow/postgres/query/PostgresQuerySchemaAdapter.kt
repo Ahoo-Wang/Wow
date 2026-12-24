@@ -15,6 +15,7 @@ package me.ahoo.wow.postgres.query
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.jdbcRead
@@ -23,6 +24,7 @@ import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
+import me.ahoo.wow.spi.StorageUnavailableException
 import java.sql.SQLException
 import javax.sql.DataSource
 import kotlin.time.Duration
@@ -48,12 +50,15 @@ internal class PostgresQuerySchemaAdapter internal constructor(
                 } catch (error: SQLException) {
                     throw QuerySchemaUnavailableException(
                         "Failed to read the PostgreSQL snapshot table ${tables.snapshot}.",
-                        error
+                        PostgresFailures.translate(error),
                     )
                 }
             }
         } ?: throw QuerySchemaUnavailableException(
             "Timed out reading the PostgreSQL snapshot table ${tables.snapshot} after $operationTimeout.",
+            StorageUnavailableException(
+                "Timed out reading the PostgreSQL snapshot table ${tables.snapshot} after $operationTimeout.",
+            ),
         )
         return if (columns.isEmpty()) {
             PostgresSnapshotStorageAdapter.facts(

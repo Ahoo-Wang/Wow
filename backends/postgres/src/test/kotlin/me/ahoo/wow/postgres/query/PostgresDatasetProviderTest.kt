@@ -28,6 +28,7 @@ import org.junit.jupiter.api.assertThrows
 import java.time.Duration
 import java.util.ServiceLoader
 import javax.sql.DataSource
+import kotlin.time.Duration.Companion.seconds
 
 class PostgresDatasetProviderTest {
     private val dataSource: DataSource = mockk(relaxed = true)
@@ -73,6 +74,7 @@ class PostgresDatasetProviderTest {
             ),
         )
         opened.assert().isInstanceOf(PostgresDatasetBindings::class.java)
+        (opened as PostgresDatasetBindings).operationTimeout.assert().isEqualTo(5.seconds)
         assertThrows<WowConfigurationException> {
             provider.open(
                 QueryDatasetConfig.of(

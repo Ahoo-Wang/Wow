@@ -81,7 +81,9 @@ class PostgresDatasetBindings @JvmOverloads constructor(
     private val sources: QueryDatasetSources = QueryDatasetSources.NONE,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
 ) : CachedQueryBindings<QueryDataset>(QueryDataset::name), QueryDatasetSources by sources {
-    private var operationTimeout: kotlin.time.Duration = PostgresTimeouts.OPERATION
+    @Volatile
+    internal var operationTimeout: kotlin.time.Duration = PostgresTimeouts.OPERATION
+        private set
 
     internal fun withOperationTimeout(timeout: kotlin.time.Duration): PostgresDatasetBindings = apply {
         operationTimeout = timeout

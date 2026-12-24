@@ -26,6 +26,7 @@ import com.mongodb.client.model.CountOptions
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -38,9 +39,13 @@ import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.VirtualThreads
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * What a snapshot query asks of its collection's record where the store does not manage its collections (`none`),
@@ -176,5 +181,44 @@ class MongoSnapshotQueryStorageTest {
         listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
             answers(ddl).map(Result<Long>::getOrThrow).assert().containsOnly(0L)
         }
+    }
+
+    @Test
+    fun `cursor close errors are swallowed on normal completion and interrupted reads (#10642)`() {
+        val failingClose = mockk<MongoCursor<Document>> {
+            every { available() } returns 0
+            every { hasNext() } returns false
+            every { close() } throws down
+        }
+        val failingFind = mockk<FindIterable<Document>> {
+            every { projection(any()) } returns this
+            every { sort(any()) } returns this
+            every { batchSize(any()) } returns this
+            every { maxTime(any(), any()) } returns this
+            every { cursor() } returns failingClose
+        }
+        val collection = mockk<MongoCollection<Document>> {
+            every { find(any<Bson>()) } returns failingFind
+        }
+        val backend = MongoSnapshotQueryBackend(type, collection, MongoQueryOptions(), VirtualThreads.dispatcher)
+        val query = QueryAdmission.Trusted.list(ListQuery(), MongoQueryTestSchemas.SCHEMA)
+        runBlocking { backend.stream(query).toList() }.assert().isEmpty()
+        verify(exactly = 1) { failingClose.close() }
+
+        val bgClosed = CountDownLatch(1)
+        val interruptedCursor = mockk<MongoCursor<Document>> {
+            every { available() } returns 0
+            every { hasNext() } answers {
+                Thread.currentThread().interrupt()
+                throw down
+            }
+            every { close() } answers {
+                bgClosed.countDown()
+                throw down
+            }
+        }
+        every { failingFind.cursor() } returns interruptedCursor
+        assertThrows<CancellationException> { runBlocking { backend.stream(query).toList() } }
+        bgClosed.await(2, TimeUnit.SECONDS).assert().isTrue()
     }
 }

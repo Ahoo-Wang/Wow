@@ -57,6 +57,7 @@ import me.ahoo.wow.query.backend.tieBreakerDirection
 import me.ahoo.wow.spi.StorageTimeoutException
 import org.bson.Document
 import org.bson.conversions.Bson
+import org.slf4j.LoggerFactory
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
@@ -296,7 +297,10 @@ class MongoSnapshotQueryBackend internal constructor(
 
     /** Closes [cursor] off the caller's path with a bounded wait so a dead server cannot delay returning or leak threads. */
     private fun closeInBackground(cursor: MongoCursor<Document>) {
-        if (!closePermits.tryAcquire()) return
+        if (!closePermits.tryAcquire()) {
+            log.debug("Skipped background MongoDB cursor close: {} closes already in flight.", CURSOR_CLOSE_LIMIT)
+            return
+        }
         val closer = Thread.ofVirtual().name("wow-mongo-cursor-close").start {
             try {
                 cursor.close()
@@ -384,8 +388,11 @@ class MongoSnapshotQueryBackend internal constructor(
         /** How long a closing cursor waits for `killCursors` before interrupting it on an unresponsive server. */
         private val CURSOR_CLOSE_TIMEOUT = 500.milliseconds
 
+        private const val CURSOR_CLOSE_LIMIT = 16
+
         /** Bounds concurrent fire-and-forget cursor closes after interrupted reads so dead servers cannot stack threads. */
-        private val closePermits = Semaphore(16)
+        private val closePermits = Semaphore(CURSOR_CLOSE_LIMIT)
+        private val log = LoggerFactory.getLogger(MongoSnapshotQueryBackend::class.java)
 
         private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 

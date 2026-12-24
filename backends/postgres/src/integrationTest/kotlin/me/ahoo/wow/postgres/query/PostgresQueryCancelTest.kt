@@ -58,7 +58,6 @@ import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaContext
-import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
@@ -119,10 +118,10 @@ class PostgresQueryCancelTest {
                 assertAllShapes(postgres, snapshotBinding.backend, snapshotSchema, pool, "snapshot")
                 assertAllShapes(postgres, eventBinding.backend, eventSchema, pool, "events")
                 assertAllShapes(postgres, datasetBackend, datasetSchema, pool, "dataset")
-                assertSchemaReadEnds(postgres, "snapshot schema", pool, QuerySchemaUnavailableException::class.java) {
+                assertSchemaReadEnds(postgres, "snapshot schema", pool) {
                     QueryFixtures.schema(type, snapshotBinding.storage)
                 }
-                assertSchemaReadEnds(postgres, "dataset schema", pool, QueryStorageUnavailableException::class.java) {
+                assertSchemaReadEnds(postgres, "dataset schema", pool) {
                     coldCatalog.schema(dataset.name, QueryModel.DATASET)
                 }
 
@@ -338,7 +337,6 @@ class PostgresQueryCancelTest {
         postgres: PostgreSQLContainer,
         label: String,
         pool: HikariDataSource,
-        expectedTimeout: Class<out Throwable>,
         read: suspend () -> QueryModelSchema,
     ) {
         whilePausedAfterWarm(postgres, pool) {
@@ -347,7 +345,7 @@ class PostgresQueryCancelTest {
             eventually("$label timeout active") { pool.hikariPoolMXBean.activeConnections >= 1 }
             val error = runCatching { call.await() }.exceptionOrNull()
             started.elapsedNow().assert().describedAs("$label operation-timeout").isLessThan(MAX_WAIT)
-            expectedTimeout.isInstance(error).assert().describedAs("$label timeout: $error").isTrue()
+            (error is QueryStorageUnavailableException).assert().describedAs("$label timeout: $error").isTrue()
             eventually("$label timeout connection") { pool.hikariPoolMXBean.activeConnections == 0 }
         }
 

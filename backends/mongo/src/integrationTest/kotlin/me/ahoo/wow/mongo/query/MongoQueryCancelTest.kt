@@ -54,13 +54,13 @@ import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
+import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
-import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
@@ -71,6 +71,7 @@ import org.junit.jupiter.api.Test
 import org.testcontainers.mongodb.MongoDBContainer
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -288,7 +289,7 @@ class MongoQueryCancelTest {
             eventually("schema timeout checked out") { inUse.get() >= 1 }
             val error = runCatching { call.await() }.exceptionOrNull()
             started.elapsedNow().assert().describedAs("schema operation-timeout").isLessThan(MAX_WAIT)
-            (error is QuerySchemaUnavailableException).assert().describedAs("schema timeout: $error").isTrue()
+            (error is QueryStorageUnavailableException).assert().describedAs("schema timeout: $error").isTrue()
             eventually("schema timeout connection") { inUse.get() == 0 }
         }
 
@@ -320,24 +321,29 @@ class MongoQueryCancelTest {
             if (paused) runCatching { mongo.dockerClient.unpauseContainerCmd(mongo.containerId).exec() }
         }
         try {
-            val started = TimeSource.Monotonic.markNow()
             var seen = 0
+            val pausedAt = AtomicReference<TimeSource.Monotonic.ValueTimeMark?>(null)
             val call = CoroutineScope(Dispatchers.Default).async {
                 backend.list(query).collect {
                     seen++
                     if (seen == 1) {
                         mongo.dockerClient.pauseContainerCmd(mongo.containerId).exec()
                         paused = true
+                        pausedAt.set(TimeSource.Monotonic.markNow())
                     }
                 }
             }
+            eventually("first row delivered") { pausedAt.get() != null }
+            eventually("mid-stream getMore checked out") { inUse.get() >= 1 }
             if (!byBudget) {
-                eventually("first row delivered") { paused }
                 delay(GIVE_UP)
                 call.cancel()
             }
             val error = runCatching { call.await() }.exceptionOrNull()
-            started.elapsedNow().assert().describedAs("mid-stream byBudget=$byBudget").isLessThan(MAX_WAIT)
+            // Must return without stacking the 500ms synchronous closeCursor wait on top of the budget/cancel.
+            checkNotNull(pausedAt.get()).elapsedNow().assert()
+                .describedAs("mid-stream byBudget=$byBudget")
+                .isLessThan(MID_STREAM_MAX_WAIT)
             seen.assert().isGreaterThanOrEqualTo(1)
             if (byBudget) {
                 (error is QueryTimeoutException).assert().describedAs("mid-stream budget: $error").isTrue()
@@ -398,6 +404,7 @@ class MongoQueryCancelTest {
         val OPERATION_TIMEOUT = 500.milliseconds
         val GIVE_UP = 200.milliseconds
         val CANCEL_BEFORE_TIMEOUT = 150.milliseconds
+        val MID_STREAM_MAX_WAIT = 900.milliseconds
         val MAX_WAIT = 2.seconds
         val WATCHDOG = 10.seconds
         const val POLL_MILLIS = 20L

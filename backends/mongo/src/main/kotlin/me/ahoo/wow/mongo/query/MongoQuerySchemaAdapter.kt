@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.mongoRead
 import me.ahoo.wow.query.schema.AggregationSupport
@@ -40,6 +41,7 @@ import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.storageFamilies
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.bson.Document
 import kotlin.time.Duration
 
@@ -71,12 +73,15 @@ internal class MongoQuerySchemaAdapter internal constructor(
                 } catch (error: MongoException) {
                     throw QuerySchemaUnavailableException(
                         "Failed to read the MongoDB snapshot collection $collection.",
-                        error,
+                        MongoFailures.translate(error),
                     )
                 }
             }
         } ?: throw QuerySchemaUnavailableException(
             "Timed out reading the MongoDB snapshot collection $collection after $operationTimeout.",
+            StorageUnavailableException(
+                "Timed out reading the MongoDB snapshot collection $collection after $operationTimeout.",
+            ),
         )
         return facts(logicalSchema, indexes, info?.validatorSchema(), provisional = info == null)
     }

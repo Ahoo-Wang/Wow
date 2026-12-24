@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
 import org.postgresql.core.BaseConnection
 import org.postgresql.core.QueryExecutor
+import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.SQLException
 import java.sql.SQLRecoverableException
@@ -141,7 +142,9 @@ internal inline fun <T> inReadTransaction(
     return try {
         inTransaction(connection, statementMillis, readOnly = true, block = block)
     } catch (error: SQLException) {
-        if (Thread.currentThread().isInterrupted && executor != null) {
+        // Only cancel when pgjdbc actually closed the connection on interrupt: an open connection stays in the pool
+        // and cancelling it after return could kill the next borrower's statement (#10642).
+        if (Thread.currentThread().isInterrupted && executor != null && executor.isClosed) {
             cancelQueryInBackground(executor)
         }
         throw error
@@ -162,7 +165,13 @@ internal fun queryExecutorOf(connection: Connection): QueryExecutor? = runCatchi
  * while a paused server never delays returning to the caller.
  */
 internal fun cancelQueryInBackground(executor: QueryExecutor) {
-    if (!pgCancelPermits.tryAcquire()) return
+    if (!pgCancelPermits.tryAcquire()) {
+        pgCancelLog.debug(
+            "Skipped background PostgreSQL query cancel: {} cancel requests already in flight.",
+            PG_CANCEL_LIMIT,
+        )
+        return
+    }
     Thread.ofVirtual().name("wow-pg-cancel").start {
         try {
             executor.sendQueryCancel()
@@ -174,5 +183,8 @@ internal fun cancelQueryInBackground(executor: QueryExecutor) {
     }
 }
 
+private const val PG_CANCEL_LIMIT = 16
+
 /** Bounds concurrent fire-and-forget PostgreSQL cancel requests so a paused server cannot stack threads. */
-private val pgCancelPermits = Semaphore(16)
+private val pgCancelPermits = Semaphore(PG_CANCEL_LIMIT)
+private val pgCancelLog = LoggerFactory.getLogger(PostgresFailures::class.java)
