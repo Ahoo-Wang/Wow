@@ -12,7 +12,13 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { compound, doc, join, literal } from '../../src/manifest/typeText';
+import {
+  compound,
+  doc,
+  join,
+  literal,
+  unwrapParentheses,
+} from '../../src/manifest/typeText';
 
 describe('the text of composed types', () => {
   it('counts a union or an intersection only at the top level', () => {
@@ -66,5 +72,30 @@ describe('the text of composed types', () => {
     expect(join(['A & B', 'C'], ' | ')).toBe('(A & B) | C');
     expect(join(['A', 'A'], ' | ')).toBe('A');
     expect(literal(3)).toBe('3');
+  });
+
+  it('strips only parentheses enclosing the whole type, skipping comments and literals (#10457)', () => {
+    expect(unwrapParentheses('(A | B)')).toBe('A | B');
+    expect(unwrapParentheses('((A | B))')).toBe('A | B');
+    expect(unwrapParentheses('(A) | (B)')).toBe('(A) | (B)');
+    expect(
+      unwrapParentheses(
+        '({ /** ) */ a: string } & globalThis.Record<string, number>)',
+      ),
+    ).toBe('{ /** ) */ a: string } & globalThis.Record<string, number>');
+    expect(unwrapParentheses('({ a: \')\'; b: "\\" )" } & Base)')).toBe(
+      '{ a: \')\'; b: "\\" )" } & Base',
+    );
+    expect(unwrapParentheses('(/* unclosed )')).toBe('(/* unclosed )');
+    expect(unwrapParentheses('((A)')).toBe('((A)');
+    expect(compound(unwrapParentheses('(A | B)'))).toBe(true);
+    expect(compound(unwrapParentheses('(A) | (B)'))).toBe(true);
+    expect(
+      compound(
+        unwrapParentheses(
+          '({ /** ) */ a: string } & globalThis.Record<string, number>)',
+        ),
+      ),
+    ).toBe(true);
   });
 });
