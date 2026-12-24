@@ -317,9 +317,10 @@ class BackpressureOptions @InternalWowApi constructor(
  * No pause rests on inference alone for longer than [maxInferredPause]: a handler defect that several aggregates meet
  * looks like an outage, and no success may come to end it. Once [maxInferredPause] has passed with no handling
  * succeeding and no failure classified systemic (since the pause began, or since the last one during it), the next
- * failure ends the pause; from then on, until a handling succeeds, each failure is charged to its aggregate, which
- * parks once its budget is spent, and no count pauses the partition. An outage whose probes keep failing systemic stays
- * paused as long as it lasts.
+ * failure ends the pause. So does the bound itself when an aggregate that spent its attempts waits to be parked, unless
+ * one whose last failure was systemic is still to be tried again. From then on, until a handling succeeds, each failure
+ * is charged to its aggregate, which parks once its budget is spent, and no count pauses the partition. An outage whose
+ * probes keep failing systemic stays paused as long as it lasts.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.

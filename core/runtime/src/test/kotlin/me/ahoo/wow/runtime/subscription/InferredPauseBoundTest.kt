@@ -14,7 +14,9 @@
 package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -25,6 +27,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -393,6 +396,194 @@ class InferredPauseBoundTest {
             listOf("a", "h").forEach { ledger.parked(id, cart(it)).assert().isNull() }
         }
 
+    @Test
+    fun `an aggregate that spends its attempts on its own timeouts in a paused partition parks once the bound passed`(): Unit =
+        runBlocking {
+            val attempts = AtomicInteger()
+            val spent = CompletableDeferred<Unit>()
+            observer.ended = { _, failed -> if (failed) spent.complete(Unit) }
+            val projection = Subscription(
+                "projection",
+                SubscriptionFilter("shop"),
+                retry = HandlerRetry.of(timeout = "200ms"),
+            ) {
+                if (attempts.incrementAndGet() == 1) {
+                    throw StorageUnavailableException("The view store is unavailable; retry later.")
+                }
+                awaitCancellation()
+            }
+            val runtime = runtime(projection)
+            appender.append("h")
+            runtime.start(setOf(0))
+            try {
+                // No attempt is left that could end the pause (#10762): h waits for the partition to run, to be parked.
+                withTimeout(10.seconds) { spent.await() }
+                runtime.paused().assert().isNotEmpty()
+                ledger.parked(id, cart("h")).assert().isNull()
+                clock.advance(PAST_THE_BOUND)
+                eventually { ledger.parked(id, cart("h")) != null }
+                eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
+                // Asked before the stop: a stopped runtime names no pause.
+                runtime.paused().assert().isEmpty()
+            } finally {
+                runtime.stop()
+            }
+
+            ledger.parked(id, cart("h"))!!.reason.assert().startsWith(HandlerTimeoutException::class.java.name)
+            // Exact: the systemic failure spent nothing, each timeout one of h's attempts, and its first parked retry
+            // is due 3 minutes after it failed, past the 2 the clock moved.
+            attempts.get().assert().isEqualTo(1 + MAX_ATTEMPTS)
+            observer.events.assert().containsExactly("paused", "resumed")
+        }
+
+    @Test
+    fun `a window full of aggregates out of attempts in a paused partition parks each once the bound passed`(): Unit =
+        runBlocking {
+            val handled = Handled()
+            val attempts = AtomicInteger()
+            val spent = ConcurrentHashMap.newKeySet<String>()
+            observer.ended = { stream, failed -> if (failed) spent.add(stream.ref.id) }
+            val projection = Subscription(
+                "projection",
+                SubscriptionFilter("shop"),
+                retry = HandlerRetry.of(timeout = "200ms"),
+            ) { entry ->
+                val ref = entry.ref.id
+                if (ref in POISONED) {
+                    attempts.incrementAndGet()
+                    if (ref == "a" && tried.add(ref)) {
+                        throw StorageUnavailableException("The view store is unavailable; retry later.")
+                    }
+                    awaitCancellation()
+                }
+                handled.record(entry)
+            }
+            // The window holds a, b and c: d, which would end the pause, is taken only once a's slot pops.
+            val runtime = runtime(projection, options.copyWith(maxInFlight = POISONED.size))
+            (POISONED + "d").forEach { appender.append(it) }
+            runtime.start(setOf(0))
+            try {
+                // Their attempts take turns at the paused partition's one probe: about 7 turns of up to 300 ms.
+                eventually(20.seconds) { spent.containsAll(POISONED) }
+                runtime.paused().assert().isNotEmpty()
+                handled.size.assert().isZero()
+                POISONED.forEach { ledger.parked(id, cart(it)).assert().isNull() }
+                clock.advance(PAST_THE_BOUND)
+                eventually { POISONED.all { ledger.parked(id, cart(it)) != null } }
+                eventually { handled.size == 1 }
+                eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
+                runtime.paused().assert().isEmpty()
+            } finally {
+                runtime.stop()
+            }
+
+            POISONED.forEach {
+                ledger.parked(id, cart(it))!!.reason.assert().startsWith(HandlerTimeoutException::class.java.name)
+            }
+            handled.entries.map { it.first }.assert().containsExactly("d")
+            // Exact: a's systemic failure spent nothing, and every other attempt was its aggregate's own.
+            attempts.get().assert().isEqualTo(1 + POISONED.size * MAX_ATTEMPTS)
+            // One of the three waits ends the pause, and tells it once.
+            observer.events.assert().containsExactly("paused", "resumed")
+        }
+
+    @Test
+    fun `an operator's retry that spends its attempts in a paused partition answers once the bound passed`(): Unit =
+        runBlocking {
+            val attempts = AtomicInteger()
+            val spent = CompletableDeferred<Unit>()
+            observer.ended = { _, failed -> if (failed) spent.complete(Unit) }
+            val projection = Subscription(
+                "projection",
+                SubscriptionFilter("shop"),
+                retry = HandlerRetry.of(timeout = "200ms"),
+            ) {
+                if (attempts.incrementAndGet() == 1) {
+                    throw StorageUnavailableException("The view store is unavailable; retry later.")
+                }
+                awaitCancellation()
+            }
+            val runtime = runtime(projection)
+            appender.append("p")
+            // Failed a second ago: its automatic retry is due after 3 minutes, past the 2 the clock moves.
+            ledger.park(ParkedAggregate(id, cart("p"), 0, 1, "p was broken", clock.millis() - 1_000))
+            runtime.start(setOf(0))
+            try {
+                // The partition is read past p's entry, which its parking holds back: a retry may start.
+                eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
+                attempts.get().assert().isZero()
+                val retrying = async { runtime.retry("projection", cart("p")) }
+                withTimeout(10.seconds) { spent.await() }
+                runtime.paused().assert().isNotEmpty()
+                retrying.isCompleted.assert().isFalse()
+                clock.advance(PAST_THE_BOUND)
+                withTimeout(10.seconds) { retrying.await() }.assert().isEqualTo(RetryOutcome.PARKED)
+                runtime.paused().assert().isEmpty()
+            } finally {
+                runtime.stop()
+            }
+
+            ledger.parked(id, cart("p"))!!.reason.assert().startsWith(HandlerTimeoutException::class.java.name)
+            attempts.get().assert().isEqualTo(1 + MAX_ATTEMPTS)
+            observer.events.assert().containsExactly("paused", "resumed")
+        }
+
+    @Test
+    fun `a hung aggregate waiting to be parked never ends the pause of an outage another still meets`(): Unit =
+        runBlocking {
+            val down = AtomicBoolean(true)
+            val handled = Handled()
+            val hung = AtomicInteger()
+            val probes = AtomicInteger()
+            val spent = CompletableDeferred<Unit>()
+            observer.ended = { stream, failed -> if (failed && stream.ref.id == "h") spent.complete(Unit) }
+            val projection = Subscription(
+                "projection",
+                SubscriptionFilter("shop"),
+                // Well above what a's probe takes, so that a's failures stay systemic on a loaded machine.
+                retry = HandlerRetry.of(timeout = "500ms"),
+            ) { entry ->
+                if (entry.ref.id == "h") {
+                    hung.incrementAndGet()
+                    awaitCancellation()
+                }
+                if (down.get()) {
+                    if (spent.isCompleted) {
+                        // As a broker's send that fails only after minutes: the bound passes while this probe runs,
+                        // and h's wait asks for it several times before the probe fails.
+                        clock.advance(PAST_THE_BOUND)
+                        delay(RECHECKED)
+                        probes.incrementAndGet()
+                    }
+                    throw StorageUnavailableException("The view store is unavailable; retry later.")
+                }
+                handled.record(entry)
+            }
+            val runtime = runtime(projection)
+            listOf("a", "h").forEach { appender.append(it) }
+            runtime.start(setOf(0))
+            try {
+                withTimeout(10.seconds) { spent.await() }
+                // One more than PROBES: a's next attempt starts only once its failure before was taken.
+                eventually { probes.get() > PROBES }
+                runtime.paused().assert().isNotEmpty()
+                observer.events.assert().containsExactly("paused")
+                ledger.parked(id, cart("h")).assert().isNull()
+                // Exact: its budget spent, h waits to be parked and attempts no more.
+                hung.get().assert().isEqualTo(MAX_ATTEMPTS)
+                down.set(false)
+                eventually { ledger.parked(id, cart("h")) != null }
+                eventually { handled.size == 1 }
+                eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
+            } finally {
+                runtime.stop()
+            }
+
+            ledger.parked(id, cart("a")).assert().isNull()
+            ledger.parked(id, cart("h"))!!.reason.assert().startsWith(HandlerTimeoutException::class.java.name)
+            observer.events.assert().containsExactly("paused", "resumed")
+        }
+
     /**
      * Moves the clock past the bound and waits for three more attempts: a pause the bound wrongly ran out would have
      * resumed at the first failure past it. What decides it for certain is each test's last check of the events, by
@@ -452,6 +643,9 @@ class InferredPauseBoundTest {
 
         /** Probes seen failing after the clock moved past the bound. */
         const val PROBES = 3
+
+        /** Several times the longest probe backoff here, 10 ms: a wait asks for the bound at least that often. */
+        val RECHECKED = 50.milliseconds
         val POISONED = listOf("a", "b", "c")
 
         /** Past the default [SystemicFailureOptions.maxInferredPause]. */

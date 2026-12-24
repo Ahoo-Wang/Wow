@@ -15,7 +15,9 @@ package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -324,6 +326,90 @@ class PartitionPauseTest {
     }
 
     @Test
+    fun `a wait for the partition to run ends the pause at its bound when no aggregate is left to meet the outage`(): Unit =
+        runBlocking {
+            val events = CopyOnWriteArrayList<ObservedEvent>()
+            val pause = PartitionPause(testGroup("group"), "projection", 0, QUICK_RECHECKS, clock, recording(events))
+            pause.failed(cart("h"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
+            pause.failed(cart("h"), FailureClass.RECOVERABLE, timedOut("h"), probing = true).assert().isFalse()
+            val waits = List(2) { async { pause.awaitRunning() } }
+            clock.advance(BOUND - 1)
+            delay(RECHECKED)
+            waits.none { it.isCompleted }.assert().isTrue()
+            pause.isPaused.assert().isTrue()
+            clock.advance(1)
+            withTimeout(10.seconds) { waits.awaitAll() }
+            pause.isPaused.assert().isFalse()
+            // Both waits saw the bound pass, and one resumed the partition.
+            events.map { it.javaClass.simpleName }.assert().containsExactly("PartitionPaused", "PartitionResumed")
+            (events.last() as ObservedEvent.PartitionResumed).pausedMillis.assert().isEqualTo(BOUND)
+            // As after a pause a failure ran out: no count pauses it until a success, a systemic failure still does.
+            listOf("x", "y", "z").forEach {
+                pause.failed(cart(it), FailureClass.RECOVERABLE, failure, probing = false).assert().isFalse()
+            }
+            pause.isPaused.assert().isFalse()
+            pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
+        }
+
+    @Test
+    fun `a wait for the partition to run holds past the bound while an aggregate that met the outage is to try again`(): Unit =
+        runBlocking {
+            val pause = pause(QUICK_RECHECKS)
+            pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
+            pause.failed(cart("y"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
+            pause.failed(cart("x"), FailureClass.RECOVERABLE, timedOut("x"), probing = true).assert().isFalse()
+            val waiting = async { pause.awaitRunning() }
+            clock.advance(10 * BOUND)
+            delay(RECHECKED)
+            // y's last failure was systemic: its next attempt, however long it runs, may find the outage still there.
+            waiting.isCompleted.assert().isFalse()
+            pause.isPaused.assert().isTrue()
+            // It fails on its own instead: nobody is left to meet the outage, and the bound is long past.
+            pause.failed(cart("y"), FailureClass.RECOVERABLE, timedOut("y"), probing = true).assert().isFalse()
+            withTimeout(10.seconds) { waiting.await() }
+            pause.isPaused.assert().isFalse()
+        }
+
+    @Test
+    fun `a wait for the partition to run ends at the bound by itself, not at the probes' longest backoff`(): Unit =
+        runBlocking {
+            // What makes it certain: nothing but the wait's own time ends the pause, on the system's clock, and the
+            // longest backoff is a minute, past the test's bound of 10 s.
+            val options = SystemicFailureOptions(
+                initialBackoff = 1.minutes,
+                maxBackoff = 1.minutes,
+                maxInferredPause = 50.milliseconds,
+            )
+            val pause = PartitionPause(testGroup("group"), "projection", 0, options, Clock.systemUTC())
+            pause.failed(cart("h"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
+            pause.failed(cart("h"), FailureClass.RECOVERABLE, timedOut("h"), probing = true).assert().isFalse()
+            withTimeout(10.seconds) { pause.awaitRunning() }
+            pause.isPaused.assert().isFalse()
+        }
+
+    @Test
+    fun `a wait for the partition to run holds past the bound until a sink's preparation succeeds`(): Unit = runBlocking {
+        // No aggregate stands behind a preparation that fails: it is tried again until it succeeds, however long.
+        val begun = pause(QUICK_RECHECKS).also { it.failedPreparation(failure) }
+        // The same in a pause an operator's retry of a parked aggregate began, and then left out of attempts.
+        val joined = pause(QUICK_RECHECKS).also {
+            it.failed(cart("h"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
+            it.failedPreparation(failure)
+            it.failed(cart("h"), FailureClass.RECOVERABLE, timedOut("h"), probing = true).assert().isFalse()
+        }
+        listOf(begun, joined).forEach { pause ->
+            val waiting = async { pause.awaitRunning() }
+            clock.advance(10 * BOUND)
+            delay(RECHECKED)
+            waiting.isCompleted.assert().isFalse()
+            pause.isPaused.assert().isTrue()
+            pause.prepared()
+            withTimeout(10.seconds) { waiting.await() }
+            pause.isPaused.assert().isFalse()
+        }
+    }
+
+    @Test
     fun `the options check their bounds and compare by value`() {
         assertThrows<IllegalArgumentException> { SystemicFailureOptions(failingAggregates = 1) }
         assertThrows<IllegalArgumentException> { SystemicFailureOptions(window = 0.seconds) }
@@ -366,6 +452,9 @@ class PartitionPauseTest {
         }
     }
 
+    /** A handler's timeout: [id]'s own failure, which neither ends a pause nor holds it. */
+    private fun timedOut(id: String) = HandlerTimeoutException("projection", cart(id), 1, 5.minutes)
+
     /** A stop that never comes. */
     private val never = CompletableDeferred<Unit>()
 
@@ -374,6 +463,12 @@ class PartitionPauseTest {
 
         /** Probes a minute apart: a test calls [PartitionPause.failed] itself. */
         val SLOW_PROBES = SystemicFailureOptions(initialBackoff = 1.minutes, maxBackoff = 1.minutes)
+
+        /** A wait for the partition to run asks for the bound again at least every 5 ms, as the test moves its clock. */
+        val QUICK_RECHECKS = SystemicFailureOptions(initialBackoff = 1.milliseconds, maxBackoff = 5.milliseconds)
+
+        /** Several of [QUICK_RECHECKS]' longest waits. */
+        val RECHECKED = 50.milliseconds
 
         /** The default bound, in milliseconds. */
         val BOUND = SystemicFailureOptions().maxInferredPause.inWholeMilliseconds

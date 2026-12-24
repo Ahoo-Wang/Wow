@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.FailureClass
 import java.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Whether one subscription's partition is paused on a systemic failure, and the gate its lanes pass
@@ -55,6 +56,12 @@ import kotlin.time.Duration
  * since the last systemic one) ends it, and is charged to its aggregate, as every failure is from then on until a
  * handling succeeds: no count pauses the partition meanwhile, so a poison entry parks its own aggregate and the
  * watermark moves. An outage whose probes keep failing systemic stays paused as long as it lasts.
+ *
+ * There may be no next failure to end it: the last aggregate with entries may have spent its attempts on its own
+ * failures, and wait for the partition to run to be parked (#10762). So that wait ([awaitRunning]) ends the pause at the
+ * bound itself, unless something still holds it: an aggregate whose last failure in the pause was systemic, which is
+ * always tried again and may find the outage still there, however long its probe runs; or a sink's preparation
+ * ([failedPreparation]).
  *
  * A pause and a resume are logged once each and told to [observer]; [state] is what the health model reads
  * ([SubscriptionPauses]).
@@ -213,10 +220,10 @@ internal class PartitionPause(
         val started = synchronized(this) {
             val current = pause
             if (current != null) {
-                current.failed(FailureClass.SYSTEMIC, probing = true, now = now)
+                current.failedPreparation(now)
                 false
             } else {
-                pause = Pause(now, reason, failure.javaClass.name)
+                pause = Pause(now, reason, failure.javaClass.name).also { it.preparing = true }
                 failing.clear()
                 clean = false
                 true
@@ -261,42 +268,48 @@ internal class PartitionPause(
      * already, unless the pause ran out ([SystemicFailureOptions.maxInferredPause]), and when [failure] pauses it: a
      * systemic one, or the recoverable one of the last of [SystemicFailureOptions.failingAggregates] different
      * aggregates within the window. Otherwise it is the aggregate's own: retried within its budget, or, unrecoverable,
-     * parked. A recoverable [AggregateOwnFailure] is always its aggregate's own, and leaves the pause and the count as
-     * they were.
+     * parked. A recoverable [AggregateOwnFailure] is always its aggregate's own: it neither ends the pause nor defers its
+     * bound, and leaves the count as it was. [ref] only stands no more for the outage it met before in the pause, for
+     * which a wait would hold on past the bound ([awaitRunning]).
      */
     fun failed(ref: AggregateRef, kind: FailureClass, failure: Throwable, probing: Boolean): Boolean {
         if (kind == FailureClass.RECOVERABLE && failure is AggregateOwnFailure) {
+            if (isPaused) {
+                synchronized(this) { pause?.failedAlone(ref) }
+            }
             logger.debug(failure) { "Subscription $subscription charges $ref its own failure in partition $partition." }
             return false
         }
         val ended = synchronized(this) {
             val current = pause ?: return@synchronized null
-            current.failed(kind, probing, clock.millis())
-            if (!current.ranOut(clock.millis(), options.maxInferredPause)) {
+            val now = clock.millis()
+            current.failed(ref, kind, probing, now)
+            if (current.left(now, options.maxInferredPause).isPositive()) {
                 logger.debug(failure) {
                     "Subscription $subscription keeps partition $partition paused: $ref failed (${current.probes} " +
                         "failed probes)."
                 }
                 return true
             }
-            pause = null
-            counting = false
-            clean = false
+            runOut()
             current
         } ?: return pauses(ref, kind, failure)
-        ranOut(ended, ref)
+        ranOut(ended, "from $ref on")
         return false
     }
 
     /** [ref]'s failure in a running partition: whether it pauses the partition, which it then logs and tells. */
     private fun pauses(ref: AggregateRef, kind: FailureClass, failure: Throwable): Boolean {
         val reason = synchronized(this) {
+            val now = clock.millis()
             // Paused meanwhile by another lane's failure: a pause just begun, which holds this one too.
-            if (pause != null) {
+            val meanwhile = pause
+            if (meanwhile != null) {
+                meanwhile.failed(ref, kind, probing = false, now)
                 return true
             }
             val reason = pausing(ref, kind, failure) ?: return false
-            pause = Pause(clock.millis(), reason, failure.javaClass.name)
+            pause = Pause(now, reason, failure.javaClass.name).also { it.failed(ref, kind, probing = false, now) }
             failing.clear()
             clean = false
             reason
@@ -326,28 +339,57 @@ internal class PartitionPause(
         }
     }
 
+    /** Called under the monitor: ends the pause, which ran out, and counts no failing aggregate until a success. */
+    private fun runOut() {
+        pause = null
+        counting = false
+        clean = false
+    }
+
     /**
-     * The pause [ended] ran out at [ref]'s failure, with no handling succeeding and no failure classified systemic for
-     * [SystemicFailureOptions.maxInferredPause]: the partition runs, its failures charged to their aggregates until a
-     * handling succeeds.
+     * Logs and tells that the pause [ended] ran out ([runOut]), with no handling succeeding and no failure classified
+     * systemic for [SystemicFailureOptions.maxInferredPause]: the partition runs, its failures charged to their
+     * aggregates until a handling succeeds; [from] says from where on, for the log.
      */
-    private fun ranOut(ended: Pause, ref: AggregateRef) {
+    private fun ranOut(ended: Pause, from: String) {
         val pausedMillis = clock.millis() - ended.since
         logger.warn {
             "Subscription $subscription resumes partition $partition of group ${group.display}, paused ${pausedMillis}ms " +
                 "(${ended.probes} failed probes) on ${ended.reason}, as no handling succeeded and no failure was " +
-                "classified systemic within ${options.maxInferredPause}: from $ref on, each failure is charged to its " +
+                "classified systemic within ${options.maxInferredPause}: $from, each failure is charged to its " +
                 "aggregate, which parks once its budget is spent, until a handling succeeds."
         }
         ended.resumed.complete(Unit)
         observer.observed(ObservedEvent.PartitionResumed(group, subscription, partition, pausedMillis))
     }
 
-    /** Waits until the partition runs, as a park and a repark do: the failure ledger may sit on what failed. */
+    /**
+     * Waits until the partition runs, as a park and a repark do: the failure ledger may sit on what failed. Its lane
+     * attempts nothing meanwhile, and may be the last one left, so the wait itself ends a pause that ran out and that
+     * nothing holds any more ([Pause.held]).
+     *
+     * It asks at the bound, and at least every [SystemicFailureOptions.maxBackoff]: the bound starts anew with each
+     * systemic failure, and runs by a clock that may be set.
+     */
     suspend fun awaitRunning() {
         while (true) {
-            val current = synchronized(this) { pause } ?: return
-            current.resumed.await()
+            val (current, recheck) = synchronized(this) {
+                val current = pause ?: return
+                val left = current.left(clock.millis(), options.maxInferredPause)
+                when {
+                    left.isPositive() -> current to minOf(left, options.maxBackoff)
+                    current.held -> current to options.maxBackoff
+                    else -> {
+                        runOut()
+                        current to null
+                    }
+                }
+            }
+            if (recheck == null) {
+                ranOut(current, "from now on")
+            } else {
+                withTimeoutOrNull(recheck) { current.resumed.await() }
+            }
         }
     }
 
@@ -376,21 +418,46 @@ internal class PartitionPause(
         val resumed = CompletableDeferred<Unit>()
         var probes = 0
 
+        /** Whether a sink's preparation failed in this pause, which is tried again until it succeeds ([prepared]). */
+        var preparing = false
+
         /** When the pause began, or the last failure classified systemic during it: the bound runs from there. */
         private var heldSince = since
 
-        /** Records a failure of class [kind] at [now], a failed probe when [probing]. */
-        fun failed(kind: FailureClass, probing: Boolean, now: Long) {
+        /** The aggregates whose last failure in this pause was classified systemic: each is tried again. */
+        private val outage = HashSet<AggregateRef>()
+
+        /** Whether an attempt that may find the outage still there is to come: a wait past the bound goes on. */
+        val held: Boolean get() = preparing || outage.isNotEmpty()
+
+        /** Records [ref]'s failure of class [kind] at [now], a failed probe when [probing]. */
+        fun failed(ref: AggregateRef, kind: FailureClass, probing: Boolean, now: Long) {
             if (probing) {
                 probes++
             }
             if (kind == FailureClass.SYSTEMIC) {
                 heldSince = now
+                outage += ref
+            } else {
+                outage -= ref
             }
         }
 
-        /** Whether [bound] has passed by [now] with no failure classified systemic. */
-        fun ranOut(now: Long, bound: Duration): Boolean = now - heldSince >= bound.inWholeMilliseconds
+        /** Records [ref]'s own failure, no failed probe: whatever [ref] met before, it stands for no outage now. */
+        fun failedAlone(ref: AggregateRef) {
+            outage -= ref
+        }
+
+        /** Records a sink's preparation that failed at [now]: a failed probe, and systemic. */
+        fun failedPreparation(now: Long) {
+            probes++
+            heldSince = now
+            preparing = true
+        }
+
+        /** What is left of [bound] at [now] with no failure classified systemic: not positive once it has passed. */
+        fun left(now: Long, bound: Duration): Duration =
+            (bound.inWholeMilliseconds - (now - heldSince)).milliseconds
     }
 }
 
