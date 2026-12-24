@@ -349,7 +349,11 @@ export function useAddressedInstance(
       // The view the page was handed, opened: named on the entry it came
       // with, which keeps it for a reload. Any other is a step of its own.
       const handed = routeStateOf(now.location).handOver;
-      if (handed?.kind === 'view' && handed.instanceId === id)
+      if (
+        handed?.kind === 'view' &&
+        handed.definitionId === definitionId &&
+        handed.instanceId === id
+      )
         now.go(path, { state: now.location.state, replace: true });
       else now.go(path);
     },

@@ -67,6 +67,9 @@ import type { HeldView } from './heldView.js';
  * - A saved one (`view`) is opened by its id (`open`), which is what makes
  *   it that view — listed, saved in place, routed by its id.
  *
+ * A hand-over of another definition is left alone for both kinds, so two
+ * workbenches sharing one history entry each open only their own.
+ *
  * Either runs under the handed `scopeFilter` as its scope. The same object
  * again opens nothing — a host re-rendering with the route it already
  * followed must not open a second copy — so a host opens the same view
@@ -105,10 +108,10 @@ export function useHandOver(
     [],
   );
   useEffect(() => {
-    // One the host stopped handing is forgotten: the same object handed
-    // again later — Back to the history entry that holds it — is a new
-    // hand-over, not a rerender of the route already followed.
-    if (!handOver) {
+    // One the host stopped handing — or one meant for another definition — is
+    // left alone and forgotten: the same object handed again later (or once
+    // this workbench moves to that definition) is a new hand-over.
+    if (!handOver || handOver.definitionId !== definitionId) {
       seen.current = null;
       return;
     }
