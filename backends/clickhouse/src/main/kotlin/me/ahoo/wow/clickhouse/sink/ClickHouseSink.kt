@@ -45,9 +45,10 @@ import kotlin.time.Duration.Companion.minutes
  * - **Batches**: the sink subscription hands [write] the records of every aggregate's commits waiting together, at
  *   most [maxBatch] ([batchSize]): their runs, each aggregate's in version order ([Sink.maxBatch]). A write splits
  *   those records into `INSERT`s bounded by both [batchSize] rows and [maxBatchBytes] UTF-8 payload bytes (a single
- *   record larger than [maxBatchBytes] flushes any buffered rows first and inserts on its own), streams each
- *   `JSONEachRow` body directly into the HTTP request without materializing a full-batch buffer, runs one insert at a
- *   time per sink, and returns once ClickHouse has acknowledged its records.
+ *   record larger than [maxBatchBytes] flushes any buffered rows first and inserts on its own). Single-record writes
+ *   stream directly into the HTTP request; multi-record batches encode each row once into a chunk buffer bounded by
+ *   [maxBatchBytes] per aggregate type, run one insert at a time per sink, and return once ClickHouse has acknowledged
+ *   their records.
  * - **Paced** ([minWriteInterval], [insertInterval]): an insert starts no sooner than [insertInterval] after the
  *   previous one started, unless [batchSize] records are waiting, and the commits arriving meanwhile join it. Each
  *   insert makes a part in each table it reaches (the base table and the two views' tables, per month touched), so
@@ -154,10 +155,14 @@ class ClickHouseSink internal constructor(
         val table = schema.qualified(schema.target)
         val history = schema.aggregate.history
         inserting.withLock {
-            forEachBatch(records, history) { chunk ->
-                insertChecked(table, tokenOf(chunk)) { output ->
-                    ClickHouseRows.writeBody(chunk, output, history, includeClientFacts)
-                }
+            ClickHouseRows.forEachBatch(
+                records = records,
+                batchSize = batchSize,
+                maxBatchBytes = maxBatchBytes,
+                history = history,
+                includeClientFacts = includeClientFacts,
+            ) { chunk, write ->
+                insertChecked(table, tokenOf(chunk), write)
             }
         }
     }
@@ -211,44 +216,6 @@ class ClickHouseSink internal constructor(
             other
         }
         throw failure
-    }
-
-    /**
-     * Splits [records] into non-empty batches bounded by both [batchSize] records and [maxBatchBytes] UTF-8 bytes of
-     * `JSONEachRow` payload. A single record larger than [maxBatchBytes] flushes any already-buffered records first
-     * and goes in a one-record batch of its own.
-     */
-    private suspend fun forEachBatch(
-        records: List<StateEventRecord>,
-        history: Boolean,
-        action: suspend (List<StateEventRecord>) -> Unit,
-    ) {
-        if (records.size == 1) {
-            action(records)
-            return
-        }
-        if (batchSize == 1) {
-            for (record in records) {
-                action(listOf(record))
-            }
-            return
-        }
-        val limit = maxBatchBytes.toLong()
-        var chunk = ArrayList<StateEventRecord>()
-        var chunkBytes = 0L
-        for (record in records) {
-            val rowBytes = ClickHouseRows.rowBytes(record, history, includeClientFacts)
-            if (chunk.isNotEmpty() && (chunk.size >= batchSize || chunkBytes + rowBytes > limit)) {
-                action(chunk)
-                chunk = ArrayList()
-                chunkBytes = 0L
-            }
-            chunk.add(record)
-            chunkBytes += rowBytes
-        }
-        if (chunk.isNotEmpty()) {
-            action(chunk)
-        }
     }
 
     /**

@@ -183,6 +183,9 @@ class ClickHouseRowsTest {
             ClickHouseRows.writeBody(listOf(SinkFixtures.recordOf()), failing)
         }
         failure.message.assert().isEqualTo("broken pipe")
+        assertThrows<IOException> {
+            ClickHouseRows.writeRow(SinkFixtures.recordOf(), failing)
+        }.message.assert().isEqualTo("broken pipe")
     }
 
     @Test
