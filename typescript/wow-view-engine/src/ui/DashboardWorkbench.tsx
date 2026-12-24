@@ -100,7 +100,8 @@ export interface DashboardWorkbenchProps {
   /**
    * Told which tab is on screen whenever that changes — the board opening
    * included — so a host can write it into its route; `null` for a board
-   * without tabs. The package never touches the address itself.
+   * without tabs. Under a routed `ViewHost` when omitted, `useAddressedBoard`
+   * keeps it in history state (and `?boards=` when `boardsInAddress` is on).
    */
   onTabChange?(tabId: string | null): void;
   /**
@@ -114,7 +115,8 @@ export interface DashboardWorkbenchProps {
    * Told what the filters hold whenever that changes — the board opening
    * included — so a host can write it into its address. Filter values are
    * the reader's and never the board's config (「筛选值写进地址，不写进配置」):
-   * the package never touches the address itself.
+   * under a routed `ViewHost` when omitted, `useAddressedBoard` keeps them in
+   * history state (and `?boards=` when `boardsInAddress` is on).
    */
   onFiltersChange?(filters: DashboardFilters): void;
   /**
@@ -122,9 +124,9 @@ export interface DashboardWorkbenchProps {
    * — 在工作台中打开 on a panel (the saved view under the board's filters, in
    * its own field names; or a board's own analysis, unsaved), the follow-up
    * menu on a group (a view nobody saved, the board's filters and the group
-   * its conditions), and a panel's custom destination. The package never
-   * touches the address. Without it none of these exist: a press on a group
-   * does nothing unless the panel cross-filters.
+   * its conditions), and a panel's custom destination. Under a routed
+   * `ViewHost`, `useRoutedNavigate` supplies one when omitted; without either,
+   * none of these exist and a press on a group only cross-filters.
    */
   onNavigate?(to: ViewNavigation): void;
   /**

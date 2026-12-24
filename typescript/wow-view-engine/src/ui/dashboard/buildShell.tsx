@@ -54,9 +54,9 @@ interface BuildShell {
  *   — only as the building ends, and only when the focus was lost with the
  *   edit bar: an opening view never takes it (the leave guard is
  *   `useWorkbench`'s, over the whole draft);
- * - the tab on screen and what the filters hold, told to the host as they
- *   change — the board opening included — for its address. The package never
- *   touches the address itself.
+ * - the tab on screen and what the filters hold, told to the host (or to
+ *   `useAddressedBoard` under a routed `ViewHost`) as they change — the board
+ *   opening included.
  */
 export function useBuildShell({
   dashboard,
