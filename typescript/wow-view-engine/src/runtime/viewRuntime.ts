@@ -704,14 +704,7 @@ export class DataViewRuntime<
       // narrows this view like any other (`renarrow`), and what it asked
       // with then waits to be fixed (Q2); the refusal is said either way,
       // at the condition its path names.
-      if (
-        this.capabilities &&
-        checksDescriptorAgain({
-          reason: failure.reason,
-          ...(failure.violation ? { code: failure.violation.code } : {}),
-          ...(failure.status === undefined ? {} : { status: failure.status }),
-        })
-      )
+      if (this.capabilities && checksDescriptorAgain(failure.violation?.code))
         void this.capabilities.recheck(failure.violation?.code);
       if (!this.isCurrent(requestId)) return;
       if (this.recovers(failure)) {

@@ -598,19 +598,8 @@ describe('an entry that needs a condition (Q3)', () => {
   });
 });
 
-/** A Wow rejection of a cursor it cannot read, as fetcher's `ExchangeError` carries it. */
-function invalidCursor() {
-  const body = { code: 'wow.query.malformed', detail: 'Invalid cursor.' };
-  return Object.assign(new Error('Request failed with status code 400'), {
-    exchange: {
-      response: { status: 400 },
-      extractResult: () => Promise.resolve(body),
-    },
-  });
-}
-
-/** The same refusal with its violation's code, `INVALID_CURSOR`. */
-function codedInvalidCursor(detail = 'Invalid cursor.') {
+/** A Wow rejection of a cursor it cannot read, carrying `INVALID_CURSOR`. */
+function invalidCursor(detail = 'Invalid cursor.') {
   const body = {
     code: 'wow.query.malformed',
     detail,
@@ -721,7 +710,7 @@ describe('a cursor-paged view (#3502)', () => {
   it('falls back on the INVALID_CURSOR code, whatever its words', async () => {
     const cursor = vi.fn((query: { cursor?: string | null }) =>
       query.cursor === 'stale'
-        ? Promise.reject(codedInvalidCursor('The cursor expired.'))
+        ? Promise.reject(invalidCursor('The cursor expired.'))
         : Promise.resolve({ nextCursor: 'more', list: [] }),
     );
     const { engine, onError } = cursorHarness(cursor as never);

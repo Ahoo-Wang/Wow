@@ -39,6 +39,7 @@ import {
 import { measuredNumber } from '../model/values.js';
 import { issue, missingCurrencyFilter } from '../filter/index.js';
 import { analysisScope, relativeName } from './capability.js';
+import { derivedRefs } from './additive.js';
 import { measuresExactText } from './chartRows.js';
 import { metricFieldOf, metricFunctionOf } from './metricFormat.js';
 
@@ -215,17 +216,7 @@ export function derivedOperands(
   seen: Set<string> = new Set(),
 ): string[] {
   if (metric.type !== AggregationMetricTypes.DERIVED) return [metric.alias];
-  const refs: string[] = [];
-  const walk = (node: AnalysisDerivedExpression | undefined): void => {
-    if (!node || typeof node !== 'object') return;
-    if (node.type === DerivedExpressionTypes.METRIC_REF) refs.push(node.metric);
-    else if (node.type === DerivedExpressionTypes.BINARY) {
-      walk(node.left);
-      walk(node.right);
-    }
-  };
-  walk(metric.expression);
-  return refs.flatMap(ref => {
+  return derivedRefs(metric.expression).flatMap(ref => {
     const operand = byAlias.get(ref);
     if (!operand || seen.has(ref)) return [];
     seen.add(ref);

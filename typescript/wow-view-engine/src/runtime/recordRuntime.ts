@@ -401,19 +401,9 @@ export class RecordDataViewRuntime
   }
 }
 
-/**
- * A Wow service's answer to a cursor it cannot read: `INVALID_CURSOR` from
- * Wow 9.2 on, and before that these words alone (`CursorPositions`).
- */
-const INVALID_CURSOR = 'Invalid cursor.';
-
+/** A Wow service's answer to a cursor it cannot read (`INVALID_CURSOR`). */
 function isInvalidCursor(failure: SourceFailure): boolean {
-  if (failure.violation)
-    return failure.violation.code === QueryErrorCodes.INVALID_CURSOR;
-  return (
-    (failure.status === undefined || failure.status === 400) &&
-    failure.reason.includes(INVALID_CURSOR)
-  );
+  return failure.violation?.code === QueryErrorCodes.INVALID_CURSOR;
 }
 
 /** The runtime a data view of this config's kind runs on. */
