@@ -480,7 +480,7 @@ export function confirmOf(
   if (!confirm) return null;
   if (typeof confirm !== 'function') return worded(confirm);
   try {
-    const asked: unknown = confirm(input, rows);
+    const asked: unknown = confirm.call(action, input, rows);
     if (
       typeof asked === 'object' &&
       asked !== null &&

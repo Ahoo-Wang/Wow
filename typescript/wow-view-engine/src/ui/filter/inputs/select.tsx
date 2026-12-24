@@ -120,6 +120,15 @@ export function OptionValue({
     value: String(option.value),
   }));
   const byText = new Map(options.map(option => [String(option.value), option]));
+  // Preserve the stored type (e.g. a number) for values no longer listed in
+  // `options` so selecting another option never rewrites them as strings.
+  const storedByText = new Map<string, string | number>();
+  for (const entry of Array.isArray(value) ? value : [value]) {
+    if (typeof entry === 'string' || typeof entry === 'number') {
+      const text = String(entry);
+      if (!storedByText.has(text)) storedByText.set(text, entry);
+    }
+  }
   const labelOf = new Map(items.map(item => [item.value, item.label]));
   const notSet = messages.label('label.filter.not-set');
   // Several chosen read as the applied chip under the editor reads them,
@@ -146,7 +155,10 @@ export function OptionValue({
       onValueChange={next => {
         const chosen = (Array.isArray(next) ? next : [next])
           .filter((entry): entry is string => typeof entry === 'string')
-          .map(entry => byText.get(entry)?.value ?? entry);
+          .map(
+            entry =>
+              byText.get(entry)?.value ?? storedByText.get(entry) ?? entry,
+          );
         onChange(multiple ? chosen : (chosen[0] ?? null));
       }}
     >

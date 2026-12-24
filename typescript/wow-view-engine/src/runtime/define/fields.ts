@@ -133,17 +133,18 @@ function buildField(
   };
   const comparable = described.comparable !== false;
 
-  // An entry's field is read inside its record, not what records are
-  // ordered by: offered as a sort only where the host asks. An array of
-  // objects (`elementMatch`) cannot be sorted, whatever a descriptor says (#9147).
+  // An entry's field (`scope !== undefined`) lives inside its record, not what
+  // records are ordered by, and an array of objects (`elementMatch`) cannot be
+  // sorted either, whatever a descriptor says (#9147, #10671).
   const sorts =
+    scope === undefined &&
     kind !== 'elementMatch' &&
     comparable &&
     (build.paging === 'cursor' ? described.sort.cursor : described.sort.paged);
   // A reference read as names sorts by its stored id, which no reader
   // sees: offered only where the host asks, and then said.
   const byId = readsAsNames({ kind, remote: spec.more?.remote });
-  const sortsByDefault = sorts && scope === undefined && !byId;
+  const sortsByDefault = sorts && !byId;
   if (spec.sortable === true && !sorts)
     findings.push(
       found('definition.field.sort-wider', { field: path }, 'warning'),
@@ -161,7 +162,7 @@ function buildField(
             'warning',
           ),
         );
-    field.operators = spec.operators;
+    field.operators = comparable ? spec.operators : [];
   } else if (!comparable) field.operators = [];
 
   if (spec.summary) {
@@ -449,6 +450,7 @@ function operatorsOffered(
   described: DescribedField,
   path: string,
 ): ReadonlySet<string> {
+  if (described.comparable === false) return new Set();
   const offered = new Set(described.operators);
   if (descriptor.elements.some(entry => entry.path === path && entry.filter))
     offered.add(FilterOperators.ELEMENT_MATCH);

@@ -33,28 +33,32 @@ import { autoBindings, bindPanel } from '../src/dashboard/wiring.js';
 import { mapFilterAcross, targetFieldOf } from '../src/spi.js';
 import { bindEntity } from '../src/ui/index.js';
 
-describe('bindEntity (D623/D624)', () => {
-  it('parses context.aggregate entity key and exposes route, detail, actions and renderChip', () => {
-    const customCancel = actions([
-      {
-        id: 'cancel',
-        label: 'Cancel Order (Typed)',
-        run: vi.fn(async () => ({ ok: true })),
-      },
-    ]);
-    const detail = { sections: () => [] };
-    const entity = bindEntity('order.order', {
-      route: id => `/orders/${id}`,
-      detail,
-      actions: customCancel,
-      renderChip: id => `Order #${id}`,
+describe('bindEntity (D623/D624, #10349)', () => {
+  it('validates the context.aggregate key and keeps only entityKey and renderChip', () => {
+    const renderChip = (id: string) => `Order #${id}`;
+    const entity = bindEntity(' order.order ', {
+      renderChip,
+      ...({
+        route: (id: string) => `/orders/${id}`,
+        detail: { sections: () => [] },
+        actions: actions([
+          {
+            id: 'cancel',
+            label: 'Cancel Order (Typed)',
+            run: vi.fn(async () => ({ ok: true })),
+          },
+        ]),
+      } as object),
     });
-    expect(entity.entityKey).toBe('order.order');
-    expect(entity.contextName).toBe('order');
-    expect(entity.aggregateName).toBe('order');
-    expect(entity.detail).toBe(detail);
-    expect(entity.route?.('ord-1')).toBe('/orders/ord-1');
-    expect(entity.actions).toBe(customCancel);
+    expect(entity).toEqual({
+      entityKey: 'order.order',
+      renderChip,
+    });
+    expect('contextName' in entity).toBe(false);
+    expect('aggregateName' in entity).toBe(false);
+    expect('route' in entity).toBe(false);
+    expect('detail' in entity).toBe(false);
+    expect('actions' in entity).toBe(false);
   });
 });
 

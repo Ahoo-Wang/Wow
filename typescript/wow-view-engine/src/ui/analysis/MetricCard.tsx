@@ -35,11 +35,11 @@ import type {
 import { Button } from '../components/button.js';
 import { DropdownMenuItem } from '../components/dropdown-menu.js';
 import { Tooltip, TooltipTrigger } from '../components/tooltip.js';
-import { NumberInput } from '../filter/FilterValueEditor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { TooltipContent } from '../kit/popups.js';
 import { summaryFunctionKey } from '../kit/display.js';
 import { EditorCard } from '../kit/frames.js';
+import { BoundedNumberInput } from './boundedNumber.js';
 import {
   isDuration,
   isFormula,
@@ -82,7 +82,6 @@ export function MetricCard({
   index,
   handle,
   focus,
-  disabled,
   optionsFor,
   conditioning,
   onConditioning,
@@ -95,7 +94,6 @@ export function MetricCard({
   handle?: ReactNode;
   /** Where the keyboard goes when this card is the one removed. */
   focus: ListFocus;
-  disabled?: boolean;
   optionsFor?(remote: string): FieldOption[] | undefined;
   /**
    * Whether this card's own conditions (D20 屏 H) are open under it. The
@@ -208,7 +206,6 @@ export function MetricCard({
             metric={metric}
             index={index}
             name={name}
-            disabled={disabled}
           />
         )}
         {isDuration(metric) && (
@@ -217,7 +214,6 @@ export function MetricCard({
             metric={metric}
             index={index}
             name={name}
-            disabled={disabled}
           />
         )}
         {metric.type === AggregationMetricTypes.DERIVED && (
@@ -226,7 +222,6 @@ export function MetricCard({
             metric={metric}
             index={index}
             name={name}
-            disabled={disabled}
           />
         )}
         {field &&
@@ -240,7 +235,6 @@ export function MetricCard({
                 label: word(entry),
               }))}
               value={choice}
-              disabled={disabled}
               onChange={next =>
                 analysis.replaceMetric(
                   index,
@@ -278,7 +272,6 @@ export function MetricCard({
               })),
             ]}
             value={metric.orderBy ?? EVENT_ORDER}
-            disabled={disabled}
             onChange={next =>
               analysis.replaceMetric(
                 index,
@@ -290,15 +283,15 @@ export function MetricCard({
           />
         )}
         {metric.type === AggregationMetricTypes.PERCENTILE && (
-          <NumberInput
+          <BoundedNumberInput
             label={messages.label('label.analysis.percentile')}
-            chrome="box"
             className="fve:w-16"
-            disabled={disabled}
             value={metric.percentile}
-            onNumber={next => {
-              // Wow's open interval: 100 is not a percentile, and 0 is none.
-              if (next !== null && next > 0 && next < 100)
+            // Wow's open interval: 100 is not a percentile, and 0 is none.
+            valid={next => next !== null && next > 0 && next < 100}
+            errorText={messages.label('analysis.percentile.out-of-range')}
+            onCommit={next => {
+              if (next !== null)
                 analysis.updateMetric(index, { percentile: next });
             }}
           />
@@ -310,7 +303,6 @@ export function MetricCard({
             })}
             open={conditioning}
             held={held}
-            disabled={disabled}
             // Opening writes nothing: a condition with nothing in it yet is
             // no condition, and writing one used to make the draft refuse
             // itself the moment the block opened — red under the card, Save
@@ -329,7 +321,6 @@ export function MetricCard({
         <CardMenu
           ref={menu}
           name={reference}
-          disabled={disabled}
           onRename={() => setRenaming(true)}
         >
           {boxable && (
@@ -360,7 +351,6 @@ export function MetricCard({
             name: reference,
           })}
           removal={analysis.metricRemoval(index)}
-          disabled={disabled}
           onRemove={event => {
             focus.removing(event, index);
             analysis.removeMetric(index);
@@ -394,14 +384,12 @@ export function MetricCard({
           metric={metric}
           index={index}
           name={reference}
-          disabled={disabled}
           optionsFor={optionsFor}
           onClose={() => onConditioning(false)}
         />
       ) : (
         <ConditionLine
           items={condition?.items ?? []}
-          disabled={disabled}
           {...(unnamed && !renaming ? { onName: () => setRenaming(true) } : {})}
         />
       )}
@@ -456,12 +444,10 @@ function withOrder(
 function RemoveMetric({
   label,
   removal,
-  disabled,
   onRemove,
 }: {
   label: string;
   removal: MetricRemoval;
-  disabled?: boolean;
   onRemove(event: MouseEvent<HTMLButtonElement>): void;
 }) {
   const messages = useViewMessages();
@@ -486,7 +472,6 @@ function RemoveMetric({
             size="icon-xs"
             data-slot="remove-metric"
             data-blocked={reason ? removal : undefined}
-            disabled={disabled}
             className="fve:aria-disabled:cursor-not-allowed fve:aria-disabled:opacity-50"
             onClick={(event: MouseEvent<HTMLButtonElement>) => {
               if (!reason) onRemove(event);

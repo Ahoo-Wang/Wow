@@ -23,8 +23,7 @@ import type {
 } from './contract.js';
 import {
   ConfirmationSnapshotStore,
-  DEFAULT_MAX_SNAPSHOTS,
-  optionalSnapshotKeyOf,
+  snapshotKeyOf,
   stableFingerprint,
 } from './snapshots.js';
 
@@ -47,12 +46,7 @@ interface StoredConfirmation<Frozen> {
   readonly callerEpoch?: number;
 }
 
-/** Declarative specification for a fail-closed, anti-TOCTOU confirmed write tool. */
-export interface ConfirmedToolSpec<
-  Args extends ToolJsonObject,
-  Plan,
-  Frozen = Plan,
-> {
+interface ConfirmedToolBaseSpec<Args extends ToolJsonObject, Plan, Frozen> {
   readonly name: string;
   readonly title: string;
   readonly description: string;
@@ -62,7 +56,6 @@ export interface ConfirmedToolSpec<
   readonly now?: () => number;
   readonly ttlMs?: number;
   readonly requireConfirmedAt?: boolean;
-  readonly replanOnExecute?: boolean;
   readonly takeByCallBeforePlan?: boolean;
   readonly abortedMessage: string;
   readonly abortedHint?: string;
@@ -105,27 +98,11 @@ export interface ConfirmedToolSpec<
     byCall?: Frozen,
   ) => ConfirmedPlanOutcome<Plan> | Promise<ConfirmedPlanOutcome<Plan>>;
 
-  /** Fallback snapshot key used when the host omits `ctx.callId`. */
-  readonly fallbackKey: (
-    args: Args,
-    plan: Plan,
-    ctx: ToolCallContext,
-  ) => string;
-
-  /** Fallback key used when `replanOnExecute` is `false`. */
-  readonly fallbackKeyWithoutPlan?: (
-    args: Args,
-    ctx: ToolCallContext,
-  ) => string;
-
   /** Captures the anti-TOCTOU snapshot stored when the confirmation prompt is shown. */
   readonly freeze: (plan: Plan) => Frozen;
 
   /** Optional monotonic caller epoch (e.g. `ViewEngine.callerEpoch`) to detect user/space switches. */
   readonly callerEpochOf?: (plan: Plan) => number | undefined;
-
-  /** Optional live caller epoch lookup when `replanOnExecute` is `false`. */
-  readonly liveCallerEpoch?: (args: Args) => number | undefined;
 
   /** Builds the user-facing confirmation prompt for a valid plan. */
   readonly prompt: (plan: Plan, args: Args) => ToolConfirmationPrompt;
@@ -137,9 +114,6 @@ export interface ConfirmedToolSpec<
     details?: Readonly<Record<string, unknown>>,
   ) => ToolConfirmationPrompt;
 
-  /** Verifies that the snapshot frozen at confirmation time still matches the live plan. */
-  readonly matches?: (frozen: Frozen, plan: Plan) => boolean;
-
   /** Executes the confirmed side effect. */
   readonly execute: (
     args: Args,
@@ -149,11 +123,38 @@ export interface ConfirmedToolSpec<
   ) => ToolJsonObject | Promise<ToolJsonObject>;
 }
 
-function errorResult(
-  code: WowToolErrorCode,
+/**
+ * Declarative specification for a fail-closed, anti-TOCTOU confirmed write tool.
+ *
+ * Tools that re-plan on execute (`replanOnExecute !== false`) must supply
+ * `matches` to verify the frozen confirmation snapshot against the live plan.
+ */
+export type ConfirmedToolSpec<
+  Args extends ToolJsonObject,
+  Plan,
+  Frozen = Plan,
+> = ConfirmedToolBaseSpec<Args, Plan, Frozen> &
+  (
+    | {
+        readonly replanOnExecute: false;
+        /** Optional live caller epoch lookup when `replanOnExecute` is `false`. */
+        readonly liveCallerEpoch?: (args: Args) => number | undefined;
+        readonly matches?: never;
+      }
+    | {
+        readonly replanOnExecute?: true;
+        readonly liveCallerEpoch?: never;
+        /** Verifies that the snapshot frozen at confirmation time still matches the live plan. */
+        readonly matches: (frozen: Frozen, plan: Plan) => boolean;
+      }
+  );
+
+/** Builds a structured tool error record, promoting a non-blank `hint` to `hints` when absent. */
+export function buildToolError(
+  code: string,
   message: string,
   extra?: Readonly<Record<string, unknown>>,
-): ToolJsonObject {
+): Record<string, unknown> {
   const merged: Record<string, unknown> = {
     ok: false,
     code,
@@ -164,10 +165,8 @@ function errorResult(
     typeof extra?.hint === 'string' && extra.hint.trim() !== ''
       ? extra.hint
       : undefined;
-  if (hint !== undefined && merged.hints === undefined) {
-    merged.hints = [hint];
-  }
-  return merged as ToolJsonObject;
+  if (hint !== undefined && merged.hints === undefined) merged.hints = [hint];
+  return merged;
 }
 
 function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
@@ -183,17 +182,17 @@ function formatPlanFailure<Plan>(
   outcome: Extract<ConfirmedPlanOutcome<Plan>, { readonly ok: false }>,
 ): ToolJsonObject {
   if (outcome.error) return outcome.error;
-  return errorResult(outcome.code, outcome.message, {
+  return buildToolError(outcome.code, outcome.message, {
     ...(outcome.hint !== undefined ? { hint: outcome.hint } : {}),
     ...(outcome.details ?? {}),
-  });
+  }) as ToolJsonObject;
 }
 
 /**
  * Builds a fail-closed confirmed write {@link WowTool} backed by a single
  * bounded anti-TOCTOU {@link ConfirmationSnapshotStore}, uniform `AbortSignal`
- * cleanup, `confirmedAt < shownAt` checks, no-`callId` fallback eviction, and
- * optional monotonic `callerEpoch` invalidation.
+ * cleanup, `confirmedAt < shownAt` checks, uniform turn/tool/args keying when
+ * `ctx.callId` is omitted, and optional monotonic `callerEpoch` invalidation.
  */
 export function defineConfirmedTool<
   Args extends ToolJsonObject,
@@ -205,18 +204,9 @@ export function defineConfirmedTool<
     ...(spec.ttlMs !== undefined ? { ttlMs: spec.ttlMs } : {}),
     now,
   });
-  const shownByArgs = new Map<string, Set<string>>();
 
-  const trackNoCallKey = (args: Args, key: string): void => {
-    const argsKey = stableFingerprint(args);
-    const keys = shownByArgs.get(argsKey) ?? new Set<string>();
-    shownByArgs.delete(argsKey);
-    shownByArgs.set(argsKey, keys.add(key));
-    if (shownByArgs.size > DEFAULT_MAX_SNAPSHOTS) {
-      const oldest = shownByArgs.keys().next().value;
-      if (oldest !== undefined) shownByArgs.delete(oldest);
-    }
-  };
+  const snapshotKey = (args: Args, ctx: ToolCallContext): string =>
+    snapshotKeyOf(ctx, `${spec.name}#${stableFingerprint(args)}`);
 
   return {
     name: spec.name,
@@ -252,12 +242,9 @@ export function defineConfirmedTool<
             outcome.details,
           );
         }
-        const callKey = optionalSnapshotKeyOf(ctx);
-        const key = callKey ?? spec.fallbackKey(args, outcome.plan, ctx);
-        if (callKey === undefined) trackNoCallKey(args, key);
         const epoch = spec.callerEpochOf?.(outcome.plan);
         snapshots.put(
-          key,
+          snapshotKey(args, ctx),
           {
             frozen: spec.freeze(outcome.plan),
             shownAt: now(),
@@ -271,31 +258,19 @@ export function defineConfirmedTool<
       return isPromiseLike(planned) ? planned.then(finish) : finish(planned);
     },
     discardConfirmation: (args, ctx) => {
-      const callKey = optionalSnapshotKeyOf(ctx);
-      if (callKey !== undefined) {
-        snapshots.delete(callKey);
-        return;
-      }
-      const argsKey = stableFingerprint(args);
-      for (const shown of shownByArgs.get(argsKey) ?? []) {
-        snapshots.delete(shown);
-      }
-      shownByArgs.delete(argsKey);
-      if (spec.fallbackKeyWithoutPlan) {
-        snapshots.delete(spec.fallbackKeyWithoutPlan(args, ctx));
-      }
+      snapshots.delete(snapshotKey(args, ctx));
     },
     execute: async (args, ctx): Promise<ToolJsonObject> => {
       if (ctx.signal.aborted) {
-        return errorResult('aborted', spec.abortedMessage, {
+        return buildToolError('aborted', spec.abortedMessage, {
           ...(spec.abortedHint !== undefined ? { hint: spec.abortedHint } : {}),
-        });
+        }) as ToolJsonObject;
       }
       const beforeError = spec.beforeExecute?.(args, ctx);
       if (beforeError) return beforeError;
 
       if (spec.requireConfirmedAt !== false && ctx.confirmedAt === undefined) {
-        return errorResult(
+        return buildToolError(
           'confirmation_required',
           spec.confirmationRequiredMessage ??
             `${spec.name} requires explicit user confirmation before executing.`,
@@ -304,31 +279,31 @@ export function defineConfirmedTool<
               spec.confirmationRequiredHint ??
               'Present the confirmation prompt to the user first and execute only after confirmation.',
           },
-        );
+        ) as ToolJsonObject;
       }
       const afterError = spec.afterConfirmedAt?.(args, ctx);
       if (afterError) return afterError;
 
-      const callKey = optionalSnapshotKeyOf(ctx);
+      const staleError = (stored: unknown): ToolJsonObject =>
+        buildToolError(
+          'stale_confirmation',
+          !stored ? spec.staleMissingMessage : spec.staleChangedMessage,
+          {
+            hint: !stored
+              ? (spec.staleMissingHint ?? spec.staleHint)
+              : spec.staleHint,
+          },
+        ) as ToolJsonObject;
+
+      const key = snapshotKey(args, ctx);
       if (spec.replanOnExecute === false) {
-        const key = callKey ?? spec.fallbackKeyWithoutPlan!(args, ctx);
         const stored = snapshots.take(key);
         const stale =
           !stored ||
           (ctx.confirmedAt !== undefined && ctx.confirmedAt < stored.shownAt) ||
           (stored.callerEpoch !== undefined &&
             spec.liveCallerEpoch?.(args) !== stored.callerEpoch);
-        if (stale) {
-          return errorResult(
-            'stale_confirmation',
-            !stored ? spec.staleMissingMessage : spec.staleChangedMessage,
-            {
-              hint: !stored
-                ? (spec.staleMissingHint ?? spec.staleHint)
-                : spec.staleHint,
-            },
-          );
-        }
+        if (stale) return staleError(stored);
         return spec.execute(
           args,
           ctx,
@@ -337,19 +312,16 @@ export function defineConfirmedTool<
         );
       }
 
+      const hasCallId = ctx.callId !== undefined && ctx.callId !== '';
       const byCall =
-        spec.takeByCallBeforePlan && callKey !== undefined
-          ? snapshots.take(callKey)
+        spec.takeByCallBeforePlan && hasCallId
+          ? snapshots.take(key)
           : undefined;
       const outcome = await spec.plan(args, ctx, 'execute', byCall?.frozen);
       if (!outcome.ok) return formatPlanFailure(outcome);
 
       const stored =
-        spec.takeByCallBeforePlan && callKey !== undefined
-          ? byCall
-          : snapshots.take(
-              callKey ?? spec.fallbackKey(args, outcome.plan, ctx),
-            );
+        spec.takeByCallBeforePlan && hasCallId ? byCall : snapshots.take(key);
       const afterTakeError = await spec.afterTake?.(outcome.plan, ctx);
       if (afterTakeError) return afterTakeError;
 
@@ -361,19 +333,8 @@ export function defineConfirmedTool<
         !stored ||
         (ctx.confirmedAt !== undefined && ctx.confirmedAt < stored.shownAt) ||
         epochChanged ||
-        (spec.matches !== undefined &&
-          !spec.matches(stored.frozen, outcome.plan));
-      if (stale) {
-        return errorResult(
-          'stale_confirmation',
-          !stored ? spec.staleMissingMessage : spec.staleChangedMessage,
-          {
-            hint: !stored
-              ? (spec.staleMissingHint ?? spec.staleHint)
-              : spec.staleHint,
-          },
-        );
-      }
+        !spec.matches(stored.frozen, outcome.plan);
+      if (stale) return staleError(stored);
       return spec.execute(args, ctx, outcome.plan, stored.frozen);
     },
   };

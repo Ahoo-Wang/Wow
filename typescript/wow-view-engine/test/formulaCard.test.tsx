@@ -838,3 +838,182 @@ describe('ordering the groups', () => {
     );
   });
 });
+
+describe('analysis editor number & currency controls (#9957)', () => {
+  it('keeps derived currency input controlled across revert so blur does not write back (#9957)', async () => {
+    const { engine } = await open({
+      metrics: [
+        { alias: 'orders', type: AggregationMetricType.COUNT },
+        {
+          alias: 'amount',
+          type: AggregationMetricType.NUMERIC,
+          function: AggregationFunction.SUM,
+          expression: {
+            type: AggregationExpressionType.FIELD,
+            field: 'amount',
+          },
+        },
+        {
+          alias: 'ratio',
+          type: AggregationMetricType.DERIVED,
+          label: 'Ticket',
+          expression: {
+            type: DerivedExpressionType.BINARY,
+            operator: AggregationExpressionOperator.DIVIDE,
+            left: { type: DerivedExpressionType.METRIC_REF, metric: 'amount' },
+            right: { type: DerivedExpressionType.METRIC_REF, metric: 'orders' },
+          },
+          format: { style: 'currency', currency: 'USD' },
+        },
+      ],
+    });
+    const box = document.querySelector<HTMLInputElement>(
+      '[data-slot="derived-currency"]',
+    )!;
+    expect(box.value).toBe('USD');
+
+    // Edit currency to EUR and blur -> draft commits EUR.
+    fireEvent.change(box, { target: { value: 'EUR' } });
+    fireEvent.blur(box);
+    await waitFor(() =>
+      expect(
+        (draft(engine).metrics[2] as { format?: { currency?: string } }).format
+          ?.currency,
+      ).toBe('EUR'),
+    );
+
+    // Revert the view -> draft returns to USD; the input must also revert to USD
+    // and blurring it must not write EUR back into the draft.
+    engine.openRuntimes()[0]!.revert();
+    await waitFor(() => expect(box.value).toBe('USD'));
+    fireEvent.blur(box);
+    expect(
+      (draft(engine).metrics[2] as { format?: { currency?: string } }).format
+        ?.currency,
+    ).toBe('USD');
+  });
+
+  it('marks and explains out-of-range percentile, band width, and derived decimals (#9957)', async () => {
+    const definition = writingDefinition();
+    const rich: DataViewDefinition = {
+      ...definition,
+      analysis: {
+        ...definition.analysis!,
+        fields: definition.analysis!.fields.map(field =>
+          field.field === 'amount'
+            ? {
+                ...field,
+                groups: [AggregationGroupType.HISTOGRAM],
+                percentiles: [50, 95],
+              }
+            : field,
+        ),
+      },
+    };
+    const instance: ViewInstance = {
+      ...view,
+      config: analysisConfig({
+        groups: [
+          {
+            alias: 'band',
+            type: AggregationGroupType.HISTOGRAM,
+            field: 'amount',
+            interval: 10,
+          },
+        ],
+        metrics: [
+          { alias: 'orders', type: AggregationMetricType.COUNT },
+          {
+            alias: 'p95',
+            type: AggregationMetricType.PERCENTILE,
+            expression: {
+              type: AggregationExpressionType.FIELD,
+              field: 'amount',
+            },
+            percentile: 95,
+          },
+          {
+            alias: 'ratio',
+            type: AggregationMetricType.DERIVED,
+            label: 'Ratio',
+            expression: {
+              type: DerivedExpressionType.BINARY,
+              operator: AggregationExpressionOperator.DIVIDE,
+              left: { type: DerivedExpressionType.METRIC_REF, metric: 'p95' },
+              right: {
+                type: DerivedExpressionType.METRIC_REF,
+                metric: 'orders',
+              },
+            },
+            format: { style: 'number', decimals: 2 },
+          },
+        ],
+      }),
+    };
+    const engine = new ViewEngine({
+      resources: resourcesOf([rich], () => testSource()),
+      store: new MemoryViewStore({ instances: [instance] }),
+    });
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-1"
+        viewKinds={['analysis']}
+      />,
+    );
+    await openTray();
+
+    // 1. Percentile out of range (0 and 100).
+    const percentileBox = screen.getByLabelText(
+      defaultMessages['label.analysis.percentile'],
+    );
+    fireEvent.change(percentileBox, { target: { value: '0' } });
+    await waitFor(() =>
+      expect(percentileBox.getAttribute('aria-invalid')).toBe('true'),
+    );
+    const pErrId = percentileBox.getAttribute('aria-describedby');
+    expect(pErrId).toBeTruthy();
+    expect(document.getElementById(pErrId!)?.textContent).toContain(
+      defaultMessages['analysis.percentile.out-of-range'],
+    );
+    expect(
+      (draft(engine).metrics[1] as { percentile?: number }).percentile,
+    ).toBe(95);
+
+    // 2. Band width out of range (0).
+    const intervalBox = screen.getByLabelText(
+      defaultMessages['label.analysis.interval'],
+    );
+    fireEvent.change(intervalBox, { target: { value: '0' } });
+    await waitFor(() =>
+      expect(intervalBox.getAttribute('aria-invalid')).toBe('true'),
+    );
+    const iErrId = intervalBox.getAttribute('aria-describedby');
+    expect(iErrId).toBeTruthy();
+    expect(document.getElementById(iErrId!)?.textContent).toContain(
+      defaultMessages['analysis.group.interval-not-positive'],
+    );
+    expect((draft(engine).groups[0] as { interval?: number }).interval).toBe(
+      10,
+    );
+
+    // 3. Derived decimals out of range (99).
+    const decimalsBox = screen.getByLabelText(
+      label('label.analysis.derived.decimals', 'Ratio'),
+    );
+    fireEvent.change(decimalsBox, { target: { value: '99' } });
+    await waitFor(() =>
+      expect(decimalsBox.getAttribute('aria-invalid')).toBe('true'),
+    );
+    const dErrId = decimalsBox.getAttribute('aria-describedby');
+    expect(dErrId).toBeTruthy();
+    expect(document.getElementById(dErrId!)?.textContent).toContain('0 to 6');
+    expect(
+      (draft(engine).metrics[2] as { format?: { decimals?: number } }).format
+        ?.decimals,
+    ).toBe(2);
+
+    engine.dispose();
+  });
+});

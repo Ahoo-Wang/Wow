@@ -261,6 +261,7 @@ export const filterMessages = {
   'label.date.time-cleared': '{time} cleared: the whole day',
   'label.date.time-hour': '{time} hour',
   'label.date.time-minute': '{time} minute',
+  'label.date.time-range': '{part} must be 00–{max}.',
   'label.date.time-hint':
     'Left empty, a day runs from 00:00:00 through 23:59:59.999.',
 

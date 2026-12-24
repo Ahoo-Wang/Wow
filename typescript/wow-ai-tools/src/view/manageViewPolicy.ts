@@ -11,9 +11,13 @@
  * limitations under the License.
  */
 
-import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
+import type {
+  InstancePermissions,
+  ViewEngine,
+} from '@ahoo-wang/wow-view-engine';
+import { instanceAbilities } from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewManagePolicy } from './types.js';
-import type { ManageEffect } from './manageViewConfirm.js';
+import type { ManageEffect, ShownView } from './manageViewConfirm.js';
 
 /** Why the policy refuses a resolved effect, and what the model should do instead. */
 export interface EffectRefusal {
@@ -67,14 +71,11 @@ function audienceRefusal(
 
 /** The refusal of a `resolve_conflict` that sends its pending write again. */
 function resendRefusal(
-  effect: ManageEffect,
+  effect: Extract<ManageEffect, { readonly action: 'resolve_conflict' }>,
   policy: ViewManagePolicy,
 ): EffectRefusal | undefined {
   const write = effect.write;
-  if (
-    write === undefined ||
-    (effect.resolution !== 'retry' && effect.resolution !== 'overwrite')
-  ) {
+  if (effect.resolution !== 'retry' && effect.resolution !== 'overwrite') {
     return undefined;
   }
   const viewScope = effect.view?.scope;
@@ -126,6 +127,41 @@ function resendRefusal(
 const PERMISSION_HINT =
   'The current user lacks permission to create or publish views for that definition; do not retry.';
 
+const STORE_PERMISSION_HINT =
+  'The current user lacks permission in the view store for this action; do not retry.';
+
+const INSTANCE_ACTION_LABEL: Readonly<
+  Record<keyof InstancePermissions, string>
+> = {
+  save: 'save',
+  rename: 'rename',
+  delete: 'delete',
+  changeAudience: 'change the audience of',
+};
+
+function instanceAbilityRefusal(
+  view: ShownView | null | undefined,
+  action: keyof InstancePermissions,
+  engine: ViewEngine | undefined,
+): EffectRefusal | undefined {
+  if (!view || !engine) return undefined;
+  const abilities = instanceAbilities(
+    view,
+    engine.permissions(view.definitionId),
+  );
+  if (abilities[action]) return undefined;
+  const label = INSTANCE_ACTION_LABEL[action];
+  return abilities.readOnly
+    ? {
+        reason: `Saved view "${view.id}" is read-only and cannot ${action === 'changeAudience' ? 'change audience' : `be ${label}d`}.`,
+        hint: STORE_PERMISSION_HINT,
+      }
+    : {
+        reason: `Current user lacks permission to ${label} view "${view.id}".`,
+        hint: STORE_PERMISSION_HINT,
+      };
+}
+
 function createPermissionRefusal(
   definitionId: string | undefined,
   audience: 'personal' | 'shared' | 'system',
@@ -165,49 +201,70 @@ export function effectRefusal(
   policy: ViewManagePolicy,
   engine?: ViewEngine,
 ): EffectRefusal | undefined {
-  const scope = effect.view?.scope;
   switch (effect.action) {
+    case 'save':
+      return instanceAbilityRefusal(effect.view, 'save', engine);
     case 'rename':
-      return audienceRefusal(scope, policy, `Renaming a ${scope} view`);
+      return (
+        audienceRefusal(
+          effect.view.scope,
+          policy,
+          `Renaming a ${effect.view.scope} view`,
+        ) ?? instanceAbilityRefusal(effect.view, 'rename', engine)
+      );
     case 'delete':
-      return audienceRefusal(scope, policy, `Deleting a ${scope} view`);
+      return (
+        audienceRefusal(
+          effect.view.scope,
+          policy,
+          `Deleting a ${effect.view.scope} view`,
+        ) ?? instanceAbilityRefusal(effect.view, 'delete', engine)
+      );
     case 'change_audience':
-      return audienceRefusal(
-        scope,
-        policy,
-        `Changing the audience of a ${scope} view`,
+      return (
+        audienceRefusal(
+          effect.view.scope,
+          policy,
+          `Changing the audience of a ${effect.view.scope} view`,
+        ) ?? instanceAbilityRefusal(effect.view, 'changeAudience', engine)
       );
     case 'add_to_dashboard':
-      return audienceRefusal(
-        effect.board?.scope,
-        policy,
-        `Adding a view to a ${effect.board?.scope} dashboard`,
+      return (
+        audienceRefusal(
+          effect.board.scope,
+          policy,
+          `Adding a view to a ${effect.board.scope} dashboard`,
+        ) ?? instanceAbilityRefusal(effect.board, 'save', engine)
       );
     case 'publish_as_system':
       return createPermissionRefusal(
-        effect.view?.definitionId,
+        effect.view.definitionId,
         'system',
         engine,
       );
     case 'duplicate':
       return createPermissionRefusal(
-        effect.view?.definitionId ?? effect.panel?.definitionId,
-        effect.audience ?? 'personal',
+        effect.view.definitionId ?? effect.panel?.definitionId,
+        effect.audience,
         engine,
       );
     case 'save_owned_view':
       return createPermissionRefusal(
-        effect.panel?.definitionId,
-        effect.audience ?? 'personal',
+        effect.panel.definitionId,
+        effect.audience,
         engine,
       );
     case 'set_default':
-      return effect.view &&
-        effect.definition &&
-        effect.view.definitionId !== effect.definition.id
+      if (effect.view && effect.view.definitionId !== effect.definition.id) {
+        return {
+          reason: `Saved view "${effect.view.id}" belongs to definition "${effect.view.definitionId}", not "${effect.definition.id}"; it cannot be its default.`,
+          hint: 'Pass a definitionId and an instanceId of a view of that definition (view_inspect(include: ["views"]) lists each view with its definition).',
+        };
+      }
+      return engine && !engine.permissions(effect.definition.id).setDefault
         ? {
-            reason: `Saved view "${effect.view.id}" belongs to definition "${effect.view.definitionId}", not "${effect.definition.id}"; it cannot be its default.`,
-            hint: 'Pass a definitionId and an instanceId of a view of that definition (view_inspect(include: ["views"]) lists each view with its definition).',
+            reason: `Current user lacks permission to set the default view for "${effect.definition.id}".`,
+            hint: STORE_PERMISSION_HINT,
           }
         : undefined;
     case 'resolve_conflict':

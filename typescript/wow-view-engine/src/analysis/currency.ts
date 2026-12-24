@@ -13,6 +13,7 @@
 
 import {
   aggregation,
+  AGGREGATION_LIMITS,
   type AggregationMetric,
   type FilterExpression,
 } from '@ahoo-wang/wow-client/dsl';
@@ -38,6 +39,7 @@ import {
 import { measuredNumber } from '../model/values.js';
 import { issue, missingCurrencyFilter } from '../filter/index.js';
 import { analysisScope, relativeName } from './capability.js';
+import { derivedRefs } from './additive.js';
 import { measuresExactText } from './chartRows.js';
 import { metricFieldOf, metricFunctionOf } from './metricFormat.js';
 
@@ -89,14 +91,16 @@ export function companionAliases(alias: string): {
  *
  * Companions are asked only where the source can answer all three: `COUNT`,
  * and on the currency field both `DISTINCT_COUNT` and `ANY` in this scope,
- * and the metrics fit the capability's `maxMetrics` with them. Where it
+ * and the metrics fit both the capability's `maxMetrics` and Wow's own
+ * `MAX_METRICS` with them (after any per-group top-N rank metric). Where it
  * cannot, the metric is listed in `unchecked`: its currency cannot be told,
  * and a reader is told so rather than shown a sum that may add yen to
  * dollars or stamp an uncurrencied amount with another's currency.
  */
 export function currencyCompanions(
   definition: DataViewDefinition,
-  config: Pick<AnalysisViewConfig, 'metrics' | 'elements'>,
+  config: Pick<AnalysisViewConfig, 'metrics' | 'elements'> &
+    Pick<Partial<AnalysisViewConfig>, 'top'>,
 ): { companions: CurrencyCompanion[]; unchecked: string[] } {
   const capability = definition.analysis;
   if (!capability) return { companions: [], unchecked: [] };
@@ -111,10 +115,11 @@ export function currencyCompanions(
     if (currency !== undefined)
       found.push({ metric, amount: name, field: currency });
   }
-  const room =
-    capability.limits?.maxMetrics === undefined
-      ? Number.POSITIVE_INFINITY
-      : capability.limits.maxMetrics - config.metrics.length;
+  const ceiling = Math.min(
+    capability.limits?.maxMetrics ?? Number.POSITIVE_INFINITY,
+    AGGREGATION_LIMITS.MAX_METRICS,
+  );
+  const room = ceiling - config.metrics.length - (config.top ? 1 : 0);
   const companions: CurrencyCompanion[] = [];
   const unchecked: string[] = [];
   for (const { metric, amount, field } of found) {
@@ -143,7 +148,8 @@ export function currencyCompanions(
  */
 export function checkedMoney(
   definition: DataViewDefinition,
-  config: Pick<AnalysisViewConfig, 'metrics' | 'elements'>,
+  config: Pick<AnalysisViewConfig, 'metrics' | 'elements'> &
+    Pick<Partial<AnalysisViewConfig>, 'top'>,
 ): ReadonlySet<string> {
   return new Set(
     currencyCompanions(definition, config).companions.map(
@@ -210,17 +216,7 @@ export function derivedOperands(
   seen: Set<string> = new Set(),
 ): string[] {
   if (metric.type !== AggregationMetricTypes.DERIVED) return [metric.alias];
-  const refs: string[] = [];
-  const walk = (node: AnalysisDerivedExpression | undefined): void => {
-    if (!node || typeof node !== 'object') return;
-    if (node.type === DerivedExpressionTypes.METRIC_REF) refs.push(node.metric);
-    else if (node.type === DerivedExpressionTypes.BINARY) {
-      walk(node.left);
-      walk(node.right);
-    }
-  };
-  walk(metric.expression);
-  return refs.flatMap(ref => {
+  return derivedRefs(metric.expression).flatMap(ref => {
     const operand = byAlias.get(ref);
     if (!operand || seen.has(ref)) return [];
     seen.add(ref);
@@ -516,7 +512,8 @@ export const CURRENCY_ISSUE_CODES: readonly string[] = [
  */
 export function currencyIssues(
   definition: DataViewDefinition,
-  config: Pick<AnalysisViewConfig, 'metrics' | 'elements' | 'groups'>,
+  config: Pick<AnalysisViewConfig, 'metrics' | 'elements' | 'groups'> &
+    Pick<Partial<AnalysisViewConfig>, 'top'>,
   rows: readonly RecordData[],
 ): Issue[] {
   const { companions, unchecked } = currencyCompanions(definition, config);
@@ -526,10 +523,15 @@ export function currencyIssues(
   const grouped = (field: string) =>
     config.groups.some(group => group.field === field);
   const found: Issue[] = [];
+  const omitted: string[] = [];
   for (const companion of companions) {
     // Grouped by its currency, every row is in one; the whole under
     // 「合计」 still holds them all and says so in its own cell.
     if (grouped(companion.field)) continue;
+    if (rows.length > 0 && !rows.some(row => companion.count in row)) {
+      omitted.push(companion.metric);
+      continue;
+    }
     if (!rows.some(row => companionReading(row, companion)?.type === 'mixed'))
       continue;
     found.push(
@@ -545,10 +547,11 @@ export function currencyIssues(
       ),
     );
   }
+  const allUnchecked = [...unchecked, ...omitted];
   const capability = definition.analysis;
-  if (unchecked.length > 0 && capability) {
+  if (allUnchecked.length > 0 && capability) {
     const scope = analysisScope(definition, capability, config);
-    for (const alias of unchecked) {
+    for (const alias of allUnchecked) {
       const metric = config.metrics[index.get(alias) ?? -1];
       const name = metric && metricFieldOf(metric);
       const field = name === undefined ? undefined : scope.fields.get(name);

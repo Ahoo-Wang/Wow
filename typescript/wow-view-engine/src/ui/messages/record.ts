@@ -51,6 +51,7 @@ export const recordMessages = {
   // An empty kanban with lanes folded away: what those hold was not asked.
   'label.kanban.empty-shown': 'The lanes shown hold no records.',
   'label.kanban.lane': '{lane}, {count} records',
+  'label.kanban.lane-one': '{lane}, 1 record',
   'label.kanban.lane-loaded': '{lane}, {count} shown',
   'label.kanban.more': '{count}+',
 
@@ -94,6 +95,7 @@ export const recordMessages = {
   'label.pagination.total-one': '1 record in all',
   // A lower bound: the source counts only up to its budget (`BOUNDED`).
   'label.pagination.total-at-least': 'At least {count} records',
+  'label.pagination.total-at-least-one': 'At least 1 record',
   'label.pagination.on-page': '{count} on this page',
   // The words before the size control and the sizes it offers. The unit
   // rides with the number, which is what a Chinese measure word needs —
@@ -109,6 +111,8 @@ export const recordMessages = {
   // which is the conditions and not this bar.
   'label.pagination.window':
     'Only the first {count} records can be paged through; narrow the conditions to see the rest',
+  'label.pagination.window-one':
+    'Only the first record can be paged through; narrow the conditions to see the rest',
 
   // The record view itself.
   'label.record.empty': 'Nothing to show',
@@ -364,6 +368,8 @@ export const recordMessages = {
   'record.kanban.lane-not-enum': '{field} has no options to lay lanes out by.',
   'record.kanban.too-many-lanes':
     'The kanban shows {count} lanes; it shows at most {max}. Fold some away.',
+  'record.kanban.too-many-lanes-one':
+    'The kanban shows 1 lane; it shows at most {max}. Fold some away.',
   'record.filter.required':
     'This data source lists records only under a condition: add one first.',
   'record.pageSize.not-positive': 'The page size must be a positive number.',
@@ -377,7 +383,7 @@ export const recordMessages = {
   'record.sort.not-sortable': '{field} cannot be sorted on.',
   'record.sort.reference-label':
     '{field} shows names but holds ids, so the server can only sort it by id. Denormalize the name into the read model (customerName, say) and sort by that field.',
-  'record.sort.too-many': 'A cursor view sorts on at most {max} fields.',
+  'record.sort.too-many': 'A view sorts on at most {max} fields.',
   'record.summaries.invalid': 'The summary settings could not be read.',
   'record.summary.duplicate': 'The {fn} summary of {field} is listed twice.',
   'record.summary.unsupported': '{field} does not offer the {fn} summary.',

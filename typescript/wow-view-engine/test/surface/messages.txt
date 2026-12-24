@@ -222,6 +222,7 @@ dashboard.binding.panel-unknown
 dashboard.click.board-dimension-unknown
 dashboard.click.board-filter-mismatch
 dashboard.click.board-filter-unknown
+dashboard.click.board-fixed-not-carried
 dashboard.click.board-gone
 dashboard.click.board-not-a-board
 dashboard.click.board-source-unknown
@@ -414,6 +415,7 @@ label.action.bulk
 label.action.bulk-able
 label.action.cancel
 label.action.confirm
+label.action.confirm-one
 label.action.confirm-record
 label.action.failed
 label.action.left
@@ -489,11 +491,13 @@ label.analysis.dropped.both
 label.analysis.dropped.collapse
 label.analysis.dropped.dimension
 label.analysis.dropped.dimensions
+label.analysis.dropped.dimensions-one
 label.analysis.dropped.dismiss
 label.analysis.dropped.edit
 label.analysis.dropped.expand
 label.analysis.dropped.metric
 label.analysis.dropped.metrics
+label.analysis.dropped.metrics-one
 label.analysis.dropped.undo
 label.analysis.dropped.undone
 label.analysis.duration-from
@@ -668,7 +672,6 @@ label.chart.against.previous.hint
 label.chart.axis-max
 label.chart.axis-min
 label.chart.axis-of
-label.chart.axis-on
 label.chart.axis-scale
 label.chart.axis-scale.linear
 label.chart.axis-scale.log
@@ -809,6 +812,8 @@ label.chart.gauge.below
 label.chart.gauge.max
 label.chart.gauge.min
 label.chart.gauge.reached
+label.chart.gauge.target-above
+label.chart.gauge.target-below
 label.chart.group.others
 label.chart.group.suits
 label.chart.headline
@@ -825,11 +830,15 @@ label.chart.labels.auto
 label.chart.labels.auto.bars
 label.chart.labels.auto.bars.lines
 label.chart.labels.auto.peaks
+label.chart.labels.auto.peaks-one
 label.chart.labels.auto.peaks.lines
+label.chart.labels.auto.peaks.lines-one
 label.chart.labels.auto.stacks
 label.chart.labels.auto.stacks.lines
 label.chart.labels.auto.totals
+label.chart.labels.auto.totals-one
 label.chart.labels.auto.totals.lines
+label.chart.labels.auto.totals.lines-one
 label.chart.labels.none
 label.chart.labels.share
 label.chart.labels.value-share
@@ -894,6 +903,7 @@ label.chart.pie.not-above-zero
 label.chart.pie.not-above-zero-one
 label.chart.pie.omitted
 label.chart.pie.omitted-one
+label.chart.quarter
 label.chart.radar.omitted
 label.chart.radar.omitted-one
 label.chart.reading
@@ -929,10 +939,12 @@ label.chart.sentence-one
 label.chart.sentence.boxplot
 label.chart.sentence.boxplot-one
 label.chart.sentence.candlestick
+label.chart.sentence.candlestick-one
 label.chart.sentence.down
 label.chart.sentence.flat
 label.chart.sentence.funnel
 label.chart.sentence.funnel-drop
+label.chart.sentence.funnel-one
 label.chart.sentence.gauge
 label.chart.sentence.gauge-target
 label.chart.sentence.other-axis
@@ -942,12 +954,15 @@ label.chart.sentence.profile-join
 label.chart.sentence.profile-metric
 label.chart.sentence.profile-readings
 label.chart.sentence.profiles
+label.chart.sentence.profiles-one
 label.chart.sentence.sankey
 label.chart.sentence.sankey-one
 label.chart.sentence.scatter
 label.chart.sentence.scatter-one
 label.chart.sentence.themeRiver
+label.chart.sentence.themeRiver-one
 label.chart.sentence.time
+label.chart.sentence.time-one
 label.chart.sentence.trend-of
 label.chart.sentence.uncertain
 label.chart.sentence.unfinished
@@ -1004,6 +1019,7 @@ label.chart.target
 label.chart.target-value
 label.chart.target.of
 label.chart.target.reached
+label.chart.themeRiver.negative
 label.chart.themeRiver.uncertain
 label.chart.themeRiver.uncertain-one
 label.chart.total
@@ -1281,8 +1297,10 @@ label.dashboard.wrong-kind
 label.dataset.access.join-mask
 label.dataset.access.masked
 label.dataset.access.masked-column
+label.dataset.access.masked-one
 label.dataset.access.scoped
 label.dataset.access.scoped-and-masked
+label.dataset.access.scoped-and-masked-one
 label.dataset.loading
 label.dataset.missing
 label.dataset.no-match
@@ -1358,6 +1376,7 @@ label.date.time-from
 label.date.time-hint
 label.date.time-hour
 label.date.time-minute
+label.date.time-range
 label.date.time-remove
 label.date.time-removed
 label.date.time-to
@@ -1643,6 +1662,7 @@ label.kanban.hint
 label.kanban.lane
 label.kanban.lane-field
 label.kanban.lane-loaded
+label.kanban.lane-one
 label.kanban.lanes
 label.kanban.lanes-max
 label.kanban.load-more
@@ -1753,8 +1773,10 @@ label.pagination.page-size
 label.pagination.page-size-option
 label.pagination.total
 label.pagination.total-at-least
+label.pagination.total-at-least-one
 label.pagination.total-one
 label.pagination.window
+label.pagination.window-one
 label.panel.arrange-cancelled
 label.panel.arrange-menu
 label.panel.arrange-stuck
@@ -2134,6 +2156,7 @@ label.unknown.hint
 label.unknown.hint.keeps
 label.unknown.leave
 label.unknown.retry
+label.value.blank
 label.value.fields
 label.value.fields-one
 label.value.items
@@ -2162,6 +2185,8 @@ label.view.warnings-count
 label.view.warnings-count-one
 label.wording.description
 label.wording.failed
+label.wording.failed.conflict
+label.wording.failed.unavailable
 label.wording.field.down
 label.wording.field.label
 label.wording.field.shown
@@ -2186,6 +2211,12 @@ label.write.action.preferences
 label.write.action.rename
 label.write.action.save
 label.write.conflict
+label.write.noun.changeAudience
+label.write.noun.create
+label.write.noun.delete
+label.write.noun.preferences
+label.write.noun.rename
+label.write.noun.save
 label.write.unknown
 record.action.unfetched
 record.capability.missing
@@ -2204,6 +2235,7 @@ record.kanban.lane-not-enum
 record.kanban.lane-sensitive
 record.kanban.missing
 record.kanban.too-many-lanes
+record.kanban.too-many-lanes-one
 record.layout.unsupported
 record.pageSize.not-positive
 record.pageSize.too-large
@@ -2276,7 +2308,9 @@ runtime.query.failed.value-mismatch
 runtime.query.forbidden
 runtime.query.queue-full
 runtime.query.too-many-nodes
+runtime.query.too-many-nodes-one
 runtime.query.too-many-values
+runtime.query.too-many-values-one
 runtime.query.unreachable
 runtime.scope.refused
 runtime.source.unresolved

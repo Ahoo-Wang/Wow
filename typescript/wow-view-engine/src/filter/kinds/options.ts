@@ -13,6 +13,7 @@
 
 import type { FieldOption, FieldDefinition, Issue } from '../../model/index.js';
 import { issue } from '../fieldKind.js';
+import { BLANK_TEXT } from '../operatorWords.js';
 import { isFiniteNumber } from '../values.js';
 
 /**
@@ -38,19 +39,25 @@ export function optionLabelOf(
   options: FieldOption[] | undefined,
   value: string | number,
 ): string | undefined {
-  return options?.find(option => option.value === value)?.label;
+  const label = options?.find(option => option.value === value)?.label;
+  return label === '' ? undefined : label;
 }
 
 /**
  * The values of one condition as the English line reads them: the label the
- * definition gave each, or the value itself where it gave none.
+ * definition gave each, or the value itself where it gave none (and
+ * `BLANK_TEXT` for the empty string so the value is never left out, #10560).
  */
 export function shownEntries(
   values: readonly (string | number)[],
   labels: readonly (string | undefined)[],
 ): string {
   return values
-    .map((value, index) => labels[index] ?? String(value))
+    .map((value, index) => {
+      const label = labels[index];
+      if (label !== undefined && label !== '') return label;
+      return value === '' ? BLANK_TEXT : String(value);
+    })
     .join(', ');
 }
 

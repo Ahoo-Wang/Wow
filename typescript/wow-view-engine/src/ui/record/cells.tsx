@@ -126,7 +126,12 @@ export function cellValue(
 
   const remoteOptionLabel =
     field.remote !== undefined && options && options.length > 0
-      ? optionLabel(value, options, display.say)
+      ? optionLabel(
+          value,
+          options,
+          display.say,
+          messages.label('label.filter.join'),
+        )
       : undefined;
   if (remoteOptionLabel === undefined) {
     const reference = referenceValue(value, field, display);
@@ -248,9 +253,11 @@ export function cellValue(
   if (typeof value === 'boolean')
     return messages.label(value ? 'label.value.yes' : 'label.value.no');
   // A number's exact text reads as its text does (`valueText`): in the
-  // column's format, every digit kept (#6904, #6905).
+  // column's format, every digit kept (#6904, #6905), and grouped on a
+  // numeric column even when no explicit numberFormat was declared (#9970).
   if (typeof value === 'string')
-    return field.numberFormat && isExactNumberText(value)
+    return (field.numberFormat !== undefined || field.kind === 'number') &&
+      isExactNumberText(value)
       ? formatNumber(value, field.numberFormat, display.locale)
       : value;
   if (typeof value === 'bigint')

@@ -37,11 +37,15 @@ import {
 } from './catalogHelpers.js';
 import { formatClientError } from './registryErrors.js';
 import {
+  catalogRouteEntry,
+  commandsInContext,
+  routeAccessSubject,
+} from './registryPolicies.js';
+import {
   buildDegradedItem,
   classifyCommand,
   isAccessAllowed,
   isCommandAllowed,
-  isRouteAllowed,
   type ServiceRegistry,
 } from './serviceRegistry.js';
 import type {
@@ -122,71 +126,26 @@ export function buildWowCatalogProvider(
                 }),
               );
               const accessibleRoutes = (ctx.routes ?? []).filter(route =>
-                isAccessAllowed(options.canAccess, {
-                  kind: 'route',
-                  service: serviceName,
-                  context: ctx.name,
-                  name: route.name,
-                  id: `${ctx.name}:${route.name}`,
-                  method: route.route.method,
-                }),
+                isAccessAllowed(
+                  options.canAccess,
+                  routeAccessSubject(serviceName, ctx.name, route),
+                ),
               );
 
               let accessibleCommandCount = 0;
-              for (const agg of ctx.aggregates) {
-                for (const cmd of agg.commands) {
-                  if (cmd.internal === true) continue;
-                  const fullName = cmd.system
-                    ? cmd.name
-                    : `${ctx.name}.${agg.name}.${cmd.name}`;
-                  if (
-                    !isAccessAllowed(
-                      options.canAccess,
-                      commandAccessSubject(
-                        serviceName,
-                        ctx.name,
-                        fullName,
-                        agg.name,
-                      ),
-                    )
-                  ) {
-                    continue;
-                  }
-                  accessibleCommandCount += 1;
-                  if (
-                    (scope === 'all' || scope === 'commands') &&
-                    matchesKeyword(input.keyword, fullName, cmd.description)
-                  ) {
-                    const { safetyClass } = classifyCommand(fullName, cmd);
-                    commands.push(
-                      toToolJsonValue({
-                        service: serviceName,
-                        context: ctx.name,
-                        aggregate: agg.name,
-                        command: fullName,
-                        description: cmd.description,
-                        creation: cmd.creation,
-                        idProperty: cmd.idProperty,
-                        idSource: agg.idSource ?? 'assigned',
-                        safetyClass,
-                        allowed: isCommandAllowed(
-                          fullName,
-                          cmd,
-                          options.commandPolicy,
-                        ),
-                      }) as ToolJsonObject,
-                    );
-                  }
-                }
-              }
-
-              for (const cmd of ctx.commands ?? []) {
-                if (cmd.internal === true) continue;
-                const fullName = cmd.name;
+              for (const { aggregate, command, fullName } of commandsInContext(
+                ctx,
+              )) {
+                if (command.internal === true) continue;
                 if (
                   !isAccessAllowed(
                     options.canAccess,
-                    commandAccessSubject(serviceName, ctx.name, fullName),
+                    commandAccessSubject(
+                      serviceName,
+                      ctx.name,
+                      fullName,
+                      aggregate?.name,
+                    ),
                   )
                 ) {
                   continue;
@@ -194,21 +153,27 @@ export function buildWowCatalogProvider(
                 accessibleCommandCount += 1;
                 if (
                   (scope === 'all' || scope === 'commands') &&
-                  matchesKeyword(input.keyword, fullName, cmd.description)
+                  matchesKeyword(input.keyword, fullName, command.description)
                 ) {
-                  const { safetyClass } = classifyCommand(fullName, cmd);
+                  const { safetyClass } = classifyCommand(fullName, command);
                   commands.push(
                     toToolJsonValue({
                       service: serviceName,
                       context: ctx.name,
+                      ...(aggregate === undefined
+                        ? {}
+                        : {
+                            aggregate: aggregate.name,
+                            idSource: aggregate.idSource ?? 'assigned',
+                          }),
                       command: fullName,
-                      description: cmd.description,
-                      creation: cmd.creation,
-                      idProperty: cmd.idProperty,
+                      description: command.description,
+                      creation: command.creation,
+                      idProperty: command.idProperty,
                       safetyClass,
                       allowed: isCommandAllowed(
                         fullName,
-                        cmd,
+                        command,
                         options.commandPolicy,
                       ),
                     }) as ToolJsonObject,
@@ -283,20 +248,12 @@ export function buildWowCatalogProvider(
                     continue;
                   }
                   routes.push(
-                    toToolJsonValue({
-                      service: serviceName,
-                      context: ctx.name,
-                      name: route.name,
-                      method: route.route.method,
-                      path: route.route.path,
-                      description: route.description,
-                      deprecated: route.deprecated === true,
-                      allowed: isRouteAllowed(
-                        ctx.name,
-                        route,
-                        options.routePolicy,
-                      ),
-                    }) as ToolJsonObject,
+                    catalogRouteEntry(
+                      serviceName,
+                      ctx.name,
+                      route,
+                      options.routePolicy,
+                    ),
                   );
                 }
               }

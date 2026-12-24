@@ -786,6 +786,89 @@ describe('what a text filter offers', () => {
     expect(asked()).toHaveLength(2);
     expect(asked()[1]).toContain('"SHIPPED"');
   });
+
+  it('asks the unscoped panel alone when a held filter wires to only one of two panels, and merges distinct scopes with max count and complete=false (#10671)', async () => {
+    const { runtime, sources } = await harness(
+      dashboardConfig({
+        fields: [
+          { name: 'region', label: 'Region', kind: 'string' },
+          { name: 'phase', label: 'Phase', kind: 'string' },
+        ],
+        panels: [
+          // Panel 'a' has NO phase wiring (unscoped); panel 'b' IS wired to phase.
+          view('a', 'orders-trend', [
+            { dashboardField: 'region', panelField: 'warehouse' },
+          ]),
+          view('b', 'orders-trend', [
+            { dashboardField: 'region', panelField: 'warehouse' },
+            { dashboardField: 'phase', panelField: 'status' },
+          ]),
+        ],
+      }),
+    );
+    const asked = () =>
+      vi
+        .mocked(sources.orders.aggregate)
+        .mock.calls.filter(([query]) => query.groupBy?.[0]?.alias === 'value')
+        .map(([query]) => JSON.stringify(query));
+
+    runtime.holdFilters({ values: { phase: ['PENDING'] } });
+    await runtime.valueCandidates('region')?.search('');
+    // Because panel 'a' is unscoped, only the unscoped query is sent (never losing values to panel 'b''s scope).
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0]).not.toContain('"PENDING"');
+
+    // Now test two panels on the same definition with two DIFFERENT scopes:
+    const { runtime: scopedRuntime, sources: scopedSources } = await harness(
+      dashboardConfig({
+        fields: [
+          { name: 'region', label: 'Region', kind: 'string' },
+          { name: 'phaseA', label: 'Phase A', kind: 'string' },
+          { name: 'phaseB', label: 'Phase B', kind: 'string' },
+        ],
+        panels: [
+          view('a', 'orders-trend', [
+            { dashboardField: 'region', panelField: 'warehouse' },
+            { dashboardField: 'phaseA', panelField: 'status' },
+          ]),
+          view('b', 'orders-trend', [
+            { dashboardField: 'region', panelField: 'warehouse' },
+            { dashboardField: 'phaseB', panelField: 'status' },
+          ]),
+        ],
+      }),
+    );
+    vi.mocked(scopedSources.orders.aggregate).mockImplementation(query => {
+      if (query.groupBy?.[0]?.alias !== 'value')
+        return Promise.resolve({ rows: [] });
+      const text = JSON.stringify(query);
+      if (text.includes('"PENDING"'))
+        return Promise.resolve({
+          rows: [
+            { value: 'CN', count: 5 },
+            { value: 'EU', count: 2 },
+          ],
+        });
+      return Promise.resolve({
+        rows: [
+          { value: 'CN', count: 8 },
+          { value: 'US', count: 3 },
+        ],
+      });
+    });
+    scopedRuntime.holdFilters({
+      values: { phaseA: ['PENDING'], phaseB: ['SHIPPED'] },
+    });
+    const merged = await scopedRuntime.valueCandidates('region')?.search('');
+    expect(merged).toEqual({
+      values: [
+        { value: 'CN', count: 8 },
+        { value: 'US', count: 3 },
+        { value: 'EU', count: 2 },
+      ],
+      complete: false,
+    });
+  });
 });
 
 describe('useDashboard', () => {

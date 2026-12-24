@@ -43,6 +43,7 @@ import {
   type StoredDatasetWording,
   text,
   ViewEngine,
+  ViewStoreError,
   type ViewPermissions,
 } from '../src/index.js';
 import { DataWorkbench } from '../src/ui/index.js';
@@ -207,6 +208,35 @@ describe('the wording tab of the view manager (D91)', () => {
     await waitFor(() =>
       expect(within(manager).getByRole('status').textContent).toBe(
         'The wording could not be saved. Try again.',
+      ),
+    );
+  });
+
+  it('distinguishes UNAVAILABLE and CONFLICT store failures by error code (#9920)', async () => {
+    const { set } = await setup(true);
+    set.mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'lost'));
+    set.mockRejectedValueOnce(new ViewStoreError('CONFLICT', 'moved'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    const manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'The wording may have been saved, but no answer came back. Save again to retry the same request.',
+      ),
+    );
+
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'Somebody saved newer wording first. Reload to read it before saving again.',
       ),
     );
   });
@@ -977,5 +1007,117 @@ describe('the wording tab of the view manager (D91)', () => {
     expect(await visit(() => {})).toEqual(
       inOrder('channel', 'city', 'order_id'),
     );
+  });
+
+  it('reuses the same requestId when retrying failed wording and prevents overlapping saves (#9920)', async () => {
+    const { set } = await setup(true);
+    let rejectFirst!: (reason?: unknown) => void;
+    set.mockImplementationOnce(
+      () =>
+        new Promise<string>((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+    );
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    const manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+
+    fireEvent.change(within(manager).getByLabelText('Title'), {
+      target: { value: 'Orders V2' },
+    });
+    const form = manager.querySelector(
+      '[data-slot="dataset-wording"]',
+    ) as HTMLFormElement;
+    // Submit twice while the first save is still in flight — must not overlap.
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(set).toHaveBeenCalledTimes(1);
+    const requestIdAt = (index: number) =>
+      (
+        (set.mock.calls[index] as unknown[] | undefined)?.[3] as
+          { requestId?: string } | undefined
+      )?.requestId;
+    const firstRequestId = requestIdAt(0);
+    expect(typeof firstRequestId).toBe('string');
+
+    rejectFirst(new Error('network lost'));
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'The wording could not be saved. Try again.',
+      ),
+    );
+
+    // Retrying the exact same wording sends the exact same requestId.
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'Saved. Views opened from now on read the new words.',
+      ),
+    );
+    expect(set).toHaveBeenCalledTimes(2);
+    expect(requestIdAt(1)).toBe(firstRequestId);
+
+    // Editing after a successful save mints a fresh requestId.
+    fireEvent.change(within(manager).getByLabelText('Title'), {
+      target: { value: 'Orders V3' },
+    });
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    await waitFor(() => expect(set).toHaveBeenCalledTimes(3));
+    expect(requestIdAt(2)).not.toBe(firstRequestId);
+  });
+
+  it('keeps unsaved edits across tab switches and hides Saved when edited mid-save (#9920)', async () => {
+    const { set } = await setup(true);
+    let resolveSave!: (revision: string) => void;
+    set.mockImplementationOnce(
+      () =>
+        new Promise<string>(resolve => {
+          resolveSave = resolve;
+        }),
+    );
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    const manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+
+    fireEvent.change(within(manager).getByLabelText('Title'), {
+      target: { value: 'Draft Title' },
+    });
+    // Switch to Views tab and back — unsaved edits must stay intact.
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Views' }));
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+    expect(
+      (within(manager).getByLabelText('Title') as HTMLInputElement).value,
+    ).toBe('Draft Title');
+
+    // Start saving, then edit the box before the save lands — "Saved." must not appear.
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    expect(set).toHaveBeenCalledTimes(1);
+    fireEvent.change(within(manager).getByLabelText('Title'), {
+      target: { value: 'Newer Draft Title' },
+    });
+    resolveSave('1');
+
+    await waitFor(() =>
+      expect(
+        (
+          within(manager).getByRole('button', {
+            name: 'Save wording',
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    expect(within(manager).getByRole('status').textContent).toBe('');
   });
 });

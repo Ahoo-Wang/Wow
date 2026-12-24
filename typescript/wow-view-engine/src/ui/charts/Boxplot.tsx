@@ -11,15 +11,14 @@
  * limitations under the License.
  */
 
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { BoxplotData } from '../../analysis/index.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { boxplotOption, drawnBoxes } from './boxplotOption.js';
 import { chartNotes } from './ChartNotes.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { EChart } from './EChart.js';
 import type { FamilyProps } from './family.js';
 import { useChartMotion } from './motion.js';
 import type { ChartTheme } from './theme.js';
@@ -52,20 +51,6 @@ export function Boxplot({
       ),
     [data, spec, label, column, animate, pickable, highlight],
   );
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      ((click: ChartClick) => {
-        if (click.componentType !== 'series') return;
-        const box = drawnBoxes(data, { spec, label })[click.dataIndex];
-        if (!box) return;
-        onPick(
-          box.row,
-          pointAnchor(click.event?.event ?? { clientX: 0, clientY: 0 }),
-        );
-      }),
-    [onPick, data, spec, label],
-  );
   const notes = [
     // The axis is titled by the median, and the quartiles have a note of
     // their own.
@@ -92,7 +77,8 @@ export function Boxplot({
       name={name}
       className={className}
       option={option}
-      onClick={onClick}
+      onPick={onPick}
+      rowAt={click => drawnBoxes(data, { spec, label })[click.dataIndex]?.row}
       chunk="statistics"
       notes={notes}
       legend={chartNotes(notes, 'boxplot-notes')}

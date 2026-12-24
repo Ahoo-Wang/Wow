@@ -12,8 +12,6 @@
  */
 
 import { useState } from 'react';
-import { XIcon } from 'lucide-react';
-import { Combobox as ComboboxPrimitive } from '@base-ui/react';
 import type { FieldOption } from '../../../model/index.js';
 import {
   isReferenceFilterValue,
@@ -23,7 +21,6 @@ import type { OptionSource } from '../../../runtime/index.js';
 import { Button } from '../../components/button.js';
 import {
   Combobox,
-  ComboboxChip,
   ComboboxEmpty,
   ComboboxInput,
   ComboboxItem,
@@ -37,7 +34,7 @@ import { useSurfaceDisplay } from '../../kit/ViewSurface.js';
 import { ComboboxContent } from '../../kit/popups.js';
 import { PillChips, PillChipsInput } from '../../kit/pills.js';
 import { useCandidates } from './candidates.js';
-import type { ValueProps } from './shared.js';
+import { VALUE_LIST, ValueChip, type ValueProps } from './shared.js';
 import { TextValue } from './text.js';
 
 /**
@@ -290,23 +287,7 @@ function CandidateValue({
           {(items: ReferenceItem[]) => (
             <>
               {items.map(item => (
-                <ComboboxChip
-                  key={String(item.id)}
-                  className="fve:max-w-full"
-                  showRemove={false}
-                >
-                  <span className="fve:min-w-0 fve:truncate">{item.label}</span>
-                  <ComboboxPrimitive.ChipRemove
-                    render={<Button variant="ghost" size="icon-xs" />}
-                    aria-label={messages.label('label.filter.remove-value', {
-                      value: item.label,
-                    })}
-                    className="fve:-ml-1 fve:opacity-50 fve:hover:opacity-100"
-                    data-slot="combobox-chip-remove"
-                  >
-                    <XIcon className="fve:pointer-events-none" />
-                  </ComboboxPrimitive.ChipRemove>
-                </ComboboxChip>
+                <ValueChip key={String(item.id)} label={item.label} />
               ))}
               <PillChipsInput
                 aria-label={label}
@@ -328,12 +309,3 @@ function CandidateValue({
     </Combobox>
   );
 }
-
-/**
- * The list is as wide as its longest value, at least as wide as the box it
- * drops from and at most a readable line: a condition's value box is
- * narrow, and a list held to its width cut every processor name to its
- * first three letters.
- */
-const VALUE_LIST =
-  'fve:w-max fve:min-w-(--anchor-width) fve:max-w-[min(28rem,var(--available-width))]';

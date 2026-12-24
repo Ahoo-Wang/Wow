@@ -45,7 +45,7 @@ import { chartUnfit, fitCharts } from './fitCharts.js';
 import { drillFilter, joined } from './drillFilter.js';
 import { familyRules } from './familyRules.js';
 import { aliasOf, groupFacts, groupOfType } from './defaults.js';
-import { bucketRange } from './buckets.js';
+import { bucketRange, canReadTimeZone } from './buckets.js';
 import { allTaken, equal, noValue } from './drillValue.js';
 
 /*
@@ -301,6 +301,7 @@ export function bucketOf(
   const instant = readInstant(value);
   if (!instant) return null;
   const timeZone = group.timeZone ?? context.timeZone;
+  if (!canReadTimeZone(timeZone)) return null;
   const start = instant.wallClock
     ? Date.parse(
         resolveDateTimeRange(
@@ -457,12 +458,14 @@ export function splitBy(
   moments?: ReadonlySet<string>,
 ): Pick<
   AnalysisViewConfig,
-  'filter' | 'filterMode' | 'groups' | 'sort' | 'table' | 'chart'
+  'filter' | 'filterMode' | 'groups' | 'top' | 'sort' | 'table' | 'chart'
 > {
   const groups = [group];
   return {
     ...focusOn(config, conditions),
     groups,
+    // One dimension is left, so a per-group top N has nothing to rank within (#10771).
+    top: undefined,
     // The sort named the dimensions that are gone; the table's columns and
     // the chart's slots follow the new shape.
     sort: [],

@@ -114,4 +114,53 @@ describe("a WowViewApp's bindings under a ViewHost drawn before they exist", () 
     expect(bound.bindings).toEqual([own]);
     bound.dispose();
   });
+
+  it('merges derived dataset route when explicit bind() omits route, in both app and ViewHost (#9952)', async () => {
+    const actions = [
+      { id: 'ping', label: 'Ping', run: () => Promise.resolve() },
+    ];
+    const explicit = bind('retail.sales', { actions });
+    const app = createWowViewApp({
+      fetcher: service(),
+      datasets: {
+        route: (dataset, id) => `/${dataset.id}/${id ?? 'new'}`,
+      },
+      bindings: [explicit],
+    });
+    await app.ready();
+
+    expect(app.bindings).toHaveLength(1);
+    expect(app.bindings[0]?.actions).toBe(actions);
+    expect(app.bindings[0]?.route?.('v-1')).toBe('/retail.sales/v-1');
+
+    // ViewHost own bindings without route also merge over app's derived route.
+    const appDerivedOnly = createWowViewApp({
+      fetcher: service(),
+      datasets: {
+        route: (dataset, id) => `/${dataset.id}/${id ?? 'new'}`,
+      },
+    });
+    function Capture() {
+      const binding = useBindings()('retail.sales');
+      return (
+        <p data-testid="merged">
+          {`${binding?.route?.('v-2') ?? 'none'}|${binding?.actions?.length ?? 0}`}
+        </p>
+      );
+    }
+    render(
+      <ViewHost app={appDerivedOnly} bindings={[explicit]}>
+        <Capture />
+      </ViewHost>,
+    );
+    await act(async () => {
+      await appDerivedOnly.ready();
+    });
+    expect(screen.getByTestId('merged').textContent).toBe(
+      '/retail.sales/v-2|1',
+    );
+
+    app.dispose();
+    appDerivedOnly.dispose();
+  });
 });

@@ -24,6 +24,7 @@ export {
   type AnalysisScopeElement,
   analysisScope,
 } from './analysis/capability.js';
+export { analysisCellValue } from './analysis/chartRows.js';
 export { fitChartSlots } from './analysis/chartSlots.js';
 export { switchChartType } from './analysis/chartSwitch.js';
 export { asksForWhole } from './analysis/compile.js';
@@ -53,6 +54,13 @@ export { type MetricFunction, momentMetrics } from './analysis/metricFormat.js';
 export { hiddenMetrics } from './analysis/serverLines.js';
 export { foldsSplit } from './analysis/splitOther.js';
 export { stepValue } from './analysis/waterfall.js';
+export { removePanel, replacePanelView } from './dashboard/panelEdits.js';
+export {
+  type NewFilter,
+  addFilter,
+  removeFilter,
+  retypeFilter,
+} from './dashboard/filterCore.js';
 export { filtersOf } from './dashboard/filters.js';
 export {
   bindingsOf,
@@ -62,11 +70,18 @@ export {
   panelTab,
 } from './dashboard/panels.js';
 export { URL_PLACEHOLDER } from './dashboard/placeholders.js';
+export { removeTab } from './dashboard/tabs.js';
 export {
   type PanelTime,
   timeFilterOf,
   withTimeBindings,
 } from './dashboard/timeBindings.js';
+export {
+  type DataPanelSource,
+  type PanelFields,
+  bindPanel,
+  unbindPanels,
+} from './dashboard/bind.js';
 export { scopeHandedOn } from './runtime/scopeHold.js';
 export {
   type DescribeFilterOptions,
@@ -144,6 +159,10 @@ export {
   ledgerOf,
   sameCaller,
 } from './runtime/ledgerFeed.js';
+export {
+  type InstanceAbilities,
+  instanceAbilities,
+} from './runtime/permissions.js';
 export { type RecordSource } from './runtime/source.js';
 export {
   scopeRefusal,

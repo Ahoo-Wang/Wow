@@ -58,6 +58,15 @@ describe('fileName', () => {
       `${'a'.repeat(79)}-2026-09-20.csv`,
     );
   });
+
+  it('does not split a surrogate pair when capping the title (#9962)', () => {
+    // 79 ASCII chars followed by a 2-unit emoji: slicing at 80 UTF-16 code
+    // units would leave an unpaired high surrogate before the day suffix.
+    const title = `${'a'.repeat(79)}🚀extra`;
+    const name = fileName(title, '2026-09-20', 'csv');
+    expect(name).toBe(`${'a'.repeat(79)}-2026-09-20.csv`);
+    expect(() => encodeURIComponent(name)).not.toThrow();
+  });
 });
 
 describe('downloadFile', () => {

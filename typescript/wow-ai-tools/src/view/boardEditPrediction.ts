@@ -19,7 +19,7 @@
 
 import type { ToolJsonObject } from '../core/contract.js';
 import type {
-  DashboardField,
+  DashboardFilterType,
   DashboardPanel,
   DashboardRuntimeState,
   DashboardViewConfig,
@@ -28,24 +28,22 @@ import type {
   FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
 import {
+  addFilter,
+  bindPanel,
   DASHBOARD_FILTER_TYPES,
-  filterTypeOf,
   filtersOf,
   isViewPanel,
+  type PanelFields,
   panelsOf,
-  panelTab,
+  removeFilter,
+  removePanel,
+  removeTab,
+  replacePanelView,
+  retypeFilter,
+  unbindPanels,
   withTimeBindings,
 } from '@ahoo-wang/wow-view-engine/spi';
 import { isRecordObject } from './text.js';
-
-const FILTER_TYPE_KIND: Readonly<Record<string, DashboardField['kind']>> = {
-  date: 'datetime',
-  text: 'string',
-  id: 'reference',
-  number: 'number',
-  boolean: 'boolean',
-  search: 'search',
-};
 
 /** Edits of a board that take no wire off, by `action` or `action:op`. */
 const KEEPS_WIRES: ReadonlySet<string> = new Set([
@@ -59,18 +57,6 @@ const KEEPS_WIRES: ReadonlySet<string> = new Set([
   'manage_tab:move',
   'manage_filter:rename',
   'manage_filter:update',
-]);
-
-/** Edits that may take a wire off, each predicted by `predictNextDraft`. */
-const MOVES_WIRES: ReadonlySet<string> = new Set([
-  'remove_panel',
-  'manage_filter:add',
-  'update_panel',
-  'manage_tab:remove',
-  'manage_filter:retype',
-  'manage_filter:bind',
-  'manage_filter:unbind',
-  'manage_filter:remove',
 ]);
 
 const TAB_OPS: ReadonlySet<string> = new Set([
@@ -152,8 +138,9 @@ export interface BoardReading {
 
 /**
  * The board an edit leaves: unchanged where it is listed as taking no wire
- * off, predicted where it is listed as moving one, and unknown otherwise, so
- * an edit nobody listed is judged as if it could take any wire off.
+ * off, predicted through the view engine's own board-edit functions where it
+ * may move one, and `'unknown'` otherwise so an unlisted edit is judged as if
+ * it could take any wire off.
  */
 export function predictEdit(
   draft: DashboardViewConfig,
@@ -166,14 +153,91 @@ export function predictEdit(
   if (action === 'revert') return reading.saved ?? 'unknown';
   const key = editKey(action, args);
   if (KEEPS_WIRES.has(key)) return draft;
-  if (!MOVES_WIRES.has(key)) return 'unknown';
-  const spec = isRecordObject(args.panelSpec) ? args.panelSpec : null;
-  if (action === 'update_panel' && typeof spec?.instanceId !== 'string') {
-    return draft;
+  let next: DashboardViewConfig;
+  switch (key) {
+    case 'remove_panel':
+      next = removePanel(draft, args.panelId as string);
+      break;
+    case 'update_panel': {
+      const spec = isRecordObject(args.panelSpec) ? args.panelSpec : null;
+      if (typeof spec?.instanceId !== 'string') return draft;
+      if (typeof args.panelId !== 'string' || args.panelId === '') return draft;
+      next = replacePanelView(draft, args.panelId, spec.instanceId);
+      break;
+    }
+    case 'manage_tab:remove': {
+      const spec = args.tabSpec as ToolJsonObject;
+      next = removeTab(draft, spec.tabId as string);
+      break;
+    }
+    case 'manage_filter:add': {
+      const spec = args.filterSpec as ToolJsonObject;
+      const type = (
+        typeof spec.type === 'string' ? spec.type : 'text'
+      ) as DashboardFilterType;
+      const label =
+        typeof spec.label === 'string'
+          ? spec.label
+          : typeof spec.name === 'string'
+            ? spec.name
+            : 'Filter';
+      next = addFilter(draft, { type, label })?.config ?? draft;
+      break;
+    }
+    case 'manage_filter:retype': {
+      const spec = args.filterSpec as ToolJsonObject;
+      next = retypeFilter(
+        draft,
+        spec.name as string,
+        spec.type as DashboardFilterType,
+      );
+      break;
+    }
+    case 'manage_filter:remove': {
+      const spec = args.filterSpec as ToolJsonObject;
+      next = removeFilter(draft, spec.name as string);
+      break;
+    }
+    case 'manage_filter:unbind': {
+      const spec = args.filterSpec as ToolJsonObject;
+      next = unbindPanels(
+        draft,
+        spec.name as string,
+        [spec.panelId as string],
+        {
+          byHand: true,
+        },
+      );
+      break;
+    }
+    case 'manage_filter:bind': {
+      const spec = args.filterSpec as ToolJsonObject;
+      const name = spec.name as string;
+      const panelId = spec.panelId as string;
+      const panelField = spec.panelField as string;
+      // `bindPanel` answers unchanged when a panel's fields are unknown; here
+      // that has to be `'unknown'` so a wire on an unreadable panel is kept.
+      const target = panelsOf(draft).find(
+        entry => isViewPanel(entry) && entry.id === panelId,
+      );
+      if (
+        filtersOf(draft).some(field => field.name === name) &&
+        target &&
+        isViewPanel(target) &&
+        reading.definitionOf(target) === null
+      ) {
+        return 'unknown';
+      }
+      const fieldsOf: PanelFields = panel =>
+        isViewPanel(panel as DashboardPanel)
+          ? (reading.definitionOf(panel as DashboardViewPanel)?.fields ?? null)
+          : null;
+      next = bindPanel(draft, name, panelId, panelField, fieldsOf).config;
+      break;
+    }
+    default:
+      return 'unknown';
   }
-  if (leftAsItIs(draft, action, args, reading.definitionOf)) return draft;
-  const next = predictNextDraft(draft, action, args);
-  if (next === null) return 'unknown';
   // The time filter's own wires, read again as the engine reads every board
   // it commits: a second date filter takes them all off, a new view its own.
   return next === draft
@@ -181,194 +245,6 @@ export function predictEdit(
     : withTimeBindings(next, panel =>
         reading.timeOf(panel, reading.definitionOf(panel)),
       );
-}
-
-/**
- * Whether the engine leaves the board as it is for this filter edit
- * (`retypeFilter`, `bindPanel`): a filter given the type it has, or bound to
- * a field its panel's data lacks or holds in another type.
- */
-function leftAsItIs(
-  draft: DashboardViewConfig,
-  action: string,
-  args: ToolJsonObject,
-  definitionOf: (panel: DashboardViewPanel) => DataViewDefinition | null,
-): boolean {
-  const spec = isRecordObject(args.filterSpec) ? args.filterSpec : null;
-  if (action !== 'manage_filter' || !spec) return false;
-  const filter = filtersOf(draft).find(field => field.name === spec.name);
-  if (!filter) return false;
-  if (spec.op === 'retype') return filterTypeOf(filter.kind) === spec.type;
-  if (spec.op !== 'bind') return false;
-  const panel = panelsOf(draft).find(entry => entry.id === spec.panelId);
-  const definition = panel && isViewPanel(panel) ? definitionOf(panel) : null;
-  if (!definition) return false;
-  const target = definition.fields.find(
-    field => field.name === spec.panelField,
-  );
-  if (!target) return true;
-  const type = filterTypeOf(filter.kind);
-  return type === null
-    ? filter.kind !== target.kind
-    : type !== filterTypeOf(target.kind);
-}
-
-/**
- * Purely predicts the post-edit draft config for wire-affecting dashboard
- * edits without mutating the live runtime.
- */
-/** The well-formed panels of a stored board: an empty entry holds no wire. */
-function panelsIn(draft: DashboardViewConfig): DashboardPanel[] {
-  return panelsOf(draft).filter((panel): panel is DashboardPanel =>
-    isRecordObject(panel),
-  );
-}
-
-function predictNextDraft(
-  draft: DashboardViewConfig,
-  action: string,
-  args: ToolJsonObject,
-): DashboardViewConfig | null {
-  if (action === 'remove_panel' && typeof args.panelId === 'string') {
-    return {
-      ...draft,
-      panels: panelsIn(draft).filter(panel => panel.id !== args.panelId),
-    };
-  }
-  if (action === 'manage_tab') {
-    const spec = isRecordObject(args.tabSpec) ? args.tabSpec : null;
-    if (spec?.op === 'remove' && typeof spec.tabId === 'string') {
-      return {
-        ...draft,
-        tabs: draft.tabs.filter(tab => tab.id !== spec.tabId),
-        panels: panelsIn(draft).filter(
-          panel => panelTab(draft, panel) !== spec.tabId,
-        ),
-      };
-    }
-  }
-  if (action === 'update_panel' && typeof args.panelId === 'string') {
-    const spec = isRecordObject(args.panelSpec) ? args.panelSpec : null;
-    if (spec && typeof spec.instanceId === 'string') {
-      const nextInstanceId = spec.instanceId;
-      return {
-        ...draft,
-        panels: panelsIn(draft).map(panel => {
-          if (panel.id !== args.panelId || !isViewPanel(panel)) return panel;
-          const updated: DashboardViewPanel = {
-            id: panel.id,
-            kind: 'view',
-            layout: panel.layout,
-            // A wire made from the old view goes with it, as in the engine.
-            bindings: panel.bindings.filter(wire => wire.derived !== true),
-            ...(panel.tab !== undefined ? { tab: panel.tab } : {}),
-            ...(panel.title !== undefined ? { title: panel.title } : {}),
-            ...(panel.ignoresTime !== undefined
-              ? { ignoresTime: panel.ignoresTime }
-              : {}),
-            instanceId: nextInstanceId,
-          };
-          return updated;
-        }),
-      };
-    }
-  }
-  if (action === 'manage_filter') {
-    const spec = isRecordObject(args.filterSpec) ? args.filterSpec : null;
-    if (!spec || typeof spec.op !== 'string') return null;
-    if (spec.op === 'add') {
-      const type = typeof spec.type === 'string' ? spec.type : 'text';
-      const kind = FILTER_TYPE_KIND[type] ?? 'string';
-      // Only its type counts here: a second date filter unwires the first.
-      const synthetic: DashboardField = {
-        name: '__predicted_filter__',
-        label: 'Filter',
-        kind,
-      };
-      return { ...draft, fields: [...draft.fields, synthetic] };
-    }
-    const name = typeof spec.name === 'string' ? spec.name : '';
-    if (!name) return null;
-    if (spec.op === 'unbind' && typeof spec.panelId === 'string') {
-      // A panel unwired by hand from a date filter reads whole from then on.
-      const dated =
-        filterTypeOf(
-          filtersOf(draft).find(field => field.name === name)?.kind,
-        ) === 'date';
-      return {
-        ...draft,
-        panels: panelsIn(draft).map(panel =>
-          panel.id === spec.panelId &&
-          isViewPanel(panel) &&
-          panel.bindings.some(b => b.dashboardField === name)
-            ? {
-                ...panel,
-                bindings: panel.bindings.filter(b => b.dashboardField !== name),
-                ...(dated ? { ignoresTime: true as const } : {}),
-              }
-            : panel,
-        ),
-      };
-    }
-    if (
-      spec.op === 'bind' &&
-      typeof spec.panelId === 'string' &&
-      typeof spec.panelField === 'string'
-    ) {
-      const panelField = spec.panelField;
-      return {
-        ...draft,
-        panels: panelsIn(draft).map(panel =>
-          panel.id === spec.panelId && isViewPanel(panel)
-            ? {
-                ...panel,
-                bindings: [
-                  ...panel.bindings.filter(b => b.dashboardField !== name),
-                  { dashboardField: name, panelField },
-                ],
-              }
-            : panel,
-        ),
-      };
-    }
-    if (spec.op === 'retype' && typeof spec.type === 'string') {
-      const kind = FILTER_TYPE_KIND[spec.type] ?? 'string';
-      return {
-        ...draft,
-        fields: filtersOf(draft).map(field => {
-          if (field.name !== name) return field;
-          const updated: DashboardField = { ...field, kind };
-          delete updated.options;
-          delete updated.default;
-          delete updated.remote;
-          return updated;
-        }),
-        panels: panelsIn(draft).map(panel =>
-          isViewPanel(panel)
-            ? {
-                ...panel,
-                bindings: panel.bindings.filter(b => b.dashboardField !== name),
-              }
-            : panel,
-        ),
-      };
-    }
-    if (spec.op === 'remove') {
-      return {
-        ...draft,
-        fields: filtersOf(draft).filter(field => field.name !== name),
-        panels: panelsIn(draft).map(panel =>
-          isViewPanel(panel)
-            ? {
-                ...panel,
-                bindings: panel.bindings.filter(b => b.dashboardField !== name),
-              }
-            : panel,
-        ),
-      };
-    }
-  }
-  return null;
 }
 
 /**

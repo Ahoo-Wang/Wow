@@ -34,6 +34,37 @@ const MEMBERS: Record<DataViewConfig['kind'], readonly string[]> = {
 };
 
 /**
+ * Chart-option errors that come from a panel's own option values rather than
+ * from a saved view changing underneath it (#10266): an inverted axis range,
+ * an empty gauge scale, an out-of-order reference band. Dropping the whole
+ * override on these threw away every other look choice in `PresentationDialog`
+ * and hid what was refused; keeping the config lets the panel report the
+ * exact refusal while the author fixes the field.
+ */
+const CHART_SETTING_ERRORS: ReadonlySet<string> = new Set([
+  'chart.axis.min-above-max',
+  'chart.axis.scale-unknown',
+  'chart.gauge.empty-scale',
+  'chart.gauge.not-a-number',
+  'chart.referenceBand.order',
+  'chart.referenceLine.value-missing',
+  'chart.pie.maxSlices-too-small',
+  'chart.derived.window',
+  'chart.derived.windows',
+  'chart.colors.invalid',
+  'chart.colors.malformed',
+]);
+
+/** Whether every error in `issues` is a chart-option value refusal. */
+export function isChartSettingOnly(issues: readonly Issue[]): boolean {
+  const errors = issues.filter(found => found.severity === 'error');
+  return (
+    errors.length > 0 &&
+    errors.every(found => CHART_SETTING_ERRORS.has(found.code))
+  );
+}
+
+/**
  * The config a panel's child runs: the view's own with the panel's override
  * of how it looks laid over it, and what the panel says about an override
  * it could not use.
@@ -45,7 +76,9 @@ const MEMBERS: Record<DataViewConfig['kind'], readonly string[]> = {
  * the one that says so for the view itself). The panel then shows the view
  * as the view says, which is what it would show without an override. A view
  * already refused on its own config is left to say so: its override is not
- * what is wrong with it.
+ * what is wrong with it. Chart-option value errors (`CHART_SETTING_ERRORS`)
+ * keep the override so the panel and its look editor keep the other choices
+ * and say what is refused (#10266).
  *
  * An override that is no object, or names a member no view has, is the
  * dashboard kernel's to note (`validatePresentation`); here it is read as
@@ -72,9 +105,12 @@ export function presentedConfig(
   const over: Record<string, unknown> = {};
   for (const key of set) over[key] = presentation[key];
   const config = { ...base, ...over };
-  if (hasError(validateDataConfig(judge, config)))
-    return hasError(validateDataConfig(judge, base))
-      ? { config: base, issues: [] }
-      : dropped;
+  const findings = validateDataConfig(judge, config);
+  if (hasError(findings)) {
+    if (hasError(validateDataConfig(judge, base)))
+      return { config: base, issues: [] };
+    if (isChartSettingOnly(findings)) return { config, issues: [] };
+    return dropped;
+  }
   return { config, issues: [] };
 }

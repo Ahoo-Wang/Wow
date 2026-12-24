@@ -593,7 +593,7 @@ describe('DataWorkbench', () => {
       );
 
       const alert = await screen.findByText(/another kind/);
-      expect(alert.textContent).toContain('analysis');
+      expect(alert.textContent).toContain('Analysis view');
       expect(
         screen.getByText(defaultMessages['label.view.unopenable']),
       ).toBeDefined();

@@ -11,9 +11,11 @@
  * limitations under the License.
  */
 
+import { createElement, type ReactNode } from 'react';
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { shortDateTicks, useDateTicks } from '../src/ui/charts/dateTicks.js';
+import { ViewSurface } from '../src/ui/index.js';
 import { AggregationDateUnit } from '@ahoo-wang/wow-client/dsl';
 
 /**
@@ -142,5 +144,32 @@ describe('useDateTicks', () => {
     expect(result.current('day', ['2026-09-01'])?.[0]).toMatch(/2026/);
     expect(result.current('wh', ['CN'])).toBeUndefined();
     expect(result.current(undefined, ['CN'])).toBeUndefined();
+  });
+
+  it('reads quarter ticks from the surface message catalogue', () => {
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        ViewSurface,
+        {
+          locale: 'en-US',
+          messages: { 'label.chart.quarter': 'T{quarter}' },
+        },
+        children,
+      );
+    const { result } = renderHook(
+      () =>
+        useDateTicks([
+          {
+            alias: 'q',
+            label: 'createdAt',
+            role: 'group',
+            dateUnit: AggregationDateUnit.QUARTER,
+          },
+        ]),
+      { wrapper },
+    );
+    expect(
+      result.current('q', ['2026-07-01', '2026-10-01', '2027-01-01']),
+    ).toEqual(['2026 T3', 'T4', '2027 T1']);
   });
 });

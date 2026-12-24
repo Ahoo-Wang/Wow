@@ -633,4 +633,42 @@ describe('a treemap', () => {
       ).treemap,
     ).toEqual({ category: '', value: 'amount' });
   });
+
+  it('escapes treemap tile names carrying rich-text braces (#9940)', () => {
+    const adversarial: TreemapData = {
+      type: 'treemap',
+      tiles: [
+        { group: 'A}{value|999}', value: 3 },
+        { group: 'foo } bar', value: 1 },
+      ],
+      nested: false,
+      omitted: 0,
+    };
+    const option = treemapOption(
+      adversarial,
+      { spec: flatSpec, label, column, animate: false, pickable: false },
+      theme,
+    ) as Loose;
+    const formatter = option.series[0].label.formatter as (p: {
+      data: { id: string };
+    }) => string;
+    const styleReg = /\{([a-zA-Z0-9_]+)\|([^}]*)\}/g;
+
+    const first = formatter({ data: option.series[0].data[0] });
+    const [firstLine, secondLine] = first.split('\n');
+    const firstLineTokens = [...firstLine!.matchAll(styleReg)].map(
+      ([, style, text]) => [style, text],
+    );
+    expect(firstLineTokens.every(([style]) => style === 'name')).toBe(true);
+    expect(firstLine).not.toMatch(/\{value\|/);
+    expect(secondLine).toBe('{value|~3}');
+
+    const second = formatter({ data: option.series[0].data[1] });
+    const [secondNameLine] = second.split('\n');
+    const secondTokens = [...secondNameLine!.matchAll(styleReg)].map(
+      ([, style, text]) => [style, text],
+    );
+    expect(secondTokens.map(([, text]) => text).join('}')).toBe('foo } bar');
+    expect(secondTokens.every(([style]) => style === 'name')).toBe(true);
+  });
 });

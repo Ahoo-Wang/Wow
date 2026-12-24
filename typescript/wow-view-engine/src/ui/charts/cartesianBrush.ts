@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useMediaQuery } from '../kit/mediaQuery.js';
 import type { CartesianPlan } from './cartesianPlan.js';
 import { FADED_OPACITY } from './highlight.js';
 import type { ChartTheme } from './theme.js';
@@ -142,6 +142,8 @@ export function brushedSpan(said: unknown, count: number): BrushedSpan | null {
   return low <= high ? { from: low, to: high } : null;
 }
 
+const COARSE = '(pointer: coarse)';
+
 /**
  * Whether the reader's main pointer is a finger (`pointer: coarse`): a
  * phone or a tablet, where a chart is brushed not at all. The library takes
@@ -152,24 +154,5 @@ export function brushedSpan(said: unknown, count: number): BrushedSpan | null {
  * is. Read live; where the platform cannot say, a desktop is assumed.
  */
 export function useCoarsePointer(): boolean {
-  return useSyncExternalStore(subscribe, coarse, () => false);
-}
-
-const COARSE = '(pointer: coarse)';
-
-function media(): MediaQueryList | null {
-  return typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function'
-    ? window.matchMedia(COARSE)
-    : null;
-}
-
-function coarse(): boolean {
-  return media()?.matches ?? false;
-}
-
-function subscribe(change: () => void): () => void {
-  const list = media();
-  list?.addEventListener('change', change);
-  return () => list?.removeEventListener('change', change);
+  return useMediaQuery(COARSE);
 }

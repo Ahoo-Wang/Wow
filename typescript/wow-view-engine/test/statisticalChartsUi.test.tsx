@@ -674,12 +674,21 @@ describe('the gauge in the workbench', () => {
       ).toBe('above'),
     );
     expect(
-      document.querySelector('[data-slot="gauge-notes"]')?.textContent,
-    ).toBe('The value is past the end of the scale');
+      [
+        ...(document.querySelector('[data-slot="gauge-notes"]')?.children ??
+          []),
+      ].map(note => note.textContent),
+    ).toEqual([
+      'The value is past the end of the scale',
+      'The target is past the end of the scale',
+    ]);
     set('Target value', '');
     await waitFor(() =>
       expect(draft().chart.gauge).not.toHaveProperty('target'),
     );
+    expect(
+      document.querySelector('[data-slot="gauge-notes"]')?.textContent,
+    ).toBe('The value is past the end of the scale');
   });
 });
 
@@ -842,5 +851,47 @@ describe('a statistical chart pressed and read', () => {
       ['Scale end', '1,000'],
     ]);
     expect(container.textContent).toContain('870, 87.0% of the target 1,000.');
+  });
+
+  it('notes when a gauge’s target lies past a pinned end of the scale', async () => {
+    const above = draw(
+      {
+        type: 'gauge',
+        value: 500,
+        target: 1000,
+        reached: 0.5,
+        min: 0,
+        max: 800,
+      },
+      { type: 'gauge', gauge: { metric: 'orders', target: 1000, max: 800 } },
+    );
+    const aboveFrame = await frame('gauge');
+    expect(aboveFrame.getAttribute('data-beyond')).toBeNull();
+    expect(aboveFrame.getAttribute('data-target-beyond')).toBe('above');
+    expect(
+      above.container.querySelector('[data-slot="gauge-notes"]')?.textContent,
+    ).toBe('The target is past the end of the scale');
+    cleanup();
+
+    const below = draw(
+      {
+        type: 'gauge',
+        value: 500,
+        target: 100,
+        reached: 5,
+        min: 200,
+        max: 800,
+      },
+      {
+        type: 'gauge',
+        gauge: { metric: 'orders', target: 100, min: 200, max: 800 },
+      },
+    );
+    const belowFrame = await frame('gauge');
+    expect(belowFrame.getAttribute('data-beyond')).toBeNull();
+    expect(belowFrame.getAttribute('data-target-beyond')).toBe('below');
+    expect(
+      below.container.querySelector('[data-slot="gauge-notes"]')?.textContent,
+    ).toBe('The target is below the start of the scale');
   });
 });

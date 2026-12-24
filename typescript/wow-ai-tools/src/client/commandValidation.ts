@@ -13,17 +13,24 @@
 
 import type { Manifest, TextNumbers } from '@ahoo-wang/wow-client';
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
-import { VALID_WAITS, type WaitOptionName } from './commandSchema.js';
+import {
+  type WaitOptionName,
+  WOW_COMMAND_PARAMETERS,
+} from './commandSchema.js';
 import { commandSent } from './confirmationContent.js';
-import { isPlainObject } from './descriptorValidation.js';
 import {
   enrichClientError,
   formatBoundedList,
   suggestClosestNames,
 } from './errorHints.js';
 import { sentNumbers } from './exactNumbers.js';
+import { isNonBlankString } from './fieldLookup.js';
 import { findManifestCommand } from './registryPolicies.js';
-import { schemaIssues } from './schemaIssues.js';
+import {
+  schemaIssues,
+  type ToolArgRule,
+  validateToolArgs,
+} from './schemaIssues.js';
 import {
   isAccessAllowed,
   rejectForbiddenArgs,
@@ -31,6 +38,29 @@ import {
   type ServiceRegistry,
 } from './serviceRegistry.js';
 import type { WowCatalogAccessSubject, WowCommandPolicy } from './types.js';
+
+const COMMAND_ARG_RULES: Readonly<Record<string, ToolArgRule>> = {
+  command: {
+    hint: 'Call catalog_discover(action: "list", scope: "commands") to obtain exact full command names.',
+  },
+  targetAggregate: {
+    hint: 'Pass targetAggregate: { context: "<context>", name: "<aggregate>" } using canonical names from catalog_discover(action: "list", scope: "aggregates").',
+  },
+  wait: {
+    hint: 'Set wait to one of: "default", "accepted", "committed", or "snapshot".',
+  },
+  body: {
+    hint: 'Pass body as a JSON object matching catalog_discover(action: "command_schema", command: "<command>").',
+  },
+  aggregateId: {
+    hint: 'Pass a valid aggregateId string (or omit aggregateId for server-assigned creation commands).',
+  },
+  expectedVersion: {
+    hint: 'Pass a non-negative integer version from wow_query(mode: "state"), or omit expectedVersion.',
+  },
+};
+
+const SUMMARY_TRUNCATED = new Set(['summary']);
 
 export async function validateAndResolveCommand(
   deps: {
@@ -78,84 +108,60 @@ export async function validateAndResolveCommand(
       ],
     };
   }
-  const commandName = args.command;
-  if (typeof commandName !== 'string' || commandName.trim() === '') {
+  if ('waitStage' in args && args.wait === undefined) {
+    return {
+      ok: false,
+      code: 'invalid_arguments',
+      message: 'Use "wait" (not "waitStage") to select the command wait stage.',
+      hints: [COMMAND_ARG_RULES.wait.hint!],
+    };
+  }
+  const argErr = validateToolArgs(args, WOW_COMMAND_PARAMETERS, {
+    passOverNull: ['service', 'preferForm'],
+    ignoreUpperBound: SUMMARY_TRUNCATED,
+    rules: COMMAND_ARG_RULES,
+  });
+  if (argErr) return argErr;
+
+  const commandName = args.command as string;
+  if (!isNonBlankString(commandName)) {
     return {
       ok: false,
       code: 'invalid_arguments',
       message: '"command" must be a non-empty full command name.',
-      hints: [
-        'Call catalog_discover(action: "list", scope: "commands") to obtain exact full command names.',
-      ],
+      hints: [COMMAND_ARG_RULES.command.hint!],
     };
   }
 
   let targetAggregate:
     { readonly context: string; readonly name: string } | undefined;
   if (args.targetAggregate !== undefined) {
+    const rawTarget = args.targetAggregate as {
+      readonly context: string;
+      readonly name: string;
+    };
     if (
-      !isPlainObject(args.targetAggregate) ||
-      typeof args.targetAggregate.context !== 'string' ||
-      args.targetAggregate.context.trim() === '' ||
-      typeof args.targetAggregate.name !== 'string' ||
-      args.targetAggregate.name.trim() === ''
+      !isNonBlankString(rawTarget.context) ||
+      !isNonBlankString(rawTarget.name)
     ) {
       return {
         ok: false,
         code: 'invalid_arguments',
         message:
           '"targetAggregate" must be an object with non-empty "context" and "name".',
-        hints: [
-          'Pass targetAggregate: { context: "<context>", name: "<aggregate>" } using canonical names from catalog_discover(action: "list", scope: "aggregates").',
-        ],
+        hints: [COMMAND_ARG_RULES.targetAggregate.hint!],
       };
     }
-    targetAggregate = {
-      context: args.targetAggregate.context,
-      name: args.targetAggregate.name,
-    };
+    targetAggregate = { context: rawTarget.context, name: rawTarget.name };
   }
 
-  if ('waitStage' in args && args.wait === undefined) {
-    return {
-      ok: false,
-      code: 'invalid_arguments',
-      message: 'Use "wait" (not "waitStage") to select the command wait stage.',
-      hints: [
-        'Set wait to one of: "default", "accepted", "committed", or "snapshot".',
-      ],
-    };
-  }
-  const waitRaw = args.wait ?? 'default';
-  if (typeof waitRaw !== 'string' || !VALID_WAITS.has(waitRaw)) {
-    return {
-      ok: false,
-      code: 'invalid_arguments',
-      message: `Invalid wait stage "${String(waitRaw)}". Expected default, accepted, committed, or snapshot.`,
-      hints: [
-        'Set wait to one of: "default", "accepted", "committed", or "snapshot".',
-      ],
-    };
-  }
-  const waitName = waitRaw as WaitOptionName;
+  const waitName = (args.wait ?? 'default') as WaitOptionName;
   const preferForm = args.preferForm !== false;
-
-  if (args.body !== undefined && !isPlainObject(args.body)) {
-    return {
-      ok: false,
-      code: 'invalid_arguments',
-      message: '"body" must be a JSON object.',
-      hints: [
-        `Pass body as a JSON object matching catalog_discover(action: "command_schema", command: "${commandName}").`,
-      ],
-    };
-  }
   const body: ToolJsonObject = (args.body as ToolJsonObject | undefined) ?? {};
 
   if (
     args.aggregateId !== undefined &&
-    (typeof args.aggregateId !== 'string' ||
-      args.aggregateId.trim() === '' ||
+    (!isNonBlankString(args.aggregateId) ||
       args.aggregateId === '.' ||
       args.aggregateId === '..')
   ) {
@@ -164,30 +170,11 @@ export async function validateAndResolveCommand(
       code: 'invalid_arguments',
       message:
         '"aggregateId" must be a valid non-empty string (cannot be "." or "..").',
-      hints: [
-        'Pass a valid aggregateId string (or omit aggregateId for server-assigned creation commands).',
-      ],
+      hints: [COMMAND_ARG_RULES.aggregateId.hint!],
     };
   }
-  const aggregateId =
-    typeof args.aggregateId === 'string' ? args.aggregateId : undefined;
-  const expectedVersion =
-    typeof args.expectedVersion === 'number' &&
-    Number.isInteger(args.expectedVersion) &&
-    args.expectedVersion >= 0
-      ? args.expectedVersion
-      : undefined;
-
-  if (args.expectedVersion !== undefined && expectedVersion === undefined) {
-    return {
-      ok: false,
-      code: 'invalid_arguments',
-      message: '"expectedVersion" must be a non-negative integer.',
-      hints: [
-        'Pass a non-negative integer version from wow_query(mode: "state"), or omit expectedVersion.',
-      ],
-    };
-  }
+  const aggregateId = args.aggregateId as string | undefined;
+  const expectedVersion = args.expectedVersion as number | undefined;
 
   const serviceResolved = registry.resolve(
     typeof args.service === 'string' ? args.service : undefined,

@@ -30,6 +30,7 @@ import {
   DashboardWorkbench,
   ViewSurface,
 } from '../src/ui/index.js';
+import { RemoteValue } from '../src/ui/filter/inputs/remote.js';
 import {
   analysisConfig,
   dashboardConfig,
@@ -315,5 +316,24 @@ describe('every icon-only button says its name on hover', () => {
     );
     await screen.findByRole('heading', { name: 'Overview' });
     await waitFor(() => expect(silent()).toEqual([]));
+  });
+
+  it('holds on a multi-value remote filter chip', () => {
+    render(
+      <ViewSurface>
+        <RemoteValue
+          value={{ items: [{ id: 'c1', label: 'Ada Lovelace' }] }}
+          onChange={() => undefined}
+          label="Customer"
+          multiple
+          options={[{ value: 'c1', label: 'Ada Lovelace' }]}
+        />
+      </ViewSurface>,
+    );
+    expect(
+      screen.getByRole('button', { name: 'Remove Ada Lovelace' }),
+    ).toBeTruthy();
+    expect(iconOnly().length).toBeGreaterThan(0);
+    expect(silent()).toEqual([]);
   });
 });

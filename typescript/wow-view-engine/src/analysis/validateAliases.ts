@@ -23,6 +23,16 @@ import { issue } from '../filter/index.js';
 const RESERVED_ALIAS_PREFIX = '__wow';
 
 /**
+ * Suffixes reserved for the hidden currency companions asked beside row-currency
+ * money metrics (`currencyCompanionAliases`).
+ */
+const RESERVED_ALIAS_SUFFIXES = [
+  '__currency',
+  '__currencies',
+  '__currencyMissing',
+] as const;
+
+/**
  * One segment of Wow's query-field syntax, which is all an alias may be.
  *
  * `aggregationAlias` runs the alias through the same admission a field path
@@ -53,7 +63,10 @@ export function validateAliases(config: AnalysisViewConfig): Issue[] {
       issues.push(issue('analysis.alias.not-a-segment', path, { alias }));
     else if (!ALIAS_PATTERN.test(alias))
       issues.push(issue('analysis.alias.invalid', path, { alias }));
-    if (alias.startsWith(RESERVED_ALIAS_PREFIX))
+    if (
+      alias.startsWith(RESERVED_ALIAS_PREFIX) ||
+      RESERVED_ALIAS_SUFFIXES.some(suffix => alias.endsWith(suffix))
+    )
       issues.push(issue('analysis.alias.reserved', path, { alias }));
     if (seen.has(alias))
       issues.push(issue('analysis.alias.duplicate', path, { alias }));

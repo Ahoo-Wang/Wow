@@ -523,4 +523,54 @@ describe('the family tables (R2-94)', () => {
     expect(Object.keys(FAMILY_RULES).sort()).toEqual(families);
     expect(Object.keys(FAMILY_VIEWS).sort()).toEqual(families);
   });
+
+  it('keeps offered families valid when a chart brings prior slots along (#10775)', () => {
+    const carried: readonly {
+      chart: ChartSpec;
+      groups: AnalysisGroup[];
+      metrics: [AnalysisMetric, ...AnalysisMetric[]];
+    }[] = [
+      {
+        chart: {
+          type: 'metric',
+          metric: {
+            metric: 'sum',
+            compare: { metric: 'average', mode: 'delta' },
+          },
+        },
+        groups: [month],
+        metrics: [sum, average],
+      },
+      {
+        chart: {
+          type: 'radar',
+          radar: { category: 'warehouse', metrics: ['count', 'sum', 'gone'] },
+        },
+        groups: [terms('warehouse')],
+        metrics: [count, sum, average],
+      },
+      {
+        chart: {
+          type: 'parallel',
+          parallel: {
+            category: 'warehouse',
+            metrics: ['count', 'sum', 'gone'],
+          },
+        },
+        groups: [terms('warehouse')],
+        metrics: [count, sum, average],
+      },
+    ];
+    for (const { chart, groups, metrics } of carried) {
+      const fits = fitCharts({ groups, metrics, moments: MOMENTS });
+      expect(fits[chart.type].available).toBe(true);
+      const fitted = fitChartSlots(chart, groups, metrics, MOMENTS);
+      expect(fitted.type).toBe(chart.type);
+      const errors = validateChart(
+        analysisConfig({ groups, metrics, chart: fitted }),
+        MOMENTS,
+      ).filter(issue => issue.severity === 'error');
+      expect(errors).toEqual([]);
+    }
+  });
 });

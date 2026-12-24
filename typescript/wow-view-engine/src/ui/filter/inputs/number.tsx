@@ -356,7 +356,7 @@ function refusedText(
 ): boolean {
   if (!['input-change', 'input-paste', 'input-blur'].includes(reason))
     return false;
-  const text = typedText(event);
+  const text = typedNumberText(event);
   if (text === undefined) return false;
   const read = localeNumberText(
     text,
@@ -372,7 +372,7 @@ function refusedText(
  * itself before the box holds it, the box's with the pasted text in place
  * of the selection, as the primitive splices it.
  */
-function typedText(event: Event | undefined): string | undefined {
+export function typedNumberText(event: Event | undefined): string | undefined {
   const box = event?.target;
   if (!(box instanceof HTMLInputElement)) return undefined;
   const text = box.value;

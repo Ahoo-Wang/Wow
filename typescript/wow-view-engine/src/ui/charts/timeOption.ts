@@ -12,7 +12,11 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
-import { calendarCurrencyAt } from '../../analysis/chartCurrencies.js';
+import {
+  calendarCurrencyAt,
+  hasNegativeThemeRiver,
+  isThemeRiverPartial,
+} from '../../analysis/chartCurrencies.js';
 import type { CalendarData, ThemeRiverData } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import type { ColumnTitle, SeriesName, ToneOf, ValueLabel } from './family.js';
@@ -48,6 +52,8 @@ interface TimeContext {
   other: string;
   /** 「—」, as the chart says a point it has no number for (#7949). */
   none?: string;
+  /** 「只含有数值的组」, when a folded 「其他」 mixes measured and guessed streams. */
+  measured?: string;
   /**
    * A period still under way as the chart names it: 「2026年9月（进行中）」
    * (second review R2-P1-7).
@@ -160,6 +166,7 @@ export function calendarOption(
         label(calendar?.value, data.low, true),
       ],
       textStyle: { color: theme.axis.color, fontSize: theme.text.labelSize },
+      formatter: (at: number) => label(calendar?.value, at, true),
     },
     // The frame's height shared among the years, the scale under them: a
     // year's block fits whatever the panel's size, its cells as big as
@@ -281,6 +288,7 @@ export function themeRiverOption(
   context: TimeContext,
   theme: ChartTheme,
 ): EChartsCoreOption {
+  if (hasNegativeThemeRiver(data)) return {};
   const { spec, label, animate, pickable, highlight } = context;
   const river = spec?.themeRiver;
   const streams = drawnStreams(data, context);
@@ -320,15 +328,23 @@ export function themeRiverOption(
         if (at === undefined) return '';
         return tooltipHtml(
           timeName(context, river?.x, data.times[at], data.unfinished),
-          streams.map((stream, index) => ({
-            color: fills[index] ?? '',
-            name: stream.name,
-            // A point drawn at 0 for want of a number reads as none.
-            value:
-              data.guessed?.[at]?.[index] === true
-                ? (context.none ?? '—')
-                : label(river?.value, data.values[at]?.[index] ?? 0),
-          })),
+          streams.map((stream, index) => {
+            const guessed = data.guessed?.[at]?.[index] === true;
+            const partial = guessed && isThemeRiverPartial(data, at, index);
+            return {
+              color: fills[index] ?? '',
+              name: stream.name,
+              // A point drawn at 0 for want of a number reads as none;
+              // a folded 「其他」 with a measured part reads that sum, marked partial.
+              value:
+                guessed && !partial
+                  ? (context.none ?? '—')
+                  : label(river?.value, data.values[at]?.[index] ?? 0),
+              ...(partial && context.measured
+                ? { note: context.measured }
+                : {}),
+            };
+          }),
         );
       },
     },

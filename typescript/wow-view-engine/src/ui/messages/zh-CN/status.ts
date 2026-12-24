@@ -49,6 +49,12 @@ export const statusZhCN = {
   'label.write.action.changeAudience': '更改可见范围',
   'label.write.action.delete': '删除',
   'label.write.action.preferences': '保存个人偏好',
+  'label.write.noun.save': '保存',
+  'label.write.noun.create': '另存',
+  'label.write.noun.rename': '重命名',
+  'label.write.noun.changeAudience': '更改可见范围',
+  'label.write.noun.delete': '删除',
+  'label.write.noun.preferences': '保存个人偏好',
   'label.image.failed': '图片加载失败',
   'label.image.link': '打开链接的页面',
 } satisfies Record<keyof typeof statusMessages, string>;

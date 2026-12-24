@@ -130,6 +130,9 @@ internal class ParkStates(
     /** [ref], when it is parked here: the entry of its parking and the state it is in now, as [heldBack] gives them. */
     fun heldOf(ref: AggregateRef): Held? = (states[ref] as? State.Parked)?.let { Held(ref, it.entry, it) }
 
+    /** [ref]'s parking here, or the one the retry or the skip that runs on it was queued from; null when there is none. */
+    fun parkingOf(ref: AggregateRef): Held? = states[ref]?.parked?.let { Held(ref, it.entry, it) }
+
     /**
      * What holds [ref]'s new entries back now: its parking here ([heldOf]), or the one a retry runs from ([holding]).
      * Null when neither does: it is not parked, a skip runs, or a retry waits for its turn or ends.
@@ -168,6 +171,22 @@ internal class ParkStates(
     /** What put the parking of [ref]'s retry answering [result] back last ([puttingBack]); null when nothing did. */
     fun putBackOf(ref: AggregateRef, result: CompletableDeferred<RetryOutcome>): Deferred<ParkedAggregate?>? =
         (states[ref] as? State.Retrying)?.takeIf { it.result === result }?.putBack
+
+    /**
+     * The ledger parks [parking]'s aggregate, as it answered a write asked since [parking] was read ([parkingOf]): a skip
+     * that had gone unanswered by then took nothing, whatever runs on the parking by now.
+     */
+    fun stands(parking: Held) {
+        val skip = (parking.state as State.Parked).skip ?: return
+        val state = states[parking.ref] ?: return
+        val parked = state.parked?.takeIf { it.skip === skip } ?: return
+        val stands = State.Parked(parked.fromOrdinal, parked.entry, parked.putBack)
+        when (state) {
+            is State.Parked -> states[parking.ref] = stands
+            is State.Retrying -> state.parked = stands
+            is State.Skipping -> states[parking.ref] = State.Skipping(stands)
+        }
+    }
 
     /** Clears [held]'s aggregate, only while its state is still the one read. */
     fun cleared(held: Held): Boolean = states.remove(held.ref, held.state).also { if (it) resolvedHere(held.ref, null) }
@@ -277,12 +296,13 @@ internal class ParkStates(
         fromOrdinal: Long? = null,
         failedAt: Long? = null,
     ) {
-        val current = states[ref]?.fromOrdinal
+        val before = states[ref]
+        val current = before?.fromOrdinal
         val heldFrom = when {
             current != null && fromOrdinal != null -> minOf(current, fromOrdinal)
             else -> current ?: fromOrdinal
         }
-        states[ref] = State.Retrying(result, heldFrom, failedAt)
+        states[ref] = State.Retrying(result, heldFrom, before as? State.Parked, failedAt)
     }
 
     /**
@@ -316,16 +336,22 @@ internal class ParkStates(
         return false
     }
 
-    /** [ref]'s retry answering [result] failed or stopped: it is parked again, by [entry], from [ordinal]. */
+    /**
+     * [ref]'s retry answering [result] failed or stopped: it is parked again, by [entry], from [ordinal]. When the retry
+     * ended before it changed anything of the parking it was queued from, that one goes on as it is by now
+     * ([unchanged]): put back and not replayed yet, or a skip of it not answered yet (#10877).
+     */
     fun parkedAgain(
         ref: AggregateRef,
         result: CompletableDeferred<RetryOutcome>,
         ordinal: Long,
         entry: ParkedAggregate,
+        unchanged: Boolean = false,
     ) {
-        if ((states[ref] as? State.Retrying)?.result === result) {
-            states[ref] = State.Parked(ordinal, entry)
-        }
+        val state = states[ref] as? State.Retrying ?: return
+        if (state.result !== result) return
+        val parked = state.parked?.takeIf { unchanged && it.entry.failedAt == entry.failedAt }
+        states[ref] = State.Parked(ordinal, entry, parked?.putBack == true, parked?.skip)
     }
 
     /**
@@ -375,30 +401,49 @@ internal class ParkStates(
 
     /**
      * Ends the skip of [ref] ([skipping]): the aggregate is no longer parked when its ledger entry was [resolved], and
-     * is parked as it was when the ledger write failed. Only one skip of it runs at a time, so the skip is this one.
+     * is parked as it was when it was not. A ledger write that threw may have been applied all the same (#10877):
+     * [unanswered] is then the sequence of the last entry taken, and whoever finds the ledger's entry gone ends the skip
+     * as the one that took it off ([Held.skippedThrough]). Only one skip of it runs at a time, so the skip is this one.
      */
-    fun skipped(ref: AggregateRef, resolved: Boolean, parking: ParkedAggregate? = null) {
+    fun skipped(ref: AggregateRef, resolved: Boolean, parking: ParkedAggregate? = null, unanswered: Long? = null) {
         val parked = (states[ref] as? State.Skipping ?: return).parked
-        if (resolved || parked == null) {
-            states.remove(ref)
-            resolvedHere(ref, parking)
-        } else {
-            states[ref] = parked
+        when {
+            resolved || parked == null -> {
+                states.remove(ref)
+                resolvedHere(ref, parking)
+            }
+            unanswered == null && parked.skip == null -> states[ref] = parked
+            else -> {
+                val skip = unanswered?.let(::UnansweredSkip)
+                states[ref] = State.Parked(parked.fromOrdinal, parked.entry, parked.putBack, skip)
+            }
         }
     }
 
     private class Retried(val ref: AggregateRef, val ordinal: Long, val sequence: Long)
 
+    /** One skip that went unanswered, [through] the sequence of the last entry taken by then ([skipped]). */
+    private class UnansweredSkip(val through: Long)
+
     private sealed interface State {
         /** The ordinal the aggregate's entries are skipped from, null when none is. */
         val fromOrdinal: Long?
 
-        /** Parked by [entry]; [putBack] by this worker, which found the ledger's gone, and not replayed yet. */
+        /** The aggregate's parking here, which a retry or a skip was queued from; null when there was none. */
+        val parked: Parked?
+
+        /**
+         * Parked by [entry]; [putBack] by this worker, which found the ledger's gone, and not replayed yet. [skip] once
+         * one of it went unanswered, until the ledger answers that the parking stands ([ParkStates.stands]).
+         */
         class Parked(
             override val fromOrdinal: Long,
             val entry: ParkedAggregate,
             val putBack: Boolean = false,
-        ) : State
+            val skip: UnansweredSkip? = null,
+        ) : State {
+            override val parked: Parked get() = this
+        }
 
         /**
          * A retry queued or running. While it runs from a ledger entry ([from]), [holdFrom] is that entry's ordinal:
@@ -411,6 +456,7 @@ internal class ParkStates(
         class Retrying(
             val result: CompletableDeferred<RetryOutcome>,
             var heldInLaneFrom: Long?,
+            override var parked: Parked?,
             val failedAt: Long? = null,
             var joinable: Boolean = true,
             var handledFrom: Long? = null,
@@ -426,7 +472,7 @@ internal class ParkStates(
         }
 
         /** A skip resolves the ledger entry: the entries [parked] skips stay skipped until it is resolved. */
-        class Skipping(val parked: Parked?) : State {
+        class Skipping(override val parked: Parked?) : State {
             override val fromOrdinal: Long? get() = parked?.fromOrdinal
         }
     }
@@ -435,6 +481,12 @@ internal class ParkStates(
     class Held(val ref: AggregateRef, val entry: ParkedAggregate, internal val state: Any) {
         /** Whether this worker put the parking back, and has not replayed it yet ([ParkStates.putBack]). */
         val putBack: Boolean get() = (state as? State.Parked)?.putBack == true
+
+        /**
+         * When a skip of the parking was asked and not answered, the sequence of the last entry taken by then: should
+         * the ledger's entry be gone, that skip took it off, and discards what was taken through here (#10877).
+         */
+        val skippedThrough: Long? get() = (state as? State.Parked)?.skip?.through
     }
 
     internal companion object {

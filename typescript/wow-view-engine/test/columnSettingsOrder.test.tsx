@@ -19,6 +19,7 @@
  * config slots or remembered pins.
  */
 
+import { useState } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -749,5 +750,67 @@ describe('all-visible omission, search across all 3 regions, and rowKey-first in
       'Time',
     ]);
     expect(listed()).toEqual(['id', 'title', 'state', 'createdAt']);
+  });
+
+  it('keeps keyboard focus on the row when pinning or hiding/showing a column (#9930)', async () => {
+    const user = userEvent.setup();
+    function LiveColumns() {
+      const [pinned, setPinned] = useState<ReadonlySet<string>>(
+        () => new Set(),
+      );
+      const [hidden, setHidden] = useState<ReadonlySet<string>>(
+        () => new Set(),
+      );
+      const columnFields = ['id', 'title', 'state'];
+      const table = tableController({
+        columnFields,
+        pinnedOf: field => pinned.has(field),
+        hiddenOf: field => hidden.has(field),
+        setPinned: (field, on) =>
+          setPinned(prev => {
+            const next = new Set(prev);
+            if (on) next.add(field);
+            else next.delete(field);
+            return next;
+          }),
+        setColumns: visible =>
+          setHidden(
+            new Set(columnFields.filter(field => !visible.includes(field))),
+          ),
+      });
+      return (
+        <ColumnSettings
+          table={table}
+          fields={INTERLEAVED_FIELDS.slice(0, 3)}
+          fieldGroups={INTERLEAVED_GROUPS}
+          rowKey="id"
+        />
+      );
+    }
+
+    render(<LiveColumns />);
+    await user.click(screen.getByRole('button', { name: /Columns/ }));
+
+    // Pin Title -> moves from scrolling to pinned; focus stays on Pin Title.
+    const pinTitle = screen.getByRole('button', { name: 'Pin Title' });
+    pinTitle.focus();
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Pin Title' }),
+    );
+
+    // Hide Title -> moves from pinned to hidden; focus stays on Show Title checkbox.
+    const showTitle = screen.getByRole('checkbox', { name: 'Show Title' });
+    showTitle.focus();
+    await user.keyboard(' ');
+    expect(document.activeElement).toBe(
+      screen.getByRole('checkbox', { name: 'Show Title' }),
+    );
+
+    // Show Title again -> moves back to pinned; focus stays on Show Title checkbox.
+    await user.keyboard(' ');
+    expect(document.activeElement).toBe(
+      screen.getByRole('checkbox', { name: 'Show Title' }),
+    );
   });
 });

@@ -25,6 +25,7 @@ import {
   runWowToolWithApproval,
   type ToolApprovalRequest,
   type WowToolObservation,
+  type WowToolObserver,
 } from '../../src/client.js';
 import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';
 import { TEST_MANIFEST } from './fixtures.js';
@@ -1061,6 +1062,36 @@ describe('runWowToolWithApproval', () => {
       }),
     ).rejects.toBe(boom);
     expect(explodingObserver).toHaveBeenCalledTimes(3);
+  });
+
+  it('swallows async observer rejections without leaving an unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const tool = makeConfirmTool({});
+      const asyncReject = new Error('Async telemetry sink offline');
+      let calls = 0;
+      const asyncObserver = (async () => {
+        calls += 1;
+        throw asyncReject;
+      }) as unknown as WowToolObserver;
+
+      const res = await runWowToolWithApproval(tool, {}, makeCtx(), {
+        mode: 'auto',
+        now: () => 1000,
+        observer: asyncObserver,
+      });
+      await new Promise<void>(resolve => setTimeout(resolve, 10));
+
+      expect(res.status).toBe('executed');
+      expect(calls).toBe(1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });
 

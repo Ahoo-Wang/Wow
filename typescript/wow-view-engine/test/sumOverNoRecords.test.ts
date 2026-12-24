@@ -435,6 +435,7 @@ describe('the whole', () => {
         records,
       );
       expect(analysisCellValue(view.totals!, 'total')).toBe(expected);
+      expect(analysisCellValue(view.overall!, 'total')).toBe(expected);
     }
     // A card without a dimension, and one read as the whole of its trend.
     const alone = await ask(
@@ -450,6 +451,7 @@ describe('the whole', () => {
     expect(alone.cells('total')).toEqual([expected]);
     const { view } = await ask(card('total', 'whole'), records);
     expect((view.chart as MetricCardData).value).toBe(expected);
+    expect(analysisCellValue(view.overall!, 'total')).toBe(expected);
   });
 });
 

@@ -58,7 +58,7 @@ export function readsOffSums(
   )
     return false;
   const inside = new Set(through).add(metric.alias);
-  return derivedOperands(metric.expression).every(alias =>
+  return derivedRefs(metric.expression).every(alias =>
     readsOffSums(metricOf(alias), metricOf, inside),
   );
 }
@@ -70,7 +70,7 @@ export function readsOffSums(
  * and `chartUnfit` call `readsOffSums` on untrusted stored configs before
  * metric validation rejects a missing or over-deep expression (#7906).
  */
-function derivedOperands(
+export function derivedRefs(
   expression: AnalysisDerivedExpression | undefined,
 ): string[] {
   const refs: string[] = [];

@@ -445,4 +445,31 @@ describe('metadata field kinds', () => {
     const kind = builtinFieldKindRegistry.get('ownerId');
     expect(kind?.operators).not.toContain(FilterOperator.IS_NULL);
   });
+
+  it('trims surrounding spaces from metadata ids when compiling (#9962)', () => {
+    expect(
+      compile({ field: '@id', operator: FilterOperator.ID, value: 'o-1 ' }),
+    ).toEqual({ op: FilterOperator.ID, value: 'o-1' });
+    expect(
+      compile({
+        field: '@tenantId',
+        operator: FilterOperator.TENANT_ID,
+        value: '  t-1  ',
+      }),
+    ).toEqual({ op: FilterOperator.TENANT_ID, value: 't-1' });
+    expect(
+      compile({
+        field: '@ownerPicked',
+        operator: FilterOperator.OWNER_ID,
+        value: { items: [{ id: ' u-1 ', label: 'Ada' }] },
+      }),
+    ).toEqual({ op: FilterOperator.OWNER_ID, value: 'u-1' });
+    expect(
+      compile({
+        field: '@aggregateId',
+        operator: FilterOperator.AGGREGATE_IDS,
+        value: [' a-1 ', 'a-2 '],
+      }),
+    ).toEqual({ op: FilterOperator.AGGREGATE_IDS, values: ['a-1', 'a-2'] });
+  });
 });

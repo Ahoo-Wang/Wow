@@ -32,11 +32,11 @@ export const ZOOM_FROM = 60;
 const ZOOM_SPAN = 6;
 
 /**
- * Past this many points a bar or scatter series is drawn in the library's
- * large mode — one path for all the marks rather than an element each —
- * and writes no value labels, which could not be read there anyway.
- * Measured on the SVG renderer (docs/design/analysis-echarts.md 2.4): a
- * thousand bars an element each is where a redraw starts to be felt.
+ * Past this many points a bar series is drawn in the library's large mode —
+ * one path for all the marks rather than an element each — and writes no
+ * value labels, which could not be read there anyway. Scatter is left alone
+ * (docs/design/ui/analysis.md). Measured on the SVG renderer: a thousand bars
+ * an element each is where a redraw starts to be felt.
  */
 export const LARGE_FROM = 1000;
 

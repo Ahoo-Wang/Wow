@@ -223,7 +223,7 @@ export class ViewWriteError extends Error {
 - **问法是内核的**：`valueCandidatesConfig` 造的分析配置经 `withScopeFilter` 合上**宿主注入的作用域**（不合视图自己的条件——那样编辑一个已有条件时只看得到它已经选中的那个值），过一遍 `validateAnalysis`（定义收不下这个问题就在这儿拒，而不是交给服务），再 `compileAnalysis`，走 `ViewSource.aggregate`，与导出、读一条记录一样**在请求线之外**：不占调度槽位、不动屏幕上的结果；
 - **答案留到下一次刷新**：按「字段 + 打的字」记下，同一个条件再打开、同一字段上的第二个条件都不再问；**手里能缩的不去问**——不带字的那份回来时已经齐了（`complete`），或者字段根本没有子串／前缀条件（源缩不了），打的字就在手里的那份上缩（`narrowValueCandidates`）；
 - **数据重读或作用域换了就全忘**：`refresh()` 是把数据再读一遍，留着之前的答案就会列出行里已经没有的值、报着已经不对的条数；宿主把视图收窄到另一个租户，问的就是另一批记录。`refresh`、`setScopeFilter` 与 `dispose` 都清空答案，换之前发出去、之后才回来的那一份也不记；此外每问一次都先读此刻的作用域，与上一次答案所问的作用域不同（按值比）就先全忘——所以谁挪了作用域都不必记得去说一声（仪表盘上板子的固定范围、宿主持有的值就是这样挪的）；
-- **取消用 `AbortSignal`**，跟 `fetchRecord` 一样由 `abortWith`（`runtime/abort.ts`，内部，不导出）转成源收的 controller；被取消的请求以信号的原因拒绝、什么也不记；源抛的错原样往上交，界面用 `sourceReason` 说成源自己的话。（见 test/valueCandidates.test.ts「a view runtime offers value candidates」）
+- **取消用 `AbortSignal`**，跟 `fetchRecord` 一样直接把调用方的 `{ signal }` 交给源；被取消的请求以信号的原因拒绝、什么也不记；源抛的错原样往上交，界面用 `sourceReason` 说成源自己的话。（见 test/valueCandidates.test.ts「a view runtime offers value candidates」）
 
 ## 引用 id 读作名称
 

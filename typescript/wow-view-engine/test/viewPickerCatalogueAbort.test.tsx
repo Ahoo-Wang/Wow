@@ -15,7 +15,12 @@ import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryViewStore, ViewEngine } from '../src/index.js';
 import { useCatalogue } from '../src/ui/dashboard/ViewPicker.js';
-import { ordersDefinition, resourcesOf, testSource } from './fixtures.js';
+import {
+  ordersDefinition,
+  recordConfig,
+  resourcesOf,
+  testSource,
+} from './fixtures.js';
 
 afterEach(cleanup);
 
@@ -77,5 +82,46 @@ describe('ViewPicker useCatalogue rejection handling (#7924)', () => {
     expect(result.current.failed.map(issue => issue.code)).toEqual([
       'view.list.failed',
     ]);
+  });
+
+  it('keeps views from sound definitions when another definition rejects (#9943)', async () => {
+    const source = testSource();
+    const invoices = {
+      ...ordersDefinition(),
+      id: 'invoices',
+      title: 'Invoices',
+    };
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition(), invoices], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'orders-1',
+            definitionId: 'orders',
+            title: 'Open orders',
+            scope: 'shared',
+            revision: '1',
+            config: recordConfig(),
+          },
+        ],
+      }),
+    });
+    const realList = engine.list.bind(engine);
+    vi.spyOn(engine, 'list').mockImplementation((defId, options) =>
+      defId === 'invoices'
+        ? Promise.reject(new Error('source missing'))
+        : realList(defId, options),
+    );
+
+    const { result } = renderHook(() => useCatalogue(engine, false));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.views.map(view => view.id)).toEqual([
+      'system:orders:all',
+      'orders-1',
+    ]);
+    expect(result.current.failed.map(issue => issue.code)).toEqual([
+      'view.list.failed',
+    ]);
+    expect(result.current.failed[0].path).toEqual(['invoices']);
   });
 });

@@ -420,13 +420,33 @@ describe('form_submit runs only the submission it showed', () => {
       ctx({ confirmedAt: tick() }),
     )) as ToolJsonObject;
     expect(changed.code).toBe('stale_confirmation');
+    expect(submit).not.toHaveBeenCalled();
+
+    // The stale execute consumed the snapshot; re-confirming the unchanged values runs.
     state.snap = shown;
+    await tool.confirmation!({}, ctx());
     const same = (await tool.execute(
       {},
       ctx({ confirmedAt: tick() }),
     )) as ToolJsonObject;
     expect(same.ok).toBe(true);
     expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('an execute without a callId rejects changed arguments or turn even if the form values did not change', async () => {
+    const { tool, submit, tick } = setup();
+    await tool.confirmation!({}, ctx({ turnId: 'turn-1' }));
+    const otherTurn = (await tool.execute(
+      {},
+      ctx({ turnId: 'turn-2', confirmedAt: tick() }),
+    )) as ToolJsonObject;
+    expect(otherTurn.code).toBe('stale_confirmation');
+    const otherArgs = (await tool.execute(
+      { formId: 'f-1' },
+      ctx({ turnId: 'turn-1', confirmedAt: tick() }),
+    )) as ToolJsonObject;
+    expect(otherArgs.code).toBe('stale_confirmation');
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 

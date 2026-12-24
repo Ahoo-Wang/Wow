@@ -70,16 +70,12 @@ export function useTop(analysis: AnalysisEditorController) {
 type Top = ReturnType<typeof useTop>;
 
 /** The way to a top N, on the result's line beside 「只保留…」. */
-export function AddTop({ top, disabled }: { top: Top; disabled?: boolean }) {
+export function AddTop({ top }: { top: Top }) {
   const messages = useViewMessages();
   const { analysis, start } = top;
   if (start === null || analysis.top !== undefined) return null;
   return (
-    <AddButton
-      data-slot="add-top"
-      disabled={disabled}
-      onClick={() => analysis.setTop(start)}
-    >
+    <AddButton data-slot="add-top" onClick={() => analysis.setTop(start)}>
       <PlusIcon data-icon="inline-start" />
       {messages.label('label.analysis.top-first')}
     </AddButton>
@@ -92,7 +88,7 @@ export function AddTop({ top, disabled }: { top: Top; disabled?: boolean }) {
  * keeps what the draft cannot hold — not a whole number from 1 to the
  * result's 「前 N 组」 — in the box, marked, as 「前 N 组」 itself does.
  */
-export function TopRow({ top, disabled }: { top: Top; disabled?: boolean }) {
+export function TopRow({ top }: { top: Top }) {
   const messages = useViewMessages();
   const [typed, setTyped] = useState<{
     value: number | null;
@@ -134,7 +130,6 @@ export function TopRow({ top, disabled }: { top: Top; disabled?: boolean }) {
         label={messages.label('label.analysis.top-within')}
         items={listed(top.within, current.within)}
         value={current.within}
-        disabled={disabled}
         onChange={within => write({ within })}
       />
       <span>{messages.label('label.analysis.top-keep')}</span>
@@ -142,7 +137,6 @@ export function TopRow({ top, disabled }: { top: Top; disabled?: boolean }) {
         label={messages.label('label.analysis.top-count')}
         chrome="box"
         className="fve:w-16"
-        disabled={disabled}
         invalid={invalid}
         value={count}
         onNumber={next => {
@@ -157,14 +151,12 @@ export function TopRow({ top, disabled }: { top: Top; disabled?: boolean }) {
         label={messages.label('label.analysis.top-metric')}
         items={listed(top.metrics, current.metric)}
         value={current.metric}
-        disabled={disabled}
         onChange={metric => write({ metric })}
       />
       <CompactSelect
         label={messages.label('label.analysis.top-direction')}
         items={directions}
         value={current.direction ?? SortDirections.DESC}
-        disabled={disabled}
         onChange={direction =>
           analysis.setTop(withDirection(current, direction))
         }
@@ -174,7 +166,6 @@ export function TopRow({ top, disabled }: { top: Top; disabled?: boolean }) {
         variant="ghost"
         size="icon-xs"
         className="fve:ml-auto"
-        disabled={disabled}
         onClick={() => analysis.setTop(undefined)}
       >
         <XIcon />

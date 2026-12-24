@@ -14,12 +14,11 @@
 import { useCallback, useMemo } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { CandlestickData } from '../../analysis/index.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { candlestickOption, drawnCandles } from './candlestickOption.js';
 import { chartNotes } from './ChartNotes.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { EChart } from './EChart.js';
 import type { FamilyProps } from './family.js';
 import { useChartMotion } from './motion.js';
 import type { ChartTheme } from './theme.js';
@@ -59,20 +58,6 @@ export function Candlestick({
       ),
     [data, spec, label, column, animate, pickable, highlight, words],
   );
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      ((click: ChartClick) => {
-        if (click.componentType !== 'series') return;
-        const candle = drawnCandles(data, { spec, label })[click.dataIndex];
-        if (!candle) return;
-        onPick(
-          candle.row,
-          pointAnchor(click.event?.event ?? { clientX: 0, clientY: 0 }),
-        );
-      }),
-    [onPick, data, spec, label],
-  );
   const notes = [
     // The axis is titled by the close alone.
     ...estimateNotes(
@@ -97,7 +82,8 @@ export function Candlestick({
       name={name}
       className={className}
       option={option}
-      onClick={onClick}
+      onPick={onPick}
+      rowAt={click => drawnCandles(data, { spec, label })[click.dataIndex]?.row}
       chunk="statistics"
       notes={notes}
       legend={chartNotes(notes, 'candlestick-notes')}

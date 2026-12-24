@@ -380,6 +380,10 @@ describe('the D41 options say what the library asks', () => {
     const cells = (calendar.series as { data: object[] }[])[0]!.data;
     expect(cells[0]).toHaveProperty('itemStyle');
     expect(cells[1]).not.toHaveProperty('itemStyle');
+    const calendarScale = calendar.visualMap as {
+      formatter?: (value: number) => string;
+    };
+    expect(calendarScale.formatter?.(0.35)).toBe('~0.35');
     const river: ThemeRiverData = {
       type: 'themeRiver',
       times: ['t0', 't1'],
@@ -422,6 +426,53 @@ describe('the D41 options say what the library asks', () => {
     // first week ran off the left edge, the last off the right).
     expect(axis.left).toBeGreaterThanOrEqual(48);
     expect(axis.right).toBeGreaterThanOrEqual(48);
+
+    // A hand-constructed folded "other" marked guessed with a non-zero drawn
+    // sum still reads its measured sum marked partial.
+    const partialOption = themeRiverOption(
+      {
+        ...river,
+        uncertain: 1,
+        guessed: [
+          [false, false],
+          [false, true],
+        ],
+      },
+      {
+        ...base,
+        spec: {
+          type: 'themeRiver',
+          themeRiver: { x: 'week', splitBy: 'channel', value: 'v' },
+        },
+        other: 'Other',
+        measured: 'Measured only',
+      },
+      theme,
+    );
+    const partialTip = tooltipOf(partialOption)([{ value: [1, 4, 'app'] }]);
+    expect(partialTip).toContain('2');
+    expect(partialTip).toContain('Measured only');
+
+    // Negative values cannot be drawn as river bands of negative width.
+    const negativeOption = themeRiverOption(
+      {
+        ...river,
+        values: [
+          [3, -1],
+          [4, 2],
+        ],
+      },
+      {
+        ...base,
+        spec: {
+          type: 'themeRiver',
+          themeRiver: { x: 'week', splitBy: 'channel', value: 'v' },
+        },
+        other: 'Other',
+      },
+      theme,
+    );
+    expect(negativeOption).toEqual({});
   });
 });
 

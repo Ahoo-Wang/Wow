@@ -421,4 +421,26 @@ describe('the map’s option', () => {
       (option.visualMap as { inRange: { color: string[] } }).inRange.color[0],
     ).toBe(mixColor(theme.ground, 'rgb(38, 117, 211)', MAP_FILLS.palest));
   });
+
+  it('formats the map visualMap scale indicator through the value column label (#9940)', () => {
+    const option = mapOption(
+      DATA as Extract<ChartData, { type: 'map' }>,
+      'squares',
+      {
+        spec,
+        label: (alias, value, compact) =>
+          alias === 'gmv' && compact === true
+            ? `${Math.round(Number(value) * 100)}%`
+            : String(value),
+        column: alias => alias,
+        animate: false,
+        pickable: false,
+      },
+      theme,
+    );
+    const visualMap = option.visualMap as {
+      formatter?: (value: number) => string;
+    };
+    expect(visualMap.formatter?.(0.35)).toBe('35%');
+  });
 });

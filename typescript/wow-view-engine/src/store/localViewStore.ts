@@ -11,11 +11,23 @@
  * limitations under the License.
  */
 
-import type { ViewInstance, ViewPreferences } from '../model/index.js';
+import {
+  isSystemScope,
+  type ViewInstance,
+  type ViewPreferences,
+} from '../model/index.js';
 import {
   localStorageSnapshot,
   type LocalStorageSnapshotOptions,
 } from './localStorageSnapshot.js';
+import {
+  checkSeeds,
+  configRefusal,
+  definitionRefusal,
+  preferencesRefusal,
+  titleRefusal,
+  unservedRefusal,
+} from './memoryViewRules.js';
 import {
   MemoryViewStore,
   type MemorySnapshot,
@@ -25,6 +37,7 @@ import {
 import type { ViewStore } from './ViewStore.js';
 
 const BUNDLE_FORMAT = 'wow-view-bundle/1';
+const VALID_SCOPES = new Set(['personal', 'shared', 'system']);
 
 /** Options for {@link localViewStore} (Tier 1 `localStorage` view store). */
 export interface LocalViewStoreOptions
@@ -36,7 +49,12 @@ export interface LocalViewStoreOptions
    * views as JSON files between users or environments (`true` by default).
    */
   readonly portable?: boolean;
-  /** Initial views seeded only when the namespace has no persisted state yet. */
+  /**
+   * Initial views seeded only when the namespace has no persisted state yet.
+   * Once any view or preference is written to storage, subsequent reloads read
+   * the stored snapshot and ignore `seed`, so system views added or updated in
+   * later releases do not reach browsers that already have saved state.
+   */
   readonly seed?: readonly ViewInstance[];
 }
 
@@ -83,6 +101,10 @@ interface ViewBundleDocument {
  * Creates a Tier 1 `localStorage`-backed {@link LocalViewStore} scoped to
  * `namespace`, seeding initial views only when storage is empty and offering
  * portable JSON `exportBundle()` / `importBundle()`.
+ *
+ * Once any view or preference is saved to storage, later reloads read the
+ * persisted snapshot and ignore `seed`, so system views added or changed in
+ * later releases do not reach browsers that already have saved state.
  */
 export function localViewStore(
   namespace: string,
@@ -252,13 +274,40 @@ function parseBundle(json: string): {
       'Invalid view bundle: one or more instances are malformed.',
     );
   }
-  const preferences =
-    typeof doc.preferences === 'object' &&
-    doc.preferences !== null &&
-    !Array.isArray(doc.preferences)
-      ? (doc.preferences as Record<string, ViewPreferences>)
-      : {};
+  const preferences = parseBundlePreferences(doc.preferences);
+  for (const instance of instances) {
+    const idRefused = isSystemScope(instance.scope)
+      ? instance.id === '.' || instance.id === '..'
+        ? new Error(`Invalid view bundle: invalid system id "${instance.id}".`)
+        : undefined
+      : unservedRefusal(instance.id);
+    const refused =
+      idRefused ??
+      definitionRefusal(instance.definitionId) ??
+      titleRefusal(instance.title) ??
+      configRefusal(instance.config);
+    if (refused) throw refused;
+  }
+  checkSeeds(instances, preferences);
   return { instances, preferences };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function parseBundlePreferences(raw: unknown): Record<string, ViewPreferences> {
+  if (raw === undefined) return {};
+  if (!isRecord(raw))
+    throw new Error('Invalid view bundle: preferences must be an object.');
+  for (const [definitionId, pref] of Object.entries(raw)) {
+    if (!isViewPreferences(pref))
+      throw new Error(
+        'Invalid view bundle: one or more preferences are malformed.',
+      );
+    const refused = preferencesRefusal(definitionId, pref);
+    if (refused) throw refused;
+  }
+  return raw as Record<string, ViewPreferences>;
 }
 
 function isViewInstance(value: unknown): value is ViewInstance {
@@ -271,8 +320,24 @@ function isViewInstance(value: unknown): value is ViewInstance {
     typeof candidate.definitionId === 'string' &&
     typeof candidate.title === 'string' &&
     typeof candidate.scope === 'string' &&
+    VALID_SCOPES.has(candidate.scope) &&
     typeof candidate.revision === 'string' &&
     typeof candidate.config === 'object' &&
-    candidate.config !== null
+    candidate.config !== null &&
+    !Array.isArray(candidate.config)
+  );
+}
+
+function isViewPreferences(v: unknown): v is ViewPreferences {
+  return (
+    isRecord(v) &&
+    typeof v.revision === 'string' &&
+    Array.isArray(v.order) &&
+    v.order.every(id => typeof id === 'string') &&
+    (v.defaultInstanceId === null || typeof v.defaultInstanceId === 'string') &&
+    (v.autoRun === undefined || typeof v.autoRun === 'boolean') &&
+    (v.lastTabs === undefined ||
+      (isRecord(v.lastTabs) &&
+        Object.values(v.lastTabs).every(tab => typeof tab === 'string')))
   );
 }

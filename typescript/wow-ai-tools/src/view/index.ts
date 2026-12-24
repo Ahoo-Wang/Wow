@@ -11,6 +11,12 @@
  * limitations under the License.
  */
 
+/**
+ * Public export list of `@ahoo-wang/wow-ai-tools/view` (re-exported via
+ * `export *` from `../view.ts`): every value and type export is named
+ * explicitly here so the published entry surface stays audited.
+ */
+
 import type { ToolProfile, WowTool } from '../core/contract.js';
 import type { CreateViewEngineToolsOptions } from './types.js';
 import { composeWowToolsWith, type ComposeWowToolsOptions } from './compose.js';

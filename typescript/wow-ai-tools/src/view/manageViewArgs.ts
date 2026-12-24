@@ -12,8 +12,112 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import type { ViewAudience } from '@ahoo-wang/wow-view-engine';
+import type { ViewAudience, ViewScope } from '@ahoo-wang/wow-view-engine';
 import { validateAudienceArg } from './manageViewExec.js';
+import type { ShownWrite } from './manageViewWrite.js';
+
+export interface ShownPanel {
+  readonly id: string;
+  readonly title: string;
+  readonly definitionId?: string;
+}
+
+/** A saved view as a `view_manage` confirmation shows it and binds it. */
+export interface ShownView {
+  readonly id: string;
+  readonly title: string;
+  readonly scope: ViewScope;
+  readonly definitionId: string;
+  readonly revision: string;
+  readonly stored?: true;
+}
+
+export interface ShownRuntime {
+  readonly id: string;
+  readonly title: string;
+  readonly definitionId: string;
+  readonly scope: ViewScope;
+  /** The saved view it shows, or `null` for one not saved yet. */
+  readonly savedId: string | null;
+  readonly revision: string | null;
+  readonly draft: string;
+}
+
+export type ConflictResolution = 'reload' | 'overwrite' | 'retry' | 'abandon';
+
+interface ManageEffectBase {
+  /** The surface the action reads, or `null` when it reads none. */
+  readonly targetId: string | null;
+}
+
+/**
+ * Everything a `view_manage` call does, resolved from its arguments and the
+ * engine before the user is asked: the confirmation shows it, its snapshot
+ * binds it, and `executeManageAction` runs it directly only if it is still
+ * the same.
+ */
+export type ManageEffect =
+  | (ManageEffectBase & {
+      readonly action: 'save';
+      readonly runtime: ShownRuntime;
+      readonly view: ShownView | null;
+      readonly newTitle?: string;
+    })
+  | (ManageEffectBase & {
+      readonly action: 'save_as';
+      readonly runtime: ShownRuntime;
+      readonly newTitle: string;
+      readonly audience: ViewAudience;
+    })
+  | (ManageEffectBase & {
+      readonly action: 'rename';
+      readonly view: ShownView;
+      readonly newTitle: string;
+    })
+  | (ManageEffectBase & {
+      readonly action: 'duplicate';
+      readonly view: ShownView;
+      readonly newTitle: string;
+      readonly audience: ViewAudience;
+      readonly runtime?: ShownRuntime;
+      readonly panel?: ShownPanel;
+    })
+  | (ManageEffectBase & {
+      readonly action: 'change_audience';
+      readonly view: ShownView;
+      readonly audience: ViewAudience;
+    })
+  | (ManageEffectBase & {
+      readonly action: 'publish_as_system';
+      readonly view: ShownView;
+    })
+  | (ManageEffectBase & {
+      readonly action: 'delete';
+      readonly view: ShownView;
+    })
+  | (ManageEffectBase & {
+      readonly action: 'set_default';
+      readonly definition: { readonly id: string; readonly title: string };
+      readonly view: ShownView | null;
+    })
+  | (ManageEffectBase & {
+      readonly action: 'add_to_dashboard';
+      readonly board: ShownView;
+      readonly view: ShownView;
+    })
+  | (ManageEffectBase & {
+      readonly action: 'save_owned_view';
+      readonly runtime: ShownRuntime;
+      readonly panel: ShownPanel;
+      readonly newTitle: string;
+      readonly audience: ViewAudience;
+    })
+  | (ManageEffectBase & {
+      readonly action: 'resolve_conflict';
+      readonly write: ShownWrite;
+      readonly view?: ShownView;
+      readonly resolution: ConflictResolution;
+    });
 
 /** Why a `view_manage` call cannot be carried out, as its error says it. */
 export interface ManageRefusal {

@@ -96,7 +96,6 @@ export const chartMessages = {
   'label.chart.slot.region': 'Regions',
   'label.chart.slot.map': 'Map',
   'label.chart.slot.streams': 'One stream per',
-  'label.chart.axis-on': 'Draw {name} as an axis',
   'label.chart.gauge.min': 'Scale starts at',
   'label.chart.gauge.max': 'Scale ends at',
   'label.chart.gauge.auto': 'Automatic',
@@ -155,16 +154,24 @@ export const chartMessages = {
   'label.chart.labels.value-share': 'Value and share',
   'label.chart.labels.auto.peaks':
     '{count} bars: only the highest and the lowest are labelled',
+  'label.chart.labels.auto.peaks-one':
+    '1 bar: only the highest and the lowest are labelled',
   'label.chart.labels.auto.peaks.lines':
     '{count} bars: only the highest and the lowest are labelled; lines and areas are not',
+  'label.chart.labels.auto.peaks.lines-one':
+    '1 bar: only the highest and the lowest are labelled; lines and areas are not',
   'label.chart.labels.auto.bars':
     'Under {from} bars, every bar is labelled; from {from} on, only the highest and the lowest',
   'label.chart.labels.auto.bars.lines':
     'Under {from} bars, every bar is labelled; from {from} on, only the highest and the lowest; lines and areas are not',
   'label.chart.labels.auto.totals':
     '{count} stacks: each part is labelled, and only the highest and the lowest total',
+  'label.chart.labels.auto.totals-one':
+    '1 stack: each part is labelled, and only the highest and the lowest total',
   'label.chart.labels.auto.totals.lines':
     '{count} stacks: each part is labelled, and only the highest and the lowest total; lines and areas are not',
+  'label.chart.labels.auto.totals.lines-one':
+    '1 stack: each part is labelled, and only the highest and the lowest total; lines and areas are not',
   'label.chart.labels.auto.stacks':
     'Each part is labelled; under {from} stacks every total, from {from} on only the highest and the lowest',
   'label.chart.labels.auto.stacks.lines':
@@ -364,7 +371,11 @@ export const chartMessages = {
   'label.chart.pie.not-above-zero-one': '1 group not above zero is not drawn',
   'label.chart.gauge.above': 'The value is past the end of the scale',
   'label.chart.gauge.below': 'The value is below the start of the scale',
+  'label.chart.gauge.target-above': 'The target is past the end of the scale',
+  'label.chart.gauge.target-below':
+    'The target is below the start of the scale',
   'label.chart.gauge.reached': '{share} of the target',
+  'label.chart.quarter': 'Q{quarter}',
   'label.chart.legend.more': '{count} more',
   'label.chart.legend.less': 'Show less',
   'label.chart.legend.toggle': 'Series shown — press one to hide or show it',
@@ -380,6 +391,8 @@ export const chartMessages = {
     '{count} points have no number and are drawn as 0; the result may be incomplete',
   'label.chart.themeRiver.uncertain-one':
     '1 point has no number and is drawn as 0; the result may be incomplete',
+  'label.chart.themeRiver.negative':
+    'A theme river cannot draw negative values',
   // A funnel's key, over the drawing: what its percentages are, what the
   // words between two stages are, and the whole funnel's conversion.
   'label.chart.funnel.key':

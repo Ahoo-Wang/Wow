@@ -999,4 +999,65 @@ describe('a press that opens another board (D23 Q17)', () => {
         dayCombo.getAttribute('aria-disabled') === 'true',
     ).toBe(true);
   });
+
+  it('says in “When clicked…” that this board’s fixed scope stays behind when opening another board (#10574)', async () => {
+    const withFixed = {
+      ...board({
+        click: { kind: 'dashboard', instanceId: 'regional', values: {} },
+      }),
+      fixed: {
+        op: 'and' as const,
+        children: [
+          { field: 'region', operator: FilterOperator.NE, value: 'EU' },
+        ],
+      },
+    };
+    const first = setup(withFixed, vi.fn());
+    const dialogWithFixed = await clickSettings(first.user);
+    expect(
+      dialogWithFixed.querySelector('[data-slot="click-board-fixed"]')
+        ?.textContent,
+    ).toContain(
+      'This dashboard’s fixed scope does not carry over when opening another dashboard.',
+    );
+    first.unmount();
+
+    const second = setup(
+      board({
+        click: { kind: 'dashboard', instanceId: 'regional', values: {} },
+      }),
+      vi.fn(),
+    );
+    const dialogWithoutFixed = await clickSettings(second.user);
+    expect(
+      dialogWithoutFixed.querySelector('[data-slot="click-board-fixed"]'),
+    ).toBeNull();
+  });
+
+  it('draws the target view line only when its title is known, never showing a raw view id (#10671)', async () => {
+    const unlisted = setup(
+      board({
+        click: { kind: 'view', instanceId: 'unlisted-view-id' },
+      }),
+      vi.fn(),
+    );
+    const dialog = await clickSettings(unlisted.user);
+    expect(dialog.querySelector('[data-slot="click-view"]')).toBeNull();
+    expect(dialog.textContent).not.toContain('unlisted-view-id');
+    unlisted.unmount();
+
+    const listed = setup(
+      board({
+        click: { kind: 'view', instanceId: 'list' },
+      }),
+      vi.fn(),
+    );
+    const dialogListed = await clickSettings(listed.user);
+    await waitFor(() =>
+      expect(
+        dialogListed.querySelector('[data-slot="click-view"]')?.textContent,
+      ).toBe('Order list'),
+    );
+    listed.unmount();
+  });
 });

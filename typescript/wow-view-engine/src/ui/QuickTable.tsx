@@ -14,20 +14,9 @@
 import type { ReactNode } from 'react';
 import type { RecordViewConfig } from '../model/index.js';
 import type { RecordRow } from '../record/index.js';
-import { retryableOpen } from '../react/useOpenView.js';
-import { Skeleton } from './components/skeleton.js';
-import { ViewSurface } from './kit/ViewSurface.js';
 import type { RecordDetailOptions } from './workbench/RecordParts.js';
-import { Unopenable } from './workbench/Unopenable.js';
-import { EmbeddedView } from './EmbeddedView.js';
 import type { QuickDatasetProps } from './QuickAnalysis.js';
-import { resolveEmbedColorMode } from './embed/options.js';
-import { ScopeWaiting } from './embed/ScopeWaiting.js';
-import {
-  normalizeScopeFilter,
-  unknownScopeFields,
-} from './embed/scopeFilter.js';
-import { useQuickDataset } from './embed/useQuickDataset.js';
+import { QuickDataset } from './QuickDataset.js';
 
 /**
  * Props of {@link QuickTable}: full-featured L1 direct-embed dataset detail
@@ -55,90 +44,18 @@ export interface QuickTableProps extends QuickDatasetProps {
  * drawer, row actions, and boundary UI states intact.
  */
 export function QuickTable({
-  fetcher,
-  dataset,
-  basePath,
-  title,
-  config,
-  scopeFilter,
-  interaction = 'interactive',
-  openInWorkbench = false,
   withSearch = true,
   withExport = true,
   detail = true,
-  rowActions,
   ...rest
 }: QuickTableProps) {
-  const quick = useQuickDataset({
-    fetcher,
-    dataset,
-    basePath,
-    kind: 'record',
-    title,
-    config,
-  });
-  const surfaceMode = resolveEmbedColorMode(rest.colorMode);
-  const unknown = unknownScopeFields(scopeFilter);
-
-  if (quick.status === 'loading' || (quick.engine && unknown.length > 0)) {
-    return (
-      <ViewSurface
-        colorMode={surfaceMode}
-        preset={rest.preset}
-        density={rest.density}
-        tokens={rest.tokens}
-        messages={rest.messages}
-        locale={rest.locale}
-        className={rest.className}
-        data-embed-size={rest.size ?? 'content'}
-        data-kind="record"
-      >
-        {quick.engine && unknown.length > 0 ? (
-          <ScopeWaiting engine={quick.engine} fields={unknown} />
-        ) : (
-          <div data-slot="embed-opening" aria-busy="true">
-            <Skeleton aria-hidden="true" className="fve:h-24 fve:w-full" />
-          </div>
-        )}
-      </ViewSurface>
-    );
-  }
-
-  if (quick.status === 'error' || !quick.engine || !quick.instanceId) {
-    return (
-      <ViewSurface
-        colorMode={surfaceMode}
-        preset={rest.preset}
-        density={rest.density}
-        tokens={rest.tokens}
-        messages={rest.messages}
-        locale={rest.locale}
-        className={rest.className}
-        data-embed-size={rest.size ?? 'content'}
-        data-kind="record"
-      >
-        {quick.error && (
-          <Unopenable
-            issue={quick.error}
-            onRetry={retryableOpen(quick.error) ? quick.retry : undefined}
-          />
-        )}
-      </ViewSurface>
-    );
-  }
-
   return (
-    <EmbeddedView
+    <QuickDataset
       {...rest}
-      scopeFilter={normalizeScopeFilter(scopeFilter)}
-      engine={quick.engine}
-      instanceId={quick.instanceId}
-      interaction={interaction}
-      openInWorkbench={openInWorkbench}
+      kind="record"
       withSearch={withSearch}
       withExport={withExport}
       detail={detail}
-      rowActions={rowActions}
     />
   );
 }

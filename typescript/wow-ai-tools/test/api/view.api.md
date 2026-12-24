@@ -639,6 +639,10 @@ export interface RecordInspectOutput extends ViewInspectBase {
             readonly rowKey: RecordKey;
             readonly actions: readonly WorkbenchActionDescriptor[];
         }[];
+        readonly detail?: {
+            readonly rowKey: RecordKey;
+            readonly actions: readonly WorkbenchActionDescriptor[];
+        };
     };
     // (undocumented)
     readonly detail?: {
@@ -1258,7 +1262,6 @@ interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
     readonly precheck?: (args: Args, ctx?: ToolPrecheckContext) => ToolConfirmDecision | Promise<ToolConfirmDecision>;
     readonly risk?: ToolRisk;
     readonly safety: ToolSafety;
-    readonly timeoutMs?: number;
     readonly title: string;
 }
 

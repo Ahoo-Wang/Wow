@@ -17,6 +17,7 @@ import {
   MAX_DERIVED_DECIMALS,
   currencyPathOf,
   dateDiffUnitsOf,
+  isFieldlessKind,
   isValueMetric,
   type AnalysisMetric,
   type AnalysisViewConfig,
@@ -60,12 +61,51 @@ const NUMERIC_FUNCTIONS: ReadonlySet<unknown> = new Set(
   Object.values(AggregationFunctions),
 );
 
+const BUDGET_CODES: ReadonlySet<string> = new Set([
+  'filter.tree.too-deep',
+  'filter.tree.too-many-nodes',
+]);
+
+/**
+ * Whether a scalar, non-fieldless field in `scope.fields` may appear in a
+ * metric's own condition.
+ *
+ * If the field has an entry in `scope.aggregations`, `inMetricFilter !== false`
+ * decides. If `narrowDefinition` dropped the field's aggregation entry
+ * (`capability.analysis.field-unavailable` in `definition.narrowing.findings`),
+ * it is refused (#9910) so narrowing cannot accidentally widen a field whose
+ * `inMetricFilter: false` entry was removed. Otherwise, any non-sensitive
+ * filterable scalar field in `scope.fields` is admitted.
+ */
+export function allowsMetricFilterField(
+  definition: Pick<DataViewDefinition, 'narrowing'> | undefined,
+  scope: Pick<AnalysisScope, 'aggregations' | 'fields'>,
+  field: string,
+): boolean {
+  const entry = scope.aggregations.get(field);
+  if (entry !== undefined) return entry.inMetricFilter !== false;
+  if (
+    definition?.narrowing?.findings.some(
+      finding =>
+        finding.code === 'capability.analysis.field-unavailable' &&
+        finding.params?.field === field,
+    )
+  )
+    return false;
+  const declared = scope.fields.get(field);
+  return (
+    declared?.sensitivity?.mask === undefined &&
+    declared?.sensitivity?.aggregatable !== false
+  );
+}
+
 export function validateMetrics(
   config: AnalysisViewConfig,
   capability: NonNullable<DataViewDefinition['analysis']>,
   scope: AnalysisScope,
   kinds: FieldKindRegistry,
   limits: RuntimeLimits,
+  definition?: Pick<DataViewDefinition, 'narrowing'>,
 ): Issue[] {
   const issues: Issue[] = [];
   // Wow refuses `metrics must not be empty.`; an aggregation with nothing to
@@ -87,6 +127,7 @@ export function validateMetrics(
   const checks: MetricChecks = {
     config,
     capability,
+    definition,
     scope,
     kinds,
     limits,
@@ -118,6 +159,7 @@ export function validateMetrics(
 interface MetricChecks {
   config: AnalysisViewConfig;
   capability: NonNullable<DataViewDefinition['analysis']>;
+  definition: Pick<DataViewDefinition, 'narrowing'> | undefined;
   scope: AnalysisScope;
   kinds: FieldKindRegistry;
   limits: RuntimeLimits;
@@ -133,7 +175,7 @@ interface MetricChecks {
 function metricFilterIssues(
   metric: AnalysisMetric,
   path: IssuePath,
-  { scope, kinds, limits }: MetricChecks,
+  { definition, scope, kinds, limits }: MetricChecks,
 ): Issue[] {
   // A metric's own filter was compiled and never admitted, so it could name
   // a field that does not exist and reach `compileFilter`, which answers
@@ -149,20 +191,32 @@ function metricFilterIssues(
     !metric.filter
   )
     return [];
+  const filterIssues = queryFilterIssues({
+    tree: metric.filter,
+    fields: withOutOfScope(scope, scope.fields),
+    outOfScope: outOfScopeNames(scope, scope.fields),
+    kinds,
+    limits,
+    position: 'metric',
+    path: [...path, 'filter'],
+  });
+  if (filterIssues.some(found => BUDGET_CODES.has(found.code)))
+    return filterIssues;
   return [
-    ...queryFilterIssues({
-      tree: metric.filter,
-      fields: withOutOfScope(scope, scope.fields),
-      outOfScope: outOfScopeNames(scope, scope.fields),
-      kinds,
-      limits,
-      position: 'metric',
-      path: [...path, 'filter'],
-    }),
-    // The source may keep some fields out of a metric's condition (its
-    // descriptor's `inMetricFilter`).
+    ...filterIssues,
     ...filterFields(metric.filter)
-      .filter(field => scope.aggregations.get(field)?.inMetricFilter === false)
+      .filter(field => {
+        const declared = scope.fields.get(field);
+        const kind = declared && kinds.get(declared.kind);
+        if (
+          !declared ||
+          !kind ||
+          kind.scalar === false ||
+          isFieldlessKind(declared.kind, kind)
+        )
+          return false;
+        return !allowsMetricFilterField(definition, scope, field);
+      })
       .map(field =>
         issue('analysis.metric.filter-field-unsupported', [...path, 'filter'], {
           field,

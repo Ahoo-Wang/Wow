@@ -312,7 +312,7 @@ export const BulkPartialAvailability: Story = {
       await body().findByRole('dialog', { name: '发出 3 张订单？' }),
     );
     await seen(dialog.getByText('4 条里 3 条能发货。'));
-    await seen(dialog.getByText('金额不足 1000，先走人工审核（1 项）'));
+    await seen(dialog.getByText('金额不足 1000，先走人工审核（1 条）'));
     await seen(dialog.getByText('SO-1006'));
     await userEvent.click(
       dialog.getByRole('button', { name: '只选能做的 3 条' }),
@@ -324,8 +324,8 @@ export const BulkPartialAvailability: Story = {
       }),
     );
     const settled = await line(canvasElement, 'settled');
-    await expect(settled).toHaveTextContent('发货 · 3 项已完成');
-    await saysAndKeeps(canvasElement, /^发货 · 3 项已完成/);
+    await expect(settled).toHaveTextContent('发货 · 3 条已完成');
+    await saysAndKeeps(canvasElement, /^发货 · 3 条已完成/);
     // The done ones are let go, so the bar the press came from is gone:
     // the keyboard lands on the line that says how it went, not the page.
     await waitFor(() =>
@@ -576,7 +576,7 @@ export const ProgressStopPartialFailure: Story = {
     );
     // What was under way lands; nothing more starts, and the rest stay picked.
     const settled = await line(canvasElement, 'settled');
-    await expect(settled).toHaveTextContent(`${count - 4} 项未执行`);
+    await expect(settled).toHaveTextContent(`${count - 4} 条未执行`);
     await expect(settled).toHaveTextContent(zhCN['label.bulk.left']);
 
     // Run whole, it fails where the service refuses — the shipped order —
@@ -591,13 +591,13 @@ export const ProgressStopPartialFailure: Story = {
           '[data-slot="bulk-status"][data-state="settled"]',
         );
         expect(found?.textContent).toContain(
-          `${count - 1} 项已完成 · 1 项失败`,
+          `${count - 1} 条已完成 · 1 条失败`,
         );
         return found!;
       },
       { timeout: 5000 },
     );
-    await expect(partial).toHaveTextContent('已出库的订单不能取消（1 项）');
+    await expect(partial).toHaveTextContent('已出库的订单不能取消（1 条）');
     await expect(partial).toHaveAttribute('data-tone', 'warning');
     await expect(
       canvas.getByLabelText(

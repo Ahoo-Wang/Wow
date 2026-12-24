@@ -22,13 +22,16 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import type { RecordData } from '../../model/index.js';
+import { pointAnchor } from '../kit/anchor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceColorMode } from '../kit/surfaceContext.js';
 import { useSurfaceTokens } from '../kit/ViewSurface.js';
 import { BRUSH_CLEAR, BRUSH_CURSOR } from './cartesianBrush.js';
 import type { LegendEntry } from './ChartLegend.js';
 import { ChartFailure } from '../kit/chartFailure.js';
-import { frameClass, hintStyle } from './frameClass.js';
+import type { OnPick } from './family.js';
+import { clickPoint, coverEnd, frameClass, hintStyle } from './frameClass.js';
 import { ChartImageTarget, pictureTheme } from './image.js';
 import type { ZoomWindow } from './cartesianZoom.js';
 import { loadCharts, loadedCharts, type ChartChunk } from './load.js';
@@ -92,6 +95,12 @@ export interface ChartClick {
   componentType: string;
   seriesIndex?: number;
   dataIndex: number;
+  /** The mark's name, as a map region carries it. */
+  name?: string;
+  /** The datum kind on a graph-like series, such as a sankey's `'edge'`. */
+  dataType?: string;
+  /** The datum as the series holds it: a tile's `{ id }`, a river point. */
+  data?: unknown;
   /** The datum pressed, as the series holds it: a heatmap cell's `[x, y, …]`. */
   value?: unknown;
   /** The pointer event under the press, for the menu to hang from. */
@@ -134,7 +143,9 @@ interface EChartProps {
    * is the press: a tap that opened the menu at once left the tooltip no
    * moment to be read (analysis-echarts.md 2.3).
    */
-  onClick?: (click: ChartClick) => void;
+  onPick?: OnPick;
+  /** Which group of the result a pressed series mark stands for, or nothing. */
+  rowAt?: (click: ChartClick) => RecordData | undefined;
   /**
    * A finished brush (`brushOption`, D33 Q52): the library's `brushEnd`
    * event as it came, and where the pointer let go, for a menu to hang
@@ -212,7 +223,8 @@ export function EChart({
   className,
   option,
   adapt,
-  onClick,
+  onPick,
+  rowAt,
   legend,
   data,
   hug,
@@ -247,7 +259,8 @@ export function EChart({
 
   const chart = useRef<ECharts>(undefined);
   const menuOpen = useContext(ChartMenuOpen);
-  const pressHint = useContext(ChartPressHint) && onClick !== undefined;
+  const pickable = onPick !== undefined && rowAt !== undefined;
+  const pressHint = useContext(ChartPressHint) && pickable;
   // Whether a brush's cover stands on the drawing, waiting for its menu.
   const brushed = useRef(false);
   const menuShown = useRef(menuOpen);
@@ -264,29 +277,21 @@ export function EChart({
   const systemPatterns = usePatterns();
   const patterned = theme?.patterns ?? systemPatterns;
   const zoom = useRef<{ for: unknown; window?: ZoomWindow }>({ for: zoomFor });
-  const latest = useRef({
+  const current = {
     option,
     adapt,
-    onClick,
+    onPick,
+    rowAt,
     onBrush,
     theme,
     patterned,
     zoomFor,
     legendEntries,
     notes,
-  });
+  };
+  const latest = useRef(current);
   useLayoutEffect(() => {
-    latest.current = {
-      option,
-      adapt,
-      onClick,
-      onBrush,
-      theme,
-      patterned,
-      zoomFor,
-      legendEntries,
-      notes,
-    };
+    latest.current = current;
   });
   // The drawing as a picture takes it (D33 Q58): the option for the theme
   // in force, fitted to the picture's width as a resize would fit it, at
@@ -420,9 +425,9 @@ export function EChart({
         height: h,
       });
       created.on('click', params => {
-        const handler = latest.current.onClick;
-        if (!handler) return;
-        const click = pointed(params as unknown as ChartClick, element);
+        const { onPick, rowAt } = latest.current;
+        if (!onPick || !rowAt) return;
+        const click = params as unknown as ChartClick;
         // A first tap on a mark is for reading it: its tooltip stays, and
         // says to tap again. Only the same mark tapped again is the press.
         if (pointer.current.type === 'touch') {
@@ -436,9 +441,13 @@ export function EChart({
         disarm(armed, frame.current);
         // A press opens the follow-up menu at the point pressed, and the
         // tooltip standing there sat on top of it, over its first items.
-        // The menu is the answer to the press; the tooltip steps aside.
+        // The menu is the answer to the press; the tooltip steps aside —
+        // on a dead mark too, where nothing opens after it.
         created.dispatchAction({ type: 'hideTip' });
-        handler(click);
+        if (click.componentType !== 'series') return;
+        const row = rowAt(click);
+        if (!row) return;
+        onPick(row, pointAnchor(clickPoint(click, element)));
       });
       created.on('brushEnd', params => {
         const handler = latest.current.onBrush;
@@ -505,27 +514,27 @@ export function EChart({
   }, [library]);
 
   useLayoutEffect(() => {
-    if (chart.current && theme) {
-      frame.current?.removeAttribute('data-drawn');
-      // A new result opens at its whole range; anything else keeps the zoom.
-      if (zoom.current.for !== zoomFor) {
-        zoom.current = { for: zoomFor };
-        frame.current?.removeAttribute('data-zoomed');
-      }
-      const window = zoom.current.window;
-      try {
-        const drawing = composed(option(theme), patterned, window);
-        cursor.current = { brush: Boolean(drawing.brush), taken: false };
-        draw(
-          chart.current,
-          drawing,
-          adapt?.(size.current.width, size.current.height, window, theme.text),
-        );
-      } catch (error) {
-        // Thrown from an effect, it reaches the boundary as it is; wrapped,
-        // the boundary knows it for a chart's.
-        throw new ChartFailure('draw', error);
-      }
+    if (!chart.current || !theme) return;
+    disarm(armed, frame.current);
+    frame.current?.removeAttribute('data-drawn');
+    // A new result opens at its whole range; anything else keeps the zoom.
+    if (zoom.current.for !== zoomFor) {
+      zoom.current = { for: zoomFor };
+      frame.current?.removeAttribute('data-zoomed');
+    }
+    const window = zoom.current.window;
+    try {
+      const drawing = composed(option(theme), patterned, window);
+      cursor.current = { brush: Boolean(drawing.brush), taken: false };
+      draw(
+        chart.current,
+        drawing,
+        adapt?.(size.current.width, size.current.height, window, theme.text),
+      );
+    } catch (error) {
+      // Thrown from an effect, it reaches the boundary as it is; wrapped,
+      // the boundary knows it for a chart's.
+      throw new ChartFailure('draw', error);
     }
   }, [theme, option, adapt, patterned, zoomFor]);
 
@@ -581,7 +590,7 @@ export function EChart({
       data-press-hint={pressHint || undefined}
       {...data}
       // What a tooltip adds under its rows (`hintStyle`).
-      style={hintStyle(messages, !!onClick, pressHint, !!onBrush)}
+      style={hintStyle(messages, pickable, pressHint, !!onBrush)}
       className={frameClass(placed, hugged, !!plotHeight, className)}
     >
       {placed === 'top' && legendNode}
@@ -661,50 +670,6 @@ function draw(
       notMerge: true,
     });
   else if (adjustment) chart.setOption(adjustment);
-}
-
-/**
- * A press with the point it happened at on the page. A tap's native event is
- * a touch, which carries its point in `changedTouches` rather than on
- * itself, so a menu hung from its `clientX` stood in the page's corner; the
- * library's own event says where on the drawing it was (`offsetX`,
- * `offsetY`), which is read back onto the page.
- */
-function pointed(click: ChartClick, element: HTMLElement): ChartClick {
-  const native = click.event?.event;
-  if (native && Number.isFinite(native.clientX)) return click;
-  const at = click.event as { offsetX?: number; offsetY?: number } | undefined;
-  const box = element.getBoundingClientRect();
-  return {
-    ...click,
-    event: {
-      ...click.event,
-      event: {
-        clientX: box.left + (at?.offsetX ?? box.width / 2),
-        clientY: box.top + (at?.offsetY ?? box.height / 2),
-      },
-    },
-  };
-}
-
-/**
- * Where a brush's menu hangs when no pointer said where it let go (a drag
- * the page made itself): the cover's far edge, halfway down the plot.
- */
-function coverEnd(
-  said: unknown,
-  element: HTMLElement,
-): { clientX: number; clientY: number } {
-  const box = element.getBoundingClientRect();
-  const areas = (said as { areas?: { range?: unknown }[] }).areas;
-  const range = areas?.[0]?.range;
-  const edge = Array.isArray(range)
-    ? Math.max(...range.filter((x): x is number => typeof x === 'number'))
-    : box.width / 2;
-  return {
-    clientX: box.left + (Number.isFinite(edge) ? edge : box.width / 2),
-    clientY: box.top + box.height / 2,
-  };
 }
 
 /** The brush's cover taken off the drawing, and the frame told so. */

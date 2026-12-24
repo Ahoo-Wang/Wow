@@ -12,15 +12,13 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import { isViewPanel } from '@ahoo-wang/wow-view-engine/spi';
-import { isNamedError } from '@ahoo-wang/wow-view-engine/spi';
+import { isNamedError, isViewPanel } from '@ahoo-wang/wow-view-engine/spi';
 import {
   isSystemInstanceId,
-  type ViewAudience,
+  type ViewConfig,
+  type ViewEngine,
   type ViewInstanceSummary,
-  type ViewScope,
 } from '@ahoo-wang/wow-view-engine';
-import type { ViewConfig, ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type {
   DashboardSurfaceBinding,
   SurfaceRegistrationEntry,
@@ -33,8 +31,12 @@ import {
   refusal,
   stringArg,
   titleOf,
+  type ConflictResolution,
+  type ManageEffect,
   type ManageRefusal,
   type Resolved,
+  type ShownPanel,
+  type ShownView,
 } from './manageViewArgs.js';
 import { stableFingerprint } from '../core/snapshots.js';
 import { firstSaveTitle } from './manageViewExec.js';
@@ -43,52 +45,13 @@ import { listedTitleWithheld, safeViewTitle } from './withheldTitles.js';
 import { resolveText } from './text.js';
 import { unknownDefinition } from './unknownDefinition.js';
 
-export interface ShownPanel {
-  readonly id: string;
-  readonly title: string;
-  readonly definitionId?: string;
-}
-
-/** A saved view as a `view_manage` confirmation shows it and binds it. */
-export interface ShownView {
-  readonly id: string;
-  readonly title: string;
-  readonly scope: ViewScope;
-  readonly definitionId: string;
-  readonly revision: string;
-}
-
-/**
- * Everything a `view_manage` call does, resolved from its arguments and the
- * engine before the user is asked: the confirmation shows it, its snapshot
- * binds it, and `execute` runs it ({@link boundArguments}) only if it is
- * still the same.
- */
-export interface ManageEffect {
-  readonly action: string;
-  /** The surface the action reads, or `null` when it reads none. */
-  readonly targetId: string | null;
-  /** The surface's runtime, its saved revision and its draft, for an action that saves it. */
-  readonly runtime?: {
-    readonly id: string;
-    readonly title: string;
-    readonly definitionId: string;
-    readonly scope: ViewScope;
-    /** The saved view it shows, or `null` for one not saved yet. */
-    readonly savedId: string | null;
-    readonly revision: string | null;
-    readonly draft: string;
-  };
-  /** The saved view the action acts on (`null`: `set_default` clears the default). */
-  readonly view?: ShownView | null;
-  readonly newTitle?: string;
-  readonly audience?: ViewAudience;
-  readonly board?: ShownView;
-  readonly panel?: ShownPanel;
-  readonly definition?: { readonly id: string; readonly title: string };
-  readonly write?: ShownWrite;
-  readonly resolution?: string;
-}
+export type {
+  ConflictResolution,
+  ManageEffect,
+  ShownPanel,
+  ShownRuntime,
+  ShownView,
+} from './manageViewArgs.js';
 
 const SURFACE_HINT =
   'Mount/focus a view surface or pass a valid targetId from view_inspect.';
@@ -102,7 +65,7 @@ const SURFACE_HINT =
 function shown(
   summary: Pick<
     ViewInstanceSummary,
-    'id' | 'title' | 'scope' | 'definitionId' | 'revision'
+    'id' | 'title' | 'scope' | 'definitionId' | 'revision' | 'stored'
   >,
   engine: ViewEngine,
   config: ViewConfig | undefined,
@@ -117,12 +80,11 @@ function shown(
     );
   return {
     id: summary.id,
-    // Judged as words, passed on as written: a text key stays a key, for
-    // the reader's own words to say.
     title: withheld ? (definition.title as string) : summary.title,
     scope: summary.scope,
     definitionId: summary.definitionId,
     revision: summary.revision,
+    ...(summary.stored ? { stored: true } : {}),
   };
 }
 
@@ -307,7 +269,12 @@ function targetedWrite(
   return { ok: true, value: shownWrite(id, state) };
 }
 
-const RESOLUTIONS = new Set(['reload', 'overwrite', 'retry', 'abandon']);
+const RESOLUTIONS: ReadonlySet<string> = new Set<ConflictResolution>([
+  'reload',
+  'overwrite',
+  'retry',
+  'abandon',
+]);
 
 function needSurface(
   entry: SurfaceRegistrationEntry | null,
@@ -322,9 +289,11 @@ function needSurface(
       );
 }
 
-type EffectParts = Omit<ManageEffect, 'action' | 'targetId'>;
+type DuplicateParts = Omit<
+  Extract<ManageEffect, { readonly action: 'duplicate' }>,
+  'action' | 'targetId'
+>;
 
-/** What `duplicate` does: a copy of a saved view, or of what a board panel shows. */
 /** The config a declared view `id` of `definitionId` holds. */
 function declaredConfig(
   engine: ViewEngine,
@@ -347,9 +316,9 @@ async function duplicateEffect(
   entry: SurfaceRegistrationEntry | null,
   args: ToolJsonObject,
   signal: AbortSignal,
-): Promise<Resolved<EffectParts>> {
+): Promise<Resolved<DuplicateParts>> {
   const action = 'duplicate';
-  const ok = (value: EffectParts) => ({ ok: true as const, value });
+  const ok = (value: DuplicateParts) => ({ ok: true as const, value });
   const audience = audienceOf(args);
   if (!audience.ok) return audience;
   const title = titleOf(args, action, false);
@@ -400,11 +369,8 @@ export async function resolveManageEffect(
   { readonly ok: true; readonly effect: ManageEffect } | ManageRefusal
 > {
   const action = typeof args.action === 'string' ? args.action : '';
-  const base = { action, targetId: entry?.targetId ?? null };
-  const done = (more: Omit<ManageEffect, 'action' | 'targetId'>) => ({
-    ok: true as const,
-    effect: { ...base, ...more },
-  });
+  const targetId = entry?.targetId ?? null;
+  const done = (effect: ManageEffect) => ({ ok: true as const, effect });
 
   switch (action) {
     case 'save': {
@@ -413,6 +379,8 @@ export async function resolveManageEffect(
       const saved = surface.value.binding.runtime.getSnapshot().saved;
       const named = firstSaveTitle(surface.value);
       return done({
+        action,
+        targetId,
         runtime: surfaceRuntime(surface.value),
         view: saved
           ? shown(saved, surface.value.binding.engine, saved.config)
@@ -428,6 +396,8 @@ export async function resolveManageEffect(
       const audience = audienceOf(args);
       if (!audience.ok) return audience;
       return done({
+        action,
+        targetId,
         runtime: surfaceRuntime(surface.value),
         newTitle: title.value,
         audience: audience.value,
@@ -438,18 +408,28 @@ export async function resolveManageEffect(
       if (!view.ok) return view;
       const title = titleOf(args, action, true);
       if (!title.ok) return title;
-      return done({ view: view.value, newTitle: title.value });
+      return done({
+        action,
+        targetId,
+        view: view.value,
+        newTitle: title.value,
+      });
     }
     case 'duplicate': {
       const more = await duplicateEffect(engine, entry, args, signal);
-      return more.ok ? done(more.value) : more;
+      return more.ok ? done({ action, targetId, ...more.value }) : more;
     }
     case 'change_audience': {
       const audience = audienceOf(args);
       if (!audience.ok) return audience;
       const view = await addressedView(engine, entry, args, action, signal);
       if (!view.ok) return view;
-      return done({ view: view.value, audience: audience.value });
+      return done({
+        action,
+        targetId,
+        view: view.value,
+        audience: audience.value,
+      });
     }
     case 'publish_as_system':
     case 'delete': {
@@ -469,7 +449,7 @@ export async function resolveManageEffect(
               action === 'publish_as_system',
             );
       if (!view.ok) return view;
-      return done({ view: view.value });
+      return done({ action, targetId, view: view.value });
     }
     case 'set_default': {
       const definitionId =
@@ -496,6 +476,8 @@ export async function resolveManageEffect(
       const view = id === undefined ? null : await readView(engine, id, signal);
       if (view !== null && !view.ok) return view;
       return done({
+        action,
+        targetId,
         definition: { id: definition.id, title: definition.title },
         view: view === null ? null : view.value,
       });
@@ -516,7 +498,7 @@ export async function resolveManageEffect(
       if (!board.ok) return board;
       const view = await readView(engine, id, signal);
       if (!view.ok) return view;
-      return done({ board: board.value, view: view.value });
+      return done({ action, targetId, board: board.value, view: view.value });
     }
     case 'save_owned_view': {
       if (entry?.binding.kind !== 'dashboard') {
@@ -541,6 +523,8 @@ export async function resolveManageEffect(
       const audience = audienceOf(args);
       if (!audience.ok) return audience;
       return done({
+        action,
+        targetId,
         runtime: surfaceRuntime(entry),
         panel: panel.value,
         newTitle: title.value,
@@ -570,9 +554,11 @@ export async function resolveManageEffect(
       // read now is not guessed at: its audience decides the gate.
       if (view !== null && !view.ok && view.code !== 'not_found') return view;
       return done({
+        action,
+        targetId,
         write: write.value,
         ...(view?.ok === true ? { view: view.value } : {}),
-        resolution,
+        resolution: resolution as ConflictResolution,
       });
     }
     default:
@@ -582,19 +568,4 @@ export async function resolveManageEffect(
         'Use one of: save, save_as, rename, duplicate, change_audience, publish_as_system, set_default, add_to_dashboard, save_owned_view, delete, resolve_conflict.',
       );
   }
-}
-
-/** The arguments {@link executeManageAction} runs with: those of the effect the user confirmed. */
-export function boundArguments(effect: ManageEffect): ToolJsonObject {
-  const out: Record<string, string> = { action: effect.action };
-  if (effect.view) out.instanceId = effect.view.id;
-  if (effect.board) out.dashboardId = effect.board.id;
-  if (effect.panel) out.panelId = effect.panel.id;
-  if (effect.definition) out.definitionId = effect.definition.id;
-  if (effect.newTitle !== undefined) out.title = effect.newTitle;
-  if (effect.audience !== undefined) out.audience = effect.audience;
-  if (effect.write) out.writeId = effect.write.id;
-  if (effect.resolution !== undefined)
-    out.conflictResolution = effect.resolution;
-  return out;
 }

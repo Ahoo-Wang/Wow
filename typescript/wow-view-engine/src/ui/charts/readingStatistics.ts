@@ -15,6 +15,7 @@ import {
   boxplotCurrencyAt,
   calendarCurrencyAt,
   candlestickCurrencyAt,
+  isThemeRiverPartial,
   mapCurrencyAt,
   profileCurrencyAt,
 } from '../../analysis/chartCurrencies.js';
@@ -329,17 +330,26 @@ export function readThemeRiver(
     ],
     rows: data.times.map((time, at) => [
       ctx.label(river?.x, time),
-      // A point the river guessed at 0 has no number to read (#7949).
-      ...streams.map((_stream, index) =>
-        number(
-          data.guessed?.[at]?.[index] === true
-            ? null
-            : (data.values[at]?.[index] ?? 0),
+      // A point the river guessed at 0 has no number to read (#7949); a folded
+      // 「其他」 with a measured part reads that sum, marked partial (#9940).
+      ...streams.map((_stream, index) => {
+        const guessed = data.guessed?.[at]?.[index] === true;
+        if (guessed && isThemeRiverPartial(data, at, index)) {
+          const text = number(
+            data.values[at]?.[index] ?? 0,
+            ctx,
+            undefined,
+            river?.value,
+          );
+          return `${text} · ${ctx.messages.label('label.chart.treemap.measured')}`;
+        }
+        return number(
+          guessed ? null : (data.values[at]?.[index] ?? 0),
           ctx,
           undefined,
           river?.value,
-        ),
-      ),
+        );
+      }),
     ]),
   };
 }

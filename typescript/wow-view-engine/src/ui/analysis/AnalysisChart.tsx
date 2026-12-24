@@ -12,7 +12,10 @@
  */
 
 import { useCallback, useContext, useMemo, useState } from 'react';
-import { carryChartCurrencies } from '../../analysis/chartCurrencies.js';
+import {
+  carryChartCurrencies,
+  hasNegativeThemeRiver,
+} from '../../analysis/chartCurrencies.js';
 import type { AnalysisColumnView, ChartData } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import type { Cartesian } from '../charts/Cartesian.js';
@@ -178,7 +181,11 @@ export function AnalysisChart({
           <ChartImageTarget.Provider
             value={data.type === 'metric' ? null : around}
           >
-            {family(data, props)}
+            {family(
+              data,
+              props,
+              messages.label('label.chart.themeRiver.negative'),
+            )}
           </ChartImageTarget.Provider>
         </ChartPressHint.Provider>
       </ChartSentence.Provider>
@@ -226,6 +233,7 @@ const NONE: ReadonlySet<string> = new Set();
 function family(
   data: ChartData,
   props: Omit<Parameters<typeof Cartesian>[0], 'data'>,
+  negativeRiverMessage: string,
 ) {
   // No slice is no pie: the library drew a grey ring, and the legend
   // its lead alone. A result of no groups says so wherever the pie is
@@ -243,6 +251,10 @@ function family(
     ) : (
       <AnalysisEmpty />
     );
+  // A theme river's bands cannot have negative width (#9940): refuse the
+  // drawing and say why while keeping the reading table truthful.
+  if (data.type === 'themeRiver' && hasNegativeThemeRiver(data))
+    return <AnalysisUnmeasured message={negativeRiverMessage} />;
   const Draw = viewOf(data).draw;
   return <Draw data={data} {...props} />;
 }

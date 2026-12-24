@@ -14,11 +14,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { MapData } from '../../analysis/index.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { chartNotes } from './ChartNotes.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { EChart } from './EChart.js';
 import type { FamilyProps } from './family.js';
 import { drawnRegions, mapOption } from './mapOption.js';
 import { loadChartMap, useChartMaps, type LoadedChartMap } from './maps.js';
@@ -103,20 +102,6 @@ export function GeoMap({
         : {},
     [data, ready, spec, label, column, animate, pickable, highlight],
   );
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      ((click: ChartClick & { name?: string }) => {
-        if (click.componentType !== 'series') return;
-        const region = drawn.find(entry => entry.name === click.name);
-        if (!region) return;
-        onPick(
-          region.row,
-          pointAnchor(click.event?.event ?? { clientX: 0, clientY: 0 }),
-        );
-      }),
-    [onPick, drawn],
-  );
   const unplaced = ready ? drawn.filter(region => !region.placed).length : 0;
   const notes = [
     ...estimateNotes(messages, [column(spec?.map?.value)]),
@@ -140,7 +125,8 @@ export function GeoMap({
       name={name}
       className={className}
       option={option}
-      onClick={onClick}
+      onPick={onPick}
+      rowAt={click => drawn.find(entry => entry.name === click.name)?.row}
       chunk="geo"
       notes={notes}
       legend={chartNotes(notes, 'map-notes')}

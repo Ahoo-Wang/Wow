@@ -138,6 +138,12 @@ export function actionState(action: RecordAction, row: RecordRow, context: Actio
 type ActionTone = 'default' | 'danger';
 
 // @public
+export function addFilter(config: DashboardViewConfig, filter: NewFilter): {
+    config: DashboardViewConfig;
+    name: string;
+} | null;
+
+// @public
 type AggregationDatePartName = AggregationDatePart;
 
 // @public
@@ -196,6 +202,9 @@ interface AnalysisCapability {
     rootGroups?: boolean;
     windows?: WindowFunctionName[];
 }
+
+// @public
+export function analysisCellValue(row: RecordData, alias: string): unknown;
 
 // @public
 interface AnalysisColumn {
@@ -524,6 +533,12 @@ interface AxisSpec {
 
 // @public
 export function bindingsOf(panel: DashboardViewPanel): PanelBinding[];
+
+// @public
+export function bindPanel(config: DashboardViewConfig, name: string, panelId: string, panelField: string, fieldsOf: PanelFields): {
+    config: DashboardViewConfig;
+    connected: string[];
+};
 
 // @public
 export function boardFindings(state: {
@@ -1024,6 +1039,16 @@ interface DashboardViewPanelBase extends DashboardPanelBase {
 
 // @public
 type DashboardWidth = 'fixed' | 'full';
+
+// @public
+export interface DataPanelSource {
+    // (undocumented)
+    instanceId?: string;
+    // (undocumented)
+    owned?: OwnedView;
+    // (undocumented)
+    title?: string;
+}
 
 // @public
 type DataViewConfig = RecordViewConfig | AnalysisViewConfig;
@@ -1828,6 +1853,29 @@ interface HierarchySpec {
 export function initialInput(action: RecordAction): ActionInput;
 
 // @public
+export interface InstanceAbilities extends Required<InstancePermissions> {
+    readOnly: boolean;
+}
+
+// @public
+export function instanceAbilities(summary: {
+    id: string;
+    scope?: ViewScope;
+    stored?: boolean;
+}, permissions: ViewPermissions): InstanceAbilities;
+
+// @public (undocumented)
+interface InstancePermissions {
+    changeAudience?: boolean;
+    // (undocumented)
+    delete: boolean;
+    // (undocumented)
+    rename: boolean;
+    // (undocumented)
+    save: boolean;
+}
+
+// @public
 export function isBlankLeafValue(value: unknown, operator: FilterOperatorName, field: FieldDefinition, kind: FieldKind, kinds: FieldKindRegistry): boolean;
 
 // @public
@@ -2081,6 +2129,14 @@ interface NestedTree {
 }
 
 // @public
+export interface NewFilter {
+    // (undocumented)
+    label: string;
+    // (undocumented)
+    type: DashboardFilterType;
+}
+
+// @public
 type NumberFormat = Intl.NumberFormatOptions & {
     locale?: string;
 };
@@ -2191,6 +2247,9 @@ type PanelClick =
     kind: 'url';
     url: string;
 };
+
+// @public
+export type PanelFields = (panel: DataPanelSource) => readonly FieldDefinition[] | null;
 
 // @public
 type PanelGrouping = 'taken' | 'kept' | null;
@@ -2696,6 +2755,21 @@ export interface RelativeDateTimeValue {
 type RelativeDateUnit = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 // @public
+export function removeFilter(config: DashboardViewConfig, name: string): DashboardViewConfig;
+
+// @public
+export function removePanel(config: DashboardViewConfig, id: string): DashboardViewConfig;
+
+// @public
+export function removeTab(config: DashboardViewConfig, id: string): DashboardViewConfig;
+
+// @public
+export function replacePanelView(config: DashboardViewConfig, id: string, instanceId: string): DashboardViewConfig;
+
+// @public (undocumented)
+export function retypeFilter(config: DashboardViewConfig, name: string, type: DashboardFilterType): DashboardViewConfig;
+
+// @public
 interface RiverStream {
     // (undocumented)
     key: string;
@@ -2885,7 +2959,7 @@ interface SourceOptions {
 
 // @public
 export function splitBy(config: AnalysisViewConfig, conditions: readonly FilterNode[], group: AnalysisGroup,
-moments?: ReadonlySet<string>): Pick<AnalysisViewConfig, 'filter' | 'filterMode' | 'groups' | 'sort' | 'table' | 'chart'>;
+moments?: ReadonlySet<string>): Pick<AnalysisViewConfig, 'filter' | 'filterMode' | 'groups' | 'top' | 'sort' | 'table' | 'chart'>;
 
 // @public
 export function splitFor(action: RecordAction, keys: readonly RecordKey[], rowOf: (key: RecordKey) => RecordRow | undefined, context: ActionContext, newestOf?: (key: RecordKey) => RecordRow | undefined): ActionSplit;
@@ -3008,6 +3082,11 @@ interface TreemapTile {
 }
 
 // @public
+export function unbindPanels(config: DashboardViewConfig, name: string, panelIds: readonly string[], input?: {
+    byHand?: boolean;
+}): DashboardViewConfig;
+
+// @public
 export const URL_PLACEHOLDER: RegExp;
 
 // @public
@@ -3123,6 +3202,23 @@ interface ViewInstance {
     stored?: true;
     // (undocumented)
     title: string;
+}
+
+// @public
+interface ViewPermissions {
+    // (undocumented)
+    createPersonal: boolean;
+    // (undocumented)
+    createShared: boolean;
+    editDatasetWording?: boolean;
+    editSystem?: boolean;
+    // (undocumented)
+    instance(id: string): InstancePermissions;
+    local?: boolean;
+    // (undocumented)
+    reorder: boolean;
+    // (undocumented)
+    setDefault: boolean;
 }
 
 // @public

@@ -44,11 +44,9 @@ import { ConditionLine, ConditionsBlock } from './MetricCondition.js';
  */
 export function ElementsSlot({
   analysis,
-  disabled,
   optionsFor,
 }: {
   analysis: AnalysisEditorController;
-  disabled?: boolean;
   optionsFor?(remote: string): FieldOption[] | undefined;
 }) {
   const messages = useViewMessages();
@@ -104,7 +102,6 @@ export function ElementsSlot({
             element={element}
             index={index}
             focus={focus}
-            disabled={disabled}
             optionsFor={optionsFor}
           />
         ))}
@@ -119,7 +116,6 @@ export function ElementsSlot({
           // name alone: the row's term already says 展开.
           <AddButton
             data-slot="expand-into"
-            disabled={disabled}
             aria-label={messages.label('label.analysis.expand-into', {
               name: messages.say(next.label),
             })}
@@ -153,7 +149,6 @@ function ElementCard({
   element,
   index,
   focus,
-  disabled,
   optionsFor,
 }: {
   analysis: AnalysisEditorController;
@@ -161,7 +156,6 @@ function ElementCard({
   index: number;
   /** Where the keyboard goes when this level is the one collapsed. */
   focus: ListFocus;
-  disabled?: boolean;
   optionsFor?(remote: string): FieldOption[] | undefined;
 }) {
   const messages = useViewMessages();
@@ -210,7 +204,6 @@ function ElementCard({
             name,
           })}
           aria-pressed={conditioning}
-          disabled={disabled}
           onClick={toggle}
         >
           <FunnelIcon data-icon="inline-start" />
@@ -221,7 +214,6 @@ function ElementCard({
           variant="ghost"
           size="icon-xs"
           className="fve:ml-auto"
-          disabled={disabled}
           onClick={event => {
             focus.removing(event, index);
             analysis.collapse(index);
@@ -242,7 +234,6 @@ function ElementCard({
             issues={analysis.issues}
             at={['elements', index, 'filter']}
             analysis={analysis}
-            disabled={disabled}
             optionsFor={optionsFor}
             onChange={tree => analysis.setElementFilter(index, tree)}
             onClear={() => {

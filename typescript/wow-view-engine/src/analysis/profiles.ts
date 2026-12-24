@@ -69,17 +69,29 @@ export interface ParallelData {
   omitted: number;
 }
 
+const MIN_PROFILE_AXES = 3;
+
 /**
  * A radar's or parallel axes' metrics (`fitChartSlots`): the ones the spec
  * lists that the shape still measures, in its order — the analyst's, set
- * on the options page — once each, and every quantity while it lists none.
+ * on the options page — once each, topped up to three from the remaining
+ * quantities when dropping a metric left fewer (#10775), and every quantity
+ * while it lists none.
  */
 export function profileAxes(
   listed: readonly string[] | undefined,
   quantities: readonly string[],
 ): string[] {
-  const named = (listed ?? []).filter(alias => quantities.includes(alias));
-  return named.length > 0 ? [...new Set(named)] : [...quantities];
+  const named = [
+    ...new Set((listed ?? []).filter(alias => quantities.includes(alias))),
+  ];
+  if (named.length === 0) return [...quantities];
+  if (named.length >= MIN_PROFILE_AXES) return named;
+  for (const alias of quantities) {
+    if (named.length >= MIN_PROFILE_AXES) break;
+    if (!named.includes(alias)) named.push(alias);
+  }
+  return named;
 }
 
 /**
@@ -94,28 +106,30 @@ function profilesOf(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
   numericMetrics?: readonly string[],
+  limit?: number,
 ): {
   profiles: ChartProfile[];
   currencies: (string | undefined)[][];
-  missing: number;
+  omitted: number;
 } {
-  const ordered = timeGroup(config, spec.category)
-    ? forwardInTime(rows, row => row[spec.category])
-    : rows;
   const { drawn, omitted } = measuredRows(
-    ordered,
+    rows,
     spec.metrics,
     rowReader(config, numericMetrics),
   );
+  const kept = limit === undefined ? drawn : drawn.slice(0, limit);
+  const ordered = timeGroup(config, spec.category)
+    ? forwardInTime(kept, entry => entry.row[spec.category])
+    : kept;
   return {
-    profiles: drawn.map(({ row, values }) => ({
+    profiles: ordered.map(({ row, values }) => ({
       group: row[spec.category],
       values,
     })),
-    currencies: drawn.map(({ row }) =>
+    currencies: ordered.map(({ row }) =>
       spec.metrics.map(metric => amountCurrency(metric, config, row)),
     ),
-    missing: omitted,
+    omitted: omitted + (drawn.length - kept.length),
   };
 }
 
@@ -144,19 +158,20 @@ export function shapeRadar(
   rows: readonly RecordData[],
   numericMetrics?: readonly string[],
 ): RadarData {
-  const { profiles, currencies, missing } = profilesOf(
+  const { profiles, currencies, omitted } = profilesOf(
     spec,
     config,
     rows,
     numericMetrics,
+    CHART_COLOR_SLOTS,
   );
   const data: RadarData = {
     type: 'radar',
     metrics: [...spec.metrics],
-    profiles: profiles.slice(0, CHART_COLOR_SLOTS),
-    omitted: missing + Math.max(0, profiles.length - CHART_COLOR_SLOTS),
+    profiles,
+    omitted,
   };
-  registerProfileCurrencies(data, currencies.slice(0, CHART_COLOR_SLOTS));
+  registerProfileCurrencies(data, currencies);
   return data;
 }
 
@@ -171,7 +186,7 @@ export function shapeParallel(
   rows: readonly RecordData[],
   numericMetrics?: readonly string[],
 ): ParallelData {
-  const { profiles, currencies, missing } = profilesOf(
+  const { profiles, currencies, omitted } = profilesOf(
     spec,
     config,
     rows,
@@ -181,7 +196,7 @@ export function shapeParallel(
     type: 'parallel',
     metrics: [...spec.metrics],
     profiles,
-    omitted: missing,
+    omitted,
   };
   registerProfileCurrencies(data, currencies);
   return data;

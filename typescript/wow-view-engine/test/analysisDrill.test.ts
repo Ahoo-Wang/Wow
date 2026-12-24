@@ -299,6 +299,26 @@ describe('bucketStart', () => {
       expect(bucketStart(unit, to, NEW_YORK)).toBe(to);
     }
   });
+
+  it('keeps year 0001 instead of reading it as 1901 (#10568)', () => {
+    // 0001-01-03 is Wednesday of ISO week 1 (Monday was 0001-01-01);
+    // Date.UTC(1, ...) maps year 1 to 1901 (where 1901-01-03 was Thursday).
+    const at0001 = Date.parse('0001-01-03T12:00:00.000Z');
+    const dayStart = Date.parse('0001-01-03T00:00:00.000Z');
+    const weekStart = Date.parse('0001-01-01T00:00:00.000Z');
+    expect(bucketStart(AggregationDateUnit.DAY, at0001, 'UTC')).toBe(dayStart);
+    expect(bucketRange(AggregationDateUnit.DAY, dayStart, 'UTC')).toEqual({
+      from: dayStart,
+      to: Date.parse('0001-01-04T00:00:00.000Z'),
+    });
+    expect(bucketStart(AggregationDateUnit.WEEK, at0001, 'UTC')).toBe(
+      weekStart,
+    );
+    expect(bucketRange(AggregationDateUnit.WEEK, weekStart, 'UTC')).toEqual({
+      from: weekStart,
+      to: Date.parse('0001-01-08T00:00:00.000Z'),
+    });
+  });
 });
 
 const FIELDS: FieldDefinition[] = [

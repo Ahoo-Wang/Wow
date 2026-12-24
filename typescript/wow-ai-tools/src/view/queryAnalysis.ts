@@ -45,6 +45,7 @@ import {
   formatBoundedList,
   isRecordObject,
   normalizeSortDirection,
+  parseSort,
   toolError,
   toToolJsonObject,
 } from './text.js';
@@ -280,41 +281,11 @@ function parseAnalysisSort(
     validAliases.length > 0
       ? `Set sort to [{ field: "<groupOrMetricAlias>", direction: "asc" | "desc" }] (current aliases: ${formatBoundedList(validAliases)}).`
       : 'Set sort to [{ field: "<groupOrMetricAlias>", direction: "asc" | "desc" }].';
-  const nextSort: AnalysisSort[] = [];
-  for (const item of rawSort) {
-    const targetAlias = isRecordObject(item)
-      ? typeof item.field === 'string'
-        ? item.field
-        : typeof item.alias === 'string'
-          ? item.alias
-          : null
-      : null;
-    if (targetAlias === null) {
-      return {
-        ok: false,
-        error: toolError(
-          'invalid_arguments',
-          'Each sort entry must be an object { field, direction }.',
-          { hint: sortHint },
-        ),
-      };
-    }
-    const dir = normalizeSortDirection(
-      (item as Record<string, unknown>).direction,
-    );
-    if (!dir) {
-      return {
-        ok: false,
-        error: toolError(
-          'invalid_arguments',
-          'Invalid sort direction; expected "asc" or "desc".',
-          { hint: sortHint },
-        ),
-      };
-    }
-    nextSort.push({ alias: targetAlias, direction: dir });
-  }
-  return { ok: true, sort: nextSort };
+  return parseSort(rawSort, {
+    acceptAlias: true,
+    extra: { hint: sortHint },
+    build: (alias, direction) => ({ alias, direction }),
+  });
 }
 
 /** Handles `view_query` operations targeting an `AnalysisSurfaceBinding`. */

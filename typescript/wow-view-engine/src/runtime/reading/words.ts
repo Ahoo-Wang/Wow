@@ -36,6 +36,9 @@ export const fileWords = {
     // The group of records with no value, as a table cell, an axis, a legend
     // and a file name it (the sentinel key itself never reaches the reader).
     'label.analysis.missing-group': '(empty)',
+    // The empty string (`''`) where a condition or a group names it as a
+    // value, kept distinct from a missing value (#10560).
+    'label.value.blank': '(blank)',
     'label.chart.ongoing': '{period} (in progress)',
     'label.summary.of': '{fn} of {field}',
     'label.analysis.row-count': 'Record count',
@@ -116,6 +119,7 @@ export const fileWords = {
     'label.value.mixed-currencies': '多种货币',
     'label.export.currency-column': '{field}（币种）',
     'label.analysis.missing-group': '（空）',
+    'label.value.blank': '（空字符串）',
     'label.chart.ongoing': '{period}（进行中）',
     'label.summary.of': '{field}的{fn}',
     'label.analysis.row-count': '记录数',

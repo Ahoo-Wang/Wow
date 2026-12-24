@@ -19,27 +19,6 @@ import {
 import { useToolRegistry } from './context.js';
 import type { SurfaceToolBinding, ViewToolRegistry } from '../view/types.js';
 
-export {
-  ToolRegistryContext,
-  ToolRegistryProvider,
-  ToolSurfaceScope,
-  useRegisterForm,
-  useScopedToolRegistry,
-  useToolRegistry,
-  type ToolRegistryProviderProps,
-  type ToolSurfaceScopeProps,
-} from './context.js';
-export {
-  type RecordDetailBridgeHandle,
-  type RecordDetailReport,
-  type RecordDetailStatus,
-  type ReportRecordDetail,
-  type SurfaceCapabilitiesOverlay,
-  useAttachSurfaceCapabilities,
-  useRecordDetailBridge,
-  useReportRecordDetail,
-} from './detailBridge.js';
-
 /**
  * Registers a mounted view surface (`record`, `analysis`, or `dashboard`) into
  * the active {@link ViewToolRegistry}. StrictMode-safe and zero-cost when no

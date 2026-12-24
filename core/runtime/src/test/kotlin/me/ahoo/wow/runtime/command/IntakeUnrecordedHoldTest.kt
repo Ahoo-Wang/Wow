@@ -48,6 +48,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -214,6 +215,7 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         Unit = runBlocking {
         val innerLedger = stockBackends.backends(STOCK).ledger
         val failResolve = AtomicBoolean(false)
+        val resolveFailed = CompletableDeferred<Unit>()
         val reparks = CopyOnWriteArrayList<ParkedAggregate>()
         val ledger = object : FailureLedger by innerLedger {
             override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
@@ -229,7 +231,8 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
                 revision: Long?,
             ): ParkedAggregate? {
                 if (failResolve.get()) {
-                    error("crashed before resolve")
+                    resolveFailed.complete(Unit)
+                    error("the ledger is down")
                 }
                 return innerLedger.resolve(subscription, ref, partition, parking, revision)
             }
@@ -257,7 +260,7 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         items.decided.assert().containsExactly("c-0", "c-r")
 
         // Clear transient failure; c-r will be rejected (unrecorded) and c-s will commit.
-        // Simulate a crash before resolve completes; parked position must already have moved to offset 2 before c-s ran.
+        // The ledger takes no resolve; parked position must already have moved to offset 2 before c-s ran.
         items.failCommand = null
         val positionAtRestock = AtomicInteger(-1)
         items.onDecide = { cmd ->
@@ -266,8 +269,8 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
             }
         }
         failResolve.set(true)
-        runCatching { node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref) }.exceptionOrNull()
-            .assert().isNotNull()
+        val retrying = async { node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref) }
+        withTimeout(10.seconds) { resolveFailed.await() }
 
         // Before c-s ran, the retry moved the ledger's parked position past c-r (to offset 2), and c-s committed.
         positionAtRestock.get().assert().isEqualTo(2)
@@ -275,9 +278,9 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         reparks.any { it.fromPosition == 2L }.assert().isTrue()
         requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
 
-        // After recovery, the next retry starts at offset 2 (c-s, deduplicated) and never decides c-r again on the newer state.
+        // After recovery, the retry resolves what it handled, and never decides c-r again on the newer state.
         failResolve.set(false)
-        node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+        retrying.await().assert().isEqualTo(RetryOutcome.RESOLVED)
         innerLedger.parked(intakeId, ref).assert().isNull()
         requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
         items.decided.assert().containsExactly("c-0", "c-r", "c-r", "c-s")
@@ -400,7 +403,7 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         runBlocking {
             val store = Checkpoints()
             val innerLedger = stockBackends.backends(STOCK).ledger
-            val failResolve = AtomicBoolean(false)
+            val resolveFailed = CompletableDeferred<Unit>()
             val ledger = object : FailureLedger by innerLedger {
                 override suspend fun resolve(
                     subscription: SubscriptionId,
@@ -409,18 +412,20 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
                     parking: Long?,
                     revision: Long?,
                 ): ParkedAggregate? {
-                    if (failResolve.get()) {
-                        error("crashed before resolve")
-                    }
-                    return innerLedger.resolve(subscription, ref, partition, parking, revision)
+                    resolveFailed.complete(Unit)
+                    error("the ledger is down")
                 }
             }
             val backends = BackendFactory { context ->
                 stockBackends.backends(context).copyWith(checkpoints = store, ledger = ledger)
             }
+            // The stop of a node that crashes waits for no retry still at its resolve.
             val options = fastNodeOptions(maxAttempts = 1).let {
                 it.copyWith(
-                    subscription = it.subscription.copyWith(checkpointInterval = 1.hours, stopTimeout = 1.hours)
+                    subscription = it.subscription.copyWith(
+                        checkpointInterval = 1.hours,
+                        stopTimeout = 100.milliseconds,
+                    ),
                 )
             }
             val first = stockNode(
@@ -440,16 +445,18 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
             restock("c-s")
             eventually { handled(first) == 3L }
             items.failCommand = null
-            failResolve.set(true)
-            runCatching { first.context(STOCK).intake!!.retry(CommandIntake.NAME, ref) }.exceptionOrNull()
-                .assert().isNotNull()
+            val retrying = async { first.context(STOCK).intake!!.retry(CommandIntake.NAME, ref) }
+            withTimeout(10.seconds) { resolveFailed.await() }
             requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
             innerLedger.parked(intakeId, ref)!!.fromPosition.assert().isEqualTo(2L)
             crash(first, store)
+            retrying.await().assert().isEqualTo(RetryOutcome.NOT_HERE)
             val second = node("stock-2")
             second.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
             eventually { handled(second) == 3L }
             requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
+            // The next retry starts at c-s: c-r is never decided on the newer state.
+            items.decided.count { it == "c-r" }.assert().isEqualTo(2)
         }
 
     @Test

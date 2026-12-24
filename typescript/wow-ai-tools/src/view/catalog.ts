@@ -37,6 +37,7 @@ import {
   shrinkProtocolLists,
   summarizeDefinition,
 } from './catalogSchema.js';
+import { findLookupEngine } from './lookupOptions.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
@@ -151,14 +152,6 @@ export interface CatalogToolDeps {
   readonly catalogProvider?: WowCatalogProvider;
   readonly textWords?: TextWords;
   readonly maxOutputBytes?: number;
-}
-
-function findEngine(registry: ViewToolRegistry): ViewEngine | undefined {
-  const host = registry.getHostContext();
-  if (host.engine) return host.engine;
-  const resolved = registry.resolveSurface();
-  if (resolved.status === 'ok') return resolved.entry.binding.engine;
-  return registry.getSnapshot().surfaces[0]?.binding.engine;
 }
 
 function matchesKeyword(
@@ -418,7 +411,7 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
         });
       }
       const action = typeof args.action === 'string' ? args.action : '';
-      const engine = findEngine(deps.registry);
+      const engine = findLookupEngine(deps.registry);
       const hostCtx = deps.registry.getHostContext();
       const resolver = buildTextResolver(
         deps.textWords,

@@ -324,7 +324,7 @@ export function projectAnalysis(
       : undefined;
   // How the table and its file read these rows: as the charts read them.
   readWith(cut.rows, rowReader(config, numericMetrics));
-  if (whole) readWith([whole], wholeReader(config, numericMetrics));
+  markWhole(overall, whole, config, numericMetrics);
   const splitWhole = context.splitWhole && settle(context.splitWhole);
   const withCurrency = (
     alias: string,
@@ -453,6 +453,18 @@ export function projectAnalysis(
         }
       : {}),
   };
+}
+
+function markWhole(
+  overall: RecordData | undefined,
+  whole: RecordData | undefined,
+  config: AnalysisViewConfig,
+  numericMetrics: ReadonlySet<string>,
+): void {
+  if (!overall && !whole) return;
+  const read = wholeReader(config, numericMetrics);
+  if (overall) readWith([overall], read);
+  if (whole) readWith([whole], read);
 }
 
 /** `listedValues` over the definition's analysis scope for `config`. */

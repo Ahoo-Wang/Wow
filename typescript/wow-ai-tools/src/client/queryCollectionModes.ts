@@ -26,7 +26,7 @@ import {
 import { toToolJsonValue, truncateListToBudget } from '../core/budget.js';
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import { buildQueryWarnings, containsRedactedMarker } from './errorHints.js';
-import { clampSize, VALID_TOTAL_MODES } from './querySchema.js';
+import { clampSize } from './querySchema.js';
 import { fitSinglePayload } from './queryStateModes.js';
 import { readOptions } from './readOptions.js';
 import { REDACTED_VALUE, redactToolValue } from './redact.js';
@@ -165,8 +165,7 @@ export async function executeModelQueryMode(params: {
         ? Math.max(1, Math.trunc(paginationRaw.index))
         : 1;
     const total =
-      typeof paginationRaw?.totalMode === 'string' &&
-      VALID_TOTAL_MODES.has(paginationRaw.totalMode)
+      typeof paginationRaw?.totalMode === 'string'
         ? (paginationRaw.totalMode as TotalMode)
         : undefined;
     const page = await client.paged(

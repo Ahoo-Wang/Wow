@@ -18,8 +18,8 @@ import {
   type FilterOperatorName,
 } from '../../model/index.js';
 import { issue, readValue, type FieldKind } from '../fieldKind.js';
-import { isNonEmptyString } from '../values.js';
-import { OPERATOR_TEXT } from '../operatorWords.js';
+import { isNonBlankString } from '../values.js';
+import { BLANK_TEXT, OPERATOR_TEXT } from '../operatorWords.js';
 import {
   compilePresence,
   describePresenceParts,
@@ -31,6 +31,16 @@ const MULTI_VALUE: readonly FilterOperatorName[] = [
   FilterOperators.IN,
   FilterOperators.NOT_IN,
 ];
+
+function isEmptyStringOperator(operator: FilterOperatorName): boolean {
+  return (
+    operator === FilterOperators.IS_EMPTY_STRING ||
+    operator === FilterOperators.IS_NOT_EMPTY_STRING
+  );
+}
+
+const shownText = (value: string): string =>
+  value === '' ? BLANK_TEXT : value;
 
 export const stringFieldKind: FieldKind = {
   id: 'string',
@@ -54,22 +64,31 @@ export const stringFieldKind: FieldKind = {
     return '';
   },
 
-  validate({ value, operator, path }) {
-    if (isPresenceOperator(operator)) return [];
+  isBlank({ value, operator }) {
     if (
+      isPresenceOperator(operator) ||
       operator === FilterOperators.IS_EMPTY_STRING ||
       operator === FilterOperators.IS_NOT_EMPTY_STRING
     )
+      return false;
+    if (value === null || value === undefined) return true;
+    if (typeof value === 'string') return value.trim().length === 0;
+    if (Array.isArray(value)) return value.length === 0;
+    return false;
+  },
+
+  validate({ value, operator, path }) {
+    if (isPresenceOperator(operator) || isEmptyStringOperator(operator))
       return [];
 
     if (MULTI_VALUE.includes(operator)) {
-      if (!Array.isArray(value) || !value.every(isNonEmptyString))
+      if (!Array.isArray(value) || !value.every(isNonBlankString))
         return [issue('filter.value.expected-string-list', path)];
       if (value.length === 0) return [issue('filter.value.required', path)];
       return [];
     }
 
-    if (!isNonEmptyString(value))
+    if (!isNonBlankString(value))
       return [issue('filter.value.expected-string', path)];
     return [];
   },
@@ -105,11 +124,7 @@ export const stringFieldKind: FieldKind = {
   },
 
   editor(operator) {
-    if (isPresenceOperator(operator)) return { input: 'none' };
-    if (
-      operator === FilterOperators.IS_EMPTY_STRING ||
-      operator === FilterOperators.IS_NOT_EMPTY_STRING
-    )
+    if (isPresenceOperator(operator) || isEmptyStringOperator(operator))
       return { input: 'none' };
     return { input: 'text', multiple: MULTI_VALUE.includes(operator) };
   },
@@ -117,10 +132,15 @@ export const stringFieldKind: FieldKind = {
   describe({ leaf, field }) {
     const presence = describePresenceParts(leaf.operator, field);
     if (presence) return presence;
+    if (isEmptyStringOperator(leaf.operator))
+      return {
+        text: `${field.label} ${OPERATOR_TEXT[leaf.operator]}`,
+        value: { kind: 'none' },
+      };
     if (Array.isArray(leaf.value)) {
       const values = readValue<string[]>(leaf.value);
       return {
-        text: `${field.label} ${OPERATOR_TEXT[leaf.operator]} ${values.join(', ')}`,
+        text: `${field.label} ${OPERATOR_TEXT[leaf.operator]} ${values.map(shownText).join(', ')}`,
         value: { kind: 'list', values },
       };
     }
@@ -128,7 +148,7 @@ export const stringFieldKind: FieldKind = {
     if (typeof leaf.value !== 'string')
       return { text: field.label, value: { kind: 'blank' } };
     return {
-      text: `${field.label} ${OPERATOR_TEXT[leaf.operator]} ${leaf.value}`,
+      text: `${field.label} ${OPERATOR_TEXT[leaf.operator]} ${shownText(leaf.value)}`,
       value: { kind: 'text', value: leaf.value },
     };
   },

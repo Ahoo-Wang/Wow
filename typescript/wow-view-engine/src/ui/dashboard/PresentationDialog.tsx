@@ -55,6 +55,7 @@ import {
   EmptyTitle,
 } from '../components/empty.js';
 import { DialogContent } from '../kit/popups.js';
+import { ErrorStrip } from '../kit/StatusStrip.js';
 import { AnalysisPanel } from './PanelBodies.js';
 import type { FinalFocus } from '../kit/focus.js';
 
@@ -97,8 +98,39 @@ export function PresentationDialog({
   onOpenChange,
   finalFocus,
 }: PresentationDialogProps) {
+  // What the panel looked like when the dialog opened: Cancel, Escape and a
+  // press outside all put it back; only Done keeps the changed look (#9943).
+  const [opened, setOpened] = useState<{
+    id: string;
+    initial: PanelPresentation | null;
+  } | null>(() =>
+    panel ? { id: panel.id, initial: presentationOf(panel) } : null,
+  );
+  const openId = panel?.id ?? null;
+  if (openId !== (opened?.id ?? null)) {
+    setOpened(panel ? { id: panel.id, initial: presentationOf(panel) } : null);
+  }
+  const initial =
+    opened && panel && opened.id === panel.id
+      ? opened.initial
+      : panel
+        ? presentationOf(panel)
+        : null;
+  const cancel = () => {
+    if (
+      panel &&
+      panel.panel.kind === 'view' &&
+      !sameJson(presentationOf(panel), initial)
+    )
+      editing.setPresentation(panel.id, initial);
+    onOpenChange(false);
+  };
+
   return (
-    <Dialog open={panel !== null} onOpenChange={onOpenChange}>
+    <Dialog
+      open={panel !== null}
+      onOpenChange={next => (next ? onOpenChange(true) : cancel())}
+    >
       <DialogContent
         {...(finalFocus ? { finalFocus } : {})}
         data-slot="panel-presentation-dialog"
@@ -110,7 +142,7 @@ export function PresentationDialog({
             panel={panel}
             name={name}
             editing={editing}
-            onClose={() => onOpenChange(false)}
+            onDone={() => onOpenChange(false)}
           />
         )}
       </DialogContent>
@@ -118,27 +150,25 @@ export function PresentationDialog({
   );
 }
 
+function presentationOf(panel: DashboardPanelView): PanelPresentation | null {
+  return panel.panel.kind === 'view'
+    ? (panel.panel.presentation ?? null)
+    : null;
+}
+
 function PresentationForm({
   panel,
   name,
   editing,
-  onClose,
+  onDone,
 }: {
   panel: DashboardPanelView;
   name: string;
   editing: Pick<DashboardEditing, 'setPresentation'>;
-  onClose(): void;
+  onDone(): void;
 }) {
   const messages = useViewMessages();
-  // What the panel looked like when the dialog opened: Cancel's answer.
-  const [initial] = useState(() =>
-    panel.panel.kind === 'view' ? (panel.panel.presentation ?? null) : null,
-  );
   const runtime = isAnalysisRuntime(panel.runtime) ? panel.runtime : null;
-  const cancel = () => {
-    editing.setPresentation(panel.id, initial);
-    onClose();
-  };
 
   return (
     <>
@@ -174,16 +204,10 @@ function PresentationForm({
           {messages.label('label.panel.presentation.reset')}
         </Button>
         <div className="fve:flex fve:gap-2">
-          <DialogClose
-            render={<Button variant="outline" />}
-            onClick={event => {
-              event.preventDefault();
-              cancel();
-            }}
-          >
+          <DialogClose render={<Button variant="outline" />}>
             {messages.label('label.dialog.cancel')}
           </DialogClose>
-          <Button data-slot="panel-presentation-done" onClick={onClose}>
+          <Button data-slot="panel-presentation-done" onClick={onDone}>
             {messages.label('label.panel.presentation.done')}
           </Button>
         </div>
@@ -253,14 +277,18 @@ function LookEditor({
   const [level, setLevel] = useState<VisualizationLevel>('picker');
   // The keyboard follows the level, as in the workbench's panel (A1).
   const focus = useVisualizationFocus(level);
+  const chartErrors = editor.issues.filter(
+    found => found.severity === 'error' && found.path[0] === 'chart',
+  );
 
   return (
     <div className="fve:relative fve:-mx-4 fve:flex fve:min-h-0 fve:flex-1 fve:flex-col fve:gap-4 fve:overflow-y-auto fve:px-4 fve:sm:flex-row">
       <section
         data-slot="panel-presentation-preview"
         aria-label={messages.label('label.panel.presentation.preview')}
-        className="fve:flex fve:h-80 fve:min-w-0 fve:flex-1 fve:flex-col fve:rounded-lg fve:border fve:p-3"
+        className="fve:flex fve:h-80 fve:min-w-0 fve:flex-1 fve:flex-col fve:gap-2 fve:rounded-lg fve:border fve:p-3"
       >
+        <ErrorStrip issues={chartErrors} />
         <AnalysisPanel runtime={runtime} />
       </section>
       <aside className="fve:flex-none fve:sm:w-72">

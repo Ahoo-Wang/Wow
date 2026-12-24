@@ -56,67 +56,51 @@ function rejected(detail: string, code?: string, name = 'status') {
 
 describe('which rejections check the descriptor again (capabilities.md 7)', () => {
   it('the capability codes, not the value or decoding ones', () => {
-    const says = (code: string) =>
-      checksDescriptorAgain({ code, reason: '', status: 400 });
-
-    expect(says(QueryErrorCodes.UNKNOWN_FIELD)).toBe(true);
-    expect(says(QueryErrorCodes.UNSUPPORTED_CAPABILITY)).toBe(true);
-    expect(says(QueryErrorCodes.MODEL_SEARCH_UNSUPPORTED)).toBe(true);
-    expect(says(QueryErrorCodes.METRIC_FILTER_SEARCH)).toBe(true);
-    expect(says(QueryErrorCodes.VALUE_MISMATCH)).toBe(false);
-    expect(says(QueryErrorCodes.NOT_SINGLE_STRING)).toBe(false);
-    expect(says(QueryErrorCodes.INVALID_JSON)).toBe(false);
-    expect(says(QueryErrorCodes.UNKNOWN_PROPERTY)).toBe(false);
+    expect(checksDescriptorAgain(QueryErrorCodes.UNKNOWN_FIELD)).toBe(true);
+    expect(checksDescriptorAgain(QueryErrorCodes.UNSUPPORTED_CAPABILITY)).toBe(
+      true,
+    );
+    expect(
+      checksDescriptorAgain(QueryErrorCodes.MODEL_SEARCH_UNSUPPORTED),
+    ).toBe(true);
+    expect(checksDescriptorAgain(QueryErrorCodes.METRIC_FILTER_SEARCH)).toBe(
+      true,
+    );
+    expect(checksDescriptorAgain(QueryErrorCodes.VALUE_MISMATCH)).toBe(false);
+    expect(checksDescriptorAgain(QueryErrorCodes.NOT_SINGLE_STRING)).toBe(
+      false,
+    );
+    expect(checksDescriptorAgain(QueryErrorCodes.INVALID_JSON)).toBe(false);
+    expect(checksDescriptorAgain(QueryErrorCodes.UNKNOWN_PROPERTY)).toBe(false);
   });
 
   it('the budget and gate codes, but not a cursor or a duplicate', () => {
-    const says = (code: string) =>
-      checksDescriptorAgain({ code, reason: '', status: 400 });
-
-    expect(says(QueryErrorCodes.SIZE_OUT_OF_RANGE)).toBe(true);
-    expect(says(QueryErrorCodes.FILTER_TOO_LARGE)).toBe(true);
-    expect(says(QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED)).toBe(true);
-    expect(says(QueryErrorCodes.COUNT_REQUIRES_FILTER)).toBe(true);
-    expect(says(QueryErrorCodes.SORT_TOO_MANY)).toBe(true);
-    expect(says(QueryErrorCodes.STORAGE_UNSUPPORTED)).toBe(true);
-    expect(says(QueryErrorCodes.TEMPORAL_AGGREGATION_UNSUPPORTED)).toBe(true);
-    expect(says(QueryErrorCodes.INVALID_CURSOR)).toBe(false);
-    expect(says(QueryErrorCodes.SORT_FIELD_DUPLICATE)).toBe(false);
-    expect(says(QueryErrorCodes.RESIDUAL_GROUPS_EXCEEDED)).toBe(false);
-  });
-
-  it('a server fault, whatever it says', () => {
+    expect(checksDescriptorAgain(QueryErrorCodes.SIZE_OUT_OF_RANGE)).toBe(true);
+    expect(checksDescriptorAgain(QueryErrorCodes.FILTER_TOO_LARGE)).toBe(true);
     expect(
-      checksDescriptorAgain({
-        reason: 'Elasticsearch search timed out.',
-        status: 500,
-      }),
+      checksDescriptorAgain(QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED),
+    ).toBe(true);
+    expect(checksDescriptorAgain(QueryErrorCodes.COUNT_REQUIRES_FILTER)).toBe(
+      true,
+    );
+    expect(checksDescriptorAgain(QueryErrorCodes.SORT_TOO_MANY)).toBe(true);
+    expect(checksDescriptorAgain(QueryErrorCodes.STORAGE_UNSUPPORTED)).toBe(
+      true,
+    );
+    expect(
+      checksDescriptorAgain(QueryErrorCodes.TEMPORAL_AGGREGATION_UNSUPPORTED),
+    ).toBe(true);
+    expect(checksDescriptorAgain(QueryErrorCodes.INVALID_CURSOR)).toBe(false);
+    expect(checksDescriptorAgain(QueryErrorCodes.SORT_FIELD_DUPLICATE)).toBe(
+      false,
+    );
+    expect(
+      checksDescriptorAgain(QueryErrorCodes.RESIDUAL_GROUPS_EXCEEDED),
     ).toBe(false);
   });
 
-  it('a budget the guard refused without a code, and nothing else uncoded', () => {
-    const says = (reason: string, status = 400) =>
-      checksDescriptorAgain({ reason, status });
-
-    expect(
-      says('HTTP list query limit[2000] must be between 1 and 1000.'),
-    ).toBe(true);
-    expect(says('HTTP page window[12000] must not exceed 10000.')).toBe(true);
-    expect(says('HTTP query filter nodes[130] must not exceed 128.')).toBe(
-      true,
-    );
-    expect(
-      says(
-        'HTTP aggregation metric sorting is disabled because expensive operators are not allowed.',
-      ),
-    ).toBe(true);
-    expect(says('HTTP counting query must not match all documents.')).toBe(
-      true,
-    );
-    expect(says('Something else broke.')).toBe(false);
-    expect(says('HTTP page window[12000] must not exceed 10000.', 500)).toBe(
-      false,
-    );
+  it('nothing without a violation code', () => {
+    expect(checksDescriptorAgain(undefined)).toBe(false);
   });
 });
 

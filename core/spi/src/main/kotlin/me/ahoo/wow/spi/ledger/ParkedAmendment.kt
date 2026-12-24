@@ -255,6 +255,9 @@ sealed interface ParkedAmendment {
      * entry's revision. A worker completes what it holds back, so that its checkpoint may pass it, only once this
      * applied. A resolve at a revision read before then finds the parking changed ([FailureLedger.resolve]), so a retry
      * reads the source again before it takes the parking off: the one other thing that remembers the entry (#10760).
+     *
+     * The parking of a timer says it of the timer just parked: an operator's retry or skip of its target that read the
+     * parked timers before then does not take their entry off (#10898).
      */
     data object Hold : ParkedAmendment
 }

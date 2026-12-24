@@ -40,10 +40,10 @@ import {
   type AnalysisMetric,
 } from '../../model/index.js';
 import type { AnalysisEditorController } from '../../react/index.js';
-import { Input } from '../components/input.js';
 import { NumberInput } from '../filter/FilterValueEditor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { CompactSelect } from './CompactSelect.js';
+import { BoundedNumberInput, CurrencyCodeInput } from './boundedNumber.js';
 import { derivedOperand, formulaOperand, metricReference } from './editing.js';
 
 /** The word the operand select shows for "a number typed here". */
@@ -62,7 +62,6 @@ function BinaryEditor<E extends { type: string }>({
   right,
   operator,
   choices,
-  disabled,
   operand,
   read,
   text,
@@ -74,7 +73,6 @@ function BinaryEditor<E extends { type: string }>({
   operator: AggregationExpressionOperatorName;
   /** What an operand may be picked from. */
   choices: readonly { value: string; label: string }[];
-  disabled?: boolean;
   /** Builds an operand from a pick, or from a typed number. */
   operand(pick: string | number, previous: E): E;
   /** Reads an operand back: a pick's value, a number, or null for a nested one. */
@@ -120,7 +118,6 @@ function BinaryEditor<E extends { type: string }>({
           label={label}
           items={items}
           value={typeof current === 'number' ? NUMBER : current}
-          disabled={disabled}
           onChange={pick => write(operand(pick === NUMBER ? 0 : pick, value))}
         />
         {typeof current === 'number' && (
@@ -128,7 +125,6 @@ function BinaryEditor<E extends { type: string }>({
             label={messages.label('label.analysis.operand-value', { name })}
             chrome="box"
             className="fve:w-20"
-            disabled={disabled}
             value={current}
             onNumber={next => {
               if (next !== null) write(operand(next, value));
@@ -148,7 +144,6 @@ function BinaryEditor<E extends { type: string }>({
           label: OPERATOR_SIGN[op],
         }))}
         value={operator}
-        disabled={disabled}
         onChange={op => onChange(left, op, right)}
       />
       {side('right', right, next => onChange(left, operator, next))}
@@ -173,13 +168,11 @@ export function FormulaControls({
   metric,
   index,
   name,
-  disabled,
 }: {
   analysis: AnalysisEditorController;
   metric: AnalysisMetric;
   index: number;
   name: string;
-  disabled?: boolean;
 }) {
   const messages = useViewMessages();
   if (!isFormula(metric)) return null;
@@ -209,7 +202,6 @@ export function FormulaControls({
         right={metric.expression.right}
         operator={metric.expression.operator}
         choices={fields}
-        disabled={disabled}
         operand={formulaOperand}
         read={operand =>
           operand.type === AggregationExpressionTypes.FIELD
@@ -242,7 +234,6 @@ export function FormulaControls({
         label={messages.label('label.analysis.function-of', { name })}
         items={functions}
         value={metric.function}
-        disabled={disabled}
         onChange={fn => analysis.updateMetric(index, { function: fn })}
       />
     </>
@@ -285,13 +276,11 @@ export function DurationControls({
   metric,
   index,
   name,
-  disabled,
 }: {
   analysis: AnalysisEditorController;
   metric: AnalysisMetric;
   index: number;
   name: string;
-  disabled?: boolean;
 }) {
   const messages = useViewMessages();
   if (!isDuration(metric)) return null;
@@ -309,7 +298,6 @@ export function DurationControls({
         label={messages.label('label.analysis.duration-from', { name })}
         items={times}
         value={expression.from}
-        disabled={disabled}
         onChange={from => write({ from })}
       />
       <span aria-hidden="true" className="fve:text-muted-foreground">
@@ -319,7 +307,6 @@ export function DurationControls({
         label={messages.label('label.analysis.duration-to', { name })}
         items={times}
         value={expression.to}
-        disabled={disabled}
         onChange={to => write({ to })}
       />
       <CompactSelect
@@ -332,7 +319,6 @@ export function DurationControls({
           label: messages.label(`label.date-diff-unit.${unit}`),
         }))}
         value={expression.unit}
-        disabled={disabled}
         onChange={unit => write({ unit: unit })}
       />
       <CompactSelect
@@ -342,7 +328,6 @@ export function DurationControls({
           label: messages.label(`label.summary.fn.${fn}`),
         }))}
         value={summary}
-        disabled={disabled}
         onChange={next =>
           analysis.replaceMetric(
             index,
@@ -375,13 +360,11 @@ export function DerivedControls({
   metric,
   index,
   name,
-  disabled,
 }: {
   analysis: AnalysisEditorController;
   metric: AnalysisMetric;
   index: number;
   name: string;
-  disabled?: boolean;
 }) {
   const messages = useViewMessages();
   if (metric.type !== AggregationMetricTypes.DERIVED) return null;
@@ -391,7 +374,6 @@ export function DerivedControls({
       metric={metric}
       index={index}
       name={name}
-      disabled={disabled}
     />
   );
   if (metric.expression?.type !== DerivedExpressionTypes.BINARY)
@@ -413,7 +395,6 @@ export function DerivedControls({
         right={metric.expression.right}
         operator={metric.expression.operator}
         choices={earlier}
-        disabled={disabled}
         operand={derivedOperand}
         read={operand =>
           operand?.type === DerivedExpressionTypes.METRIC_REF
@@ -469,13 +450,11 @@ function DerivedFormatControls({
   metric,
   index,
   name,
-  disabled,
 }: {
   analysis: AnalysisEditorController;
   metric: Derived;
   index: number;
   name: string;
-  disabled?: boolean;
 }) {
   const messages = useViewMessages();
   const style = styleOf(metric);
@@ -507,50 +486,39 @@ function DerivedFormatControls({
           label: messages.label(`label.analysis.derived.style.${value}`),
         }))}
         value={style}
-        disabled={disabled}
         onChange={next => write(styled(next))}
       />
-      <NumberInput
+      <BoundedNumberInput
         label={messages.label('label.analysis.derived.decimals', { name })}
-        chrome="box"
         className="fve:w-16"
-        disabled={disabled}
         value={decimals}
         placeholder={String(style === 'percent' ? 1 : 2)}
-        onNumber={next => {
+        valid={next =>
+          next === null ||
+          (Number.isInteger(next) && next >= 0 && next <= MAX_DERIVED_DECIMALS)
+        }
+        errorText={messages.label('analysis.derived.decimals', {
+          max: MAX_DERIVED_DECIMALS,
+        })}
+        onCommit={next => {
           const base = styled(style);
-          if (next === null) {
-            write(without(base, 'decimals'));
-            return;
-          }
-          if (
-            Number.isInteger(next) &&
-            next >= 0 &&
-            next <= MAX_DERIVED_DECIMALS
-          )
-            write({ ...base, decimals: next });
+          write(
+            next === null
+              ? without(base, 'decimals')
+              : { ...base, decimals: next },
+          );
         }}
       />
       {style === 'currency' && (
-        <Input
-          data-slot="derived-currency"
-          aria-label={messages.label('label.analysis.derived.currency', {
-            name,
-          })}
+        <CurrencyCodeInput
+          label={messages.label('label.analysis.derived.currency', { name })}
           placeholder={messages.label(
             'label.analysis.derived.currency-inherited',
           )}
-          className="fve:h-7 fve:w-24 fve:uppercase"
-          maxLength={3}
-          disabled={disabled}
-          defaultValue={currency ?? ''}
-          onBlur={event => {
-            const code = event.currentTarget.value.trim().toUpperCase();
-            if (code === (currency ?? '')) return;
+          value={currency}
+          onCommit={code => {
             const base: Record<string, unknown> = styled('currency');
-            write(
-              overlaid(base, { currency: code || undefined }) as DerivedFormat,
-            );
+            write(overlaid(base, { currency: code }) as DerivedFormat);
           }}
         />
       )}

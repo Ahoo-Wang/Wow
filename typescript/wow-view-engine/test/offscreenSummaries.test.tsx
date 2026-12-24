@@ -374,12 +374,16 @@ describe('the hint in a record table', () => {
     // line (R2-79); the name starts with the words the button shows (WCAG
     // 2.5.3), and the second row's reader still hears whose it is.
     expect(
-      named('Amount Sum This page · CN¥10.00, out of view. Scroll to Amount'),
+      named(
+        'Sum of Amount This page · CN¥10.00, out of view. Scroll to Amount',
+      ),
     ).toBe(page);
     expect(
-      named('All rows · CN¥900.00 Amount Sum, out of view. Scroll to Amount'),
+      named(
+        'All rows · CN¥900.00 Sum of Amount, out of view. Scroll to Amount',
+      ),
     ).toBe(total);
-    expect(shown(page)).toBe('Amount Sum This page · CN¥10.00');
+    expect(shown(page)).toBe('Sum of Amount This page · CN¥10.00');
     expect(
       total.querySelector('[data-slot="summary-offscreen-label"]'),
     ).toBeNull();
@@ -441,9 +445,9 @@ describe('the hint in a record table', () => {
     );
     ObserverDouble.latest!.report({ amount: 'left', warehouse: 'right' });
     const [total] = buttons(container);
-    expect(shown(total)).toBe('全部 · Warehouse 计数 2 等 2 项');
+    expect(shown(total)).toBe('全部 · Warehouse的计数 2 等 2 项');
     expect(
-      named('全部 · Warehouse 计数 2 等 2 项，不在视野内，滚动到Warehouse'),
+      named('全部 · Warehouse的计数 2 等 2 项，不在视野内，滚动到Warehouse'),
     ).toBe(total);
   });
 
@@ -477,11 +481,11 @@ describe('the hint in a record table', () => {
     expect(totalValue?.textContent).toBe('¥3,184.00');
     expect(total.textContent).toContain('¥3,184.00');
     expect(total.textContent).not.toContain('¥3, 184');
-    expect(named('Amount 总和 本页 · ¥10.00，不在视野内，滚动到Amount')).toBe(
+    expect(named('Amount的总和 本页 · ¥10.00，不在视野内，滚动到Amount')).toBe(
       page,
     );
     expect(
-      named('全部 · ¥3,184.00 Amount 总和，不在视野内，滚动到Amount'),
+      named('全部 · ¥3,184.00 Amount的总和，不在视野内，滚动到Amount'),
     ).toBe(total);
   });
 });

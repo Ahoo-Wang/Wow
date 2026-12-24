@@ -441,4 +441,26 @@ describe('a press that opens another board leaves nothing the page holds behind 
       params: { fields: 'Region' },
     });
   });
+
+  it('notes a board’s own fixed scope while still opening the target board (#10574)', async () => {
+    const runtime = await harness(toRegional(), {
+      op: 'and',
+      children: [{ field: 'region', operator: FilterOperator.NE, value: 'EU' }],
+    });
+    const chart = runtime.getSnapshot().panels[0];
+    expect(chart?.issues).toContainEqual({
+      code: 'dashboard.click.board-fixed-not-carried',
+      severity: 'note',
+      path: ['panels', 0, 'click'],
+    });
+    expect(chart?.click).toEqual(toRegional());
+    expect(chart?.clickFinding).toBeNull();
+
+    const pressed = await runtime.destination('chart', { warehouse: 'CN' });
+    expect(pressed && 'to' in pressed && pressed.to).toMatchObject({
+      kind: 'dashboard',
+      instanceId: 'regional',
+      filters: { values: { stage: ['OPEN'] } },
+    });
+  });
 });

@@ -129,6 +129,7 @@ class TimerRunner(
 ) : PartitionWork {
     internal val options: TimerOptions get() = loop.options
     internal val clock: Clock get() = loop.clock
+    internal val scope: CoroutineScope get() = loop.scope
     private val parts = ConcurrentHashMap<Int, Part>()
 
     /** The claims manual `@OnSchedule` job runs take on their job instances' tick timers. */

@@ -217,7 +217,7 @@ export const OffscreenTotals: Story = {
     // (The hidden part is out of the flow, so a browser puts a space
     // before it.)
     await expect(hint).toHaveAccessibleName(
-      /^实付 总和 ¥[\d,.]+ ?，全部，不在视野内，滚动到实付$/,
+      /^实付的总和 ¥[\d,.]+ ?，全部，不在视野内，滚动到实付$/,
     );
     await expect(hint.dataset.side).toBe('right');
     // In the row key's cell, which is held, and whole in view.

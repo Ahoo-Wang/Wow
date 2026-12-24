@@ -244,8 +244,12 @@ export const viewMessages = {
   // What the source's guard would refuse, said before anything is sent.
   'runtime.query.too-many-nodes':
     'These conditions make a query of {count} parts; the source takes at most {max}. Remove some conditions.',
+  'runtime.query.too-many-nodes-one':
+    'These conditions make a query of 1 part; the source takes at most {max}. Remove some conditions.',
   'runtime.query.too-many-values':
     'One condition lists {count} values; the source takes at most {max} in one condition.',
+  'runtime.query.too-many-values-one':
+    'One condition lists 1 value; the source takes at most {max} in one condition.',
   // The summary row survived its own query failing, at a narrower scope than
   // it was asked for. The row says which scope it is; this says why.
   'runtime.summary.page-only':
