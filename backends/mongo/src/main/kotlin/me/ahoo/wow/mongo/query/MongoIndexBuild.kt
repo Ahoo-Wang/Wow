@@ -46,7 +46,7 @@ import kotlin.time.TimeSource
  *   ends them, only to a user granted `inprog` and `killop` on the cluster, which a node's role is not. A build there
  *   waits behind a transaction holding the collection on a shard, and writes behind it, as long as the transaction
  *   lasts: an operator's own, which MongoDB ends at its `transactionLifetimeLimitSeconds` (60 s by default). Wow opens
- *   none.
+ *   no transaction on log or snapshot collections (only on `wow_checkpoint` when a subscription begins a partition).
  */
 internal class MongoIndexBuild(
     private val database: MongoDatabase,

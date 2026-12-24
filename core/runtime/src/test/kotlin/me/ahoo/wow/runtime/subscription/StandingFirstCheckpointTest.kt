@@ -219,6 +219,30 @@ class StandingFirstCheckpointTest {
     }
 
     @Test
+    fun `placing holds back an aggregate parked below a standing checkpoint even when the standing position equals what was asked`():
+        Unit = runBlocking {
+        // F3: another owner stored END=3 (null epoch) and parked p@1 below it between startsIn and placing;
+        // asked is also (3, null), so checkpoint == asked yet takeParked must still load the parked aggregate.
+        feed += read
+        before = {
+            store.save(group, BOARD, 0, 3L)
+            ledger.park(
+                ParkedAggregate.of(BOARD_ID, cart("p"), 0, 1, "failed", System.currentTimeMillis(), fromPosition = 1L)
+                    .copyWith(recoverable = Recoverable.UNRECOVERABLE),
+            ).assert().isTrue()
+        }
+        after = {
+            feed += listOf(entry(4, "p", 2), entry(5, "c", 1))
+        }
+        start(placed = true, from = StartFrom.END)
+
+        eventually { store.load(group, BOARD, 0) == 5L }
+        handled.assert().containsExactly(5L)
+        ledger.parked(BOARD_ID, cart("p")).assert().isNotNull()
+        begun.single().assert().containsExactly(Checkpoint.of(BOARD, 0, 3L))
+    }
+
+    @Test
     fun `an added subscription goes on from the checkpoint that stands, those of all its partitions stored at once`():
         Unit = runBlocking {
         feed += read + entry(4, "p", 2) + entry(5, "c", 1)

@@ -217,9 +217,9 @@ internal class WorkerStarts(
     /**
      * What places those of [workers] in [partition] of [run] that have no checkpoint yet, since the source could not
      * tell where each of them starts ([WorkerStart.told]), before the partition is read ([PartitionRunner.start]): it
-     * asks again, stores their first checkpoints all or none ([begin]), then moves each worker to the one that stands,
-     * its leader epoch with it, as past a message it passes over. A worker whose standing one is not the one asked,
-     * stored by another owner, takes on what is parked there first ([takeParked]). Null when all were told.
+     * asks again, stores their first checkpoints all or none ([begin]), takes on what is parked there now
+     * ([takeParked]), then moves each worker to the one that stands, its leader epoch with it, as past a message it
+     * passes over. Null when all were told.
      */
     fun placing(
         run: Running,
@@ -235,11 +235,8 @@ internal class WorkerStarts(
             val asked = firstsIn(run, partition, untold.map { it.subscription })
             val standing = begin(asked.values.toList()).associateBy { it.subscription }
             untold.forEach { worker ->
-                val name = worker.subscription.name
-                val checkpoint = standing.getValue(name)
-                if (checkpoint != asked.getValue(name)) {
-                    takeParked(run, worker, partition)
-                }
+                val checkpoint = standing.getValue(worker.subscription.name)
+                takeParked(run, worker, partition)
                 worker.saves.saved(checkpoint)
                 if (checkpoint.position > 0L) {
                     val position = LogPosition(partition, checkpoint.position)

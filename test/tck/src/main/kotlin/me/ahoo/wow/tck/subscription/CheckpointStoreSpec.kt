@@ -458,6 +458,31 @@ abstract class CheckpointStoreSpec {
         }
 
     @Test
+    fun `listing a group beside a first-checkpoint begin never observes a partial set`(): Unit = runBlocking {
+        val store = createStore()
+        val size = 8
+        val first = (0 until size).map { Checkpoint.of("sub-$it", 0, 0L) }
+        repeat(8) { round ->
+            val target = CheckpointGroup.of(LeaseGroup.of(service, "vis-$round"))
+            val observed = coroutineScope {
+                val writer = async(Dispatchers.Default) { store.begin(target, first) }
+                val reader = async(Dispatchers.Default) {
+                    buildList {
+                        while (!writer.isCompleted) {
+                            add(store.list(target).size)
+                        }
+                        add(store.list(target).size)
+                    }
+                }
+                writer.await()
+                reader.await()
+            }
+            observed.assert().allMatch { it == 0 || it == size }
+            store.list(target).assert().hasSize(size)
+        }
+    }
+
+    @Test
     fun `a first checkpoint beside saves of the same key never takes them back`(): Unit = runBlocking {
         val store = createStore()
         coroutineScope {

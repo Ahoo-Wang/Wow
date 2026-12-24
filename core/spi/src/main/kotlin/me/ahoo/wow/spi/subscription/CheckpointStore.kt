@@ -110,9 +110,9 @@ interface CheckpointStore {
      * asked: another node, or an earlier call whose answer was lost, may have stored it first.
      *
      * An empty list is answered empty without a call to the store. A subscription and partition named twice is refused
-     * with [IllegalArgumentException] before anything is written ([Checkpoint.inKeyOrder]). A failed call may have
-     * stored them all: calling again answers what stands. No default: one built on [saveAll] would store half a set
-     * with no sign; a wrapper forwards it.
+     * with [IllegalArgumentException] before anything is written. A failed call may have stored them all: calling again
+     * answers what stands. No default: one built on [saveAll] would store half a set with no sign; a wrapper forwards
+     * it.
      */
     suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint>
 

@@ -86,8 +86,10 @@ class MongoCheckpointStore(
 
     /**
      * The transaction of a [begin]: its writes and its answer are a majority's, whatever the client's defaults, a read
-     * preference a transaction may not have among them. The timeout is one for every attempt and the commit; without
-     * one of its own the driver refuses the collection's.
+     * preference a transaction may not have among them. The timeout bounds each transaction session (its internal
+     * retries and commit); a duplicate-key retry opens a new session with its own timeout (at most [BEGIN_ATTEMPTS]
+     * sessions), and `hello` and `keys.beforeWrite` use the store's operation timeout. Without a timeout on the
+     * transaction options, the driver refuses the collection's.
      */
     private val beginning: TransactionOptions = TransactionOptions.builder()
         .readPreference(ReadPreference.primary())

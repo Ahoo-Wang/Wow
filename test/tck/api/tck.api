@@ -453,6 +453,7 @@ public abstract class me/ahoo/wow/tck/subscription/CheckpointStoreSpec {
 	protected abstract fun createStore ()Lme/ahoo/wow/spi/subscription/CheckpointStore;
 	public final fun first checkpoints are stored with their epochs, and each one asked is answered ()V
 	public final fun groups that differ only in service, name or incarnation keep their checkpoints apart ()V
+	public final fun listing a group beside a first-checkpoint begin never observes a partial set ()V
 	public final fun no first checkpoint is answered with none, and one named twice is refused with nothing stored ()V
 	public final fun only the checkpoints asked are answered, though others share their subscriptions and partitions ()V
 	public final fun saveAll persists leader epochs, fences regressions, and coalesces duplicate keys ()V

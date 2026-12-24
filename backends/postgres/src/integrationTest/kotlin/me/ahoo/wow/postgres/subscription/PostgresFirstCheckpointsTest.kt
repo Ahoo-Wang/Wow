@@ -15,6 +15,8 @@ package me.ahoo.wow.postgres.subscription
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -154,6 +156,29 @@ class PostgresFirstCheckpointsTest {
             isolated.list(group).assert().isEmpty()
 
             isolated.begin(group, asked.take(1)).assert().containsExactlyElementsOf(asked.take(1))
+        }
+    }
+
+    @Test
+    fun `concurrent first checkpoints and batch saves on overlapping keys never deadlock`(): Unit = runBlocking {
+        val keys = (0 until 16).map { Checkpoint.of("sub-$it", it % 4, 0L) }
+        coroutineScope {
+            val begins = (1..8).map { round ->
+                async(Dispatchers.IO) {
+                    val batch = if (round % 2 == 0) keys else keys.reversed()
+                    store.begin(group, batch)
+                }
+            }
+            val saves = (1L..16L).map { position ->
+                async(Dispatchers.IO) {
+                    val batch = keys.map { Checkpoint.of(it.subscription, it.partition, position) }
+                    store.saveAll(group, if (position % 2 == 0L) batch else batch.reversed())
+                }
+            }
+            (begins + saves).awaitAll()
+        }
+        keys.forEach { key ->
+            store.load(group, key.subscription, key.partition).assert().isEqualTo(16L)
         }
     }
 }
