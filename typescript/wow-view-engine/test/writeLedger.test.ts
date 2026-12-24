@@ -257,11 +257,22 @@ describe('WriteLedger unknown outcomes', () => {
     expect(requestIds(store.save)).toEqual(['request-1', 'request-2']);
   });
 
-  it.each(['INVALID', 'FORBIDDEN', 'UNSUPPORTED', 'CONFLICT'] as const)(
-    'stays unknown when its retry is refused by what is not the store: %s (#10541)',
+  it.each([
+    'INVALID',
+    'FORBIDDEN',
+    'NOT_FOUND',
+    'UNSUPPORTED',
+    'CONFLICT',
+  ] as const)(
+    'stays unknown when its retry is refused by what is not the store: %s (#10541, #10972)',
     async code => {
       const { ledger, store } = harness();
-      const refused = new ViewStoreError(code, 'Blocked', { undecided: true });
+      const refused = new ViewStoreError(code, 'Blocked', {
+        undecided: true,
+        ...(code === 'CONFLICT'
+          ? { instance: { ...mine, revision: '2' } }
+          : {}),
+      });
       store.create
         .mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'Timeout'))
         .mockRejectedValueOnce(refused);

@@ -86,9 +86,12 @@ export class Failure {
 
   /**
    * This failure of a write that one attempt sent once more, after `before`:
-   * what had settled the write there holds, whatever this one says (#10749).
+   * what had settled the write there holds, unless this answer says the new
+   * send may have committed (#10749, #10972).
    */
   after(before: Failure | undefined): Failure {
+    const answer = this.rejection ?? this.problem;
+    if (answer === undefined || mayHaveCommitted(answer)) return this;
     const settled =
       before !== undefined &&
       (before.settled || settlesCommand(before.rejection ?? before.problem));
@@ -114,6 +117,7 @@ export class Failure {
    * id is safe, since the server deduplicates it.
    */
   get code(): ViewStoreErrorCode {
+    if (mayHaveCommitted(this.rejection ?? this.problem)) return 'UNAVAILABLE';
     const code = this.problemCode;
     const known =
       code !== undefined && Object.prototype.hasOwnProperty.call(CODES, code)
@@ -292,11 +296,9 @@ export async function beside<T>(
   try {
     return await read;
   } catch (thrown) {
-    if (isViewStoreError(thrown)) throw thrown;
     const failed = storeErrorOf(thrown);
     throw new ViewStoreError(failed.code, failed.message, {
       ...failed,
-      cause: thrown instanceof Failure ? thrown.cause : thrown,
       undecided: refused === undefined || refused.held().undecided === true,
     });
   }

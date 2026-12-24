@@ -140,6 +140,86 @@ describe('the V10 store reads a failure', () => {
     },
   );
 
+  it('reads answers given after the command’s own commit as UNAVAILABLE (#10972)', async () => {
+    const baseRef = {
+      type: { context: 'view-store', name: 'view' },
+      tenantId: 't1',
+      id: 'v1',
+    };
+    const handler = refusedAt(Stage.HANDLED, 'view-store.invalid');
+    const derived = {
+      code: 'wow.auth.forbidden',
+      retry: 'none',
+      result: commandResultOf(baseRef, {
+        commandId: 'command-2',
+        correlationId: 'command-1',
+        status: CommandResultStatus.REJECTED,
+        hop: { stage: Stage.COMMITTED, context: 'view-store' },
+        error: { code: 'wow.auth.forbidden', message: 'No' },
+      }),
+    };
+    const laterStage = refusedAt('settled' as Stage, 'view-store.invalid');
+
+    for (const [status, members] of [
+      [400, handler],
+      [403, derived],
+      [400, laterStage],
+    ] as const) {
+      const read = await failureOf(
+        new WowProblemError(
+          await readProblem(new Response(JSON.stringify(members), { status })),
+        ),
+      );
+      const error = read.toStoreError();
+      expect(error).toMatchObject({ code: 'UNAVAILABLE', reachable: true });
+      expect(error.undecided).toBeUndefined();
+    }
+
+    const handledRejection = await failureOf(
+      new CommandRejectedError(handler.result),
+    );
+    expect(handledRejection.toStoreError()).toMatchObject({
+      code: 'UNAVAILABLE',
+      reachable: true,
+    });
+    expect(handledRejection.toStoreError().undecided).toBeUndefined();
+  });
+
+  it('carries a settled refusal across chains in after(), except onto an answer that may have committed (#10972)', async () => {
+    const read = async (status: number, members: object) =>
+      failureOf(
+        new WowProblemError(
+          await readProblem(new Response(JSON.stringify(members), { status })),
+        ),
+      );
+    const committed = await read(
+      404,
+      refusedAt(Stage.COMMITTED, 'wow.aggregate.not-found'),
+    );
+    const admission = await read(
+      403,
+      refusedAt(Stage.ACCEPTED, 'wow.auth.forbidden'),
+    );
+    const closing = await read(503, { code: 'wow.node.closing' });
+    const handler = await read(
+      400,
+      refusedAt(Stage.HANDLED, 'view-store.invalid'),
+    );
+
+    const step2 = admission.after(committed);
+    expect(closing.after(step2).toStoreError().undecided).toBe(false);
+    expect(admission.after(step2).toStoreError().undecided).toBeUndefined();
+
+    const afterHandler = handler.after(committed);
+    expect(afterHandler.toStoreError()).toMatchObject({
+      code: 'UNAVAILABLE',
+      reachable: true,
+    });
+    expect(afterHandler.toStoreError().undecided).toBeUndefined();
+    // Taking nothing over from `committed` leaves a closing node after it undecided.
+    expect(closing.after(afterHandler).toStoreError().undecided).toBe(true);
+  });
+
   it('holds the problem’s code and whether the service answered', () => {
     expect(answered(503, 'wow.storage.unavailable').held()).toMatchObject({
       detail: { code: 'wow.storage.unavailable' },
