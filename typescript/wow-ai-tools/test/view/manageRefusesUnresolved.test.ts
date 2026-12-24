@@ -27,12 +27,19 @@ describe('the dispatch of a confirmed resolve_conflict', () => {
     f.store.loseNextRename = true;
     await expect(f.engine.rename(f.team.id, 'a')).rejects.toThrow();
     const signal = new AbortController().signal;
-    for (const writeId of [undefined, 'not-a-pending-write']) {
+    for (const writeId of ['', 'not-a-pending-write']) {
       const out = await executeManageAction(
-        'resolve_conflict',
         {
-          conflictResolution: 'abandon',
-          ...(writeId === undefined ? {} : { writeId }),
+          action: 'resolve_conflict',
+          targetId: null,
+          resolution: 'abandon',
+          write: {
+            id: writeId,
+            kind: 'unknown',
+            action: 'rename',
+            viewId: f.team.id,
+            stored: null,
+          },
         },
         undefined,
         f.engine,

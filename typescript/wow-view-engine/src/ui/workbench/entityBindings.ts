@@ -13,15 +13,7 @@
 
 import type { ReactNode } from 'react';
 import type { RecordRow } from '../../record/index.js';
-import type { RecordActions } from '../../runtime/actions.js';
 import type { DisplayField } from '../../runtime/reading/display.js';
-import type { RecordDetailOptions } from './RecordParts.js';
-
-/** Context handed to {@link EntityBindingOptions.route}. */
-export interface EntityRouteContext {
-  readonly tenantId?: string;
-  readonly row?: RecordRow;
-}
 
 /** Context handed to {@link EntityBindingOptions.renderChip}. */
 export interface EntityChipContext {
@@ -31,20 +23,13 @@ export interface EntityChipContext {
 }
 
 /**
- * What a host says once of one aggregate (`context.aggregate`). The engine
- * draws `renderChip` alone, and only in the record views of a `DataWorkbench`
- * (or `DatasetWorkbench`): a board's panels, `EmbeddedView` and `QuickTable`
- * show the value itself. It draws nothing of `route`, `detail` and `actions`,
- * which are the host's to read back: a definition shows a detail or an action
- * once the host gives it to that definition's own binding (`bind`).
+ * What a host says once of one aggregate (`context.aggregate`): how a
+ * `DataWorkbench` (or `DatasetWorkbench`) draws a record cell that refers to
+ * it. A board's panels, `EmbeddedView` and `QuickTable` show the value
+ * itself. A detail or a row action belongs on a definition's own binding
+ * (`bind`).
  */
 export interface EntityBindingOptions {
-  /** Builds a host route path for an instance of this entity; not drawn. */
-  route?(id: string, context?: EntityRouteContext): string;
-  /** The detail of this entity: how it is read and its sections; not drawn. */
-  detail?: RecordDetailOptions;
-  /** The commands of this entity, as `bind` takes them; not drawn. */
-  actions?: RecordActions;
   /** Draws a record cell that refers to this entity, in a `DataWorkbench`. */
   renderChip?(id: string, context: EntityChipContext): ReactNode;
 }
@@ -52,15 +37,13 @@ export interface EntityBindingOptions {
 /** One bound entity (`context.aggregate`) registered with `createWowViewApp` or `ViewHost`. */
 export interface EntityBinding extends EntityBindingOptions {
   readonly entityKey: string;
-  readonly contextName: string;
-  readonly aggregateName: string;
 }
 
 /**
- * Says once what a host has for one aggregate (`{context}.{aggregate}`): the
- * chip a `DataWorkbench` draws in every record cell that refers to it, and a
- * route, a detail and row actions, which the engine keeps for the host to
- * read and does not draw. {@link EntityBindingOptions} names where they go.
+ * Says once how a host draws one aggregate (`{context}.{aggregate}`): the
+ * chip a `DataWorkbench` draws in every record cell that refers to it. A link
+ * goes inside `renderChip`, which receives the id and row; a detail or row
+ * action goes on a definition's own binding (`bind`).
  */
 export function bindEntity(
   entityKey: string,
@@ -77,12 +60,10 @@ export function bindEntity(
       `bindEntity expects a "context.aggregate" key, got "${entityKey}".`,
     );
   }
-  const contextName = trimmed.slice(0, dot);
-  const aggregateName = trimmed.slice(dot + 1);
   return {
-    ...options,
+    ...(options.renderChip === undefined
+      ? {}
+      : { renderChip: options.renderChip }),
     entityKey: trimmed,
-    contextName,
-    aggregateName,
   };
 }

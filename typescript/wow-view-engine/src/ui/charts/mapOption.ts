@@ -144,6 +144,7 @@ export function mapOption(
         label(spec?.map?.value, data.low, true),
       ],
       textStyle: { color: theme.axis.color, fontSize: theme.text.labelSize },
+      formatter: (at: number) => label(spec?.map?.value, at, true),
     },
     series: [
       {

@@ -2667,7 +2667,6 @@ const enCatalogue: {
     'label.chart.slot.region': string;
     'label.chart.slot.map': string;
     'label.chart.slot.streams': string;
-    'label.chart.axis-on': string;
     'label.chart.gauge.min': string;
     'label.chart.gauge.max': string;
     'label.chart.gauge.auto': string;
@@ -3995,19 +3994,12 @@ const enCatalogue: {
 // @public
 export interface EntityBinding extends EntityBindingOptions {
     // (undocumented)
-    readonly aggregateName: string;
-    // (undocumented)
-    readonly contextName: string;
-    // (undocumented)
     readonly entityKey: string;
 }
 
 // @public
 export interface EntityBindingOptions {
-    actions?: RecordActions;
-    detail?: RecordDetailOptions;
     renderChip?(id: string, context: EntityChipContext): ReactNode;
-    route?(id: string, context?: EntityRouteContext): string;
 }
 
 // @public
@@ -4018,14 +4010,6 @@ export interface EntityChipContext {
     readonly label?: string;
     // (undocumented)
     readonly row?: RecordRow;
-}
-
-// @public
-export interface EntityRouteContext {
-    // (undocumented)
-    readonly row?: RecordRow;
-    // (undocumented)
-    readonly tenantId?: string;
 }
 
 // @public
@@ -4724,7 +4708,6 @@ export function LeaveDialog(input: LeaveDialogProps): JSX.Element;
 // @public
 export interface LeaveDialogProps {
     leave: LeaveGuard;
-    messages?: ViewMessages;
 }
 
 // @public

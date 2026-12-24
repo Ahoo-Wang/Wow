@@ -12,7 +12,7 @@
  */
 
 import { BOARD_INSET } from './gridBlocks.js';
-import { useCallback, useRef, type ReactNode } from 'react';
+import { useCallback, useId, useRef, useState, type ReactNode } from 'react';
 import { InfoIcon, RotateCcwIcon, XIcon } from 'lucide-react';
 import {
   filterControlValue,
@@ -25,6 +25,7 @@ import type {
   DashboardField,
   DashboardFilters,
   FilterValue,
+  Issue,
 } from '../../model/index.js';
 import { filterTypeOf, sameJson } from '../../model/index.js';
 import type { DashboardController } from '../../react/index.js';
@@ -472,10 +473,15 @@ function FilterChip({
   const atDefault = field.required === true && sameJson(value, field.default);
   const { setAwaiting } = dashboard;
   const name = field.name;
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const reasonId = useId();
+  const invalid = issues.length > 0;
   const onAwaiting = useCallback(
     (awaiting: boolean) => setAwaiting(name, awaiting),
     [setAwaiting, name],
   );
+  const applyValue = (next: FilterValue | null) =>
+    setIssues(dashboard.setFilterValue(field.name, next));
   return (
     <ControlFrame
       ref={carry?.ref}
@@ -484,6 +490,7 @@ function FilterChip({
       data-idle={idle || undefined}
       data-required={field.required || undefined}
       data-dragging={carry?.dragging || undefined}
+      data-invalid={invalid || undefined}
       role="group"
       // The star is drawn, and said as a word: 「创建时间（必填）」.
       aria-label={
@@ -491,9 +498,14 @@ function FilterChip({
           ? `${label} ${messages.label('label.filters.required')}`
           : label
       }
+      aria-describedby={invalid ? reasonId : undefined}
       // Quieter, not fainter (`ControlFrame`): a dashed edge on the page's
       // ground, the words at their own contrast.
-      className={cn(CHIP, carry ? 'fve:pl-0.5' : 'fve:pl-2')}
+      className={cn(
+        CHIP,
+        invalid && 'fve:flex-wrap',
+        carry ? 'fve:pl-0.5' : 'fve:pl-2',
+      )}
     >
       {carry?.handle}
       <span
@@ -515,16 +527,12 @@ function FilterChip({
             kind={field.kind}
             label={label}
             value={filterControlValue(field, value)}
+            invalid={invalid}
             required={field.required}
             oneDay={field.oneDay === true}
             blank={messages.label('label.filters.date-own')}
             onAwaiting={onAwaiting}
-            onChange={next =>
-              dashboard.setFilterValue(
-                field.name,
-                filterStoredValue(field, next, kinds),
-              )
-            }
+            onChange={next => applyValue(filterStoredValue(field, next, kinds))}
             options={field.options}
             source={field.remote ? dashboard.filterOptions(field.remote) : null}
             candidates={dashboard.filterCandidates(field.name)}
@@ -567,7 +575,7 @@ function FilterChip({
           variant="ghost"
           size="icon-xs"
           onClick={() => {
-            dashboard.setFilterValue(field.name, null);
+            applyValue(null);
             onCleared();
           }}
         >
@@ -575,6 +583,15 @@ function FilterChip({
         </IconButton>
       )}
       {settings}
+      {invalid && (
+        <p
+          id={reasonId}
+          data-slot="dashboard-filter-reason"
+          className="fve:text-destructive fve:basis-full fve:pb-0.5 fve:text-xs"
+        >
+          {issues.map(found => messages.issue(found)).join(' ')}
+        </p>
+      )}
     </ControlFrame>
   );
 }

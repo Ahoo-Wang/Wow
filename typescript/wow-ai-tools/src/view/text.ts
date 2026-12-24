@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { buildToolError } from '../core/confirmedTool.js';
 import {
   containsMarkerValue,
   formatBoundedList,
@@ -86,6 +87,54 @@ export function normalizeSortDirection(
   if (lowered === SortDirections.ASC) return SortDirections.ASC;
   if (lowered === SortDirections.DESC) return SortDirections.DESC;
   return null;
+}
+
+/** Parses a raw sort array into typed entries, returning a structured refusal on invalid items. */
+export function parseSort<T>(
+  rawSort: readonly unknown[],
+  options: {
+    readonly acceptAlias?: boolean;
+    readonly extra: Readonly<Record<string, unknown>>;
+    readonly build: (name: string, direction: SortDirectionName) => T;
+  },
+):
+  | { readonly ok: true; readonly sort: T[] }
+  | { readonly ok: false; readonly error: ToolJsonObject } {
+  const nextSort: T[] = [];
+  for (const item of rawSort) {
+    const name = isRecordObject(item)
+      ? typeof item.field === 'string'
+        ? item.field
+        : options.acceptAlias && typeof item.alias === 'string'
+          ? item.alias
+          : null
+      : null;
+    if (name === null) {
+      return {
+        ok: false,
+        error: toolError(
+          'invalid_arguments',
+          'Each sort entry must be an object { field, direction }.',
+          options.extra,
+        ),
+      };
+    }
+    const dir = normalizeSortDirection(
+      (item as Record<string, unknown>).direction,
+    );
+    if (!dir) {
+      return {
+        ok: false,
+        error: toolError(
+          'invalid_arguments',
+          'Invalid sort direction; expected "asc" or "desc".',
+          options.extra,
+        ),
+      };
+    }
+    nextSort.push(options.build(name, dir));
+  }
+  return { ok: true, sort: nextSort };
 }
 
 /** Converts an arbitrary value into a strictly valid `ToolJsonValue`, stripping `undefined` keys. */
@@ -176,21 +225,14 @@ export function toolError(
   message: string,
   extra?: Readonly<Record<string, unknown>>,
 ): ToolJsonObject {
-  const merged: Record<string, unknown> = {
-    ok: false,
-    code,
-    message,
-    ...extra,
-  };
+  const merged = buildToolError(code, message, extra);
   const hint =
     typeof extra?.hint === 'string' && extra.hint.trim() !== ''
       ? extra.hint
       : undefined;
-  if (hint !== undefined) {
-    const existingHints = extra?.hints;
-    if (existingHints === undefined) {
-      merged.hints = [hint];
-    } else if (Array.isArray(existingHints)) {
+  if (hint !== undefined && extra?.hints !== undefined) {
+    const existingHints = extra.hints;
+    if (Array.isArray(existingHints)) {
       merged.hints = existingHints.includes(hint)
         ? existingHints
         : [...existingHints, hint];

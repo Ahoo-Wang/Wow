@@ -41,6 +41,7 @@ import {
   type RecordViewConfig,
   type RecordViewRuntime,
 } from '../src/index.js';
+import { confirmOf } from '../src/runtime/actions.js';
 import {
   watchActionReads,
   watchedActions,
@@ -478,5 +479,26 @@ describe('the proxy a rule reads a row through', () => {
     const declared = actions([ship()]);
 
     expect(watchedActions(declared, watched, [ROW])).toBe(declared);
+  });
+
+  it('binds this to the action when confirm is called without development watching (#10671)', () => {
+    const [action] = actions([
+      {
+        id: 'purge',
+        label: 'Purge order',
+        confirm() {
+          return {
+            title: `Confirm ${this.label}`,
+            tone: 'danger',
+          };
+        },
+        run: () => Promise.resolve(),
+      },
+    ]);
+
+    expect(confirmOf(action!, {}, [ROW])).toEqual({
+      title: 'Confirm Purge order',
+      tone: 'danger',
+    });
   });
 });

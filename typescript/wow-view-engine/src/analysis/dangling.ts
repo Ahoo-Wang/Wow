@@ -11,16 +11,15 @@
  * limitations under the License.
  */
 
-import type { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
 import {
   isValueMetric,
   type AnalysisHavingExpression,
   type AnalysisMetric,
   type AnalysisViewConfig,
   AggregationMetricTypes,
-  DerivedExpressionTypes,
   HavingExpressionTypes,
 } from '../model/index.js';
+import { derivedRefs } from './additive.js';
 
 /** What a metric may be read by, beyond its being there. */
 interface DanglingFacts {
@@ -175,24 +174,4 @@ function kept(
           ...AnalysisHavingExpression[],
         ],
       };
-}
-
-/** The aliases a derived expression reads. */
-export function derivedRefs(
-  expression: Extract<
-    AnalysisMetric,
-    { type: typeof AggregationMetricType.DERIVED }
-  >['expression'],
-): string[] {
-  switch (expression?.type) {
-    case DerivedExpressionTypes.METRIC_REF:
-      return [expression.metric];
-    case DerivedExpressionTypes.BINARY:
-      return [
-        ...derivedRefs(expression.left),
-        ...derivedRefs(expression.right),
-      ];
-    default:
-      return [];
-  }
 }

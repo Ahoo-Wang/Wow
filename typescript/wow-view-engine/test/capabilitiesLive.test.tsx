@@ -437,6 +437,30 @@ describe('an open view when the descriptor changes version', () => {
     await nextTask();
     expect(source.paged).toHaveBeenCalledTimes(asked);
   });
+
+  it('executes a view refused at opening once a newer descriptor admits it (#10671)', async () => {
+    const { engine, source, describe, clock } = harness([narrower()]);
+    const refused = await openData(engine, 'pending');
+    const sibling = await openData(engine, 'system:orders:all');
+    await nextTask();
+
+    expect(refused.getSnapshot().issues.length).toBeGreaterThan(0);
+    expect(refused.getSnapshot().result).toBeNull();
+    expect(source.paged).toHaveBeenCalledTimes(1);
+
+    // Newer descriptor admits `pending`'s filter and sort again.
+    describe.mockResolvedValueOnce(
+      read({ ...ordersDescriptor(), version: 'sha256:orders-wider' }),
+    );
+    clock.advance(5 * 60 * 1000);
+    sibling.refresh();
+    await nextTask();
+    await nextTask();
+
+    expect(refused.getSnapshot().issues).toEqual([]);
+    expect(refused.getSnapshot().result).not.toBeNull();
+    expect(source.paged).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe('an entry that needs a condition (Q3)', () => {
@@ -574,19 +598,8 @@ describe('an entry that needs a condition (Q3)', () => {
   });
 });
 
-/** A Wow rejection of a cursor it cannot read, as fetcher's `ExchangeError` carries it. */
-function invalidCursor() {
-  const body = { code: 'wow.query.malformed', detail: 'Invalid cursor.' };
-  return Object.assign(new Error('Request failed with status code 400'), {
-    exchange: {
-      response: { status: 400 },
-      extractResult: () => Promise.resolve(body),
-    },
-  });
-}
-
-/** The same refusal with its violation's code, `INVALID_CURSOR`. */
-function codedInvalidCursor(detail = 'Invalid cursor.') {
+/** A Wow rejection of a cursor it cannot read, carrying `INVALID_CURSOR`. */
+function invalidCursor(detail = 'Invalid cursor.') {
   const body = {
     code: 'wow.query.malformed',
     detail,
@@ -697,7 +710,7 @@ describe('a cursor-paged view (#3502)', () => {
   it('falls back on the INVALID_CURSOR code, whatever its words', async () => {
     const cursor = vi.fn((query: { cursor?: string | null }) =>
       query.cursor === 'stale'
-        ? Promise.reject(codedInvalidCursor('The cursor expired.'))
+        ? Promise.reject(invalidCursor('The cursor expired.'))
         : Promise.resolve({ nextCursor: 'more', list: [] }),
     );
     const { engine, onError } = cursorHarness(cursor as never);

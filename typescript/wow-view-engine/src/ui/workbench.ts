@@ -44,7 +44,6 @@ export {
   type EntityBinding,
   type EntityBindingOptions,
   type EntityChipContext,
-  type EntityRouteContext,
 } from './workbench/entityBindings.js';
 export {
   type DatasetBindingOptions,

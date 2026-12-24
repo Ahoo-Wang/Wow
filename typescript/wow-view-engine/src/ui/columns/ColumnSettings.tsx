@@ -57,7 +57,7 @@ import {
 } from './rows.js';
 import { matchingRows } from './sections.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
-import { Region } from './ColumnRegion.js';
+import { Region, type ColumnRowFocus } from './ColumnRegion.js';
 import {
   ToolbarItem,
   libraryPopover,
@@ -150,6 +150,7 @@ export function ColumnSettings({
   // the reader has forgotten, and the field picker's own filter resets the
   // same way.
   const [query, setQuery] = useState('');
+  const focus = useColumnRowFocus();
 
   // Each row named in the surface's words: the list is shown and searched,
   // and gives back field names.
@@ -226,10 +227,11 @@ export function ColumnSettings({
     (field: string) => {
       const row = rows.find(entry => entry.field === field);
       if (!row) return;
+      focus.remember(field, 'pin');
       table.setPinned(field, !row.pinned);
       announce(pinAnnouncement(messages, row.label, !row.pinned));
     },
-    [announce, messages, rows, table],
+    [announce, focus, messages, rows, table],
   );
 
   /** Sets one column's width from its row, and says what it came to. */
@@ -258,7 +260,10 @@ export function ColumnSettings({
     <Popover
       handle={handle}
       onOpenChange={open => {
-        if (!open) setQuery('');
+        if (!open) {
+          setQuery('');
+          focus.clear();
+        }
       }}
     >
       {detached ? null : opener}
@@ -366,6 +371,7 @@ export function ColumnSettings({
                   reorderable={!filtering}
                   table={table}
                   released={released}
+                  focus={focus}
                   onMove={moveTo}
                   onPin={pinTo}
                   onWidth={widthTo}
@@ -380,6 +386,20 @@ export function ColumnSettings({
         {announcement}
       </PopoverContent>
     </Popover>
+  );
+}
+
+function useColumnRowFocus(): ColumnRowFocus {
+  const [arriving, setArriving] = useState<ColumnRowFocus['arriving']>(null);
+  const clear = useCallback(() => setArriving(null), []);
+  const remember = useCallback(
+    (field: string, control: 'toggle' | 'pin') =>
+      setArriving({ field, control }),
+    [],
+  );
+  return useMemo(
+    () => ({ arriving, clear, remember }),
+    [arriving, clear, remember],
   );
 }
 

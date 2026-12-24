@@ -74,9 +74,11 @@ const AVERAGED = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
  *
  * - `COUNT` and `DISTINCT_COUNT` count records, so they are whole numbers in
  *   nobody's currency;
- * - `AVG`, `STDDEV` and `VARIANCE` are computed, so they keep the field's
- *   format — an average of money is still money — and take two decimals from
- *   it rather than the field's own precision;
+ * - `AVG` and `STDDEV` are computed in the field's unit, so they keep the
+ *   field's format — an average of money is still money — and take two
+ *   decimals from it rather than the field's own precision;
+ * - `VARIANCE` is in squared units, so it reads as a plain number with two
+ *   decimals rather than in the field's currency or unit;
  * - `SUM`, `MIN`, `MAX` and `PERCENTILE` are values of the field, so they read
  *   exactly as the field does, and so does `ANY`, which *is* one of its values
  *   (of a date field they are no number at all — `readsAsItsField`);
@@ -97,8 +99,9 @@ export function metricFormat(
       return COUNTED;
     case AggregationFunctions.AVG:
     case AggregationFunctions.STDDEV:
-    case AggregationFunctions.VARIANCE:
       return { ...format, ...AVERAGED };
+    case AggregationFunctions.VARIANCE:
+      return { ...AVERAGED };
     case AggregationMetricTypes.DERIVED:
       return metric.type === AggregationMetricTypes.DERIVED && metric.format
         ? derivedNumberFormat(metric.format, format)

@@ -226,6 +226,158 @@ describe('localViewStore (Tier 1)', () => {
     expect(() =>
       portable.importBundle(JSON.stringify({ format: 'wrong/99' })),
     ).toThrow(/bundle/i);
+
+    const def = ordersDefinition();
+    const validInstance = {
+      id: 'v-1',
+      definitionId: def.id,
+      title: 'Valid',
+      scope: 'personal',
+      revision: '0',
+      config: defaultRecordConfig(def),
+    };
+    const bundleOf = (
+      instances: unknown[],
+      preferences: Record<string, unknown> = {},
+    ) =>
+      JSON.stringify({
+        format: 'wow-view-bundle/1',
+        namespace: 'portable-ns',
+        exportedAt: new Date().toISOString(),
+        instances,
+        preferences,
+      });
+
+    // Item 1 (#9930): non-count revision, unknown config kind, blank title,
+    // invalid scope, reserved system: id on personal view, bad preferences revision.
+    expect(() =>
+      portable.importBundle(
+        bundleOf([{ ...validInstance, revision: 'not-a-count' }]),
+      ),
+    ).toThrow();
+    expect(() =>
+      portable.importBundle(
+        bundleOf([{ ...validInstance, config: { kind: 'bogus' } }]),
+      ),
+    ).toThrow();
+    expect(() =>
+      portable.importBundle(bundleOf([{ ...validInstance, title: '   ' }])),
+    ).toThrow();
+    expect(() =>
+      portable.importBundle(bundleOf([{ ...validInstance, scope: 'other' }])),
+    ).toThrow();
+    expect(() =>
+      portable.importBundle(
+        bundleOf([{ ...validInstance, id: 'system:orders:all' }]),
+      ),
+    ).toThrow();
+    expect(() =>
+      portable.importBundle(
+        bundleOf([validInstance], {
+          [def.id]: {
+            order: [],
+            defaultInstanceId: null,
+            revision: 'bad-rev',
+          },
+        }),
+      ),
+    ).toThrow();
+    expect(() =>
+      portable.importBundle(
+        bundleOf([
+          { ...validInstance, scope: 'system', id: '..', revision: 'sys-1' },
+        ]),
+      ),
+    ).toThrow();
+    expect(() =>
+      portable.importBundle(
+        JSON.stringify({
+          format: 'wow-view-bundle/1',
+          namespace: 'portable-ns',
+          exportedAt: new Date().toISOString(),
+          instances: [validInstance],
+          preferences: [],
+        }),
+      ),
+    ).toThrow(/preferences must be an object/i);
+    expect(() =>
+      portable.importBundle(
+        bundleOf([validInstance], {
+          [def.id]: {
+            order: [123],
+            defaultInstanceId: null,
+            revision: '0',
+          },
+        }),
+      ),
+    ).toThrow(/preferences are malformed/i);
+    expect(() =>
+      portable.importBundle(
+        bundleOf([validInstance], {
+          [def.id]: {
+            order: [],
+            defaultInstanceId: null,
+            revision: '0',
+            autoRun: 'yes',
+          },
+        }),
+      ),
+    ).toThrow(/preferences are malformed/i);
+    expect(() =>
+      portable.importBundle(
+        bundleOf([validInstance], {
+          [def.id]: {
+            order: [],
+            defaultInstanceId: null,
+            revision: '0',
+            lastTabs: { a: 1 },
+          },
+        }),
+      ),
+    ).toThrow(/preferences are malformed/i);
+    expect(() =>
+      portable.importBundle(
+        bundleOf([validInstance], {
+          '   ': {
+            order: [],
+            defaultInstanceId: null,
+            revision: '0',
+          },
+        }),
+      ),
+    ).toThrow();
+    // Valid system view with an opaque revision imports cleanly into an isolated store.
+    const sysBacking = fakeStorage();
+    const sysStore = localViewStore('sys-import', {
+      storage: sysBacking.storage,
+      events: null,
+    });
+    expect(
+      sysStore.importBundle(
+        bundleOf(
+          [
+            {
+              ...validInstance,
+              id: systemInstanceId(def.id, 'all'),
+              scope: 'system',
+              revision: 'sys-hash-1',
+            },
+          ],
+          {
+            [def.id]: {
+              order: [],
+              defaultInstanceId: null,
+              revision: '0',
+              autoRun: true,
+              lastTabs: { board1: 'tab1' },
+            },
+          },
+        ),
+      ),
+    ).toEqual({ imported: 1, skipped: 0, replaced: false });
+    sysStore.dispose();
+    // Nothing malformed was written to storage.
+    expect(backing.map.get('wow.views:portable-ns')).toBeUndefined();
   });
 
   it('delegates CRUD/preferences operations and rejects malformed namespaces or bundles', async () => {

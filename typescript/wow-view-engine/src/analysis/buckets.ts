@@ -14,6 +14,7 @@
 import type { AggregationDateUnit } from '@ahoo-wang/wow-client/dsl';
 import type { AggregationDateUnitName } from '../model/index.js';
 import { AggregationDateUnits } from '../model/index.js';
+import { anchorWallMs, wallMs } from '../filter/time.js';
 
 /*
  * Date-histogram buckets as instants: where one starts and ends in a zone,
@@ -32,7 +33,6 @@ const MS = {
   [AggregationDateUnits.MINUTE]: 60_000,
   [AggregationDateUnits.HOUR]: 3_600_000,
 } as const;
-const DAY_MS = 24 * MS[AggregationDateUnits.HOUR];
 
 /**
  * The bucket a date-histogram key names: `[from, to)` in epoch milliseconds,
@@ -102,9 +102,7 @@ export function bucketStart(
     case AggregationDateUnits.DAY:
       return zonedToUtc({ ...top, hour: 0 }, timeZone);
     case AggregationDateUnits.WEEK: {
-      const weekday = new Date(
-        Date.UTC(wall.year, wall.month - 1, wall.day),
-      ).getUTCDay();
+      const weekday = new Date(utcOf({ ...top, hour: 0 })).getUTCDay();
       // Monday is day 0 of an ISO week; Sunday is its sixth.
       const back = (weekday + 6) % 7;
       return zonedToUtc({ ...top, hour: 0, day: wall.day - back }, timeZone);
@@ -164,52 +162,22 @@ function advance(
  * time is at UTC — the axis a wall-clock bucket key (`2026-09-18`) is read on.
  */
 export function wallClockAt(ms: number, timeZone: string): number {
-  return zonedToUtc(zonedParts(ms, timeZone), 'UTC');
+  return wallMs(ms - (((ms % 1000) + 1000) % 1000), timeZone);
 }
 
 /**
- * One wall-clock reader per zone, kept for the life of the page. Building an
- * `Intl.DateTimeFormat` costs far more than asking one: a result of ten
- * thousand days reads the clock three times a bucket, and a reader built for
- * each reading spent seconds there — three in Chromium, more in WebKit.
- */
-const wallClocks = new Map<string, Intl.DateTimeFormat>();
-
-function wallClockOf(timeZone: string): Intl.DateTimeFormat {
-  let found = wallClocks.get(timeZone);
-  if (!found) {
-    found = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      hourCycle: 'h23',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-    wallClocks.set(timeZone, found);
-  }
-  return found;
-}
-
-/**
- * The calendar fields of `ms` on `timeZone`'s clock — the one reading every
- * caller that needs a zone's day or time asks, on the reader kept per zone
- * above (the same question used to be asked five ways, each building its own
- * formatter on every call).
+ * The calendar fields of `ms` on `timeZone`'s clock — read through the
+ * zone's cached formatter in `filter/time.ts` (`wallMs`).
  */
 export function zonedParts(ms: number, timeZone: string): WallClock {
-  const parts = wallClockOf(timeZone).formatToParts(new Date(ms));
-  const read = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find(part => part.type === type)?.value ?? '0');
+  const date = new Date(wallMs(ms, timeZone));
   return {
-    year: read('year'),
-    month: read('month'),
-    day: read('day'),
-    hour: read('hour'),
-    minute: read('minute'),
-    second: read('second'),
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+    hour: date.getUTCHours(),
+    minute: date.getUTCMinutes(),
+    second: date.getUTCSeconds(),
   };
 }
 
@@ -230,44 +198,18 @@ function pad2(part: number): string {
 }
 
 /**
- * The instant a wall-clock time in `timeZone` names. `Date.UTC` carries an
- * overflowing day or month into the next, which is what `advance` relies on.
- * Offsets are probed 24 hours either side so a repeated hour keeps its earlier
- * reading on either side of Greenwich. A time a transition skips settles at
- * the transition, as Wow's `DateBuckets` cuts it: neither offset reads the
- * wall clock back, so it is taken in the offset before the change, which moves
- * it forward by the gap (00:00 in America/Santiago on 7 September 2025 is
- * 01:00 -03:00).
+ * The UTC epoch ms of `wall` without `Date.UTC` (which maps years 0–99 to
+ * 1900–1999, #10568). `setUTCFullYear`/`setUTCHours` carry overflowing days
+ * and months into the next, which `advance` relies on.
  */
+function utcOf(wall: WallClock): number {
+  const date = new Date(0);
+  date.setUTCFullYear(wall.year, wall.month - 1, wall.day);
+  date.setUTCHours(wall.hour, wall.minute, wall.second, 0);
+  return date.valueOf();
+}
+
+/** The instant a wall-clock time in `timeZone` names (`anchorWallMs`). */
 function zonedToUtc(wall: WallClock, timeZone: string): number {
-  const asUtc = Date.UTC(
-    wall.year,
-    wall.month - 1,
-    wall.day,
-    wall.hour,
-    wall.minute,
-    wall.second,
-  );
-  const offsetAt = (ms: number) => {
-    const there = zonedParts(ms, timeZone);
-    return (
-      Date.UTC(
-        there.year,
-        there.month - 1,
-        there.day,
-        there.hour,
-        there.minute,
-        there.second,
-      ) - ms
-    );
-  };
-  const before = offsetAt(asUtc - DAY_MS);
-  const after = offsetAt(asUtc + DAY_MS);
-  const earlier = asUtc - before;
-  if (before === after || offsetAt(earlier) === before) return earlier;
-  const later = asUtc - after;
-  if (offsetAt(later) === after) return later;
-  // A skipped time: take the offset before the transition, moving forward by
-  // the gap, matching DateBuckets.
-  return earlier;
+  return anchorWallMs(utcOf(wall), timeZone);
 }

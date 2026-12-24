@@ -12,33 +12,12 @@
  */
 
 import type { StateReadOptions } from '@ahoo-wang/wow-client';
-import type { TotalMode } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject, ToolSchemaObject } from '../core/contract.js';
-import { isPlainObject } from './descriptorValidation.js';
 import { readOptions } from './readOptions.js';
-import type { WowQueryMode } from './types.js';
 
 export const DEFAULT_PAGE_SIZE = 20;
 export const DEFAULT_MAX_PAGE_SIZE = 100;
 export const DEFAULT_MAX_TRACE_COMMITS = 50;
-
-export const VALID_MODES: ReadonlySet<string> = new Set<WowQueryMode>([
-  'single',
-  'list',
-  'paged',
-  'count',
-  'cursor',
-  'state',
-  'own_state',
-  'trace',
-  'events',
-]);
-
-export const VALID_TOTAL_MODES: ReadonlySet<string> = new Set<TotalMode>([
-  'exact',
-  'bounded',
-  'none',
-]);
 
 export const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
   type: 'object',
@@ -147,116 +126,26 @@ export const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
   },
 };
 
-const STATE_OPTIONS_HINT =
+export const STATE_OPTIONS_HINT =
   'stateOptions keys: version, at, minVersion, fromVersion, toVersion, limit (integers >= 1).';
-const PAGINATION_HINT =
+export const PAGINATION_HINT =
   'pagination keys: index (1-based >= 1), size (>= 1), cursor (string|null), totalMode ("exact"|"bounded"|"none").';
 
-function isPositiveInt(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1;
-}
-
-export function validateStateOptionsInput(
-  raw: unknown,
-):
-  | { readonly ok: true; readonly options: ToolJsonObject | undefined }
-  | { readonly ok: false; readonly message: string; readonly hint: string } {
-  if (raw === undefined) return { ok: true, options: undefined };
-  if (!isPlainObject(raw)) {
-    return {
-      ok: false,
-      message: '"stateOptions" must be a JSON object.',
-      hint: STATE_OPTIONS_HINT,
-    };
-  }
-  for (const key of [
-    'version',
-    'minVersion',
-    'fromVersion',
-    'toVersion',
-    'limit',
-  ] as const) {
-    if (raw[key] !== undefined && !isPositiveInt(raw[key])) {
-      return {
-        ok: false,
-        message: `stateOptions.${key} must be an integer >= 1.`,
-        hint: STATE_OPTIONS_HINT,
-      };
-    }
-  }
-  if (
-    raw.at !== undefined &&
-    (typeof raw.at !== 'string' || raw.at.trim() === '')
-  ) {
-    return {
-      ok: false,
-      message: 'stateOptions.at must be a non-empty ISO-8601 instant string.',
-      hint: STATE_OPTIONS_HINT,
-    };
+export function checkStateOptionsBounds(
+  raw: ToolJsonObject | undefined,
+): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw.at === 'string' && raw.at.trim() === '') {
+    return 'stateOptions.at must be a non-empty ISO-8601 instant string.';
   }
   if (
     typeof raw.fromVersion === 'number' &&
     typeof raw.toVersion === 'number' &&
     raw.fromVersion > raw.toVersion
   ) {
-    return {
-      ok: false,
-      message: `stateOptions.fromVersion (${raw.fromVersion}) must not exceed toVersion (${raw.toVersion}).`,
-      hint: STATE_OPTIONS_HINT,
-    };
+    return `stateOptions.fromVersion (${raw.fromVersion}) must not exceed toVersion (${raw.toVersion}).`;
   }
-  return { ok: true, options: raw };
-}
-
-export function validatePaginationInput(
-  raw: unknown,
-):
-  | { readonly ok: true; readonly pagination: ToolJsonObject | undefined }
-  | { readonly ok: false; readonly message: string; readonly hint: string } {
-  if (raw === undefined) return { ok: true, pagination: undefined };
-  if (!isPlainObject(raw)) {
-    return {
-      ok: false,
-      message: '"pagination" must be a JSON object.',
-      hint: PAGINATION_HINT,
-    };
-  }
-  if (raw.index !== undefined && !isPositiveInt(raw.index)) {
-    return {
-      ok: false,
-      message: `Invalid pagination.index "${String(raw.index)}". Page index is 1-based and must be an integer >= 1.`,
-      hint: PAGINATION_HINT,
-    };
-  }
-  if (raw.size !== undefined && !isPositiveInt(raw.size)) {
-    return {
-      ok: false,
-      message: `Invalid pagination.size "${String(raw.size)}". Expected a positive integer >= 1.`,
-      hint: PAGINATION_HINT,
-    };
-  }
-  if (
-    raw.totalMode !== undefined &&
-    (typeof raw.totalMode !== 'string' || !VALID_TOTAL_MODES.has(raw.totalMode))
-  ) {
-    return {
-      ok: false,
-      message: `Invalid pagination.totalMode "${String(raw.totalMode)}". Expected "exact", "bounded", or "none".`,
-      hint: PAGINATION_HINT,
-    };
-  }
-  if (
-    raw.cursor !== undefined &&
-    raw.cursor !== null &&
-    typeof raw.cursor !== 'string'
-  ) {
-    return {
-      ok: false,
-      message: '"pagination.cursor" must be a string or null.',
-      hint: PAGINATION_HINT,
-    };
-  }
-  return { ok: true, pagination: raw };
+  return undefined;
 }
 
 export function clampSize(

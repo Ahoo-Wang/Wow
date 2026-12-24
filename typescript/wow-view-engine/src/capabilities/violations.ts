@@ -49,37 +49,12 @@ const CAPABILITY_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * What a service older than Wow 9.2 refuses at its entry without a code
- * (wow-query's `QueryBudget`): a budget crossed, named in the message
- * (`HTTP list query limit[2000] must be between 1 and 1000.`); an operator,
- * a metric sort, an expansion or a formula the entry keeps for itself
- * (`… are not allowed.`); a count of every record. Each of those the
- * descriptor says, so a refusal means it is behind. Wow 9.2 names them
- * (`SIZE_OUT_OF_RANGE`, `EXPENSIVE_OPERATOR_DISABLED`, …) and the codes
- * above decide; the words stay the fallback for the older services.
+ * Whether a rejected query's violation code is a reason to check the source's
+ * descriptor again at once, rather than at its next scheduled check
+ * (capabilities.md 7, C5): a capability violation or a budget or gate the
+ * entry refused. A failure without a violation code (such as HTTP 500) says
+ * nothing about the descriptor.
  */
-const BUDGET_REFUSAL =
-  /\b(?:limit|size|window|nodes|values)\[\d+\]|expensive operators are not allowed|must not match all documents/;
-
-/** What a rejection said, as far as this reads it. */
-export interface Rejection {
-  /** The violation's stable code, where the service named one. */
-  code?: string;
-  /** The service's own words. */
-  reason: string;
-  /** The HTTP status, where there was one. */
-  status?: number;
-}
-
-/**
- * Whether a rejected query is a reason to check the source's descriptor
- * again at once, rather than at its next scheduled check (capabilities.md
- * 7, C5): a capability violation or a budget or gate the entry refused,
- * by its code, or by its words where an older service gave no code. A
- * failure of the service itself (HTTP 500) says nothing about the
- * descriptor.
- */
-export function checksDescriptorAgain(rejection: Rejection): boolean {
-  if (rejection.code !== undefined) return CAPABILITY_CODES.has(rejection.code);
-  return rejection.status === 400 && BUDGET_REFUSAL.test(rejection.reason);
+export function checksDescriptorAgain(code: string | undefined): boolean {
+  return code !== undefined && CAPABILITY_CODES.has(code);
 }

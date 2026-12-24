@@ -249,8 +249,6 @@ export interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
     args: Args,
     ctx: ToolCallContext,
   ) => void | Promise<void>;
-  /** Optional execution timeout hint in milliseconds. */
-  readonly timeoutMs?: number;
   /** Executes the tool and returns a JSON-serializable payload. */
   readonly execute: (
     args: Args,

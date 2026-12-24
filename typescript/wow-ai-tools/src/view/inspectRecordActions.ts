@@ -46,13 +46,14 @@ function choiceSummary(
   };
 }
 
-function summarizeDeclaredRowActions(
+function summarizeDeclaredRecordActions(
   actions: RecordActions | undefined,
+  place: 'row' | 'detail',
   row: { key: RecordKey; data: Record<string, unknown> },
   now: Date,
   resolver: TextResolver,
 ): WorkbenchActionDescriptor[] {
-  return offeredAt(actions, 'row').flatMap(action => {
+  return offeredAt(actions, place).flatMap(action => {
     const state = actionState(action, row, { now });
     if (state.hidden) return [];
     const hasForm = action.form !== undefined && choiceOf(action) === null;
@@ -60,13 +61,13 @@ function summarizeDeclaredRowActions(
       {
         id: action.id,
         label: resolveText(action.label, resolver),
-        place: 'row',
+        place,
         tone: action.tone ?? 'default',
         ...(action.primary ? { primary: true } : {}),
         available: state.available,
         disabledReason:
           state.reason === null ? null : resolveText(state.reason, resolver),
-        asksFirst: asksFirst(action, 'row', {}, [row]),
+        asksFirst: asksFirst(action, place, {}, [row]),
         hasForm,
         ...(action.moves ? { movesField: action.moves } : {}),
         ...choiceSummary(action, resolver),
@@ -119,7 +120,7 @@ function summarizeDeclaredBulkActions(
   });
 }
 
-/** Evaluates global, bulk, and row-level actions (including disabledReason) for `view_inspect`. */
+/** Evaluates global, bulk, row-level, and open detail actions (including disabledReason) for `view_inspect`. */
 export function buildRecordActionsSummary(params: {
   readonly declaredActions?: RecordActions;
   readonly actionProvider?: RecordSurfaceBinding['actionProvider'];
@@ -127,6 +128,10 @@ export function buildRecordActionsSummary(params: {
     key: RecordKey;
     data: Record<string, unknown>;
   }[];
+  readonly detailRow?: {
+    key: RecordKey;
+    data: Record<string, unknown>;
+  } | null;
   readonly selectedKeys: readonly RecordKey[];
   readonly actionRowKeys?: readonly RecordKey[];
   readonly now: Date;
@@ -136,6 +141,7 @@ export function buildRecordActionsSummary(params: {
     declaredActions,
     actionProvider,
     allRows,
+    detailRow,
     selectedKeys,
     actionRowKeys,
     now,
@@ -163,10 +169,28 @@ export function buildRecordActionsSummary(params: {
     const row = rowByKey.get(key);
     if (!row) return [];
     const rowActions = [
-      ...summarizeDeclaredRowActions(declaredActions, row, now, resolver),
+      ...summarizeDeclaredRecordActions(
+        declaredActions,
+        'row',
+        row,
+        now,
+        resolver,
+      ),
       ...(actionProvider?.listRowActions?.(row.data, key) ?? []),
     ];
     return [{ rowKey: key, actions: rowActions }];
   });
-  return { global, bulk, byRow };
+  const detail = detailRow
+    ? {
+        rowKey: detailRow.key,
+        actions: summarizeDeclaredRecordActions(
+          declaredActions,
+          'detail',
+          detailRow,
+          now,
+          resolver,
+        ),
+      }
+    : undefined;
+  return { global, bulk, byRow, ...(detail ? { detail } : {}) };
 }

@@ -136,12 +136,20 @@ export interface EmbeddedDashboardProps extends EmbedBaseProps {
    * opening included — so a host can write them into its address. Only the
    * adjustable filters, and the time grouping unless the page holds it: a
    * locked or hidden value is the page's, and written into an address it
-   * would come back as the reader's. The package never touches the address.
+   * would come back as the reader's. Under a routed `ViewHost` when omitted,
+   * `useAddressedBoard` keeps them in history state (and `?boards=` when
+   * `boardsInAddress` is on); duplicate embeds of the same `instanceId` share
+   * that slot unless given their own callbacks.
    */
   onFiltersChange?(filters: DashboardFilters): void;
   /** The tab the board opens on, as the host's route has it (D22 E). */
   defaultTab?: string | null;
-  /** Told which tab is on screen whenever that changes, opening included. */
+  /**
+   * Told which tab is on screen whenever that changes, opening included. Under
+   * a routed `ViewHost` when omitted, shares the same history/address slot as
+   * `onFiltersChange` (so duplicate embeds of one `instanceId` share it unless
+   * given their own callbacks).
+   */
   onTabChange?(tabId: string | null): void;
   /**
    * 「更新于 10:32」 in the first row — when the panels on screen were read,
@@ -347,12 +355,12 @@ function EmbeddedBoard({
     );
   }, [runtime, heldNames]);
 
-  // What the filters hold and the tab on screen, told to the host as they
-  // change — the board opening included — for its address. The package
-  // never touches the address, and an embed never writes where its reader
-  // was (D36): the tab a workbench remembers is a preference, and an embed
-  // keeps none. The reader's values alone: what the page holds is its own,
-  // and would come back from the address as the reader's.
+  // What the filters hold and the tab on screen, told to the host (or to
+  // `useAddressedBoard` under a routed `ViewHost`) as they change — the board
+  // opening included. An embed never writes where its reader was (D36): the
+  // tab a workbench remembers is a preference, and an embed keeps none. The
+  // reader's values alone: what the page holds is its own, and would come back
+  // from the address as the reader's.
   const filtersNow = dashboard.filters;
   const readerValues = useMemo(() => {
     const [names, grouping] = JSON.parse(heldNames) as [string[], boolean];

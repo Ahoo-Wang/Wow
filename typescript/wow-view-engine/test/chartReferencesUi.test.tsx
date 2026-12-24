@@ -695,10 +695,10 @@ describe('the display page', () => {
       ...document.querySelectorAll('[data-slot="chart-gap-note"]'),
     ].map(node => node.textContent);
     expect(notes).toContain(
-      'Reference line “Count” (2) is not drawn: it falls outside the axis range (0%–100%).',
+      'Reference line “Count” (200%) is not drawn: it falls outside the axis range (0%–100%).',
     );
     expect(notes).toContain(
-      'Reference line (-0.5) is not drawn: it falls outside the axis range (0%–100%).',
+      'Reference line (-50%) is not drawn: it falls outside the axis range (0%–100%).',
     );
     expect(notes.some(note => note?.includes('Target'))).toBe(false);
   });
@@ -737,7 +737,49 @@ describe('the display page', () => {
       ...document.querySelectorAll('[data-slot="chart-gap-note"]'),
     ].map(node => node.textContent);
     expect(notes).toContain(
-      '参考线「目标」（2）没有画：超出了坐标轴范围（0%～100%）。',
+      '参考线「目标」（200%）没有画：超出了坐标轴范围（0%～100%）。',
     );
+  });
+
+  it('defaults a new reference line to the first series axis and handles all-zero and exact-text band values (#10671)', async () => {
+    // 1. Right-axis-only series: new reference line takes the right axis.
+    const rightChart = config({
+      series: [{ metric: 'orders', axis: 'right' }],
+    }).chart;
+    const right = await open(rightChart);
+    fireEvent.click(
+      within(panel()).getByRole('button', { name: 'Add reference line' }),
+    );
+    expect(right.draft().chart.cartesian?.referenceLines).toEqual([
+      { axis: 'right', value: 0 },
+    ]);
+    cleanup();
+
+    // 2. All-zero values: new reference band ends one higher than 0 (0 to 1).
+    const zeroRows = [
+      { day: day(1), orders: 0 },
+      { day: day(2), orders: 0 },
+    ];
+    const zeros = await open(config({}).chart, {}, zeroRows);
+    fireEvent.click(
+      within(panel()).getByRole('button', { name: 'Add target band' }),
+    );
+    expect(zeros.draft().chart.cartesian?.referenceBands).toEqual([
+      { axis: 'left', from: 0, to: 1 },
+    ]);
+    cleanup();
+
+    // 3. Exact-number text values: new reference band reads them with measuredNumber.
+    const textRows = [
+      { day: day(1), orders: '10' },
+      { day: day(2), orders: '50' },
+    ];
+    const texts = await open(config({}).chart, {}, textRows);
+    fireEvent.click(
+      within(panel()).getByRole('button', { name: 'Add target band' }),
+    );
+    expect(texts.draft().chart.cartesian?.referenceBands).toEqual([
+      { axis: 'left', from: 0, to: 50 },
+    ]);
   });
 });

@@ -274,4 +274,59 @@ describe('patterns over the colours', () => {
         ?.getAttribute('data-patterns'),
     ).toBe('on');
   });
+
+  it('keeps folded legend toggles out of the tab order until expanded (#9940)', () => {
+    let measure: (() => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          measure = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const { container } = render(
+      <ChartLegend
+        at="top"
+        onToggle={vi.fn()}
+        entries={[
+          { key: 'a', label: 'A', color: 'red' },
+          { key: 'b', label: 'B', color: 'green' },
+          { key: 'c', label: 'C', color: 'blue' },
+        ]}
+      />,
+    );
+    const items = [
+      ...container.querySelectorAll<HTMLElement>(
+        '[data-slot="chart-legend-item"]',
+      ),
+    ];
+    Object.defineProperty(items[0]!, 'offsetTop', { value: 0 });
+    Object.defineProperty(items[1]!, 'offsetTop', { value: 0 });
+    Object.defineProperty(items[2]!, 'offsetTop', { value: 28 });
+
+    act(() => {
+      measure?.();
+    });
+
+    const buttons = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="chart-legend-toggle"]',
+      ),
+    ];
+    expect(buttons[0]!.tabIndex).not.toBe(-1);
+    expect(buttons[1]!.tabIndex).not.toBe(-1);
+    expect(buttons[2]!.tabIndex).toBe(-1);
+    expect(items[2]!.getAttribute('aria-hidden')).toBe('true');
+
+    fireEvent.click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-slot="chart-legend-more"]',
+      )!,
+    );
+    expect(buttons[2]!.tabIndex).not.toBe(-1);
+    expect(items[2]!.getAttribute('aria-hidden')).toBeNull();
+  });
 });

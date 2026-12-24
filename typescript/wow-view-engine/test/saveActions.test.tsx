@@ -34,6 +34,8 @@ import { MessagesProvider, zhCN } from '../src/ui/index.js';
 import { DataWorkbench } from '../src/ui/DataWorkbench.js';
 import type { SaveActionsProps } from '../src/ui/workbench/SaveActions.js';
 import { ViewSurface } from '../src/ui/kit/ViewSurface.js';
+import { SaveAsDialog } from '../src/ui/workbench/SaveAsDialog.js';
+import { issue } from '../src/filter/index.js';
 import {
   WriteOutcome,
   type ViewWriteCallbacks,
@@ -1242,5 +1244,46 @@ describe('save actions', () => {
       screen.queryByRole('button', { name: 'More view actions' }),
     ).toBeNull();
     expect(screen.getByRole('button', { name: 'Save as' })).toBeDefined();
+  });
+
+  it('does not show the open view’s prior refusal before SaveAsDialog submits, and blocks double-submit (#9952)', async () => {
+    const staleError = issue('view.save.failed', [], {
+      reason: 'earlier failure',
+    });
+    const pending = deferred<ViewInstance | null>();
+    const saveAs = vi.fn(() => pending.promise);
+    const onOpenChange = vi.fn();
+
+    render(
+      <ViewSurface>
+        <SaveAsDialog
+          open
+          onOpenChange={onOpenChange}
+          title="Mine"
+          commands={{
+            can: { createPersonal: true, createShared: true },
+            state: { pending: false, error: staleError },
+            saveAs,
+          }}
+        />
+      </ViewSurface>,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    // Pre-existing error from the open view must not show before submitting.
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+
+    // Two rapid clicks before state.pending updates must send only one create.
+    const submit = within(dialog).getByRole('button', { name: 'Create view' });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    expect(saveAs).toHaveBeenCalledTimes(1);
+
+    // When this dialog's own submission fails, the refusal now shows.
+    await act(async () => {
+      pending.resolve(null);
+      await pending.promise;
+    });
+    expect(within(dialog).getByRole('alert')).toBeTruthy();
   });
 });

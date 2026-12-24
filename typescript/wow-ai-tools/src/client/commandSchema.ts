@@ -12,10 +12,7 @@
  */
 
 import { WaitPlan } from '@ahoo-wang/wow-client';
-import type {
-  ToolConfirmDecision,
-  ToolSchemaObject,
-} from '../core/contract.js';
+import type { ToolSchemaObject } from '../core/contract.js';
 import { snapshotKeyOf } from '../core/snapshots.js';
 
 export type WaitOptionName = 'default' | 'accepted' | 'committed' | 'snapshot';
@@ -35,13 +32,6 @@ export interface CommandConfirmationSnapshot {
   readonly shown: string;
   readonly shownAt: number;
 }
-
-export const VALID_WAITS: ReadonlySet<string> = new Set<WaitOptionName>([
-  'default',
-  'accepted',
-  'committed',
-  'snapshot',
-]);
 
 export const WOW_COMMAND_PARAMETERS: ToolSchemaObject = {
   type: 'object',
@@ -101,13 +91,6 @@ export const WOW_COMMAND_PARAMETERS: ToolSchemaObject = {
     },
   },
 };
-
-export function normalizeConfirmDecision(decision: ToolConfirmDecision): {
-  readonly allowed: boolean;
-  readonly reason?: string;
-} {
-  return typeof decision === 'boolean' ? { allowed: decision } : decision;
-}
 
 export function resolveWaitPlan(
   waitName: WaitOptionName,

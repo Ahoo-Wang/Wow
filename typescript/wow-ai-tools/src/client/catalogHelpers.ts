@@ -16,11 +16,7 @@ import {
   toToolJsonValue,
   truncateTextToBudget,
 } from '../core/budget.js';
-import type {
-  ToolJsonObject,
-  ToolJsonValue,
-  WowCatalogScope,
-} from '../core/contract.js';
+import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
 import { isPlainObject } from './descriptorValidation.js';
 import { mayBe, takesDigits } from './exactNumbers.js';
 import { type HeldSchema, heldSchemas } from './manifestSchema.js';
@@ -42,16 +38,6 @@ export function commandAccessSubject(
     id: fullName,
   };
 }
-
-export const VALID_CATALOG_SCOPES: ReadonlySet<string> =
-  new Set<WowCatalogScope>([
-    'contexts',
-    'aggregates',
-    'commands',
-    'datasets',
-    'routes',
-    'all',
-  ]);
 
 export const DEFAULT_LIST_LIMIT = 30;
 export const MAX_LIST_LIMIT = 100;

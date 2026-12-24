@@ -26,9 +26,11 @@ import {
   type CreateWowClientToolsOptions,
   type WowModelTarget,
 } from '../client/index.js';
-import type {
-  WowToolObservation as ClientWowToolObservation,
-  WowToolObserver as ClientWowToolObserver,
+import {
+  extractThrownErrorCode,
+  safeObserve,
+  type WowToolObservation as ClientWowToolObservation,
+  type WowToolObserver as ClientWowToolObserver,
 } from '../core/approval.js';
 import { AggregationGroupTypes } from './wire.js';
 import type {
@@ -141,45 +143,6 @@ function dedupeToolsByName(tools: readonly WowTool[]): readonly WowTool[] {
   return result;
 }
 
-function extractThrownErrorCode(error: unknown, aborted: boolean): string {
-  if (aborted) return 'aborted';
-  if (error !== null && typeof error === 'object' && 'code' in error) {
-    const code = (error as { readonly code?: unknown }).code;
-    if (typeof code === 'string') {
-      const trimmed = code.trim();
-      if (trimmed !== '') return trimmed;
-    }
-  }
-  return 'execution_failed';
-}
-
-function safeObserve(
-  observer: WowToolObserver,
-  startedAt: number,
-  event: Omit<WowToolObservation, 'durationMs'>,
-): void {
-  const elapsed = Date.now() - startedAt;
-  const durationMs = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0;
-  try {
-    const maybePromise: unknown = observer({
-      ...event,
-      durationMs,
-    });
-    if (
-      maybePromise !== null &&
-      typeof maybePromise === 'object' &&
-      'then' in maybePromise &&
-      typeof (maybePromise as { readonly then?: unknown }).then === 'function'
-    ) {
-      void Promise.resolve(maybePromise).catch(() => {
-        // Ignore async observer rejections so telemetry never breaks tool execution.
-      });
-    }
-  } catch {
-    // Ignore observer failures so telemetry never breaks tool execution.
-  }
-}
-
 function wrapToolWithObserver(
   tool: WowTool,
   observer: WowToolObserver,
@@ -192,7 +155,7 @@ function wrapToolWithObserver(
       try {
         const output = await tool.execute(args, ctx);
         const inspected = inspectWowToolResult(tool.name, output);
-        safeObserve(observer, startedAt, {
+        safeObserve(observer, Date.now, startedAt, {
           toolName: tool.name,
           risk,
           approval: null,
@@ -201,7 +164,7 @@ function wrapToolWithObserver(
         });
         return output;
       } catch (error) {
-        safeObserve(observer, startedAt, {
+        safeObserve(observer, Date.now, startedAt, {
           toolName: tool.name,
           risk,
           approval: null,

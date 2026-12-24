@@ -24,6 +24,7 @@ import {
   isExportCancelledError,
   type DataViewDefinition,
   type RecordData,
+  type RecordViewConfig,
   type RecordViewRuntime,
   type RuntimeLimits,
   type ViewSource,
@@ -77,12 +78,13 @@ function limits(overrides: Partial<RuntimeLimits> = {}): RuntimeLimits {
 function openRecord(options: {
   source: ViewSource;
   definition?: DataViewDefinition;
+  config?: RecordViewConfig;
   limits?: RuntimeLimits;
 }): RecordViewRuntime {
   return new RecordDataViewRuntime({
     id: 'runtime-1',
     definition: options.definition ?? ordersDefinition(),
-    config: recordConfig({ pageSize: 2 }),
+    config: options.config ?? recordConfig({ pageSize: 2 }),
     title: 'Mine',
     scope: 'personal',
     kinds: builtinFieldKindRegistry,
@@ -464,5 +466,31 @@ describe('exporting every row the applied config matches', () => {
 
     await expect(runtime.exportRows()).rejects.toThrow(/closed/);
     expect(source.paged).not.toHaveBeenCalled();
+  });
+
+  it('refuses exportRows and fetchRecord when applied was not admitted (#9904)', async () => {
+    const source = pagedSource(orders(4));
+    const runtime = openRecord({
+      source,
+      config: recordConfig({
+        filter: {
+          op: 'and',
+          children: [
+            { field: 'unknownField', operator: 'eq' as never, value: 'x' },
+          ],
+        },
+      }),
+    });
+
+    await expect(runtime.exportRows()).rejects.toMatchObject({
+      name: 'ViewCommandError',
+      issue: { code: 'filter.field.unknown' },
+    });
+    await expect(runtime.fetchRecord('o-1')).rejects.toMatchObject({
+      name: 'ViewCommandError',
+      issue: { code: 'filter.field.unknown' },
+    });
+    expect(source.paged).not.toHaveBeenCalled();
+    runtime.dispose();
   });
 });

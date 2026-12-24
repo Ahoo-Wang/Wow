@@ -111,10 +111,19 @@ export class SourceCapabilities {
         ),
       // A view open over the source takes the new narrowing at once
       // (capabilities.md 6「版本变了」): one made before the first read
-      // (`create`) is narrowed here for the first time.
+      // (`create`) is narrowed here for the first time. A throwing watcher is
+      // isolated so remaining runtimes still narrow and `DescriptorCache.read`
+      // does not report a valid descriptor as unavailable (#9896).
       changed: source => {
-        for (const listener of [...(this.watchers.get(source) ?? [])])
-          listener();
+        for (const listener of [...(this.watchers.get(source) ?? [])]) {
+          try {
+            listener();
+          } catch (error) {
+            queueMicrotask(() => {
+              throw error;
+            });
+          }
+        }
       },
     });
   }

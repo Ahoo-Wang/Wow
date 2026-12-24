@@ -13,22 +13,10 @@
 
 import type { WowClientOptions } from '@ahoo-wang/wow-client';
 import type { AnalysisViewConfig } from '../model/index.js';
-import { retryableOpen } from '../react/useOpenView.js';
-import { Skeleton } from './components/skeleton.js';
-import { ViewSurface } from './kit/ViewSurface.js';
-import { Unopenable } from './workbench/Unopenable.js';
-import { EmbeddedView, type EmbeddedViewProps } from './EmbeddedView.js';
-import { resolveEmbedColorMode } from './embed/options.js';
-import { ScopeWaiting } from './embed/ScopeWaiting.js';
-import {
-  normalizeScopeFilter,
-  unknownScopeFields,
-  type QuickScopeFilter,
-} from './embed/scopeFilter.js';
-import {
-  useQuickDataset,
-  type QuickDatasetTarget,
-} from './embed/useQuickDataset.js';
+import type { EmbeddedViewProps } from './EmbeddedView.js';
+import { QuickDataset } from './QuickDataset.js';
+import type { QuickScopeFilter } from './embed/scopeFilter.js';
+import type { QuickDatasetTarget } from './embed/useQuickDataset.js';
 
 /**
  * Shared dataset props for L1 direct-embed components (`<QuickAnalysis />`,
@@ -76,83 +64,6 @@ export interface QuickAnalysisProps extends QuickDatasetProps {
  * charts, table switching, sorting, zoom, drill follow-ups, and boundary UI
  * states (`access` info strip, `403` neutral lock, `409` clock + retry).
  */
-export function QuickAnalysis({
-  fetcher,
-  dataset,
-  basePath,
-  title,
-  config,
-  scopeFilter,
-  interaction = 'interactive',
-  openInWorkbench = false,
-  ...rest
-}: QuickAnalysisProps) {
-  const quick = useQuickDataset({
-    fetcher,
-    dataset,
-    basePath,
-    kind: 'analysis',
-    title,
-    config,
-  });
-  const surfaceMode = resolveEmbedColorMode(rest.colorMode);
-  const unknown = unknownScopeFields(scopeFilter);
-
-  if (quick.status === 'loading' || (quick.engine && unknown.length > 0)) {
-    return (
-      <ViewSurface
-        colorMode={surfaceMode}
-        preset={rest.preset}
-        density={rest.density}
-        tokens={rest.tokens}
-        messages={rest.messages}
-        locale={rest.locale}
-        className={rest.className}
-        data-embed-size={rest.size ?? 'content'}
-        data-kind="analysis"
-      >
-        {quick.engine && unknown.length > 0 ? (
-          <ScopeWaiting engine={quick.engine} fields={unknown} />
-        ) : (
-          <div data-slot="embed-opening" aria-busy="true">
-            <Skeleton aria-hidden="true" className="fve:h-24 fve:w-full" />
-          </div>
-        )}
-      </ViewSurface>
-    );
-  }
-
-  if (quick.status === 'error' || !quick.engine || !quick.instanceId) {
-    return (
-      <ViewSurface
-        colorMode={surfaceMode}
-        preset={rest.preset}
-        density={rest.density}
-        tokens={rest.tokens}
-        messages={rest.messages}
-        locale={rest.locale}
-        className={rest.className}
-        data-embed-size={rest.size ?? 'content'}
-        data-kind="analysis"
-      >
-        {quick.error && (
-          <Unopenable
-            issue={quick.error}
-            onRetry={retryableOpen(quick.error) ? quick.retry : undefined}
-          />
-        )}
-      </ViewSurface>
-    );
-  }
-
-  return (
-    <EmbeddedView
-      {...rest}
-      scopeFilter={normalizeScopeFilter(scopeFilter)}
-      engine={quick.engine}
-      instanceId={quick.instanceId}
-      interaction={interaction}
-      openInWorkbench={openInWorkbench}
-    />
-  );
+export function QuickAnalysis({ ...props }: QuickAnalysisProps) {
+  return <QuickDataset {...props} kind="analysis" />;
 }

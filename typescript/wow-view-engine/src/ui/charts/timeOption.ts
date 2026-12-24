@@ -160,6 +160,7 @@ export function calendarOption(
         label(calendar?.value, data.low, true),
       ],
       textStyle: { color: theme.axis.color, fontSize: theme.text.labelSize },
+      formatter: (at: number) => label(calendar?.value, at, true),
     },
     // The frame's height shared among the years, the scale under them: a
     // year's block fits whatever the panel's size, its cells as big as

@@ -11,7 +11,11 @@
  * limitations under the License.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useMediaQuery } from '../kit/mediaQuery.js';
+
+// Paper takes no motion either: a chart redrawn for printing (`print.ts`)
+// is captured at once, and a mark still growing would print half-grown.
+const QUERY = '(prefers-reduced-motion: reduce), print';
 
 /**
  * Whether a chart may animate its marks into place: not when the reader has
@@ -27,26 +31,5 @@ import { useSyncExternalStore } from 'react';
  * has asked for less, and the chart animates as it always has.
  */
 export function useChartMotion(): boolean {
-  return !useSyncExternalStore(subscribe, prefersReduced, () => false);
-}
-
-// Paper takes no motion either: a chart redrawn for printing (`print.ts`)
-// is captured at once, and a mark still growing would print half-grown.
-const QUERY = '(prefers-reduced-motion: reduce), print';
-
-function media(): MediaQueryList | null {
-  return typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function'
-    ? window.matchMedia(QUERY)
-    : null;
-}
-
-function prefersReduced(): boolean {
-  return media()?.matches ?? false;
-}
-
-function subscribe(change: () => void): () => void {
-  const list = media();
-  list?.addEventListener('change', change);
-  return () => list?.removeEventListener('change', change);
+  return !useMediaQuery(QUERY);
 }

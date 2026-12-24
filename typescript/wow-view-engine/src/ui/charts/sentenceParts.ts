@@ -17,6 +17,7 @@ import {
   scatterCurrencyAt,
 } from '../../analysis/chartCurrencies.js';
 import type { CartesianData, ChartData } from '../../analysis/index.js';
+import { trendLine } from '../../analysis/trend.js';
 import type { ChartSpec } from '../../model/index.js';
 import { partialPeriods } from './partialPeriods.js';
 import type { ReadingContext } from './reading.js';
@@ -81,26 +82,21 @@ export function said(
 export function fittedDirection(
   values: readonly (number | null)[],
 ): 'up' | 'down' | 'flat' | 'uncertain' {
-  const points = values.flatMap((value, index) =>
-    value === null ? [] : [{ x: index, y: value }],
-  );
-  const n = points.length;
-  const first = points[0];
-  const last = points[n - 1];
-  if (n < 2 || !first || !last) return n < values.length ? 'uncertain' : 'flat';
-  const meanX = points.reduce((sum, point) => sum + point.x, 0) / n;
-  const meanY = points.reduce((sum, point) => sum + point.y, 0) / n;
-  let across = 0;
-  let spread = 0;
-  for (const point of points) {
-    across += (point.x - meanX) * (point.y - meanY);
-    spread += (point.x - meanX) ** 2;
+  let first = -1;
+  let last = -1;
+  let count = 0;
+  for (let i = 0; i < values.length; i += 1) {
+    if (values[i] === null) continue;
+    if (first < 0) first = i;
+    last = i;
+    count += 1;
   }
-  const slope = spread === 0 ? 0 : across / spread;
-  return direction(
-    meanY + slope * (first.x - meanX),
-    meanY + slope * (last.x - meanX),
+  if (count < 2) return count < values.length ? 'uncertain' : 'flat';
+  const line = trendLine(
+    values.map(value => value ?? 0),
+    values.map(value => value !== null),
   );
+  return direction(line[first], line[last]);
 }
 
 /**

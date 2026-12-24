@@ -12,7 +12,7 @@
  */
 
 import {
-  DeletionState,
+  type DeletionState,
   type FieldDescriptor,
   type FieldSort,
   filter as filterBuilders,
@@ -35,7 +35,6 @@ export {
   collectExpressionFields,
   isArrayField,
   isPlainObject,
-  parseModelTarget,
   supportsMissingKey,
   type FieldLookup,
 } from './fieldLookup.js';
@@ -45,28 +44,6 @@ const LOGICAL_OPS: ReadonlySet<string> = new Set([
   FilterOperator.OR,
   FilterOperator.NOR,
 ]);
-
-const VALID_DELETION_STATES: ReadonlySet<string> = new Set(
-  Object.values(DeletionState),
-);
-
-const VALID_SORT_DIRECTIONS: ReadonlySet<string> = new Set(['asc', 'desc']);
-
-/** Validates whether `value` is a valid lowercase V10 {@link DeletionState}. */
-export function parseDeletionState(
-  value: unknown,
-):
-  | { readonly ok: true; readonly state: DeletionState | undefined }
-  | { readonly ok: false; readonly issue: string } {
-  if (value === undefined) return { ok: true, state: undefined };
-  if (typeof value === 'string' && VALID_DELETION_STATES.has(value)) {
-    return { ok: true, state: value as DeletionState };
-  }
-  return {
-    ok: false,
-    issue: `Invalid deletion state "${String(value)}". Expected one of: active, deleted, all.`,
-  };
-}
 
 /**
  * Folds an optional lowercase {@link DeletionState} into a V10
@@ -227,9 +204,9 @@ export function validateFilterExpression(
 }
 
 /**
- * Minimal client-side sort preflight: validates JSON shape, `maxSortFields`
- * cap, and blocks masked/confidential/non-comparable fields. Capability checks
- * (paged/cursor sortability, duplicate fields) are handled by the server.
+ * Descriptor-level sort preflight: enforces `maxSortFields`, non-blank field
+ * names, and blocks masked/confidential/non-comparable fields after schema
+ * validation.
  */
 export function validateSortList(
   raw: unknown,
@@ -239,39 +216,17 @@ export function validateSortList(
   | { readonly ok: true; readonly sort: readonly FieldSort[] | undefined }
   | { readonly ok: false; readonly issues: readonly string[] } {
   if (raw === undefined) return { ok: true, sort: undefined };
-  if (!Array.isArray(raw)) {
-    return {
-      ok: false,
-      issues: ['"sort" must be an array of { field, direction }.'],
-    };
-  }
+  const list = raw as readonly { field: string; direction: SortDirection }[];
   const issues: string[] = [];
-  if (raw.length > descriptor.limits.maxSortFields) {
+  if (list.length > descriptor.limits.maxSortFields) {
     issues.push(
       `Sort exceeds descriptor maxSortFields limit (${descriptor.limits.maxSortFields}).`,
     );
   }
   const parsed: FieldSort[] = [];
-  for (const item of raw) {
-    if (!isPlainObject(item)) {
-      issues.push(
-        'Each sort entry must be an object with "field" and "direction".',
-      );
-      continue;
-    }
-    const field = item.field;
-    const direction = item.direction;
+  for (const { field, direction } of list) {
     if (!isNonBlankString(field)) {
       issues.push('Sort entry is missing a non-empty string "field".');
-      continue;
-    }
-    if (
-      typeof direction !== 'string' ||
-      !VALID_SORT_DIRECTIONS.has(direction)
-    ) {
-      issues.push(
-        `Invalid sort direction "${String(direction)}" for field "${field}". Expected "asc" or "desc".`,
-      );
       continue;
     }
     if (lookup.isMasked(field)) {
@@ -291,16 +246,15 @@ export function validateSortList(
       );
       continue;
     }
-    parsed.push({ field, direction: direction as SortDirection });
+    parsed.push({ field, direction });
   }
   return issues.length > 0 ? { ok: false, issues } : { ok: true, sort: parsed };
 }
 
 /**
- * Validates and sanitizes a projection object against `lookup`, stripping
- * confidential/masked fields from `include` and rejecting empty-after-strip
- * projections. Field projectability (`not-projectable`) is validated by the
- * authoritative server and enriched by `enrichClientError`.
+ * Validates non-blank field names and strips confidential/masked fields from
+ * `projection.include` after schema validation, rejecting empty-after-strip
+ * projections.
  */
 export function validateProjection(
   raw: unknown,
@@ -320,33 +274,23 @@ export function validateProjection(
       readonly issues: readonly string[];
     } {
   if (raw === undefined) return { ok: true, projection: undefined };
-  if (!isPlainObject(raw)) {
-    return { ok: false, issues: ['"projection" must be an object.'] };
-  }
+  const input = raw as {
+    readonly include?: readonly string[];
+    readonly exclude?: readonly string[];
+  };
   const issues: string[] = [];
-  const unknownKeys = Object.keys(raw).filter(
-    key => key !== 'include' && key !== 'exclude',
-  );
-  if (unknownKeys.length > 0) {
-    issues.push(
-      `Unsupported projection property "${unknownKeys.join('", "')}". Only "include" and "exclude" arrays are allowed.`,
-    );
-  }
   let include: string[] | undefined;
   let exclude: string[] | undefined;
 
-  if (raw.include !== undefined) {
-    if (
-      !Array.isArray(raw.include) ||
-      !raw.include.every(x => isNonBlankString(x))
-    ) {
+  if (input.include !== undefined) {
+    if (!input.include.every(x => isNonBlankString(x))) {
       issues.push(
         '"projection.include" must be an array of non-empty field paths.',
       );
     } else {
       include = [];
       let strippedConfidential = false;
-      for (const path of raw.include as readonly string[]) {
+      for (const path of input.include) {
         const desc = lookup.resolve(path);
         if (
           lookup.isMasked(path) ||
@@ -357,23 +301,20 @@ export function validateProjection(
         }
         include.push(path);
       }
-      if (strippedConfidential && include.length === 0 && issues.length === 0) {
+      if (strippedConfidential && include.length === 0) {
         issues.push(
           '"projection.include" has no remaining non-confidential fields after stripping confidential fields.',
         );
       }
     }
   }
-  if (raw.exclude !== undefined) {
-    if (
-      !Array.isArray(raw.exclude) ||
-      !raw.exclude.every(x => isNonBlankString(x))
-    ) {
+  if (input.exclude !== undefined) {
+    if (!input.exclude.every(x => isNonBlankString(x))) {
       issues.push(
         '"projection.exclude" must be an array of non-empty field paths.',
       );
     } else {
-      exclude = [...(raw.exclude as readonly string[])];
+      exclude = [...input.exclude];
     }
   }
   if (issues.length > 0) {

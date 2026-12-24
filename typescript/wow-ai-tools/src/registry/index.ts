@@ -12,9 +12,9 @@
  */
 
 /**
- * Lightweight `@ahoo-wang/wow-ai-tools/registry` entry for wiring a shared
- * {@link ViewToolRegistry}, {@link ToolRegistryProvider}, {@link ToolRegistryContext},
- * surface/form/detail bridge hooks, and security/fingerprint primitives without
+ * Lightweight `@ahoo-wang/wow-ai-tools/registry` entry (re-exported via
+ * `export *` from `../registry.ts`): every value and type export is named
+ * explicitly here so the published entry surface stays audited without
  * pulling view tool builders, client tools, or markdown parsers into the
  * initial bundle.
  */

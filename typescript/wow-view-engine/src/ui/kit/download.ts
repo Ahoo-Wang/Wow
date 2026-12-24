@@ -85,14 +85,20 @@ export function fileName(
 ): string {
   // Collapsed as well as replaced: `2026/09: 待办` would otherwise leave the
   // two spaces of "the slash, then the space that followed the colon".
-  const safe = title
+  const cleaned = title
     .replace(UNSAFE_IN_A_NAME, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, TITLE_MAX)
-    // Trimmed again: the cut may land in the middle of a gap, and a name
-    // reading `订单 -2026-09-20.csv` is the sanitising the trim above
-    // already refused to leave behind.
     .trim();
+  // Step back one UTF-16 code unit when the cap lands on a high surrogate so
+  // a surrogate pair (e.g. an emoji) is never split in half.
+  const cut =
+    cleaned.length > TITLE_MAX &&
+    (cleaned.charCodeAt(TITLE_MAX - 1) & 0xfc00) === 0xd800
+      ? TITLE_MAX - 1
+      : TITLE_MAX;
+  // Trimmed again: the cut may land in the middle of a gap, and a name
+  // reading `订单 -2026-09-20.csv` is the sanitising the trim above
+  // already refused to leave behind.
+  const safe = cleaned.slice(0, cut).trim();
   return `${safe === '' ? day : `${safe}-${day}`}.${extension}`;
 }

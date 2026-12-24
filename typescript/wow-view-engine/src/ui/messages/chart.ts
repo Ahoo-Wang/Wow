@@ -96,7 +96,6 @@ export const chartMessages = {
   'label.chart.slot.region': 'Regions',
   'label.chart.slot.map': 'Map',
   'label.chart.slot.streams': 'One stream per',
-  'label.chart.axis-on': 'Draw {name} as an axis',
   'label.chart.gauge.min': 'Scale starts at',
   'label.chart.gauge.max': 'Scale ends at',
   'label.chart.gauge.auto': 'Automatic',

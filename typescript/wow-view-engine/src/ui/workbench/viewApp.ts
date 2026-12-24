@@ -196,17 +196,26 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
   let dynamicBindings: ViewBinding[] = [...explicitBindings];
 
   const rebuildBindings = (served: readonly DatasetResource[]) => {
-    const explicitIds = new Set(explicitBindings.map(b => b.definitionId));
     const route = datasetConfig?.route;
-    const derived: ViewBinding[] = route
-      ? served
-          .filter(resource => !explicitIds.has(resource.id))
-          .map(resource => ({
-            definitionId: resource.id,
-            route: id => route(resource, id),
-          }))
-      : [];
-    dynamicBindings = [...derived, ...explicitBindings];
+    const derivedById = new Map<string, ViewBinding>();
+    if (route)
+      for (const resource of served)
+        derivedById.set(resource.id, {
+          definitionId: resource.id,
+          route: id => route(resource, id),
+        });
+    const mergedIds = new Set<string>();
+    const mergedExplicit = explicitBindings.map(explicit => {
+      mergedIds.add(explicit.definitionId);
+      const auto = derivedById.get(explicit.definitionId);
+      return auto && explicit.route === undefined
+        ? { ...auto, ...explicit }
+        : explicit;
+    });
+    const derivedOnly = [...derivedById.values()].filter(
+      binding => !mergedIds.has(binding.definitionId),
+    );
+    dynamicBindings = [...derivedOnly, ...mergedExplicit];
     for (const listener of [...bindingListeners]) listener();
   };
 

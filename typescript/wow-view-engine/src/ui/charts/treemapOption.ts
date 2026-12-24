@@ -242,12 +242,13 @@ export function treemapOption(
           show: true,
           position: 'insideTopLeft',
           fontSize: theme.text.size,
+          lineHeight: theme.text.size + LEADING,
           overflow: 'truncate',
           formatter: ({ data: datum }: { data?: { id?: string } }) => {
             const place = tileOf(datum);
             const tile = place === undefined ? undefined : tiles[place];
             return tile
-              ? `{name|${tile.name}}\n{value|${label(spec?.treemap?.value, tile.value, true)}}`
+              ? `${richText('name', tile.name)}\n${richText('value', label(spec?.treemap?.value, tile.value, true))}`
               : '';
           },
           rich: {
@@ -283,4 +284,18 @@ export function treemapOption(
       },
     ],
   };
+}
+
+/**
+ * Wraps `text` in an ECharts rich-text style without letting `{style|...}` or
+ * `}` inside the value break out of its style: neutralize `{word|` openers
+ * with a zero-width space and leave literal `}` outside the style spans so
+ * zrender draws them in the label's own base font.
+ */
+function richText(style: string, text: string): string {
+  return text
+    .replace(/\{(?=[a-zA-Z0-9_]+\|)/g, '{\u200b')
+    .split('}')
+    .map(part => (part.length > 0 ? `{${style}|${part}}` : ''))
+    .join('}');
 }

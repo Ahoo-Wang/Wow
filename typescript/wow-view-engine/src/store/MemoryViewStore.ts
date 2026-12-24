@@ -80,8 +80,8 @@ export interface MemoryViewStoreOptions {
  * The store reads it when it is made, again before every write, and again
  * whenever `subscribe` says another writer changed it, so every write is
  * checked against what is stored now rather than what this store last saw
- * (see `MemoryViewStore`). `load` answers `undefined` for nothing readable,
- * and the store then keeps what it holds.
+ * (see `MemoryViewStore`). Once `load` returns stored state, constructor seeds
+ * are ignored on reload; `undefined` keeps what the store was constructed with.
  *
  * `save` throws when the state could not be kept — storage full, blocked,
  * refused. The store then undoes the write in memory and rejects it with a

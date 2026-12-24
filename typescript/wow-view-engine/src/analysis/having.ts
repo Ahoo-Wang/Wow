@@ -12,6 +12,7 @@
  */
 
 import type { HavingExpressionType } from '@ahoo-wang/wow-client/dsl';
+import { isNumberValue } from '../filter/index.js';
 import type { AnalysisHavingExpression } from '../model/index.js';
 import { ComparisonOperators, HavingExpressionTypes } from '../model/index.js';
 
@@ -109,6 +110,7 @@ export function havingRows(
 ): HavingRow[] | null {
   if (!having) return [];
   if (having.type === HavingExpressionTypes.CONDITION) {
+    if (!isNumberValue(having.value)) return null;
     const row: HavingRow = {
       metric: having.metric,
       operator: having.operator,

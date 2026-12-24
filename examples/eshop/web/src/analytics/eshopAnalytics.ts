@@ -11,8 +11,10 @@
  * limitations under the License.
  */
 
+import { createElement } from "react";
 import { actions, type ViewRolePreset } from "@ahoo-wang/wow-view-engine";
 import {
+  bind,
   bindEntity,
   createWowViewApp,
   type WowViewApp,
@@ -29,10 +31,15 @@ export function analyticsRolePreset(user: User): ViewRolePreset {
 /**
  * Wires the eShop's dataset analytics app on the shared authenticated fetcher:
  * automatic dataset discovery, tiered view storage probing `/view-store/capabilities`
- * with browser-local fallback, and the shop's orders and products as entities:
- * their pages and the "Ship order" command. The workbench draws neither: of an
- * entity, the engine draws `renderChip` alone.
+ * with browser-local fallback, entity link chips for orders and products, and
+ * the role-gated "Ship order" action bound on the sales dataset.
  */
+function datasetRoute(datasetId: string, instanceId: string | null): string {
+  const query = new URLSearchParams({ dataset: datasetId });
+  if (instanceId !== null) query.set("view", instanceId);
+  return `/analytics?${query.toString()}`;
+}
+
 export function createEshopAnalyticsApp(
   user: User,
   clients: ShopClients,
@@ -41,11 +48,7 @@ export function createEshopAnalyticsApp(
     fetcher: clients.fetcher,
     callerKey: user.id,
     datasets: {
-      route: (dataset, instanceId) => {
-        const query = new URLSearchParams({ dataset: dataset.id });
-        if (instanceId !== null) query.set("view", instanceId);
-        return `/analytics?${query.toString()}`;
-      },
+      route: (dataset, instanceId) => datasetRoute(dataset.id, instanceId),
     },
     store: {
       kind: "auto",
@@ -53,9 +56,9 @@ export function createEshopAnalyticsApp(
       namespace: `eshop-analytics:${user.id}`,
       fallback: "local",
     },
-    entities: [
-      bindEntity("eshop-ordering.order", {
-        route: (id) => `/orders/${encodeURIComponent(id)}`,
+    bindings: [
+      bind("eshop-ordering.sales", {
+        route: (instanceId) => datasetRoute("eshop-ordering.sales", instanceId),
         actions: actions([
           {
             id: "shipOrder",
@@ -70,8 +73,23 @@ export function createEshopAnalyticsApp(
           },
         ]),
       }),
+    ],
+    entities: [
+      bindEntity("eshop-ordering.order", {
+        renderChip: (id, ctx) =>
+          createElement(
+            "a",
+            { href: `/orders/${encodeURIComponent(id)}` },
+            ctx.label ?? id,
+          ),
+      }),
       bindEntity("eshop-catalog.product", {
-        route: (id) => `/admin?product=${encodeURIComponent(id)}`,
+        renderChip: (id, ctx) =>
+          createElement(
+            "a",
+            { href: `/admin?product=${encodeURIComponent(id)}` },
+            ctx.label ?? id,
+          ),
       }),
     ],
   });

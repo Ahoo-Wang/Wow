@@ -66,6 +66,13 @@ const REGION_LABEL = {
   hidden: 'label.columns.not-shown',
 } as const;
 
+/** Tracks a row control that must reclaim keyboard focus after moving regions. */
+export interface ColumnRowFocus {
+  arriving: { field: string; control: 'toggle' | 'pin' } | null;
+  clear(): void;
+  remember(field: string, control: 'toggle' | 'pin'): void;
+}
+
 /** What one area and one section inside it are both drawn from. */
 interface ListProps {
   region: ColumnRegion;
@@ -77,6 +84,7 @@ interface ListProps {
   reorderable: boolean;
   table: ColumnSettingsTable;
   released: ReleasedPins;
+  focus: ColumnRowFocus;
   onMove(field: string, toIndex: number): void;
   /** Cycles one column's pinning, and says what that did. */
   onPin(field: string): void;
@@ -138,6 +146,7 @@ function Section({
   reorderable,
   table,
   released,
+  focus,
   onMove,
   onPin,
   onWidth,
@@ -183,11 +192,20 @@ function Section({
             // A row that is only a summary is not in the column list, so
             // its checkbox writes the summary away and leaves the columns
             // exactly as they are (D17-9).
-            onToggle: () =>
-              row.summaryOnly
-                ? table.setSummary(row.field, null)
-                : table.setColumns(toggled(all, row)),
+            onToggle: () => {
+              if (row.summaryOnly) {
+                table.setSummary(row.field, null);
+                return;
+              }
+              focus.remember(row.field, 'toggle');
+              table.setColumns(toggled(all, row));
+            },
             onPin: () => onPin(row.field),
+            focusControl:
+              focus.arriving?.field === row.field
+                ? focus.arriving.control
+                : undefined,
+            onFocused: focus.clear,
             released: released.fields.has(row.field),
             onSummary: (fn: SummaryFunction | null) =>
               table.setSummary(row.field, fn),

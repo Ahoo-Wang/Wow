@@ -16,6 +16,7 @@ import {
   type AggregationGroup,
   type AggregationMetric,
   type AggregationQuery,
+  type DeletionState,
   type FieldSort,
   type FilterExpression,
   type HavingExpression,
@@ -47,8 +48,6 @@ import {
   buildFieldLookup,
   buildFilterValidationFeedback,
   foldDeletionFilter,
-  parseDeletionState,
-  parseModelTarget,
   validateFilterExpression,
 } from './descriptorValidation.js';
 import {
@@ -56,6 +55,7 @@ import {
   enrichClientError,
   formatBoundedList,
 } from './errorHints.js';
+import { isNonBlankString } from './fieldLookup.js';
 import { unreadAggregateArguments } from './readArguments.js';
 import { readOptions } from './readOptions.js';
 import {
@@ -63,6 +63,8 @@ import {
   REDACTED_VALUE,
   redactToolValue,
 } from './redact.js';
+import { hasOwnKey } from '../core/ownKeys.js';
+import { type ToolArgRule, validateToolArgs } from './schemaIssues.js';
 import {
   formatClientError,
   isAccessAllowed,
@@ -74,6 +76,45 @@ import {
   withUncheckedWarning,
 } from './serviceRegistry.js';
 import type { WowCatalogAccessSubject, WowModelTarget } from './types.js';
+
+const AGGREGATE_CLAMPED = new Set(['limit']);
+
+const AGGREGATE_TARGET_HINT =
+  'Call catalog_discover(action: "list") to get canonical { kind, context, name } target coordinates.';
+
+const AGGREGATE_ARG_RULES: Readonly<Record<string, ToolArgRule>> = {
+  target: { hint: AGGREGATE_TARGET_HINT },
+  deletion: {
+    code: 'validation_failed',
+    hint: 'Set "deletion" to "active", "deleted", or "all".',
+  },
+  filter: { code: 'validation_failed' },
+  elements: {
+    code: 'validation_failed',
+    hint: 'Pass elements as [{ "path": "<arrayField>", "filter"?: ... }] (allowed keys: path, filter).',
+  },
+  groupBy: {
+    code: 'validation_failed',
+    hint: 'Use lowercase kebab-case groupBy[].type ("terms", "histogram", "date-histogram", "date-part") with non-empty "alias".',
+  },
+  metrics: {
+    code: 'invalid_arguments',
+    hint: 'Provide at least one metric, e.g. [{ "type": "count", "alias": "count" }] or [{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }].',
+  },
+  'metrics.*': {
+    code: 'validation_failed',
+    hint: 'Provide valid metrics with lowercase kebab-case "type" and non-empty "alias".',
+  },
+  having: { code: 'validation_failed' },
+  sort: {
+    code: 'validation_failed',
+    hint: 'Pass sort as [{ field, direction: "asc" | "desc" }].',
+  },
+  limit: {
+    code: 'validation_failed',
+    hint: `Set "limit" to a positive integer (1..${HARD_AGGREGATE_LIMIT}).`,
+  },
+};
 
 /**
  * Builds the read-only `wow_aggregate` tool for ad-hoc aggregations with
@@ -102,31 +143,17 @@ export function createWowAggregateTool(
       const forbidden = rejectForbiddenArgs(args);
       if (forbidden) return toToolJsonValue(forbidden);
 
-      const targetParsed = parseModelTarget(args.target);
-      if (!targetParsed.ok) {
-        return toToolJsonValue(
-          toolError('invalid_arguments', targetParsed.message, {
-            hints: [
-              'Call catalog_discover(action: "list") to get canonical { kind, context, name } target coordinates.',
-            ],
-          }),
-        );
-      }
-      const target = targetParsed.target;
-
-      if (!Array.isArray(args.metrics) || args.metrics.length === 0) {
-        const usedAggregations = 'aggregations' in args;
+      if (
+        (!Array.isArray(args.metrics) || args.metrics.length === 0) &&
+        'aggregations' in args
+      ) {
         return toToolJsonValue(
           toolError(
             'invalid_arguments',
-            usedAggregations
-              ? 'wow_aggregate uses "metrics" (not "aggregations") as a non-empty array of V10 AggregationMetric definitions.'
-              : '"metrics" must be a non-empty array of V10 AggregationMetric definitions.',
+            'wow_aggregate uses "metrics" (not "aggregations") as a non-empty array of V10 AggregationMetric definitions.',
             {
               hints: [
-                usedAggregations
-                  ? 'Rename "aggregations" to "metrics", e.g. [{ "type": "count", "alias": "count" }] or [{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }].'
-                  : 'Provide at least one metric, e.g. [{ "type": "count", "alias": "count" }] or [{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }].',
+                'Rename "aggregations" to "metrics", e.g. [{ "type": "count", "alias": "count" }] or [{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }].',
               ],
             },
           ),
@@ -135,6 +162,44 @@ export function createWowAggregateTool(
 
       const unread = unreadAggregateArguments(args);
       if (unread) return toToolJsonValue(unread);
+
+      const argErr = validateToolArgs(args, WOW_AGGREGATE_PARAMETERS, {
+        // Pass over `service: null` and unknown keys carrying `null` (already
+        // admitted as no-ops by `unreadAggregateArguments`), while refusing
+        // `null` on every read argument of the schema before I/O.
+        passOverNull: key =>
+          key === 'service' ||
+          !hasOwnKey(
+            WOW_AGGREGATE_PARAMETERS.properties as ToolJsonObject,
+            key,
+          ),
+        ignoreUpperBound: AGGREGATE_CLAMPED,
+        rules: AGGREGATE_ARG_RULES,
+      });
+      if (argErr) return toToolJsonValue(argErr);
+
+      const rawTarget = args.target as {
+        readonly kind: WowModelTarget['kind'];
+        readonly context: string;
+        readonly name: string;
+      };
+      if (
+        !isNonBlankString(rawTarget.context) ||
+        !isNonBlankString(rawTarget.name)
+      ) {
+        return toToolJsonValue(
+          toolError(
+            'invalid_arguments',
+            'target.context and target.name must be non-empty strings.',
+            { hints: [AGGREGATE_TARGET_HINT] },
+          ),
+        );
+      }
+      const target = {
+        kind: rawTarget.kind,
+        context: rawTarget.context,
+        name: rawTarget.name,
+      };
 
       const serviceResolved = registry.resolve(
         typeof args.service === 'string' ? args.service : undefined,
@@ -182,15 +247,6 @@ export function createWowAggregateTool(
         const lookup = buildFieldLookup(descriptor);
         const confidential = confidentialPathsOf(descriptor);
 
-        const deletionParsed = parseDeletionState(args.deletion);
-        if (!deletionParsed.ok) {
-          return toToolJsonValue(
-            toolError('validation_failed', deletionParsed.issue, {
-              hints: ['Set "deletion" to "active", "deleted", or "all".'],
-            }),
-          );
-        }
-
         if (args.filter !== undefined) {
           const filterIssues = validateFilterExpression(
             args.filter,
@@ -217,27 +273,9 @@ export function createWowAggregateTool(
 
         const effectiveFilter = foldDeletionFilter(
           args.filter as FilterExpression | undefined,
-          deletionParsed.state,
+          args.deletion as DeletionState | undefined,
         );
 
-        if (
-          args.limit !== undefined &&
-          (typeof args.limit !== 'number' ||
-            !Number.isInteger(args.limit) ||
-            args.limit < 1)
-        ) {
-          return toToolJsonValue(
-            toolError(
-              'validation_failed',
-              `Invalid limit "${String(args.limit)}". Expected a positive integer >= 1.`,
-              {
-                hints: [
-                  `Set "limit" to a positive integer (1..${Math.min(HARD_AGGREGATE_LIMIT, descriptor.limits.aggregation.maxLimit)}).`,
-                ],
-              },
-            ),
-          );
-        }
         const maxAllowedLimit = Math.min(
           HARD_AGGREGATE_LIMIT,
           descriptor.limits.aggregation.maxLimit,
@@ -252,7 +290,7 @@ export function createWowAggregateTool(
         const inputValidation = validateAggregationInputs(
           args.elements,
           args.groupBy,
-          args.metrics,
+          args.metrics as readonly unknown[],
           args.having,
           args.sort,
         );
