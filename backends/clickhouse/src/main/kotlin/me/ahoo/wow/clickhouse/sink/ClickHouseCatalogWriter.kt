@@ -16,6 +16,8 @@ package me.ahoo.wow.clickhouse.sink
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.clickhouse.ClickHouseFailures
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration
 
 /**
  * Unsettled `wow_catalog` description state for a sink: the [database] and [tables] that currently lack an up-to-date
@@ -51,12 +53,27 @@ internal class ClickHouseCatalogWriter(
     private val statements: ClickHouseStatements,
     catalogProvider: () -> List<CatalogEntry>,
     private val instanceId: String,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val catalogRefreshEvery: Duration = ClickHouseSink.DEFAULT_CATALOG_REFRESH,
 ) {
     private val catalog by lazy(catalogProvider)
+    private val catalogSeq = AtomicLong(0L)
 
     /** The `wow_catalog` rows appended last; null before the first successful write. */
     @Volatile
     private var described: String? = null
+
+    /** When [described] was last appended to `wow_catalog`, by [clock]; null before the first insert. */
+    @Volatile
+    private var describedAt: Long? = null
+
+    /** When a periodic `wow_catalog` refresh was last attempted after a prior success, to back off failed refreshes. */
+    @Volatile
+    private var catalogAttemptedAt: Long? = null
+
+    /** Whether a periodic refresh insert failed and is still pending background retry. */
+    @Volatile
+    private var refreshPending = false
 
     /** Current unsettled catalog write issue, or null when settled. */
     @Volatile
@@ -70,68 +87,109 @@ internal class ClickHouseCatalogWriter(
     /** Keys of `ALTER TABLE` warnings already logged during `addMissingColumns()`, cleared on success. */
     private val loggedAlters = HashSet<Triple<String, String, Int?>>()
 
+    /** Whether a previously appended catalog row is due for periodic `written_at` refresh. */
+    fun refreshDue(): Boolean {
+        val last = describedAt ?: return false
+        val latest = maxOf(last, catalogAttemptedAt ?: last)
+        return clock() - latest >= catalogRefreshEvery.inWholeMilliseconds
+    }
+
     /**
      * Appends the [catalog] entries of the tables, with their uuids, when they differ from the ones appended last (a
-     * view replaced has another uuid). A failure is logged and recorded in [issue] without failing the Sink's writes.
+     * view replaced has another uuid) or once [catalogRefreshEvery] has passed since the last append so running nodes
+     * refresh their `written_at`. A failure is logged and recorded in [issue] without failing the Sink's writes.
      *
      * Returns `true` when every table is described (or `wow_catalog` does not exist in the database), `false` when at
      * least one table's row could not be written and background retries should continue.
      */
-    suspend fun describe(): Boolean {
+    suspend fun describe(retryRefresh: Boolean = false): Boolean {
         if (catalog.isEmpty()) {
-            issue = null
-            lastWarningKey = null
-            loggedAlters.clear()
+            clearIssues()
             return true
         }
-        val rows = ArrayList<String>(catalog.size)
-        val missingUuids = ArrayList<String>()
-        try {
-            for (entry in catalog) {
-                val uuid = statements.uuid(schema.database, entry.table)
-                if (uuid == null) {
-                    missingUuids += entry.table
-                } else {
-                    rows += ClickHouseCatalog.rowOf(schema.database, entry, uuid)
-                }
-            }
-            val text = rows.joinToString(separator = "\n", postfix = "\n")
-            if (rows.isNotEmpty() && text != described) {
-                statements.insert(
-                    schema.qualified(ClickHouseCatalog.TABLE),
-                    text.toByteArray(Charsets.UTF_8),
-                    // Of this instance: a replicated table drops a repeated token's rows whichever account sends them.
-                    "catalog:$instanceId:" + ClickHouseCatalog.sha256(text),
-                )
-                described = text
-            }
+        return try {
+            val (rows, missingUuids) = collectRows()
+            insertIfNeeded(rows, retryRefresh)
             if (missingUuids.isNotEmpty()) {
                 recordMissingUuids(missingUuids)
                 return false
             }
-            issue = null
-            lastWarningKey = null
-            loggedAlters.clear()
-            return true
+            clearIssues()
+            true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
             @Suppress("TooGenericExceptionCaught") // The catalog never fails the Sink's writes.
             failure: Exception,
         ) {
-            if (ClickHouseFailures.codeOf(failure) == ClickHouseFailures.UNKNOWN_TABLE_CODE) {
-                warnOnce(UNKNOWN_TABLE_WARNING) {
-                    logger.warn(failure) {
-                        "The wow_catalog rows of ${schema.type} in ${schema.database} were not written: " +
-                            "${schema.database}.${ClickHouseCatalog.TABLE} does not exist."
-                    }
-                }
-                issue = null
-                return true
-            }
-            recordFailure(failure)
-            return false
+            handleDescribeFailure(failure)
         }
+    }
+
+    private fun clearIssues() {
+        issue = null
+        refreshPending = false
+        lastWarningKey = null
+        loggedAlters.clear()
+    }
+
+    private suspend fun collectRows(): Pair<List<String>, List<String>> {
+        val rows = ArrayList<String>(catalog.size)
+        val missingUuids = ArrayList<String>()
+        for (entry in catalog) {
+            val uuid = statements.uuid(schema.database, entry.table)
+            if (uuid == null) {
+                missingUuids += entry.table
+            } else {
+                rows += ClickHouseCatalog.rowOf(schema.database, entry, uuid)
+            }
+        }
+        return rows to missingUuids
+    }
+
+    private suspend fun insertIfNeeded(rows: List<String>, retryRefresh: Boolean) {
+        if (rows.isEmpty()) {
+            return
+        }
+        val text = rows.joinToString(separator = "\n", postfix = "\n")
+        val shouldInsert = text != described || refreshDue() || (retryRefresh && refreshPending)
+        if (!shouldInsert) {
+            return
+        }
+        val seq = catalogSeq.incrementAndGet()
+        statements.insert(
+            schema.qualified(ClickHouseCatalog.TABLE),
+            text.toByteArray(Charsets.UTF_8),
+            // Per-instance and per-refresh: a replicated table drops a repeated token's rows whichever account sends them.
+            "catalog:$instanceId:$seq:" + ClickHouseCatalog.sha256(text),
+        )
+        described = text
+        describedAt = clock()
+        catalogAttemptedAt = describedAt
+        refreshPending = false
+    }
+
+    private suspend fun handleDescribeFailure(failure: Exception): Boolean {
+        if (ClickHouseFailures.codeOf(failure) == ClickHouseFailures.UNKNOWN_TABLE_CODE) {
+            warnOnce(UNKNOWN_TABLE_WARNING) {
+                logger.warn(failure) {
+                    "The wow_catalog rows of ${schema.type} in ${schema.database} were not written: " +
+                        "${schema.database}.${ClickHouseCatalog.TABLE} does not exist."
+                }
+            }
+            if (describedAt != null) {
+                catalogAttemptedAt = clock()
+            }
+            refreshPending = false
+            issue = null
+            return true
+        }
+        if (describedAt != null) {
+            catalogAttemptedAt = clock()
+            refreshPending = true
+        }
+        recordFailure(failure)
+        return false
     }
 
     /** Health details for [issue], or empty when settled. */

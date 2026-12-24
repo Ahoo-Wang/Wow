@@ -80,13 +80,14 @@ class ClickHouseSinkProvider : SinkProvider {
                 ?.let { config.resources.resource(it, null, config.key) }
             val processor = processorOf(config)
             val sinks = ClickHouseSinks(ClientStatements(client.client), manifest, options(config), governed)
+            sinks.startCatalogRefresh()
             object : StreamSinks {
                 override val processor: String = processor
 
                 override fun sinkOf(context: String, aggregate: String): Sink = sinks.sinkOf(context, aggregate)
 
                 override fun close() {
-                    client.close()
+                    Closing.inReverse(listOf(client, sinks))
                 }
 
                 override fun toString(): String = "ClickHouseSinks(${options(config).database})"

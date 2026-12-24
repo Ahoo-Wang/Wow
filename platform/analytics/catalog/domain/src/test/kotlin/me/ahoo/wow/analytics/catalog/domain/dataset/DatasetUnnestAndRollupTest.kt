@@ -106,6 +106,7 @@ class DatasetUnnestAndRollupTest {
                     "state.items.recipientPhone",
                     "state.items.secretNote",
                 ) + extraPaths,
+                describedColumns = cols,
             ),
         )
     }
@@ -149,6 +150,7 @@ class DatasetUnnestAndRollupTest {
                 tenantColumn = "tenant_id",
                 sensitivity = claimed,
                 claimed = claimed,
+                describedColumns = cols,
             ),
         )
     }

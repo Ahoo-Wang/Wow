@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `event_revisions` Map(String, UInt32),
     `fingerprint` String,
     `columns_hash` String,
+    `columns` Array(Tuple(name String, type String)),
     `access` LowCardinality(String),
     `declared_paths` Array(String),
     `access_attributes` Array(Tuple(name String, type String, multiple Bool)),
@@ -532,7 +533,7 @@ Wow 9.x 的 BI 同步还会创建一张命令表 `<ctx>_<agg>_command`，由命�
 
 ## wow_catalog {#wow-catalog}
 
-Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，内容来自 Manifest 而不是表名：表及其角色（`state_events`、`state`、`events`、`state_flat`），它所属的服务、上下文和聚合，聚合的归属以及租户、所有者和空间所在的列，按路径列出的敏感值和引用（敏感值中包括调度的命令，整体列出：`_events` 的 `body.command`、`_state_events` 的 `events.body.command`，因为任何命令都可能被调度），它的事件的修订号，该聚合的访问策略是否决定它的行（`access`：按服务的访问策略为 `policy` 或 `default`；只有 `default` 读作不受策略约束，其他任何值都读作受策略约束），以及状态和事件的 schema 在它的 JSON 文档列内声明的子路径（`declared_paths`，类型化映射的值用 `{key}` 表示；开放对象不声明其下的子路径）。分析工具和分析目录读取它，以了解一张表保存什么、怎样限定范围和脱敏；聚合有策略的表，分析目录的数据集按该策略读取（[数据集](../data/datasets#define-a-dataset)）；它们不绑定 Wow 表文档列中 `declared_paths` 未声明的子路径。写入它失败只记日志，从不让 Sink 失败；同时 Sink 在后台按退避重试直到每张表都登记完成，并将 `sinks` 健康组件报告为 `DEGRADED`（从不 `DOWN`），写明未登记的表以及 `wow_catalog` 缺少的列或失败的异常类名（[健康](./observability#health)）。在 `ddl: validate` 或 `none` 下若 `wow_catalog` 缺少列，警告日志会给出补列的 `ALTER TABLE` 语句；补齐后后台重试会立即写出登记行，无需等待新的提交。没有 `wow_catalog` 表的数据库（`UNKNOWN_TABLE`）保持 `UP`，不再重试。
+Sink 为它保存的每张表，在数据库的 `wow_catalog` 中追加一行，内容来自 Manifest 而不是表名：表及其角色（`state_events`、`state`、`events`、`state_flat`），它所属的服务、上下文和聚合，聚合的归属以及租户、所有者和空间所在的列，按路径列出的敏感值和引用（敏感值中包括调度的命令，整体列出：`_events` 的 `body.command`、`_state_events` 的 `events.body.command`，因为任何命令都可能被调度），它的事件的修订号，表期望的列及其 ClickHouse 类型（`columns`），该聚合的访问策略是否决定它的行（`access`：按服务的访问策略为 `policy` 或 `default`；只有 `default` 读作不受策略约束，其他任何值都读作受策略约束），以及状态和事件的 schema 在它的 JSON 文档列内声明的子路径（`declared_paths`，类型化映射的值用 `{key}` 表示；开放对象不声明其下的子路径）。分析工具和分析目录读取它，以了解一张表保存什么、怎样限定范围和脱敏；当受信任写入者的行所列的每一列都在表中以相同类型存在（顺序不限；未列出任何列的行会被拒绝）时，分析目录采纳这一行，数据集只绑定被采纳行所列的列以及文档列中 `declared_paths` 声明的子路径，聚合有策略的表按该策略读取（[数据集](../data/datasets#define-a-dataset)），已被取代的旧版本行迟写时不会恢复不同的访问规则，直到运行中的节点达成一致。运行中的 Sink 会定期刷新 `wow_catalog` 中的行，以保持活跃节点的 `written_at` 最新。写入它失败只记日志，从不让 Sink 失败；同时 Sink 在后台按退避重试直到每张表都登记完成，并将 `sinks` 健康组件报告为 `DEGRADED`（从不 `DOWN`），写明未登记的表以及 `wow_catalog` 缺少的列或失败的异常类名（[健康](./observability#health)）。在 `ddl: validate` 或 `none` 下若 `wow_catalog` 缺少列，警告日志会给出补列的 `ALTER TABLE` 语句；补齐后后台重试会立即写出登记行，无需等待新的提交。没有 `wow_catalog` 表的数据库（`UNKNOWN_TABLE`）保持 `UP`，不再重试。
 
 **其 Sink 为分析目录供数的节点要运行查询引擎。** 只有带查询引擎的节点才知道服务的访问策略：没有它的节点，其 Sink 会让 `access` 留空，读作受策略约束，因此只由这类节点写入的表，分析目录的任何数据集都不读取。有了查询引擎，这一行就会写明 `default` 或 `policy`。
 

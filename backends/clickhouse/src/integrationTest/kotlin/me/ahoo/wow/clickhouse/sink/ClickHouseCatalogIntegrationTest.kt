@@ -53,6 +53,7 @@ class ClickHouseCatalogIntegrationTest {
         sinks().sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
         val rows = client.queryAll(
             "SELECT `table`, toString(table_uuid) AS uuid, role, context, aggregate, writer, columns_hash, " +
+                "arrayStringConcat(arrayMap(c -> concat(c.name, ':', c.type), `columns`), ',') AS column_specs, " +
                 "currentUser() AS me FROM $database.wow_catalog FINAL ORDER BY `table`",
         )
         rows.map { it.getString("table") }.assert().containsExactly(
@@ -64,12 +65,15 @@ class ClickHouseCatalogIntegrationTest {
         val statements = ClientStatements(client)
         rows.forEach { row ->
             val table = row.getString("table")
+            val tableColumns = statements.columns(database, table)
             row.getString("uuid").assert().isEqualTo(statements.uuid(database, table))
             row.getString("writer").assert().isEqualTo(row.getString("me"))
             row.getString("context").assert().isEqualTo("crm")
             row.getString("aggregate").assert().isEqualTo("member")
             row.getString("columns_hash").assert().describedAs(table)
-                .isEqualTo(ClickHouseCatalog.columnsHash(statements.columns(database, table)))
+                .isEqualTo(ClickHouseCatalog.columnsHash(tableColumns))
+            row.getString("column_specs").assert().describedAs(table)
+                .isEqualTo(tableColumns.joinToString(",") { "${it.name}:${it.type}" })
         }
         val sensitive = client.queryAll(
             "SELECT s.path AS path, s.level AS level, s.mask AS mask FROM $database.wow_catalog FINAL " +

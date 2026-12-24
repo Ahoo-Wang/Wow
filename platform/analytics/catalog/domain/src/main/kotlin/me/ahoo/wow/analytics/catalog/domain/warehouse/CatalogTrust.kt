@@ -13,8 +13,14 @@
 
 package me.ahoo.wow.analytics.catalog.domain.warehouse
 
+import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import java.security.MessageDigest
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /**
  * Which warehouse accounts the catalog trusts to describe the tables of which contexts
@@ -40,49 +46,125 @@ fun interface TrustedWriters {
 }
 
 /**
+ * The row-level access rule of a `wow_catalog` row or adopted [WowEnrichment]: two rows agree on row access when their
+ * `access`, policy mode, digest, canonical rule, and (when governed) access attributes match.
+ */
+internal data class AccessRuleSignature(
+    val access: String,
+    val mode: String,
+    val digest: String,
+    val rule: String,
+    val attributes: List<SourceAccessAttribute>,
+) {
+    companion object {
+        fun of(row: CatalogRow): AccessRuleSignature = AccessRuleSignature(
+            access = row.access,
+            mode = row.accessPolicyMode,
+            digest = row.accessPolicyDigest,
+            rule = row.accessPolicyRule,
+            attributes = if (row.access == CatalogTrust.DEFAULT_ACCESS) emptyList() else row.accessAttributes,
+        )
+
+        fun of(enrichment: WowEnrichment): AccessRuleSignature = AccessRuleSignature(
+            access = enrichment.access,
+            mode = enrichment.accessPolicyMode,
+            digest = enrichment.accessPolicyDigest,
+            rule = enrichment.accessPolicyRule,
+            attributes = if (enrichment.access == CatalogTrust.DEFAULT_ACCESS) emptyList() else enrichment.accessAttributes,
+        )
+    }
+}
+
+/**
  * The trust rules of `wow_catalog`: a row is adopted only when every rule holds:
  *
  * 1. its `writer` is a [TrustedWriters] account, trusted for the row's context;
  * 2. its `table_uuid` is the table's current uuid, so a row of a table dropped and created again is not taken;
- * 3. its `columns_hash` is [columnsHash] of the table's current columns, so the table is the one the Sink describes.
+ * 3. its `columns` list is non-empty and every `(name, type)` it lists is present in the table's current columns with
+ *    the same type, in any order, so extra columns on the table (retained columns of a removed property, rolled-back
+ *    columns, or operator-added columns) do not block adoption while datasets are restricted to the listed columns.
  *
- * Of the rows that pass, the one written last is adopted: during a rolling upgrade several rows of one table stand side
- * by side, and the one that matches the physical columns wins. Without one, the reasons each row was refused.
+ * Of the rows that pass, the one written last is the candidate to adopt, while all passing rows and any refused rows
+ * from trusted writers of the same table are returned so the source can enforce monotonic access-policy rules and
+ * tighten sensitivity marks from newer refused rows.
  */
 object CatalogTrust {
+    /** A trusted writer's row of the current table that failed column validation, paired with its refusal [reason]. */
+    data class RefusedRow(val row: CatalogRow, val reason: String)
+
     /** What the rules made of a table's rows. */
     sealed interface Verdict {
-        /** [row] is adopted. */
-        data class Trusted(val row: CatalogRow) : Verdict
+        /**
+         * [row] is the latest matching row; [trusted] are all matching rows of the table; [refusedTrusted] are any
+         * rows from trusted writers of this table that failed column validation.
+         */
+        data class Trusted(
+            val row: CatalogRow,
+            val trusted: List<CatalogRow> = listOf(row),
+            val refusedTrusted: List<RefusedRow> = emptyList(),
+        ) : Verdict
 
-        /** No row passed, for [reasons]. */
-        data class Refused(val reasons: List<String>) : Verdict
+        /**
+         * No row passed, for [reasons]; [refusedTrusted] are any rows from trusted writers of this table that failed
+         * column validation.
+         */
+        data class Refused(
+            val reasons: List<String>,
+            val refusedTrusted: List<RefusedRow> = emptyList(),
+        ) : Verdict
 
         /** The table has no row. */
         data object None : Verdict
     }
+
+    /** Deterministic ordering of matching rows: latest `writtenAt`, preferring policy over default/empty, then fingerprint. */
+    internal val ROW_ORDER: Comparator<CatalogRow> = compareBy(
+        { it.writtenAt },
+        { it.access != DEFAULT_ACCESS },
+        { it.access.isNotEmpty() },
+        { it.fingerprint },
+    )
 
     fun evaluate(table: WarehouseTable, rows: List<CatalogRow>, writers: TrustedWriters): Verdict {
         val own = rows.filter { it.database == table.database && it.table == table.name }
         if (own.isEmpty()) {
             return Verdict.None
         }
-        val hash = columnsHash(table.columns)
+        val actual = table.columns.associate { it.name to it.type }
         val reasons = mutableListOf<String>()
+        val refusedTrusted = mutableListOf<RefusedRow>()
         val trusted = own.filter { row ->
+            val trustedWriter = writers.trusts(row.writer, row.context)
+            val sameTable = row.tableUuid == table.uuid
             val problem = when {
-                !writers.trusts(row.writer, row.context) ->
-                    "the writer ${row.writer} is not trusted for ${row.context}"
-                row.tableUuid != table.uuid -> "the row is of the table ${row.tableUuid}, not ${table.uuid}"
-                row.columnsHash != hash -> "the row expects other columns than the table has"
+                !trustedWriter -> "the writer ${row.writer} is not trusted for ${row.context}"
+                !sameTable -> "the row is of the table ${row.tableUuid}, not ${table.uuid}"
+                row.columns.isEmpty() -> "the row lists no columns"
+                !matchesColumns(row, actual) -> "the row expects other columns than the table has"
                 else -> null
             }
-            problem?.let { reasons += "${row.fingerprint.take(FINGERPRINT_PREFIX)}: $it" }
+            if (problem != null) {
+                val formatted = "${row.fingerprint.take(FINGERPRINT_PREFIX)}: $problem"
+                reasons += formatted
+                if (trustedWriter && sameTable) {
+                    refusedTrusted += RefusedRow(row, formatted)
+                }
+            }
             problem == null
         }
-        val adopted = trusted.maxByOrNull { it.writtenAt } ?: return Verdict.Refused(reasons.distinct().sorted())
-        return Verdict.Trusted(adopted)
+        val adopted = trusted.maxWithOrNull(ROW_ORDER)
+            ?: return Verdict.Refused(reasons.distinct().sorted(), refusedTrusted)
+        return Verdict.Trusted(adopted, trusted, refusedTrusted)
     }
+
+    /** Whether every column in [row] is present in [actual] with its exact ClickHouse type, in any order. */
+    private fun matchesColumns(row: CatalogRow, actual: Map<String, String>): Boolean =
+        row.columns.isNotEmpty() && row.columns.all { actual[it.name] == it.type }
+
+    /** Describes an access-rule disagreement between a trusted row [row] and the adopted row of [context].[aggregate]. */
+    internal fun accessRuleConflict(row: CatalogRow, context: String, aggregate: String): String =
+        "The wow_catalog row of ${row.writer} (${row.fingerprint.take(FINGERPRINT_PREFIX)}) declares a different " +
+            "access policy for $context.$aggregate than the adopted row of ${row.database}.${row.table}."
 
     /**
      * What the [rows] of [database]'s [table], whose uuid is [uuid], say of an access policy, whoever wrote them: why an
@@ -93,9 +175,11 @@ object CatalogTrust {
      * claim. A row that does not say whether a policy decides the rows is read as a policy's, unless the same writer has
      * one that says: a node without a query engine knows less, not otherwise.
      *
-     * With [since], when the row the catalog adopted was written, only a writer that wrote no earlier counts: the adopted
-     * row says the default rule, and was the later word. While that row still describes the table ([adopted]), a row that
-     * does not say is no word against it; once it does not, such a row keeps what its writer said before in force.
+     * With [since], when the row the catalog adopted was last written, only a writer whose latest row is within
+     * [LIVENESS_WINDOW] of [since] (or newer) counts: the adopted row says the default rule, and a stale writer's row
+     * ages out once the running service's refreshes move past the window. While that row still describes the table
+     * ([adopted]), a row that does not say is no word against it; once it does not, such a row keeps what its writer
+     * said before in force.
      */
     fun governedBy(
         database: String,
@@ -112,7 +196,7 @@ object CatalogTrust {
                 val heard = if (adopted) says else current
                 (if (adopted) says else says.ifEmpty { current })
                     .maxWithOrNull(compareBy({ it.writtenAt }, { it.access != DEFAULT_ACCESS }))
-                    ?.takeIf { since == null || heard.maxOf(CatalogRow::writtenAt) >= since }
+                    ?.takeIf { since == null || isWithinLivenessWindow(heard.maxOf(CatalogRow::writtenAt), since) }
             }
             .filter { it.access != DEFAULT_ACCESS }
             .map { row ->
@@ -123,8 +207,29 @@ object CatalogTrust {
             }.sorted()
 
     /**
-     * The digest of [columns] a `wow_catalog` row's `columns_hash` is compared with: SHA-256, in lower-case hex, of
-     * each column's `<name> <type>` as `system.columns` reads them, in order, one per line (as the Sink computes it).
+     * Whether [writtenAt] is within [LIVENESS_WINDOW] of (or newer than) [referenceAt]. Unparseable timestamps fall
+     * back to lexicographic comparison (`writtenAt >= referenceAt`).
+     */
+    internal fun isWithinLivenessWindow(writtenAt: String, referenceAt: String): Boolean {
+        val refInstant = parseWrittenAt(referenceAt)
+        val rowInstant = if (refInstant != null) parseWrittenAt(writtenAt) else null
+        return if (refInstant != null && rowInstant != null) {
+            !Duration.between(rowInstant, refInstant).minus(LIVENESS_WINDOW).isPositive
+        } else {
+            writtenAt >= referenceAt
+        }
+    }
+
+    internal fun parseWrittenAt(value: String): Instant? =
+        value.takeIf { it.isNotBlank() }?.let { text ->
+            runCatching { WRITTEN_AT_FORMAT.parse(text, Instant::from) }
+                .recoverCatching { Instant.parse(text) }
+                .getOrNull()
+        }
+
+    /**
+     * The digest of [columns] computed as SHA-256, in lower-case hex, of each column's `<name> <type>` in order, one
+     * per line (as the Sink computes it).
      */
     fun columnsHash(columns: List<SourceColumn>): String =
         MessageDigest.getInstance("SHA-256")
@@ -133,6 +238,12 @@ object CatalogTrust {
 
     /** Whether [uuid] is one table's: a database that gives its tables none has the same zeros for each. */
     private fun isTableUuid(uuid: String): Boolean = uuid.any { it != '0' && it != '-' }
+
+    /** Rows within three 15-minute sink refresh intervals of the reference timestamp count as live. */
+    internal val LIVENESS_WINDOW: Duration = Duration.ofMinutes(45)
+
+    private val WRITTEN_AT_FORMAT: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss[.SSS]").withZone(ZoneOffset.UTC)
 
     private const val FINGERPRINT_PREFIX = 12
 

@@ -52,10 +52,10 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 
 ### Wow 对表的说明写进 `wow_catalog`，不写在注释里
 
-分析目录以数仓元数据为准，每张表只有一个来源。聚合归属、作用域列与敏感路径由 Sink 追加一行并带表 uuid 与列哈希；采纳规则见[宽表的来源](11-datasets-and-platform.md#宽表从定义到页面)。写入者由 ClickHouse 填并在排序键里，边界在 `INSERT` 权限。写失败不挡提交，告警一次、后台退避重试并在 `sinks` 报 `DEGRADED`（无此表仍 `UP`）。
+分析目录以数仓元数据为准，一物理表一来源。表的归属、作用域与敏感路径由 Sink 追加并带表 uuid 与期望列清单（`columns`），采纳与可读列规则见[宽表的来源](11-datasets-and-platform.md#宽表从定义到页面)。写入者由 ClickHouse 填并入排序键，边界在 `INSERT` 权限。Sink 定期刷新保持 `written_at` 最新；写失败不挡数据，告警一次、后台重试并在 `sinks` 报 `DEGRADED`（无此表仍 `UP`）。
 
-- 没取：写在表与列的注释里，别的账号能改、看不出谁写的、重建视图就没了、`ddl: none` 时写不了；由各服务发命令登记，同一张表多一个入口，能绕过 `@Sensitive`，还是得读元数据来核对
-- 守住：`CatalogTrustTest` `ClickHouseCatalogIntegrationTest`
+- 没取：写注释（可被改且重建丢失、`ddl: none` 不可写）；各服务发命令登记；整表全列哈希严格匹配（运维加列失配）；不记列清单（难定可读列）
+- 守住：`CatalogTrustTest` `SourceCatalogColumnTrustSpec` `ClickHouseCatalogIntegrationTest`
 - 来历：D241、D639
 
 ### ClickHouse 数据集只接受名单里的资源设置

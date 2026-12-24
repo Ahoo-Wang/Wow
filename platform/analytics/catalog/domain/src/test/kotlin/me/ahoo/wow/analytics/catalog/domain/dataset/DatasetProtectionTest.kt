@@ -93,6 +93,7 @@ class DatasetProtectionTest {
                 sensitivity = claimed,
                 claimed = claimed,
                 declaredPaths = declaredPaths,
+                describedColumns = columns,
             ),
         )
     }

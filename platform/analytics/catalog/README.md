@@ -23,7 +23,7 @@ has an access policy is read under that policy, by its access columns, which the
 carries those of every row a group adds up, and shows what the group comes to only to a caller who may read each. A definition that
 reads one whose `wow_catalog` row lists no access attributes, whose columns lack them, or whose row does not say whether
 a policy decides its rows, is refused and a published one stops serving. So does one
-whose adopted row says it has none, while a row written no earlier says a policy decides the rows, whoever wrote it, or,
+whose adopted row says it has none, while a row within the liveness window of the adopted row's latest write says a policy decides the rows, whoever wrote it, or,
 once no trusted row describes the table, does not say. A column whose source
 declares it a reference (or a Wow table's `aggregate_id`) is declared `REFERENCE` to that aggregate, so a row's action
 goes to the service that owns it. A retired dataset's views are
