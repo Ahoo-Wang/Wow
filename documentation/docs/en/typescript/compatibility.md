@@ -297,7 +297,6 @@ The list is generated from the packages' sources, with the entry each is importe
 | `useStreamQuery` | function | `@ahoo-wang/wow-react` |
 | `UseStreamQueryOptions` | interface | `@ahoo-wang/wow-react` |
 | `UseStreamQueryReturn` | interface | `@ahoo-wang/wow-react` |
-| `DefinitionNarrowing.withheld` | property | `@ahoo-wang/wow-view-engine` |
 | `ActionRefusal` | interface | `@ahoo-wang/wow-view-engine` |
 | `ActionRow` | type | `@ahoo-wang/wow-view-engine` |
 | `AnalysisLimitBounds` | interface | `@ahoo-wang/wow-view-engine` |
@@ -329,6 +328,7 @@ The list is generated from the packages' sources, with the entry each is importe
 | `DefineViewOptions` | interface | `@ahoo-wang/wow-view-engine` |
 | `DefineViewSpec` | interface | `@ahoo-wang/wow-view-engine` |
 | `DefinitionLookup` | type | `@ahoo-wang/wow-view-engine` |
+| `DefinitionNarrowing.withheld` | property | `@ahoo-wang/wow-view-engine` |
 | `DrillContext` | interface | `@ahoo-wang/wow-view-engine` |
 | `Dropped` | interface | `@ahoo-wang/wow-view-engine` |
 | `emptyPreferences` | function | `@ahoo-wang/wow-view-engine` |
@@ -561,7 +561,6 @@ The list is generated from the packages' sources, with the entry each is importe
 | `DateTimeFilterValue` | type | `@ahoo-wang/wow-view-engine/spi` |
 | `definitionInForce` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `definitionOnceDescribed` | function | `@ahoo-wang/wow-view-engine/spi` |
-| `definitionsReadBy` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `describeFilter` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `DescribeFilterOptions` | interface | `@ahoo-wang/wow-view-engine/spi` |
 | `drawnResultIssues` | function | `@ahoo-wang/wow-view-engine/spi` |

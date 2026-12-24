@@ -16,7 +16,10 @@
  * every tool, of a view nobody has opened too.
  */
 
-import { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationGroupType,
+  type FieldDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 import {
   MemoryViewStore,
   ViewEngine,
@@ -25,6 +28,7 @@ import {
   type RecordViewRuntime,
   type RuntimeEnvironment,
 } from '@ahoo-wang/wow-view-engine';
+import { definitionInForce } from '@ahoo-wang/wow-view-engine/spi';
 import { describe, expect, it, vi } from 'vitest';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import {
@@ -488,6 +492,91 @@ describe('a field only the source marks, beside a board', () => {
       }),
     ).toMatchObject({ ok: true });
   });
+});
+
+describe('a board open while its source describes itself anew', () => {
+  const PANELS = {
+    'refers to': { instanceId: 'system:orders:all' },
+    owns: { owned: { definitionId: 'orders', config: byBuyer } },
+  };
+  type Panel = keyof typeof PANELS;
+  const customer = (more = {}) =>
+    describedField('customer', { ...more, aliases: ['buyer'] });
+
+  /** Such a board, whose filter `who` holds Ada over a panel's `buyer`. */
+  async function anew(panel: Panel, buyer: FieldDescriptor) {
+    const said = (version: string, field: FieldDescriptor) => {
+      const base = ordersDescriptor({ version });
+      const others = [
+        describedField('place'),
+        describedField('place.phone', pii),
+      ];
+      return read({ ...base, fields: [...base.fields, field, ...others] });
+    };
+    const describe = vi
+      .fn()
+      .mockResolvedValue(said('1', describedField('buyer')));
+    const { environment, advance } = testEnvironment();
+    const { engine } = closed({
+      describe,
+      environment,
+      board: {
+        fields: [
+          { name: 'who', label: 'Who', kind: 'enum' },
+        ] as DashboardViewConfig['fields'],
+        panels: [
+          {
+            id: 'p0',
+            kind: 'view',
+            ...PANELS[panel],
+            bindings: [{ dashboardField: 'who', panelField: 'buyer' }],
+            layout: { x: 0, y: 0, w: 6, h: 4 },
+          },
+        ] as DashboardViewConfig['panels'],
+      },
+    });
+    const open = async () => {
+      const board = await engine.open('system:board:main');
+      if (board.kind !== 'dashboard') throw new Error('expected dashboard');
+      board.setFilterValue('who', ['A']);
+      const call = toolsOver(engine, board);
+      return {
+        board,
+        control: (args: ToolJsonObject) => call('dashboard_control', args),
+        who: async () =>
+          ((await call('view_inspect')).filters as ToolJsonObject[])[0],
+      };
+    };
+    const opened = await open();
+    describe.mockResolvedValue(said('2', buyer));
+    // As long as a descriptor is held before it is asked for again.
+    advance(5 * 60 * 1000);
+    opened.board.refresh();
+    await expect
+      .poll(() => definitionInForce(engine, 'orders'))
+      .toMatchObject({ narrowing: { version: '2' } });
+    return { ...opened, open };
+  }
+
+  it('is judged by the name it read of a field in a view it refers to', async () => {
+    const { who, control } = await anew('refers to', customer());
+    expect(await who()).toMatchObject({ value: ['A'] });
+    expect(await who()).not.toHaveProperty('withheld');
+    expect(
+      await control({ action: 'remove_panel', panelId: 'p0' }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it.each(Object.keys(PANELS) as Panel[])(
+    'is judged by the new description once it is loaded again, for a panel it %s',
+    async panel => {
+      const { open } = await anew(panel, customer(pii));
+      expect(await (await open()).who()).toMatchObject({
+        value: REDACTED_VALUE,
+        withheld: 'is wired to a sensitive field',
+      });
+    },
+  );
 });
 
 describe('a mask shown for what only the source marks', () => {

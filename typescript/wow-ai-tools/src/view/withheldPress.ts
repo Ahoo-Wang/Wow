@@ -33,7 +33,7 @@ import { hidesFilter, withheldOnPanel } from './withheldBoard.js';
 interface PanelGroup {
   readonly alias: string;
   readonly withheld: boolean;
-  /** Whether it groups by the field at `path`, by any name that field has had. */
+  /** Whether it groups by the field at `path`, by its name now or as declared. */
   readonly reads: (path: string) => boolean;
 }
 

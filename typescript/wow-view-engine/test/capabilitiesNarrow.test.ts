@@ -105,7 +105,7 @@ describe('narrowing a definition to a descriptor', () => {
   });
 });
 
-describe('what the source marks as withheld and the definition does not name', () => {
+describe('what the source marks as withheld and no field of the definition is', () => {
   it('is carried by each of its names, whatever the field it lies in', () => {
     const pii = { sensitivity: { level: 'pii', comparable: true } } as const;
     const base = ordersDescriptor();
@@ -120,6 +120,8 @@ describe('what the source marks as withheld and the definition does not name', (
             kind: 'array',
             elements: [{ name: 'serial', label: 'Serial', kind: 'string' }],
           },
+          // Named at the root, where the source has it in the list.
+          { name: 'lines.phone', label: 'Phone', kind: 'string' },
         ],
       }),
       {
@@ -129,12 +131,14 @@ describe('what the source marks as withheld and the definition does not name', (
           describedField('customer', { ...pii, aliases: ['buyer'] }),
           describedField('lines'),
           describedField('lines.serial', { ...pii, scope: 'lines' }),
+          describedField('lines.phone', { ...pii, scope: 'lines' }),
           describedField('place.hall'),
           describedField('place.phone', { ...pii, aliases: ['place.tel'] }),
         ],
       },
     );
     expect(definition.narrowing?.withheld).toEqual([
+      'lines.phone',
       'place.phone',
       'place.tel',
     ]);
