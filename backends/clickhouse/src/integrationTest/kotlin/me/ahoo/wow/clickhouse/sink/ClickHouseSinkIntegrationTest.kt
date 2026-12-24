@@ -519,7 +519,10 @@ class ClickHouseSinkIntegrationTest {
             // Case A: local table NOT in requested names (triggers batched local lookup).
             val distOnly = statements.snapshot(database, listOf("dist_front", "dist_dangling"))
             distOnly.engine("dist_front").assert().isEqualTo(statements.engine(database, "dist_front"))
-            distOnly.engine("dist_dangling").assert().isNull()
+            distOnly.engine("dist_front")!!.shardingKey.assert().isEqualTo("sipHash64(id)")
+            distOnly.engine("dist_dangling").assert()
+                .isEqualTo(statements.engine(database, "dist_dangling"))
+                .isEqualTo(ClickHouseEngine("Distributed", null, "", "", null, null, null, null))
             // Case B: local table already in requested names (reuses Query 1 row without extra lookup).
             val distWithLocal = statements.snapshot(database, listOf("dist_front", "dist_local"))
             distWithLocal.engine("dist_front").assert().isEqualTo(statements.engine(database, "dist_front"))
