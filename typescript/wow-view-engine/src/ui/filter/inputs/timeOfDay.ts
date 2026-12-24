@@ -26,10 +26,10 @@ const SEGMENT_MAX = { hour: 23, minute: 59 } as const;
 const TIME = /^(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/;
 
 /**
- * A stored time of day — `HH:mm`, or `HH:mm:ss` as this control used to
- * write it and a host's own config may hold — as its two segments; the
- * seconds are not shown, and are gone once the time is written again.
- * Nothing, or anything else, is two blank segments: the whole day.
+ * A stored time of day — `HH:mm`, or with seconds, as a chart's period ends
+ * and a host's own config may hold — as its two segments; the seconds are
+ * not shown, and are gone once this time is typed again. Nothing, or
+ * anything else, is two blank segments: the whole day.
  */
 export function parseTime(text: string): TimeSegments {
   const match = TIME.exec(text);

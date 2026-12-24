@@ -13,12 +13,14 @@
 
 /**
  * What a surface adds to how a time reads (`runtime/reading/time.ts`): the
- * short reading a table cell writes (`tableTime`), and the two readings a
- * file name and a 「更新于」 line need (`isoDay`, `readingTime`) — every one
- * through the same cache of formatters (`format`), so a page of times builds
- * each formatter once.
+ * short reading a table cell writes (`tableTime`), the clock a condition's
+ * times are read on (`onItsClock`), and the two readings a file name and a
+ * 「更新于」 line need (`isoDay`, `readingTime`) — every one through the same
+ * cache of formatters (`format`), so a page of times builds each formatter
+ * once.
  */
 
+import { hostTimeZone } from '../../analysis/timeAxis.js';
 import { resolveDateTimeRange } from '../../filter/index.js';
 import { isValidTimeZone } from '../../filter/time.js';
 import type {
@@ -89,6 +91,38 @@ export function tableTime(
     ...(seconds ? { second: '2-digit' } : {}),
     timeZone: time.timeZone,
   });
+}
+
+/**
+ * What a condition says of its dates, and whose clock it says them on where
+ * that is not the surface's: 「9:00 AM ~ 11:59:59 AM China Time」. A date
+ * pressed or brushed in a chart keeps the zone the chart was cut in, and the
+ * rows beside it read on the surface's clock: unnamed, nine o'clock in
+ * Shanghai stood in London over rows of two o'clock that do meet it. The
+ * date control's button and the applied bar both say it through here. `at` is
+ * one of the dates said, since a zone may once have gone by another name; the
+ * name is the one it keeps through a clock change, true of both ends.
+ */
+export function onItsClock(
+  said: string,
+  at: unknown,
+  timeZone: string | undefined,
+  context: DisplayContext,
+): string {
+  const time = readTime(at, timeZone);
+  if (
+    !time ||
+    timeZone === undefined ||
+    timeZone === (context.timeZone ?? hostTimeZone())
+  )
+    return said;
+  const name = formatter(context.locale, {
+    timeZone,
+    timeZoneName: 'shortGeneric',
+  })
+    .formatToParts(time.date)
+    .find(part => part.type === 'timeZoneName');
+  return name ? `${said} ${name.value}` : said;
 }
 
 /** The Gregorian year of a moment on a clock. */

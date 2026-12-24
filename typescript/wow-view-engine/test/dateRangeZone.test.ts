@@ -33,6 +33,18 @@ describe('a stored instant in the date editor (R2-103)', () => {
     });
   });
 
+  it('is read on the host’s clock where nothing names a zone, to the millisecond', () => {
+    const read = readBound('2026-01-31T15:59:59.999Z', true, undefined);
+    expect(read).toEqual(
+      readBound(
+        '2026-01-31T15:59:59.999Z',
+        true,
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ),
+    );
+    expect(read.time).toMatch(/:59\.999$/);
+  });
+
   it('leaves a wall clock as written, whatever the zone', () => {
     expect(readBound('2026-01-31T15:30', true, 'Asia/Shanghai')).toEqual({
       day: '2026-01-31',
