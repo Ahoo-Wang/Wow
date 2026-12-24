@@ -71,9 +71,15 @@ interface RouteCall {
      * A request that names no request id of its own takes one derived from the route, [caller], [tenantId] and [scope],
      * [requestId], and its target with its place among the call's requests to that target, whichever caller it is sent
      * as (#8973): a call retried under its request id sends the same commands under the same ids, which their
-     * aggregates answer with their first commits. So the handler sends in a fixed order the commands of one type to one
-     * aggregate, and those of one type whose request names no aggregate (one whose body names it, or a creation). A
-     * [caller] with no subject takes new ids, as does a command sent to a peer in user mode.
+     * aggregates answer with their first commits, as long as the handler sends to the same aggregates. A request that
+     * names another one at the retry, such as one a query finds by then, takes another id and commits there too
+     * (#10899). So the handler finds a target by something the call itself does not change, or names no aggregate and
+     * leaves the target to a `CommandTransformer`: the retry then takes the same id, and admission answers it with its
+     * first commit, within the transformer's rules.
+     *
+     * The handler sends in a fixed order the commands of one type to one aggregate, and those of one type whose request
+     * names no aggregate (one whose body names it, one a transformer finds it for, or a creation). A [caller] with no
+     * subject takes new ids, as does a command sent to a peer in user mode.
      */
     val commands: CommandClient
 

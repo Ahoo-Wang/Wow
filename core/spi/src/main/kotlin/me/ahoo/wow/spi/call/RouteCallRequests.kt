@@ -33,8 +33,14 @@ import kotlin.coroutines.CoroutineContext
  * under the same request ids, and their aggregates answer them as the repeats they are, with the first call's commits,
  * rather than deciding them again: as a decide function's calls ([DecidingCommand]). Commands to different targets are
  * told apart whatever their order, so a handler may send requests that name different aggregates concurrently. Commands
- * of one class to one aggregate, and of one class naming no aggregate in their request (one whose body names it, or a
- * creation), are told apart by their order alone, so the handler sends those in a fixed order.
+ * of one class to one aggregate, and of one class naming no aggregate in their request (one whose body names it, one a
+ * `CommandTransformer` finds it for, or a creation), are told apart by their order alone, so the handler sends those in
+ * a fixed order.
+ *
+ * A retry is the same only while the handler sends to the same aggregates (#10899). The aggregate a request names is
+ * part of its id, as nothing else tells commands of one class to several aggregates apart in any order, so a handler
+ * that finds another one at the retry, by a query, sends another request, which commits there too. A request that names
+ * none keeps its id wherever its transformer now leads, and admission answers it with its first commit (#10876).
  *
  * The ids are the call's, whichever caller a command is sent as, so another route, another caller, another target or
  * another request id derives others. A caller with no subject (the anonymous caller) has no ids derived: two such

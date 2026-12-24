@@ -18,6 +18,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -28,6 +29,7 @@ import me.ahoo.wow.api.client.send
 import me.ahoo.wow.api.client.stream
 import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.reject
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.result.CommandResult
@@ -36,12 +38,16 @@ import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.route.ServiceRoutes
+import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.runtime.admission.CommandInput
+import me.ahoo.wow.runtime.admission.CommandTarget
+import me.ahoo.wow.runtime.admission.CommandTransformer
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.spi.call.RouteCallRequests
 import me.ahoo.wow.spi.call.requestIdOf
@@ -88,6 +94,7 @@ class ServiceRouteCommandsTest {
                         ),
                         ServiceRouteManifest(name = "read", route = RouteManifest("GET", "/$CONTEXT/read")),
                         ServiceRouteManifest(name = "pair", route = RouteManifest("POST", "/$CONTEXT/pair")),
+                        ServiceRouteManifest(name = "add", route = RouteManifest("POST", "/$CONTEXT/add/{how}")),
                     ),
                 ),
             ),
@@ -131,10 +138,30 @@ class ServiceRouteCommandsTest {
             call.commands.wait(AddItem("pear"), "c-2")
             call.seen()
         },
+        // An item for the open cart, which the handler finds and names, or leaves to [finder].
+        handler("add") { call, request ->
+            val cart = openCart.takeIf { request.path("how", String::class) == "named" }
+            val result = call.commands.wait(AddItem("apple"), cart)
+            mapOf("cart" to result.ref.id, "duplicate" to result.duplicate)
+        },
     )
 
     /** Whether the next call of `pair` fails between its two commands. */
     private val failBetween = AtomicBoolean()
+
+    /** The cart a query for the caller's open cart finds now, for the handler of `add` or for [finder]; null for none. */
+    @Volatile
+    private var openCart: String? = "c-1"
+
+    /** Sends an [AddItem] whose request names no cart to the open one, and rejects it when none is. */
+    private val finder = object : CommandTransformer {
+        override val input = CommandType("$CONTEXT.cart.AddItem", AddItem::class.java)
+
+        override suspend fun transform(input: CommandInput): CommandTarget {
+            val cart = input.aggregateId ?: openCart ?: reject("none-open", "No cart is open.")
+            return CommandTarget(input.type, input.body, cart, input.headers)
+        }
+    }
 
     private fun handler(name: String, handle: suspend (RouteCall, RouteRequest) -> Any?) = object : ServiceRouteHandler {
         override val context: String = CONTEXT
@@ -146,12 +173,14 @@ class ServiceRouteCommandsTest {
     private fun nodeOf(
         tenants: TenantPolicy = TenantPolicy.CALLERS,
         callers: CallerResolver = headerCallers,
+        transformers: List<CommandTransformer> = emptyList(),
     ): HttpNode {
         lateinit var built: HttpNode
         built = HttpNode(
             manifest = manifest,
             tenants = tenants,
             callers = callers,
+            transformers = transformers,
             serviceRoutes = ServiceRoutes(handlers, commands = NodeCommands { built }, queries = queryApi),
         )
         return built
@@ -375,13 +404,13 @@ class ServiceRouteCommandsTest {
 
     /**
      * The id the call [requestId] of [route] by [subject], acting in [target], derives for its [index]-th `AddItem` to
-     * the cart [cart], which names [own] as its target.
+     * the cart [cart], or naming none when it is null, which names [own] as its target.
      */
     @Suppress("LongParameterList")
     private fun routeId(
         route: String,
         requestId: String,
-        cart: String,
+        cart: String?,
         index: Int = 0,
         subject: String = "alice",
         target: TargetScope? = null,
@@ -411,6 +440,54 @@ class ServiceRouteCommandsTest {
         // Called once more, both are the duplicates they are.
         node.post("/$CONTEXT/pair", null, headers = r2).status.assert().isEqualTo(200)
         node.commands.size.assert().isEqualTo(2)
+    }
+
+    /** Calls `add` under one request id, as a caller whose answer was lost does again, and asserts what it answers. */
+    private fun HttpNode.add(how: String, cart: String, duplicate: Boolean) {
+        val answer = post("/$CONTEXT/add/$how", null, headers = mapOf(WowHeaders.REQUEST_ID to "r-6"))
+        answer.status.assert().describedAs(answer.body.toString()).isEqualTo(200)
+        answer.body!!["cart"].asString().assert().isEqualTo(cart)
+        answer.body["duplicate"].asBoolean().assert().isEqualTo(duplicate)
+    }
+
+    /** The commits in the log of [cart]. */
+    private fun HttpNode.commits(cart: String): Int =
+        runBlocking { log.read(cartType.ref(TENANT, cart), 1, Int.MAX_VALUE).toList() }.size
+
+    /**
+     * The condition of a retry (#10899): the id holds the aggregate the request names, which alone tells a call's
+     * commands to several aggregates apart in any order, so a handler whose query finds another one at the retry sends
+     * another request.
+     */
+    @Test
+    fun `a retry whose handler finds another aggregate by its query commits there too`() {
+        node.add("named", cart = "c-1", duplicate = false)
+        openCart = "c-2"
+        node.add("named", cart = "c-2", duplicate = false)
+        node.commands.map { it.requestId }.assert()
+            .containsExactly(routeId("add", "r-6", "c-1"), routeId("add", "r-6", "c-2"))
+        listOf("c-1", "c-2").map { node.commits(it) }.assert().containsExactly(1, 1)
+    }
+
+    @Test
+    fun `a retry whose handler finds the same aggregate by its query is answered as a duplicate`() {
+        node.add("named", cart = "c-1", duplicate = false)
+        node.add("named", cart = "c-1", duplicate = true)
+        node.commands.single().requestId.assert().isEqualTo(routeId("add", "r-6", "c-1"))
+        node.commits("c-1").assert().isEqualTo(1)
+    }
+
+    /** A request that names no aggregate keeps its id, so admission answers its retry from the first commit (#10876). */
+    @Test
+    fun `a retry that leaves its aggregate to a transformer is a duplicate, though the transformer finds another or none`() {
+        val node = nodeOf(transformers = listOf(finder))
+        node.add("unaddressed", cart = "c-1", duplicate = false)
+        listOf("c-2", null).forEach { now ->
+            openCart = now
+            node.add("unaddressed", cart = "c-1", duplicate = true)
+        }
+        node.commands.single().requestId.assert().isEqualTo(routeId("add", "r-6", cart = null))
+        listOf("c-1", "c-2").map { node.commits(it) }.assert().containsExactly(1, 0)
     }
 
     @Test
