@@ -28,6 +28,7 @@ import type { WaitPlan } from '@ahoo-wang/wow-client';
 
 /**
  * Configuration for a single Wow service endpoint accessed by protocol tools.
+ * @experimental
  */
 export interface WowServiceEndpoint {
   /** Fetcher carrying the current caller's credentials and interceptors. */
@@ -88,6 +89,7 @@ export interface WowServiceEndpoint {
 
 /**
  * Context passed to {@link WowCommandPolicy.canExecute} for host-side command checks.
+ * @experimental
  */
 export interface WowCommandExecutionContext {
   /** Logical service key resolved for the command. */
@@ -102,6 +104,7 @@ export interface WowCommandExecutionContext {
 
 /**
  * Fail-closed execution policy governing the `wow_command_execute` tool.
+ * @experimental
  */
 export interface WowCommandPolicy {
   /** Must be explicitly `true` to register `wow_command_execute`. */
@@ -128,6 +131,7 @@ export interface WowCommandPolicy {
 
 /**
  * Fail-closed policy governing the `wow_service_route` tool.
+ * @experimental
  */
 export interface WowRoutePolicy {
   /** Must be explicitly `true` to register `wow_service_route`. */
@@ -146,6 +150,7 @@ export interface WowRoutePolicy {
 
 /**
  * Row and commit limits enforced by `wow_query`.
+ * @experimental
  */
 export interface WowQueryLimits {
   /** Default row count when a list, paged, or cursor call omits size; defaults to `20`. */
@@ -275,6 +280,7 @@ export interface CreateWowClientToolsOptions extends WowCatalogProviderOptions {
 
 /**
  * Execution mode accepted by the `wow_query` tool.
+ * @experimental
  */
 export type WowQueryMode =
   | 'single'
@@ -289,6 +295,7 @@ export type WowQueryMode =
 
 /**
  * Structured error payload returned by any `@ahoo-wang/wow-ai-tools/client` tool on failure.
+ * @experimental
  */
 export interface WowToolErrorOutput {
   /** Always `false` for error results. */
@@ -370,6 +377,7 @@ export interface WowAggregateOutput {
 
 /**
  * Successful output payload returned by the `wow_command_execute` tool.
+ * @experimental
  */
 export type WowCommandExecuteOutput =
   | {
@@ -413,6 +421,7 @@ export type WowCommandExecuteOutput =
 
 /**
  * Successful output payload returned by the `wow_service_route` tool.
+ * @experimental
  */
 export interface WowServiceRouteOutput {
   /** Always `true` for successful route invocations. */

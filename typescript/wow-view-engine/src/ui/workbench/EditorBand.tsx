@@ -71,7 +71,10 @@ export function EditorFold({ open, onOpenChange, children }: EditorFoldProps) {
   );
 }
 
-/** Props of `EditorBand`. */
+/**
+ * Props of `EditorBand`.
+ * @experimental
+ */
 export interface EditorBandProps {
   /** The id the header's toggle points `aria-controls` at. */
   id: string;
@@ -95,6 +98,7 @@ export interface EditorBandProps {
  * It is a shell and nothing else. It holds no idea of conditions, panels or
  * aggregations, which is what lets the three workbenches share it while their
  * editors stay their own.
+ * @experimental
  */
 export function EditorBand({ id, children, className }: EditorBandProps) {
   return (

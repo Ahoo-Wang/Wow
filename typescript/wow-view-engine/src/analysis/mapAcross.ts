@@ -21,7 +21,10 @@ import {
 import { matchTargetField } from '../model/fieldMatch.js';
 import { isFilterLeaf } from '../filter/index.js';
 
-/** A filter carried onto another dataset, and what of it could not be. */
+/**
+ * A filter carried onto another dataset, and what of it could not be.
+ * @experimental
+ */
 export interface MappedFilter {
   /** The filter in the target's fields; `null` where nothing was carried. */
   readonly filter: FilterTree | null;
@@ -38,6 +41,7 @@ export interface MappedFilter {
  * the same aggregate, or the same-named one among several referencing it (none
  * when several share the reference and none shares the name), else the one of
  * the same name, of the same filter type.
+ * @experimental
  */
 export function targetFieldOf(
   source: FieldDefinition,
@@ -52,6 +56,7 @@ export function targetFieldOf(
  * left behind only where that widens the answer, never narrows it: a
  * condition of an `and` is dropped alone, and an `or` or a `nor` with any
  * part left behind is dropped whole. What is left behind is named.
+ * @experimental
  */
 export function mapFilterAcross(
   filter: FilterTree | null,

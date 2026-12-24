@@ -76,14 +76,20 @@ const BOUNDS = [
   'uniqueItems',
 ];
 
-/** What a value is, not which values are: the query engine's words and a default. */
+/**
+ * What a value is, not which values are: the query engine's words, a default
+ * and how its class is read.
+ */
 const ANNOTATIONS = [
   'default',
   'x-wow-alias',
   'x-wow-class',
   'x-wow-decimal',
   'x-wow-duration',
+  'x-wow-given-up',
   'x-wow-index',
+  'x-wow-json-alias',
+  'x-wow-json-reader',
   'x-wow-mask',
   'x-wow-money',
   'x-wow-reference',

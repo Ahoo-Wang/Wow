@@ -53,6 +53,7 @@ import { CHECK_SEAM, PROJECT_SEAM, SIGNAL_SEAM } from './seams';
  * });
  * const { files } = await generator.generate();
  * ```
+ * @experimental
  */
 export class CodeGenerator {
   private readonly project: Project;

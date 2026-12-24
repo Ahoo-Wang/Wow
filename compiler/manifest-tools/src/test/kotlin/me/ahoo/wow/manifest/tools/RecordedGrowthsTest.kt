@@ -46,7 +46,7 @@ class RecordedGrowthsTest {
     private fun Build.refused(name: String, member: Member, holder: Class<*>, version: String): String {
         from(name, member)
         write(member.manifest(holder, version))
-        return requireNotNull(assertThrows<IllegalStateException> { check() }.message)
+        return requireNotNull(assertThrows<IllegalStateException> { record() }.message)
     }
 
     @ParameterizedTest
@@ -62,12 +62,12 @@ class RecordedGrowthsTest {
         ).forEach { (name, holder, version) ->
             val build = Build(File(directory, name))
             build.from(name, member)
-            val recorded = build.baseline.readBytes()
+            val recorded = build.fields(member)
             build.write(member.manifest(holder, version))
-            build.check()
-            // A reading at the check, not a key moved: the gate's own record of the build is the baseline as it is.
+            // Recorded by an earlier generator, so recorded again. A reading, not a key moved: the keys are as they were.
             build.record()
-            build.baseline.readBytes().assert().isEqualTo(recorded)
+            build.fields(member).assert().isNotEmpty().isEqualTo(recorded)
+            build.check().assert().isZero()
         }
     }
 

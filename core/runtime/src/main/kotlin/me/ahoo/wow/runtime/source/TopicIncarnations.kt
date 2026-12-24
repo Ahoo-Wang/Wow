@@ -69,6 +69,18 @@ internal class TopicIncarnations(
         checkpoints.recordIncarnation(base, named, clock.millis())
     }
 
+    /**
+     * Stores, for each of the [subscriptions], a first checkpoint at 0 under [incarnation] in each of the [added]
+     * partitions where it has none, all or none ([CheckpointStore.begin]): whichever node then starts one reads it from
+     * its beginning, whatever the subscription's start, which is about the history before. Not the first offset retained
+     * ([TopicBeginnings]): these were reading the topic, so what was deleted there meanwhile is lost to them, an offset
+     * gap. A checkpoint that a node that saw the growth first stored, and moved on, stays as it is.
+     */
+    suspend fun beginAdded(incarnation: String?, subscriptions: Set<String>, added: IntRange) {
+        val first = subscriptions.flatMap { subscription -> added.map { Checkpoint.of(subscription, it, 0L) } }
+        checkpoints.begin(groupOf(incarnation), first)
+    }
+
     /** The incarnations recorded ([record]) other than [current], by name. */
     private suspend fun recordedOtherThan(current: String): List<String> =
         checkpoints.incarnations(base).map { it.incarnation }.filter { it != current }.distinct().sorted()

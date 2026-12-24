@@ -193,7 +193,11 @@ synchronous_commit = on
 - **`synchronous_commit = on`**, the default, makes a commit wait until those standbys have flushed it to durable storage. `remote_apply` waits too until they have replayed it, so it is visible to queries there, at a larger delay.
   - `remote_write` waits only for the standby's operating system to have the data, which a crash of that operating system loses.
   - `local` and `off` wait for no standby.
-- **Set for Wow's account.** `synchronous_commit` can also be set per role, database or transaction, and a `local` or `off` there undoes the guarantee for Wow's commits. Wow itself lowers it only for the covered snapshot saves (below).
+- **Set for Wow's account.** `synchronous_commit` can also be set per role, database or connection, and a value there replaces the server's for Wow's commits. Wow itself lowers it only for the covered snapshot saves (below).
+  - `local` there gives up the standbys' guarantee. Wow does not refuse it.
+  - `off` there loses committed events even without a failover: PostgreSQL then answers a commit before it is on its own disk. Outside development, a store that holds more than snapshots refuses it, and so does `migrate-data`. Wow asks each new connection once, before its first write, ends one that is `off`, and names in the failure what set it: the server, the database, the role or the connection. In development the store warns once.
+  - A change by `ALTER ROLE` or `ALTER DATABASE` reaches only new connections, so Wow meets it. A reloaded configuration file, or a `SET` by other code that shares the pool, also reaches open connections, which Wow does not ask again. HikariCP replaces each within its `maxLifetime`, 30 minutes by default (except the lease store's dedicated connection, which stays open while healthy).
+  - A store that holds only snapshots is not asked. Keep it `on` there too: after a crash a snapshot can stay old until its aggregate's next command.
 - **What the tails read.** While a commit waits for its standbys, PostgreSQL keeps it invisible to other sessions, so a tail reads nothing a synchronous standby lacks. A waiting commit becomes visible on the primary alone only when its wait is cancelled, or when the primary restarts during it: cancel no backend that waits for replication.
 - **Promote a synchronous standby.** With `ANY`, promote the one furthest ahead.
 

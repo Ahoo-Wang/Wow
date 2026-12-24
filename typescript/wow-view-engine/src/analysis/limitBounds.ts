@@ -42,13 +42,17 @@ const DEFAULT_LIMIT = 100;
  * One function for the three readers — the default config, the admission
  * rule and the tray's field — so the bounds a field says out loud are the
  * ones Apply is refused by, never a second copy of them.
+ * @experimental
  */
 export interface AnalysisLimitBounds {
   max: number;
   fallback: number;
 }
 
-/** Computes effective analysis row/group limit bounds for `definition`. */
+/**
+ * Computes effective analysis row/group limit bounds for `definition`.
+ * @experimental
+ */
 export function limitBounds(
   capability: Pick<AnalysisCapability, 'limits'> | undefined,
   limits: Pick<RuntimeLimits, 'maxAnalysisRows'> = DEFAULT_RUNTIME_LIMITS,

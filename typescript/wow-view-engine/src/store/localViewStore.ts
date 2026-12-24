@@ -39,32 +39,28 @@ import type { ViewStore } from './ViewStore.js';
 const BUNDLE_FORMAT = 'wow-view-bundle/1';
 const VALID_SCOPES = new Set(['personal', 'shared', 'system']);
 
-/** Options for {@link localViewStore} (Tier 1 `localStorage` view store). */
+/**
+ * Options for {@link localViewStore} (Tier 1 `localStorage` view store).
+ * @experimental
+ */
 export interface LocalViewStoreOptions
   extends
     Omit<MemoryViewStoreOptions, 'snapshot' | 'local'>,
-    LocalStorageSnapshotOptions {
-  /**
-   * Whether `exportBundle()` and `importBundle()` are enabled for sharing
-   * views as JSON files between users or environments (`true` by default).
-   */
-  readonly portable?: boolean;
-  /**
-   * Initial views seeded only when the namespace has no persisted state yet.
-   * Once any view or preference is written to storage, subsequent reloads read
-   * the stored snapshot and ignore `seed`, so system views added or updated in
-   * later releases do not reach browsers that already have saved state.
-   */
-  readonly seed?: readonly ViewInstance[];
-}
+    LocalStorageSnapshotOptions {}
 
-/** Options for {@link LocalViewStore.importBundle}. */
+/**
+ * Options for {@link LocalViewStore.importBundle}.
+ * @experimental
+ */
 export interface ViewBundleImportOptions {
   /** `'merge'` keeps existing ids and adds new ones; `'replace'` replaces all stored views. */
   readonly mode?: 'merge' | 'replace';
 }
 
-/** Result of {@link LocalViewStore.importBundle}. */
+/**
+ * Result of {@link LocalViewStore.importBundle}.
+ * @experimental
+ */
 export interface ViewBundleImportResult {
   readonly imported: number;
   readonly skipped: number;
@@ -72,8 +68,9 @@ export interface ViewBundleImportResult {
 }
 
 /**
- * Tier 1 browser-persisted `ViewStore` with optional JSON bundle import/export
+ * Tier 1 browser-persisted `ViewStore` with JSON bundle import/export
  * (`exportBundle` / `importBundle`) for zero-backend sharing.
+ * @experimental
  */
 export interface LocalViewStore extends ViewStore {
   /** Namespace key isolating this store's `localStorage` document. */
@@ -99,12 +96,13 @@ interface ViewBundleDocument {
 
 /**
  * Creates a Tier 1 `localStorage`-backed {@link LocalViewStore} scoped to
- * `namespace`, seeding initial views only when storage is empty and offering
- * portable JSON `exportBundle()` / `importBundle()`.
+ * `namespace`, seeding initial `instances` only when storage is empty and
+ * offering JSON `exportBundle()` / `importBundle()`.
  *
  * Once any view or preference is saved to storage, later reloads read the
- * persisted snapshot and ignore `seed`, so system views added or changed in
- * later releases do not reach browsers that already have saved state.
+ * persisted snapshot and ignore `instances`, so system views added or changed
+ * in later releases do not reach browsers that already have saved state.
+ * @experimental
  */
 export function localViewStore(
   namespace: string,
@@ -114,14 +112,7 @@ export function localViewStore(
   if (cleanNamespace === '') {
     throw new Error('localViewStore requires a non-empty namespace.');
   }
-  const {
-    portable = true,
-    seed,
-    instances,
-    storage,
-    events,
-    ...rest
-  } = options;
+  const { instances, storage, events, ...rest } = options;
   const storageKey = `wow.views:${cleanNamespace}`;
   const baseSnapshot = localStorageSnapshot(storageKey, { storage, events });
   const listeners = new Set<() => void>();
@@ -137,33 +128,24 @@ export function localViewStore(
       };
     },
   };
-  const initialInstances = instances ?? (seed ? [...seed] : undefined);
   const store = new MemoryViewStore({
     ...rest,
     local: true,
     snapshot,
-    ...(initialInstances ? { instances: initialInstances } : {}),
+    ...(instances ? { instances } : {}),
   });
 
   const currentState = (): MemoryState => {
     const persisted = baseSnapshot.load();
     if (persisted) return persisted;
     return {
-      instances: initialInstances ? [...initialInstances] : [],
+      instances: instances ? [...instances] : [],
       preferences: rest.preferences ? { ...rest.preferences } : {},
     };
   };
 
   const notifyReload = () => {
     for (const listener of listeners) listener();
-  };
-
-  const requirePortable = () => {
-    if (!portable) {
-      throw new Error(
-        `LocalViewStore "${cleanNamespace}" is not configured as portable.`,
-      );
-    }
   };
 
   return {
@@ -188,7 +170,6 @@ export function localViewStore(
     setPreferences: (definitionId, preferences, writeOptions) =>
       store.setPreferences(definitionId, preferences, writeOptions),
     exportBundle(): string {
-      requirePortable();
       const state = currentState();
       const doc: ViewBundleDocument = {
         format: BUNDLE_FORMAT,
@@ -203,7 +184,6 @@ export function localViewStore(
       json: string,
       importOptions: ViewBundleImportOptions = {},
     ): ViewBundleImportResult {
-      requirePortable();
       const mode = importOptions.mode ?? 'merge';
       const parsed = parseBundle(json);
       const existing = currentState();

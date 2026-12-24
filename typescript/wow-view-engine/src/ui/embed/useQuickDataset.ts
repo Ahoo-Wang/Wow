@@ -34,7 +34,7 @@ import {
   isForbiddenFailure,
   sourceFailure,
 } from '../../runtime/failure/sourceReason.js';
-import { ephemeralViewStore } from '../../store/ephemeralViewStore.js';
+import { MemoryViewStore } from '../../store/MemoryViewStore.js';
 
 /**
  * Dataset target accepted by `<QuickAnalysis />` and `<QuickTable />`.
@@ -200,7 +200,7 @@ export function useQuickDataset({
 
         const engine = new ViewEngine({
           resources: [{ definition, source: opened.client }],
-          store: ephemeralViewStore(),
+          store: new MemoryViewStore(),
         });
         createdEngine = engine;
         setResolved({

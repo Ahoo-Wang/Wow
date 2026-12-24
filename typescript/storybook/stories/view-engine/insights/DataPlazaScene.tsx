@@ -13,7 +13,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { DatasetEntry } from '@ahoo-wang/wow-client';
-import { ephemeralViewStore } from '@ahoo-wang/wow-view-engine';
+import { MemoryViewStore } from '@ahoo-wang/wow-view-engine';
 import {
   DataWorkbench,
   ViewHost,
@@ -61,7 +61,7 @@ export function DataPlazaScene() {
     const nextApp = createWowViewApp({
       fetcher: server.fetcher,
       datasets: true,
-      store: ephemeralViewStore(),
+      store: new MemoryViewStore(),
       onIssue: () => {},
     });
     void (async () => {

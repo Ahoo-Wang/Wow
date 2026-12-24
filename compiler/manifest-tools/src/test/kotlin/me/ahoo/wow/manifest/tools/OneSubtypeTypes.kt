@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
@@ -243,6 +244,7 @@ data class GrowClassTwoHolder(val payment: GrowClassTwo)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowFieldLess {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowFieldLess
 }
 
@@ -307,6 +309,7 @@ data class GrowNullableFieldLessHolder(val payment: GrowFieldLess?)
 data class GrowNullableFieldTwoHolder(val payment: GrowFieldTwo?)
 
 /** The card of [GrowFieldOne] no longer polymorphic: no type id, and `holder` alone. */
+@JsonIgnoreProperties("number")
 data class GrowPlainHolderCard(val holder: String)
 
 data class GrowPlainHolderOfHolder(val payment: GrowPlainHolderCard)
@@ -330,6 +333,7 @@ data class GrowSchemeOneHolder(val payment: GrowSchemeOne)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowSchemeLess {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String, val scheme: GrowScheme) : GrowSchemeLess
 }
 
@@ -359,6 +363,7 @@ data class GrowNullableSchemeBackHolder(val payment: GrowSchemeBack?)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowSchemeBankTwo {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String, val scheme: GrowScheme) : GrowSchemeBankTwo
 
     @JsonTypeName("bank")
@@ -371,6 +376,7 @@ data class GrowSchemeBankTwoHolder(val payment: GrowSchemeBankTwo)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowFieldBankTwo {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowFieldBankTwo
 
     @JsonTypeName("bank")
@@ -392,6 +398,7 @@ sealed interface GrowInnerOne {
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowInnerLess {
     @JsonTypeName("i")
+    @JsonIgnoreProperties("x")
     data class I(val y: String) : GrowInnerLess
 }
 

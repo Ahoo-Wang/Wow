@@ -15,10 +15,16 @@ import type { ToolCallContext } from './contract.js';
 
 export { computeStableFingerprint, stableFingerprint } from './fingerprint.js';
 
-/** Default maximum number of pending confirmation snapshots retained per store. */
+/**
+ * Default maximum number of pending confirmation snapshots retained per store.
+ * @experimental
+ */
 export const DEFAULT_MAX_SNAPSHOTS = 16;
 
-/** Default lifetime of a confirmation snapshot in milliseconds (10 minutes). */
+/**
+ * Default lifetime of a confirmation snapshot in milliseconds (10 minutes).
+ * @experimental
+ */
 export const DEFAULT_SNAPSHOT_TTL_MS = 600_000;
 
 interface SnapshotEntry<T> {
@@ -27,7 +33,10 @@ interface SnapshotEntry<T> {
   readonly cleanup: () => void;
 }
 
-/** Options configuring {@link ConfirmationSnapshotStore}. */
+/**
+ * Options configuring {@link ConfirmationSnapshotStore}.
+ * @experimental
+ */
 export interface ConfirmationSnapshotStoreOptions {
   /** Maximum number of retained entries before oldest eviction; defaults to `16`. */
   readonly maxEntries?: number;
@@ -43,6 +52,7 @@ export interface ConfirmationSnapshotStoreOptions {
  * Bounded LRU eviction (`maxEntries = 16`) combined with TTL expiration
  * (`ttlMs = 600_000`, 10 minutes) is the primary reclamation mechanism, with
  * optional `AbortSignal` cleanup when supplied.
+ * @experimental
  */
 export class ConfirmationSnapshotStore<T> {
   private readonly entries = new Map<string, SnapshotEntry<T>>();
@@ -143,6 +153,7 @@ export class ConfirmationSnapshotStore<T> {
  * `${ctx.turnId ?? ''}#${ctx.callId}` from a tool call context so two turns
  * reusing the same `callId` never collide. Falls back to `fallback` when
  * `ctx.callId` is absent.
+ * @experimental
  */
 export function snapshotKeyOf(
   ctx: Pick<ToolCallContext, 'turnId' | 'callId'>,

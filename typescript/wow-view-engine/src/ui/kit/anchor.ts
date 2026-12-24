@@ -17,6 +17,7 @@
  * menu hangs from it, so it lives beside neither (2026-09-27 quality
  * review: the charts reached into `analysis/DrillMenu.tsx` for it while
  * the analysis folder drew the charts, a cycle between the two folders).
+ * @experimental
  */
 export type PickAnchor = Element | { getBoundingClientRect(): DOMRect };
 

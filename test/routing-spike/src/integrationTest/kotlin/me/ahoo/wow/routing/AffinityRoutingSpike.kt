@@ -59,11 +59,12 @@ class AffinityRoutingSpike {
         )
         val container = WowContainers.newPostgres()
             // The routing effect under test is about a millisecond; fsync and checkpoint stalls of a laptop's Docker VM
-            // reach hundreds of milliseconds and would drown it, so commits do not wait for the WAL flush.
+            // reach hundreds of milliseconds and would drown it, so commits do not wait for the disk. Not with
+            // synchronous_commit=off, which the log refuses.
             .withCommand(
                 "postgres",
                 "-c", "max_connections=$MAX_CONNECTIONS",
-                "-c", "synchronous_commit=off",
+                "-c", "fsync=off",
                 "-c", "shared_buffers=1GB",
                 "-c", "max_wal_size=8GB",
                 "-c", "checkpoint_timeout=30min",
@@ -329,7 +330,7 @@ class AffinityRoutingSpike {
         "decisiveRepetitions" to DECISIVE_REPETITIONS,
         "hopMicros" to listOf(Cluster.MIN_HOP_NANOS / NANOS_PER_MICRO, Cluster.MAX_HOP_NANOS / NANOS_PER_MICRO),
         "loads" to LOADS,
-        "postgres" to "postgres:17-alpine, synchronous_commit=off, shared_buffers=1GB, max_wal_size=8GB, checkpoint_timeout=30min",
+        "postgres" to "postgres:17-alpine, fsync=off, shared_buffers=1GB, max_wal_size=8GB, checkpoint_timeout=30min",
     )
 
     private fun log(message: String) = println("[h2 ${java.time.LocalTime.now().withNano(0)}] $message")

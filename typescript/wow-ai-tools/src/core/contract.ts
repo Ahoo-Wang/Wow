@@ -13,17 +13,20 @@
 
 /**
  * Readonly JSON array accepted and returned by protocol-neutral tools.
+ * @experimental
  */
 export type ToolJsonArray = readonly ToolJsonValue[];
 
 /**
  * Readonly JSON object accepted and returned by protocol-neutral tools.
+ * @experimental
  */
 export type ToolJsonObject = { readonly [key: string]: ToolJsonValue };
 
 /**
  * Recursive readonly JSON value compatible with standard JSON Schema and
  * downstream read-only tool protocols.
+ * @experimental
  */
 export type ToolJsonValue =
   string | number | boolean | null | ToolJsonArray | ToolJsonObject;
@@ -33,6 +36,7 @@ export type ToolJsonValue =
  * - `'read'`: read-only inspection, querying, aggregation, or exploration with zero persistence writes.
  * - `'draft'`: modifies in-memory form or dashboard drafts without persisting or submitting.
  * - `'write'`: executes domain commands, actions, persistent view changes, or write routes.
+ * @experimental
  */
 export type ToolSafety = 'read' | 'draft' | 'write';
 
@@ -42,6 +46,7 @@ export type ToolSafety = 'read' | 'draft' | 'write';
  * - `'safe'`: read-only or non-persistent draft operation requiring no user approval.
  * - `'confirm'`: standard write operation that prompts in `'review'` mode and auto-approves in `'auto'` and `'turbo'` modes.
  * - `'destructive'`: irreversible or high-impact operation that still prompts in `'auto'` mode and only auto-approves in `'turbo'` mode.
+ * @experimental
  */
 export type ToolRisk = 'safe' | 'confirm' | 'destructive';
 
@@ -51,17 +56,20 @@ export type ToolRisk = 'safe' | 'confirm' | 'destructive';
  * - `'review'`: prompt the user before every tool that declares `confirm: 'user'`, writes, or carries a risk.
  * - `'auto'`: auto-approve non-destructive write operations while still prompting on `'destructive'` invocations.
  * - `'turbo'`: auto-approve all confirming write operations while preserving host gates, `precheck`, anti-TOCTOU `confirmation()` capture, and `confirmedAt` auditing.
+ * @experimental
  */
 export type ToolApprovalMode = 'review' | 'auto' | 'turbo';
 
 /**
  * Recorded outcome of the confirmation step for a confirming tool invocation.
+ * @experimental
  */
 export type ToolApprovalOutcome =
   'confirmed' | 'auto_approved' | 'declined' | 'expired';
 
 /**
  * Decision returned by a host confirmation handler when user approval is required.
+ * @experimental
  */
 export type ToolApprovalDecision =
   | 'confirmed'
@@ -74,21 +82,25 @@ export type ToolApprovalDecision =
 
 /**
  * Preset capability profile controlling which tools are enabled by default.
+ * @experimental
  */
 export type ToolProfile = 'readonly' | 'analyst' | 'operator' | 'full';
 
 /**
  * Capability domain a Wow tool belongs to.
+ * @experimental
  */
 export type WowToolDomain = 'catalog' | 'view' | 'form' | 'wow';
 
 /**
  * JSON Schema 2020-12 object describing a tool's top-level input parameters.
+ * @experimental
  */
 export type ToolSchemaObject = ToolJsonObject;
 
 /**
  * Context passed to a tool's optional host-side {@link WowTool.precheck} gate.
+ * @experimental
  */
 export interface ToolPrecheckContext {
   /** Optional abort signal for precheck cancellation or timeout bounding. */
@@ -97,6 +109,7 @@ export interface ToolPrecheckContext {
 
 /**
  * Runtime context passed to a tool's confirmation builder and executor.
+ * @experimental
  */
 export interface ToolCallContext {
   /** Optional unique identifier for this tool invocation. */
@@ -113,12 +126,14 @@ export interface ToolCallContext {
 
 /**
  * Decision returned by a host-side {@link WowTool.precheck} gate.
+ * @experimental
  */
 export type ToolConfirmDecision =
   boolean | { readonly allowed: boolean; readonly reason?: string };
 
 /**
  * Single summary line rendered on a user confirmation prompt.
+ * @experimental
  */
 export interface ToolConfirmationLine {
   /** Optional short label identifying the line. */
@@ -150,6 +165,7 @@ function escapeOf(codePoint: number): string {
  * sent. A write tool, of this package or another, passes through it every
  * value a {@link ToolConfirmationLine} or a prompt's note shows that a model
  * or a stored record wrote.
+ * @experimental
  */
 export function visibleText(text: string): string {
   return text.replace(HIDDEN, char => escapeOf(char.codePointAt(0) ?? 0));
@@ -157,6 +173,7 @@ export function visibleText(text: string): string {
 
 /**
  * Structured confirmation prompt presented to the user before running a write tool.
+ * @experimental
  */
 export interface ToolConfirmationPrompt {
   /** Short title displayed at the top of the confirmation prompt. */
@@ -184,6 +201,7 @@ export interface ToolConfirmationPrompt {
  * any other failure, which is not always a decision against the write: a
  * command that failed past its own commit may have been carried out, and says
  * so (`details.mayBeCarriedOut`).
+ * @experimental
  */
 export type WowToolErrorCode =
   | 'invalid_arguments'
@@ -211,6 +229,7 @@ export type WowToolErrorCode =
 /**
  * Protocol-neutral tool contract shared by `@ahoo-wang/wow-ai-tools/client` and
  * `@ahoo-wang/wow-ai-tools/view` with zero third-party AI SDK dependencies.
+ * @experimental
  */
 export interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
   /** Unique tool name matching `/^[a-zA-Z0-9_-]{1,64}$/`. */
@@ -258,17 +277,20 @@ export interface WowTool<Args extends ToolJsonObject = ToolJsonObject> {
 
 /**
  * Catalog listing scope accepted by {@link WowCatalogProvider.listCatalog}.
+ * @experimental
  */
 export type WowCatalogScope =
   'contexts' | 'aggregates' | 'commands' | 'datasets' | 'routes' | 'all';
 
 /**
  * Query model kind accepted by {@link WowCatalogProvider.describeModel}.
+ * @experimental
  */
 export type WowCatalogModelKind = 'snapshot' | 'events' | 'dataset';
 
 /**
  * Input parameters for {@link WowCatalogProvider.listCatalog}.
+ * @experimental
  */
 export interface WowCatalogListInput {
   /** Subset of catalog entries to list; defaults to `'all'`. */
@@ -289,6 +311,7 @@ export interface WowCatalogListInput {
 
 /**
  * Input parameters for {@link WowCatalogProvider.describeModel}.
+ * @experimental
  */
 export interface WowCatalogDescribeModelInput {
   /** Query model kind (`'snapshot'`, `'events'`, or `'dataset'`). */
@@ -307,6 +330,7 @@ export interface WowCatalogDescribeModelInput {
 
 /**
  * Input parameters for {@link WowCatalogProvider.describeCommand}.
+ * @experimental
  */
 export interface WowCatalogDescribeCommandInput {
   /** Fully qualified command name (for example `crm.customer.CreateCustomer`). */
@@ -319,6 +343,7 @@ export interface WowCatalogDescribeCommandInput {
 
 /**
  * Input parameters for {@link WowCatalogProvider.listRoutes}.
+ * @experimental
  */
 export interface WowCatalogListRoutesInput {
   /** Optional service key in a multi-service configuration. */
@@ -332,6 +357,7 @@ export interface WowCatalogListRoutesInput {
 /**
  * Protocol-side catalog discovery port implemented by `@ahoo-wang/wow-ai-tools/client`
  * and optionally injected into `@ahoo-wang/wow-ai-tools/view`.
+ * @experimental
  */
 export interface WowCatalogProvider {
   /** Lists contexts, aggregates, commands, datasets, or routes across services. */
@@ -348,6 +374,7 @@ export interface WowCatalogProvider {
 
 /**
  * Input parameters for {@link CommandFormOpener.open}.
+ * @experimental
  */
 export interface CommandFormOpenInput {
   /** Fully qualified command name to open in a form drawer or dialog. */
@@ -362,6 +389,7 @@ export interface CommandFormOpenInput {
 
 /**
  * Result returned by {@link CommandFormOpener.open}.
+ * @experimental
  */
 export type CommandFormOpenResult =
   | {
@@ -382,6 +410,7 @@ export type CommandFormOpenResult =
 /**
  * Optional host-registered opener allowing command execution tools to open and
  * prefill an interactive command form instead of issuing a raw HTTP command.
+ * @experimental
  */
 export interface CommandFormOpener {
   /** Returns true when a host command form is currently available for `command`. */

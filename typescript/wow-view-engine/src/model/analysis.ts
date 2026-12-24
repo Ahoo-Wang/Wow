@@ -150,7 +150,10 @@ export interface DatePartOffer {
   dateParts?: readonly string[];
 }
 
-/** Every field an expression reads, in the order it reads them. */
+/**
+ * Every field an expression reads, in the order it reads them.
+ * @experimental
+ */
 export function expressionFieldsOf(expression: AnalysisExpression): string[] {
   switch (expression?.type) {
     case AggregationExpressionTypes.FIELD:
@@ -170,6 +173,7 @@ export function expressionFieldsOf(expression: AnalysisExpression): string[] {
 /**
  * The fields a dimension reads: its one field, or every field of the
  * expression a band of a computed number is cut from (N3).
+ * @experimental
  */
 export function groupFieldsOf(group: AnalysisGroup): string[] {
   return group.field !== undefined

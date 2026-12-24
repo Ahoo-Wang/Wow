@@ -6,7 +6,7 @@ description: '@ahoo-wang/wow-view-engine 包的入口、概念、持久化端口
 # wow-view-engine 参考
 
 ::: info Wow 9.2.0 起在 npm 上
-`@ahoo-wang/wow-view-engine` 从 Wow 9.2.0 起在 npm 上，与 Wow 同一个 tag、同一个版本号发布。从 10.0.0 起，只有主版本才会破坏除 `/spi` 外各入口的导出（包括 `ViewStore` 端口）、CSS 合同、消息键与 issue code，以及 `wow-view-engine` 命令，`theme-check --json` 所打印的形状除外。`/spi` 是实验性的：次版本可能改动它，并逐条写进发布说明（[兼容规则](../../../typescript/compatibility.md#version-ranges)）。模型以[设计文档](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine/docs/design)为准。宿主常用的符号在下面的[专题页](#topics)里手写说明；每个入口导出的全部名字见生成的[符号索引](/reference/typescript/wow-view-engine/symbols)（英文）。
+`@ahoo-wang/wow-view-engine` 从 Wow 9.2.0 起在 npm 上，与 Wow 同一个 tag、同一个版本号发布。从 10.0.0 起，只有主版本才会破坏冻结的公开接口面：视图定义、正在使用的宿主导出及其所带出的类型（包括 `ViewStore` 端口）、CSS 合同、消息键与 issue code，以及 `wow-view-engine` 命令（`theme-check --json` 所打印的形状除外）。`/spi`（不含同时从根入口导出的 `MetricFunction` 与 `NewFilter`）以及其他未冻结的导出均带有 `@experimental`：次版本可能改动或移除它们，并逐条写进发布说明（[兼容规则](../../../typescript/compatibility.md#experimental-declarations)）。模型以[设计文档](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine/docs/design)为准。宿主常用的符号在下面的[专题页](#topics)里手写说明；每个入口导出的全部名字见生成的[符号索引](/reference/typescript/wow-view-engine/symbols)（英文）。
 :::
 
 引擎做什么，见[视图引擎指南](../../../typescript/view-engine/index.md)；从零接入一个业务对象的完整走读，见视图引擎入门。

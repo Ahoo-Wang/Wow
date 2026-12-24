@@ -367,6 +367,7 @@ export function cardLineMetrics(
  * a cartesian chart and a metric card's same period a year
  * earlier. A chart that asks for one the rows lack runs again
  * (`useAnalysisResult`), since a chart edit alone never asks the source.
+ * @experimental
  */
 export function hiddenMetrics(
   offeredWindows: readonly string[],

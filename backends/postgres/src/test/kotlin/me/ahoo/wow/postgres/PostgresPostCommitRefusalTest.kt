@@ -75,6 +75,7 @@ class PostgresPostCommitRefusalTest {
         var calls = 0
         var refundEnsures = 0
         val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { prepareStatement(any()) } answers {
                 mockk<PreparedStatement>(relaxed = true) {
@@ -141,6 +142,7 @@ class PostgresPostCommitRefusalTest {
         var calls = 0
         var orderEnsures = 0
         val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { createArrayOf(any(), any()) } returns mockk<SqlArray>(relaxed = true)
             every { prepareStatement(any()) } answers {

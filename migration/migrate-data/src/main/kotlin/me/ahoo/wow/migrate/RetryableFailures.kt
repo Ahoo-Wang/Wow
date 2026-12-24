@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import com.mongodb.MongoExecutionTimeoutException
 import com.mongodb.MongoSocketException
 import com.mongodb.MongoTimeoutException
+import me.ahoo.wow.postgres.AsynchronousCommitException
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.transport.TransportUnavailableException
@@ -50,6 +51,9 @@ internal fun retryable(failure: Throwable): Boolean =
     generateSequence(failure, Throwable::cause).take(MAX_CAUSES).any(::unavailable)
 
 private fun unavailable(failure: Throwable): Boolean = when (failure) {
+    // A PostgreSQL connection refused for synchronous_commit = off extends StorageUnavailableException for running
+    // nodes, but migrate-data fails at once instead of retrying until an operator fixes the setting.
+    is AsynchronousCommitException -> false
     is StorageUnavailableException, is StorageTimeoutException, is TransportUnavailableException -> true
     is SocketException, is InterruptedIOException, is UnknownHostException -> true
     is SQLTransientException, is SQLRecoverableException -> true

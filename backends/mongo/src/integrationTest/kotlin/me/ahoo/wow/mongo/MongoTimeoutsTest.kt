@@ -20,6 +20,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.mongo.subscription.MongoCheckpointStore
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.bson.Document
@@ -53,6 +54,10 @@ class MongoTimeoutsTest {
         // A read has a millisecond, which no round trip fits in.
         val group = CheckpointGroup.of(LeaseGroup.of("svc", "timeouts"))
         assertThrownBy<StorageUnavailableException> { runBlocking { store.load(group, "probe", 0) } }
+        // Nor does the question whether the server has transactions, the first of a first checkpoint.
+        assertThrownBy<StorageUnavailableException> {
+            runBlocking { store.begin(group, listOf(Checkpoint.of("probe", 0, 0))) }
+        }
         MongoTimeouts.DDL.inWholeMinutes.assert().isEqualTo(5)
         MongoTimeouts.OPERATION.inWholeSeconds.assert().isEqualTo(30)
     }

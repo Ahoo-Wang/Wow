@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.example.eshop.payment.api.payment
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import me.ahoo.wow.api.annotation.Summary
 import java.math.BigDecimal
 
@@ -32,7 +33,11 @@ data class PaymentFailed(
     val reason: String,
 )
 
-/** The shop gives the payment back, for [reason]: the gateway saga returns the money. */
+/**
+ * The shop gives the payment back, for [reason]: the gateway saga returns the money. Records of before a dispute was an
+ * event of its own ([PaymentChargedBack]) may hold a `disputeId`, which a refund no longer reads.
+ */
+@JsonIgnoreProperties("disputeId")
 @Summary("A payment was refunded")
 data class PaymentRefunded(
     val reason: String,

@@ -55,7 +55,6 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -91,15 +90,15 @@ import kotlin.time.TimeSource
  * off, saving the checkpoints, and leaves the group.
  *
  * **Partitions added** while it reads: every [partitionRefreshInterval] it reads the topic's partitions
- * again, and when there are more, hands the held ones off, saving their checkpoints, saves a first checkpoint at the
- * beginning of each added partition for every subscription, where none is saved yet, and joins the group again over
- * all of them, so the new ones are read too, from their beginning, whatever each subscription's start says: a start
- * is what a subscription does with the history that existed when it first read the topic, and an added partition
- * holds only what was written since. A checkpoint another node saved there first, or moved on since, stays as it is
- * ([CheckpointStore.save] only moves one forward). A growth that no running node saw (every node was down while the
- * partitions were added) leaves no such checkpoint: the added partitions then start as each subscription's start
- * says. HRW gives each partition the same owner whatever their number, so the partitions held before are held again.
- * A topic's partitions are never fewer.
+ * again, and when there are more, stores a first checkpoint at the beginning of each added partition for every
+ * subscription, all or none ([CheckpointStore.begin]), still reading the partitions it holds; then hands those off,
+ * saving their checkpoints, and joins the group again over all of them, so the new ones are read too, from their
+ * beginning, whatever each subscription's start says: a start is what a subscription does with the history that
+ * existed when it first read the topic, and an added partition holds only what was written since. A checkpoint another
+ * node stored there first, or moved on since, stays as it is. A growth that no node recorded (every node was down while
+ * the partitions were added, or stopped before it could store those checkpoints) leaves none of them: the added
+ * partitions then start as each subscription's start says. HRW gives each partition the same owner whatever their
+ * number, so the partitions held before are held again. A topic's partitions are never fewer.
  */
 @InternalWowApi
 class TopicSubscriptions internal constructor(
@@ -432,10 +431,12 @@ class TopicSubscriptions internal constructor(
      * One round of the partitions' refresh: reads the topic's partitions and its incarnation after
      * [partitionRefreshInterval], and joins again when there are more partitions or another incarnation: the held
      * partitions are handed off with their checkpoints saved, then the group joined over all of them, retrying as
-     * [start] does until it succeeds. More partitions of the same incarnation give each subscription a first checkpoint
-     * at the beginning of each added partition ([startAddedAtBeginning]); another incarnation is joined with no
-     * checkpoint of its own yet, so each subscription starts in it as its start says, and the one left is told of
-     * ([tellEarlier]). Until the round, the reads of the incarnation left are refused ([TopicIncarnations.guarded]).
+     * [start] does until it succeeds. More partitions of the same incarnation first give each subscription a first
+     * checkpoint at the beginning of each added partition ([startAddedAtBeginning]), before anything is handed off, so
+     * what the node holds is read while the store is away. The partitions of a count the join refuses
+     * ([requireValidPartitions]) get theirs too, as the node may stop before an operator mends it. Another incarnation
+     * is joined with no checkpoint of its own yet, so each subscription starts in it as its start says, and the one
+     * left is told of ([tellEarlier]). Until the round, its reads are refused ([TopicIncarnations.guarded]).
      */
     @Suppress("TooGenericExceptionCaught") // A refresh that fails is tried again at the next one.
     private suspend fun refresh() {
@@ -460,8 +461,13 @@ class TopicSubscriptions internal constructor(
             return
         }
         if (recreated || count > current.partitions) {
-            // Not cancelled half-way: the held partitions are handed off with their checkpoints saved.
             state = JoinState.JOINING
+            var begun = current.partitions
+            if (!recreated) {
+                startAddedAtBeginning(begun until count, incarnation)
+                begun = count
+            }
+            // Not cancelled half-way: the held partitions are handed off with their checkpoints saved.
             withContext(NonCancellable) {
                 current.ownership.stop()
                 running = null
@@ -474,7 +480,7 @@ class TopicSubscriptions internal constructor(
             if (nextIncarnation != current.incarnation) {
                 join(nextCount, nextIncarnation, left = current.incarnation, warnEarlier = true)
             } else {
-                startAddedAtBeginning(current.partitions until nextCount, nextIncarnation)
+                startAddedAtBeginning(begun until nextCount, nextIncarnation)
                 join(nextCount, nextIncarnation)
                 logger.info { "$node reads topic $topic over $nextCount partitions, ${current.partitions} before." }
             }
@@ -482,20 +488,14 @@ class TopicSubscriptions internal constructor(
     }
 
     /**
-     * Saves, for every subscription, a first checkpoint at 0 in each of the [added] partitions where it has none:
-     * whichever node then starts one reads it from its beginning, whatever the subscription's start, which is about the
-     * history before. Not the first offset retained ([TopicBeginnings]): these were reading the topic, so what was
-     * deleted there meanwhile is lost to them, an offset gap. A checkpoint a node that saw the growth first saved and
-     * moved on is not moved back ([CheckpointStore.save]). Retried until it is stored, as a join is.
+     * The first checkpoints of every subscription in the [added] partitions ([TopicIncarnations.beginAdded]), retried
+     * until they are stored, as a join is; nothing when none is [added].
      */
     private suspend fun startAddedAtBeginning(added: IntRange, incarnation: String?) {
-        val first = subscriptions.flatMap { subscription -> added.map { Checkpoint.of(subscription.name, it, 0L) } }
-        retryForever(
-            options.readRetry,
-            { "save the first checkpoints of the partitions added to $topic" },
-            ::joinFailed,
-        ) {
-            checkpoints.saveAll(incarnations.groupOf(incarnation), first)
+        if (added.isEmpty()) return
+        val what = { "save the first checkpoints of the partitions added to $topic" }
+        retryForever(options.readRetry, what, ::joinFailed) {
+            incarnations.beginAdded(incarnation, readers, added)
         }
     }
 

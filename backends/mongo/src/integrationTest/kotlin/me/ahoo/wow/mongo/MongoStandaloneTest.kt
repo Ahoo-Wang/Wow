@@ -13,9 +13,14 @@
 package me.ahoo.wow.mongo
 
 import com.mongodb.client.MongoClients
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.mongo.subscription.MongoCheckpointStore
 import me.ahoo.wow.spi.store.StoreConfig
+import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -23,6 +28,24 @@ import org.testcontainers.mongodb.MongoDBContainer
 
 /** A log needs a replica set or a sharded cluster outside development: it writes with majority. */
 class MongoStandaloneTest {
+    @Test
+    fun `first checkpoints on a standalone mongod, which has no transactions, are stored and answered all the same`():
+        Unit = runBlocking {
+        MongoDBContainer(WowContainers.MONGO_IMAGE).use { standalone ->
+            standalone.start()
+            MongoClients.create(standalone.connectionString).use { client ->
+                val store = MongoCheckpointStore(client, "standalone").also { it.createSchema() }
+                val group = CheckpointGroup.of(LeaseGroup.of("svc", "g"))
+                store.save(group, "standing", 0, 7, leaderEpoch = 2)
+                val new = listOf(Checkpoint.of("new", 0, 0), Checkpoint.of("new", 1, 3))
+                val expected = new + Checkpoint.of("standing", 0, 7, 2)
+                val asked = new + Checkpoint.of("standing", 0, 9)
+                repeat(2) { store.begin(group, asked).assert().containsExactlyInAnyOrderElementsOf(expected) }
+                store.list(group).assert().containsExactlyInAnyOrderElementsOf(expected)
+            }
+        }
+    }
+
     @Test
     fun `a log on a standalone mongod refuses to open, unless the node runs for development`() {
         MongoDBContainer(WowContainers.MONGO_IMAGE).use { standalone ->

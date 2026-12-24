@@ -108,6 +108,7 @@ export function wordedInOrder<T>(
  *
  * The result is an ordinary definition, judged as any other when an engine
  * registers it (`ViewEngine.register`).
+ * @experimental
  */
 export function defineDataset(
   descriptor: QueryModelDescriptor,

@@ -68,15 +68,7 @@ internal object UnheldEventMembers {
         types: Map<String, Class<*>>,
         models: WrittenModels,
         warn: (String) -> Unit,
-    ): List<Found> = fragment.contexts.flatMap { context ->
-        context.aggregates.flatMap { aggregate ->
-            aggregate.events.flatMap { event ->
-                types[Manifest.schemaKey(event.schema)]?.let { type ->
-                    problems("${context.name}.${aggregate.name} event ${event.name} (${type.name})", type, models, warn)
-                }.orEmpty()
-            }
-        }
-    }
+    ): List<Found> = eventsOf(fragment, types).flatMap { (label, event) -> problems(label, event, models, warn) }
 
     /**
      * The members of [event], labelled [label], and of each object its JSON holds, that the log does not hold: those
@@ -424,5 +416,5 @@ internal object UnheldEventMembers {
             }
     }
 
-    private fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
+    fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
 }

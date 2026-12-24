@@ -22,6 +22,7 @@ import type { QueryHookOptions, QueryHookReturn } from '../types.js';
  * @template R - One row of the list
  * @template FIELDS - The field names the query may use
  * @template Q - The query type: `ListQuery` by default
+ * @experimental
  */
 export interface UseListQueryOptions<
   R,
@@ -36,6 +37,7 @@ export interface UseListQueryOptions<
  * @template R - One row of the list
  * @template FIELDS - The field names the query may use
  * @template Q - The query type: `ListQuery` by default
+ * @experimental
  */
 export interface UseListQueryReturn<
   R,
@@ -83,6 +85,7 @@ export interface UseListQueryReturn<
  *   return <ul>{result.list.map(order => <li key={order.aggregateId}>{order.state.status}</li>)}</ul>;
  * }
  * ```
+ * @experimental
  */
 export function useListQuery<R, FIELDS extends string = string>(
   options: UseListQueryOptions<R, FIELDS, ListQuery<FIELDS>>,

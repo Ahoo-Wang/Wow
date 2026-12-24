@@ -20,7 +20,10 @@ import { isSystemScope, type ViewInstanceSummary } from '../../model/index.js';
 import type { ViewPermissions } from '../../store/ViewStore.js';
 import { instanceAbilities, mayCreate } from '../../runtime/permissions.js';
 
-/** What may be done to one row. `save` is not among them: nothing here edits a config. */
+/**
+ * What may be done to one row. `save` is not among them: nothing here edits a config.
+ * @experimental
+ */
 export interface ManagedInstanceAbilities {
   rename: boolean;
   delete: boolean;
@@ -38,7 +41,10 @@ export interface ManagedInstanceAbilities {
   publish: boolean;
 }
 
-/** Which view manager commands the reader may use. */
+/**
+ * Which view manager commands the reader may use.
+ * @experimental
+ */
 export interface ViewManagerAbilities {
   reorder: boolean;
   setDefault: boolean;

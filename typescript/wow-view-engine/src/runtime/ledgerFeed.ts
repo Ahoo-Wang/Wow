@@ -15,13 +15,17 @@ import { listenerSet } from './listeners.js';
 import { issue } from '../filter/index.js';
 import { ViewCommandError, type WriteState } from './write.js';
 
-/** How a pending write was settled in the ledger (#8179). */
+/**
+ * How a pending write was settled in the ledger (#8179).
+ * @experimental
+ */
 export type SettledWriteOutcome = 'landed' | 'abandoned' | 'resolved';
 
 /**
  * What the UI follows of one ledger's writes (#8104): who is told they
  * changed, and a snapshot nothing changes. `WriteLedger` keeps one over its
  * own map; the UI reaches it by {@link ledgerOf}, never through the engine.
+ * @experimental
  */
 export class LedgerFeed {
   /**
@@ -166,6 +170,7 @@ export function blockingCreateOf(
  * each call on — leads to its ledger as the engine itself does. `undefined`
  * for an engine whose map no ledger here holds, one of another copy of the
  * package.
+ * @experimental
  */
 export function ledgerOf(engine: {
   pendingWrites(): ReadonlyMap<string, WriteState>;
@@ -177,7 +182,10 @@ export function ledgerOf(engine: {
 export const callerChanged = (): ViewCommandError =>
   new ViewCommandError(issue('view.write.caller-changed', []));
 
-/** Whether whoever is asking `engine` now still is, asked again later (`ViewEngine.forgetCaller`). */
+/**
+ * Whether whoever is asking `engine` now still is, asked again later (`ViewEngine.forgetCaller`).
+ * @experimental
+ */
 export function callerStays(
   engine: Parameters<typeof ledgerOf>[0] & { readonly callerEpoch?: number },
 ): () => boolean {
@@ -194,6 +202,7 @@ export function callerStays(
  * `callerStays` for a command that reaches `engine` only later — one queued
  * behind another, or one that opens a view first: the check it makes just
  * before, refused once another is asking.
+ * @experimental
  */
 export function sameCaller(
   engine: Parameters<typeof callerStays>[0],

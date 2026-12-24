@@ -18,6 +18,7 @@ import { loadCharts } from './load.js';
  * A GeoJSON feature collection, as far as a map chart reads one: each
  * feature's `properties.name` is the region's name, which the region
  * dimension's values — as their column shows them — are matched against.
+ * @experimental
  */
 export interface ChartMapGeoJson {
   type: 'FeatureCollection';
@@ -35,6 +36,7 @@ export interface ChartMapGeoJson {
  * only with an approval number (审图号) — so the geography is the host's to
  * choose and to answer for. It is loaded the first time a chart draws it,
  * never with the page.
+ * @experimental
  */
 export interface ChartMapSource {
   /** What a chart spec names it by (`MapSpec.map`); unique. */
@@ -65,6 +67,7 @@ function changed() {
 /**
  * Offers a map to every map chart on the page, by name; a second one of the
  * same name takes its place. Answers the way to take it back again.
+ * @experimental
  */
 export function registerChartMap(source: ChartMapSource): () => void {
   maps.set(source.name, source);

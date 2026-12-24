@@ -49,19 +49,19 @@ export type {
   WorkbenchActionRunResult,
 } from './writeResults.js';
 
-/** Polymorphic view surface kind tracked by {@link ViewToolRegistry}. */
+/** Polymorphic view surface kind tracked by {@link ViewToolRegistry}. @experimental */
 export type SurfaceKind = 'record' | 'analysis' | 'dashboard';
 
-/** Role priority of a mounted surface: `modal > workbench > embed`. */
+/** Role priority of a mounted surface: `modal > workbench > embed`. @experimental */
 export type SurfaceRole = 'workbench' | 'embed' | 'modal';
 
-/** Location where a workbench action is offered. */
+/** Location where a workbench action is offered. @experimental */
 export type WorkbenchActionPlace = 'global' | 'bulk' | 'row' | 'detail';
 
-/** Visual severity tone of a workbench action. */
+/** Visual severity tone of a workbench action. @experimental */
 export type WorkbenchActionTone = 'default' | 'danger';
 
-/** Bulk selection eligibility summary attached to a bulk action descriptor. */
+/** Bulk selection eligibility summary attached to a bulk action descriptor. @experimental */
 export interface WorkbenchBulkActionSummary {
   /** Number of rows currently selected. */
   readonly selectedCount: number;
@@ -76,7 +76,7 @@ export interface WorkbenchBulkActionSummary {
   }[];
 }
 
-/** Normalized descriptor of a record surface action, including its disabled reason. */
+/** Normalized descriptor of a record surface action, including its disabled reason. @experimental */
 export interface WorkbenchActionDescriptor {
   /** Stable identifier of the action. */
   readonly id: string;
@@ -114,7 +114,7 @@ export interface WorkbenchActionDescriptor {
   };
 }
 
-/** Input passed to {@link WorkbenchActionProvider.runAction}. */
+/** Input passed to {@link WorkbenchActionProvider.runAction}. @experimental */
 export interface WorkbenchActionRunInput {
   /** Target action identifier. */
   readonly actionId: string;
@@ -128,7 +128,7 @@ export interface WorkbenchActionRunInput {
   readonly signal: AbortSignal;
 }
 
-/** Host-provided action adapter exposing custom and declared actions on a record surface. */
+/** Host-provided action adapter exposing custom and declared actions on a record surface. @experimental */
 export interface WorkbenchActionProvider {
   /** Lists global toolbar actions available on the view. */
   listGlobalActions?(): readonly WorkbenchActionDescriptor[];
@@ -145,7 +145,7 @@ export interface WorkbenchActionProvider {
   runAction?(input: WorkbenchActionRunInput): Promise<WorkbenchActionRunResult>;
 }
 
-/** Result of switching the active view inside a workbench. */
+/** Result of switching the active view inside a workbench. @experimental */
 export type WorkbenchSwitchResult =
   | { readonly ok: true; readonly instanceId: string; readonly title: string }
   | {
@@ -155,7 +155,7 @@ export type WorkbenchSwitchResult =
       readonly message: string;
     };
 
-/** Bridge to a record surface's slide-over detail drawer. */
+/** Bridge to a record surface's slide-over detail drawer. @experimental */
 export interface RecordDetailBridge {
   /** Row key currently open in the detail drawer, or `null` when closed. */
   readonly openKey: RecordKey | null;
@@ -171,7 +171,7 @@ export interface RecordDetailBridge {
   close(): void;
 }
 
-/** Bridge to a workbench's drill, follow-up, and navigation stack. */
+/** Bridge to a workbench's drill, follow-up, and navigation stack. @experimental */
 export interface WorkbenchExploreBridge {
   /** Whether `back()` can return to a previous held view. */
   readonly canBack: boolean;
@@ -198,7 +198,7 @@ export interface WorkbenchExploreBridge {
   navigate?(target: ViewNavigation): void;
 }
 
-/** Shared registration properties for all view surfaces. */
+/** Shared registration properties for all view surfaces. @experimental */
 export interface SurfaceBindingBase {
   /** Stable identifier addressing this mounted surface. */
   readonly targetId: string;
@@ -248,7 +248,7 @@ export interface SurfaceBindingBase {
   };
 }
 
-/** Registration binding for a record view surface. */
+/** Registration binding for a record view surface. @experimental */
 export interface RecordSurfaceBinding extends SurfaceBindingBase {
   readonly kind: 'record';
   readonly runtime: RecordViewRuntime;
@@ -257,13 +257,13 @@ export interface RecordSurfaceBinding extends SurfaceBindingBase {
   readonly detail?: RecordDetailBridge;
 }
 
-/** Registration binding for an analysis view surface. */
+/** Registration binding for an analysis view surface. @experimental */
 export interface AnalysisSurfaceBinding extends SurfaceBindingBase {
   readonly kind: 'analysis';
   readonly runtime: AnalysisViewRuntime;
 }
 
-/** Registration binding for a dashboard view surface. */
+/** Registration binding for a dashboard view surface. @experimental */
 export interface DashboardSurfaceBinding extends SurfaceBindingBase {
   readonly kind: 'dashboard';
   readonly runtime: DashboardRuntime;
@@ -275,17 +275,17 @@ export interface DashboardSurfaceBinding extends SurfaceBindingBase {
   ) => Promise<boolean> | boolean;
 }
 
-/** Union of all view surface bindings registered in {@link ViewToolRegistry}. */
+/** Union of all view surface bindings registered in {@link ViewToolRegistry}. @experimental */
 export type SurfaceToolBinding =
   RecordSurfaceBinding | AnalysisSurfaceBinding | DashboardSurfaceBinding;
 
-/** Operating mode of a registered command or action form. */
+/** Operating mode of a registered command or action form. @experimental */
 export type FormMode = 'create' | 'edit' | 'action';
 
-/** Risk level of submitting a registered form. */
+/** Risk level of submitting a registered form. @experimental */
 export type FormRiskLevel = 'safe' | 'confirm' | 'destructive';
 
-/** Semantic input type of a form field. */
+/** Semantic input type of a form field. @experimental */
 export type FormFieldType =
   | 'string'
   | 'text'
@@ -303,7 +303,7 @@ export type FormFieldType =
   | 'array'
   | 'secret';
 
-/** Static or preloaded selectable option of a form field. */
+/** Static or preloaded selectable option of a form field. @experimental */
 export interface FormFieldOption {
   readonly value: string | number | boolean;
   readonly label: string;
@@ -312,7 +312,7 @@ export interface FormFieldOption {
   readonly disabled?: boolean;
 }
 
-/** Validation and display constraints declared for a form field. */
+/** Validation and display constraints declared for a form field. @experimental */
 export interface FormFieldConstraints {
   readonly min?: number;
   readonly max?: number;
@@ -328,7 +328,7 @@ export interface FormFieldConstraints {
   readonly unit?: string;
 }
 
-/** Structural descriptor of one field inside a registered form. */
+/** Structural descriptor of one field inside a registered form. @experimental */
 export interface FormFieldDescriptor {
   readonly path: string;
   readonly label: string;
@@ -348,7 +348,7 @@ export interface FormFieldDescriptor {
   readonly constraints?: FormFieldConstraints;
 }
 
-/** Live snapshot of a mounted form used for inspection, prefill, and anti-TOCTOU checks. */
+/** Live snapshot of a mounted form used for inspection, prefill, and anti-TOCTOU checks. @experimental */
 export interface FormSnapshot {
   readonly formId: string;
   /** Monotonic session identifier rotated every time the form opens. */
@@ -381,13 +381,13 @@ export interface FormSnapshot {
   readonly fingerprint?: string;
 }
 
-/** Structured draft patch applied by `form_prefill`. */
+/** Structured draft patch applied by `form_prefill`. @experimental */
 export interface FormPrefillPatch {
   readonly values: Readonly<Record<string, ToolJsonValue>>;
   readonly labels?: Readonly<Record<string, string | readonly string[]>>;
 }
 
-/** Options controlling `form_prefill` behavior. */
+/** Options controlling `form_prefill` behavior. @experimental */
 export interface FormPrefillOptions {
   /**
    * Whether the handle may change a field the user edited. `form_prefill`
@@ -398,7 +398,7 @@ export interface FormPrefillOptions {
   readonly signal?: AbortSignal;
 }
 
-/** Structured outcome returned by {@link FormToolHandle.prefill}. */
+/** Structured outcome returned by {@link FormToolHandle.prefill}. @experimental */
 export interface FormPrefillResult {
   readonly applied: readonly {
     readonly path: string;
@@ -427,7 +427,7 @@ export interface FormPrefillResult {
   readonly formErrors: readonly string[];
 }
 
-/** Single candidate item returned by {@link FormToolHandle.searchOptions}. */
+/** Single candidate item returned by {@link FormToolHandle.searchOptions}. @experimental */
 export interface FormOptionCandidate {
   readonly value: string | number;
   readonly label: string;
@@ -435,13 +435,13 @@ export interface FormOptionCandidate {
   readonly disabled?: boolean;
 }
 
-/** Paginated result returned by {@link FormToolHandle.searchOptions}. */
+/** Paginated result returned by {@link FormToolHandle.searchOptions}. @experimental */
 export interface FormOptionSearchResult {
   readonly items: readonly FormOptionCandidate[];
   readonly nextCursor: string | null;
 }
 
-/** Headless handle bridging a command form or action dialog into {@link ViewToolRegistry}. */
+/** Headless handle bridging a command form or action dialog into {@link ViewToolRegistry}. @experimental */
 export interface FormToolHandle {
   readonly formId: string;
   isOpen(): boolean;
@@ -465,7 +465,7 @@ export interface FormToolHandle {
   submit?(options: { readonly signal: AbortSignal }): Promise<FormSubmitResult>;
 }
 
-/** Registered view surface entry with registration and focus timestamps. */
+/** Registered view surface entry with registration and focus timestamps. @experimental */
 export interface SurfaceRegistrationEntry {
   readonly targetId: string;
   readonly binding: SurfaceToolBinding;
@@ -474,7 +474,7 @@ export interface SurfaceRegistrationEntry {
   readonly explicitlyFocused: boolean;
 }
 
-/** Registered form entry with registration and activation timestamps. */
+/** Registered form entry with registration and activation timestamps. @experimental */
 export interface FormRegistrationEntry {
   readonly formId: string;
   readonly handle: FormToolHandle;
@@ -482,7 +482,7 @@ export interface FormRegistrationEntry {
   readonly activatedAt: number;
 }
 
-/** Resolution outcome for looking up a registered surface or form. */
+/** Resolution outcome for looking up a registered surface or form. @experimental */
 export type RegistryResolveResult<T> =
   | { readonly status: 'ok'; readonly entry: T }
   | { readonly status: 'empty' }
@@ -493,7 +493,7 @@ export type RegistryResolveResult<T> =
     }
   | { readonly status: 'ambiguous'; readonly candidates: readonly T[] };
 
-/** Resolution outcome for looking up a view surface with optional kind filtering. */
+/** Resolution outcome for looking up a view surface with optional kind filtering. @experimental */
 export type SurfaceResolveResult =
   | RegistryResolveResult<SurfaceRegistrationEntry>
   | {
@@ -505,7 +505,7 @@ export type SurfaceResolveResult =
 
 export type { HostDatasetList, HostDatasetSummary } from './hostDatasets.js';
 
-/** Host-level context attached to {@link ViewToolRegistry} for blank-page discovery and routing. */
+/** Host-level context attached to {@link ViewToolRegistry} for blank-page discovery and routing. @experimental */
 export interface ToolHostContext {
   readonly engine?: ViewEngine;
   readonly router?: ViewRouter;
@@ -514,7 +514,7 @@ export interface ToolHostContext {
   readonly listDatasets?: () => Promise<HostDatasetList>;
 }
 
-/** Policy gating `view_manage` persistent view lifecycle mutations (fail-closed by default). */
+/** Policy gating `view_manage` persistent view lifecycle mutations (fail-closed by default). @experimental */
 export interface ViewManagePolicy {
   /** Must be explicitly `true` to register `view_manage`. */
   readonly enabled: boolean;
@@ -528,7 +528,7 @@ export interface ViewManagePolicy {
   readonly allowDelete?: boolean;
 }
 
-/** Policy gating `form_submit` mutations (fail-closed by default). */
+/** Policy gating `form_submit` mutations (fail-closed by default). @experimental */
 export interface FormSubmitPolicy {
   /** Must be explicitly `true` to register `form_submit`. */
   readonly enabled: boolean;
@@ -544,7 +544,7 @@ export interface FormSubmitPolicy {
   ) => ToolConfirmDecision | Promise<ToolConfirmDecision>;
 }
 
-/** Policy gating `view_run_action` mutations (fail-closed by default). */
+/** Policy gating `view_run_action` mutations (fail-closed by default). @experimental */
 export interface ViewActionPolicy {
   /** Must be explicitly `true` to register `view_run_action`. */
   readonly enabled: boolean;
@@ -556,7 +556,7 @@ export interface ViewActionPolicy {
   readonly allowDanger?: boolean;
 }
 
-/** Column descriptor included in an {@link ExportCsvPayload}. */
+/** Column descriptor included in an {@link ExportCsvPayload}. @experimental */
 export interface ExportCsvColumn {
   /** Field path (record view) or group/metric alias (analysis view). */
   readonly field: string;
@@ -564,7 +564,7 @@ export interface ExportCsvColumn {
   readonly label: string;
 }
 
-/** Redacted, formula-neutralized CSV export payload delivered to {@link CreateViewEngineToolsOptions.onExportCsv}. */
+/** Redacted, formula-neutralized CSV export payload delivered to {@link CreateViewEngineToolsOptions.onExportCsv}. @experimental */
 export interface ExportCsvPayload {
   /** Suggested download filename (for example `"orders.csv"`). */
   readonly filename: string;
@@ -584,13 +584,13 @@ export interface ExportCsvPayload {
 
 /**
  * Host callback `view_export` hands a generated CSV file to, once the user
- * approved the prompt showing what it exports.
+ * approved the prompt showing what it exports. @experimental
  */
 export type ExportCsvHandler = (
   payload: ExportCsvPayload,
 ) => void | boolean | Promise<void | boolean>;
 
-/** Options configuring {@link createViewEngineTools}. */
+/** Options configuring {@link createViewEngineTools}. @experimental */
 export interface CreateViewEngineToolsOptions {
   /** Active view and form registry. */
   readonly registry: ViewToolRegistry;
@@ -644,13 +644,13 @@ export interface CreateViewEngineToolsOptions {
   readonly allowedContentOrigins?: readonly string[];
 }
 
-/** Options configuring {@link createViewToolRegistry}. */
+/** Options configuring {@link createViewToolRegistry}. @experimental */
 export interface CreateViewToolRegistryOptions {
   /** Optional monotonic clock source used for registration and focus timestamps. */
   readonly now?: () => number;
 }
 
-/** Registry tracking active view surfaces and open command/action forms. */
+/** Registry tracking active view surfaces and open command/action forms. @experimental */
 export interface ViewToolRegistry {
   /** Merges host-level context (`engine`, `router`, `textWords`, `listDatasets`, `commandFormOpener`). */
   setHostContext(ctx: ToolHostContext): void;

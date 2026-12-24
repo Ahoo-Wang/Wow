@@ -38,6 +38,7 @@ import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.manifest.tools.codegen.StateViewDefaults
 import me.ahoo.wow.manifest.tools.compat.Baseline
 import me.ahoo.wow.manifest.tools.probe.DashNamedProperties
+import me.ahoo.wow.manifest.tools.probe.PassedOverNames
 import me.ahoo.wow.manifest.tools.probe.UnheldEventMembers
 import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers
 import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
@@ -391,6 +392,8 @@ internal class SchemaIntrospector(
         // (#9188, #9839, #10001).
         val unheldEvents = UnheldEventMembers.problems(fragment, types, models, warnOnce)
         check(unheldEvents.isEmpty()) { UnheldEventMembers.problem(unheldEvents) }
+        // A name of an event that the Manifest says it reads, which Jackson passes over (#10338).
+        PassedOverNames.refuse(fragment, types, models)
         val unknowable = PolymorphicTypes.problems(all, declaredOverrides)
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
         val reshaped = FormatShapes.problems(all, declaredOverrides)
@@ -584,7 +587,10 @@ internal class SchemaIntrospector(
          * ([Baseline.GENERATOR_REVISION]), so a later Wow release that changes how schemas are generated bumps this
          * number and the gate reports the generator-revision change instead of false breaking changes (#8551).
          */
-        const val REVISION: Int = 1
+        const val REVISION: Int = 2
+
+        /** The earliest one still compared with this, as each later one only says more: 2 how Jackson reads a class ([JsonReading.SINCE]). */
+        const val COMPARED_SINCE: Int = 1
 
         private const val DEFS = "\$defs"
 

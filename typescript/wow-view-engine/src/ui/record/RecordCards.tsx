@@ -29,7 +29,10 @@ import { STALE, staleProps } from '../kit/stale.js';
 import { cn } from 'cn';
 import { cardPerRow } from '../../model/record.js';
 
-/** Props of `RecordCards`. */
+/**
+ * Props of `RecordCards`.
+ * @experimental
+ */
 export interface RecordCardsProps {
   table: RecordTableController;
   /** As the table's: the cards answer an older question, and are faded. */
@@ -90,6 +93,7 @@ const GRID: Record<1 | 2 | 3 | 4, string> = {
  * first one is on its way, the empty result with its one way out when the
  * query matched nothing, and the summary lines under the cards whenever
  * the table would have drawn its footer.
+ * @experimental
  */
 export function RecordCards({
   table,

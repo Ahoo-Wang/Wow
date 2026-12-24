@@ -35,6 +35,7 @@ const DEFAULT_PREFILL_REJECTED_HINT: Readonly<
 
 /**
  * Options controlling bounded formatting in {@link formatWowToolError}.
+ * @experimental
  */
 export interface FormatWowToolErrorOptions {
   /** Maximum character length of the formatted summary; defaults to `1800`. */
@@ -45,6 +46,7 @@ export interface FormatWowToolErrorOptions {
 
 /**
  * Structured inspection outcome returned by {@link inspectWowToolResult}.
+ * @experimental
  */
 export type WowToolResultInspection =
   | {
@@ -382,6 +384,7 @@ function waterFillParts(
  * summary (`[code] summary | rejected: ... | issues: ... | scopeFilterIssues: ... | hints: ... | details: ...`)
  * using weighted water-filling truncation so short diagnostic sections are
  * preserved alongside verbose ones.
+ * @experimental
  */
 export function formatWowToolError(
   output: unknown,
@@ -457,6 +460,7 @@ export function formatWowToolError(
  * (`{ ok: false }`, non-inspect `{ queryStatus: 'error' }`, or `form_prefill`
  * rejecting every field with empty `applied`) and returns a bounded summary
  * when failed.
+ * @experimental
  */
 export function inspectWowToolResult(
   toolName: string,

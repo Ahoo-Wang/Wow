@@ -19,7 +19,10 @@ import { Alert } from '../components/alert.js';
 import type { ViewIcon } from './icon.js';
 import { TEXT_UI } from './layout.js';
 
-/** How loud a callout is; it decides the colour, the icon and the role. */
+/**
+ * How loud a callout is; it decides the colour, the icon and the role.
+ * @experimental
+ */
 export type AlertTone = 'error' | 'warning' | 'info';
 
 /**

@@ -158,6 +158,7 @@ class PostgresLogUniqueKeyClassificationTest {
     ): Connection {
         val connection = mockk<Connection>(relaxed = true)
         every { connection.autoCommit } returns true
+        connection.answersSession()
 
         val existsStatement = mockk<PreparedStatement>(relaxed = true)
         val existsRows = mockk<ResultSet>(relaxed = true)

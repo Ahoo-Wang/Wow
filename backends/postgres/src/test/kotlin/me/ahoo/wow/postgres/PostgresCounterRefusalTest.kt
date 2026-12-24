@@ -208,6 +208,7 @@ class PostgresCounterRefusalTest {
             every { executeQuery() } returns noRegistryRows
         }
         val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { prepareStatement(match { it.startsWith("SELECT count(*)") }) } returns countStmt
             every { prepareStatement(match { "pg_class" in it }) } returns registryCheckStmt

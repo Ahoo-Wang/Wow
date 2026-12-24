@@ -41,22 +41,32 @@ export type BooleanFilterValue = boolean;
 
 export type EnumFilterValue = (string | number)[];
 
-/** One selected item of a `reference` condition. */
+/**
+ * One selected item of a `reference` condition.
+ * @experimental
+ */
 export interface ReferenceItem {
   id: string | number;
   /** Snapshot of the label, so reopening a view needs no lookup. */
   label: string;
 }
 
-/** Stored value of a `reference` condition: the selected items and their label snapshots. */
+/**
+ * Stored value of a `reference` condition: the selected items and their label snapshots.
+ * @experimental
+ */
 export interface ReferenceFilterValue {
   items: ReferenceItem[];
 }
 
+/** @experimental */
 export type DateTimeFilterValue =
   AbsoluteDateTimeValue | RelativeDateTimeValue | PresetDateTimeValue;
 
-/** ISO 8601 instants or dates; `to` is omitted for an open upper bound. */
+/**
+ * ISO 8601 instants or dates; `to` is omitted for an open upper bound.
+ * @experimental
+ */
 export interface AbsoluteDateTimeValue {
   type: 'absolute';
   from: string;
@@ -69,6 +79,7 @@ export interface AbsoluteDateTimeValue {
  * A window measured from the evaluation moment: "the last 7 days", or "the
  * next 7 days". Both are ordinary business questions — one asks what
  * happened, the other what is due — and only the direction differs.
+ * @experimental
  */
 export interface RelativeDateTimeValue {
   type: 'relative';
@@ -78,7 +89,10 @@ export interface RelativeDateTimeValue {
   direction?: RelativeDateDirection;
 }
 
-/** Which way a relative date range runs from now. */
+/**
+ * Which way a relative date range runs from now.
+ * @experimental
+ */
 export type RelativeDateDirection = 'past' | 'future';
 
 /**
@@ -98,7 +112,10 @@ const RELATIVE_DATE_DIRECTIONS: readonly RelativeDateDirection[] = [
   'future',
 ];
 
-/** The unit of a relative date range. */
+/**
+ * The unit of a relative date range.
+ * @experimental
+ */
 export type RelativeDateUnit =
   'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
@@ -111,7 +128,10 @@ export const RELATIVE_DATE_UNITS: readonly RelativeDateUnit[] = [
   'year',
 ];
 
-/** A named calendar window, resolved against the evaluation moment. */
+/**
+ * A named calendar window, resolved against the evaluation moment.
+ * @experimental
+ */
 export interface PresetDateTimeValue {
   type: 'preset';
   preset: DateTimePreset;
@@ -129,6 +149,7 @@ export interface PresetDateTimeValue {
  *
  * `dayBeforeYesterday` is 「前天」 (D39), the day a daily board is read on
  * after 「昨日」.
+ * @experimental
  */
 export type DateTimePreset =
   | 'today'
@@ -272,6 +293,7 @@ export function isOrderedRange(range: NumberRange): boolean {
   return compareNumbers(range[0], range[1]) <= 0;
 }
 
+/** @experimental */
 export function isReferenceFilterValue(
   value: unknown,
 ): value is ReferenceFilterValue {
@@ -284,7 +306,10 @@ export function isReferenceFilterValue(
   );
 }
 
-/** Reports whether `value` is a structured date-time filter value. */
+/**
+ * Reports whether `value` is a structured date-time filter value.
+ * @experimental
+ */
 export function isDateTimeFilterValue(
   value: unknown,
 ): value is DateTimeFilterValue {
@@ -328,7 +353,10 @@ export interface DurationFilterValue {
   unit: DateDiffUnitName;
 }
 
-/** A comparison a time since another moment may make. */
+/**
+ * A comparison a time since another moment may make.
+ * @experimental
+ */
 export type ComparisonOperatorName = 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'ne';
 
 /** The comparisons a time since another moment may make, in the order offered. */

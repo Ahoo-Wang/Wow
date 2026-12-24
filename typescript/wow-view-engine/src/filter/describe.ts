@@ -274,6 +274,7 @@ export function isGroupItem(item: FilterSummaryItem): boolean {
  * When `maskLeaf` returns `true` for a leaf, its value is replaced by
  * `redactedText` (`'[REDACTED]'` by default) in the emitted summary item,
  * including inside nested predicate trees such as `ELEM_MATCH`.
+ * @experimental
  */
 export interface DescribeFilterOptions {
   /** Returns `true` when `leaf`'s value on `field` must be redacted. */
@@ -294,6 +295,7 @@ let activeDescribeOptions: DescribeFilterOptions | undefined;
  * `nor` therefore folds into one item that says so. Blank conditions never
  * reached the query and are left out; a condition whose field or kind is
  * gone is named rather than hidden.
+ * @experimental
  */
 export function describeFilter(
   fields: readonly FieldDefinition[],

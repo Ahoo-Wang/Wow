@@ -29,6 +29,7 @@ import { conditionsDrifted } from '../../runtime/savedConditions.js';
  *   so the conditions go and what there is shows.
  * - `add` — no conditions at all: everything there is was shown, and the
  *   only thing left is a question.
+ * @experimental
  */
 export type EmptyWayOut = 'restore' | 'edit' | 'clear' | 'add';
 

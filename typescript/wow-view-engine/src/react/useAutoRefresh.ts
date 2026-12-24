@@ -79,6 +79,7 @@ function runnable(
  * config, the timer and the screen three opinions about the same number. The
  * two numbers below are one member read at its two ages — what is running
  * and what is set — not two states.
+ * @experimental
  */
 export interface RefreshController {
   /**

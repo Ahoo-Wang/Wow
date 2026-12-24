@@ -18,13 +18,19 @@ import type {
 import { describedField } from '../../capabilities/match.js';
 import type { FieldOption, FieldTone } from '../../model/index.js';
 
-/** Extracts a concise display label for one descriptor enum entry. */
+/**
+ * Extracts a concise display label for one descriptor enum entry.
+ * @experimental
+ */
 export type EnumLabelExtractor = (
   entry: EnumValueDescriptor,
   fieldDescription?: string,
 ) => string;
 
-/** Options for {@link enumOptionsFromDescriptor}. */
+/**
+ * Options for {@link enumOptionsFromDescriptor}.
+ * @experimental
+ */
 export interface EnumOptionsFromDescriptorOptions {
   /** Optional array element scope path when reading an enum field inside an element. */
   readonly scope?: string;
@@ -42,6 +48,7 @@ function defaultEnumLabel(entry: EnumValueDescriptor): string {
 /**
  * Derives `FieldOption[]` from a descriptor field's `enum` values with optional
  * semantic `FieldTone` overlays and a configurable `labelExtractor`.
+ * @experimental
  */
 export function enumOptionsFromDescriptor(
   descriptor: QueryModelDescriptor | null | undefined,

@@ -73,6 +73,7 @@ import {
   useHandOver,
 } from './workbench/handOver.js';
 
+/** @experimental */
 export interface WorkbenchOptions {
   /**
    * The kinds this workbench has parts for. They narrow the list — and with
@@ -160,6 +161,7 @@ export interface WorkbenchOptions {
  * that writes its own markup calls this and loses none of the rules — the
  * wrong-kind report, the released pin, the leave guard and the header's four
  * outcomes are all in the controller rather than in the components.
+ * @experimental
  */
 export interface WorkbenchController {
   /** The kinds this workbench draws, as it was given them. */
@@ -354,6 +356,7 @@ export interface WorkbenchController {
  * workbench lists, and what it opens is a `RecordViewConfig` built from
  * `defaultRecordConfig` with `drillFilter` over the conditions that ran.
  * Nothing else here reads a kind.
+ * @experimental
  */
 export function useWorkbench(
   engine: ViewEngine,

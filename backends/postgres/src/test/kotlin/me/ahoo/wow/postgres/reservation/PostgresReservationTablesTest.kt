@@ -22,6 +22,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresFormat
+import me.ahoo.wow.postgres.answersSession
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
@@ -65,6 +66,7 @@ class PostgresReservationTablesTest {
         val noRows: ResultSet = mockk(relaxed = true) { every { next() } returns false }
         val statement: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns noRows }
         val connection: Connection = mockk(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { prepareStatement(any<String>()) } returns statement
         }
@@ -101,6 +103,7 @@ class PostgresReservationTablesTest {
         }
         val sqlSlot = slot<String>()
         val connection: Connection = mockk(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { prepareStatement(capture(sqlSlot)) } answers {
                 val sql = sqlSlot.captured

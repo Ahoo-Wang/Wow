@@ -28,7 +28,10 @@ import {
 } from '@ahoo-wang/wow-view-engine/react';
 import type { FormToolHandle, ViewToolRegistry } from '../view/types.js';
 
-/** Context cascading an active {@link ViewToolRegistry} from a host shell to nested surfaces and forms. */
+/**
+ * Context cascading an active {@link ViewToolRegistry} from a host shell to nested surfaces and forms.
+ * @experimental
+ */
 export const ToolRegistryContext =
   /* @__PURE__ */ createContext<ViewToolRegistry | null>(null);
 
@@ -48,7 +51,10 @@ function asViewToolRegistry(
   return null;
 }
 
-/** Props for {@link ToolRegistryProvider}. */
+/**
+ * Props for {@link ToolRegistryProvider}.
+ * @experimental
+ */
 export interface ToolRegistryProviderProps {
   /** Active tool registry provided to nested view surfaces and forms, or `null` to disable. */
   readonly registry: ViewToolRegistry | null;
@@ -61,6 +67,7 @@ export interface ToolRegistryProviderProps {
  * `ViewSurfaceHostContext` so mounted workbenches, embeds, dashboards, action
  * dialogs, and `@ahoo-wang/wow-ai-tools` hooks share one registry with zero
  * boilerplate.
+ * @experimental
  */
 export function ToolRegistryProvider(
   props: ToolRegistryProviderProps,
@@ -76,6 +83,7 @@ export function ToolRegistryProvider(
  * Returns an explicit `own` registry if provided, otherwise the nearest
  * {@link ToolRegistryContext} or `ViewSurfaceHostContext` registry; `null`
  * inside an inactive {@link ToolSurfaceScope}, an explicit one included.
+ * @experimental
  */
 export function useToolRegistry(
   own?: ViewToolRegistry | null,
@@ -87,7 +95,10 @@ export function useToolRegistry(
     : (own ?? inheritedTool ?? inheritedHost);
 }
 
-/** Returns the nearest active {@link ViewToolRegistry} while `active` is true, or `null` when inactive or inside an inactive {@link ToolSurfaceScope}. */
+/**
+ * Returns the nearest active {@link ViewToolRegistry} while `active` is true, or `null` when inactive or inside an inactive {@link ToolSurfaceScope}.
+ * @experimental
+ */
 export function useScopedToolRegistry(
   active: boolean,
 ): ViewToolRegistry | null {
@@ -95,7 +106,10 @@ export function useScopedToolRegistry(
   return active ? inherited : null;
 }
 
-/** Props for {@link ToolSurfaceScope}. */
+/**
+ * Props for {@link ToolSurfaceScope}.
+ * @experimental
+ */
 export interface ToolSurfaceScopeProps {
   /** Whether surfaces and forms inside this subtree remain registered in the active {@link ViewToolRegistry}. */
   readonly active: boolean;
@@ -108,6 +122,7 @@ export interface ToolSurfaceScopeProps {
  * `SurfaceScope` so inactive KeepAlive or multi-tab subtrees unregister
  * surfaces and forms without unmounting state, also those given a registry of
  * their own.
+ * @experimental
  */
 export function ToolSurfaceScope(props: ToolSurfaceScopeProps): ReactElement {
   const scoped = useScopedToolRegistry(props.active);
@@ -123,7 +138,10 @@ export function ToolSurfaceScope(props: ToolSurfaceScopeProps): ReactElement {
   );
 }
 
-/** Registers a mounted command or action form handle into the active {@link ViewToolRegistry}. */
+/**
+ * Registers a mounted command or action form handle into the active {@link ViewToolRegistry}.
+ * @experimental
+ */
 export function useRegisterForm(
   handle: FormToolHandle | null,
   registry?: ViewToolRegistry | null,

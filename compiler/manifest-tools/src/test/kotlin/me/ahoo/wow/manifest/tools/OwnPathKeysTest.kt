@@ -81,6 +81,8 @@ class OwnPathKeysTest {
         val build = Build(directory)
         build.release(member, GrowHeldOneHolder::class.java, "10.0.0")
         build.release(member, GrowHeldLessHolder::class.java, "11.0.0")
+        // A Wow before #10338 recorded it, whose class did not give `number` up: one that did never reads it again.
+        build.unsaid()
         // `card` holds `number` again as it was; `bank` holds it at a shape no stored `card` was written at.
         build.write(member.manifest(GrowHeldAgainHolder::class.java, "12.0.0"))
         build.passes()

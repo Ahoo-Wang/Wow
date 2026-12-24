@@ -32,6 +32,7 @@ import type {
  * @template R - One record of the stream
  * @template FIELDS - The field names the query may use
  * @template Q - The query type: `ListQuery` by default
+ * @experimental
  */
 export interface UseStreamQueryOptions<
   R,
@@ -62,6 +63,7 @@ export interface UseStreamQueryOptions<
  * - `status` — `idle`, `loading`, `success` (the same as `done`) or `error`.
  * - `execute()` runs the current query again and aborts the stream in flight;
  *   `abort()` stops the stream; `reset()` stops it and empties `items`.
+ * @experimental
  */
 export interface UseStreamQueryReturn<
   R,
@@ -137,6 +139,7 @@ interface Rows<R> {
  *   );
  * }
  * ```
+ * @experimental
  */
 export function useStreamQuery<R, FIELDS extends string = string>(
   options: UseStreamQueryOptions<R, FIELDS, ListQuery<FIELDS>>,

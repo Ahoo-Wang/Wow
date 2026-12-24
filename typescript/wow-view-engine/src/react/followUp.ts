@@ -46,7 +46,10 @@ import type { AnalysisResultInput } from './useAnalysisResult.js';
 
 /** Stable identity for "nothing asked yet", so the memos below stay quiet. */
 
-/** A dimension a group can be split by: a field the result is not grouped on. */
+/**
+ * A dimension a group can be split by: a field the result is not grouped on.
+ * @experimental
+ */
 export interface SplitOption {
   field: string;
   label: string;
@@ -58,6 +61,7 @@ export interface SplitOption {
  * runs it; which kinds are offered, in what order, and what running one
  * does are decided here, so a new follow-up is a new member of this union
  * and one more entry in `followUp`, not another pair of props on the menu.
+ * @experimental
  */
 export type FollowUpAction =
   /**
@@ -103,7 +107,10 @@ export type FollowUpAction =
    */
   | { kind: 'filter'; filter: string; run(): void };
 
-/** One dimension of the group pressed, for the menu to name it by. */
+/**
+ * One dimension of the group pressed, for the menu to name it by.
+ * @experimental
+ */
 export interface FollowUpGroup {
   /**
    * The conditions that select it, as the applied bar names them — a date
@@ -114,7 +121,10 @@ export interface FollowUpGroup {
   conditions: readonly FilterSummaryItem[];
 }
 
-/** What the menu over one pressed group shows. */
+/**
+ * What the menu over one pressed group shows.
+ * @experimental
+ */
 export interface FollowUp {
   /** The group, one dimension each, in the order the result is grouped. */
   groups: readonly FollowUpGroup[];

@@ -57,6 +57,7 @@ import { blankView } from './newView.js';
  * the "from" line under the title bar reads it, and going back is the
  * workbench's command — so it lives beside the held view rather than in its
  * config, which is what a save would keep.
+ * @experimental
  */
 export interface ViewOrigin {
   /** The view drilled from, still open with the result it was drilled on. */
@@ -66,7 +67,10 @@ export interface ViewOrigin {
   conditions: readonly FilterNode[];
 }
 
-/** What a drill would open, as offered to a host that takes drilling over. */
+/**
+ * What a drill would open, as offered to a host that takes drilling over.
+ * @experimental
+ */
 export interface DrillTarget {
   definitionId: string;
   origin: ViewOrigin;
@@ -83,6 +87,7 @@ export interface DrillTarget {
  * drilled out of another. The draft it opened with is kept so the leave
  * guard can tell an untouched one — which costs nothing to let go — from one
  * the user has already shaped.
+ * @experimental
  */
 export interface HeldView {
   runtime: AnyViewRuntime;

@@ -13,12 +13,14 @@
 
 /**
  * Where the generator looks for its configuration when none is named.
+ * @experimental
  */
 export const DEFAULT_CONFIG_PATH = './wow-generator.config.json';
 
 /**
  * The generator configuration, read from {@link DEFAULT_CONFIG_PATH} or the
  * path `GeneratorOptions.configPath` names.
+ * @experimental
  */
 export interface GeneratorConfiguration {
   /**
@@ -27,6 +29,7 @@ export interface GeneratorConfiguration {
   apiClients?: Record<string, ApiClientConfiguration>;
 }
 
+/** @experimental */
 export interface ApiClientConfiguration {
   /**
    * The path parameters the client leaves out, because an interceptor fills

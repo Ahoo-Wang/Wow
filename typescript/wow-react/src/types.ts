@@ -30,6 +30,7 @@ import type {
  *
  * A plain string union, so a literal such as `'success'` can be written
  * wherever a status is expected: a component's props, a test, a story.
+ * @experimental
  */
 export type QueryStatus = 'idle' | 'loading' | 'success' | 'error';
 
@@ -48,6 +49,7 @@ export type QueryStatus = 'idle' | 'loading' | 'success' | 'error';
  * @template Q - The query
  * @template R - What the query resolves to
  * @template O - The request options the hook hands on
+ * @experimental
  */
 export type QueryExecutor<Q, R, O extends RequestOptions = RequestOptions> = (
   query: Q,
@@ -62,6 +64,7 @@ export type QueryExecutor<Q, R, O extends RequestOptions = RequestOptions> = (
  *
  * @template Q - The query
  * @template R - One record of the stream
+ * @experimental
  */
 export type StreamExecutor<Q, R> = QueryExecutor<
   Q,
@@ -76,6 +79,7 @@ export type StreamExecutor<Q, R> = QueryExecutor<
  * @template Q - The query
  * @template R - What the query resolves to
  * @template O - The request options the hook hands on
+ * @experimental
  */
 export interface QueryHookOptions<
   Q,
@@ -123,6 +127,7 @@ export interface QueryHookOptions<
  *
  * @template Q - The query
  * @template R - What the query resolves to
+ * @experimental
  */
 export interface QueryHookReturn<Q, R> {
   /** Where the hook stands; see {@link QueryStatus}. */

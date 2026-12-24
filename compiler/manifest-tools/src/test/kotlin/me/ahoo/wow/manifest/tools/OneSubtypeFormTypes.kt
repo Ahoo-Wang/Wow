@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
 
@@ -32,6 +33,7 @@ data class GrowArrayFieldOneHolder(val payment: GrowArrayFieldOne)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
 sealed interface GrowArrayFieldLess {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowArrayFieldLess
 }
 
@@ -70,6 +72,7 @@ data class GrowArrayFieldPairOneHolder(val payment: GrowArrayFieldPairOne)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
 sealed interface GrowArrayFieldPairLess {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowArrayFieldPairLess
 
     @JsonTypeName("bank")
@@ -89,6 +92,7 @@ data class GrowObjectFieldOneHolder(val payment: GrowObjectFieldOne)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
 sealed interface GrowObjectFieldLess {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowObjectFieldLess
 }
 
@@ -119,6 +123,7 @@ data class GrowObjectFieldPairOneHolder(val payment: GrowObjectFieldPairOne)
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
 sealed interface GrowObjectFieldPairLess {
     @JsonTypeName("card")
+    @JsonIgnoreProperties("number")
     data class Card(val holder: String) : GrowObjectFieldPairLess
 
     @JsonTypeName("bank")
@@ -178,6 +183,7 @@ data class GrowSchemeBothTwoHolder(val payment: GrowSchemeBothTwo)
 /** A plain nested object, no type id, held nullable: `zip` a string, gone, then back as an object. */
 data class GrowAddressOne(val street: String, val zip: String)
 
+@JsonIgnoreProperties("zip")
 data class GrowAddressLess(val street: String)
 
 data class GrowAddressBack(val street: String, val zip: GrowNote?)

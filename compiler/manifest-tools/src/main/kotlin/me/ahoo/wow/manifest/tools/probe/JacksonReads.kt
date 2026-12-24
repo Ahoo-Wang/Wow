@@ -106,6 +106,22 @@ internal object JacksonReads {
             .firstOrNull { it.name == wireName && reads(it) && kept(config, description, it, ignored) }
     }
 
+    /** The names that the `@JsonIncludeProperties` list on [property], of a description for reading, has; null for no list. */
+    fun listed(property: BeanPropertyDefinition, mapper: JsonMapper): Set<String>? {
+        val config = mapper.deserializationConfig()
+        val member = property.mutator ?: property.getter ?: return null
+        return config.annotationIntrospector.findPropertyInclusionByName(config, member).included
+    }
+
+    /**
+     * The other names (`@JsonAlias`) of each property that the class of [description], one for reading, reads ([reads] and
+     * [kept]), by the property's name; none of a property without.
+     */
+    fun formerNames(description: BeanDescription, mapper: JsonMapper): Map<String, Set<String>> =
+        description.findProperties().filter { readPropertyByWireName(description, it.name, mapper) != null }
+            .associate { property -> property.name to property.findAliases().map { it.simpleName }.toSet() - property.name }
+            .filterValues { it.isNotEmpty() }
+
     /**
      * Whether Wow's JSON writes the property of [description], one for writing, of the internal [name] ([writes]) that
      * the class's ignorals and inclusions leave ([kept]).

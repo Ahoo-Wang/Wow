@@ -64,6 +64,16 @@ class MongoDroppedKeyedCollectionsTest {
     }
 
     @Test
+    fun `first checkpoints stored after a drop keep one checkpoint a key`(): Unit = runBlocking {
+        val store = MongoCheckpointStore(client, database).also { it.createSchema() }
+        val checkpoints = CheckpointGroup.of(group)
+        holds("wow_checkpoint", "checkpoint_key", { store.begin(checkpoints, listOf(Checkpoint.of("s", 0, 7))) }) {
+            store.begin(checkpoints, listOf(Checkpoint.of("s", 0, 7)))
+            store.begin(checkpoints, listOf(Checkpoint.of("s", 0, 3)))
+        }
+    }
+
+    @Test
     fun `a topic incarnation recorded after a drop stands on its key again`(): Unit = runBlocking {
         val store = MongoCheckpointStore(client, database).also { it.createSchema() }
         holds("wow_topic_incarnation", "topic_incarnation_key", { store.recordIncarnation(group, "i", 1) }) {

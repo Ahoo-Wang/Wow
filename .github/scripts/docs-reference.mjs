@@ -9,8 +9,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { annotationsOf, markedDeclarations } from './docs-reference-kotlin.mjs';
 import { HEADLINES, performancePages } from './docs-performance.mjs';
 import {
+  FROZEN_API_PATH,
   experimentalOf,
   typescriptPackageDeclarations,
+  unclassifiedExports,
   unmarkedCounterparts,
   unmarkedExperimentalDependencies,
   withExperimental,
@@ -826,6 +828,23 @@ export function referencePages(root = ROOT) {
   const experimental = marked(root, read, modules, 'ExperimentalWowApi');
   const spi = marked(root, read, modules, 'WowSpi');
   const typescript = typescriptPackageDeclarations(root, read);
+  const frozenTypescript = JSON.parse(read(FROZEN_API_PATH));
+  const unclassified = unclassifiedExports(
+    root,
+    read,
+    typescript,
+    frozenTypescript,
+  );
+  if (unclassified.length > 0)
+    throw new Error(
+      [
+        `TypeScript public exports must be either @experimental or listed in ${FROZEN_API_PATH} (D658 ⑤):`,
+        ...unclassified.map(
+          ({ entry, name, reason }) => `  ${name} (${entry}) [${reason}]`,
+        ),
+        `Add \`@experimental\` to their TSDoc or list frozen names in ${FROZEN_API_PATH}.`,
+      ].join('\n'),
+    );
   const unmarked = unmarkedCounterparts(experimental, typescript);
   if (unmarked.length > 0)
     throw new Error(
@@ -902,7 +921,7 @@ export const SOURCES = {
     "the @ExperimentalWowApi and @WowSpi declarations of the published modules' src/main/kotlin",
   ],
   'compatibility.md': [
-    "the @experimental declarations of typescript/wow-client, typescript/wow-react, typescript/wow-view-store and typescript/wow-view-engine's src, by the entry their test/api reports export them from",
+    "the @experimental declarations of the published TypeScript packages' src, by the entry their test/surface/*.txt lists export them from, checked against .github/scripts/typescript-frozen-api.json",
   ],
 };
 

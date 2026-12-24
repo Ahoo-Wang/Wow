@@ -384,8 +384,8 @@ internal object SchemaShapes {
     }
 
     /** Keywords that carry no wire contract (annotations, document markers, index/text/class/set hints). */
-    val IGNORED: Set<String> = ANNOTATIONS + SchemaDialect.keywords(Role.DOCUMENT) + setOf(
-        QueryKeywords.INDEX_KEYWORD, QueryKeywords.TEXT_KEYWORD, WireTypes.CLASS_KEYWORD, WireTypes.UNIQUE_ITEMS,
+    val IGNORED: Set<String> = ANNOTATIONS + SchemaDialect.keywords(Role.DOCUMENT, Role.WOW_CLASS) + setOf(
+        QueryKeywords.INDEX_KEYWORD, QueryKeywords.TEXT_KEYWORD, WireTypes.UNIQUE_ITEMS,
     )
 
     /** Keywords absorbed when flattening an object's `allOf` parts into its own properties and required names. */

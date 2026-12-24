@@ -66,7 +66,7 @@ object SchemaDialect {
         /** That a list holds no value twice (`uniqueItems`), which Wow writes for a set. */
         UNIQUE,
 
-        /** The class a definition describes (`x-wow-class`). */
+        /** The class a definition describes (`x-wow-class`), and how Jackson reads an object of it. */
         WOW_CLASS,
 
         /** What a value means to a read: its sensitivity and mask, its semantic type. */
@@ -118,6 +118,9 @@ object SchemaDialect {
         "format" to Role.FORMAT,
         "uniqueItems" to Role.UNIQUE,
         CLASS_KEYWORD to Role.WOW_CLASS,
+        "x-wow-given-up" to Role.WOW_CLASS,
+        "x-wow-json-alias" to Role.WOW_CLASS,
+        "x-wow-json-reader" to Role.WOW_CLASS,
         "x-wow-sensitive" to Role.WOW_VALUE,
         "x-wow-mask" to Role.WOW_VALUE,
         "x-wow-temporal" to Role.WOW_VALUE,

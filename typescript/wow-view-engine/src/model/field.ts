@@ -321,7 +321,10 @@ export function isMaskedField(
   return Boolean(field.sensitivity?.mask) || isMaskedColumn(field.name, access);
 }
 
-/** Whether the dataset's `access` masks the column `name`, a joined one included. */
+/**
+ * Whether the dataset's `access` masks the column `name`, a joined one included.
+ * @experimental
+ */
 export function isMaskedColumn(
   name: string,
   access: DatasetAccessDescriptor | undefined,
@@ -419,6 +422,7 @@ export const WITHHELD_LEVELS: ReadonlySet<string> = new Set([
 /**
  * Whether a field's values are withheld from the assistant by its declared
  * sensitivity: a confidential level, or a mask.
+ * @experimental
  */
 export function isWithheldField(
   field: Pick<FieldDefinition, 'sensitivity'> | undefined,

@@ -143,6 +143,7 @@ export function moveTab(
  * A board without one of its tabs and the panels on it; the same board for
  * a tab it lacks or its last tab. A UI asks first when the tab holds panels
  * (D22 E); this is what happens once it has.
+ * @experimental
  */
 export function removeTab(
   config: DashboardViewConfig,

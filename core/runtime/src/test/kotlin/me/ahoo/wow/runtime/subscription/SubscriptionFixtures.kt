@@ -82,7 +82,7 @@ class RecordingCheckpoints(
 ) : CheckpointStore by delegate {
     val saves = CopyOnWriteArrayList<Triple<String, Int, Long>>()
 
-    /** The size of each [saveAll] asked, in order. */
+    /** The size of each [saveAll] and [begin] asked, in order. */
     val batches = CopyOnWriteArrayList<Int>()
 
     override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
@@ -107,6 +107,12 @@ class RecordingCheckpoints(
     override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
         batches += checkpoints.size
         checkpoints.forEach { save(group, it.subscription, it.partition, it.position, it.leaderEpoch) }
+    }
+
+    override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
+        batches += checkpoints.size
+        saves += checkpoints.map { Triple(it.subscription, it.partition, it.position) }
+        return delegate.begin(group, checkpoints)
     }
 
     fun savesOf(subscription: String, partition: Int = 0): List<Long> =

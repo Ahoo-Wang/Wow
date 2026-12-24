@@ -79,6 +79,7 @@ function rowLacksField(
  * field is refused where the view, as it runs now, does not hand it out. The
  * definition is read each time it is asked, so a mask that comes while the
  * view is open counts from then on.
+ * @experimental
  */
 export function actionsOver(
   list: RecordActions | undefined,

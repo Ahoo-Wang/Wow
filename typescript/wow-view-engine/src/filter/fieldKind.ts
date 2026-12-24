@@ -296,6 +296,7 @@ export interface EditorDescriptor {
 /** Kinds available to the kernels, keyed by id. */
 export type FieldKindRegistry = ReadonlyMap<FieldKindId, FieldKind>;
 
+/** @experimental */
 export function createFieldKindRegistry(
   kinds: readonly FieldKind[],
 ): FieldKindRegistry {
@@ -305,6 +306,7 @@ export function createFieldKindRegistry(
 /**
  * Adds or replaces kinds, so an application extends the built-in set without
  * mutating it.
+ * @experimental
  */
 export function withFieldKinds(
   registry: FieldKindRegistry,
@@ -315,7 +317,10 @@ export function withFieldKinds(
   return merged;
 }
 
-/** Operators a field actually offers: its own list narrows its kind's. */
+/**
+ * Operators a field actually offers: its own list narrows its kind's.
+ * @experimental
+ */
 export function operatorsOf(
   field: FieldDefinition,
   kind: FieldKind,
@@ -357,7 +362,10 @@ export function writeValue<T>(value: T): FilterValue {
  * those are by describing their editor as `none`, which is a better answer
  * than a list here could be, because a custom kind gets it right too.
  */
-/** Reports whether a filter leaf value is effectively blank. */
+/**
+ * Reports whether a filter leaf value is effectively blank.
+ * @experimental
+ */
 export function isBlankLeafValue(
   value: unknown,
   operator: FilterOperatorName,
@@ -375,7 +383,10 @@ export function isBlankLeafValue(
   );
 }
 
-/** Makes an `Issue` with this code, path and params. */
+/**
+ * Makes an `Issue` with this code, path and params.
+ * @experimental
+ */
 export function issue(
   code: string,
   path: IssuePath,

@@ -106,6 +106,7 @@ export interface ViewSource {
  * A source as the engine reads it: the same reads, their rows as records.
  * Internal: `resources` takes each `ViewSource` once, at registration, and
  * every read inside the engine goes through this.
+ * @experimental
  */
 export interface RecordSource {
   paged(

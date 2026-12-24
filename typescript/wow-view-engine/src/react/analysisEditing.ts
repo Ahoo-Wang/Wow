@@ -56,7 +56,10 @@ export type ReshapeProposal = Pick<AnalysisViewConfig, 'groups' | 'metrics'> &
     columns?: AnalysisColumn[];
   };
 
-/** The edit a drop is said after: a step of the chain, or any other. */
+/**
+ * The edit a drop is said after: a step of the chain, or any other.
+ * @experimental
+ */
 export type DropCause =
   { kind: 'expand'; name: string } | { kind: 'collapse'; name: string };
 
@@ -70,6 +73,7 @@ export type Reshape = (
  * The edits to the question: the dimensions, the metrics, and what keeps a
  * group. Each changes the draft and brings the chart, the sort and the
  * table columns along with whatever alias moved.
+ * @experimental
  */
 export interface QuestionEditing {
   /** Adds a dimension after the ones there are. */

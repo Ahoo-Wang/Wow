@@ -46,6 +46,7 @@ class PostgresLeaseLifecycleTest {
             val rows = mockk<ResultSet>(relaxed = true) { every { next() } returns false }
             val statement = mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns rows }
             mockk<Connection>(relaxed = true) {
+                answersSession()
                 every { autoCommit } returns true
                 every { prepareStatement(any<String>()) } returns statement
             }.also { borrowed += it }
@@ -86,6 +87,7 @@ class PostgresLeaseLifecycleTest {
             every { executeQuery() } answers { query?.invoke() ?: rows }
         }
         return mockk(relaxed = true) {
+            answersSession()
             every { autoCommit } returns true
             every { prepareStatement(any<String>()) } returns statement
         }
@@ -241,6 +243,7 @@ class PostgresLeaseLifecycleTest {
             leases.close()
             lent.countDown()
             claim.await().exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
+                .hasMessageContaining("closed")
             verifyOrder {
                 late.autoCommit = true
                 late.autoCommit = false
@@ -329,6 +332,7 @@ class PostgresLeaseLifecycleTest {
         leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
 
         assertThrows<IllegalStateException> { leases.owners(LeaseGroup.of("", "service")) }
+            .message.assert().contains("closed")
         verify(exactly = 1) { late.autoCommit = true }
         verify(exactly = 0) { late.autoCommit = false }
         verify(exactly = 1) { late.close() }
@@ -371,7 +375,7 @@ class PostgresLeaseLifecycleTest {
     fun `borrow pins READ COMMITTED and restores original isolation on release and on close-during-borrow`(): Unit =
         runBlocking {
             val repeatable = connection().also {
-                every { it.transactionIsolation } returns Connection.TRANSACTION_REPEATABLE_READ
+                it.answersSession(isolation = "repeatable read")
             }
             val store = PostgresLeaseStore(
                 mockk { every { connection } returns repeatable },
@@ -387,7 +391,7 @@ class PostgresLeaseLifecycleTest {
 
             // On close-during-borrow (borrow throws), original isolation is restored before closing.
             val late = connection().also {
-                every { it.transactionIsolation } returns Connection.TRANSACTION_SERIALIZABLE
+                it.answersSession(isolation = "serializable")
             }
             lateinit var closing: PostgresLeaseStore
             val source = mockk<DataSource> {
@@ -398,6 +402,7 @@ class PostgresLeaseLifecycleTest {
             }
             closing = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
             assertThrows<IllegalStateException> { closing.owners(LeaseGroup.of("", "service")) }
+                .message.assert().contains("closed")
             verifyOrder {
                 late.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
                 late.transactionIsolation = Connection.TRANSACTION_SERIALIZABLE

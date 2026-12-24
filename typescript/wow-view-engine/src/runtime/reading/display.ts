@@ -151,6 +151,7 @@ export interface ElementTitleField extends DisplayField {
  * named. Times read in the context's zone, which is the engine's: the one a
  * relative filter such as "today" is evaluated in, so what a row is filtered
  * by and what it shows agree.
+ * @experimental
  */
 export function displayValue(
   value: unknown,

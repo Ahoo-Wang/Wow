@@ -46,6 +46,7 @@ import { isViewPanel, panelsOf } from './panels.js';
  * The board's time filter: its one date filter. A board with two — when an
  * order was placed, when it shipped — has no one range to read every panel
  * in, so none is wired on its own there.
+ * @experimental
  */
 export function timeFilterOf(
   config: DashboardViewConfig,
@@ -68,6 +69,7 @@ function dateFilters(config: DashboardViewConfig): DashboardField[] {
  * `null` for a view read whole, `undefined` where it says nothing — a view
  * not known yet, or a definition that declares no time field, whose wires
  * are all the author's.
+ * @experimental
  */
 export type PanelTime = (
   panel: DashboardViewPanel,
@@ -81,6 +83,7 @@ export type PanelTime = (
  * the board has no single date filter. A wire auto-connect made is the
  * author's and is never touched. Itself when nothing changes — a panel whose wires come out as they were is the same
  * panel.
+ * @experimental
  */
 export function withTimeBindings(
   config: DashboardViewConfig,

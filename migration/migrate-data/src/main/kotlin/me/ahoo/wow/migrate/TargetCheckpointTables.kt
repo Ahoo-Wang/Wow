@@ -29,6 +29,7 @@ import com.mongodb.client.model.Updates
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoIndexDefinition
+import me.ahoo.wow.postgres.PostgresConnections
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
@@ -57,12 +58,12 @@ internal class PostgresCheckpointTable(
      * under the lock every creation of the database takes, then checked with their keys and index.
      */
     fun createSchema() {
-        dataSource.connection.use { connection ->
+        PostgresConnections.use(dataSource) { connection ->
             PostgresFormat.schema(connection, Ddl.AUTO, listOf(CHECKPOINTS to FORMAT, KEYS_TABLE to FORMAT), DDL)
         }
     }
 
-    override fun load(name: String): StoredCheckpoints? = dataSource.connection.use { connection ->
+    override fun load(name: String): StoredCheckpoints? = PostgresConnections.use(dataSource) { connection ->
         connection.prepareStatement(LOAD).use { select ->
             select.setString(1, name)
             select.executeQuery().use { row ->
@@ -87,7 +88,7 @@ internal class PostgresCheckpointTable(
         version: Long,
         checkpoints: ImportCheckpoints,
         fences: Map<String, Long>,
-    ): Boolean = dataSource.connection.use { connection ->
+    ): Boolean = PostgresConnections.use(dataSource) { connection ->
         connection.prepareStatement(if (version == 0L) INSERT else UPDATE).use { write ->
             write.setLong(1, version + 1)
             write.setString(2, WowJson.mapper.writeValueAsString(checkpoints.withoutNul()))
@@ -116,7 +117,7 @@ internal class PostgresCheckpointTable(
     }
 
     override fun keys(name: String, prepareKey: String, after: String?, limit: Int): List<RecordedKey> =
-        dataSource.connection.use { connection ->
+        PostgresConnections.use(dataSource) { connection ->
             connection.prepareStatement(KEYS).use { select ->
                 select.setString(1, name)
                 select.setString(2, prepareKey)
@@ -151,7 +152,7 @@ internal class PostgresCheckpointTable(
      * The target's identity: a row of its own under [CheckpointTable.IDENTITY], version 0, whose `checkpoints` hold
      * only `{"target": "<id>"}`; inserted unless there is one, then read.
      */
-    override fun identity(): String = dataSource.connection.use { connection ->
+    override fun identity(): String = PostgresConnections.use(dataSource) { connection ->
         connection.prepareStatement(INSERT_IDENTITY).use { insert ->
             insert.setString(1, WowJson.mapper.writeValueAsString(mapOf(TARGET to UUID.randomUUID().toString())))
             insert.setLong(2, clock())
@@ -188,7 +189,7 @@ internal class PostgresCheckpointTable(
         }
     }
 
-    private fun <T> transaction(block: (Connection) -> T): T = dataSource.connection.use { connection ->
+    private fun <T> transaction(block: (Connection) -> T): T = PostgresConnections.use(dataSource) { connection ->
         val autoCommit = connection.autoCommit
         connection.autoCommit = false
         val result = try {

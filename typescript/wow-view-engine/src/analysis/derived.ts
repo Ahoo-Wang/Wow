@@ -118,7 +118,7 @@ const DEFAULT_WINDOW: Partial<Record<AggregationDateUnitName, number>> = {
   [AggregationDateUnits.HOUR]: 24,
 };
 
-/** The window a moving average over this config's x runs over. */
+/** The window a moving average over this config's x runs over. @experimental */
 export function movingWindow(
   config: AnalysisViewConfig,
   derived: Pick<DerivedSeries, 'window'>,

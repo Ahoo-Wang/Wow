@@ -12,11 +12,14 @@ import { fileURLToPath } from 'node:url';
 import {
   BEGIN,
   END,
+  FROZEN_API_PATH,
   MIRRORED_MODULES,
   TYPESCRIPT_PACKAGES,
   experimentalOf,
+  parseSurfaceNames,
   typescriptDeclarations,
   typescriptPackageDeclarations,
+  unclassifiedExports,
   unmarkedCounterparts,
   unmarkedExperimentalDependencies,
   unmarkedReportDependencies,
@@ -80,6 +83,9 @@ test('a TypeScript declaration is experimental when its TSDoc carries @experimen
     'export function use(options: number): void;',
     'export function use(options: unknown): void {}',
     '',
+    '/** @experimental Async export. */',
+    'export async function fetchDraft(): Promise<void> {}',
+    '',
     '// @experimental in a line comment marks nothing.',
     'export type Plain = string;',
   ].join('\n');
@@ -92,6 +98,7 @@ test('a TypeScript declaration is experimental when its TSDoc carries @experimen
       { name: 'Client.aggregate', kind: 'method', marked: true },
       { name: 'filter.expression', kind: 'method', marked: true },
       { name: 'use', kind: 'function', marked: true },
+      { name: 'fetchDraft', kind: 'function', marked: true },
     ],
   );
   const names = typescriptDeclarations(source).map(({ name }) => name);
@@ -138,23 +145,193 @@ test('a TypeScript counterpart of an experimental Kotlin declaration of the quer
   );
 });
 
-test('every published TypeScript package with API reports is covered by TYPESCRIPT_PACKAGES', () => {
-  const dirsWithReports = readdirSync(join(ROOT, 'typescript'), {
+test('every published TypeScript package with a surface list is covered by TYPESCRIPT_PACKAGES', () => {
+  const dirsWithSurfaces = readdirSync(join(ROOT, 'typescript'), {
     withFileTypes: true,
   })
     .filter(
       entry =>
         entry.isDirectory() &&
-        existsSync(join(ROOT, 'typescript', entry.name, 'test/api')) &&
-        readdirSync(join(ROOT, 'typescript', entry.name, 'test/api')).some(
-          file => file.endsWith('.api.md'),
+        existsSync(join(ROOT, 'typescript', entry.name, 'test/surface')) &&
+        readdirSync(join(ROOT, 'typescript', entry.name, 'test/surface')).some(
+          file => file.endsWith('.txt'),
         ),
     )
     .map(entry => `typescript/${entry.name}`)
     .sort();
   assert.deepEqual(
     TYPESCRIPT_PACKAGES.map(({ dir }) => dir).sort(),
-    dirsWithReports,
+    dirsWithSurfaces,
+  );
+});
+
+test('a public name neither marked @experimental nor listed frozen fails classification', () => {
+  const read = path => {
+    if (path.endsWith('test/surface/root.txt')) {
+      return [
+        '# @ahoo-wang/wow-generator — from src/index.ts.',
+        'value CodeGenerator',
+        'value UnmarkedHelper',
+        'type  FrozenConfig',
+      ].join('\n');
+    }
+    return '';
+  };
+  assert.deepEqual(
+    [...parseSurfaceNames(read('test/surface/root.txt'))].sort(),
+    ['CodeGenerator', 'FrozenConfig', 'UnmarkedHelper'],
+  );
+  const packages = [
+    { name: '@ahoo-wang/wow-generator', dir: 'typescript/wow-generator' },
+  ];
+  const declarations = [
+    {
+      name: 'CodeGenerator',
+      kind: 'class',
+      marked: true,
+      entry: '@ahoo-wang/wow-generator',
+      entries: ['@ahoo-wang/wow-generator'],
+    },
+    {
+      name: 'FrozenConfig',
+      kind: 'interface',
+      marked: true,
+      entry: '@ahoo-wang/wow-generator',
+      entries: ['@ahoo-wang/wow-generator'],
+    },
+    {
+      name: 'UnmarkedHelper',
+      kind: 'function',
+      marked: false,
+      entry: '@ahoo-wang/wow-generator',
+      entries: ['@ahoo-wang/wow-generator'],
+    },
+  ];
+  const frozen = {
+    packages: [],
+    entries: {
+      '@ahoo-wang/wow-generator': ['FrozenConfig', 'RemovedExport'],
+    },
+  };
+  assert.deepEqual(
+    unclassifiedExports(ROOT, read, declarations, frozen, packages),
+    [
+      {
+        entry: '@ahoo-wang/wow-generator',
+        name: 'FrozenConfig',
+        reason: 'marked-but-frozen',
+      },
+      {
+        entry: '@ahoo-wang/wow-generator',
+        name: 'RemovedExport',
+        reason: 'unknown-frozen',
+      },
+      {
+        entry: '@ahoo-wang/wow-generator',
+        name: 'UnmarkedHelper',
+        reason: 'unclassified',
+      },
+    ],
+  );
+});
+
+test('a frozen declaration cannot reference an @experimental type of its own entry', () => {
+  const markedByEntry = new Map([
+    [
+      '@ahoo-wang/wow-view-engine',
+      new Set([
+        'DraftOptions',
+        'Text',
+        'FrozenWithMarkedMember.draft',
+        'MarkedConsumer',
+      ]),
+    ],
+  ]);
+  const report = [
+    '```ts',
+    '// @public',
+    'export interface DraftOptions {',
+    '    limit: number;',
+    '}',
+    '',
+    '// @public',
+    'interface Text_2 {',
+    '    key: string;',
+    '}',
+    'export { Text_2 as Text }',
+    '',
+    'type HiddenWrapper = DraftOptions;',
+    '',
+    '// @public',
+    'export function frozenFn(options: DraftOptions): void;',
+    '',
+    '// @public',
+    'export function frozenViaHelper(options: HiddenWrapper): void;',
+    '',
+    '// @public',
+    'export function frozenViaAlias(label: Text_2): void;',
+    '',
+    '// @public',
+    'export interface FrozenWithMarkedMember {',
+    '    stable: string;',
+    '    draft?: DraftOptions;',
+    '}',
+    '',
+    '// @public',
+    'export function MarkedConsumer(options: DraftOptions): void;',
+    '```',
+  ].join('\n');
+  assert.deepEqual(
+    unmarkedReportDependencies(
+      report,
+      '@ahoo-wang/wow-view-engine',
+      markedByEntry,
+    ),
+    [
+      {
+        name: 'frozenFn',
+        entry: '@ahoo-wang/wow-view-engine',
+        references: ['@ahoo-wang/wow-view-engine DraftOptions'],
+      },
+      {
+        name: 'frozenViaAlias',
+        entry: '@ahoo-wang/wow-view-engine',
+        references: ['@ahoo-wang/wow-view-engine Text'],
+      },
+      {
+        name: 'frozenViaHelper',
+        entry: '@ahoo-wang/wow-view-engine',
+        references: ['@ahoo-wang/wow-view-engine DraftOptions'],
+      },
+    ],
+  );
+
+  // Sibling-entry types inlined by API Extractor as non-exported declarations are caught too.
+  const uiReport = [
+    '```ts',
+    'interface ViewSurfaceHost {',
+    '    id: string;',
+    '}',
+    '// @public',
+    'export interface HostProps {',
+    '    surfaceHost?: ViewSurfaceHost;',
+    '}',
+    '```',
+  ].join('\n');
+  assert.deepEqual(
+    unmarkedReportDependencies(
+      uiReport,
+      '@ahoo-wang/wow-view-engine/ui',
+      new Map(),
+      new Map([['ViewSurfaceHost', '@ahoo-wang/wow-view-engine/react']]),
+    ),
+    [
+      {
+        name: 'HostProps.surfaceHost',
+        entry: '@ahoo-wang/wow-view-engine/ui',
+        references: ['@ahoo-wang/wow-view-engine/react ViewSurfaceHost'],
+      },
+    ],
   );
 });
 
@@ -321,6 +498,8 @@ test('a stable exported declaration or member cannot depend on an imported @expe
 test('the compatibility page lists the packages’ experimental declarations by the entry that exports them', () => {
   const read = path => readFileSync(join(ROOT, path), 'utf8');
   const declarations = typescriptPackageDeclarations(ROOT, read);
+  const frozen = JSON.parse(read(FROZEN_API_PATH));
+  assert.deepEqual(unclassifiedExports(ROOT, read, declarations, frozen), []);
   assert.deepEqual(
     unmarkedExperimentalDependencies(ROOT, read, declarations),
     [],
@@ -329,35 +508,44 @@ test('the compatibility page lists the packages’ experimental declarations by 
   const experimentalNamed = new Set(
     experimental.map(({ name, entry }) => `${entry} ${name}`),
   );
-  // Track 1 (aggregation protocol) and Track 2 (datasets, query schema, view-engine analysis) graduated to stable in 10.0.0.
+  // Frozen packages and entries stay unmarked (D658 ⑤).
   const allNamed = new Set(
     declarations.map(({ name, entry }) => `${entry} ${name}`),
   );
-  for (const graduated of [
+  for (const stable of [
     '@ahoo-wang/wow-client DatasetClient',
     '@ahoo-wang/wow-client/dsl QuerySemanticType',
     '@ahoo-wang/wow-client/dsl QuerySemanticTypes',
     '@ahoo-wang/wow-client/dsl QueryValueType',
     '@ahoo-wang/wow-client/dsl QueryValueTypes',
     '@ahoo-wang/wow-client/dsl SemanticMetricDescriptor',
-    '@ahoo-wang/wow-react useDatasets',
-    '@ahoo-wang/wow-view-engine AggregationFunctionName',
-    '@ahoo-wang/wow-view-engine AnalysisViewConfig',
-    '@ahoo-wang/wow-view-engine compileAnalysis',
-    '@ahoo-wang/wow-view-engine ViewSource.aggregate',
-    '@ahoo-wang/wow-view-engine WindowFunctionName',
-    '@ahoo-wang/wow-view-engine/ui createWowViewApp',
-    '@ahoo-wang/wow-view-engine/ui DatasetPlaza',
-    '@ahoo-wang/wow-view-engine/ui DatasetWorkbench',
-    '@ahoo-wang/wow-view-engine/ui DatasetWorkbenchDefaultView',
+    '@ahoo-wang/wow-view-engine MetricFunction',
+    '@ahoo-wang/wow-view-engine NewFilter',
+    '@ahoo-wang/wow-view-engine Text',
+    '@ahoo-wang/wow-view-engine ViewEngine',
+    '@ahoo-wang/wow-view-engine/react useDatasets',
+    '@ahoo-wang/wow-view-engine/react-router useReactRouter',
+    '@ahoo-wang/wow-view-engine/testing memorySource',
+    '@ahoo-wang/wow-view-engine/ui DataWorkbench',
+    '@ahoo-wang/wow-view-engine/ui ViewHost',
     '@ahoo-wang/wow-view-store datasetCatalogOf',
   ]) {
-    assert.ok(allNamed.has(graduated), graduated);
-    assert.ok(!experimentalNamed.has(graduated), graduated);
+    assert.ok(allNamed.has(stable), stable);
+    assert.ok(!experimentalNamed.has(stable), stable);
   }
+  assert.ok(!frozen.pendingEntries, 'no pendingEntries remain after PR 2');
   for (const expectedExperimental of [
     '@ahoo-wang/wow-ai-tools/client createWowCatalogProvider',
     '@ahoo-wang/wow-ai-tools/client createWowClientTools',
+    '@ahoo-wang/wow-ai-tools runWowToolWithApproval',
+    '@ahoo-wang/wow-generator CodeGenerator',
+    '@ahoo-wang/wow-react useDatasets',
+    '@ahoo-wang/wow-view-engine compileAnalysis',
+    '@ahoo-wang/wow-view-engine/react useWorkbench',
+    '@ahoo-wang/wow-view-engine/spi settleAction',
+    '@ahoo-wang/wow-view-engine/testing admit',
+    '@ahoo-wang/wow-view-engine/ui ViewHostProps.surfaceHost',
+    '@ahoo-wang/wow-view-engine/ui ViewManager',
   ])
     assert.ok(
       experimentalNamed.has(expectedExperimental),

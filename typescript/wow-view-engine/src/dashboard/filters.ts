@@ -175,7 +175,10 @@ export function defaultFilters(config: DashboardViewConfig): DashboardFilters {
   return unit === undefined ? { values } : { values, unit };
 }
 
-/** The well-formed filters of a config: a stored `fields` is untrusted. */
+/**
+ * The well-formed filters of a config: a stored `fields` is untrusted.
+ * @experimental
+ */
 export function filtersOf(config: DashboardViewConfig): DashboardField[] {
   const fields: unknown = config.fields;
   return Array.isArray(fields)

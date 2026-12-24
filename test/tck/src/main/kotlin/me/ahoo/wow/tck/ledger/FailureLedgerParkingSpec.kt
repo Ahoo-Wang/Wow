@@ -556,6 +556,55 @@ abstract class FailureLedgerParkingSpec {
     }
 
     @Test
+    fun `a request of a later version should be adopted with its claim, and settled by a request or a take (#10969)`():
+        Unit = runBlocking {
+        val until = FAILED_AT + CLAIM
+        fun member(fromVersion: Int) = entry(fromVersion, FAILED_AT + 10, reason = "member")
+            .copyWith(unknownRequest = LATER_REQUEST, nextAttemptAt = until)
+
+        // Inserted as it is, its claim with it.
+        ledger.adopt(member(5)).assert().isTrue()
+        parked().assert().isEqualTo(member(5))
+
+        // It is a request like any other: one another member carries does not replace it, nor is its claim overwritten.
+        val known = member(5).copyWith(
+            unknownRequest = null,
+            request = LedgerRequest.SKIP,
+            recoverable = Recoverable.RECOVERABLE,
+            nextAttemptAt = until + 1,
+        )
+        ledger.adopt(known).assert().isTrue()
+        parked().assert().isEqualTo(member(5).copyWith(recoverable = Recoverable.RECOVERABLE, revision = 1))
+
+        // A request an operator leaves replaces it.
+        val requested = ledger.amend(subscription, ref, ParkedAmendment.Request(LedgerRequest.RETRY))!!
+        requested.request.assert().isEqualTo(LedgerRequest.RETRY)
+        requested.unknownRequest.assert().isNull()
+        parked().assert().isEqualTo(requested)
+
+        // Adopted from an earlier version it takes the place of the standing request, and a take settles it.
+        ledger.adopt(member(2)).assert().isTrue()
+        parked().request.assert().isNull()
+        parked().unknownRequest.assert().isEqualTo(LATER_REQUEST)
+        parked().nextAttemptAt.assert().isEqualTo(until)
+        val taken = ledger.amend(subscription, ref, ParkedAmendment.TakeRequest(parked().revision))!!
+        taken.unknownRequest.assert().isNull()
+        parked().assert().isEqualTo(taken)
+
+        // An entry that stands without a request takes it from a later version, with its claim.
+        ledger.adopt(member(4).copyWith(nextAttemptAt = until + 1)).assert().isTrue()
+        parked().assert().isEqualTo(
+            taken.copyWith(unknownRequest = LATER_REQUEST, nextAttemptAt = until + 1, revision = taken.revision + 1),
+        )
+
+        // Adopting an earlier version with no request clears the standing unknown request.
+        ledger.adopt(entry(1, FAILED_AT + 20, reason = "earliest")).assert().isTrue()
+        parked().fromVersion.assert().isEqualTo(1)
+        parked().request.assert().isNull()
+        parked().unknownRequest.assert().isNull()
+    }
+
+    @Test
     fun `concurrent adoptions of disjoint operator state at the same version should merge all fields atomically (#8961)`():
         Unit = runBlocking {
         repeat(RACES) { race ->
@@ -586,6 +635,7 @@ abstract class FailureLedgerParkingSpec {
         const val FAILED_AT = 1_700_000_000_000L
         const val RACES = 20
         const val CLAIM = 120_000L
+        const val LATER_REQUEST = "later-request"
         val SPEC = ParkedRetrySpec(maxRetries = 3, initialBackoff = 1.minutes, claimTtl = 2.minutes)
     }
 }

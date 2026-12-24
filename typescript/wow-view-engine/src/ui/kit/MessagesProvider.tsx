@@ -91,6 +91,7 @@ export function StartingWords({
  */
 const LocaleContext = createContext<string | undefined>(undefined);
 
+/** @experimental */
 export interface MessagesProviderProps {
   /**
    * Merged over the wording already in force, so an application overrides
@@ -114,6 +115,7 @@ export interface MessagesProviderProps {
  * Each provider merges over the one above it, not over the defaults: an
  * application that sets its wording once around its views keeps it inside
  * every surface, where a reset used to put the defaults back.
+ * @experimental
  */
 export function MessagesProvider({
   messages,
@@ -155,7 +157,10 @@ export function useMergedMessages(
   return useMerged(base, messages);
 }
 
-/** A definition's words as they are shown; see `useSay`. */
+/**
+ * A definition's words as they are shown; see `useSay`.
+ * @experimental
+ */
 export type Say = (value: string) => string;
 
 /**
@@ -167,6 +172,7 @@ export type Say = (value: string) => string;
  * accessible name — and nowhere else: the state, the snapshots and what an
  * editor takes and gives back keep their keys. A change of language is a
  * new function, so what reads it draws again.
+ * @experimental
  */
 export function useSay(messages?: ViewMessages): Say {
   const merged = useMerged(useMessages(), messages);
@@ -291,7 +297,10 @@ function useMerged(
   );
 }
 
-/** What a component needs: a label by key, an issue or a list as a sentence. */
+/**
+ * What a component needs: a label by key, an issue or a list as a sentence.
+ * @experimental
+ */
 export interface MessageFormatters {
   /**
    * Wording by key. `fallback` is for text a component can derive itself:
@@ -376,6 +385,7 @@ export function useSayWith(messages?: ViewMessages, locale?: string): SayWith {
  * the language it hands its own surface: that surface's provider is below it,
  * so without this the workbench's own alerts would miss the translation every
  * component inside it gets, and count in the machine's language besides.
+ * @experimental
  */
 export function useViewMessages(
   messages?: ViewMessages,

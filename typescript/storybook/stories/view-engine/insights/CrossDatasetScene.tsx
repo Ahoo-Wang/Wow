@@ -19,7 +19,7 @@ import {
 import {
   builtinFieldKindRegistry,
   crossDatasetDrillConditions,
-  ephemeralViewStore,
+  MemoryViewStore,
   systemInstanceId,
   type AnalysisViewConfig,
   type SavedViewTarget,
@@ -117,7 +117,7 @@ export function CrossDatasetScene() {
     const nextApp = createWowViewApp({
       fetcher: new FakeInsightsServer().fetcher,
       datasets: true,
-      store: ephemeralViewStore(),
+      store: new MemoryViewStore(),
       entities: [
         bindEntity('catalog.product', {
           renderChip: id => (

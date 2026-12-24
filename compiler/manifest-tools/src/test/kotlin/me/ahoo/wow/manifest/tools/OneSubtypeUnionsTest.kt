@@ -180,7 +180,7 @@ class OneSubtypeUnionsTest {
         build.write(Member.EVENT.manifest(GrowNullableFieldOneHolder::class.java, "10.1.0"))
         build.record()
         // Same fields, nullable plain class: stored values read (plain class ignores `kind`), so no UNREADABLE (#8982).
-        build.write(Member.EVENT.manifest(GrowNullablePlainLessHolder::class.java, "11.0.0"))
+        build.write(Member.EVENT.manifest(GrowNullablePlainFieldHolder::class.java, "11.0.0"))
         build.record()
         build.recordReport.readText().assert()
             .contains("BREAKING", "payment.kind: field removed")

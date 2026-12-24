@@ -557,7 +557,7 @@ export function restyleRecord(
   return { ...view, columns, card };
 }
 
-/** How `projectRecord` reads a page, beside the page itself. */
+/** How `projectRecord` reads a page, beside the page itself. @experimental */
 export interface ProjectRecordOptions {
   /** The page's 1-based index, for a paged source; 1 when left out. */
   pageIndex?: number;
@@ -568,7 +568,7 @@ export interface ProjectRecordOptions {
 /**
  * Turns a page of rows into what a table or a card list renders. Both paging
  * modes arrive here, and the mode stays visible in the result so the UI knows
- * whether it has a page number or a cursor to move on with.
+ * whether it has a page number or a cursor to move on with. @experimental
  */
 export function projectRecord(
   definition: DataViewDefinition,

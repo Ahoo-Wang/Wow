@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.postgres.PostgresIdentifiers
+import me.ahoo.wow.postgres.answersSession
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
@@ -131,6 +132,7 @@ class PostgresFailureLedgerTablesTest {
             val rows: ResultSet = mockk(relaxed = true) { every { next() } returns false }
             val statement: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns rows }
             val connection: Connection = mockk(relaxed = true) {
+                answersSession()
                 every { autoCommit } returns true
                 every { prepareStatement(any()) } answers {
                     capturedSql += firstArg<String>()
@@ -199,6 +201,7 @@ class PostgresFailureLedgerTablesTest {
                 val rows: ResultSet = mockk(relaxed = true) { every { next() } returns changed }
                 val statement: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns rows }
                 val connection: Connection = mockk(relaxed = true) {
+                    answersSession()
                     every { autoCommit } returns true
                     every { prepareStatement(any()) } answers {
                         capturedSql += firstArg<String>()
@@ -254,6 +257,7 @@ class PostgresFailureLedgerTablesTest {
             val parkRows: ResultSet = mockk(relaxed = true) { every { next() } returns true }
             val parkStmt: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns parkRows }
             val parkConn: Connection = mockk(relaxed = true) {
+                answersSession()
                 every { autoCommit } returns true
                 every { prepareStatement(any()) } answers {
                     capturedParkSql += firstArg<String>()
