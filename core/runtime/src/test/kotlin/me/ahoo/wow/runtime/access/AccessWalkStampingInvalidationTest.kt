@@ -32,6 +32,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamps
+import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
@@ -66,6 +67,13 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
                 else -> it.department
             }
         }
+    }
+
+    /** The document as a version that declares no attribute: the owner and the space alone are its streams'. */
+    private val undeclared = aggregate<Document>("office", "document") {
+        initial { Document(it.id) }
+        decide<Move>(Creation.ALLOWED) { _, command -> Decision.events(Moved(command.department)) }
+        evolve<Moved> { department = it.department }
     }
 
     private val members = "office#access"
@@ -244,6 +252,98 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             repeat(3) { walking.maintain().assert().isFalse() }
             reads.get().assert().isEqualTo(4)
             walking.unsettled(type).assert().isFalse()
+        }
+
+    /**
+     * The reads of the log the follower makes for each of five commits of one aggregate of [followed], on a node that
+     * just started and is past its first runs from the third commit on.
+     */
+    private suspend fun readsPerCommit(followed: AggregateModel<Document>): List<Int> {
+        val log = Recording(InMemoryEventLog())
+        val walking = AccessWalking(
+            "office", LeaseGroup.of("service", "office"), "n-1", listOf(followed), Kernel(log), { log },
+            InMemoryLeaseStore(), options, time = walkTime,
+        )
+        val stamping = AccessStamping("office", listOf(followed), Kernel(log), { log }, options, walking)
+        // The commit that makes the type's store records its walk completed.
+        walking.serve()
+        return (1..5).map { version ->
+            val ref = type.ref("tenant", "d-1")
+            val command = Command("c-$version", "r-$version", ref, Move("sales"), scope = Scope("alice"))
+            Kernel(log.log).execute(followed, command)
+            if (version == 3) walking.settled() else walking.maintain().assert().isFalse()
+            walking.pending(type).assert().isFalse()
+            val entry = log.log.readEntries(ref).toList().last()
+            log.calls.clear()
+            stamping.subscription.handle(stamping.subscription.decoder.decode(entry.stream, entry.position, null))
+            log.calls.size
+        }
+    }
+
+    @Test
+    fun `a commit costs the follower no read of the log, save of declared attributes on a node that just started`(): Unit =
+        runBlocking {
+            readsPerCommit(undeclared).assert().containsExactly(0, 0, 0, 0, 0)
+            // The third looks for what the second left once more, and is remembered.
+            readsPerCommit(model).assert().containsExactly(0, 1, 1, 0, 0)
+        }
+
+    /**
+     * Follows, on a node that just started, two commits of a version that declares the department and two of one that
+     * declares nothing, of [owners] in turn, while another node walks the aggregate after [walked] of the last four
+     * steps (a commit, its following, the next); each commit is followed as committed when [handed] over, else as the
+     * log holds it then. Returns the attributes the log ends with.
+     */
+    private suspend fun followedAround(owners: List<String>, walked: Int, handed: Boolean): List<Map<String, Any?>?> {
+        val log = InMemoryEventLog()
+        val leases = InMemoryLeaseStore()
+        val (started, other) = listOf("n-2", "n-1").map { node ->
+            AccessWalking(
+                "office", LeaseGroup.of("service", "office"), node, listOf(undeclared), Kernel(log), { log }, leases,
+                options, time = walkTime,
+            )
+        }
+        val subscription =
+            AccessStamping("office", listOf(undeclared), Kernel(log), { log }, options, started).subscription
+        val ref = type.ref("tenant", "d-1")
+        val bare = InMemoryEventLog().also { unstamped(it, listOf("d-1"), "a", "b", "c", "d") }
+        var step = -4
+        suspend fun step(work: suspend () -> Unit) {
+            work()
+            if (++step == walked) other.stampCurrent(undeclared, ref, Cause.WALK)
+        }
+        bare.read(ref).toList().zip(owners.map { Scope(it) }) { stream, scope ->
+            val declared = if (stream.version <= 2) mapOf("department" to "hr") else emptyMap()
+            stream.copyWith(scope = scope, access = AccessValues.ofStream(declared, scope))
+        }.forEach { stream ->
+            step { log.append(stream) }
+            if (stream.version == 1) {
+                log.claim(type, AccessWalk(AccessSchema.of(undeclared), emptyMap(), completed = true), expected = null)
+                started.maintain().assert().isFalse()
+            }
+            started.pending(type).assert().isFalse()
+            step {
+                val entry = log.readEntries(ref, stream.version, stream.version).toList().single()
+                val read = if (handed) stream else entry.stream
+                subscription.handle(subscription.decoder.decode(read, entry.position, null))
+            }
+        }
+        return history(log, "d-1")
+    }
+
+    @Test
+    fun `what a follower remembers of the owner and the space stays right while a walk it does not know of runs`(): Unit =
+        runBlocking {
+            // Each way the owner goes from alice through three more commits, or stays.
+            val ways = (0..7).map { way -> listOf("alice") + (0..2).map { if (way shr it and 1 == 0) "alice" else "bob" } }
+            for (owners in ways) {
+                for (step in 0..9) {
+                    val (walked, handed) = step / 2 to (step % 2 == 0)
+                    followedAround(owners, walked, handed).distinct().assert()
+                        .describedAs { "$owners, walked after $walked, handed over: $handed" }
+                        .containsExactly(AccessValues.ofStream(emptyMap(), Scope(owners.last())))
+                }
+            }
         }
 
     @Test

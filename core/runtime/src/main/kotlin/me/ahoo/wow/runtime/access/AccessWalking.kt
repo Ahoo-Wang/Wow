@@ -175,11 +175,16 @@ class AccessWalking(
     fun pending(type: AggregateType): Boolean = claims.pending(type)
 
     /**
-     * Whether a walk of [type] may be stamping its streams: it is [pending], or this node started less than
-     * [AccessStampOptions.memberTtl] ago and another may claim it again without this one knowing yet. A follower then
-     * compares a commit with the stream before it as its store holds it, not as it remembers it.
+     * Whether what a follower remembers of the attributes of [type]'s streams may not be what its store holds, so it
+     * compares a commit with the stream before it as the store holds it: a walk of [type] is [pending], or, when the
+     * type declares attributes, this node started less than [AccessStampOptions.memberTtl] ago, and another may claim
+     * the walk again without this one knowing yet.
+     *
+     * A type that declares none has the owner and the space alone, which are each stream's own scope whatever model
+     * reads it: what a follower remembers of them stays right while another node walks, so a commit costs no read.
      */
-    fun unsettled(type: AggregateType): Boolean = claims.unsettled(type)
+    fun unsettled(type: AggregateType): Boolean =
+        pending(type) || models[type]?.accessNames.orEmpty().isNotEmpty() && claims.unsettled(type)
 
     /** The share of the time the walk of [type] takes now on this node ([WalkPace.share]); null before it walked here. */
     fun share(type: AggregateType): Double? = paces[type]?.share
