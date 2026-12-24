@@ -58,6 +58,7 @@ import {
   type AnalysisScope,
   type HavingRow,
 } from '../analysis/index.js';
+import { allowsMetricFilterField } from '../analysis/validateMetrics.js';
 import { isFieldlessKind } from '../model/index.js';
 import {
   questionEditing,
@@ -441,11 +442,11 @@ export function useAnalysisEditor(
         kind !== undefined &&
         kind.scalar !== false &&
         !isFieldlessKind(field.kind, kind) &&
-        // The source may keep it out of a metric's condition.
-        scope.aggregations.get(field.name)?.inMetricFilter !== false
+        // Only fields admitted for metric conditions (`allowsMetricFilterField`).
+        allowsMetricFilterField(definition, scope, field.name)
       );
     });
-  }, [scope, runtime]);
+  }, [definition, scope, runtime]);
 
   const editing = useMemo(
     () => questionEditing({ reshape, edit, scope }),

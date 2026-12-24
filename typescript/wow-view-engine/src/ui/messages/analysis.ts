@@ -346,7 +346,7 @@ export const analysisMessages = {
   'analysis.alias.duplicate': 'The display name {alias} is used twice.',
   'analysis.alias.invalid': '{alias} is not a usable display name.',
   'analysis.alias.not-a-segment': '{alias} cannot contain a dot.',
-  'analysis.alias.reserved': '{alias} uses a reserved prefix.',
+  'analysis.alias.reserved': '{alias} uses a reserved name.',
   'analysis.any.undeclared': '{field} cannot be shown as a sample value.',
   'analysis.capability.missing':
     '{definition} does not offer an analysis view any more.',

@@ -231,7 +231,7 @@ export const analysisZhCN = {
   'analysis.alias.duplicate': '显示名 {alias} 用了两次。',
   'analysis.alias.invalid': '{alias} 不是可用的显示名。',
   'analysis.alias.not-a-segment': '{alias} 不能带点号。',
-  'analysis.alias.reserved': '{alias} 用了保留前缀。',
+  'analysis.alias.reserved': '{alias} 用了保留名。',
   'analysis.any.undeclared': '「{field}」不能作为样本值显示。',
   'analysis.capability.missing': '{definition} 不再提供分析视图。',
   'analysis.column.duplicate': '这个结果里「{alias}」出现了两次。',
