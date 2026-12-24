@@ -250,6 +250,7 @@ export class CodeGenerator {
     logger.debug('Analysing the Manifest');
     const analysis = analyzeManifest(manifest);
     warn(analysis.warnings);
+    logger.debug('Writing generated modules');
     const modules = new ModuleSet(filePath => output.claim(filePath));
     emitManifestGeneration(analysis.model, modules, options.outputDir, {
       manifest,
@@ -259,6 +260,7 @@ export class CodeGenerator {
     output.forgetStale();
     const outputDirectory = this.project.getDirectory(options.outputDir);
     if (outputDirectory) {
+      logger.debug('Generating index files');
       // A name two of a Manifest's indexes export can only be one two
       // contexts share (an aggregate name in both, which the Manifest merger
       // allows; within a context a clash is refused), so the root index
@@ -269,6 +271,7 @@ export class CodeGenerator {
       )) {
         logger.debug(line);
       }
+      logger.debug('Optimizing source files');
       finalizeSourceFiles(
         outputDirectory
           .getDescendantSourceFiles()
@@ -276,6 +279,7 @@ export class CodeGenerator {
         logger,
       );
     }
+    logger.debug('Saving project to disk');
     await this.settle(output);
     logger.debug('Code generation from the Manifest completed successfully');
     return {

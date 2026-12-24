@@ -292,4 +292,115 @@ describe('emitSchemas option for Manifest generation', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('ignores $ref inside default values and excludes internal commands and their exclusive $defs (#10568)', () => {
+    const manifest = {
+      format: 1 as const,
+      service: { name: 'shop-service' },
+      errors: [],
+      contexts: [
+        {
+          name: 'shop',
+          subscriptions: [],
+          published: [],
+          errors: [],
+          aggregates: [
+            {
+              name: 'order',
+              state: { schema: '#/$defs/shop.order' },
+              snapshot: { enabled: false },
+              queries: [],
+              commands: [
+                {
+                  name: 'CreateOrder',
+                  aliases: [],
+                  creation: 'required',
+                  schema: '#/$defs/shop.order.CreateOrder',
+                  routes: [{ method: 'POST', path: '/shop/order' }],
+                },
+                {
+                  name: 'wow.lifecycle.DeleteAggregate',
+                  aliases: [],
+                  creation: 'none',
+                  schema: '#/$defs/shop.order.DeleteOrder',
+                  system: true,
+                  routes: [{ method: 'DELETE', path: '/shop/order/{id}' }],
+                },
+                {
+                  name: 'ReindexOrder',
+                  aliases: [],
+                  creation: 'none',
+                  schema: '#/$defs/shop.order.ReindexOrder',
+                  internal: true,
+                  routes: [{ method: 'POST', path: '/shop/order/reindex' }],
+                },
+              ],
+              events: [],
+            },
+          ],
+        },
+      ],
+      $defs: {
+        'shop.order': {
+          type: 'object',
+          properties: {
+            note: {
+              type: 'object',
+              default: { $ref: '#/$defs/shop.DefaultOnly' },
+            },
+          },
+        },
+        'shop.order.CreateOrder': {
+          type: 'object',
+          properties: { id: { type: 'string' } },
+        },
+        'shop.order.DeleteOrder': {
+          type: 'object',
+          properties: { reason: { type: 'string' } },
+        },
+        'shop.order.ReindexOrder': {
+          type: 'object',
+          properties: {
+            detail: { $ref: '#/$defs/shop.InternalOnly' },
+          },
+        },
+        'shop.DefaultOnly': {
+          type: 'object',
+          properties: { phantom: { type: 'string' } },
+        },
+        'shop.InternalOnly': {
+          type: 'object',
+          properties: { secret: { type: 'string' } },
+        },
+      },
+    };
+    const project = new Project({ useInMemoryFileSystem: true });
+    const modules = new ModuleSet(filePath =>
+      project.createSourceFile(`/out/${filePath}`, '', { overwrite: true }),
+    );
+    emitContextSchemas(
+      {
+        name: 'shop',
+        directory: 'shop',
+        typeName: 'Shop',
+        aggregates: [{ name: 'order' }],
+      } as never,
+      manifest.contexts[0],
+      manifest,
+      modules,
+    );
+    modules.build();
+    const emitted = project
+      .getSourceFileOrThrow('/out/shop/schemas.ts')
+      .getFullText();
+
+    expect(emitted).toContain('"CreateOrder"');
+    expect(emitted).toContain('"shop.order.CreateOrder"');
+    expect(emitted).toContain('"wow.lifecycle.DeleteAggregate"');
+    expect(emitted).toContain('"shop.order.DeleteOrder"');
+    expect(emitted).not.toContain('"shop.DefaultOnly"');
+    expect(emitted).not.toContain('"ReindexOrder"');
+    expect(emitted).not.toContain('"shop.order.ReindexOrder"');
+    expect(emitted).not.toContain('"shop.InternalOnly"');
+  });
 });
