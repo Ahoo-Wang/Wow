@@ -483,6 +483,13 @@ object WowMetrics {
         tags = listOf(TOPIC),
     )
 
+    val TRIMMED_STARTS: MetricSpec = MetricSpec.counter(
+        "wow.subscription.trimmed.starts",
+        "The partitions of a topic first read from its beginning whose first records were already deleted, so read " +
+            "from the first one retained: no offset gap, but what was deleted, a command say, is never handled.",
+        tags = listOf(TOPIC),
+    )
+
     val FATAL_ERRORS: MetricSpec = MetricSpec.counter(
         "wow.node.fatal.errors",
         "The fatal errors of the virtual machine (out of memory, an internal error) the node's own work met, by the " +
@@ -547,7 +554,7 @@ object WowMetrics {
         ACCESS_WALKED, MAINTENANCE_SKIPPED, ACCESS_WALK_PENDING, ACCESS_WALK_WALKED,
         SUBSCRIPTION_LAG, POSITION, BACKLOG, PROGRESS, STALLED, PARKED_AGGREGATES,
         PARKED_NOTICES, PAUSED_PARTITIONS, PAUSED_NOTICES, THROTTLED_PARTITIONS, THROTTLED_NOTICES,
-        BACKPRESSURE_REFUSALS, UNDECODABLE_MESSAGES, OFFSET_GAPS, FATAL_ERRORS, TIMER_DELAY, QUERY_DURATION, DATASET_QUERY_DURATION,
+        BACKPRESSURE_REFUSALS, UNDECODABLE_MESSAGES, OFFSET_GAPS, TRIMMED_STARTS, FATAL_ERRORS, TIMER_DELAY, QUERY_DURATION, DATASET_QUERY_DURATION,
         QUERY_LIMIT_CURRENT, QUERY_PRESSURE, QUERY_LIMIT_DECREASES,
     )
 

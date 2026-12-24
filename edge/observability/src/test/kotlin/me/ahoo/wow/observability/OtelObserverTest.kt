@@ -32,6 +32,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.TraceContext
+import me.ahoo.wow.spi.observation.TrimmedStart
 import me.ahoo.wow.spi.observation.observe
 import me.ahoo.wow.spi.observation.trace
 import me.ahoo.wow.spi.timer.Timer
@@ -327,9 +328,13 @@ class OtelObserverTest {
                 ObservedEvent.TailRead(SALES, 3, ObservedEvent.TailRead.Reason.GAP),
                 ObservedEvent.Undecodable("orders", 0, 7, parked = true),
                 ObservedEvent.OffsetGap("orders", 0),
+                TrimmedStart("orders", 1, 7),
             ).forEach(observer::observed)
             telemetry.meters.find(WowMetrics.OFFSET_GAPS.name).tags(WowMetrics.OFFSET_GAPS.tagsOf("orders")).counter()!!
                 .count().assert().isEqualTo(1.0)
+            // A first read past records deleted is no gap, and counted apart.
+            telemetry.meters.find(WowMetrics.TRIMMED_STARTS.name).tags(WowMetrics.TRIMMED_STARTS.tagsOf("orders"))
+                .counter()!!.count().assert().isEqualTo(1.0)
             // The names dashboards and alerts are built on: a change here is a breaking change for operators.
             telemetry.meters.meters.map { it.id.name }.toSortedSet().assert().containsExactly(
                 "wow.command.duration",
@@ -346,6 +351,7 @@ class OtelObserverTest {
                 "wow.subscription.offset.gaps",
                 "wow.subscription.paused.notices",
                 "wow.subscription.throttled.notices",
+                "wow.subscription.trimmed.starts",
                 "wow.subscription.undecodable.messages",
                 "wow.timer.delay",
                 "wow.wait.signal.drops",

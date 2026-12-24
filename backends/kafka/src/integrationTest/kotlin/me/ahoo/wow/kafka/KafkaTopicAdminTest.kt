@@ -117,6 +117,22 @@ class KafkaTopicAdminTest {
         }
 
     @Test
+    fun `partitions added to a topic should be seen by a source that was asked for its offsets before`(): Unit =
+        runBlocking {
+            // A client keeps the metadata of a topic whose offsets it read, and answers with it for minutes.
+            val topic = KafkaFixture.newTopic(2, "wow.it.admin")
+            KafkaPartitionedSource.create(KafkaFixture.options, OffsetGapPolicy.FAIL, admin = admin).use { source ->
+                source.offsets(topic, 0).assert().isEqualTo(PartitionOffsets.of(0, 0))
+                KafkaFixture.admin.createPartitions(mapOf(topic to NewPartitions.increaseTo(4))).all().get()
+                withTimeout(30.seconds) {
+                    while (source.partitions(topic) != listOf(0, 1, 2, 3)) {
+                        delay(100)
+                    }
+                }
+            }
+        }
+
+    @Test
     fun `the durability of a topic should be its replication factor and min insync replicas`(): Unit = runBlocking {
         // Review A3-15: a single broker gives one replica; the topic's own config is read, else the broker's 1.
         val durable = "wow.it.admin.durable.commands"

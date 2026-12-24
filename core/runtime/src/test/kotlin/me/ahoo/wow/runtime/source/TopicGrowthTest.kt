@@ -143,6 +143,34 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
     }
 
     @Test
+    fun `what retention deleted from an added partition before the node read it stops its read, as any loss does`():
+        Unit = runBlocking {
+        // The subscriptions were reading the topic: the partition's first records were theirs, unlike those of a topic
+        // read for the first time (#10336).
+        val topic = "wow.sales.trimmed.state"
+        topics.create(topic, 2)
+        val stopping = StoppingAtGaps(topics)
+        val shown = object : PartitionedSource by stopping {
+            @Volatile
+            var grown = false
+
+            override suspend fun partitions(topic: String): List<Int> =
+                topics.partitions(topic).let { if (grown) it else it.take(2) }
+        }
+        val growing = joining(topic, listOf(board), source = shown)
+        topics.grow(topic, PARTITIONS)
+        topics.send(topic, (1..2).map { EnvelopeCodec.placed(orderRecord(ADDED, it), PARTITIONS) })
+        topics.retain(topic, PARTITIONS - 1, 1)
+        shown.grown = true
+
+        eventually { stopping.gaps.size >= 3 }
+
+        stopping.gaps.toSet().assert().containsExactly(0L)
+        handled.versionsOf(ADDED).assert().isEmpty()
+        checkpoints.load(CheckpointGroup.of(growing.group), BOARD, PARTITIONS - 1).assert().isEqualTo(0L)
+    }
+
+    @Test
     fun `a node that sees the added partitions after another read them does not move their checkpoints back`(): Unit =
         runBlocking {
             val topic = "wow.sales.seen-twice.state"
