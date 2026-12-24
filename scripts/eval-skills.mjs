@@ -65,10 +65,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const skillsDir = join(root, 'skills');
+const ABLATIONS = ['with-without', 'none'];
 
 function positiveNumber(name, fallback, integer = false) {
   const raw = process.env[name];
@@ -87,61 +88,6 @@ function positiveNumber(name, fallback, integer = false) {
   return value;
 }
 
-const ABLATIONS = ['with-without', 'none'];
-const ablation = process.env.SKILLS_EVAL_ABLATION || 'with-without';
-if (!ABLATIONS.includes(ablation)) {
-  console.error(
-    `SKILLS_EVAL_ABLATION must be ${ABLATIONS.join(' or ')}, got '${ablation}'`,
-  );
-  process.exit(2);
-}
-
-const PASSES = {
-  activation: ['--tag', 'activation', '--ablation', 'none'],
-  behavior: ['--tag', 'behavior', '--ablation', ablation],
-};
-
-const claude = process.env.CLAUDE_BIN || 'claude';
-const maxCost = positiveNumber('SKILLS_EVAL_MAX_COST', 2);
-const runs = positiveNumber('SKILLS_EVAL_RUNS', 1, true);
-const concurrency = positiveNumber('SKILLS_EVAL_CONCURRENCY', 1, true);
-if (concurrency > 8) {
-  console.error(
-    `SKILLS_EVAL_CONCURRENCY must be 1 to 8 (claude plugin eval's range), got ${concurrency}`,
-  );
-  process.exit(2);
-}
-const model = process.env.SKILLS_EVAL_MODEL || undefined;
-const caseGlob = process.env.SKILLS_EVAL_CASE || undefined;
-const passes = (process.env.SKILLS_EVAL_PASSES || 'activation,behavior')
-  .split(',')
-  .map(pass => pass.trim());
-for (const pass of passes)
-  if (!PASSES[pass]) {
-    console.error(
-      `SKILLS_EVAL_PASSES: unknown pass '${pass}' (use ${Object.keys(PASSES).join(', ')})`,
-    );
-    process.exit(2);
-  }
-
-const all = readdirSync(skillsDir, { withFileTypes: true })
-  .filter(
-    entry =>
-      entry.isDirectory() && existsSync(join(skillsDir, entry.name, 'evals')),
-  )
-  .map(entry => entry.name)
-  .sort();
-const requested = process.argv.slice(2);
-const unknown = requested.filter(name => !all.includes(name));
-if (unknown.length > 0) {
-  console.error(
-    `No eval suite for: ${unknown.join(', ')} (have: ${all.join(', ')})`,
-  );
-  process.exit(2);
-}
-const skills = requested.length > 0 ? requested : all;
-const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-
 /** The `claude plugin eval --json` result of one pass, or undefined. */
 function readResult(file) {
   try {
@@ -155,13 +101,24 @@ function readResult(file) {
  * What a pass cost: agent and judge spend of every run in both arms, or the
  * reported total when that is higher.
  */
-function spend(result) {
+export function spend(result) {
   let runs = 0;
   for (const testCase of result?.cases ?? [])
     for (const arm of Object.values(testCase.arms ?? {}))
       for (const run of arm ?? [])
         runs += (run.costUsd ?? 0) + (run.judgeCostUsd ?? 0);
   return Math.max(runs, result?.costUsd ?? 0);
+}
+
+/**
+ * Remaining USD budget for a skill's later passes after one pass finishes.
+ * When a pass writes no result file (its spend is unknown, up to the full
+ * budget it was given) or exits 2 (cost ceiling hit), no budget remains to
+ * share with subsequent passes.
+ */
+export function remainingBudgetAfterPass(remaining, { result, code }) {
+  if (result === undefined || code === 2) return 0;
+  return Math.max(0, Math.round((remaining - spend(result)) * 100) / 100);
 }
 
 /**
@@ -254,24 +211,32 @@ const meaning = code =>
     127: 'claude not found',
   })[code] ?? 'error';
 
-const probe = spawnSync(claude, ['--version'], { encoding: 'utf8' });
-if (probe.error || probe.status !== 0) {
-  console.error(
-    `Cannot run ${claude} --version: ${probe.error?.message ?? probe.stderr?.trim() ?? `exit ${probe.status}`}. Set CLAUDE_BIN to the claude executable.`,
-  );
-  process.exit(127);
-}
-
-const results = [];
-for (const skill of skills) {
-  const cwd = join(skillsDir, skill);
-  const outDir = join(cwd, 'evals', 'results', `summary-${stamp}`);
+/** Runs all configured passes for one skill under one shared per-skill cost ceiling. */
+export function runSkill({
+  skill,
+  cwd,
+  outDir,
+  claude,
+  passes,
+  passArgs,
+  maxCost,
+  runs,
+  concurrency,
+  model,
+  caseGlob,
+}) {
   mkdirSync(outDir, { recursive: true });
   const entry = { skill, cost: 0, passes: {} };
+  let remaining = maxCost;
+  let budgetReason;
   for (const pass of passes) {
-    const budget = Math.round((maxCost - entry.cost) * 100) / 100;
+    const budget = Math.round(remaining * 100) / 100;
     if (budget <= 0) {
-      entry.passes[pass] = { code: 2, skipped: true };
+      entry.passes[pass] = {
+        code: 2,
+        skipped: true,
+        ...(budgetReason ? { partial: budgetReason } : {}),
+      };
       continue;
     }
     console.log(
@@ -287,7 +252,7 @@ for (const skill of skills) {
         '.',
         '--trust-plugin',
         '--no-publish',
-        ...PASSES[pass],
+        ...passArgs[pass],
         '--runs',
         String(runs),
         '--concurrency',
@@ -307,13 +272,20 @@ for (const skill of skills) {
       console.error(`  could not start ${claude}: ${run.error.message}`);
       process.exit(127);
     }
+    const code = run.status ?? 1;
     const result = readResult(json);
     const cost = spend(result);
-    entry.cost += cost;
+    entry.cost = Number((entry.cost + cost).toFixed(6));
+    remaining = remainingBudgetAfterPass(remaining, { result, code });
+    if (result === undefined) {
+      entry.costUnknown = true;
+      budgetReason = 'previous pass wrote no result; remaining budget unknown';
+    }
     entry.passes[pass] = {
-      code: run.error ? 127 : (run.status ?? 1),
+      code,
       seconds: Math.round((Date.now() - started) / 1000),
       cost,
+      ...(result === undefined ? { costUnknown: true } : {}),
       partial: result?.partial ? (result.partialReason ?? true) : false,
       metrics:
         pass === 'activation'
@@ -325,31 +297,124 @@ for (const skill of skills) {
     join(outDir, 'summary.json'),
     `${JSON.stringify(entry, null, 2)}\n`,
   );
-  results.push(entry);
+  return entry;
 }
 
-const rows = [
-  '| Skill | Recall | Precision | Negatives silent | Behavior pass (with / without) | Score (with / without) | Loaded in behavior | Cost |',
-  '| --- | --- | --- | --- | --- | --- | --- | --- |',
-];
-for (const { skill, cost, passes: done } of results) {
-  const a = done.activation?.metrics;
-  const b = done.behavior?.metrics;
-  rows.push(
-    `| ${skill} | ${a ? `${percent(a.recall)} (${a.truePositive}/${a.truePositive + a.falseNegative})` : '—'} | ${a ? percent(a.precision) : '—'} | ${a ? `${percent(a.negativesSilent)} (${a.trueNegative}/${a.trueNegative + a.falsePositive})` : '—'} | ${b ? `${percent(b.passRate)} / ${percent(b.withoutPassRate)}` : '—'} | ${b?.score === undefined ? '—' : `${b.score.toFixed(2)} / ${b.withoutScore === undefined ? '—' : b.withoutScore.toFixed(2)}`} | ${b ? percent(b.loaded) : '—'} | $${cost.toFixed(2)} |`,
-  );
-}
-const total = results.reduce((sum, { cost }) => sum + cost, 0);
-console.log(
-  `\nSkill evals (runs ${runs}, behavior ablation ${ablation}):\n\n${rows.join('\n')}\n\nTotal cost: $${total.toFixed(2)}`,
-);
-for (const { skill, passes: done } of results)
-  for (const [pass, { code, partial, metrics }] of Object.entries(done))
-    if (code !== 0 || partial || metrics?.errors)
-      console.log(
-        `  ${skill} ${pass}: exit ${code} (${partial ? `stopped: ${partial}` : meaning(code)})${metrics?.errors ? `, ${metrics.errors} run errors` : ''}`,
+function main() {
+  const ablation = process.env.SKILLS_EVAL_ABLATION || 'with-without';
+  if (!ABLATIONS.includes(ablation)) {
+    console.error(
+      `SKILLS_EVAL_ABLATION must be ${ABLATIONS.join(' or ')}, got '${ablation}'`,
+    );
+    process.exit(2);
+  }
+
+  const passArgs = {
+    activation: ['--tag', 'activation', '--ablation', 'none'],
+    behavior: ['--tag', 'behavior', '--ablation', ablation],
+  };
+
+  const claude = process.env.CLAUDE_BIN || 'claude';
+  const maxCost = positiveNumber('SKILLS_EVAL_MAX_COST', 2);
+  const runs = positiveNumber('SKILLS_EVAL_RUNS', 1, true);
+  const concurrency = positiveNumber('SKILLS_EVAL_CONCURRENCY', 1, true);
+  if (concurrency > 8) {
+    console.error(
+      `SKILLS_EVAL_CONCURRENCY must be 1 to 8 (claude plugin eval's range), got ${concurrency}`,
+    );
+    process.exit(2);
+  }
+  const model = process.env.SKILLS_EVAL_MODEL || undefined;
+  const caseGlob = process.env.SKILLS_EVAL_CASE || undefined;
+  const passes = (process.env.SKILLS_EVAL_PASSES || 'activation,behavior')
+    .split(',')
+    .map(pass => pass.trim());
+  for (const pass of passes)
+    if (!passArgs[pass]) {
+      console.error(
+        `SKILLS_EVAL_PASSES: unknown pass '${pass}' (use ${Object.keys(passArgs).join(', ')})`,
       );
-const failed = results.filter(({ passes: done }) =>
-  Object.values(done).some(({ code }) => code !== 0),
-);
-process.exit(failed.length === 0 ? 0 : 1);
+      process.exit(2);
+    }
+
+  const all = readdirSync(skillsDir, { withFileTypes: true })
+    .filter(
+      entry =>
+        entry.isDirectory() && existsSync(join(skillsDir, entry.name, 'evals')),
+    )
+    .map(entry => entry.name)
+    .sort();
+  const requested = process.argv.slice(2);
+  const unknown = requested.filter(name => !all.includes(name));
+  if (unknown.length > 0) {
+    console.error(
+      `No eval suite for: ${unknown.join(', ')} (have: ${all.join(', ')})`,
+    );
+    process.exit(2);
+  }
+  const skills = requested.length > 0 ? requested : all;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+
+  const probe = spawnSync(claude, ['--version'], { encoding: 'utf8' });
+  if (probe.error || probe.status !== 0) {
+    console.error(
+      `Cannot run ${claude} --version: ${probe.error?.message ?? probe.stderr?.trim() ?? `exit ${probe.status}`}. Set CLAUDE_BIN to the claude executable.`,
+    );
+    process.exit(127);
+  }
+
+  const results = [];
+  for (const skill of skills) {
+    const cwd = join(skillsDir, skill);
+    const outDir = join(cwd, 'evals', 'results', `summary-${stamp}`);
+    results.push(
+      runSkill({
+        skill,
+        cwd,
+        outDir,
+        claude,
+        passes,
+        passArgs,
+        maxCost,
+        runs,
+        concurrency,
+        model,
+        caseGlob,
+      }),
+    );
+  }
+
+  const rows = [
+    '| Skill | Recall | Precision | Negatives silent | Behavior pass (with / without) | Score (with / without) | Loaded in behavior | Cost |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+  ];
+  for (const { skill, cost, costUnknown, passes: done } of results) {
+    const a = done.activation?.metrics;
+    const b = done.behavior?.metrics;
+    rows.push(
+      `| ${skill} | ${a ? `${percent(a.recall)} (${a.truePositive}/${a.truePositive + a.falseNegative})` : '—'} | ${a ? percent(a.precision) : '—'} | ${a ? `${percent(a.negativesSilent)} (${a.trueNegative}/${a.trueNegative + a.falsePositive})` : '—'} | ${b ? `${percent(b.passRate)} / ${percent(b.withoutPassRate)}` : '—'} | ${b?.score === undefined ? '—' : `${b.score.toFixed(2)} / ${b.withoutScore === undefined ? '—' : b.withoutScore.toFixed(2)}`} | ${b ? percent(b.loaded) : '—'} | $${cost.toFixed(2)}${costUnknown ? '+' : ''} |`,
+    );
+  }
+  const total = results.reduce((sum, { cost }) => sum + cost, 0);
+  const anyUnknown = results.some(({ costUnknown }) => costUnknown);
+  console.log(
+    `\nSkill evals (runs ${runs}, behavior ablation ${ablation}):\n\n${rows.join('\n')}\n\nTotal cost: $${total.toFixed(2)}${anyUnknown ? '+' : ''}`,
+  );
+  for (const { skill, passes: done } of results)
+    for (const [pass, { code, partial, metrics }] of Object.entries(done))
+      if (code !== 0 || partial || metrics?.errors)
+        console.log(
+          `  ${skill} ${pass}: exit ${code} (${partial ? `stopped: ${partial}` : meaning(code)})${metrics?.errors ? `, ${metrics.errors} run errors` : ''}`,
+        );
+  const failed = results.filter(({ passes: done }) =>
+    Object.values(done).some(({ code }) => code !== 0),
+  );
+  process.exit(failed.length === 0 ? 0 : 1);
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  main();
+}

@@ -66,6 +66,39 @@ export function annotationsOf(source) {
 const DECLARATION =
   /^(\s*)((?:(?:public|internal|private|protected|override|open|abstract|sealed|data|value|enum|annotation|inline|suspend|operator|infix|const|lateinit|expect|actual)\s+)*)(fun\s+interface|class|interface|object|fun|val|var|typealias|constructor)\b\s*(?:<[^>]*>\s*)?(?:[\w.<>?, ]+\.)?(\w+)?/;
 
+/** Splits leading `@Annotation(...)` prefixes from a Kotlin line, keeping the indentation and the rest. */
+function splitLeadingAnnotations(line) {
+  const indent = /^\s*/.exec(line)[0];
+  let index = indent.length;
+  const annotations = [];
+  while (line[index] === '@') {
+    const start = index;
+    index++;
+    while (index < line.length && /[\w.:]/.test(line[index])) index++;
+    if (line[index] === '(') {
+      let depth = 0;
+      let inString = false;
+      while (index < line.length) {
+        const ch = line[index++];
+        if (inString) {
+          if (ch === '\\') index++;
+          else if (ch === '"') inString = false;
+        } else if (ch === '"') {
+          inString = true;
+        } else if (ch === '(') {
+          depth++;
+        } else if (ch === ')') {
+          depth--;
+          if (depth === 0) break;
+        }
+      }
+    }
+    annotations.push(line.slice(start, index));
+    while (index < line.length && /\s/.test(line[index])) index++;
+  }
+  return { indent, annotations, rest: line.slice(index) };
+}
+
 /**
  * The public declarations of a Kotlin source that carry `@marker`: `[{ name, kind }]`, members by their type. An
  * entry of an enum class is one too, of kind `enum entry`. A declaration marked `@InternalWowApi` (or nested inside
@@ -76,28 +109,26 @@ export function markedDeclarations(source, marker) {
   const lines = source.split('\n');
   const types = [];
   const found = [];
+  const markerPattern = new RegExp(
+    `^@(?:(?:property|get|field):)?${marker}\\b`,
+  );
+  const internalPattern = /^@(?:(?:property|get|field):)?InternalWowApi\b/;
   let marked = false;
   let internalMarked = false;
   for (const line of lines) {
-    const declaration = DECLARATION.exec(line);
+    const { indent, annotations, rest } = splitLeadingAnnotations(line);
     // A property marks itself through a use-site target too (`@property:WowSpi` on a constructor's `val`).
-    if (
-      new RegExp(`^\\s*@(?:(?:property|get|field):)?${marker}\\b`).test(line) &&
-      !/@OptIn/.test(line)
-    ) {
-      marked = true;
-      continue;
+    for (const annotation of annotations) {
+      if (markerPattern.test(annotation)) marked = true;
+      if (marker !== 'InternalWowApi' && internalPattern.test(annotation)) {
+        internalMarked = true;
+      }
     }
-    if (
-      marker !== 'InternalWowApi' &&
-      /^\s*@(?:(?:property|get|field):)?InternalWowApi\b/.test(line) &&
-      !/@OptIn/.test(line)
-    ) {
-      internalMarked = true;
-      continue;
-    }
+    if (!rest.trim()) continue;
+    const stripped = `${indent}${rest}`;
+    const declaration = DECLARATION.exec(stripped);
     if (!declaration) {
-      const entry = /^(\s*)([A-Z][A-Z0-9_]*)\s*(?:[(,;{]|$)/.exec(line);
+      const entry = /^(\s*)([A-Z][A-Z0-9_]*)\s*(?:[(,;{]|$)/.exec(stripped);
       const enumType = types.at(-1);
       if (
         marked &&
@@ -113,17 +144,13 @@ export function markedDeclarations(source, marker) {
           kind: 'enum entry',
         });
       }
-      if (
-        (marked || internalMarked) &&
-        !/^\s*(?:@|\/\/|\*|\/\*)/.test(line) &&
-        line.trim()
-      ) {
+      if ((marked || internalMarked) && !/^(?:\/\/|\*|\/\*)/.test(rest)) {
         marked = false;
         internalMarked = false;
       }
       continue;
     }
-    const [, indent, modifiers, written, name] = declaration;
+    const [, , modifiers, written, name] = declaration;
     const kind = written.startsWith('fun ') ? 'interface' : written;
     while (types.length && types.at(-1).indent >= indent.length) types.pop();
     const owner = types.at(-1);
