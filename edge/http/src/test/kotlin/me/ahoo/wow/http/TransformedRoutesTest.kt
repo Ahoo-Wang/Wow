@@ -71,6 +71,25 @@ class TransformedRoutesTest {
             .isEqualTo("$CONTEXT.cart.ImportCart")
     }
 
+    /**
+     * The headers a retry is known by (#10876) are admission's alone: a client's under their names are not recorded, and
+     * one in the framework's `Wow-` form is refused.
+     */
+    @Test
+    fun `no HTTP header says what a command was transformed from`() {
+        val forged = mapOf(
+            CommandTransformer.TRANSFORMED_FROM to "$CONTEXT.cart.OpenCart",
+            CommandTransformer.TRANSFORMED_FROM_ID to "c-1",
+        )
+        node.post("/shop/cart/import-cart", """{"legacyNote":"x"}""", headers = forged).status.assert().isEqualTo(200)
+        node.commands.single().headers.filterKeys { it.contains("transformed", ignoreCase = true) }
+            .assert().isEqualTo(mapOf(CommandTransformer.TRANSFORMED_FROM to "$CONTEXT.cart.ImportCart"))
+        val named = mapOf("Wow-Transformed-From" to "$CONTEXT.cart.ImportCart")
+        val refused = node.post("/shop/cart/import-cart", """{"legacyNote":"x"}""", headers = named)
+        refused.status.assert().isEqualTo(400)
+        node.commands.size.assert().isEqualTo(1)
+    }
+
     @Test
     fun `a mounted command is sent with an id too`() {
         val answer = node.post("/shop/cart/legacy-1/import-cart", """{"legacyNote":"x"}""")

@@ -16,12 +16,8 @@ package me.ahoo.wow.runtime.admission
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Creation
-import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.result.TransformedFrom
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
@@ -35,7 +31,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Step 5 of admission ([CommandGateway]): the command a [CommandTransformer] makes of the one a request names, admitted
- * ([CallerAdmission.admit]), authorized and addressed again for the aggregate it goes to.
+ * ([CallerAdmission.admit]), authorized and addressed again for the aggregate it goes to; or, for a request that
+ * committed before, its commit, whatever the transformer makes of it now ([TransformedRetries]).
  *
  * At most one of [transformers] takes a command type, each takes one this node decides or mounts (or one of a context
  * it does not serve), and every mounted command needs one: the gateway is not built otherwise ([transformersOf]).
@@ -47,6 +44,7 @@ internal class Transformations(
     private val authorizer: CommandAuthorizer,
     /** The node's write policies, the gateway's: the one of a result's type, if any ([CallerAdmission.admit]). */
     private val policies: WritePolicies,
+    private val retries: TransformedRetries,
 ) {
     /** The transformers, by the full type name of the command they take. */
     val transformers: Map<String, CommandTransformer> = transformersOf(registry, transformers)
@@ -60,76 +58,55 @@ internal class Transformations(
     }.groupBy({ it.first }, { it.second })
 
     /**
-     * [commandType], its body [decoded] in [tenantId] with [headers], sent by [caller], transformed by [transformer]:
-     * the command it becomes, for the aggregate it names, in [scope]; or the refusal of [facts]' request. The result is
-     * admitted as a request of its aggregate's type is ([CallerAdmission.admit]: [caller] in [target], or a saga's
-     * [called] call acting for [acting]), which gives its tenant and refuses what admission refuses there: a tenant the
-     * type does not take, and the platform tenant from a caller of another tenant (#7745). The result's type is known
-     * only once the transformer has run, so it has run, with whatever it read, before such a refusal. [caller] and
-     * [target] are those admission admitted for the request: the request's caller, or the caller a service's call is
-     * made for ([CallContext.callerOf]), and the target admission kept.
+     * The command [transformer] makes of [asked], for the aggregate it names; the commit of [asked]'s request, when an
+     * earlier attempt of it made one ([TransformedRetries]); or the refusal of the request. The result is admitted as a
+     * request of its aggregate's type is ([TransformerRequest.admittedTo]), which gives its tenant and refuses what
+     * admission refuses there: a tenant the type does not take, and the platform tenant from a caller of another tenant
+     * (#7745). The result's type is known only once the transformer has run, so it has run, with whatever it read,
+     * before such a refusal, whose ref and function are the request's.
      */
-    suspend fun transform(
-        transformer: CommandTransformer,
-        request: ServerCommandRequest,
-        caller: Caller,
-        facts: Facts,
-        commandType: CommandType,
-        decoded: Decoded,
-        headers: Map<String, String>,
-        tenantId: String,
-        target: TargetScope?,
-        scope: Scope,
-        called: Boolean,
-        acting: String?,
-    ): Transformed {
+    suspend fun transform(transformer: CommandTransformer, asked: TransformerRequest): Transformed {
+        val request = asked.request
+        val facts = asked.facts
+        val commandType = asked.input
+        val scope = asked.origin.scope
         val input = CommandInput(
             commandType,
-            decoded.value,
+            asked.body,
             request.aggregateId,
-            headers,
+            asked.headers,
             facts.requestId,
-            caller,
-            tenantId,
+            asked.sender,
+            asked.origin.tenantId,
         )
         val result = try {
             transformer.transform(input)
         } catch (rejected: RejectedException) {
-            return transformerRejected(facts, commandType, rejected)
+            return ofRejected(asked, rejected)
         }
-        facts.transformedFrom = TransformedFrom(commandType.name, request.aggregateId)
+        facts.transformedFrom = asked.transformedFrom
         val (targetModel, targetDecider) = decidedBy(result.type)
             ?: return facts.refuse(
                 FrameworkCodes.COMMAND_UNHANDLED,
                 "${commandType.name} became ${result.type.name}, which no aggregate served here decides.",
             )
         val targetType = targetModel.type
-        // Admitted as a request of its type is: the backstop of the platform tenant with it (#7745). The caller and the
-        // target are those admission admitted for the request, so it refuses nothing else again, for a tenant policy
-        // whose `targetOf` answers the same when asked twice, as the framework's does. A result not admitted is the
-        // request's refusal, its ref and function the request's.
-        val ownership = targetModel.ownership
-        val policy = policies.of(targetType)
-        val answer =
-            CallerAdmission.admit(targetType, ownership, policy, caller, target, null, tenants, called, acting)
+        val answer = asked.admittedTo(targetModel, policies, tenants)
         if (answer is CallerAdmission.Refused) return facts.refuse(answer.code, answer.message)
         val targetTenant = (answer as CallerAdmission).tenantId
         facts.function = functionOf(targetType, result.type)
-        val ownTarget = targetModel.idSource == AggregateIdSource.OWNER
-        val owner = scope.ownerId
+        val owner = if (targetModel.idSource == AggregateIdSource.OWNER) scope.ownerId else null
         // A creation that names no aggregate is authorized and validated as one: the gateway chooses its id last.
-        val namedId = result.aggregateId ?: if (ownTarget && owner != null) {
-            owner
-        } else if (!ownTarget && targetDecider.creation != Creation.NONE) {
-            null
-        } else {
-            facts.ref = targetType.ref(targetTenant, UNADDRESSED)
+        val namedId = result.aggregateId ?: owner
+        val ref = targetType.ref(targetTenant, namedId ?: UNADDRESSED)
+        retries.ofTarget(asked, targetModel, targetDecider, ref)?.let { return it }
+        if (namedId == null && !targetDecider.takesItsId(targetModel)) {
+            facts.ref = ref
             return facts.refuse(
                 FrameworkCodes.AGGREGATE_NOT_FOUND,
                 "No $targetType is found for ${commandType.name} to send ${result.type.name} to.",
             )
         }
-        val ref = targetType.ref(targetTenant, namedId ?: UNADDRESSED)
         AggregateIds.oversized(facts.requestId, namedId, targetTenant, scope, result.body)?.let {
             facts.ref = ref
             return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, it)
@@ -137,15 +114,14 @@ internal class Transformations(
         if (result.type != commandType || ref != facts.ref) {
             facts.ref = ref
             val action = CommandAction(result.type, ref, scope, targetDecider.creation, request.vouched)
-            authorizer.refusalOf(caller, action)?.let { return facts.refuse(it) }
+            authorizer.refusalOf(asked.sender, action)?.let { return facts.refuse(it) }
         }
-        return Resolved(
-            targetModel,
-            result.type,
-            result.body,
-            result.headers + provenance(commandType, request.aggregateId),
-        )
+        return Resolved(targetModel, result.type, result.body, asked.transformedHeaders(result.headers))
     }
+
+    /** How [asked] ends, which its transformer [rejected]: by its commit, if it made one before, else rejected. */
+    private suspend fun ofRejected(asked: TransformerRequest, rejected: RejectedException): Transformed =
+        retries.ofRejected(asked) ?: transformerRejected(asked.facts, asked.input, rejected)
 
     /** The model that decides commands of [type], with its decide function; null when none does. */
     private fun decidedBy(type: CommandType): Pair<AggregateModel<*>, DecideFunction<*>>? {
@@ -175,12 +151,6 @@ internal class Transformations(
     }
 
     private companion object {
-        /** The headers that name the input of a transformed command. */
-        private fun provenance(input: CommandType, aggregateId: String?): Map<String, String> = buildMap {
-            put(CommandTransformer.TRANSFORMED_FROM, input.name)
-            aggregateId?.let { put(CommandTransformer.TRANSFORMED_FROM_ID, it) }
-        }
-
         /**
          * [transformers] by the full type name of the command each takes; fails when two take one type, when one takes
          * a command no model of [registry] decides or mounts under that name and class (unless the name is of a context
@@ -222,7 +192,11 @@ internal class Transformations(
     }
 }
 
-/** What [Transformations.transform] ends in: the command a transformer made, or the request's refusal. */
+/** Whether a command of this function, [model]'s, that names no aggregate takes its id from admission: a creation does. */
+internal fun DecideFunction<*>.takesItsId(model: AggregateModel<*>): Boolean =
+    creation != Creation.NONE && model.idSource != AggregateIdSource.OWNER
+
+/** What [Transformations.transform] ends in: the command a transformer made, the request's commit, or its refusal. */
 internal sealed interface Transformed
 
 private val logger = KotlinLogging.logger(CommandGateway::class.java.name)

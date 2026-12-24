@@ -1,0 +1,226 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.admission
+
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.result.TransformedFrom
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CallerAdmission
+import me.ahoo.wow.kernel.CallerAnswer
+import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.kernel.DecideFunction
+import me.ahoo.wow.kernel.RetryCheckUnknownException
+import me.ahoo.wow.kernel.WritePolicies
+import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
+import me.ahoo.wow.runtime.wait.KnownAnswer
+import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.tenant.TenantPolicy
+
+/**
+ * The commit of a request that is sent again, found before what its [CommandTransformer] makes of it now is followed
+ * (#10876): a transformer runs anew for every attempt, on data the first one may have changed, so the retry goes to
+ * another aggregate, becomes another command, finds none or is rejected, though its request committed. Followed, it
+ * commits twice, or is refused though it stands, and its sender acts on that, as on a validator's ([RefusedRetries]).
+ * [Transformations] asks here once the transformer answered: by then the request has passed admission's own checks and
+ * the authorizer, so one they refuse is looked up nowhere.
+ *
+ * - **What is looked up**: only a request that may have been sent before ([Facts.sentBefore]). When the transformer
+ *   returned a target ([ofTarget]), its aggregate type, whole: the first attempt's aggregate may be in any partition,
+ *   and may be another than the one the request names though the transformer leaves the retry there. When it rejected
+ *   the request ([ofRejected]), no type is known, so each type served here in turn, the input's own first, up to the
+ *   commit. A type the caller is not admitted to ([CallerAdmission.admit]) is not read.
+ * - **What is the request's commit**: a stream under its request id made of the same input ([madeOf]): a command of
+ *   that type, by its name now or a former one, that named the same aggregate, or none. Any other is another request
+ *   that uses the id, which the kernel answers.
+ * - **Who is told of it**: a caller whom the authorizer allows the command that committed, on the aggregate it
+ *   committed on, and whom the kernel would answer there ([me.ahoo.wow.kernel.answerOf]: the scope and the access
+ *   policy). It is answered by the stream alone ([Admission.Admitted.known]): nothing is validated, given an id,
+ *   decided or routed. Any other is told nothing: what the transformer rejected stays rejected, word for word as under
+ *   an unused request id; what it found a target for goes on there, to be refused at the latest as an aggregate that
+ *   does not exist ([Facts.withheld]), since it may neither commit a second time nor name the first. Where the target
+ *   is the aggregate that committed, the kernel's own refusal is that answer, the same as under an unused request id.
+ *
+ * A request that was voided is refused for good, as every attempt of it is ([CreationIds.voided]). A lookup or a check
+ * that fails is thrown, never answered as a refusal: whether the request committed is not known ([findOrUnknown]).
+ */
+internal class TransformedRetries(
+    private val registry: ModelRegistry,
+    private val tenants: TenantPolicy,
+    private val authorizer: CommandAuthorizer,
+    private val policies: WritePolicies,
+    private val committed: CommittedRequests,
+    private val coordinators: Map<String, WaitCoordinator>,
+) {
+    /**
+     * How [asked], which its transformer now sends to [target] as a command [decider] of [model] decides, ends, when
+     * its request committed or was voided: null to follow the transformer. [target] is unassigned when it names none.
+     */
+    suspend fun ofTarget(
+        asked: TransformerRequest,
+        model: AggregateModel<*>,
+        decider: DecideFunction<*>,
+        target: AggregateRef,
+    ): Transformed? {
+        if (!asked.facts.sentBefore) {
+            return null
+        }
+        return when (val held = find(asked, model, target.tenantId)) {
+            null -> null
+            RequestLookup.Voided -> voided(asked.facts)
+            is EventStreamRecord -> if (asked.madeOf(held)) {
+                answer(asked, model, held, target, assigns = !target.isAssigned && decider.takesItsId(model))
+            } else {
+                null
+            }
+        }
+    }
+
+    /** How [asked], which its transformer now rejects, ends, when its request committed or was voided; null else. */
+    suspend fun ofRejected(asked: TransformerRequest): Transformed? {
+        if (!asked.facts.sentBefore) {
+            return null
+        }
+        var voided = false
+        for (model in registry.models.sortedByDescending { it.type == asked.facts.type }) {
+            val admitted = asked.admittedTo(model, policies, tenants) as? CallerAdmission ?: continue
+            when (val held = find(asked, model, admitted.tenantId)) {
+                null -> Unit
+                RequestLookup.Voided -> voided = true
+                is EventStreamRecord -> if (asked.madeOf(held)) return answer(asked, model, held)
+            }
+        }
+        return if (voided) voided(asked.facts) else null
+    }
+
+    private suspend fun find(asked: TransformerRequest, model: AggregateModel<*>, tenantId: String): RequestLookup? =
+        findOrUnknown { committed.find(model.type, tenantId, asked.facts.requestId) }
+
+    private fun voided(facts: Facts): Admission.Refused =
+        CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
+
+    /**
+     * [asked] answered by [stream], the commit of its request on an aggregate of [model]; null when its caller may not
+     * be told of it. The request is then withheld ([Facts.withheld]) from [target], where it goes on (null after a
+     * rejection), unless [stream] is on [target] and it is the kernel that would not tell: it refuses the request there
+     * itself, as it refuses an unused request id.
+     *
+     * The authorizer is asked about the aggregate that committed; about [UNADDRESSED] when the transformer still leaves
+     * the id to admission ([assigns]) and [stream] is the creation admission gave it to, as the first attempt was: a
+     * rule on who names the ids of new aggregates refuses no retry. It is not asked again what it allowed when the
+     * request came, whose ref [Facts.ref] still is here.
+     *
+     * A command [model] decides no more cannot be authorized: whom the kernel would tell of it is told that the outcome
+     * is unknown, and nobody else learns of it.
+     */
+    private suspend fun answer(
+        asked: TransformerRequest,
+        model: AggregateModel<*>,
+        stream: EventStreamRecord,
+        target: AggregateRef? = null,
+        assigns: Boolean = false,
+    ): Admission.Admitted? {
+        val request = asked.request
+        val scope = asked.origin.scope
+        val type = model.findCommandType(stream.commandType)
+        if (type != null) {
+            val creation = model.decider(type.type)!!.creation
+            val created = assigns && stream.version == 1 && creation != Creation.NONE
+            val ref = if (created) model.type.ref(stream.ref.tenantId, UNADDRESSED) else stream.ref
+            val action = CommandAction(type, ref, scope, creation, request.vouched)
+            val allowed = type == asked.input && ref == asked.facts.ref
+            if (!allowed && authorizer.refusalOf(asked.sender, action) != null) {
+                asked.facts.withheld = true
+                return null
+            }
+        }
+        val coordinator = coordinators.getValue(stream.ref.type.context)
+        val command = commandOf(
+            request,
+            asked.facts,
+            // The input's body: nothing reads it, and what the transformer makes of it now may be nothing.
+            Resolved(model, asked.input, asked.body, asked.transformedHeaders(asked.headers)),
+            scope,
+            AdmissionIdentity.operatorOf(request, asked.origin),
+            AdmissionIdentity.callerOf(request, asked.sender, stream.ref, scope),
+            coordinator.options,
+        ).copyWith(ref = stream.ref)
+        val outcome = coordinator.executor.answerOf(model, command, stream) ?: run {
+            asked.facts.withheld = stream.ref != target
+            return null
+        }
+        if (type == null) {
+            val gone = "${stream.commandType}, which committed the request, is no command of ${model.type} any more."
+            throw RetryCheckUnknownException(IllegalStateException(gone))
+        }
+        val answer = KnownAnswer(outcome, functionOf(model.type, type))
+        return Admission.Admitted(model, command, asked.transformedFrom, request.call, known = answer)
+    }
+}
+
+/**
+ * A request as step 5 takes it: what admission decided of it before its transformer runs. [body] is the [input]
+ * command's, [headers] the request facts its command records, [sender] and [origin] the caller admission admitted: the
+ * request's, or the one a service's call is made for ([CallContext.callerOf]).
+ */
+internal class TransformerRequest(
+    val request: ServerCommandRequest,
+    val facts: Facts,
+    val input: CommandType,
+    val body: Any,
+    val headers: Map<String, String>,
+    val sender: Caller,
+    val origin: CallerAdmission,
+) {
+    /** What the results of the command it becomes say of it. */
+    val transformedFrom get() = TransformedFrom(input.name, request.aggregateId)
+
+    /**
+     * [headers], a transformer's, as the command it made records them: with the input's, [CommandTransformer]'s
+     * [CommandTransformer.TRANSFORMED_FROM], and the request facts again, which no transformer sets (#7762).
+     */
+    fun transformedHeaders(headers: Map<String, String>): Map<String, String> {
+        val provenance = buildMap {
+            put(CommandTransformer.TRANSFORMED_FROM, input.name)
+            request.aggregateId?.let { put(CommandTransformer.TRANSFORMED_FROM_ID, it) }
+        }
+        return AdmissionIdentity.headersOf(request, origin, headers + provenance)
+    }
+
+    /** Whether [stream] was made of this input: of its type, by its name now or a former one, naming the same aggregate. */
+    fun madeOf(stream: EventStreamRecord): Boolean =
+        stream.headers[CommandTransformer.TRANSFORMED_FROM]?.let(input::isNamed) == true &&
+            stream.headers[CommandTransformer.TRANSFORMED_FROM_ID] == request.aggregateId
+
+    /**
+     * This request admitted as one of [model]'s type is ([CallerAdmission.admit]): the backstop of the platform tenant
+     * with it (#7745). The caller and the target are those admission admitted for the request, so it refuses nothing
+     * else again, for a tenant policy whose `targetOf` answers the same when asked twice, as the framework's does.
+     */
+    fun admittedTo(model: AggregateModel<*>, policies: WritePolicies, tenants: TenantPolicy): CallerAnswer =
+        CallerAdmission.admit(
+            model.type,
+            model.ownership,
+            policies.of(model.type),
+            sender,
+            origin.target,
+            null,
+            tenants,
+            called = request.derived,
+            acting = request.call?.actingTenant,
+        )
+}

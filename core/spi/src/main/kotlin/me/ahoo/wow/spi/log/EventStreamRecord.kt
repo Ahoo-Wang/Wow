@@ -193,6 +193,18 @@ class EventStreamRecord @InternalWowApi constructor(
          */
         const val WRITTEN_AT: String = "wow.commit.written-at"
 
+        /**
+         * The full type name of the command its request named, on the stream of a command that admission transformed
+         * from it. With [TRANSFORMED_FROM_ID] it says of two commands of one request id that they are one request
+         * (#10876). Only admission writes either: it refuses a request or a transformer that names them.
+         */
+        @InternalWowApi
+        const val TRANSFORMED_FROM: String = "wow.transformed-from"
+
+        /** The aggregate id that request named; absent when it named none ([TRANSFORMED_FROM]). */
+        @InternalWowApi
+        const val TRANSFORMED_FROM_ID: String = "wow.transformed-from-id"
+
         /** The headers that record [rejection] on the stream of its events. */
         @InternalWowApi
         @JvmStatic

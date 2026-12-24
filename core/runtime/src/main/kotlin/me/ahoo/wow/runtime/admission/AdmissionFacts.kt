@@ -25,6 +25,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.CommandRelay
+import me.ahoo.wow.runtime.wait.KnownAnswer
 import me.ahoo.wow.runtime.wait.admissionRejected
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.observation.ObservedOutcome
@@ -76,6 +77,13 @@ internal class Facts(
         }
     var transformedFrom: TransformedFrom? = null
 
+    /**
+     * Whether the request committed on an aggregate its caller may not be told of ([TransformedRetries]): it goes on for
+     * the aggregate its transformer finds now, to be refused as that one refuses it, and commits nothing there. False
+     * when that is the aggregate it committed on and the kernel refuses the caller there itself.
+     */
+    var withheld: Boolean = false
+
     fun refuse(denied: Authorization.Denied): Admission.Refused = refuse(denied.code, denied.message)
 
     fun refuse(
@@ -107,7 +115,9 @@ internal sealed interface Admission {
         val call: CallContext? = null,
         /** Per-partition commands when [command] addresses a sharded job by its name; empty otherwise. */
         val shards: List<Command<*>> = emptyList(),
-    ) : Admission
+        /** The answer to [command], which then does not run: its request committed before ([TransformedRetries]). */
+        val known: KnownAnswer? = null,
+    ) : Admission, Transformed
 
     class Refused(val result: CommandResult) : Admission, Transformed
 

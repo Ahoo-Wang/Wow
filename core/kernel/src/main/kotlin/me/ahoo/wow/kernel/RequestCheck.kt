@@ -56,7 +56,8 @@ internal class RequestCheck(
     /** The requests kept per cached aggregate; 0 keeps none, and every request id is looked up after each load. */
     private val recentRequests: Int,
     private val model: AggregateModel<*>,
-    decider: DecideFunction<*>,
+    /** Null for a check that only answers a duplicate, which decides nothing ([Kernel.retries]). */
+    decider: DecideFunction<*>?,
     private val command: Command<*>,
     lease: ExecutionLease?,
     /** Who the command may reach: a duplicate is answered within it ([duplicate]). */
@@ -380,10 +381,10 @@ internal class RequestChecks(
     private val codec: EventCodec,
     private val history: StateHistory,
 ) {
-    /** The check of [command], of [commandType], which [decider] of [model] decides, run under [lease]. */
+    /** The check of [command], of [commandType], which [decider] of [model] decides, if anything, run under [lease]. */
     fun of(
         model: AggregateModel<*>,
-        decider: DecideFunction<*>,
+        decider: DecideFunction<*>?,
         command: Command<*>,
         commandType: CommandType,
         lease: ExecutionLease?,
@@ -418,21 +419,45 @@ internal class RequestChecks(
  */
 @InternalWowApi
 suspend fun Kernel.retries(model: AggregateModel<*>, admitted: Command<*>, existing: EventStreamRecord): Boolean {
-    val command = admitted.narrowedTo(model)
-    val decider = model.decider(command.body.javaClass) ?: return false
-    val check = checks.of(model, decider, command, model.commandType(command.body.javaClass), lease = null)
+    val type = model.findCommandType(admitted.body.javaClass) ?: return false
+    return duplicateOf(model, admitted, type, existing) != null
+}
+
+/**
+ * What this kernel answers [retry] by [existing] alone, the stream its request committed on its aggregate, of [model]:
+ * the commit, or the rejection it committed; null when [retry]'s caller may not be told of it, as [retries] decides.
+ * Admission answers a request so when its transformer makes something else of it by now (#10876), so [retry]'s body is
+ * not read: the command is the one [existing] records, one [model] decides no more too.
+ */
+@InternalWowApi
+suspend fun Kernel.answerOf(
+    model: AggregateModel<*>,
+    retry: Command<*>,
+    existing: EventStreamRecord,
+): CommandOutcome? {
+    val type = model.findCommandType(existing.commandType) ?: CommandType(existing.commandType, retry.body.javaClass)
+    return duplicateOf(model, retry, type, existing)
+}
+
+private suspend fun Kernel.duplicateOf(
+    model: AggregateModel<*>,
+    admitted: Command<*>,
+    type: CommandType,
+    existing: EventStreamRecord,
+): CommandOutcome? {
+    val check = checks.of(model, decider = null, admitted.narrowedTo(model), type, lease = null)
     return when (val answer = check.duplicateOf(existing)) {
-        is CommandOutcome.AlreadyCommitted -> true
-        is CommandOutcome.Rejected -> answer.duplicate
+        is CommandOutcome.AlreadyCommitted -> answer
+        is CommandOutcome.Rejected -> answer.takeIf { it.duplicate }
         is CommandOutcome.Unknown -> throw RetryCheckUnknownException(answer.cause)
-        else -> false
+        else -> null
     }
 }
 
 /**
- * [Kernel.retries] or admission's request lookup could not determine whether a committed stream answers a refused
- * command as its duplicate (for example, a non-transient lookup error or lost aggregate history): the request may have
- * committed, so admission must never answer a refusal. Uses a fixed value-free message (#6796).
+ * [Kernel.retries], [Kernel.answerOf] or admission's request lookup could not determine whether a committed stream
+ * answers a refused command as its duplicate (for example, a non-transient lookup error or lost aggregate history): the
+ * request may have committed, so admission must never answer a refusal. Uses a fixed value-free message (#6796).
  */
 @InternalWowApi
 class RetryCheckUnknownException(cause: Throwable) : RuntimeException("The retry check could not be decided.", cause)

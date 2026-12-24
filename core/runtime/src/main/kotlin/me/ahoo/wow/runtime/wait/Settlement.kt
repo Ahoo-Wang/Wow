@@ -17,6 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.spi.wait.WaitContext
@@ -68,6 +69,13 @@ data class Settlement(
     val failed: Boolean
         get() = committed.status == CommandResult.Status.FAILED || committed.status == CommandResult.Status.UNKNOWN
 }
+
+/**
+ * What a command is answered without running: [outcome], the commit or the rejection its request committed, by
+ * [function], the function that decided it. Admission knows it when a request's transformer makes something else of it
+ * by now ([WaitCoordinator.answer], #10876).
+ */
+internal class KnownAnswer(val outcome: CommandOutcome, val function: FunctionInfo)
 
 /**
  * The backpressure [command] met when this settlement says the node refused it as busy ([ResultCodes.BUSY], here or
