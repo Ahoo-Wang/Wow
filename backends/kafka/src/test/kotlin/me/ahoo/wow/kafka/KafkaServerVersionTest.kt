@@ -254,12 +254,12 @@ class KafkaServerVersionTest {
             adminOf = { _, _, _ -> admin },
             sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
         )
-        val first = transport.warnings(emptySet())
+        val first = transport.warnings(emptySet(), emptySet(), emptySet())
         first.size.assert().isEqualTo(1)
         first.single().assert().contains("2.6-IV0").contains("2.8")
 
         // Second call does not re-probe or repeat the version warning.
-        val second = transport.warnings(emptySet())
+        val second = transport.warnings(emptySet(), emptySet(), emptySet())
         second.assert().isEmpty()
         coVerify(exactly = 1) { admin.brokerVersion() }
         transport.close()

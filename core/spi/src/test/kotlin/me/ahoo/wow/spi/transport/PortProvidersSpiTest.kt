@@ -126,7 +126,11 @@ class PortProvidersSpiTest {
                 override suspend fun create(topics: Map<String, Int>) = Unit
             }
         }
-        transport.warnings(setOf("wow.shop.commands")).assert().isEmpty()
+        transport.warnings(
+            setOf("wow.shop.commands"),
+            setOf("wow.shop.receipts"),
+            setOf("wow.shop.order.state"),
+        ).assert().isEmpty()
         transport.close()
         val sinks = object : StreamSinks {
             override val processor: String = "test-sink"

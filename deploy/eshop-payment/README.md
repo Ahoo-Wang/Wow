@@ -19,8 +19,8 @@ The HTTP port is `8085`, the internal port `9095`. The build's generated values 
 
    ```bash
    kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-payment.commands --partitions 64 --replication-factor 3 --config min.insync.replicas=2
-   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-payment.receipts --partitions 64
-   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-payment.payment.state --partitions 64
+   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-payment.receipts --partitions 64 --replication-factor 3 --config min.insync.replicas=2
+   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-payment.payment.state --partitions 64 --replication-factor 3 --config min.insync.replicas=2
    ```
 
 ## Install and check
