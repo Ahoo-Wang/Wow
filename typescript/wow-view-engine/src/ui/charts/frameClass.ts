@@ -14,7 +14,7 @@
 import type { CSSProperties } from 'react';
 import { cn } from 'cn';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
-import type { LegendPlace } from './EChart.js';
+import type { ChartClick, LegendPlace } from './EChart.js';
 
 /**
  * The chart frame's classes: the plot and its legend side by side or
@@ -73,4 +73,45 @@ export function hintStyle(
 /** Text as a CSS string, for `content` to write. */
 function cssString(text: string): string {
   return `"${text.replace(/["\\]/g, '\\$&').replace(/\n/g, ' ')}"`;
+}
+
+/**
+ * Where a press happened on the page. A tap's native event is a touch, which
+ * carries its point in `changedTouches` rather than on itself, so a menu hung
+ * from its `clientX` stood in the page's corner; the library's own event says
+ * where on the drawing it was (`offsetX`, `offsetY`), which is read back onto
+ * the page.
+ */
+export function clickPoint(
+  click: ChartClick,
+  element: HTMLElement,
+): { clientX: number; clientY: number } {
+  const native = click.event?.event;
+  if (native && Number.isFinite(native.clientX)) return native;
+  const at = click.event as { offsetX?: number; offsetY?: number } | undefined;
+  const box = element.getBoundingClientRect();
+  return {
+    clientX: box.left + (at?.offsetX ?? box.width / 2),
+    clientY: box.top + (at?.offsetY ?? box.height / 2),
+  };
+}
+
+/**
+ * Where a brush's menu hangs when no pointer said where it let go (a drag
+ * the page made itself): the cover's far edge, halfway down the plot.
+ */
+export function coverEnd(
+  said: unknown,
+  element: HTMLElement,
+): { clientX: number; clientY: number } {
+  const box = element.getBoundingClientRect();
+  const areas = (said as { areas?: { range?: unknown }[] }).areas;
+  const range = areas?.[0]?.range;
+  const edge = Array.isArray(range)
+    ? Math.max(...range.filter((x): x is number => typeof x === 'number'))
+    : box.width / 2;
+  return {
+    clientX: box.left + (Number.isFinite(edge) ? edge : box.width / 2),
+    clientY: box.top + box.height / 2,
+  };
 }

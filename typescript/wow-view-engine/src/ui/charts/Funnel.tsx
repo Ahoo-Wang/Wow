@@ -15,11 +15,10 @@ import { useCallback, useMemo } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import { stageValue } from '../../analysis/funnel.js';
 import type { FunnelData } from '../../analysis/index.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { EChart } from './EChart.js';
 import { faded, type Lit } from './highlight.js';
 import type { FamilyProps } from './family.js';
 import { funnelFit, funnelPlotHeight } from './funnelFit.js';
@@ -129,27 +128,18 @@ export function Funnel({
     [data, spec, label, column, locale, words],
   );
   const horizontal = spec?.funnel?.orientation === 'horizontal';
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      category !== undefined &&
-      ((click: ChartClick) => {
-        const stage = data.stages[click.dataIndex];
-        if (click.componentType !== 'series' || !stage || !('group' in stage))
-          return;
-        onPick(
-          { [category]: stage.group },
-          pointAnchor(click.event?.event ?? { clientX: 0, clientY: 0 }),
-        );
-      }),
-    [onPick, category, data],
-  );
   return (
     <EChart
       name={name}
       className={className}
       option={option}
-      onClick={onClick || undefined}
+      onPick={category === undefined ? undefined : onPick}
+      rowAt={click => {
+        const stage = data.stages[click.dataIndex];
+        return category !== undefined && stage && 'group' in stage
+          ? { [category]: stage.group }
+          : undefined;
+      }}
       adapt={adapt}
       chunk="statistics"
       // A board's panel sizes its chart; anywhere else the stages do.

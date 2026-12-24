@@ -14,11 +14,10 @@
 import { useCallback, useMemo } from 'react';
 import type { WaterfallData } from '../../analysis/index.js';
 import { stepValue } from '../../analysis/waterfall.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { categoryFit } from './cartesianFit.js';
 import { chartNotes } from './ChartNotes.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { EChart } from './EChart.js';
 import type { FamilyProps } from './family.js';
 import { faded, type Lit } from './highlight.js';
 import { measureText } from './measure.js';
@@ -98,20 +97,6 @@ export function Waterfall({
       ),
     [data, spec, label, words],
   );
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      x !== undefined &&
-      ((click: ChartClick) => {
-        const step = data.steps[click.dataIndex];
-        if (click.componentType !== 'series' || !step) return;
-        onPick(
-          { [x]: step.x },
-          pointAnchor(click.event?.event ?? { clientX: 0, clientY: 0 }),
-        );
-      }),
-    [onPick, data, x],
-  );
   const totalled = data.total !== undefined;
   const unmeasured = data.steps.filter(step => stepValue(step) === null).length;
   const notes =
@@ -139,7 +124,11 @@ export function Waterfall({
       className={className}
       option={option}
       adapt={adapt}
-      onClick={onClick || undefined}
+      onPick={x === undefined ? undefined : onPick}
+      rowAt={click => {
+        const step = data.steps[click.dataIndex];
+        return step && x !== undefined ? { [x]: step.x } : undefined;
+      }}
       notes={basis ? [...notes, words.basis] : notes}
       legend={
         notes.length > 0

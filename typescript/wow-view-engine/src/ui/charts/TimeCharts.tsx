@@ -14,13 +14,12 @@
 import { useCallback, useMemo } from 'react';
 import { hasMixedChartCurrencies } from '../../analysis/chartCurrencies.js';
 import type { CalendarData, ThemeRiverData } from '../../analysis/index.js';
-import { pointAnchor } from '../kit/anchor.js';
 import { estimateNotes } from '../kit/estimated.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { ChartLegend } from './ChartLegend.js';
 import { chartNotes } from './ChartNotes.js';
-import { EChart, type ChartClick } from './EChart.js';
+import { EChart } from './EChart.js';
 import type { FamilyProps } from './family.js';
 import { legendAt } from './legend.js';
 import { useChartMotion } from './motion.js';
@@ -99,32 +98,6 @@ export function TimeCharts({
         : [],
     [data, spec, label, seriesName, other, toneOf],
   );
-  const onClick = useMemo(
-    () =>
-      onPick &&
-      ((click: ChartClick & { data?: unknown }) => {
-        if (click.componentType !== 'series') return;
-        const anchor = pointAnchor(
-          click.event?.event ?? { clientX: 0, clientY: 0 },
-        );
-        if (data.type === 'calendar') {
-          const at = dayOf(click.data as { id?: unknown } | undefined);
-          const day = at === undefined ? undefined : data.days[at];
-          const alias = spec?.calendar?.date;
-          if (day && alias !== undefined) onPick({ [alias]: day.at }, anchor);
-          return;
-        }
-        const river = spec?.themeRiver;
-        const point = click.data as [number, number, string] | undefined;
-        const stream = data.streams.find(entry => entry.key === point?.[2]);
-        if (!river || !point || !stream || stream.other) return;
-        onPick(
-          { [river.x]: data.times[point[0]], [river.splitBy]: stream.value },
-          anchor,
-        );
-      }),
-    [onPick, data, spec],
-  );
   const at =
     data.type === 'themeRiver'
       ? legendAt(spec?.legend, streams.length > 1)
@@ -168,7 +141,21 @@ export function TimeCharts({
       name={name}
       className={className}
       option={option}
-      onClick={onClick}
+      onPick={onPick}
+      rowAt={click => {
+        if (data.type === 'calendar') {
+          const at = dayOf(click.data as { id?: unknown } | undefined);
+          const day = at === undefined ? undefined : data.days[at];
+          const alias = spec?.calendar?.date;
+          return day && alias !== undefined ? { [alias]: day.at } : undefined;
+        }
+        const river = spec?.themeRiver;
+        const point = click.data as [number, number, string] | undefined;
+        const stream = data.streams.find(entry => entry.key === point?.[2]);
+        return river && point && stream && !stream.other
+          ? { [river.x]: data.times[point[0]], [river.splitBy]: stream.value }
+          : undefined;
+      }}
       chunk="time"
       notes={notes}
       legend={
