@@ -126,6 +126,15 @@ class SinkDestinationRemovedException(
 ) : IllegalStateException(message, cause)
 
 /**
+ * Thrown when a [Sink] refuses its destination as a whole (for example, schema or DDL validation failed during
+ * preparation) rather than a single record failing. Extending [IllegalStateException] keeps it recoverable so records
+ * are retried once the destination is fixed instead of being parked as unrecoverable, while allowing batched sink
+ * writes to fail the whole batch immediately without record-by-record isolation and to back off consecutive probes.
+ */
+@InternalWowApi
+class SinkRefusedException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
+/**
  * Reads the host's sink checkpoints and per-aggregate sink configuration on behalf of a sink or query backend, so each
  * can tell whether a missing destination table, view or index was removed under an already-advanced checkpoint of the
  * current generation.

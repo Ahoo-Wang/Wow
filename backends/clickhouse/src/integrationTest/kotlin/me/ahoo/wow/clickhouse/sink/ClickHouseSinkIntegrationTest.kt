@@ -481,6 +481,70 @@ class ClickHouseSinkIntegrationTest {
             auditRow.getString("trace").assert().isEqualTo("trace-1")
         }
 
+    @Test
+    fun `batched metadata snapshot matches individual probes across local and Distributed tables and skips steady-state DDLs (#10718)`(): Unit =
+        runTest {
+            val statements = ClientStatements(client)
+            val sink = sinks().sinkOf("shop", "order")
+            sink.prepare()
+
+            // 1. Batched snapshot matches every individual probe for all expected objects + wow_catalog + an absent name.
+            val names = sink.schema.expected.map { it.name } + ClickHouseCatalog.TABLE + "absent_table"
+            val snapshot = statements.snapshot(database, names)
+            for (name in names) {
+                snapshot.uuid(name).assert().describedAs("uuid:$name").isEqualTo(statements.uuid(database, name))
+                snapshot.comment(name).assert().describedAs("comment:$name")
+                    .isEqualTo(statements.comment(database, name))
+                snapshot.columns(name).assert().describedAs("columns:$name")
+                    .isEqualTo(statements.columns(database, name))
+                snapshot.engine(name).assert().describedAs("engine:$name").isEqualTo(statements.engine(database, name))
+                snapshot.view(name).assert().describedAs("view:$name").isEqualTo(statements.view(database, name))
+            }
+            statements.snapshot(database, emptyList()).queried.assert().isEmpty()
+            statements.snapshot("absent_wow_db_${databases.incrementAndGet()}", listOf("t")).comment("t").assert()
+                .isNull()
+
+            // 2. Distributed tables resolve local engines and definitions (present, omitted from names, and dangling).
+            execute(
+                "CREATE TABLE $database.dist_local (id String) ENGINE = ReplacingMergeTree() ORDER BY id",
+            )
+            execute(
+                "CREATE TABLE $database.dist_front (id String) " +
+                    "ENGINE = Distributed('default', $database, dist_local, sipHash64(id))",
+            )
+            execute(
+                "CREATE TABLE $database.dist_dangling (id String) " +
+                    "ENGINE = Distributed('default', $database, dist_missing_local)",
+            )
+            // Case A: local table NOT in requested names (triggers batched local lookup).
+            val distOnly = statements.snapshot(database, listOf("dist_front", "dist_dangling"))
+            distOnly.engine("dist_front").assert().isEqualTo(statements.engine(database, "dist_front"))
+            distOnly.engine("dist_dangling").assert().isNull()
+            // Case B: local table already in requested names (reuses Query 1 row without extra lookup).
+            val distWithLocal = statements.snapshot(database, listOf("dist_front", "dist_local"))
+            distWithLocal.engine("dist_front").assert().isEqualTo(statements.engine(database, "dist_front"))
+
+            // 3. Steady-state auto prepare executes zero DDLs and uses a single batched snapshot.
+            var executedDdls = 0
+            var snapshotCalls = 0
+            val counting = object : BatchedClickHouseStatements by statements {
+                override suspend fun execute(sql: String) {
+                    executedDdls++
+                    statements.execute(sql)
+                }
+
+                override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {
+                    snapshotCalls++
+                    return statements.snapshot(database, names)
+                }
+            }
+            ClickHouseSinks(counting, SinkFixtures.MANIFEST, ClickHouseSinkOptions(database = database, ddl = Ddl.AUTO))
+                .sinkOf("shop", "order")
+                .prepare()
+            snapshotCalls.assert().isEqualTo(1)
+            executedDdls.assert().isEqualTo(0)
+        }
+
     private fun count(table: String): Long = row("SELECT count() AS n FROM $database.$table").getLong("n")
 
     private fun row(sql: String) = client.queryAll(sql).single()

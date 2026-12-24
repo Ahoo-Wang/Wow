@@ -143,7 +143,9 @@ class ClickHouseSinkTest {
 
     @Test
     fun `validate should name what is missing or different and write nothing`(): Unit = runTest {
-        val sink = sinks(ClickHouseSinkOptions(ddl = Ddl.VALIDATE)).sinkOf("shop", "order")
+        var now = 0L
+        val schema = sinks(ClickHouseSinkOptions(ddl = Ddl.VALIDATE)).schemaOf(ORDER)
+        val sink = ClickHouseSink(schema, statements, Ddl.VALIDATE, clock = { now })
         statements.create(sink.schema)
         statements.tables.remove("default.shop__order__events_mv")
         statements.tables.remove("default.shop__order__events")
@@ -155,8 +157,9 @@ class ClickHouseSinkTest {
             .contains("shop__order__events_mv does not exist")
             .contains("shop__order__state has no tenant_id String; no aggregate_id String;")
         statements.inserts.assert().isEmpty()
-        // Once the tables are there, the next write prepares again and succeeds.
+        // Once the tables are there and the refusal backoff window passes, the next write prepares again and succeeds.
         statements.create(sink.schema)
+        now += RefusalBackoff.DEFAULT_INITIAL.inWholeMilliseconds
         sink.write(listOf(recordOf()))
         statements.inserts.size.assert().isEqualTo(1)
     }
