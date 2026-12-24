@@ -2667,7 +2667,6 @@ const enCatalogue: {
     'label.chart.slot.region': string;
     'label.chart.slot.map': string;
     'label.chart.slot.streams': string;
-    'label.chart.axis-on': string;
     'label.chart.gauge.min': string;
     'label.chart.gauge.max': string;
     'label.chart.gauge.auto': string;
@@ -4724,7 +4723,6 @@ export function LeaveDialog(input: LeaveDialogProps): JSX.Element;
 // @public
 export interface LeaveDialogProps {
     leave: LeaveGuard;
-    messages?: ViewMessages;
 }
 
 // @public

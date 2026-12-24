@@ -76,7 +76,6 @@ export const chartZhCN = {
   'label.chart.slot.region': '地区',
   'label.chart.slot.map': '地图',
   'label.chart.slot.streams': '每条河流是',
-  'label.chart.axis-on': '把{name}画成一根轴',
   'label.chart.gauge.min': '刻度起点',
   'label.chart.gauge.max': '刻度终点',
   'label.chart.gauge.auto': '自动',

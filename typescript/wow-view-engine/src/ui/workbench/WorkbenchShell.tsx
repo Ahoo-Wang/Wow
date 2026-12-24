@@ -587,9 +587,7 @@ export function WorkbenchShell({
           />
         )}
 
-        {/* Outside the surface, and so handed the wording directly: it is the
-          one dialog an override would otherwise never reach. */}
-        <LeaveDialog leave={leave} messages={wording} />
+        <LeaveDialog leave={leave} />
       </ViewSurface>
     </SurfaceKind.Provider>
   );
