@@ -14,7 +14,9 @@
 package me.ahoo.wow.elasticsearch.events
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorCause
+import co.elastic.clients.elasticsearch._types.ErrorResponse
 import co.elastic.clients.elasticsearch.core.BulkRequest
 import co.elastic.clients.elasticsearch.core.BulkResponse
 import co.elastic.clients.elasticsearch.core.MgetRequest
@@ -50,6 +52,9 @@ internal class EventsIndexFake {
     /** The status and the error's type a write of the document of an id is refused with; null for none. */
     var refusal: (id: String) -> Pair<Int, String>? = { null }
 
+    /** Whether the cluster's circuit breaker refuses a `_bulk` request whole, none of its items written. */
+    var refusesWhole: (request: BulkRequest) -> Boolean = { false }
+
     /** The error's type a read of the document of an id fails with; null for none. */
     var unreadable: (id: String) -> String? = { null }
 
@@ -73,10 +78,14 @@ internal class EventsIndexFake {
         every { indices() } returns indices
         every { bulk(any<BulkRequest>()) } answers {
             val request = firstArg<BulkRequest>().also(bulks::add)
-            val items = request.operations().map(::write)
-            CompletableFuture.completedFuture(
-                BulkResponse.of { it.errors(items.any { item -> item.error() != null }).took(1).items(items) },
-            )
+            if (refusesWhole(request)) {
+                CompletableFuture.failedFuture(ElasticsearchException("es/bulk", TOO_MUCH))
+            } else {
+                val items = request.operations().map(::write)
+                CompletableFuture.completedFuture(
+                    BulkResponse.of { it.errors(items.any { item -> item.error() != null }).took(1).items(items) },
+                )
+            }
         }
         every {
             mget(any<Function<MgetRequest.Builder, ObjectBuilder<MgetRequest>>>(), ObjectNode::class.java)
@@ -160,6 +169,9 @@ internal class EventsIndexFake {
         const val REASON = "Preview of field's value: '4111-1111'"
         private const val INDEX = "events"
         private const val OK = 200
+        private val TOO_MUCH = ErrorResponse.of { response ->
+            response.status(429).error { it.type("circuit_breaking_exception").reason(REASON) }
+        }
         private val CONFLICT = 409 to "version_conflict_engine_exception"
         private val MISSING = 404 to "document_missing_exception"
     }

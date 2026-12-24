@@ -49,7 +49,7 @@ class ElasticsearchEventSinkStampTest {
 
     private fun record(
         version: Int,
-        department: String,
+        department: String?,
         asOf: Int = version,
         ref: AggregateRef = this.ref,
     ) = StateEventRecord.of(
@@ -61,8 +61,8 @@ class ElasticsearchEventSinkStampTest {
         commitTime = 1_000L + version,
         events = listOf(StateEventPayload.of("shop.order.Edited", 1, WowJson.mapper.readTree("""{"amount":1.10}"""))),
         scope = Scope("alice"),
-        access = access(department),
-        accessVersion = asOf,
+        access = department?.let(::access),
+        accessVersion = asOf.takeIf { department != null },
     )
 
     private fun id(version: Int) = "6:tenant:o1@$version"
@@ -132,16 +132,19 @@ class ElasticsearchEventSinkStampTest {
     @Test
     fun `the last document is written once every earlier one holds the stamp, so a change cut short is stamped again`(): Unit =
         runBlocking {
-            hold(1..4)
-            index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == id(2) } }
-            val change = listOf(record(5, "eng"))
-            assertThrownBy<StorageUnavailableException> { runBlocking { sink.write(change) } }
-                .hasMessageContaining("1 of 3 access stamps")
-            departments(1..4).assert().containsExactly("eng" to 5, "sales" to 2, "eng" to 5, "sales" to 4)
-            index.refusal = { null }
-            // Another node's Sink, which remembers nothing, is handed the same record.
-            sink().write(change)
-            departments(1..5).assert().containsExactly(*Array(5) { "eng" to 5 })
+            // The same record is handed to the same Sink, or to another node's, which remembers nothing.
+            listOf(sink, sink()).forEach { again ->
+                index.documents.clear()
+                hold(1..4)
+                index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == id(2) } }
+                val change = listOf(record(5, "eng"))
+                assertThrownBy<StorageUnavailableException> { runBlocking { sink.write(change) } }
+                    .hasMessageContaining("1 of 3 access stamps")
+                departments(1..4).assert().containsExactly("eng" to 5, "sales" to 2, "eng" to 5, "sales" to 4)
+                index.refusal = { null }
+                again.write(change)
+                departments(1..5).assert().containsExactly(*Array(5) { "eng" to 5 })
+            }
         }
 
     @Test
@@ -174,6 +177,19 @@ class ElasticsearchEventSinkStampTest {
             sink().write(listOf(record(1, "hr", asOf = 7)))
             departments(1..1).assert().containsExactly("hr" to 7)
         }
+
+    @Test
+    fun `a record read again stamps its own document when that one holds no attributes`(): Unit = runBlocking {
+        // First read before the log was stamped.
+        sink().write(listOf(record(1, null)))
+        sink.write(listOf(record(1, "sales")))
+        sink.write(listOf(record(2, "sales")))
+        departments(1..2).assert().containsExactly("sales" to 1, "sales" to 2)
+        // One that holds others of the same version keeps them.
+        index.put(id(1), ElasticsearchEventDocuments.document(record(1, "ops")))
+        sink().write(listOf(record(1, "sales")))
+        departments(1..1).assert().containsExactly("ops" to 1)
+    }
 
     @Test
     fun `a record read again stamps its own document also when those before it hold the later version`(): Unit =
@@ -478,6 +494,21 @@ class ElasticsearchEventSinkStampTest {
         stamp("eng", asOf = 22, until = 22).assert().isEqualTo(21)
         departments(1..21).assert().containsExactly(*Array(21) { "eng" to 22 })
         index.wholeReads().maxOf { if (it.size > index.fits) 0 else it.size }.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `every document is stamped also when the cluster refuses a whole request as too large`(): Unit = runBlocking {
+        hold(1..3)
+        // Another Sink writes 4 and 5 once the stamp did not find them.
+        index.afterRead = {
+            index.afterRead = {}
+            hold(4..5)
+        }
+        // The request after that, in which 5 is the last in place of 3.
+        index.refusesWhole = { index.bulks.size == 2 }
+        stamp("eng", asOf = 5, until = 6).assert().isEqualTo(5)
+        departments(1..5).assert().containsExactly(*Array(5) { "eng" to 5 })
+        index.wholeReads().map { it.size }.assert().containsExactly(5, 2, 1, 1, 1, 1)
     }
 
     @Test

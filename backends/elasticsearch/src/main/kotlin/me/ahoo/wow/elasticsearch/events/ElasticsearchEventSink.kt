@@ -74,13 +74,16 @@ import java.util.IdentityHashMap
  *   the aggregate's earlier documents ([stampAll], the last such record of each aggregate only) when the stream before
  *   it still owes them ([owes]): its commit changed them, or the log had them stamped as of a later version when it
  *   was read, and that stream holds an earlier one's. That stream is the record before it in the write, the last one
- *   this Sink wrote of the aggregate ([capacity] of them remembered), or else its document ([Held.tellsOfEarlier]).
- *   A record whose document was there already looks at that one too, since its `409` does not say what it holds: of
- *   its attributes, the document's and those before it, the latest version's go over that document and the earlier
- *   ones. So once a write returned, every document up to its records holds the attributes of the last change among
- *   them, or later ones. A log read again with nothing to stamp costs its writes and, over documents that are there already,
- *   one look a write. A stamp reads each document by id, in real time, so the documents just written are among them
- *   without a refresh.
+ *   this Sink wrote of the aggregate ([capacity] of them remembered, none while an access walk is pending), or else its
+ *   document ([Held.tellsOfEarlier]). A record whose document was there already looks at that one too, since its `409`
+ *   does not say what it holds: of its attributes, the document's and those before it, the latest version's go over
+ *   that document and the earlier ones. So once a write returned, the Sink has stamped the last change it found among
+ *   the records over every document up to them that owed it. A stamp reads each document by id, in real time, so the
+ *   documents just written are among them without a refresh.
+ * - **A log read again** with nothing to stamp costs its writes and, over documents that are there already, one look a
+ *   write, for the aggregates the Sink remembers. For any other, a document that a stamp wrote as of the record's
+ *   version or a later one tells nothing of those before it, so each write can read the aggregate's whole earlier
+ *   history again.
  *
  * The index is an alias of one concrete index ([ElasticsearchIndices]), made sure of before the first write as the
  * store's DDL mode says (`auto` creates the pair, `validate` requires it, `none` assumes it), and its primary waited
@@ -179,7 +182,7 @@ class ElasticsearchEventSink internal constructor(
         records.forEach { record ->
             val there = own[record]
             val latest = latestOf(record, there, before[record.ref])
-            val ownOwes = there != null && latest.isAfter(record.version) && latest.owes(there, record.version)
+            val ownOwes = there != null && latest.owesOwn(there, record.version)
             if (ownOwes || (record.version > 1 && latest.owes(before[record.ref], record.version))) {
                 val until = if (ownOwes) record.version + 1 else record.version
                 changed[record.ref] =
@@ -219,6 +222,14 @@ class ElasticsearchEventSink internal constructor(
         if (access == null || asOf == null) return false
         return held == null || (held.owes(access, asOf) && (asOf > version || held.access != access))
     }
+
+    /**
+     * Whether the document of the record at [version], [there] already, still owes these attributes: when it holds none
+     * or those of an earlier version. Of its own version it keeps those it holds: a walk may have stamped it since the
+     * record was read.
+     */
+    private fun Stamped.owesOwn(there: Stamped, version: Int): Boolean =
+        (there.asOf == null || isAfter(version)) && owes(there, version)
 
     private fun behind(record: StateEventRecord) = StorageUnavailableException(
         "The copy of [$index] that was read lacks ${ElasticsearchNames.streamId(record.ref, record.version)}, " +
@@ -349,10 +360,13 @@ class ElasticsearchEventSink internal constructor(
         lasts: MutableMap<AggregateRef, StreamStamp>?,
         runs: Int = 0,
     ): Int {
+        // What the page holds back counts once its request was taken: refused whole, the page is read anew.
+        val held = lasts?.let(::LinkedHashMap)
         val answers = orTooMuch(page.size) {
-            val writes = writesOf(page, lasts)
+            val writes = writesOf(page, held)
             if (writes.isEmpty()) emptyList() else writes.keys.zip(bulk(writes.values.toList(), "access stamps"))
         } ?: return page.chunked(smallerPage(page.size)).sumOf { stampPage(it, lasts, runs) }
+        lasts?.putAll(held.orEmpty())
         // A document whose write another one beat, or whose primary holds it though the read did not find it.
         val again = answers.filter { (_, item) -> (item.error() == null) == item.asked() }.map { it.first }
         if (again.isNotEmpty() && runs == MAX_STAMP_RUNS) {
