@@ -18,7 +18,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 /**
  * A subscription that reads [topic] from its beginning, with no checkpoint in [partition] yet, started there at
  * [offset], the first one retained: the records before it had been deleted. Told once a partition by the node that
- * starts it. No [ObservedEvent.OffsetGap], which is what was deleted after a checkpoint; but what the subscription
+ * starts it, so the start may have moved on from [offset] before it was saved. No [ObservedEvent.OffsetGap], which is what was deleted after a checkpoint; but what the subscription
  * builds from the topic lacks what was deleted.
  *
  * Internal while only Wow's own observability counts it.
