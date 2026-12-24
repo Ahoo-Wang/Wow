@@ -14,7 +14,6 @@
 package me.ahoo.wow.kafka
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -25,7 +24,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.spi.transport.SourceMessage
 import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.Consumer
@@ -36,7 +34,7 @@ import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.WakeupException
 import org.slf4j.LoggerFactory
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
 /**
@@ -51,10 +49,11 @@ import kotlin.time.toJavaDuration
  * immediately and releases the lease hand-over. A partition whose channel is full keeps what did not fit and is paused
  * until it has room, so a slow reader never holds up the others. The coroutine runs while some partition is joined:
  * the last [leave] stops it and closes the consumer. When broker unavailability fails the offset lookups of partitions
- * being placed, only those partitions fail and leave the assignment so already-placed partitions keep reading without
- * re-seeking; transient broker unavailability during polling is retried up to [MAX_TRANSIENT_POLL_FAILURES] times with
- * bounded wakeable backoff before ending the session (#10713). Non-unavailable failures and sustained poll failures
- * close every joined channel with the failure; their readers read again.
+ * being placed in a round, only those partitions fail and leave the assignment so already-placed partitions keep
+ * reading without re-seeking; when other partitions are already placed, those lookups use a bounded timeout
+ * ([PLACEMENT_TIMEOUT]) and a failed placement is followed by a poll turn before draining queued joins so slow
+ * lookups cannot starve healthy partitions (#10713). Any other failure closes every joined channel with the failure;
+ * their readers read again.
  *
  * A partition that no longer holds the offset its reader is to read from, when it joins or later (the retention
  * deleted what a paused partition had yet to read; the consumers reset no offset on their own), is handled by [gaps]'
@@ -74,7 +73,7 @@ internal class SharedTopicConsumer(
     dispatcher: CoroutineDispatcher,
     private val buffer: Int = DEFAULT_BUFFER,
     private val gaps: OffsetGaps = OffsetGaps(),
-    private val pollRetryBackoff: (Int) -> Duration = ::transientPollBackoff,
+    private val placementTimeout: Duration = PLACEMENT_TIMEOUT,
 ) : AutoCloseable {
     private val scope = CoroutineScope(dispatcher + SupervisorJob())
 
@@ -118,9 +117,6 @@ internal class SharedTopicConsumer(
         /** Whether the consumer is in a poll: only then does a change wake it. */
         var polling = false
 
-        /** Completed when the last reader leaves or the source closes, waking any transient poll retry wait. */
-        val stopped = CompletableDeferred<Unit>()
-
         /** Wakes the consumer when it polls, so that the change just made is applied; called under `lock`. */
         fun wake() {
             if (polling) consumer?.wakeup()
@@ -163,7 +159,6 @@ internal class SharedTopicConsumer(
                 return
             }
             session = null
-            current.stopped.complete(Unit)
             current.consumer?.wakeup()
             current.job
         }
@@ -171,17 +166,46 @@ internal class SharedTopicConsumer(
     }
 
     /**
-     * Polls for [session] until it ends. Whatever fails, making the consumer included (a bootstrap address that does
-     * not resolve yet), ends the session: every joined reader fails with it and reads again, which joins
-     * a new session with a new consumer.
+     * Polls for [session] until it ends. Broker unavailability during placement offset lookups fails only the
+     * partitions being placed in that round ([place]); any other failure, making the consumer included (a bootstrap
+     * address that does not resolve yet), ends the session so every joined reader fails with it and reads again,
+     * joining a new session with a new consumer.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever the consumer throws ends every read, which reads again.
     private suspend fun run(session: Session) {
         var consumer: Consumer<String, ByteArray>? = null
+        val assigned = HashMap<Int, Reader>()
+        // Whether the assignment is to be applied again: a wakeup interrupted it.
+        var reassigning = false
+        // Whether healthy placed partitions get one poll turn before queued rejoins after a failed placement (#10713).
+        var forcePoll = false
         try {
             consumer = consumers()
             synchronized(lock) { session.consumer = consumer }
-            loop(session, consumer)
+            while (true) {
+                val changed = takeChanges(session, forcePoll) ?: return
+                try {
+                    if (changed.isNotEmpty() || reassigning) {
+                        reassigning = true
+                        forcePoll = reassign(consumer, assigned, changed)
+                        reassigning = false
+                    }
+                    val polled = poll(consumer, session, force = forcePoll)
+                    forcePoll = false
+                    deliver(polled, assigned)
+                    flush(consumer, assigned)
+                } catch (_: WakeupException) {
+                    // Another join or leave woke the consumer: the next round applies it.
+                } catch (outOfRange: OffsetOutOfRangeException) {
+                    forcePoll = false
+                    if (!placeOutOfRange(consumer, assigned, outOfRange)) {
+                        reassigning = true
+                    }
+                }
+                if (endedEmpty(session)) {
+                    return
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -203,71 +227,13 @@ internal class SharedTopicConsumer(
         }
     }
 
-    /** Polls [consumer] for [session] until the session ends or an unrecoverable/sustained failure escapes. */
-    private suspend fun loop(session: Session, consumer: Consumer<String, ByteArray>) {
-        val assigned = HashMap<Int, Reader>()
-        // Whether the assignment is to be applied again: a wakeup interrupted it.
-        var reassigning = false
-        var pollFailures = 0
-        while (true) {
-            val changed = takeChanges(session) ?: return
-            try {
-                if (changed.isNotEmpty() || reassigning) {
-                    reassigning = true
-                    reassign(consumer, assigned, changed)
-                    reassigning = false
-                }
-                val polled = poll(consumer, session)
-                if (polled != null) {
-                    pollFailures = 0
-                    deliver(polled, assigned)
-                }
-                flush(consumer, assigned)
-            } catch (_: WakeupException) {
-                // Another join or leave woke the consumer: the next round applies it.
-            } catch (outOfRange: OffsetOutOfRangeException) {
-                pollFailures = 0
-                if (!placeOutOfRange(consumer, assigned, outOfRange)) {
-                    reassigning = true
-                }
-            } catch (failure: KafkaException) {
-                pollFailures = handleTransientPollFailure(session, consumer, assigned, pollFailures, failure)
-            }
-            if (endedEmpty(session)) {
-                return
-            }
+    /** Drains queued joins/leaves for [session], returning null once stopped or empty while [defer] holds a poll. */
+    private fun takeChanges(session: Session, defer: Boolean): List<Reader>? = synchronized(lock) {
+        when {
+            this.session !== session -> null
+            defer -> emptyList()
+            else -> session.changes.toList().also { session.changes.clear() }
         }
-    }
-
-    private fun takeChanges(session: Session): List<Reader>? = synchronized(lock) {
-        if (this.session !== session) {
-            null
-        } else {
-            session.changes.toList().also { session.changes.clear() }
-        }
-    }
-
-    /**
-     * Retries transient broker unavailability during polling up to [MAX_TRANSIENT_POLL_FAILURES] times with wakeable
-     * backoff while still flushing buffered records; rethrows non-unavailable errors and sustained failures (#10713).
-     */
-    private suspend fun handleTransientPollFailure(
-        session: Session,
-        consumer: Consumer<String, ByteArray>,
-        assigned: HashMap<Int, Reader>,
-        previousFailures: Int,
-        failure: KafkaException,
-    ): Int {
-        val attempt = previousFailures + 1
-        if (!KafkaFailures.isUnavailable(failure) || attempt > MAX_TRANSIENT_POLL_FAILURES) {
-            throw failure
-        }
-        logTransientPollFailure(attempt, failure)
-        flush(consumer, assigned)
-        if (!endedEmpty(session)) {
-            withTimeoutOrNull(pollRetryBackoff(attempt)) { session.stopped.await() }
-        }
-        return attempt
     }
 
     /** Ends [session], if it is still the current one: every joined reader fails with [failure]. */
@@ -281,9 +247,14 @@ internal class SharedTopicConsumer(
 
     /**
      * Assigns the joined partitions and seeks each one to its next offset: a new one to the offset it joined at, a kept
-     * one to where it was ([place]).
+     * one to where it was ([place]). Returns true when placement failed due to broker unavailability while other
+     * partitions remain assigned.
      */
-    private fun reassign(consumer: Consumer<String, ByteArray>, assigned: HashMap<Int, Reader>, changed: List<Reader>) {
+    private fun reassign(
+        consumer: Consumer<String, ByteArray>,
+        assigned: HashMap<Int, Reader>,
+        changed: List<Reader>,
+    ): Boolean {
         changed.forEach { reader ->
             if (reader.left) {
                 assigned.remove(reader.partition, reader)
@@ -293,23 +264,36 @@ internal class SharedTopicConsumer(
         }
         consumer.assign(assigned.keys.map { TopicPartition(topic, it) })
         // A partition kept in the assignment keeps its position: only those that joined are sought.
-        place(consumer, assigned, assigned.values.filterNot { it.placed })
+        return place(consumer, assigned, assigned.values.filterNot { it.placed })
     }
 
     /**
      * Seeks each of [placing] to its next offset, when its partition holds it; otherwise [gaps] decides
      * ([OffsetGaps.resolve]): the reader reads on from the earliest offset retained, or fails alone and leaves the
      * assignment, as it does whatever the policy when the partition ends before its offset. When broker unavailability
-     * fails the offset lookup itself, only [placing] fail and leave the assignment so already-placed partitions read
-     * on without re-seeking (#10713).
+     * fails the offset lookup itself, only the [placing] batch fails and leaves the assignment so already-placed
+     * partitions read on without re-seeking; when other partitions are already placed, the lookup uses
+     * [placementTimeout] so a slow leader cannot block healthy partitions for `default.api.timeout.ms` (#10713).
+     * Returns true when [placing] failed due to broker unavailability while other partitions remain assigned.
      */
-    private fun place(consumer: Consumer<String, ByteArray>, assigned: HashMap<Int, Reader>, placing: List<Reader>) {
+    private fun place(
+        consumer: Consumer<String, ByteArray>,
+        assigned: HashMap<Int, Reader>,
+        placing: List<Reader>,
+    ): Boolean {
         if (placing.isEmpty()) {
-            return
+            return false
         }
         val partitions = placing.map { TopicPartition(topic, it.partition) }
+        val placingSet = placing.toSet()
+        val hasOtherPlaced = assigned.values.any { it.placed && it !in placingSet }
         val (starts, ends) = try {
-            consumer.beginningOffsets(partitions) to consumer.endOffsets(partitions)
+            if (hasOtherPlaced) {
+                val timeout = placementTimeout.toJavaDuration()
+                consumer.beginningOffsets(partitions, timeout) to consumer.endOffsets(partitions, timeout)
+            } else {
+                consumer.beginningOffsets(partitions) to consumer.endOffsets(partitions)
+            }
         } catch (failure: KafkaException) {
             if (!KafkaFailures.isUnavailable(failure)) {
                 throw failure
@@ -322,7 +306,7 @@ internal class SharedTopicConsumer(
             )
             val unavailable = KafkaFailures.translate(failure) as Exception
             fail(consumer, assigned, placing.map { it to unavailable })
-            return
+            return assigned.isNotEmpty()
         }
         val failed = ArrayList<Pair<Reader, Exception>>()
         placing.forEach { reader ->
@@ -342,6 +326,7 @@ internal class SharedTopicConsumer(
             }
         }
         fail(consumer, assigned, failed)
+        return false
     }
 
     /** Ends each of [failed]'s readers with its failure, alone: it leaves the assignment, the others read on. */
@@ -388,40 +373,28 @@ internal class SharedTopicConsumer(
     }
 
     /**
-     * Polls [consumer] for [session], waking to a change only now: returns null without polling when nothing is
-     * assigned or a change is waiting already, which the next round applies first.
+     * Polls [consumer] for [session], waking to a change only now: none when a change is waiting already, which the
+     * next round applies first — unless [force] is true after a failed placement, so queued rejoins cannot starve
+     * already-placed partitions (#10713).
      */
-    private fun poll(consumer: Consumer<String, ByteArray>, session: Session): ConsumerRecords<String, ByteArray>? {
-        if (consumer.assignment().isEmpty()) return null
-        val waiting = synchronized(lock) {
-            session.changes.isNotEmpty().also { if (!it) session.polling = true }
+    private fun poll(
+        consumer: Consumer<String, ByteArray>,
+        session: Session,
+        force: Boolean = false,
+    ): ConsumerRecords<String, ByteArray> {
+        if (consumer.assignment().isEmpty()) return ConsumerRecords.empty()
+        if (!force) {
+            val waiting = synchronized(lock) {
+                session.changes.isNotEmpty().also { if (!it) session.polling = true }
+            }
+            if (waiting) return ConsumerRecords.empty()
         }
-        if (waiting) return null
         return try {
             consumer.poll(pollTimeout.toJavaDuration())
         } finally {
-            synchronized(lock) { session.polling = false }
-        }
-    }
-
-    private fun logTransientPollFailure(attempt: Int, failure: KafkaException) {
-        if (attempt == 1) {
-            logger.warn(
-                "The consumer of {} hit a transient poll error (attempt {}/{}); keeping joined partitions and " +
-                    "retrying: {}",
-                topic,
-                attempt,
-                MAX_TRANSIENT_POLL_FAILURES,
-                failure.toString(),
-            )
-        } else {
-            logger.debug(
-                "The consumer of {} hit a transient poll error (attempt {}/{}); retrying: {}",
-                topic,
-                attempt,
-                MAX_TRANSIENT_POLL_FAILURES,
-                failure.toString(),
-            )
+            if (!force) {
+                synchronized(lock) { session.polling = false }
+            }
         }
     }
 
@@ -484,7 +457,6 @@ internal class SharedTopicConsumer(
             readers.clear()
             session?.also { ending ->
                 session = null
-                ending.stopped.complete(Unit)
                 ending.consumer?.wakeup()
             }
         }
@@ -494,11 +466,7 @@ internal class SharedTopicConsumer(
 
     private companion object {
         const val DEFAULT_BUFFER = 1_024
-        const val MAX_TRANSIENT_POLL_FAILURES = 4
-        val INITIAL_POLL_RETRY_BACKOFF = 100.milliseconds
+        val PLACEMENT_TIMEOUT = 5.seconds
         val logger = LoggerFactory.getLogger(SharedTopicConsumer::class.java)
-
-        fun transientPollBackoff(attempt: Int): Duration =
-            INITIAL_POLL_RETRY_BACKOFF * (1 shl (attempt - 1))
     }
 }
