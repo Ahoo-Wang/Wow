@@ -32,6 +32,7 @@ import {
   type FieldReference,
   type OwnedView,
   type PanelBinding,
+  overlaid,
   without,
 } from '../model/index.js';
 import { searchFieldOf } from '../filter/index.js';
@@ -417,9 +418,17 @@ function wire(
   panelField: string,
   auto: boolean,
 ): DashboardViewPanel {
-  const binding: PanelBinding = auto
-    ? { dashboardField: name, panelField, auto: true }
-    : { dashboardField: name, panelField };
+  const existing = bindingsOf(panel).find(
+    entry => entry.dashboardField === name,
+  );
+  const binding: PanelBinding = overlaid(
+    existing ?? { dashboardField: name, panelField },
+    {
+      dashboardField: name,
+      panelField,
+      auto: auto ? true : undefined,
+    },
+  );
   return {
     ...panel,
     bindings: [

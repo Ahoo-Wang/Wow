@@ -500,11 +500,7 @@ export function useAnalysisEditor(
       (index: number, filter: FilterTree | undefined) =>
         change(current => ({
           elements: (current.elements ?? []).map((element, at) =>
-            at !== index
-              ? element
-              : filter === undefined
-                ? { path: element.path }
-                : { ...element, filter },
+            at !== index ? element : overlaid(element, { filter }),
           ),
         })),
       [change],

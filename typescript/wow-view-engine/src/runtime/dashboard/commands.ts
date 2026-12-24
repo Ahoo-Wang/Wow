@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { isPlainObject } from '../../filter/index.js';
 import type {
   DashboardPanel,
   AggregationDateUnitName,
@@ -150,7 +151,10 @@ export class BoardRules {
   setRefreshInterval(interval: number | null): void {
     if (this.host.disposed()) return;
     if (this.host.snapshot().building) {
-      this.host.edit({ refresh: { interval } });
+      const current = this.host.snapshot().draft.refresh;
+      this.host.edit({
+        refresh: { ...(isPlainObject(current) ? current : {}), interval },
+      });
       this.host.apply();
       return;
     }

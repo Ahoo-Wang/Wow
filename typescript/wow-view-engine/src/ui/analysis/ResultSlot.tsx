@@ -12,7 +12,11 @@
  */
 
 import { useId, useState } from 'react';
-import type { FieldDefinition, SortDirectionName } from '../../model/index.js';
+import {
+  without,
+  type FieldDefinition,
+  type SortDirectionName,
+} from '../../model/index.js';
 import type { AnalysisEditorController } from '../../react/index.js';
 import {
   Field,
@@ -125,12 +129,17 @@ function SortField({ analysis }: { analysis: AnalysisEditorController }) {
   ];
   const owner = {
     sort: analysis.sort.map(entry => ({
+      ...without(entry, 'alias'),
       field: entry.alias,
       direction: entry.direction,
     })),
     setSort: (sort: { field: string; direction: SortDirectionName }[]) =>
       analysis.setSort(
-        sort.map(entry => ({ alias: entry.field, direction: entry.direction })),
+        sort.map(entry => ({
+          ...without(entry, 'field'),
+          alias: entry.field,
+          direction: entry.direction,
+        })),
       ),
     maxSortFields: fields.length,
   };
