@@ -172,6 +172,7 @@ export function useViewList(
   const [preferences, setPreferences] =
     useState<Loaded<ViewPreferences>>(NOTHING_LOADED);
   const key = `${request.token}:${definitionId}`;
+  const dropId = request.without;
 
   useEffect(() => {
     let cancelled = false;
@@ -179,6 +180,8 @@ export function useViewList(
     // aborts them rather than letting them land on nobody.
     const reading = new AbortController();
     const { signal } = reading;
+    const withoutDeleted = (items: ViewInstanceSummary[]) =>
+      dropId === null ? items : items.filter(item => item.id !== dropId);
 
     void engine.list(definitionId, { signal }).then(
       // The store's failure rides beside what could be listed: the declared
@@ -192,13 +195,16 @@ export function useViewList(
           // A store that failed on a reload takes nothing off the screen:
           // the answer before it — the saved views included — stays, and
           // the failure is said beside it. Only a first read has nothing to
-          // keep, and shows the declared views alone.
+          // keep, and shows the declared views alone. A view whose delete
+          // the engine already confirmed stays out of the retained rows.
           value:
             listing.failed &&
             current.definitionId === definitionId &&
             current.value
-              ? current.value
-              : listing.items,
+              ? withoutDeleted(current.value)
+              : listing.failed
+                ? withoutDeleted(listing.items)
+                : listing.items,
           error: listing.failed,
           ...(listing.cut === undefined ? {} : { cut: listing.cut }),
         }));
@@ -212,7 +218,10 @@ export function useViewList(
           setList(current => ({
             key,
             definitionId,
-            value: current.definitionId === definitionId ? current.value : null,
+            value:
+              current.definitionId === definitionId && current.value
+                ? withoutDeleted(current.value)
+                : null,
             error: toIssue(error, 'view.list.failed'),
           }));
       },
@@ -238,7 +247,7 @@ export function useViewList(
       cancelled = true;
       reading.abort();
     };
-  }, [engine, definitionId, key]);
+  }, [engine, definitionId, key, dropId]);
 
   // Asked again at each answer, a failed one too: which store an app keeps
   // its views in, and what its server allows, may be known only by then
@@ -280,10 +289,11 @@ export function useViewList(
   const current = list.definitionId === definitionId ? list : NOTHING_LOADED;
   const preferencesSettled = preferences.definitionId === definitionId;
   const settled = list.key === key;
-  // What the caller told us is gone, held only while the retained answer is
-  // the one that still has it. Once this request's own answer lands, the
-  // store has the last word again.
-  const without = settled ? null : request.without;
+  // What the caller told us is gone, held while the retained answer may
+  // still name it — including after a failed reload, since only the read
+  // failed and the delete was already confirmed. Once a clean answer lands,
+  // the store has the last word again.
+  const without = settled && current.error === null ? null : request.without;
 
   const retainedPreferences = preferencesSettled ? preferences : NOTHING_LOADED;
   // The stored default is a revision behind too, and it names the row that
