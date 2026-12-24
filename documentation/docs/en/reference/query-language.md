@@ -392,7 +392,7 @@ A count is for a filtered, bounded number; fixed statistics, such as orders per 
 
 ### `aggregate`
 
-An aggregation groups the matches and computes metrics per group. `limit` is the most groups, 100 when the query names none. A query that names both a `sort` and a `limit` asks for a top-N, and is answered with the first `limit` groups in that order. Any other with more groups than its limit, one that names a `sort` and no `limit` among them, is refused, 400 `wow.query.too-many-groups` (the violation `too-many-groups` at `limit`), rather than cut without a word: name both for a top-N, or raise `limit` for every group.
+An aggregation groups the matches and computes metrics per group. `limit` is the most groups, 100 when the query names none (at most `max-list-size` when lower). A query that names both a `sort` and a `limit` asks for a top-N, and is answered with the first `limit` groups in that order. Any other with more groups than its limit, one that names a `sort` and no `limit` among them, is refused, 400 `wow.query.too-many-groups` (the violation `too-many-groups` at `limit`), rather than cut without a word: name both for a top-N, or raise `limit` for every group.
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/aggregate.json -->
 
