@@ -15,6 +15,7 @@ import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import {
   canonicalFieldPath,
   without,
+  isMaskedColumn,
   isWithheldField,
   QueryConstraintTypes,
   type DataViewDefinition,
@@ -196,19 +197,24 @@ function withheldIn(fields: readonly FieldDefinition[], under = ''): string[] {
 }
 
 /**
- * Every name of each field the descriptor marks as withheld and no field in
- * `fields` is withheld by: one they do not name, which a record may hold inside
- * a field they do name, or one they name where the descriptor has none, such as
- * an entry's field at the root.
+ * Every name of a withheld field that neither `fields` nor `access` withholds
+ * it by. Of one they withhold, its aliases, which a record may hold inside
+ * another field; of one the descriptor alone marks, its path too: `fields` do
+ * not name it, or name it where the descriptor has none, such as an entry's
+ * field at the root.
  */
 function withheldBeside(
   descriptor: QueryModelDescriptor,
   fields: readonly FieldDefinition[],
+  access: DataViewDefinition['access'],
 ): string[] {
   const held = new Set(withheldIn(fields));
-  return descriptor.fields
-    .filter(field => isWithheldField(field) && !held.has(field.path))
-    .flatMap(field => [field.path, ...(field.aliases ?? [])]);
+  return descriptor.fields.flatMap(field => {
+    const aliases = field.aliases ?? [];
+    if (held.has(field.path) || isMaskedColumn(field.path, access))
+      return aliases;
+    return isWithheldField(field) ? [field.path, ...aliases] : [];
+  });
 }
 
 /** A definition as one deployment admits it, and what was taken away. */
@@ -278,7 +284,7 @@ export function narrowDefinition(
   }
   const access = maskedOnEitherSide(declared.access, descriptor.access);
   if (access) next.access = access;
-  const withheld = withheldBeside(descriptor, fields);
+  const withheld = withheldBeside(descriptor, fields, access);
   next.narrowing = {
     version: descriptor.version,
     findings,

@@ -200,10 +200,11 @@ export interface DefinitionNarrowing {
    */
   renamed?: Readonly<Record<string, string>>;
   /**
-   * The names of each field the source marks as withheld
-   * (`isWithheldField`) and no field of the definition is withheld by: one it
-   * does not name, which a record may hold inside a field it does name, or one
-   * it names where the source has none.
+   * Every name of a withheld field that the definition does not withhold it
+   * by. Of one its fields or its `access` withhold, the source's aliases,
+   * which a record may hold inside another field; of one the source alone
+   * marks (`isWithheldField`), its path too: the definition does not name it,
+   * or names it where the source has none.
    *
    * @experimental
    */

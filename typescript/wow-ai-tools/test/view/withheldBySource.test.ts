@@ -135,12 +135,14 @@ function closed({
   describe = vi.fn(() => Promise.resolve(described())),
   answer = Promise.resolve(),
   environment,
+  saved = byCustomer,
 }: {
   readonly definition?: DataViewDefinition;
   readonly board?: Partial<DashboardViewConfig>;
   readonly describe?: (() => Promise<ReturnType<typeof read>>) | null;
   readonly answer?: Promise<void>;
   readonly environment?: RuntimeEnvironment;
+  readonly saved?: typeof byCustomer;
 } = {}) {
   const engine = new ViewEngine({
     ...(environment ? { environment } : {}),
@@ -184,7 +186,7 @@ function closed({
           title: 'For Ada',
           scope: 'personal',
           revision: '1',
-          config: byCustomer,
+          config: saved,
         },
       ],
     }),
@@ -658,4 +660,84 @@ describe('a part of a field that names none, which the source marks', () => {
       ],
     });
   });
+});
+
+describe('another name of a withheld field, inside a field that names no part', () => {
+  const masked = { scoped: true, maskedColumns: ['phone'] };
+  const joined = {
+    scoped: true,
+    joinMasks: [{ source: 'crm.c', columns: ['phone'] }],
+  };
+
+  it.each<
+    [
+      string,
+      {
+        readonly field?: typeof pii;
+        readonly source?: typeof pii;
+        readonly declared?: DataViewDefinition['access'];
+        readonly live?: DataViewDefinition['access'];
+      },
+    ]
+  >([
+    ['the source', { source: pii }],
+    ['the definition', { field: pii }],
+    ["the definition's masked columns", { declared: masked }],
+    ["the source's masked columns", { live: masked }],
+    ["the definition's join masks", { declared: joined }],
+    ["the source's join masks", { live: joined }],
+  ])(
+    'is withheld in a record, a condition and a title, by %s',
+    async (_by, { field, source, declared, live }) => {
+      const base = orders();
+      const said = ordersDescriptor(live ? { access: live } : {});
+      const { call, open } = closed({
+        saved: recordConfig({ filter: is('place.tel', 'Ada') }),
+        definition: orders({
+          fields: [
+            ...base.fields,
+            { name: 'phone', label: 'Phone', kind: 'string', ...field },
+          ],
+          ...(declared ? { access: declared } : {}),
+        }),
+        describe: () =>
+          Promise.resolve(
+            read({
+              ...said,
+              fields: [
+                ...said.fields,
+                describedField('buyer'),
+                describedField('place'),
+                describedField('phone', { ...source, aliases: ['place.tel'] }),
+              ],
+            }),
+          ),
+      });
+      await open('dropped');
+      const { target } = await call('view_inspect', { targetId: 'dropped' });
+      expect(target).toMatchObject({ title: 'Orders' });
+      const { metrics } = await call('catalog_discover', {
+        action: 'view_schema',
+        definitionId: 'orders',
+      });
+      expect(metrics).toMatchObject([
+        { metric: { filter: { field: 'buyer', value: 'Ada' } } },
+        {},
+        {},
+        { metric: { filter: { field: 'place.tel', withheld: true } } },
+        {},
+      ]);
+      const runtime = (await open('system:orders:all')) as RecordViewRuntime;
+      await expect
+        .poll(() => runtime.getSnapshot().query.status)
+        .toBe('success');
+      const { rows } = await call('view_inspect', {
+        targetId: 'system:orders:all',
+        include: ['data'],
+      });
+      expect(rows).toMatchObject({
+        items: [{ cells: { place: { hall: 'H1', tel: REDACTED_VALUE } } }],
+      });
+    },
+  );
 });
