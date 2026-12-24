@@ -537,7 +537,7 @@ describe('EmbeddedDashboard', () => {
     // What this page opens is a dashboard (Q34): what it was handed is not.
     expect(
       await screen.findByText(
-        'This is not a dashboard (record), so this page cannot show it.',
+        'This is not a dashboard (Record view), so this page cannot show it.',
       ),
     ).toBeDefined();
     expect(
