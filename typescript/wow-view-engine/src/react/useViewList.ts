@@ -114,6 +114,7 @@ export interface ViewListState {
  * newest answer, `definitionId` whether it is still about the right thing.
  */
 interface Loaded<T> {
+  engine: ViewEngine | null;
   key: string;
   definitionId: string;
   value: T | null;
@@ -123,6 +124,7 @@ interface Loaded<T> {
 }
 
 const NOTHING_LOADED: Loaded<never> = {
+  engine: null,
   key: '',
   definitionId: '',
   value: null,
@@ -190,6 +192,7 @@ export function useViewList(
       listing => {
         if (cancelled) return;
         setList(current => ({
+          engine,
           key,
           definitionId,
           // A store that failed on a reload takes nothing off the screen:
@@ -199,6 +202,7 @@ export function useViewList(
           // the engine already confirmed stays out of the retained rows.
           value:
             listing.failed &&
+            current.engine === engine &&
             current.definitionId === definitionId &&
             current.value
               ? withoutDeleted(current.value)
@@ -216,10 +220,13 @@ export function useViewList(
       (error: unknown) => {
         if (!cancelled)
           setList(current => ({
+            engine,
             key,
             definitionId,
             value:
-              current.definitionId === definitionId && current.value
+              current.engine === engine &&
+              current.definitionId === definitionId &&
+              current.value
                 ? withoutDeleted(current.value)
                 : null,
             error: toIssue(error, 'view.list.failed'),
@@ -230,11 +237,12 @@ export function useViewList(
     void engine.preferences(definitionId, { signal }).then(
       value => {
         if (!cancelled)
-          setPreferences({ key, definitionId, value, error: null });
+          setPreferences({ engine, key, definitionId, value, error: null });
       },
       (error: unknown) => {
         if (!cancelled)
           setPreferences({
+            engine,
             key,
             definitionId,
             value: null,
@@ -286,9 +294,13 @@ export function useViewList(
   // workbench riding on the default would close its runtime and lose the
   // unsaved draft with it. Only a change of definition clears the answer,
   // since then what is on hand is about something else.
-  const current = list.definitionId === definitionId ? list : NOTHING_LOADED;
-  const preferencesSettled = preferences.definitionId === definitionId;
-  const settled = list.key === key;
+  const current =
+    list.engine === engine && list.definitionId === definitionId
+      ? list
+      : NOTHING_LOADED;
+  const preferencesSettled =
+    preferences.engine === engine && preferences.definitionId === definitionId;
+  const settled = list.engine === engine && list.key === key;
   // What the caller told us is gone, held while the retained answer may
   // still name it — including after a failed reload, since only the read
   // failed and the delete was already confirmed. Once a clean answer lands,

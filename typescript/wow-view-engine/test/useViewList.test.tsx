@@ -396,4 +396,57 @@ describe('useViewList', () => {
       expect(result.current.items).toHaveLength(2);
     });
   });
+
+  it('clears the previous engine list and default when engine changes under the same definitionId (#9920)', async () => {
+    const first = engineWith();
+    await first.store.setPreferences(
+      'orders',
+      {
+        order: ['orders-1', 'system:orders:all'],
+        defaultInstanceId: 'orders-1',
+        revision: '0',
+      },
+      { requestId: 'seed-1' },
+    );
+
+    const second = engineWith();
+    let releaseList!: (page: ViewListPage) => void;
+    let releasePrefs!: (prefs: ViewPreferences) => void;
+    vi.spyOn(second.store, 'list').mockReturnValueOnce(
+      new Promise<ViewListPage>(resolve => {
+        releaseList = resolve;
+      }),
+    );
+    vi.spyOn(second.store, 'getPreferences').mockReturnValueOnce(
+      new Promise<ViewPreferences>(resolve => {
+        releasePrefs = resolve;
+      }),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ engine }) => useViewList(engine, 'orders'),
+      { initialProps: { engine: first.engine } },
+    );
+    await waitFor(() => expect(result.current.status).toBe('success'));
+    expect(result.current.defaultInstanceId).toBe('orders-1');
+    expect(result.current.items.map(item => item.id)).toEqual([
+      'orders-1',
+      'system:orders:all',
+    ]);
+
+    rerender({ engine: second.engine });
+
+    expect(result.current.status).toBe('loading');
+    expect(result.current.items).toEqual([]);
+    expect(result.current.defaultInstanceId).toBeNull();
+    expect(result.current.preferences.status).toBe('loading');
+    expect(result.current.preferences.value).toBeNull();
+
+    act(() => {
+      releaseList({ items: [], nextCursor: null });
+      releasePrefs({ order: [], defaultInstanceId: null, revision: '0' });
+    });
+    await waitFor(() => expect(result.current.status).toBe('success'));
+    expect(result.current.defaultInstanceId).toBe('system:orders:all');
+  });
 });

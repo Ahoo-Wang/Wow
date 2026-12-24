@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowDownIcon, ArrowUpIcon } from 'lucide-react';
 import { isPlainObject } from '../../filter/index.js';
 import { without } from '../../model/index.js';
@@ -180,15 +180,21 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
     rowsOf(editor.fields, editor.wording.fields, messages.say),
   );
   const [saved, setSaved] = useState(false);
+  const editVersion = useRef(0);
+
+  const markEdited = () => {
+    editVersion.current += 1;
+    setSaved(false);
+  };
 
   const change = (index: number, next: Partial<FieldRow>) => {
-    setSaved(false);
+    markEdited();
     setRows(current =>
       current.map((row, at) => (at === index ? { ...row, ...next } : row)),
     );
   };
   const move = (index: number, by: -1 | 1) => {
-    setSaved(false);
+    markEdited();
     setRows(current => {
       const next = [...current];
       const [row] = next.splice(index, 1);
@@ -203,9 +209,12 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
       className="fve:flex fve:flex-col fve:gap-4"
       onSubmit={event => {
         event.preventDefault();
+        const version = editVersion.current;
         void wording
           .save(wordingOf(title, noun, rows, editor.wording.fields))
-          .then(done => setSaved(done));
+          .then(done => {
+            if (done && editVersion.current === version) setSaved(true);
+          });
       }}
     >
       <p className="fve:text-muted-foreground fve:text-sm">
@@ -221,7 +230,7 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
             value={titleBox.shown}
             placeholder={messages.say(editor.derivedTitle)}
             onChange={event => {
-              setSaved(false);
+              markEdited();
               setTitle(titleBox.back(event.target.value));
             }}
           />
@@ -234,7 +243,7 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
             id={`${ids}-noun`}
             value={nounBox.shown}
             onChange={event => {
-              setSaved(false);
+              markEdited();
               setNoun(nounBox.back(event.target.value));
             }}
           />
@@ -354,6 +363,7 @@ export function WithWordingTab({
       </TabsContent>
       <TabsContent
         value="wording"
+        keepMounted
         className="fve:relative fve:min-h-0 fve:overflow-y-auto fve:px-1"
       >
         <DatasetWordingForm wording={wording} />

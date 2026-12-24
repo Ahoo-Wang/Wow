@@ -254,12 +254,14 @@ export function useActionFieldOptions(
       latest.current.onResolved(name, list);
   }, [openingKey, retryKey, retries, store]);
 
-  // Abort everything on unmount.
+  // Abort everything on unmount or keep-alive hide, and forget what ran so
+  // re-showing runs the resolvers again.
   useEffect(
     () => () => {
       for (const controller of activeControllers.current.values())
         controller.abort();
       activeControllers.current.clear();
+      executed.current = { key: null, counts: {} };
     },
     [],
   );

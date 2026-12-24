@@ -458,6 +458,34 @@ describe('useAutoRefresh', () => {
     expect(result.current.chosen).toBeNull();
     expect(result.current.interval).toBe(30);
   });
+
+  it('does not apply other pending draft edits when choosing an interval (#9920)', async () => {
+    const clock = testEnvironment();
+    const source = testSource();
+    const engine = engineWith({ source, environment: clock.environment });
+    const runtime = recordRuntime(engine);
+    const { result } = renderHook(() => useAutoRefresh(runtime as ViewRuntime));
+
+    act(() => runtime.apply());
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    const ran = (source.paged as ReturnType<typeof vi.fn>).mock.calls.length;
+
+    // A valid pending edit (pageSize) waits in the draft, not yet applied.
+    act(() => runtime.edit({ pageSize: 50 }));
+    expect(runtime.getSnapshot().applied.pageSize).not.toBe(50);
+
+    // Choosing a refresh interval must join the pending draft, not apply pageSize.
+    act(() => result.current.setInterval(10));
+
+    expect(runtime.getSnapshot().draft.refresh).toEqual({ interval: 10 });
+    expect(runtime.getSnapshot().applied.refresh).toEqual({ interval: null });
+    expect(runtime.getSnapshot().applied.pageSize).not.toBe(50);
+    expect((source.paged as ReturnType<typeof vi.fn>).mock.calls.length).toBe(
+      ran,
+    );
+  });
 });
 
 describe('RefreshControl', () => {
