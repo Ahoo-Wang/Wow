@@ -695,10 +695,10 @@ describe('the display page', () => {
       ...document.querySelectorAll('[data-slot="chart-gap-note"]'),
     ].map(node => node.textContent);
     expect(notes).toContain(
-      'Reference line “Count” (2) is not drawn: it falls outside the axis range (0%–100%).',
+      'Reference line “Count” (200%) is not drawn: it falls outside the axis range (0%–100%).',
     );
     expect(notes).toContain(
-      'Reference line (-0.5) is not drawn: it falls outside the axis range (0%–100%).',
+      'Reference line (-50%) is not drawn: it falls outside the axis range (0%–100%).',
     );
     expect(notes.some(note => note?.includes('Target'))).toBe(false);
   });
@@ -737,7 +737,7 @@ describe('the display page', () => {
       ...document.querySelectorAll('[data-slot="chart-gap-note"]'),
     ].map(node => node.textContent);
     expect(notes).toContain(
-      '参考线「目标」（2）没有画：超出了坐标轴范围（0%～100%）。',
+      '参考线「目标」（200%）没有画：超出了坐标轴范围（0%～100%）。',
     );
   });
 
