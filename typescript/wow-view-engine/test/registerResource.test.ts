@@ -693,23 +693,29 @@ describe('DatasetResources', () => {
     };
     const LABELLED = [{ value: 'HZ', label: 'Hangzhou', tone: 'success' }];
 
-    it.each<[string, DatasetOverrides]>([
-      ['a title', { title: 'Orders' }],
-      ['a field renamed', { fields: { city: { label: 'City', position: 0 } } }],
-      ['a cleared wording, which says nothing', {}],
+    it.each<[string, DatasetOverrides, DatasetOverrides]>([
+      ['a title', { title: 'Orders' }, { title: 'Orders' }],
+      [
+        'a field renamed',
+        { fields: { city: { label: 'City', position: 0 } } },
+        { fields: { city: { label: 'City', position: 0 } } },
+      ],
+      ['a cleared wording, which says nothing', {}, {}],
       [
         'labels of its own for the same field',
         { valueLabels: { city: { HZ: 'Stored' } } },
+        { valueLabels: { city: { HZ: 'Stored' } } },
       ],
-      ['no wording at all', null as unknown as DatasetOverrides],
+      ['no wording at all', null as unknown as DatasetOverrides, {}],
     ])(
-      "keeps the host's labels for the values beside what is stored: %s (#10475)",
-      async (_what, wording) => {
+      "keeps the host's labels for the values beside what is stored: %s (#10475, #10792)",
+      async (_what, wording, expectedEditorWording) => {
         const store = storeOf({ [ID]: { wording, revision: '1' } });
         const page = await pageOf(store, () => HOST);
         expect(page.options()).toEqual(LABELLED);
-        // The editor's is what is stored, or its form would send the host's too.
-        expect(page.editor().wording).toEqual(wording);
+        // The editor's is what is stored (normalized when null/non-object, #10792),
+        // never the host's overrides, or its form would send the host's too.
+        expect(page.editor().wording).toEqual(expectedEditorWording);
       },
     );
 

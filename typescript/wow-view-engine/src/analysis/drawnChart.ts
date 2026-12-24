@@ -12,11 +12,14 @@
  */
 
 import { issue } from '../filter/index.js';
-import type {
-  AnalysisViewConfig,
-  ChartSpec,
-  Issue,
-  ViewConfig,
+import {
+  sameJson,
+  type AnalysisGroup,
+  type AnalysisMetric,
+  type AnalysisViewConfig,
+  type ChartSpec,
+  type Issue,
+  type ViewConfig,
 } from '../model/index.js';
 import { fitChartSlots } from './chartSlots.js';
 import {
@@ -38,23 +41,14 @@ import { chartUnfit } from './fitCharts.js';
 export function drawnChart(
   question: Pick<AnalysisViewConfig, 'groups' | 'metrics'>,
   draft: {
-    groups: readonly string[];
-    metrics: readonly string[];
+    groups: readonly AnalysisGroup[];
+    metrics: readonly AnalysisMetric[];
     chart: ChartSpec;
   },
   columns: readonly AnalysisColumnView[],
 ): ChartSpec {
-  const same = (one: readonly string[], other: readonly string[]) =>
-    one.length === other.length &&
-    one.every((alias, at) => alias === other[at]);
-  return same(
-    draft.groups,
-    question.groups.map(group => group.alias),
-  ) &&
-    same(
-      draft.metrics,
-      question.metrics.map(metric => metric.alias),
-    )
+  return sameJson(draft.groups, question.groups) &&
+    sameJson(draft.metrics, question.metrics)
     ? draft.chart
     : fitChartSlots(
         draft.chart,
@@ -130,15 +124,7 @@ export function drawnAnalysis<
   const drawn: AnalysisViewConfig = {
     ...ran,
     layout: draft.layout,
-    chart: drawnChart(
-      ran,
-      {
-        groups: draft.groups.map(group => group.alias),
-        metrics: draft.metrics.map(metric => metric.alias),
-        chart: draft.chart,
-      },
-      columns,
-    ),
+    chart: drawnChart(ran, draft, columns),
   };
   return { view: data.view, ran, columns, drawn };
 }

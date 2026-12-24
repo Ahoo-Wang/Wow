@@ -566,6 +566,61 @@ describe('placePanelIn', () => {
     expect(placePanelIn(config, 'a', { x: 0, y: 0, w: 1, h: 1 })).toBe(config);
     expect(withLayouts(config, [box('a', 0, 0, 1, 1)])).toBe(config);
   });
+
+  it('brings a panel refused for an out-of-grid or out-of-rows layout back onto the grid (#10239)', () => {
+    const pastColumns: DashboardPanel = {
+      id: 'wide',
+      kind: 'markdown',
+      content: '',
+      layout: { x: 20, y: 0, w: 8, h: 4, fixedHeight: true },
+    };
+    const pastRows: DashboardPanel = {
+      id: 'deep',
+      kind: 'markdown',
+      content: '',
+      layout: { x: 0, y: 10_005, w: 6, h: 4 },
+    };
+    const config = dashboardConfig({
+      panels: [panels[0], pastColumns, pastRows],
+    });
+
+    // Dragging an out-of-grid panel to a valid spot brings it in and keeps its fixedHeight mark.
+    const movedWide = placePanelIn(config, 'wide', {
+      x: 12,
+      y: 0,
+      w: 8,
+      h: 4,
+    });
+    expect(movedWide).not.toBe(config);
+    expect(movedWide.panels[1].layout).toEqual({
+      x: 12,
+      y: 0,
+      w: 8,
+      h: 4,
+      fixedHeight: true,
+    });
+    // The other broken panel stays untouched.
+    expect(movedWide.panels[2]).toBe(pastRows);
+
+    // Dragging an out-of-rows panel back onto the grid with a grown neighbor works too.
+    const grown = new Map([['a', 6]]);
+    const movedDeep = placePanelIn(
+      movedWide,
+      'deep',
+      { x: 0, y: 6, w: 6, h: 4 },
+      undefined,
+      grown,
+    );
+    expect(movedDeep).not.toBe(movedWide);
+    expect(movedDeep.panels[2].layout).toEqual({ x: 0, y: 4, w: 6, h: 4 });
+    // Neighbor `a` kept its saved height.
+    expect(movedDeep.panels[0]).toBe(panels[0]);
+
+    // Placing an unfitting panel at another unfitting layout still leaves config unchanged.
+    expect(placePanelIn(config, 'wide', { x: 20, y: 0, w: 10, h: 4 })).toBe(
+      config,
+    );
+  });
 });
 
 /**
