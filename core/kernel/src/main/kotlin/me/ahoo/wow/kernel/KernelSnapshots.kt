@@ -395,6 +395,14 @@ fun EventCodec.misfitOf(model: AggregateModel<*>, snapshot: SnapshotRecord): Sna
     }
 }
 
+/**
+ * Whether this snapshot's state lacks less of its events than [other]'s: the fields it was computed without are a proper
+ * part of those the other was ([LeftOutFields.fewer]), so a complete one lacks less than any incomplete one.
+ */
+@InternalWowApi
+fun SnapshotRecord.lacksLessThan(other: SnapshotRecord): Boolean =
+    LeftOutFields.fewer(LeftOutFields.namesOf(schemaFingerprint), LeftOutFields.namesOf(other.schemaFingerprint))
+
 /** The state [snapshot] holds, decoded, or null when it does not fit ([misfitOf]) or does not decode. */
 internal fun <S : Any> EventCodec.fitting(model: AggregateModel<S>, snapshot: SnapshotRecord): S? {
     misfitOf(model, snapshot)?.let { misfit ->

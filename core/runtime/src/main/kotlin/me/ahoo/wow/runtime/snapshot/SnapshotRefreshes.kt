@@ -26,6 +26,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.lacksLessThan
 import me.ahoo.wow.kernel.misfitOf
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
@@ -45,7 +46,7 @@ import kotlin.time.Duration.Companion.seconds
  * among [capacity], or whose refresh fails, is dropped, and a stopped node forgets the rest. Nothing limits how often
  * one aggregate is written: while two releases run side by side each writes its own shape over the other's, after loads
  * that replayed anyway, and a limit would leave an older node's last write in place after the rollout. An older node
- * that leaves out a field of the events is the exception: it never writes over a complete snapshot ([refresh]).
+ * that leaves out a field of the events is the exception: it writes over no snapshot that lacks less ([refresh]).
  *
  * After a refresh that fails, of a store that is down or a gate that refuses its replay, the next one waits
  * [failureBackoff], so those queued do not all press that store at once. The first failure is logged as a warning, the
@@ -160,10 +161,11 @@ class SnapshotRefreshes(
  * - The queries' copy is written first, and the type's own store last: a load looks at that one alone, so a refresh
  *   that fails, or that a stop cuts short, leaves it as it was, and the next load offers the aggregate again. A copy in
  *   a store without a rebuild control plane is left as it is: the node said so as it prepared.
- * - An incomplete replay ([SnapshotRecord.incomplete]) is written over no complete snapshot of its version, own or copy
- *   ([keepsFrom]): a node of a newer release computed that one with the fields this node leaves out, and this node
- *   goes on replaying the log past it. Over an incomplete one it is written, still pending as it is stored: that one
- *   may name fields by classes that have moved since, and this node goes on only from its own names of them.
+ * - An incomplete replay ([SnapshotRecord.incomplete]) is written over no snapshot of its version that lacks less, own
+ *   or copy ([keepsFrom]), above all no complete one: a node of a newer release computed it with fields this node leaves
+ *   out, and this node goes on replaying the log past it. Over another incomplete one it is written, still pending as
+ *   it is stored: that one may name fields by classes that have moved since, and this node goes on only from its own
+ *   names of them.
  */
 internal suspend fun SnapshotMaintenance.refresh(
     model: AggregateModel<*>,
@@ -188,13 +190,15 @@ internal suspend fun SnapshotMaintenance.refresh(
 }
 
 /**
- * Whether the snapshot this store holds of [replayed]'s aggregate stays, since [replayed] is incomplete and it is not, at
- * a version and a state revision no lower; so does one this node cannot read. It is read after the replay, which may
- * have taken long enough for a newer node to write it. One written between this read and the rewrite is lost to it, but
- * stale in its place and its table marked, so the newer node writes it again.
+ * Whether the snapshot this store holds of [replayed]'s aggregate stays, since it lacks less than [replayed]
+ * ([lacksLessThan]), at a version and a state revision no lower; so does one this node cannot read. A complete replay is
+ * kept from none. The snapshot is read after the replay, which may have taken long enough for a newer node to write it.
+ * One written between this read and the rewrite is lost to it, but stale in its place and its table marked, so the
+ * newer node writes it again.
  */
 private suspend fun SnapshotStore.keepsFrom(replayed: SnapshotRecord): Boolean {
     if (!replayed.incomplete) return false
     val stored = load(replayed.ref) ?: return true
-    return !stored.incomplete && stored.version >= replayed.version && stored.stateRevision >= replayed.stateRevision
+    return stored.lacksLessThan(replayed) && stored.version >= replayed.version &&
+        stored.stateRevision >= replayed.stateRevision
 }

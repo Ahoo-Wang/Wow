@@ -114,9 +114,9 @@ class MaintenanceSkips(
 
     /**
      * An operator's retry of [ref]: runs [work], which answers whether it did all of it here; true when it did, and
-     * the entry is resolved. False when it did not (a snapshot left for the node of its table's revision, whose
-     * rewrite resolves the entry), or failed again in a way that skips the aggregate: its entry stays as it was
-     * parked. Any other failure is thrown.
+     * the entry is resolved. False when it did not (a snapshot left for the node of its table's revision, or written
+     * incomplete and left for one of a newer release, whose rewrite resolves the entry), or failed again in a way that
+     * skips the aggregate: its entry stays as it was parked. Any other failure is thrown.
      */
     suspend fun retry(ref: AggregateRef, work: suspend () -> Boolean): Boolean =
         retry(ref, failedAt = null, work) == RetryOutcome.RESOLVED

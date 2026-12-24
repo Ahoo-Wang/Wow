@@ -372,6 +372,13 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     fun lacksFields(model: AggregateModel<*>, snapshot: SnapshotRecord): Boolean =
         LeftOutFields.namesOf(snapshot.schemaFingerprint).any { !leftOutFields.leavesOut(model, it) }
 
+    /**
+     * The fields the state of [snapshot], one of [model] that this node goes on from, lacks for this node too: the
+     * snapshot's, but those a class gives up by name ([LeftOutFields.carriedOn]).
+     */
+    internal fun leftOutOf(model: AggregateModel<*>, snapshot: SnapshotRecord): Set<String> =
+        leftOutFields.carriedOn(model, LeftOutFields.namesOf(snapshot.schemaFingerprint))
+
     /** The description [stateSchemaFingerprint] hashes. */
     internal fun stateShape(stateType: Class<*>): String = StateJson.shape(stateType, mapper)
 

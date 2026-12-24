@@ -83,6 +83,9 @@ class SnapshotRefreshesTest {
 
     /** A newer release's [Added] and [Counter], of the same state revision: each gained a field. */
     data class AddedWithBonus(val amount: Int, val bonus: Int = 0)
+
+    /** A still later one's. */
+    data class AddedWithTip(val amount: Int, val bonus: Int = 0, val tip: Int = 0)
     class CounterWithBonus {
         var total = 0
         var bonus = 0
@@ -303,12 +306,13 @@ class SnapshotRefreshesTest {
         node: String = "node",
         gate: ReplayGate = this.gate,
         targets: SnapshotTargets = SnapshotTargets.single(store),
+        model: AggregateModel<*> = model(revision),
     ) =
         SnapshotMaintenance(
             CONTEXT,
             GROUP,
             node,
-            listOf(model(revision)),
+            listOf(model),
             targets,
             kernel,
             codec,
@@ -691,6 +695,55 @@ class SnapshotRefreshesTest {
             // It fits now, so a later load on this node goes on from it.
             maintenance.refresh(ref).assert().isFalse()
             replays.assert().containsExactly(ref)
+        }
+
+    /** One commit of the latest release: [model]'s replay lacks its bonus and its tip, [newer]'s its tip alone. */
+    private suspend fun ofLatest(): SnapshotRecord {
+        val latest = aggregate<CounterWithBonus>(CONTEXT, TYPE.name) {
+            stateRevision(1)
+            initial { CounterWithBonus() }
+            decide<Add>(Creation.ALLOWED) { _, body -> Decision.events(AddedWithTip(body.amount, bonus = 5, tip = 2)) }
+            evolve<AddedWithTip>("shop.counter.Added") {
+                total += it.amount
+                bonus += it.bonus + it.tip
+            }
+        }
+        val ref = TYPE.ref("t", "o-1")
+        kernel.execute(latest, Command("c-1", "r-1", ref, Add(1))) as CommandOutcome.Committed
+        return RebuiltSnapshots(kernel, codec, log).recordOf(latest, ref)!!
+    }
+
+    /** This snapshot as a node of another state schema writes it, whose [event] class lacks [fields]. */
+    private fun SnapshotRecord.lacking(event: Class<*>, vararg fields: String): SnapshotRecord =
+        copyWith(schemaFingerprint = fields.joinToString(prefix = "$OTHER without ") { "Added:${event.name}.$it" })
+
+    @Test
+    fun `a snapshot that lacks fewer fields than an older node's replay stays, in the copy too`(): Unit = runBlocking {
+        // Written by the newer release: the class it reads the event into is the one this node has, with more fields.
+        val better = ofLatest().lacking(Added::class.java, "tip")
+        memory.save(better).assert().isTrue()
+        maintenance().apply { prepare() }.refresh(better.ref).assert().isFalse()
+        memory.load(better.ref).assert().isEqualTo(better)
+
+        val copied = InMemorySnapshotStore().apply { save(better).assert().isTrue() }
+        memory.rewrite(better.copyWith(schemaFingerprint = "$LACKING, Added:com.old.pkg.Added.tip")).assert().isTrue()
+        maintenance(targets = copiedTo(copied)).apply { prepare() }.refresh(better.ref).assert().isTrue()
+        memory.load(better.ref)!!.schemaFingerprint.assert()
+            .isEqualTo("$ownMark, Added:${Added::class.java.name}.tip")
+        copied.load(better.ref).assert().isEqualTo(better)
+    }
+
+    @Test
+    fun `a snapshot that lacks more fields than a node's replay is written again, and stays pending`(): Unit =
+        runBlocking {
+            val worse = ofLatest().lacking(AddedWithBonus::class.java, "bonus", "tip")
+            memory.save(worse).assert().isTrue()
+            val maintenance = maintenance(model = newer).apply { prepare() }
+            maintenance.refresh(newer, worse.ref, codec, gate).assert().isTrue()
+            val schema = codec.stateSchemaFingerprint(newer)
+            memory.load(worse.ref)!!.schemaFingerprint.assert()
+                .isEqualTo("$schema without Added:${AddedWithBonus::class.java.name}.tip")
+            memory.leftPending(worse.ref).assert().isTrue()
         }
 
     /** What this node cannot read of the copy, a load answers as none: a newer node wrote it, or a backfill is to. */

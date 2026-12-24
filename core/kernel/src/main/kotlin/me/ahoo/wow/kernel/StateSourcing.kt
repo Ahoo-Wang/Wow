@@ -159,7 +159,7 @@ internal class StateSourcing(
             snapshot.scope,
             snapshot.deleted,
             snapshot.schedules,
-            LeftOutFields.namesOf(snapshot.schemaFingerprint),
+            codec.leftOutOf(model, snapshot),
         )
     }
 

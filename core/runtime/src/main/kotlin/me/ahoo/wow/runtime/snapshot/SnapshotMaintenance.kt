@@ -376,7 +376,7 @@ class SnapshotMaintenance(
      * An operator's retry of [ref], whose rewrite a rebuild skipped: rebuilt as [rebuild] does; true when every target
      * was rewritten here, and its entry resolved. A target whose table is claimed at another revision, before the
      * rewrite or after it, is left to the node of that revision, whose rebuild resolves the entry once it rewrites it;
-     * a failure that skips it leaves the entry as it is.
+     * a failure that skips it, or an incomplete snapshot of it, leaves the entry as it is.
      */
     suspend fun retry(ref: AggregateRef): Boolean = retry(ref, failedAt = null) == RetryOutcome.RESOLVED
 

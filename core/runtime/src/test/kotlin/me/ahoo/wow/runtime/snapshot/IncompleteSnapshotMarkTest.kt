@@ -13,12 +13,19 @@
 
 package me.ahoo.wow.runtime.snapshot
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.runtime.LruStateCache
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
@@ -26,6 +33,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration.Companion.hours
 
 /**
  * An incomplete snapshot in the store is told by its table (#10399): the snapshot subscription marks the table
@@ -174,6 +182,65 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
         taking.handle(ref)
         rebuilding().assert().isTrue()
     }
+
+    @JsonIgnoreProperties("discount")
+    data class PlacedGivingUp(val amount: Int)
+
+    /** The release that names the field no release is to read, as the warning of it asks. */
+    private val givingUp: AggregateModel<Order> = aggregate<Order>(TYPE.context, TYPE.name) {
+        initial { Order(it.id) }
+        access(NUMBER) { it.number }
+        decide<Place>(Creation.ALLOWED) { _, body -> Decision.events(PlacedGivingUp(body.amount)) }
+        evolve<PlacedGivingUp>(PLACED) { total += it.amount }
+    }
+
+    /**
+     * Commits to [ref], whose snapshot lacks the field, on one node of [model] that keeps its state: once from the
+     * snapshot, and once more from the cache after the rebuild took the table. Whether each left the table rebuilding.
+     */
+    private suspend fun rebuildingAfterCommits(model: AggregateModel<Order>, ref: AggregateRef): List<Boolean> {
+        val states = LruStateCache(capacity = 16)
+        val kernel = Kernel(log, codec, states = states, snapshots = store)
+        val written = SnapshotSubscription(TYPE.context, listOf(model), store, kernel, log, codec)
+        val node = Node("node", model)
+        return (2..3).map { version ->
+            node.rounds(1.hours)
+            val body = Command("c-$ref-$version", "r-$ref-$version", ref, Place(AMOUNT))
+            written.views.record(model, kernel.execute(model, body) as CommandOutcome.Committed)
+            written.handle(ref, version)
+            store.load(ref)!!.version.assert().isEqualTo(version)
+            rebuilding().also { pending().contains(ref).assert().isEqualTo(it) }
+        }
+    }
+
+    /** The way out the warning and the guide name: it holds for an aggregate the node keeps in its cache as well. */
+    @Test
+    fun `once a release gives the field up, a commit from a snapshot without it marks the table no more`(): Unit =
+        runBlocking {
+            claimed()
+            val ref = placed("a")
+            val lacking = incompleteOf(ref)
+            // One class of two releases, which are two classes here.
+            store.save(
+                lacking.copyWith(
+                    schemaFingerprint = lacking.schemaFingerprint
+                        .replace(Placed::class.java.name, PlacedGivingUp::class.java.name),
+                ),
+            ).assert().isTrue()
+            Kernel(log, codec, snapshots = store).snapshotState(givingUp, store.load(ref)!!).assert().isNotNull()
+            rebuildingAfterCommits(givingUp, ref).assert().containsExactly(false, false)
+            store.marks.assert().isEmpty()
+        }
+
+    @Test
+    fun `while no release gives the field up, each commit from a snapshot without it marks the table`(): Unit =
+        runBlocking {
+            claimed()
+            val ref = placed("a")
+            store.save(incompleteOf(ref)).assert().isTrue()
+            rebuildingAfterCommits(older, ref).assert().containsExactly(true, true)
+            store.load(ref)!!.schemaFingerprint.assert().isEqualTo(incompleteOf(ref).schemaFingerprint)
+        }
 
     @Test
     fun `an entry whose snapshot is stored complete marks nothing`(): Unit = runBlocking {

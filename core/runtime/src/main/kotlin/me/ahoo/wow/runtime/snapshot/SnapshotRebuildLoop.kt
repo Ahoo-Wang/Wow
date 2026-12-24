@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.lacksLessThan
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -41,11 +42,12 @@ import kotlin.time.TimeSource
  *
  * **An incomplete snapshot** ([SnapshotRecord.incomplete]): a node of a release before a field of an event, at the same
  * state revision, replays the event without the field, so it cannot complete a snapshot that one of the newer release
- * can. It writes its own only over one behind the log or of another state revision, stale as it is written, and never
- * over one of the version it replayed, which may be the newer node's; parks nothing and resolves nothing in the
- * ledger, since nothing failed; and goes on with the snapshots behind it. A scan that left one never marks the table
- * rebuilt: a run that did releases the lease as it ends, for the newer node to take at its next round, and once the
- * scan ends this node leaves the table alone for a while, by [time] ([RebuildWaits]).
+ * can. It writes its own, stale as it is written, only over one behind the log, of another state revision or, a release
+ * still older having written it, that lacks more fields; never over another one of the version it replayed, which may
+ * be the newer node's. It parks nothing and resolves nothing in the ledger, since nothing failed, and goes on with the
+ * snapshots behind it. A scan that met one, written or left, never marks the table rebuilt: a run that did releases the
+ * lease as it ends, for the newer node to take at its next round, and once the scan ends this node leaves the table
+ * alone for a while, by [time] ([RebuildWaits]).
  */
 internal class SnapshotRebuildLoop(
     private val node: String,
@@ -421,14 +423,16 @@ internal class SnapshotRebuildLoop(
     }
 
     /**
-     * Whether [incomplete], this node's replay, may replace the snapshot [target] holds: one behind it, or of another
-     * state revision, but not one of its version, which a node that knows the missing fields may have written. A stored
-     * snapshot this node cannot read, [SnapshotStore.load] answering null of it, is such a node's too. One written
-     * between this read and the write is lost to it, and stale in its place, so the newer node writes it again.
+     * Whether [incomplete], this node's replay, may replace the snapshot [target] holds: one behind it, of another state
+     * revision, or that lacks more fields ([lacksLessThan]), but no other one of its version, which a node that knows
+     * the missing fields may have written. A stored snapshot this node cannot read, [SnapshotStore.load] answering null
+     * of it, is such a node's too. One written between this read and the write is lost to it, and stale in its place,
+     * so the newer node writes it again.
      */
     private suspend fun replaces(target: SnapshotStore, incomplete: SnapshotRecord): Boolean {
         val stored = target.load(incomplete.ref) ?: return false
-        return stored.version < incomplete.version || stored.stateRevision != incomplete.stateRevision
+        return stored.version < incomplete.version || stored.stateRevision != incomplete.stateRevision ||
+            incomplete.lacksLessThan(stored)
     }
 
     /** How the rewrite of one pending snapshot ended. */
@@ -442,7 +446,7 @@ internal class SnapshotRebuildLoop(
         /** The log holds no stream of it, and no ledger takes it. */
         NO_STREAM,
 
-        /** Brought up to the log's version or this node's revision, without fields it does not know: still pending. */
+        /** Written better than it was stored, and without fields this node does not know: still pending. */
         WRITTEN_INCOMPLETE(incomplete = true),
 
         /** Left as it is stored: this node has nothing better to write. */
