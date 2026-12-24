@@ -38,7 +38,7 @@ import {
   wholeReader,
 } from './chartRows.js';
 import { bucketReach, metricReach, withoutOutOfReach } from './metricWindow.js';
-import { hostTimeZone, ongoingBucket } from './timeAxis.js';
+import { cutPeriodBuckets, hostTimeZone, ongoingBucket } from './timeAxis.js';
 import { shareRefusals } from './shareCurrency.js';
 import { shapeChart, type ChartData, type ShapeContext } from './chart.js';
 import { chartUnfit } from './fitCharts.js';
@@ -157,6 +157,34 @@ export interface AnalysisProjection {
   splitWhole?: RecordData[];
   /** Shaped for the configured chart family; absent when it cannot be drawn. */
   chart?: ChartData;
+}
+
+/**
+ * What `AnalysisColumnView` records for a date histogram group: the bucket
+ * still under way (`unfinished`) and any buckets the question's dates cut
+ * short (`cutPeriods`, #10310).
+ */
+function periodMarksOf(
+  config: AnalysisViewConfig,
+  alias: string,
+  rows: readonly RecordData[],
+  timeZone: string,
+  now: Date | undefined,
+): Pick<AnalysisColumnView, 'unfinished' | 'cutPeriods'> {
+  const keys = rows.map(row => row[alias]);
+  const ongoing = ongoingBucket(config, alias, keys, timeZone, now);
+  const cutPeriods = cutPeriodBuckets(
+    config,
+    alias,
+    keys,
+    rows.length,
+    timeZone,
+    now,
+  );
+  return {
+    ...(ongoing ? { unfinished: ongoing.at } : {}),
+    ...(cutPeriods.length > 0 ? { cutPeriods } : {}),
+  };
 }
 
 /**
@@ -305,16 +333,14 @@ export function projectAnalysis(
     );
   const kept = cutShort(definition, config, settle(result), limits);
   const cut = { ...kept, rows: undatedLast(config, kept.rows) };
-  const ongoingOf = (alias: string) => {
-    const ongoing = ongoingBucket(
+  const ongoingOf = (alias: string) =>
+    periodMarksOf(
       config,
       alias,
-      cut.rows.map(row => row[alias]),
+      cut.rows,
       context.timeZone ?? hostTimeZone(),
       context.now,
     );
-    return ongoing ? { unfinished: ongoing.at } : {};
-  };
   const settledTotals = totals && settle(totals);
   const overall =
     settledTotals && settledTotals.length > 0 ? settledTotals[0] : undefined;

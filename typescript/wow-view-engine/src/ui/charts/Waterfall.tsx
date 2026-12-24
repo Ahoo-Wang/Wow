@@ -43,6 +43,7 @@ export function Waterfall({
   onPick,
   cutShort,
   highlight,
+  periodNotes,
 }: FamilyProps<WaterfallData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -99,14 +100,16 @@ export function Waterfall({
   );
   const totalled = data.total !== undefined;
   const unmeasured = data.steps.filter(step => stepValue(step) === null).length;
-  const notes =
-    unmeasured > 0
+  const notes = [
+    ...(unmeasured > 0
       ? [
           messages.label('label.chart.waterfall.unmeasured', {
             count: unmeasured,
           }),
         ]
-      : [];
+      : []),
+    ...(periodNotes ?? []),
+  ];
   // The total of the groups shown, over rows cut short; a total that is the
   // whole the totals row measured is of every group.
   const basis =

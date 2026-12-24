@@ -178,6 +178,7 @@ interface AnalysisColumnView {
     cell?: string;
     condition?: MetricCondition;
     currency?: ColumnCurrency;
+    cutPeriods?: readonly unknown[];
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
     dense?: true;
@@ -2550,7 +2551,8 @@ const enCatalogue: {
     'label.chart.sentence.flat': string;
     'label.chart.sentence.uncertain': string;
     'label.chart.ongoing.band': string;
-    'label.chart.cut-period': string;
+    'label.chart.ongoing.note': string;
+    'label.chart.ongoing.note-one': string;
     'label.chart.cut-period.note': string;
     'label.chart.cut-period.note-one': string;
     'label.chart.sentence.partial': string;
@@ -3733,6 +3735,8 @@ const enCatalogue: {
     'label.analysis.missing-group': string;
     'label.value.blank': string;
     'label.chart.ongoing': string;
+    'label.chart.cut-period': string;
+    'label.chart.cut-ongoing': string;
     'label.summary.of': string;
     'label.analysis.row-count': string;
     "label.summary.fn.sum": string;

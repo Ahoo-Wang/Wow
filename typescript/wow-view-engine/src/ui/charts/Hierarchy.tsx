@@ -53,6 +53,7 @@ export function Hierarchy({
   onPick,
   cutShort,
   highlight,
+  periodNotes,
 }: FamilyProps<HierarchyData | SankeyData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -113,6 +114,7 @@ export function Hierarchy({
     ...(data.type !== 'sunburst' && marksPartial(data)
       ? [messages.label('label.chart.treemap.measured-mark')]
       : []),
+    ...(periodNotes ?? []),
   ];
   return (
     <EChart

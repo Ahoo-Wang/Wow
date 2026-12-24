@@ -39,6 +39,7 @@ import {
   type OnPick,
 } from '../charts/family.js';
 import { viewOf } from '../charts/familyViews.js';
+import { chartPeriodNotes } from '../charts/periodNotes.js';
 import { readChart } from '../charts/reading.js';
 import { AnalysisEmpty, AnalysisUnmeasured } from './EmptyResult.js';
 import { sayAll, useViewMessages } from '../kit/MessagesProvider.js';
@@ -143,16 +144,38 @@ export function AnalysisChart({
   // provides around the chart. A metric card is words, not a drawing, and
   // hands nothing over.
   const around = useContext(ChartImageTarget);
+  const drawnData = useMemo(
+    () => (data.type === 'cartesian' ? withoutHidden(data, hidden) : data),
+    [data, hidden],
+  );
   // The reading table says what is drawn: a series switched off in the
   // legend leaves it too.
   const reading = useMemo(
     () =>
-      readChart(
-        data.type === 'cartesian' ? withoutHidden(data, hidden) : data,
-        spec,
-        { messages, label, column, seriesName, locale, filled },
-      ),
-    [data, hidden, spec, messages, label, column, seriesName, locale, filled],
+      readChart(drawnData, spec, {
+        messages,
+        label,
+        column,
+        seriesName,
+        locale,
+        filled,
+        columns,
+      }),
+    [
+      drawnData,
+      spec,
+      messages,
+      label,
+      column,
+      seriesName,
+      locale,
+      filled,
+      columns,
+    ],
+  );
+  const periodNotes = useMemo(
+    () => chartPeriodNotes(drawnData, spec, columns, messages, label),
+    [drawnData, spec, columns, messages, label],
   );
   const props = {
     spec,
@@ -167,6 +190,8 @@ export function AnalysisChart({
     name: reading.name,
     onPick,
     cutShort,
+    columns,
+    periodNotes,
     highlight,
     filled,
     hidden,

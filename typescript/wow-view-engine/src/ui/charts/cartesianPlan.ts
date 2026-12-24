@@ -15,6 +15,7 @@ import { cartesianCurrencyAt } from '../../analysis/chartCurrencies.js';
 import {
   peaksOnlyLabels,
   valueLabelsOn,
+  type AnalysisColumnView,
   type CartesianData,
   type PlacedLine,
 } from '../../analysis/index.js';
@@ -90,12 +91,11 @@ export interface CartesianContext {
   /** A filled-in value as the tooltip says it (`useFilledNote`). */
   filled?: FilledNote;
   /**
-   * The series the reader switched off in the legend, by key. They keep
-   * their colour and their place in the legend, and are drawn nowhere else:
-   * not as marks, not in a stack's shares or totals, not on a scale, not in
-   * the tooltip — the axis is fitted to what is left (D33 batch A).
+   * The series the reader switched off in the legend, by key: kept in the
+   * legend, drawn nowhere else (D33 batch A).
    */
   hidden?: ReadonlySet<string>;
+  columns?: readonly AnalysisColumnView[];
   /**
    * What a change in the tooltip is measured against, 「较上一期」: given,
    * a time axis's tooltip says how each number moved from the bucket

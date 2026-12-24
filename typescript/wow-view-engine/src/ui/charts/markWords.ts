@@ -37,6 +37,8 @@ export interface MarkWords {
   ongoingPeriod(period: string): string;
   /** A period the question's dates cut short (#10247): 「2026年7月（只含一段）」. */
   cutPeriod(period: string): string;
+  /** A period both cut at its start and still under way (#10310): 「2026年9月（只含一段，进行中）」. */
+  cutOngoingPeriod?(period: string): string;
   /**
    * How a number moved from an earlier period's (D88), its change already
    * written: 「较去年同期 +12.3%」. Absent, the tooltip says no change.
@@ -83,6 +85,8 @@ export function markWords(messages: MessageFormatters): MarkWords {
     ongoing: messages.label('label.chart.ongoing.band'),
     ongoingPeriod: period => messages.label('label.chart.ongoing', { period }),
     cutPeriod: period => messages.label('label.chart.cut-period', { period }),
+    cutOngoingPeriod: period =>
+      messages.label('label.chart.cut-ongoing', { period }),
     changeFrom: (kind, change) =>
       messages.label('label.chart.derived.change', {
         name: messages.label(`label.chart.derived.${kind}`),

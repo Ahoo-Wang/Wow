@@ -40,6 +40,7 @@ export function ScatterPoints({
   name,
   onPick,
   highlight,
+  periodNotes,
 }: FamilyProps<ScatterData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -103,6 +104,7 @@ export function ScatterPoints({
     ...(data.omitted
       ? [messages.label('label.chart.scatter.omitted', { count: data.omitted })]
       : []),
+    ...(periodNotes ?? []),
   ];
   return (
     <EChart

@@ -743,6 +743,7 @@ label.chart.compare.percent
 label.chart.compare.unmatched
 label.chart.crowded
 label.chart.cumulative
+label.chart.cut-ongoing
 label.chart.cut-period
 label.chart.cut-period.note
 label.chart.cut-period.note-one
@@ -881,6 +882,8 @@ label.chart.mixed-currencies
 label.chart.moved
 label.chart.ongoing
 label.chart.ongoing.band
+label.chart.ongoing.note
+label.chart.ongoing.note-one
 label.chart.options
 label.chart.options-back
 label.chart.other
