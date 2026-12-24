@@ -17,8 +17,8 @@ A store holds a node's durable state. Its ports are in `:spi`:
 | `SnapshotStore` | The latest snapshot of each aggregate | `SnapshotStoreSpec` |
 | `CheckpointStore` | Where each subscription stands, per partition | `CheckpointStoreSpec` |
 | `LeaseStore` | Which node owns which partition | `LeaseStoreSpec` |
-| `FailureLedger` | The parked aggregates, each of a subscription by its context and name | `FailureLedgerSpec`, `FailureLedgerContextsSpec` |
-| `ReservationStore` | The reserved unique keys, each by its digest: a key itself is refused | `ReservationStoreSpec` |
+| `FailureLedger` | The parked aggregates, each of a subscription by its context and name | `FailureLedgerSpec`, `FailureLedgerContextsSpec`, `FailureLedgerParkingSpec` |
+| `ReservationStore` | The reserved unique keys, each by its digest: a key itself is refused | `ReservationStoreSpec`, `ReservationHoldsSpec` |
 | `TimerStore` | The commands scheduled for later | `TimerStoreSpec` |
 
 A port's abstract members are what a backend must implement; a member with a default is an optional optimization whose default is correct, such as `EventLog.appendAll`, `SnapshotStore.saveAll` and `SnapshotStore.loadAll`. A wrapper that delegates a port (`SnapshotStore by store`) and changes one member changes its batched counterpart too: a member it does not override goes straight to its delegate. Two capabilities are optional and offered explicitly: a store that holds a context's log and its snapshots in one database and can read an aggregate's snapshot together with its tail in one round trip returns a `SnapshotTailReader` from `Store.openSnapshotTails` (the node uses it for the aggregate types whose log and own snapshots are both on that store), and a snapshot store that can rebuild its snapshots in place returns a `SnapshotRebuildStore` (the table claims, stale marks and rewrites of a state revision change) from `SnapshotStore.rebuilds`. Without them the node reads the snapshot and the tail apart, and leaves snapshots of another state revision until a commit replaces them. When a capability fails, the node falls back the same way, logs the first time and counts it (`wow.store.fallbacks`).
@@ -221,14 +221,16 @@ A backend's correctness is the contract, not its own tests. The TCK holds one ab
 
 | Spec | Artifact | Implement | Optional |
 | --- | --- | --- | --- |
-| `StoreTck` | `wow-tck` | `config()`: a store of the backend's type | `provider(type)`, `refused(stream)`, `facets` |
-| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`, `opensOneStorePerContext`, `holdingLog(context, partitions, hold)`, `refused(stream)`, `unwritableType(context, partitions, unwritable)`, `failingReadAfterWrite(context, partitions)`, `createSnapshots(context)`: `null` or `false` where the backend has none | `snapshotTailsOf(log, snapshots)`, `tailTimeout` |
+| `StoreTck` | `wow-tck` | `config()`: a store of the backend's type; `refused(stream)` | `provider(type)`, `facets`, `requestKeySpansType` |
+| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`, `opensOneStorePerContext`, `requestKeySpansType`, `holdingLog(context, partitions, hold)`, `refused(stream)`, `unwritableType(context, partitions, unwritable)`, `failingReadAfterWrite(context, partitions)`, `createSnapshots(context)`: `null` or `false` where the backend has none | `snapshotTailsOf(log, snapshots)`, `tailTimeout` |
 | `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`, `createGatedStore(context, beforeRecordWrite)`, `writeRecordField(aggregate, field, value)` with `recordField(aggregate, field)` |
 | `CheckpointStoreSpec` | `wow-tck` | `createStore()` | |
 | `LeaseStoreSpec` | `wow-tck` | `createStore(clock)`: the spec moves the clock | |
 | `FailureLedgerSpec` | `wow-tck` | `createLedger()` | |
 | `FailureLedgerContextsSpec` | `wow-tck` | `createLedger()` | |
+| `FailureLedgerParkingSpec` | `wow-tck` | `createLedger()` | |
 | `ReservationStoreSpec` | `wow-tck` | `createStore(clock)` | |
+| `ReservationHoldsSpec` | `wow-tck` | `createStore(clock)` | |
 | `TimerStoreSpec` | `wow-tck` | `createStore()` | `context`, `logPartitions` |
 | `SinkSpec` | `wow-tck` | `createSink()`, `written(ref)`: the versions the destination holds | `aggregateType`, `record(ref, version)`, `visibleWithin`, `provided()` |
 | `TopicTransportSpec` | `wow-tck` | `producer`, `source`, `newTopic(partitions)` | `readTimeout`, `provided()` |
@@ -240,7 +242,7 @@ A backend's correctness is the contract, not its own tests. The TCK holds one ab
 
 The three query specs end with the rows of the backend matrix: each a query every backend answers alike. A cell gives the row's expected answer, the same for every backend, or read from the backend's own binding where the answer depends on what the store says: a sort no index leads is refused where the field's `SORT` binding says `indexed == false`. Wow lists the cells its own backends answer otherwise, each under its issue and its backend's column (`matrixColumn`); a backend of yours keeps its class name as its column and lists none, so each of its cells must pass. A store that cannot plan a search under OR answers that row otherwise until #7592 gives such a store a fact to refuse it by at admission; the row then reads that fact.
 
-Run `StoreTck` for every store type the backend provides, and the per-port specs for what only they reach: a hook of the backend's own. Of the other specs, run those of the ports the backend implements, not all of them. Among Wow's own, the in-memory backend runs `StoreTck`, the seven store specs with `FailureLedgerContextsSpec`, `TopicTransportSpec` and the five query specs; PostgreSQL and MongoDB run the seven store specs, `FailureLedgerContextsSpec`, `QueryBackendSpec`, `EventQueryBackendSpec` and `AccessFilterSpec`; Elasticsearch runs `SnapshotStoreSpec`, `SinkSpec`, the two query specs and `AccessFilterSpec`; Kafka runs `TopicTransportSpec`; ClickHouse runs `SinkSpec`, `DatasetQueryBackendSpec` and `DatasetAccessSpec`.
+Run `StoreTck` for every store type the backend provides, and the per-port specs for what only they reach: a hook of the backend's own. Of the other specs, run those of the ports the backend implements, not all of them. Among Wow's own, the in-memory backend runs `StoreTck`, the seven store specs with `FailureLedgerContextsSpec`, `FailureLedgerParkingSpec` and `ReservationHoldsSpec`, `TopicTransportSpec` and the five query specs; PostgreSQL and MongoDB run the seven store specs with `FailureLedgerContextsSpec`, `FailureLedgerParkingSpec` and `ReservationHoldsSpec`, `QueryBackendSpec`, `EventQueryBackendSpec` and `AccessFilterSpec` (PostgreSQL also runs `DatasetQueryBackendSpec` and `DatasetAccessSpec`); Elasticsearch runs `SnapshotStoreSpec`, `SinkSpec`, the two query specs and `AccessFilterSpec`; Kafka runs `TopicTransportSpec`; ClickHouse runs `SinkSpec`, `DatasetQueryBackendSpec` and `DatasetAccessSpec`.
 
 ### Capabilities and skipped tests {#capabilities}
 

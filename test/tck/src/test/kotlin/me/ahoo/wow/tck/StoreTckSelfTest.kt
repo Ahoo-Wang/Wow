@@ -26,8 +26,16 @@ import me.ahoo.wow.spi.store.StoreProvider
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.TimerStore
+import me.ahoo.wow.tck.sink.SinkSpec
+import me.ahoo.wow.tck.transport.TopicTransportSpec
+import me.ahoo.wow.tck.values.ValueSemanticsSpec
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.File
+import java.lang.reflect.Modifier
+import java.nio.file.Files
+import java.nio.file.Path
 
 /**
  * The kit against a store that holds neither logs nor snapshots, as no backend does on its own: it refuses the log
@@ -96,7 +104,28 @@ class StoreTckSelfTest : StoreTck() {
             .assert().isEqualTo("StoreTckSelfTest > EmptyStore")
     }
 
+    @Test
+    fun `StoreTck should nest every spec of the kit but those about no store`() {
+        val kit = StoreTck::class.java
+        val root = Path.of(kit.protectionDomain.codeSource.location.toURI())
+        val specs = Files.walk(root).use { files ->
+            files.map { root.relativize(it).toString() }.filter { it.endsWith("Spec.class") }.toList()
+        }.map { Class.forName(it.removeSuffix(".class").replace(File.separatorChar, '.'), false, kit.classLoader) }
+            .filter { Modifier.isAbstract(it.modifiers) && !it.isInterface }
+        val nested = kit.declaredClasses.filter { it.isAnnotationPresent(Nested::class.java) }
+        specs.filter { spec -> nested.none { spec.isAssignableFrom(it) } }.assert()
+            .describedAs("Nest the spec in StoreTck, or list it with its reason: $NON_STORE_SPECS")
+            .containsExactlyInAnyOrderElementsOf(NON_STORE_SPECS.keys)
+    }
+
     private companion object {
         const val TYPE = "tck-empty"
+
+        /** Abstract `*Spec` classes in `:tck` that do not test a port of [Store], each with its reason. */
+        val NON_STORE_SPECS: Map<Class<*>, String> = mapOf(
+            SinkSpec::class.java to "a SinkProvider opens a sink, not a store",
+            TopicTransportSpec::class.java to "a TransportProvider opens a transport, not a store",
+            ValueSemanticsSpec::class.java to "it checks a module's value classes, not a port",
+        )
     }
 }
