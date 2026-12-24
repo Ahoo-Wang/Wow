@@ -17,8 +17,8 @@ import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateType
 
 /**
- * What failed in one run of the walks ([AccessWalking.maintain]), by type: a type whose log store is down fails its own
- * part of the run and holds back no other type's, neither its claim nor its walk. The run ends with the first failure
+ * What failed in one run of the walks ([AccessWalking.maintain]), by type: a type whose log store fails ends its own
+ * part of the run and no other type's, neither its claim nor its walk. The run ends with the first failure
  * ([throwFirst]).
  */
 internal class WalkFailures {

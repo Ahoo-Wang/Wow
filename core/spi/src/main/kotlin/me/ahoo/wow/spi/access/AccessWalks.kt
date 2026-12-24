@@ -77,8 +77,8 @@ interface AccessWalks : AccessStamps {
      * call a log records none.
      *
      * A store created during a rolling deployment that changes the type's access schema is, as a rule, walked once the
-     * other version's nodes are gone: a node that saw one serve the type claims the walk recorded so again. What always
-     * walks it is a raised access revision, whose walk is claimed in place of the recorded one.
+     * other version's nodes are gone: a node that saw one serve the type claims the walk recorded so again. An access
+     * revision raised to a number no version has run with always walks it.
      */
     fun serve(schemas: Map<AggregateType, String>)
 }

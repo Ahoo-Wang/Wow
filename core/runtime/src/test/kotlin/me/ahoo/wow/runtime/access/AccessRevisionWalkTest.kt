@@ -23,7 +23,6 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
-import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
@@ -46,9 +45,6 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
         access(department) { it.department?.uppercase() }
         accessRevision(revision)
     }
-
-    /** The clock of a lease store whose memberships expire as the test moves it. */
-    private val clock = TestClock()
 
     private fun node(
         log: InMemoryEventLog,
@@ -116,7 +112,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
     @Test
     fun `two revisions up at once walk nothing, and the walk starts once the earlier revision's last node stopped`(): Unit =
         runBlocking {
-            val leases = InMemoryLeaseStore(clock)
+            val leases = InMemoryLeaseStore()
             val log = walkedAsWritten(leases)
             val earlier = node(log, model, "n-1", leases)
             val later = node(log, upperCased(revision = 2), "n-2", leases)
@@ -130,7 +126,6 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
 
             earlier.stop()
-            clock.advance(options.memberTtl)
             later.maintain()
             log.walk(type)!!.let {
                 it.schema.assert().isEqualTo("department:string;revision=2")
@@ -143,7 +138,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
     fun `a revision raised once more is walked whole from what the log records, the walk before it completed or not`(): Unit =
         runBlocking {
             for (completed in listOf(true, false)) {
-                val leases = InMemoryLeaseStore(clock)
+                val leases = InMemoryLeaseStore()
                 val log = walkedAsWritten(leases)
                 val schema = AccessSchema.of(upperCased(revision = 2))
                 val before = AccessWalk(schema, mapOf(0 to 4L), completed = completed)
@@ -158,7 +153,6 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
                 raised.pending(type).assert().isTrue()
 
                 earlier.stop()
-                clock.advance(options.memberTtl)
                 raised.maintain()
                 raised.pending(type).assert().isFalse()
                 log.walk(type)!!.let {
@@ -176,7 +170,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
     fun `a rollback to the earlier revision walks the history again once the later revision's last node stopped`(): Unit =
         runBlocking {
             val log = walkedAsWritten()
-            val leases = InMemoryLeaseStore(clock)
+            val leases = InMemoryLeaseStore()
             val later = node(log, upperCased(revision = 2), "n-2", leases)
             later.enter(noHeartbeats)
             later.maintain()
@@ -189,7 +183,6 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             history(log, "d-1").assert().containsExactly(access("LEGAL"), access("LEGAL"))
 
             later.stop()
-            clock.advance(options.memberTtl)
             rolledBack.maintain()
             log.walk(type)!!.let {
                 it.schema.assert().isEqualTo("department:string")

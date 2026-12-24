@@ -62,14 +62,14 @@ import kotlin.time.TimeSource
  *   frontiers when it was claimed as its heads ([EventLog.frontier], #8429). A node claims its own schema's when
  *   none is recorded, and in place of another schema's once no node of that one is left (each node is a member of
  *   `<context>#access`, serving `<aggregate>@<schema hash>` for its schema of each type, heartbeated on a timer of its
- *   own from [enter] until [stop] whatever a run takes, and for up to [AccessStampOptions.memberTtl] after it,
- *   [AccessMembership]): a rolling deployment that changes the schema starts the walk once the last node of the old one
- *   is gone, so the walk reaches what that node wrote. A walk of this node's schema, once completed, is not read again
- *   from [AccessStampOptions.memberTtl] after the node's first run on ([unsettled]). A type whose log holds no store
- *   of its history yet ([AccessWalks.holds]) is not claimed, and its store is not created. The step that creates it
- *   records the walk completed for this node's schema, which the node's assembly tells each log ([serve]), since every
- *   stream it then holds was committed with its attributes; a store another writer created (an import, a tool) records
- *   none, and the first run after its first append claims its walk.
+ *   own from [enter] until [stop] whatever a run takes, [AccessMembership]): a rolling deployment that changes the
+ *   schema starts the walk once the last node of the old one stopped, so the walk reaches what that node wrote. A walk
+ *   of this node's schema, once completed, is read again for [AccessStampOptions.memberTtl] from the node's first run
+ *   ([unsettled]), then no more. A type whose log holds no store of its history yet ([AccessWalks.holds]) is not
+ *   claimed, and its store is not created. The step that creates it records the walk completed for this node's schema,
+ *   which the node's assembly tells each log ([serve]), since every stream it then holds was committed with its
+ *   attributes; a store another writer created (an import, a tool) records none, and the first run after its first
+ *   append claims its walk.
  * - **The walk**: the node that holds the type's walk lease (`<group>#access-walk/<aggregate>`) pages its aggregates
  *   ([AccessWalks.aggregates], at most [AccessStampOptions.walkBatch] a page) and stamps each one's whole history with
  *   its current attributes ([stampCurrent]), one aggregate after another, each in statements of its own. After a
@@ -259,20 +259,22 @@ class AccessWalking(
     }
 
     /**
-     * Stops the runs and the membership's heartbeats, and releases the walk leases this node holds. Its membership
-     * expires, however the node stops ([AccessMembership]).
+     * Stops the runs and the membership's heartbeats, releases the walk leases this node holds and leaves its schema
+     * memberships. A stop cut short before it leaves heartbeats no more, so the membership expires.
      */
     suspend fun stop() {
         loop?.cancelAndJoin()
         loop = null
         membership.endHeartbeats()
         schemas.keys.forEach { leases.release(walkGroup(it), 0, node) }
+        membership.leave()
     }
 
     /**
      * One run: claims, then the walks this node leads, for at most an interval; whether one of them is left for this
-     * node to walk on at once, so that its next run comes without waiting an interval. A type whose log store is down
-     * holds back neither the claims nor the walks of the others: the first failure is thrown once they are done.
+     * node to walk on at once, so that its next run comes without waiting an interval. A log store that fails ends the
+     * claims and walks of its own types alone, though one that fails slowly takes time from the others; the first
+     * failure is thrown at the end.
      */
     suspend fun maintain(): Boolean {
         val failures = claims.refresh()
@@ -364,9 +366,8 @@ class AccessWalking(
      * log for `wow.access`, its own index for a Sink): what that does once a retry handled the entries a parking held
      * back ([Subscription.retried][me.ahoo.wow.runtime.subscription.Subscription.retried]). Its checkpoint passed them
      * ([AccessWalkWriters]), so a walk may have stamped [copy] since the retry read them. A commit that comes meanwhile
-     * waits in the aggregate's lane, and is then compared with what this left. An aggregate whose own data fails it, a
-     * history that no longer replays or a stamp the store refuses, is parked for the walk's operator ([skips]), as the
-     * walk parks it: the entries the retry handled need neither.
+     * waits in the aggregate's lane, and is then compared with what this left. An aggregate whose own data fails it (a
+     * history that no longer replays, a stamp the store refuses) is parked as the walk parks it ([skips]).
      */
     internal suspend fun stampRetried(ref: AggregateRef, copy: AccessStamps? = logOf(ref.type) as? AccessStamps) {
         val model = models[ref.type] ?: return
@@ -395,7 +396,7 @@ class AccessWalking(
      */
     suspend fun enter(scope: CoroutineScope) {
         membership.heartbeat()
-        membership.keep(scope, "access walk membership of $context") { claims.look() }
+        membership.keep(scope, "access walk membership of $context")
     }
 
     /**
@@ -552,8 +553,7 @@ class AccessWalking(
         ref: AggregateRef,
         rewrites: AccessSnapshots = snapshots,
         targetStamps: MutableList<AccessStamp>? = null,
-    ): Stamped? =
-        stampCurrent(model, ref, Cause.WALK, skipped = true, rewrites, targetStamps)
+    ): Stamped? = stampCurrent(model, ref, Cause.WALK, skipped = true, rewrites, targetStamps)
 
     /** Runs [work] on [ref], skipped as [skips] says; true when it ran. */
     private suspend fun attempt(ref: AggregateRef, work: suspend () -> Unit): Boolean =

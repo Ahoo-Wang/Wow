@@ -216,7 +216,7 @@ Each aggregate type picks its stores: its log on PostgreSQL or MongoDB, its snap
 
 Both copies come from the log. A snapshot index is rewritten by rebuilding the aggregates' snapshots ([Rebuild and Replay](./replay)). A deleted one is a table removed under its record, which no rebuild writes: raising its generation (`snapshot.generation`, or `query.snapshot.generation` for a query copy) makes it again and fills it from the beginning of the log ([A snapshot table removed under its record](./replay#fill-it-again-raise-its-generation)). An events index is filled again by a new generation of its sink, which starts from the beginning of the log:
 
-1. Wait until `wow.access.walk.pending` reads `1` for none of the aggregates the sink writes. When that cannot wait, stop every node and start them all in step 4 instead of rolling them; if a node of an older access schema ran before that, raise the access revision with it ([Access attributes](./replay#access-attributes)).
+1. Wait until `wow.access.walk.pending` reads `1` for none of the aggregates the sink writes. When that cannot wait, stop every node and start them all in step 4 instead of rolling them; if a node of an older access schema ran beside the walk, raise the access revision with it ([Access attributes](./replay#access-attributes)).
 2. Empty the index: delete its concrete index, `<name>--1`, since Elasticsearch deletes no index through an alias. A replay over documents that are kept can read each aggregate's history again at every write.
 3. Raise the store's sink generation by one: `wow.stores.<name>.sink.generation`, 1 by default.
 4. Roll the nodes.

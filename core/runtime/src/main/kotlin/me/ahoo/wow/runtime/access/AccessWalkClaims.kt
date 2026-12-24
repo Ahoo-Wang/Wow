@@ -58,9 +58,9 @@ internal class AccessWalkClaims(
     private val absent = AbsentTypes()
 
     /**
-     * The types a run or a heartbeat saw a member of another schema serve while this node's schema's walk was recorded,
-     * completed or not, or none was known: [pending] stays true from the crossing until the second walk completes, which
-     * the first run that sees none left claims over the new heads ([refresh], #7462).
+     * The types a run saw a member of another schema serve while this node's schema's walk was recorded, completed or
+     * not, or none was known: [pending] stays true from the crossing until the second walk completes, which the first
+     * run that sees none left claims over the new heads ([refresh], #7462).
      */
     private val crossed = ConcurrentHashMap<AggregateType, Crossing>()
 
@@ -153,14 +153,13 @@ internal class AccessWalkClaims(
     /**
      * Reads the walk of each type, claiming it for this node's schema as the class says; returns what failed, by type.
      *
-     * No node of an older schema is to run once the walk of a newer one has begun. One that does all the same is seen
-     * as a rule, by a run or by a heartbeat meanwhile ([look]): the type stays [pending], and the first run that sees
-     * none left claims the walk again over the log's new heads, also while it is under way. So the walk starts over at
-     * each return, and does not complete while such nodes keep coming.
+     * Once the walk of a newer schema has begun, no node of an older one is to run beside its nodes. One that does all
+     * the same is seen as a rule ([look]): the type stays [pending], and the first run that sees none left claims the
+     * walk again over the log's new heads, also while it is under way, from the start at each return.
      *
      * That rests on what a node of this schema saw and still knows, so it is not sure. What is sure rests on the log's
-     * record alone: once those nodes are gone, a raised access revision, whose nodes claim the walk in place of the one
-     * recorded ([claim]).
+     * record alone: once those nodes are gone, an access revision raised to a number no version has run with, whose
+     * nodes claim the walk in place of the one recorded ([claim]).
      */
     suspend fun refresh(): WalkFailures {
         val failures = WalkFailures()
@@ -186,19 +185,15 @@ internal class AccessWalkClaims(
 
     /**
      * Marks each type that a member of another schema serves now as crossed, unless the walk last read is another
-     * schema's, whose claim waits for its nodes; returns the types so served. A run does it ([refresh]), and each
-     * heartbeat of the membership ([AccessMembership.keep]), so that a node that came and went while one run took long is
-     * seen all the same.
+     * schema's, whose claim waits for its nodes; returns the types so served.
      */
-    suspend fun look(): Set<AggregateType> {
-        // Read before the members: a walk claimed since was claimed once the last member of another schema was gone.
-        val walks = walks()
+    private suspend fun look(): Set<AggregateType> {
         val served = if (schemas.isEmpty()) emptySet() else membership.served()
         val mixed = schemas.filter { (type, schema) ->
             served.any { it.startsWith("${type.name}@") && it != membership.servedOf(type, schema) }
         }
         mixed.forEach { (type, schema) ->
-            val walk = walks[type]
+            val walk = walked[type]
             if (walk == null || walk.schema == schema) {
                 val before = crossed.put(type, Crossing(walk?.heads))
                 if (before == null) {
@@ -208,8 +203,8 @@ internal class AccessWalkClaims(
                 if (walk != null && before?.heads == null) {
                     logger.warn {
                         "A node of another access schema serves $type, whose walk is recorded for this node's " +
-                            "[$schema]. Nodes of the older schema have to stop and stay away; what to do when one " +
-                            "ran after the walk had begun: $PAGE"
+                            "[$schema]. Only nodes of one of the two are to stay; what to do when one of the older " +
+                            "ran after the newer's walk had begun: $PAGE"
                     }
                 }
             }

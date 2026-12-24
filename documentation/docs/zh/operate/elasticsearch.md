@@ -216,7 +216,7 @@ wow:
 
 两种副本都来自日志。快照索引通过重建聚合的快照来重写（[重建与重放](./replay)）。被删除的快照索引是在记录之下被删除的表，任何重建都不向它写入：提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`）会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。事件索引由它的 Sink 的新一代重新填充，新一代从日志开头开始：
 
-1. 等到该 Sink 所写的聚合没有一个的 `wow.access.walk.pending` 为 `1`。等不了时，先停下所有节点，在第 4 步把它们全部启动，不要滚动重启；如果在这之前运行过更旧访问模式的节点，同时提高访问修订号（[访问属性](./replay#access-attributes)）。
+1. 等到该 Sink 所写的聚合没有一个的 `wow.access.walk.pending` 为 `1`。等不了时，先停下所有节点，在第 4 步把它们全部启动，不要滚动重启；如果遍历期间运行过更旧访问模式的节点，同时提高访问修订号（[访问属性](./replay#access-attributes)）。
 2. 清空索引：删除它的具体索引 `<name>--1`，因为 Elasticsearch 不经由别名删除索引。若保留文档就重放，每次写入都可能重新读取聚合的整段历史。
 3. 把存储的 Sink 代数加一：`wow.stores.<name>.sink.generation`，默认 1。
 4. 滚动重启节点。

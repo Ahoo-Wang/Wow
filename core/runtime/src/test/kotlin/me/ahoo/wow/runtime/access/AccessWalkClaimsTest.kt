@@ -81,12 +81,14 @@ class AccessWalkClaimsTest {
         leases.heartbeat(group.service, "n-2", "n-2", 30.seconds, other, "${group.name}#access")
         LoggedEvents.of<AccessWalking>().use { logged ->
             val warnings = { logged.events.count { it.level == Level.WARN } }
-            // A heartbeat looks before the node's first run read a walk.
-            repeat(2) { claims.look().assert().containsExactly(type) }
+            // The runs cannot read the type's walk: it has no log.
+            repeat(2) { claims.refresh() }
+            claims.pending(type).assert().isTrue()
             warnings().assert().isEqualTo(0)
 
             claims.recorded(type, AccessWalk("a", mapOf(0 to 3L), completed = true))
-            repeat(2) { claims.look().assert().containsExactly(type) }
+            repeat(2) { claims.refresh() }
+            claims.pending(type).assert().isTrue()
             warnings().assert().isEqualTo(1)
         }
     }
