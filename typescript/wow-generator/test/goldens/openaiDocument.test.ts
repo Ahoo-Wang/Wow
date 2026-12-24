@@ -29,7 +29,7 @@
  * After an intentional change to the output, accept it with `-u` and list
  * the files that changed in the pull request:
  *
- *   pnpm --filter @ahoo-wang/wow-generator exec vitest run test/openaiGolden.test.ts -u
+ *   pnpm --filter @ahoo-wang/wow-generator exec vitest run test/goldens/openaiDocument.test.ts -u
  */
 
 import { createHash } from 'node:crypto';

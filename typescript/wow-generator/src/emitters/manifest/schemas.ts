@@ -13,13 +13,13 @@
 
 import type { ModuleSet } from '../../emit/moduleBuilder';
 import {
-  isObject,
   type JsonSchema,
   type ManifestContext,
   type ManifestDocument,
   schemaKey,
 } from '../../manifest/document';
 import type { ContextModel } from '../../manifest/model';
+import { SchemaTypes } from '../../manifest/schemaTypes';
 import { compareNames } from '../../naming/order';
 import { addStatement, doc } from './generatedModule';
 
@@ -36,17 +36,37 @@ export function emitContextSchemas(
   modules: ModuleSet,
 ): void {
   const includedAggregates = new Set(context.aggregates.map(a => a.name));
-  const rawAggregates = (rawContext.aggregates ?? []).filter(aggregate =>
-    includedAggregates.has(aggregate.name),
-  );
+  const rawAggregates = (rawContext.aggregates ?? [])
+    .filter(aggregate => includedAggregates.has(aggregate.name))
+    .map(aggregate => ({
+      ...aggregate,
+      commands: (aggregate.commands ?? []).filter(
+        command => command.internal !== true,
+      ),
+    }));
   const allDefs = manifest.$defs ?? {};
-  const reachable = collectReachableDefs(
-    rawAggregates,
-    rawContext.routes ?? [],
-    allDefs,
-  );
+  const types = new SchemaTypes(allDefs);
+  const roots = new Set<string>();
+  const addRoot = (ref: unknown): void => {
+    if (typeof ref === 'string') {
+      const key = schemaKey(ref);
+      if (key !== undefined) roots.add(key);
+    } else if (ref !== undefined && ref !== null) {
+      types.references(ref, roots);
+    }
+  };
+  for (const aggregate of rawAggregates) {
+    addRoot(aggregate.state.schema);
+    for (const command of aggregate.commands) addRoot(command.schema);
+    for (const event of aggregate.events ?? []) addRoot(event.schema);
+  }
+  for (const route of rawContext.routes ?? []) {
+    addRoot(route.request);
+    addRoot(route.response);
+    addRoot(route.parameters);
+  }
   const defs = Object.create(null) as Record<string, JsonSchema>;
-  for (const key of [...reachable].sort(compareNames)) {
+  for (const key of types.closure(roots).sort(compareNames)) {
     const schema = Object.prototype.hasOwnProperty.call(allDefs, key)
       ? allDefs[key]
       : undefined;
@@ -150,67 +170,4 @@ function formatTsLiteral(value: unknown, depth: number): string {
     return `${childIndent}${keyLiteral}: ${formatTsLiteral(v, depth + 1)}`;
   });
   return `{\n${lines.join(',\n')}\n${indent}}`;
-}
-
-function collectReachableDefs(
-  rawAggregates: NonNullable<ManifestContext['aggregates']>,
-  rawRoutes: NonNullable<ManifestContext['routes']>,
-  defs: Readonly<Record<string, JsonSchema>>,
-): Set<string> {
-  const queue: string[] = [];
-  const enqueue = (ref: unknown): void => {
-    if (typeof ref === 'string') {
-      const key = schemaKey(ref);
-      if (key !== undefined) queue.push(key);
-    } else if (ref !== undefined && ref !== null) {
-      collectRefsFromNode(ref, queue);
-    }
-  };
-
-  for (const aggregate of rawAggregates) {
-    enqueue(aggregate.state.schema);
-    for (const command of aggregate.commands ?? []) {
-      enqueue(command.schema);
-    }
-    for (const event of aggregate.events ?? []) {
-      enqueue(event.schema);
-    }
-  }
-  for (const route of rawRoutes) {
-    enqueue(route.request);
-    enqueue(route.response);
-    enqueue(route.parameters);
-  }
-
-  const visited = new Set<string>();
-  while (queue.length > 0) {
-    const key = queue.pop()!;
-    if (visited.has(key)) continue;
-    visited.add(key);
-    const schema = Object.prototype.hasOwnProperty.call(defs, key)
-      ? defs[key]
-      : undefined;
-    if (schema !== undefined) {
-      collectRefsFromNode(schema, queue);
-    }
-  }
-  return visited;
-}
-
-function collectRefsFromNode(node: unknown, out: string[]): void {
-  if (Array.isArray(node)) {
-    for (const item of node) collectRefsFromNode(item, out);
-    return;
-  }
-  if (!isObject(node)) return;
-  const ref = node.$ref;
-  if (typeof ref === 'string') {
-    const key = schemaKey(ref);
-    if (key !== undefined) out.push(key);
-  }
-  for (const value of Object.values(node)) {
-    if (typeof value === 'object' && value !== null) {
-      collectRefsFromNode(value, out);
-    }
-  }
 }
