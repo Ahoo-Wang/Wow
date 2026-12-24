@@ -418,7 +418,7 @@ private fun Changes.compareEvent(
 
         else -> schemaChanges.map {
             when (it.kind) {
-                ChangeKind.ADDITIVE -> unheardField(it, current)
+                ChangeKind.ADDITIVE -> UnheardFields.refused(it, current)
                 ChangeKind.UNREADABLE -> it.copy(
                     description = "${it.description}: its records stored at revision ${baseline.revision} no " +
                         "longer read as written. Raise the event's @Revision, with its @Upgrade from revision " +

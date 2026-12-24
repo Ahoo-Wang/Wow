@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
@@ -33,13 +34,13 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
-import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 
 /**
- * Compatibility checks for `@JsonUnwrapped` (`allOf`) object composition and command-body rollout (#7793).
+ * Compatibility checks for `@JsonUnwrapped` (`allOf`) object composition and command-body rollout (#7793), and for a
+ * field an older node does not hear that it leaves out of an event (#10399).
  */
 class UnwrappedCompatibilityTest {
     data class Home(val street: String, val zip: String, val note: String? = null)
@@ -84,6 +85,12 @@ class UnwrappedCompatibilityTest {
         val sku: String,
         @get:JsonUnwrapped(prefix = "home_") val home: Home,
         val note: String? = null,
+    )
+
+    data class MoveHomeWithCount(
+        val sku: String,
+        @get:JsonUnwrapped(prefix = "home_") val home: Home,
+        val count: Int = 0,
     )
 
     data class MoveHomeWithExtra(
@@ -154,6 +161,45 @@ class UnwrappedCompatibilityTest {
         val byName: Map<String, MoveHomeWithNullable> = emptyMap(),
     )
 
+    @JsonIncludeProperties("sku")
+    data class Listed(val sku: String)
+
+    @JsonIncludeProperties("sku", "note")
+    data class ListedWithNote(val sku: String, val note: String? = null)
+
+    @JsonIncludeProperties("sku", "summary")
+    data class ListedWithComputed(val sku: String) {
+        val summary: String get() = "$sku!"
+    }
+
+    data class ListedAll(val lines: List<Listed>)
+
+    data class ListedAllWithNote(val lines: List<ListedWithNote>)
+
+    @JsonIncludeProperties("sku", "payee")
+    data class ListedWithPayee(val sku: String, val payee: Payee)
+
+    @JsonIncludeProperties("sku", "payee")
+    data class ListedWithPayeeNote(val sku: String, val payee: PayeeWithNote)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(ListedPolyBefore.Card::class, name = "card"))
+    sealed interface ListedPolyBefore {
+        @JsonIncludeProperties("id")
+        data class Card(val id: String) : ListedPolyBefore
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(ListedPolyAfter.Card::class, name = "card"))
+    sealed interface ListedPolyAfter {
+        @JsonIncludeProperties("id", "note")
+        data class Card(val id: String, val note: String? = null) : ListedPolyAfter
+    }
+
+    data class ListedPaidBefore(val payment: ListedPolyBefore)
+
+    data class ListedPaidAfter(val payment: ListedPolyAfter)
+
     data class PolyCommandBefore(val payment: PolyBefore)
 
     data class PolyCommandAfter(val payment: PolyAfter)
@@ -203,6 +249,8 @@ class UnwrappedCompatibilityTest {
     }
 
     companion object {
+        private const val LISTED = "@JsonIncludeProperties"
+
         private const val UNWRAPPED = "field added beside a @JsonUnwrapped member: a node of the earlier release " +
             "whose class is read through its constructor refuses even an unknown null there " +
             "(wow.command.malformed) until every node runs this release; wait for the next major, drop " +
@@ -302,8 +350,8 @@ class UnwrappedCompatibilityTest {
     }
 
     /**
-     * An event's field added at the same revision ([before] to [after]): [unheard] at each path beside an unwrapped
-     * member, where a node of the earlier release leaves it out and cannot tell; [heard] at every other.
+     * An event's field added at the same revision ([before] to [after]): [unheard] at each path where a node of the
+     * earlier release leaves it out and cannot tell, for the class [says] so; [heard] at every other.
      */
     private class AddedField(
         val name: String,
@@ -311,10 +359,10 @@ class UnwrappedCompatibilityTest {
         val after: Class<*>,
         val unheard: List<String> = emptyList(),
         val heard: List<String> = emptyList(),
+        val says: String = "@JsonUnwrapped",
     )
 
-    @TestFactory
-    fun `a field added to an event beside an unwrapped member asks for a new revision`(): List<DynamicTest> = listOf(
+    private val besideAnUnwrappedMember = listOf(
         AddedField("beside it", MoveHome::class.java, MoveHomeWithNullable::class.java, listOf(".note")),
         AddedField("in it", MoveHome::class.java, MoveHomeWithExtra::class.java, listOf(".home_extra")),
         AddedField(
@@ -354,20 +402,67 @@ class UnwrappedCompatibilityTest {
             MoveBareWithOptionalUnwrapped::class.java,
             heard = listOf(".meta_tag"),
         ),
-    ).map { row ->
-        dynamicTest(row.name) {
-            val schema = "$CART.events[Moved].schema"
-            val before = manifestOf(event = row.before)
-            val report = ManifestCompatibility.compare(before, manifestOf(event = row.after))
-            report.changes.map { "${it.kind} ${it.path}" }.assert().containsExactlyInAnyOrderElementsOf(
-                row.unheard.map { "BREAKING $schema$it" } + row.heard.map { "ADDITIVE $schema$it" },
-            )
-            report.breaking.forEach {
-                it.description.assert().contains("@JsonUnwrapped", "Raise the event's @Revision", "from revision 1")
-            }
-            // An older node stops at a revision it does not know, so the way out is no break.
-            ManifestCompatibility.compare(before, manifestOf(event = row.after, revision = 2)).breaking.assert().isEmpty()
+    )
+
+    private val inAClassThatListsItsProperties = listOf(
+        AddedField(
+            "to a list of the properties read",
+            Listed::class.java,
+            ListedWithNote::class.java,
+            listOf(".note"),
+            says = LISTED,
+        ),
+        AddedField(
+            "to such a list in a list's objects",
+            ListedAll::class.java,
+            ListedAllWithNote::class.java,
+            listOf(".lines[].note"),
+            says = LISTED,
+        ),
+        AddedField(
+            "to such a list in the only subtype",
+            ListedPaidBefore::class.java,
+            ListedPaidAfter::class.java,
+            listOf(".payment.note"),
+            says = LISTED,
+        ),
+        AddedField(
+            "in an object such a list names",
+            ListedWithPayee::class.java,
+            ListedWithPayeeNote::class.java,
+            heard = listOf(".payee.note"),
+        ),
+        AddedField(
+            "a computed property to such a list",
+            Listed::class.java,
+            ListedWithComputed::class.java,
+            heard = listOf(".summary"),
+        ),
+        AddedField(
+            "with the first such list",
+            MoveBare::class.java,
+            ListedWithNote::class.java,
+            heard = listOf(".note"),
+        ),
+    )
+
+    @TestFactory
+    fun `a field an older node does not hear that it leaves out of an event asks for a new revision`() =
+        (besideAnUnwrappedMember + inAClassThatListsItsProperties).map { row -> dynamicTest(row.name) { row.check() } }
+
+    private fun AddedField.check() {
+        val schema = "$CART.events[Moved].schema"
+        val baseline = manifestOf(event = before)
+        val report = ManifestCompatibility.compare(baseline, manifestOf(event = after))
+        report.changes.map { "${it.kind} ${it.path}" }.assert().containsExactlyInAnyOrderElementsOf(
+            unheard.map { "BREAKING $schema$it" } + heard.map { "ADDITIVE $schema$it" },
+        )
+        report.breaking.forEach {
+            it.description.assert().contains(says, "Raise the event's @Revision", "from revision 1")
         }
+        // An older node stops at a revision it does not know, so the way out is no break.
+        val raised = manifestOf(event = after, revision = 2)
+        ManifestCompatibility.compare(baseline, raised).breaking.assert().isEmpty()
     }
 
     /** The state's fingerprint is of what it writes, unwrapped members included: such a snapshot is not gone on from. */
@@ -377,6 +472,10 @@ class UnwrappedCompatibilityTest {
         val after = manifestOf(state = MoveHomeWithNullable::class.java)
         ManifestCompatibility.compare(before, after).changes.map { "${it.kind} ${it.path}" }.assert()
             .containsExactly("ADDITIVE $CART.state.note")
+        // Its stored snapshots stay without a value that is never null, which it says there too (#10332).
+        val counted = manifestOf(state = MoveHomeWithCount::class.java)
+        ManifestCompatibility.compare(before, counted).changes.single().toString().assert()
+            .startsWith("ADDITIVE $CART.state.count: optional field added: ").contains("stateRevision = 2")
         listOf(MoveHomeWithNullable::class.java, MoveHomeWithExtra::class.java).forEach {
             StateJson.fingerprint(it).assert().isNotEqualTo(StateJson.fingerprint(MoveHome::class.java))
         }

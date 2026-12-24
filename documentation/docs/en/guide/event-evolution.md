@@ -10,11 +10,9 @@ The log is never rewritten, so an event written today will be read for as long a
 
 ## Changes that need nothing
 
-Adding an optional field with a default is not a new revision: an older record without the field is read with the default. Neither is a change that only adds to what a reader may ignore.
+Adding an optional field with a default is not a new revision: an older record without the field is read with the default. Neither is a change that only adds to what a reader may ignore. A field that an older node leaves out without a word does need one ([What an older node does with a new field](#what-an-older-node-does-with-a-new-field)).
 
 But for a `@Sensitive` value added to an event of an aggregate that publishes a stream: during a rolling upgrade a node of the older code publishes the newer nodes' events too, and sends the value raw, since its schema marks nothing there to mask. So `checkWowManifest` fails such a value added at the same revision, wherever it sits: a marked property, one inside an added object, an array's items or a map's values, a new alternative of a polymorphic type, or a type the event refers to that gained it. Raise the event's revision with its upgrade: an older node does not publish an event of a revision it does not know, it retries and parks the aggregate until a newer node owns it. Recording the break in the baseline instead accepts that the older nodes may publish the value raw until the last of them stops.
-
-A field added beside a `@JsonUnwrapped` member, on the event's class or on a class it holds, needs a new revision too, and `checkWowManifest` fails it at the same one. During a rolling upgrade an older node leaves a field it does not know out of the state it computes. Where the class has such a member and is read through its constructor, as a data class is, Jackson does not tell the node that it left something out, so no node can know that the state lacks the field. Raise the revision with an upgrade that returns the record unchanged: an older node then stops at the event.
 
 Everything else (removing, renaming or retyping a field, a field whose meaning changes, a required field) needs a new revision.
 
@@ -31,6 +29,8 @@ Only a field is told. An older node also reads some values otherwise without a w
 - a new enum constant or subtype that an older class reads as its default (`@JsonEnumDefaultValue`, `defaultImpl`);
 - a new field of a class that takes any field (`@JsonAnySetter`) or lists the ones it reads (`@JsonIncludeProperties`), or that has an `@JsonUnwrapped` member and is read through its constructor, as a data class is;
 - a field the older class has a property for that it does not read: a computed one, or one under `@JsonIgnore` or `@JsonProperty(access = READ_ONLY)`.
+
+`checkWowManifest` fails a field added at the same revision to a class with an `@JsonIncludeProperties` list, or beside an `@JsonUnwrapped` member however its class is read, in the event itself and in every class it holds. It sees neither such a list on the property that holds a class nor the other changes above: there, raise the revision yourself.
 
 Nor is a field told that an upgrade leaves over in a record of an earlier revision, such as the old name of a renamed one. The records are there already, so a new revision of the event does not help: a release that reads such a field again [raises the state's revision](#change-the-state-s-structure), which has the snapshots computed again.
 

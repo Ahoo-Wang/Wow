@@ -130,7 +130,12 @@ internal object JacksonReads {
         property: BeanPropertyDefinition,
         ignored: Set<String>?,
     ): Boolean {
-        val included = config.getDefaultPropertyInclusions(description.beanClass, description.classInfo)?.included
-        return !IgnorePropertiesUtil.shouldIgnore(property.name, ignored, included)
+        return !IgnorePropertiesUtil.shouldIgnore(property.name, ignored, listed(description, config))
     }
+
+    /** The names the `@JsonIncludeProperties` of [description]'s class lists; null for a class without one. */
+    fun listed(
+        description: BeanDescription,
+        config: MapperConfig<*> = WowJson.mapper.deserializationConfig(),
+    ): Set<String>? = config.getDefaultPropertyInclusions(description.beanClass, description.classInfo)?.included
 }

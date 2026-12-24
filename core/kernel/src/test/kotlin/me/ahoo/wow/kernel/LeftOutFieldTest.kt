@@ -18,6 +18,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
@@ -59,6 +60,9 @@ class LeftOutFieldTest {
     data class Untyped(val attributes: Map<String, Any?>)
 
     data class Unwrapping(@get:JsonUnwrapped val price: Money, val by: String)
+
+    @JsonIncludeProperties("price")
+    data class Listing(val price: Int)
 
     class MutableUnwrapping {
         @JsonUnwrapped
@@ -290,12 +294,13 @@ class LeftOutFieldTest {
                 """{"amount":1,"by":"x","tax":1}""",
                 "MutableUnwrapping.tax",
             ),
-            // Jackson asks no one there; the guide says to raise the event's revision instead.
+            // Jackson asks no one in the last two; checkWowManifest asks for a new revision of the event instead.
             row(
                 "beside an unwrapped member of a class read through its constructor",
                 Unwrapping::class.java,
                 """{"amount":1,"currency":"USD","by":"x","tax":1}""",
             ),
+            row("beside the properties a class lists", Listing::class.java, """{"price":1,"tax":1}"""),
         )
     }
 }

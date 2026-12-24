@@ -17,9 +17,7 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.QueryRoutes
-import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.Changes
-import me.ahoo.wow.manifest.tools.ManifestChange
 import me.ahoo.wow.manifest.tools.renamedText
 import me.ahoo.wow.manifest.tools.schema.SensitiveLeaves
 
@@ -53,25 +51,6 @@ internal fun Changes.sensitiveAdded(
                 "an older node does not publish an event of a revision it does not know",
         )
     }
-}
-
-/**
- * [change], an additive one of the event [current] at its baseline's revision: breaking when it is a field added beside
- * a `@JsonUnwrapped` member ([SchemaCompatibility.UNWRAPPED_ADDED], #10399). An older node leaves a field it does not
- * know out of the state it computes, which a newer node may not go on from. Jackson tells of such a field but in an
- * object whose class has an unwrapped member and is read through its constructor, so there nobody knows that the state
- * lacks it. The schema does not say how the class is read, so one read through its setters is asked for the same.
- */
-internal fun unheardField(change: ManifestChange, current: EventManifest): ManifestChange {
-    if (change.description != SchemaCompatibility.UNWRAPPED_ADDED) return change
-    return change.copy(
-        kind = ChangeKind.BREAKING,
-        description = "${change.description}, at revision ${current.revision}: during a rolling upgrade a node of the " +
-            "older code computes the aggregate's state without it, and Jackson does not tell the node that it left the " +
-            "field out, so nothing keeps the newer nodes from going on from that state. Raise the event's @Revision, " +
-            "with an @Upgrade from revision ${current.revision} that returns the record as it is: an older node then " +
-            "stops at the event",
-    )
 }
 
 /**
