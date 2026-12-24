@@ -13,16 +13,20 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.runtime.sink.SinkHistory
 import java.util.concurrent.ConcurrentHashMap
@@ -96,14 +100,15 @@ internal class PartitionRunner(
     private var head = 0L
 
     /**
-     * Starts reading for [workers]: at once, or, with [place], which moves those there that were not told where they
-     * start, once that succeeds. It is made again until it does, and the partition is [failing] from its first failure
-     * on, read for none of them: a source that cannot tell where one starts can hardly be read for the others.
+     * Starts reading for [workers]: at once, or, with [placement]'s partition placer, once that succeeds. Unprepared
+     * [me.ahoo.wow.spi.sink.PreparableSink] workers prepare and place in their own catch-up coroutines so the
+     * partition's other subscriptions go on without waiting.
      */
-    fun start(workers: List<SubscriptionWorker>, place: (suspend () -> Unit)?) {
+    fun start(workers: List<SubscriptionWorker>, placement: PartitionPlacement = PartitionPlacement()) {
         this.workers += workers
+        val place = placement.partition
         if (place == null) {
-            read(workers)
+            read(workers, placement.workers)
             return
         }
         readers.launchWorker("start of partition $partition") {
@@ -111,7 +116,7 @@ internal class PartitionRunner(
                 place()
             }
             tailFailures.succeeded()
-            read(workers)
+            read(workers, placement.workers)
             // Placed once: the partition is read from here on.
             false
         }
@@ -119,14 +124,19 @@ internal class PartitionRunner(
 
     /**
      * Starts the shared tail where the most advanced of [workers] is; the others, and those whose sink is not checked
-     * yet, catch up from their own cursors.
+     * or prepared yet, catch up from their own cursors.
      */
-    private fun read(workers: List<SubscriptionWorker>) {
+    private fun read(
+        workers: List<SubscriptionWorker>,
+        workerPlaces: Map<SubscriptionWorker, suspend () -> Unit> = emptyMap(),
+    ) {
         head = workers.maxOfOrNull { it.cursor } ?: 0L
-        val (current, behind) = workers.partition { it.cursor >= head && uncheckedHistoryOf(it) == null }
+        val (current, behind) = workers.partition {
+            it.cursor >= head && uncheckedHistoryOf(it) == null && !it.subscription.needsPreparation && it !in workerPlaces
+        }
         joined += current
         readers.launch { open() }
-        behind.forEach(::catchUp)
+        behind.forEach { catchUp(it, workerPlaces[it]) }
         readers.launchWorker("shared tail of partition $partition") {
             opened.await()
             retryForever(options.readRetry, { "read the shared tail of partition $partition" }, tailFailures::failed) {
@@ -163,9 +173,9 @@ internal class PartitionRunner(
     }
 
     /** Adds [worker] to a running partition: it joins at once if it is not behind, otherwise it catches up first. */
-    fun attach(worker: SubscriptionWorker) {
+    fun attach(worker: SubscriptionWorker, place: (suspend () -> Unit)? = null) {
         workers += worker
-        catchUp(worker)
+        catchUp(worker, place)
     }
 
     /**
@@ -230,17 +240,23 @@ internal class PartitionRunner(
     private fun trackedWorkers(): List<SubscriptionWorker> =
         workers.filter { it.subscription.externalSink == null }.ifEmpty { workers }
 
-    private fun catchUp(worker: SubscriptionWorker) {
+    private fun catchUp(worker: SubscriptionWorker, place: (suspend () -> Unit)? = null) {
         val failures = ReadFailures()
         catchUpFailures[worker] = failures
+        var placed = place == null
         readers.launchWorker("catch-up of ${worker.subscription.name} in partition $partition") {
             opened.await()
+            prepare(worker)
             // Joins without reading when the worker is not behind.
             retryForever(
                 options.readRetry,
                 { "read partition $partition for ${worker.subscription.name} to catch up" },
                 failures::failed,
             ) {
+                if (!placed) {
+                    place?.invoke()
+                    placed = true
+                }
                 uncheckedHistoryOf(worker)?.check(partition)
                 if (!tryJoin(worker)) {
                     failures.began()
@@ -256,6 +272,35 @@ internal class PartitionRunner(
             // Joined, and perhaps detached again since, catching up anew.
             catchUpFailures.remove(worker, failures)
             false
+        }
+    }
+
+    /**
+     * Prepares [worker]'s [me.ahoo.wow.spi.sink.PreparableSink] before it places its first checkpoint or takes any
+     * entry: failures pause this worker's partition and retry with systemic backoff until preparation succeeds.
+     */
+    private suspend fun prepare(worker: SubscriptionWorker) {
+        val preparation = worker.subscription.externalSink?.preparation ?: return
+        var attempt = 0
+        while (!preparation.done) {
+            try {
+                preparation.ensure()
+            } catch (cancelled: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                attempt++
+                worker.pause.failedPreparation(cancelled)
+                delay(options.systemic.backoff(attempt))
+            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+                if (NodeFatals.isFatal(failure)) {
+                    throw failure
+                }
+                attempt++
+                worker.pause.failedPreparation(failure)
+                delay(options.systemic.backoff(attempt))
+            }
+        }
+        if (attempt > 0) {
+            worker.pause.prepared()
         }
     }
 
@@ -287,6 +332,12 @@ internal class PartitionRunner(
  * partition of an aggregate's log is thousands of entries behind, and waits its turn.
  */
 internal const val SMALL_BACKLOG = 512
+
+/** How a partition's untold workers are placed: non-sink ones together, unprepared sinks individually after prepare. */
+internal class PartitionPlacement(
+    val partition: (suspend () -> Unit)? = null,
+    val workers: Map<SubscriptionWorker, suspend () -> Unit> = emptyMap(),
+)
 
 /** How often a partition holding a catch-up permit looks whether it has caught up. */
 private val CAUGHT_UP_CHECK = 100.milliseconds

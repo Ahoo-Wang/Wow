@@ -28,6 +28,7 @@ import me.ahoo.wow.runtime.subscription.EntryDecoder
 import me.ahoo.wow.runtime.subscription.ExternalSink
 import me.ahoo.wow.runtime.subscription.RunEntry
 import me.ahoo.wow.runtime.subscription.RunHandled
+import me.ahoo.wow.runtime.subscription.SinkPreparation
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -36,6 +37,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.trace
+import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
@@ -139,6 +141,8 @@ internal class SinkSubscription(
         null
     }
 
+    private val externalSink: ExternalSink = ExternalSink(history, (sink as? PreparableSink)?.let(::SinkPreparation))
+
     /** The subscription to register: of [type]'s streams only, every event of them. */
     val subscription: Subscription = if (writes == null) {
         Subscription.sink(
@@ -147,7 +151,7 @@ internal class SinkSubscription(
             startFrom = startFrom,
             decoder = EntryDecoder.stateEvents(reader, decodeEvents = false),
             takesEventless = everyCommit,
-            externalSink = ExternalSink(history),
+            externalSink = externalSink,
             handler = ::write,
         )
     } else {
@@ -160,6 +164,7 @@ internal class SinkSubscription(
             startFrom = startFrom,
             decoder = EntryDecoder.stateEvents(reader, decodeEvents = false),
             takesEventless = everyCommit,
+            externalSink = externalSink,
             runHandler = ::writeRun,
             handler = ::write,
         )

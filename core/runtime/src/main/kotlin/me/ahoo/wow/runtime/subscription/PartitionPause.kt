@@ -203,6 +203,59 @@ internal class PartitionPause(
     }
 
     /**
+     * A [me.ahoo.wow.spi.sink.PreparableSink.prepare] call failed before this partition began taking entries: pauses
+     * the partition as a systemic failure so it shows as paused in health and retries until preparation succeeds
+     * without parking any aggregate.
+     */
+    fun failedPreparation(failure: Throwable) {
+        val now = clock.millis()
+        val reason = "sink preparation failed: ${describe(failure)}"
+        val started = synchronized(this) {
+            val current = pause
+            if (current != null) {
+                current.failed(FailureClass.SYSTEMIC, probing = true, now = now)
+                false
+            } else {
+                pause = Pause(now, reason, failure.javaClass.name)
+                failing.clear()
+                clean = false
+                true
+            }
+        }
+        if (started) {
+            logger.warn(failure) {
+                "Subscription $subscription pauses partition $partition of group ${group.display} on $reason; " +
+                    "it retries until sink preparation succeeds, saving no checkpoint above 0 meanwhile."
+            }
+            observer.observed(ObservedEvent.PartitionPaused(group, subscription, partition, reason))
+        } else {
+            logger.debug(failure) {
+                "Subscription $subscription keeps partition $partition paused: sink preparation failed."
+            }
+        }
+    }
+
+    /** [me.ahoo.wow.spi.sink.PreparableSink.prepare] succeeded: resumes the partition if preparation paused it. */
+    fun prepared() {
+        if (clean) {
+            return
+        }
+        val resumed = synchronized(this) {
+            failing.clear()
+            counting = true
+            clean = true
+            pause.also { pause = null }
+        } ?: return
+        val pausedMillis = clock.millis() - resumed.since
+        logger.info {
+            "Subscription $subscription resumes partition $partition of group ${group.display}, paused ${pausedMillis}ms " +
+                "(${resumed.probes} failed probes), as sink preparation succeeded."
+        }
+        resumed.resumed.complete(Unit)
+        observer.observed(ObservedEvent.PartitionResumed(group, subscription, partition, pausedMillis))
+    }
+
+    /**
      * An attempt for [ref] failed with [failure], of class [kind], as the probe when [probing]: whether the failure is
      * the partition's, so the caller tries again after [admit] and spends nothing. It is when the partition is paused
      * already, unless the pause ran out ([SystemicFailureOptions.maxInferredPause]), and when [failure] pauses it: a

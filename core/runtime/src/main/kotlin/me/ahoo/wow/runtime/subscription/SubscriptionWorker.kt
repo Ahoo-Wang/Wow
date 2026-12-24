@@ -136,7 +136,7 @@ internal class SubscriptionWorker(
     private val actsOnEntries = subscription.kind == FunctionKind.SAGA || subscription.kind == FunctionKind.REACT
 
     /** Whether the partition is paused on a systemic failure, and the gate of each attempt. */
-    private val pause = PartitionPause(group, subscription.name, partition, options.systemic, clock, observer)
+    internal val pause = PartitionPause(group, subscription.name, partition, options.systemic, clock, observer)
 
     /** How many handlings run at once while the downstream pushes back. */
     private val throttle = PartitionThrottle(
