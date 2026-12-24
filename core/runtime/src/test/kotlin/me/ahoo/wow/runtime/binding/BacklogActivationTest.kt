@@ -75,16 +75,13 @@ class BacklogActivationTest {
 
     private val checkpointStore = InMemoryCheckpointStore()
     private val checkpoints = object : CheckpointStore by checkpointStore {
-        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
-            pooled { checkpointStore.load(group, subscription, partition) }
+        override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
+            pooled { checkpointStore.loadCheckpoint(group, subscription, partition) }
 
         override suspend fun list(group: CheckpointGroup): List<Checkpoint> = pooled { checkpointStore.list(group) }
 
         override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> =
             pooled { checkpointStore.list(group, subscription) }
-
-        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) =
-            pooled { checkpointStore.save(group, subscription, partition, position) }
 
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) =
             pooled { checkpointStore.saveAll(group, checkpoints) }

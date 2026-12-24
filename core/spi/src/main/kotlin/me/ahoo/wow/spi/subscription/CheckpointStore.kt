@@ -19,11 +19,9 @@ import me.ahoo.wow.api.annotation.WowSpi
 
 /**
  * The checkpoints of subscriptions (documentation/designs/04-subscriptions.md §1): one per (checkpoint group,
- * subscription, partition), the lowest log sequence up to which every entry of the partition is completed; and the
- * incarnations of a topic the subscriptions of a lease group have read ([recordIncarnation]), which are not
- * checkpoints and are never listed with them.
+ * subscription, partition), the lowest log sequence up to which every entry of the partition is completed.
  *
- * A checkpoint only moves forward: [save] ignores a position lower than the stored one, and saving the stored one
+ * A checkpoint only moves forward: [saveAll] ignores a position lower than the stored one, and saving the stored one
  * again changes nothing. When a source reports Kafka leader epochs ([Checkpoint.leaderEpoch]), the store also fences
  * writes by epoch: a save carrying a lower leader epoch than the stored one is ignored even at a higher position, a
  * save carrying no epoch keeps the stored one, and a higher epoch (or the first epoch) at the same or higher position
@@ -40,22 +38,18 @@ import me.ahoo.wow.api.annotation.WowSpi
  */
 @WowSpi
 interface CheckpointStore {
-    /** The checkpoint of [subscription] in [group] for [partition], or null when it has none yet. */
-    suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long?
-
     /**
      * The checkpoint of [subscription] in [group] for [partition], including its [Checkpoint.leaderEpoch] when
-     * recorded, or null when it has none yet: position and leader epoch in one lookup. No default: a store that
-     * dropped the epoch here would let a start admit an entry of a lower epoch with no sign (#9787); a store
-     * that keeps no epoch answers its position with none, and a wrapper forwards it.
+     * recorded, or null when it has none yet: position and leader epoch in one lookup. A store that dropped the epoch
+     * here would let a start admit an entry of a lower epoch with no sign (#9787); a store that keeps no epoch answers
+     * its position with none, and a wrapper forwards it.
      */
     suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint?
 
     /**
      * Every checkpoint of [group], of each subscription and partition, in no order: the subscriptions of the group
      * that have read its stream. A subscription that starts where its service joins a stream reads it from the
-     * beginning only when no other subscription of the group did. Checkpoints only: an incarnation recorded
-     * ([recordIncarnation]) is none.
+     * beginning only when no other subscription of the group did.
      */
     suspend fun list(group: CheckpointGroup): List<Checkpoint>
 
@@ -68,38 +62,27 @@ interface CheckpointStore {
     suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> =
         list(group).filter { it.subscription == subscription }
 
-    /** Moves the checkpoint to [position] if that is ahead of the stored one; otherwise does nothing. */
-    suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long)
+    /**
+     * Every checkpoint of the lease [group], whatever its incarnation, by the incarnation it is kept under
+     * ([CheckpointGroup.incarnation]), each incarnation's in no order: which incarnations of a topic its subscriptions
+     * have read. Those under none are under the key `''`, never among a named incarnation's; an incarnation without a
+     * checkpoint has no key, and a group without any is answered empty. A backend reads them at once, by the prefix of
+     * its key (service, group).
+     */
+    suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>>
 
     /**
-     * Moves the checkpoint to [position] with [leaderEpoch] (when known) if it moves forward and does not regress
-     * below the stored [Checkpoint.leaderEpoch] ([Checkpoint.advance]); otherwise does nothing. No default: the store
-     * persists [leaderEpoch] and enforces the epoch fence, and a wrapper forwards it (#9787).
+     * Moves each of [checkpoints] in [group] to its position and [Checkpoint.leaderEpoch] when that moves it forward
+     * and does not regress below the stored epoch ([Checkpoint.advance]), and leaves it otherwise: what a subscription
+     * runtime's periodic save stores at once, one per subscription and partition whose checkpoint moved. An empty
+     * list does nothing.
+     *
+     * Each is saved on its own: a failure may leave some saved and others not, which only means those are saved again
+     * later. That holds for checkpoints that exist already: first ones go through [begin], since a set of them stored
+     * half-way makes the others look like late joiners. A backend stores them in as few round trips as it can, and a
+     * wrapper forwards them, their epochs included (#9787).
      */
-    suspend fun save(
-        group: CheckpointGroup,
-        subscription: String,
-        partition: Int,
-        position: Long,
-        leaderEpoch: Int?,
-    )
-
-    /**
-     * [save]s each of [checkpoints] in [group]: what a subscription runtime's periodic save stores at once, one per
-     * subscription and partition whose checkpoint moved. Each is saved as [save] would, on its own: a failure may leave
-     * some saved and others not, which only means those are saved again later. That holds for checkpoints that exist
-     * already: first ones go through [begin], since a set of them stored half-way makes the others look like late
-     * joiners. A backend stores them in as few round trips as it can; this default saves them one by one.
-     */
-    suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
-        checkpoints.forEach {
-            if (it.leaderEpoch == null) {
-                save(group, it.subscription, it.partition, it.position)
-            } else {
-                save(group, it.subscription, it.partition, it.position, it.leaderEpoch)
-            }
-        }
-    }
+    suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>)
 
     /**
      * Stores each of [checkpoints] that has none in [group] yet, all of them or none, and answers the checkpoint that
@@ -113,23 +96,9 @@ interface CheckpointStore {
      *
      * An empty list is answered empty without a call to the store. A subscription and partition named twice is refused
      * with [IllegalArgumentException] before anything is written. A failed call may have stored them all: calling again
-     * answers what stands. No default: one built on [saveAll] would store half a set with no sign; a wrapper forwards
-     * it.
+     * answers what stands. Built on [saveAll] it would store half a set with no sign; a wrapper forwards it.
      */
     suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint>
-
-    /**
-     * Records [incarnation] of a topic as one the subscriptions of [group] have read, [at] epoch milliseconds: once,
-     * the first time standing, so recording it again changes nothing. Their checkpoints in it are those of
-     * `CheckpointGroup(group, incarnation)`.
-     */
-    suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long)
-
-    /**
-     * The incarnations recorded for [group] ([recordIncarnation]), of no other group, in the order they were recorded:
-     * by [RecordedIncarnation.recordedAt], one recorded at the same time ordered by its name.
-     */
-    suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation>
 }
 
 /**
@@ -227,29 +196,5 @@ class Checkpoint @InternalWowApi constructor(
             }
             return ordered
         }
-    }
-}
-
-/**
- * An [incarnation] of a topic recorded for a lease group ([CheckpointStore.recordIncarnation]), first [recordedAt]
- * (epoch milliseconds).
- *
- * Fields may be added: construct one with [of]; the constructor is internal to Wow.
- */
-@WowSpi
-class RecordedIncarnation @InternalWowApi constructor(val incarnation: String, val recordedAt: Long) {
-    override fun equals(other: Any?): Boolean =
-        this === other || other is RecordedIncarnation && incarnation == other.incarnation &&
-            recordedAt == other.recordedAt
-
-    override fun hashCode(): Int = 31 * incarnation.hashCode() + recordedAt.hashCode()
-
-    override fun toString(): String = "RecordedIncarnation(incarnation=$incarnation, recordedAt=$recordedAt)"
-
-    companion object {
-        /** A RecordedIncarnation of the given fields; parameters added later come last, with a default. */
-        @JvmStatic
-        fun of(incarnation: String, recordedAt: Long): RecordedIncarnation =
-            RecordedIncarnation(incarnation, recordedAt)
     }
 }

@@ -264,23 +264,15 @@ class ConcurrentStopsTest {
         @Volatile
         var slowLoads = false
 
-        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? {
+        override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? {
             if (slowLoads) {
                 delay(1.seconds)
             }
-            return inner.load(group, subscription, partition)
+            return inner.loadCheckpoint(group, subscription, partition)
         }
 
-        suspend fun savedOf(subscription: String, partition: Int): Long? = inner.load(
-            testGroup("group"),
-            subscription,
-            partition
-        )
-
-        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
-            saves += Checkpoint.of(subscription, partition, position)
-            inner.save(group, subscription, partition, position)
-        }
+        suspend fun savedOf(subscription: String, partition: Int): Long? =
+            inner.loadCheckpoint(testGroup("group"), subscription, partition)?.position
 
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
             admit(checkpoints)

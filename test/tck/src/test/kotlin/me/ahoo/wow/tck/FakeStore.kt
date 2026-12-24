@@ -49,7 +49,6 @@ import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
-import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -67,7 +66,6 @@ internal class FakeStorage {
     val snapshots = HashMap<AggregateRef, SnapshotRecord>()
     val timers = LinkedHashMap<Pair<AggregateRef, String>, Timer>()
     val checkpoints = LinkedHashMap<CheckpointGroup, MutableMap<Pair<String, Int>, Long>>()
-    val incarnations = LinkedHashMap<LeaseGroup, MutableList<RecordedIncarnation>>()
     val leases = LinkedHashMap<Pair<LeaseGroup, Int>, Lease>()
     val members = ArrayList<Member>()
     val parked = HashMap<Pair<SubscriptionId, AggregateRef>, ParkedAggregate>()
@@ -84,7 +82,6 @@ internal class FakeStorage {
         snapshots.become(other.snapshots)
         timers.become(other.timers)
         checkpoints.become(other.checkpoints)
-        incarnations.become(other.incarnations)
         leases.become(other.leases)
         members.clear()
         members += other.members
@@ -295,12 +292,19 @@ internal class FakeStore(
     override fun openCheckpoints(): Opened<CheckpointStore> = shared(
         StorePort.CHECKPOINTS,
         object : CheckpointStore by unused() {
-            override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
-                storage.checkpoints.getOrPut(group) { LinkedHashMap() }[subscription to partition] = position
+            override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+                val stored = storage.checkpoints.getOrPut(group) { LinkedHashMap() }
+                checkpoints.forEach { stored[it.subscription to it.partition] = it.position }
             }
 
-            override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
-                storage.checkpoints[group]?.get(subscription to partition)
+            override suspend fun loadCheckpoint(
+                group: CheckpointGroup,
+                subscription: String,
+                partition: Int,
+            ): Checkpoint? =
+                storage.checkpoints[group]?.get(subscription to partition)?.let {
+                    Checkpoint.of(subscription, partition, it)
+                }
 
             override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
                 val stored = storage.checkpoints.getOrPut(group) { LinkedHashMap() }
@@ -313,12 +317,12 @@ internal class FakeStore(
             override suspend fun list(group: CheckpointGroup): List<Checkpoint> =
                 storage.checkpoints[group].orEmpty().map { (key, at) -> Checkpoint.of(key.first, key.second, at) }
 
-            override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) {
-                storage.incarnations.getOrPut(group) { ArrayList() } += RecordedIncarnation.of(incarnation, at)
-            }
-
-            override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> =
-                storage.incarnations[group].orEmpty()
+            override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> =
+                storage.checkpoints
+                    .filterKeys { it.group == group }
+                    .mapValues { (_, entries) -> entries.map { (key, at) -> Checkpoint.of(key.first, key.second, at) } }
+                    .filterValues { it.isNotEmpty() }
+                    .mapKeys { (each, _) -> each.incarnation }
         },
     )
 

@@ -40,7 +40,7 @@ import kotlin.time.Duration.Companion.hours
  * for one another subscription has read because of the intake: it starts from the beginning in every partition no
  * subscription of the log has read.
  *
- * - #8610: the incarnation the intake records is no checkpoint.
+ * - #8610: the incarnation the intake reads is no checkpoint, and leaves none among the log subscriptions'.
  * - #8613: the intake's own checkpoints, offsets of its command topic, are kept in its own group (`intake:<context>`),
  *   with a source that tells no incarnation as with one that tells it.
  */
@@ -53,14 +53,14 @@ class IntakeJoinStartTest {
     }
 
     @Test
-    fun `a JOIN subscription starts in partition 0 of a context whose intake recorded its incarnation as in the others`():
+    fun `a JOIN subscription starts in partition 0 of a context whose intake resolved its incarnation as in the others`():
         Unit = runBlocking {
         val appender = Appender(log)
         var n = 0
         while ((0 until PARTITIONS).any { !appender.ends.containsKey(it) }) {
             appender.append("c-${n++}")
         }
-        // The intake resolved its topic's incarnation, and recorded it, in the context's log group.
+        // The intake resolved its topic's incarnation: it keeps nothing of it in the context's log group.
         IntakeIncarnation(told, TOPIC, GROUP, store).resolve().assert().isEqualTo(INCARNATION)
 
         val handled = Handled()
@@ -95,7 +95,7 @@ class IntakeJoinStartTest {
         // The intake's runtime, built with the context's log group, saved its offset in partition 0 of a topic that
         // tells no incarnation.
         val intake = IntakeIncarnation(topics, TOPIC, GROUP, store)
-        intake.checkpoints.save(CheckpointGroup.of(GROUP), CommandIntake.NAME, 0, 1)
+        intake.checkpoints.saveAll(CheckpointGroup.of(GROUP), listOf(Checkpoint.of(CommandIntake.NAME, 0, 1)))
         intake.incarnation.assert().isNull()
 
         val handled = Handled()

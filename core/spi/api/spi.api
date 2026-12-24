@@ -1112,6 +1112,7 @@ public final class me/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded : me
 }
 
 public final class me/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome : java/lang/Enum {
+	public static final field DISCARDED Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
 	public static final field FAILED Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
 	public static final field HIT Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
 	public static final field MISS Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
@@ -1975,15 +1976,11 @@ public final class me/ahoo/wow/spi/subscription/CheckpointGroup$Companion {
 
 public abstract interface class me/ahoo/wow/spi/subscription/CheckpointStore {
 	public abstract fun begin (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun incarnations (Lme/ahoo/wow/spi/subscription/LeaseGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun list (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun list (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun load (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun listByIncarnation (Lme/ahoo/wow/spi/subscription/LeaseGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun loadCheckpoint (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun recordIncarnation (Lme/ahoo/wow/spi/subscription/LeaseGroup;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun save (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;IJLjava/lang/Integer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun save (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;IJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun saveAll (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun saveAll (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/spi/subscription/FailureClass : java/lang/Enum {
@@ -2129,20 +2126,6 @@ public final class me/ahoo/wow/spi/subscription/Member$Companion {
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;)Lme/ahoo/wow/spi/subscription/Member;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/subscription/Member;
 	public static synthetic fun of$default (Lme/ahoo/wow/spi/subscription/Member$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/spi/subscription/Member;
-}
-
-public final class me/ahoo/wow/spi/subscription/RecordedIncarnation {
-	public static final field Companion Lme/ahoo/wow/spi/subscription/RecordedIncarnation$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getIncarnation ()Ljava/lang/String;
-	public final fun getRecordedAt ()J
-	public fun hashCode ()I
-	public static final fun of (Ljava/lang/String;J)Lme/ahoo/wow/spi/subscription/RecordedIncarnation;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/spi/subscription/RecordedIncarnation$Companion {
-	public final fun of (Ljava/lang/String;J)Lme/ahoo/wow/spi/subscription/RecordedIncarnation;
 }
 
 public final class me/ahoo/wow/spi/subscription/SubscriptionId : java/lang/Comparable {

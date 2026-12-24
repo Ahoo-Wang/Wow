@@ -58,7 +58,7 @@ class PostgresFirstCheckpointsTest {
                 answered.assert().containsExactlyInAnyOrderElementsOf(asked)
                 statements.assert().containsExactly("BEGIN")
             }
-            store.save(group, "s", 1, 7, leaderEpoch = 2)
+            store.saveAll(group, listOf(Checkpoint.of("s", 1, 7, leaderEpoch = 2)))
             val both = asked + Checkpoint.of("s", 3, 4)
             statementsOf { store.begin(group, both) }.let { (answered, statements) ->
                 answered.assert().containsExactlyInAnyOrder(
@@ -68,7 +68,8 @@ class PostgresFirstCheckpointsTest {
                 )
                 statements.assert().containsExactly("BEGIN")
             }
-            counted.commits.assert().isEqualTo(commits)
+            // The one commit is the save's: a begin makes none of its own.
+            counted.commits.assert().isEqualTo(commits + 1)
         }
 
     @Test
@@ -79,13 +80,11 @@ class PostgresFirstCheckpointsTest {
         // inserts nor sees it, and answers k = 2 alone.
         PostgresFixture.dataSource.connection.use { other ->
             other.autoCommit = false
-            other.prepareStatement(PostgresCheckpointStore.SAVE).use { save ->
-                PostgresCheckpointStore.bind(save, 1, group)
-                save.setString(4, "s")
-                save.setInt(5, 1)
-                save.setLong(6, 3)
-                save.setInt(7, 5)
-                save.executeUpdate()
+            other.createStatement().use {
+                it.executeUpdate(
+                    "INSERT INTO ${PostgresCheckpointStore.TABLE} VALUES " +
+                        "('${group.group.service}', '${group.group.name}', '${group.incarnation}', 's', 1, 3, 5)",
+                ).assert().isEqualTo(1)
             }
             val beginning = async(Dispatchers.IO) { statementsOf { store.begin(group, asked) } }
             withTimeout(10.seconds) { while (!insertWaiting()) delay(5) }
@@ -178,7 +177,7 @@ class PostgresFirstCheckpointsTest {
             (begins + saves).awaitAll()
         }
         keys.forEach { key ->
-            store.load(group, key.subscription, key.partition).assert().isEqualTo(16L)
+            store.loadCheckpoint(group, key.subscription, key.partition)?.position.assert().isEqualTo(16L)
         }
     }
 }

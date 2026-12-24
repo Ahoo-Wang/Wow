@@ -63,6 +63,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionedSource
@@ -266,10 +267,9 @@ class SourcedNodeTest {
             val runtime = subscriptions.runtime!!
             val group = CheckpointGroup.of(subscriptions.group, INCARNATION)
             runtime.group.assert().isEqualTo(group)
-            // The incarnation is recorded apart from the checkpoints: none is kept under no incarnation.
+            // Its checkpoints are kept under the incarnation alone, none under no incarnation.
             val store = backends.backends(BANK).checkpoints
-            store.list(CheckpointGroup.of(subscriptions.group)).assert().isEmpty()
-            store.incarnations(subscriptions.group).map { it.incarnation }.assert().containsExactly(INCARNATION)
+            store.listByIncarnation(subscriptions.group).keys.assert().containsExactly(INCARNATION)
 
             val names = listOf("Board.onOrder", "Payout.onOrder")
             val view = node.subscriptionsView(NodeSample.EMPTY, maxParked = 10)
@@ -338,8 +338,7 @@ class SourcedNodeTest {
             // As the pre-release kept them, under the topic's lease group with no topic id.
             val store = backends.backends(BANK).checkpoints
             val unnamed = CheckpointGroup.of(subscriptions.group)
-            store.save(unnamed, "Payout.onOrder", 0, 1)
-            store.save(unnamed, "Payout.onOrder", 1, 0)
+            store.saveAll(unnamed, listOf(Checkpoint.of("Payout.onOrder", 0, 1), Checkpoint.of("Payout.onOrder", 1, 0)))
             topics.publish(orderRecord("o-1", 1), topic = TOPIC)
 
             val refusal = assertThrows<UnadoptedCheckpointsException> { node.start() }
@@ -350,11 +349,10 @@ class SourcedNodeTest {
             subscriptions.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.STOPPED)
             seen.assert().isEmpty()
             decided.assert().isEmpty()
-            // The check wrote nothing: no incarnation recorded, no checkpoint under it.
-            store.list(unnamed).map { it.subscription }.distinct()
-                .assert().containsExactly("Payout.onOrder")
-            store.list(CheckpointGroup.of(subscriptions.group, INCARNATION)).assert().isEmpty()
-            store.incarnations(subscriptions.group).assert().isEmpty()
+            // The check wrote nothing: no checkpoint under the incarnation, nor any other.
+            val kept = store.listByIncarnation(subscriptions.group)
+            kept.keys.assert().containsExactly("")
+            kept.getValue("").map { it.subscription }.distinct().assert().containsExactly("Payout.onOrder")
         }
 
     @Test
@@ -371,8 +369,8 @@ class SourcedNodeTest {
             val intake = me.ahoo.wow.spi.subscription.LeaseGroup.of(NODE_SERVICE, "intake:$BANK")
             val store = backends.backends(BANK).checkpoints
             // Kept while the broker told no topic id: the peer saga's under the topic's group, the intake's under its own.
-            store.save(CheckpointGroup.of(topicGroup), "Payout.onOrder", 0, 1)
-            store.save(CheckpointGroup.of(intake), "wow.commands", 0, 0)
+            store.saveAll(CheckpointGroup.of(topicGroup), listOf(Checkpoint.of("Payout.onOrder", 0, 1)))
+            store.saveAll(CheckpointGroup.of(intake), listOf(Checkpoint.of("wow.commands", 0, 0)))
             topics.publish(orderRecord("o-1", 1), topic = TOPIC)
 
             val refusal = assertThrows<UnadoptedCheckpointsException> { node.start() }
@@ -385,13 +383,11 @@ class SourcedNodeTest {
                 .contains("for a topic take service '$NODE_SERVICE' and group 'topic:$TOPIC', and the stamp's")
             seen.assert().isEmpty()
             decided.assert().isEmpty()
-            // The checks wrote nothing: no incarnation recorded, no checkpoint under either incarnation.
-            store.list(CheckpointGroup.of(topicGroup)).map { it.subscription }.assert().containsOnly("Payout.onOrder")
-            store.list(CheckpointGroup.of(intake)).map { it.subscription }.assert().containsOnly("wow.commands")
-            store.incarnations(topicGroup).assert().isEmpty()
-            store.incarnations(intake).assert().isEmpty()
-            store.list(CheckpointGroup.of(topicGroup, INCARNATION)).assert().isEmpty()
-            store.list(CheckpointGroup.of(intake, INCARNATION)).assert().isEmpty()
+            // The checks wrote nothing: no checkpoint under either incarnation, nor any other.
+            store.listByIncarnation(topicGroup).mapValues { (_, kept) -> kept.map { it.subscription }.toSet() }
+                .assert().isEqualTo(mapOf("" to setOf("Payout.onOrder")))
+            store.listByIncarnation(intake).mapValues { (_, kept) -> kept.map { it.subscription }.toSet() }
+                .assert().isEqualTo(mapOf("" to setOf("wow.commands")))
         }
 
     @Test
@@ -409,7 +405,10 @@ class SourcedNodeTest {
             val backends = InMemoryBackends()
             val node = node(topics = SourceTopics(told, PREFIX), backends = backends)
             val subscriptions = node.topicSubscriptions.getValue(TOPIC)
-            backends.backends(BANK).checkpoints.save(CheckpointGroup.of(subscriptions.group), "Payout.onOrder", 0, 1)
+            backends.backends(BANK).checkpoints.saveAll(
+                CheckpointGroup.of(subscriptions.group),
+                listOf(Checkpoint.of("Payout.onOrder", 0, 1)),
+            )
             topics.publish(orderRecord("o-1", 1), topic = TOPIC)
 
             // The node starts, as it does on main with its broker away.

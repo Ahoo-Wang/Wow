@@ -95,7 +95,8 @@ class CachedState(
     /**
      * The names of the fields of its events the state was computed without, since this node's classes do not know them
      * ([LeftOutFields]): a node that knows them computes another state. Fields alone: an unknown constant or subtype
-     * read as its default is not told.
+     * read as its default is not told. Where the state itself holds the enum or the polymorphic type, its fingerprint
+     * differs instead ([EventCodec.stateSchemaFingerprint]).
      */
     val leftOut: Set<String> = emptySet(),
 ) {

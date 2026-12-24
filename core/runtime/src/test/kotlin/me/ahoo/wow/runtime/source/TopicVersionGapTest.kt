@@ -95,7 +95,11 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
     }.offset
 
     private suspend fun checkpoint(id: String): Long? =
-        checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf(id))
+        checkpoints.loadCheckpoint(
+            CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)),
+            BOARD,
+            partitionOf(id)
+        )?.position
 
     @Test
     fun `a version the topic did not deliver should park the aggregate there, the records after it held`(): Unit =

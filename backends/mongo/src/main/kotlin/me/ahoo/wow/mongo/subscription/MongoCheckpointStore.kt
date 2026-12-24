@@ -15,11 +15,11 @@ package me.ahoo.wow.mongo.subscription
 
 import com.mongodb.ErrorCategory
 import com.mongodb.MongoBulkWriteException
-import com.mongodb.MongoException
 import com.mongodb.ReadConcern
 import com.mongodb.ReadPreference
 import com.mongodb.TransactionOptions
 import com.mongodb.WriteConcern
+import com.mongodb.client.ClientSession
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
@@ -38,8 +38,6 @@ import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.MongoTopology
 import me.ahoo.wow.mongo.MongoUniqueKeys
-import me.ahoo.wow.mongo.conditionalUpsert
-import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
@@ -48,7 +46,6 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
-import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import org.bson.Document
 import org.bson.conversions.Bson
 import java.util.concurrent.TimeUnit
@@ -56,33 +53,28 @@ import kotlin.time.Duration
 
 /**
  * The [CheckpointStore] on MongoDB: one document per (service, group, incarnation, subscription, partition) in
- * `wow_checkpoint`, each part of the group a field of its own, keyed by a unique index; and one document per (service,
- * group, incarnation) recorded in `wow_topic_incarnation`, keyed the same way.
+ * `wow_checkpoint`, each part of the group a field of its own, keyed by a unique index.
  *
  * A save is one conditional upsert whose filter admits only a lower stored position, so concurrent saves leave the
- * highest and a lower one changes nothing (see [conditionalUpsert]); under `ddl: none` the first save of a process
- * first makes sure of the key ([MongoUniqueKeys]). First checkpoints alone are written in a transaction ([begin]).
- * Calls run on [dispatcher], virtual threads by default.
+ * highest and a lower one changes nothing ([saveAll]); under `ddl: none` the first save of a process first makes sure
+ * of the key ([MongoUniqueKeys]). First checkpoints alone are written in a transaction ([begin]). Calls run on
+ * [dispatcher], virtual threads by default.
  */
 @InternalWowApi
 class MongoCheckpointStore(
     private val client: MongoClient,
     databaseName: String,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
-    /** How the store's collections and indexes are managed: created when missing by default. */
+    /** How the store's collection and index are managed: created when missing by default. */
     private val ddl: Ddl = Ddl.AUTO,
     /** How long each of its calls may take (`wow.mongo.operation-timeout`, [MongoTimeouts]). */
     operationTimeout: Duration = MongoTimeouts.OPERATION,
 ) : CheckpointStore {
     private val database = MongoDatabases.of(client, databaseName, operationTimeout)
     private val checkpoints: MongoCollection<Document> = database.getCollection(COLLECTION)
-    private val incarnations: MongoCollection<Document> = database.getCollection(INCARNATIONS)
 
     /** The key a save stands on, made sure of before the first save under `ddl: none`. */
     private val keys = MongoUniqueKeys(listOf(CHECKPOINT_INDEX), ddl)
-
-    /** The key a record stands on, made sure of before the first record under `ddl: none`. */
-    private val incarnationKeys = MongoUniqueKeys(listOf(INCARNATION_INDEX), ddl)
 
     /**
      * The transaction of a [begin]: its writes and its answer are a majority's, whatever the client's defaults, a read
@@ -106,16 +98,11 @@ class MongoCheckpointStore(
         MongoTopology.standalone(database.runCommand(Document("hello", 1)))
     }
 
-    /** Claims the collections' format and creates their key indexes when missing. */
+    /** Claims the collection's format and creates its key index when missing. */
     fun createSchema() {
         MongoFormat.claim(database, COLLECTION, FORMAT, ddl)
         MongoFormat.index(checkpoints, CHECKPOINT_INDEX, ddl)
-        MongoFormat.claim(database, INCARNATIONS, FORMAT, ddl)
-        MongoFormat.index(incarnations, INCARNATION_INDEX, ddl)
     }
-
-    override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
-        loadCheckpoint(group, subscription, partition)?.position
 
     override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
         dispatcher.mongo {
@@ -140,34 +127,16 @@ class MongoCheckpointStore(
         }
     }
 
-    override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
-        save(group, subscription, partition, position, null)
-    }
-
-    override suspend fun save(
-        group: CheckpointGroup,
-        subscription: String,
-        partition: Int,
-        position: Long,
-        leaderEpoch: Int?,
-    ) {
-        require(leaderEpoch == null || leaderEpoch >= 0) { "A leader epoch is never negative: $leaderEpoch." }
-        dispatcher.mongo {
-            keys.beforeWrite(checkpoints)
-            val guarded = Filters.and(keyFilter(group, subscription, partition), advanceFilter(position, leaderEpoch))
-            val update = advanceUpdate(position, leaderEpoch)
-            keys.hinted(checkpoints) {
-                conditionalUpsert { upsert ->
-                    checkpoints.updateOne(guarded, update, keyed(upsert))
-                }
-            }
-        }
+    /** One read of the key's prefix (service, group), the key index's leading fields. */
+    override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> = dispatcher.mongo {
+        checkpoints.find(leaseFilter(group)).mapClosing { it.getString(INCARNATION) to checkpointOf(it) }
+            .groupBy({ (incarnation, _) -> incarnation }, { (_, checkpoint) -> checkpoint })
     }
 
     /**
-     * One unordered bulk write of the conditional upserts [save] makes one by one: one round trip. An upsert the key
-     * index refuses (the guard failed on a stored checkpoint, or a concurrent insert won) is written again without
-     * upsert, as [conditionalUpsert] does.
+     * One unordered bulk write of a conditional upsert a checkpoint: one round trip. An upsert the key index refuses
+     * (the guard failed on a stored checkpoint, or a concurrent insert won) is written again without upsert, as
+     * [me.ahoo.wow.mongo.conditionalUpsert] does.
      */
     override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
         if (checkpoints.isEmpty()) {
@@ -205,17 +174,23 @@ class MongoCheckpointStore(
     }
 
     /**
-     * One transaction ([beginning]): an upsert of each checkpoint that sets its fields only when it inserts, so one
-     * that stands is not written, then a read of those that stand. The key is made sure of before it, as a transaction
-     * may not list indexes. It runs behind a mongos as on a replica set: Wow does not shard this collection, so one
-     * shard commits it alone, and each upsert names its whole key.
+     * One transaction ([beginning]): a read of the checkpoints that stand, then one write that inserts the others, and
+     * none when all of them stand. The key is made sure of before it, as a transaction may not list indexes. It runs
+     * behind a mongos as on a replica set: Wow does not shard this collection, so one shard commits it alone, and each
+     * upsert names its whole key.
      *
-     * A key another node stores at the same time fails the transaction as a write conflict, which the driver runs
-     * again, or, once the other one has committed, on the unique key, which runs it again here: the next one sees what
-     * stands.
+     * The write comes last: nothing but the commit may follow it (#11014). A [saveAll] whose insert meets the
+     * transaction's uncommitted one is run again inside the server until the transaction ends; it keeps its write
+     * ticket all the while and heeds no time limit (SERVER-66751, SERVER-103347). Once such saves hold every ticket,
+     * another statement of the transaction would wait for one of them, and they for its end: no write of the whole
+     * server goes on until the operation timeout. A commit needs no ticket.
      *
-     * A standalone mongod, which only development accepts, has no transactions: there the same writes may store some
-     * and fail on others.
+     * A key another node stores after the read fails the write as a write conflict, which the driver runs the
+     * transaction again for, or, once the other one has committed, on the unique key, which runs it again here: the
+     * next one reads what stands.
+     *
+     * A standalone mongod, which only development accepts, has no transactions: there the write comes first and may
+     * store some and fail on others, and the read follows it, as what is read before a write may not stand after it.
      */
     override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
         val first = Checkpoint.inKeyOrder(checkpoints)
@@ -230,18 +205,11 @@ class MongoCheckpointStore(
     }
 
     private fun beginAtOnce(group: CheckpointGroup, first: List<Checkpoint>): List<Checkpoint> {
-        val writes = first.map { firstWrite(group, it) }
         var attempt = 1
         while (true) {
             try {
                 return client.startSession().use { session ->
-                    session.withTransaction(
-                        {
-                            checkpoints.bulkWrite(session, writes, UNORDERED)
-                            standing(checkpoints.find(session, keysFilter(group, first)), first)
-                        },
-                        beginning,
-                    )
+                    session.withTransaction({ beginIn(session, group, first) }, beginning)
                 }
             } catch (failure: MongoBulkWriteException) {
                 if (!failure.isDuplicateKeys() || attempt >= BEGIN_ATTEMPTS) {
@@ -250,6 +218,20 @@ class MongoCheckpointStore(
                 attempt++
             }
         }
+    }
+
+    /**
+     * The statements of [beginAtOnce]'s transaction, whose write is the last of them ([begin]). Both see one snapshot,
+     * so the write inserts each checkpoint the read did not find, as it was asked, or fails.
+     */
+    private fun beginIn(session: ClientSession, group: CheckpointGroup, first: List<Checkpoint>): List<Checkpoint> {
+        val standing = standing(checkpoints.find(session, keysFilter(group, first)), first)
+        val kept = standing.mapTo(HashSet()) { it.subscription to it.partition }
+        val missing = first.filter { (it.subscription to it.partition) !in kept }
+        if (missing.isNotEmpty()) {
+            checkpoints.bulkWrite(session, missing.map { firstWrite(group, it) }, UNORDERED)
+        }
+        return standing + missing
     }
 
     private fun beginEach(group: CheckpointGroup, first: List<Checkpoint>): List<Checkpoint> {
@@ -286,35 +268,6 @@ class MongoCheckpointStore(
     private fun MongoBulkWriteException.isDuplicateKeys(): Boolean = writeConcernError == null &&
         writeErrors.all { ErrorCategory.fromErrorCode(it.code) == ErrorCategory.DUPLICATE_KEY }
 
-    /**
-     * One upsert that sets [at] only when it inserts: a document already there stays as it is, and one a concurrent
-     * record inserted first refuses this insert on the key, which leaves it, the first time, standing.
-     */
-    override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) {
-        dispatcher.mongo {
-            incarnationKeys.beforeWrite(incarnations)
-            try {
-                incarnationKeys.hinted(incarnations) {
-                    incarnations.updateOne(
-                        Filters.and(leaseFilter(group), Filters.eq(INCARNATION, incarnation)),
-                        Updates.setOnInsert(RECORDED_AT, at),
-                        UpdateOptions().upsert(true).hintString(INCARNATION_KEY),
-                    )
-                }
-            } catch (failure: MongoException) {
-                if (!failure.isDuplicateKey()) {
-                    throw failure
-                }
-            }
-        }
-    }
-
-    override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = dispatcher.mongo {
-        incarnations.find(leaseFilter(group)).mapClosing {
-            RecordedIncarnation.of(it.getString(INCARNATION), it.getLong(RECORDED_AT))
-        }.sortedWith(compareBy({ it.recordedAt }, { it.incarnation }))
-    }
-
     /** The checkpoints of [subscription] in [group]: the key's prefix. */
     internal fun subscriptionFilter(group: CheckpointGroup, subscription: String): Bson =
         Filters.and(groupFilter(group), Filters.eq(SUBSCRIPTION, subscription))
@@ -336,8 +289,8 @@ class MongoCheckpointStore(
         stored.getInteger(LEADER_EPOCH),
     )
 
-    /** The documents of [group], checkpoints or incarnations: its service and name. */
-    private fun leaseFilter(group: LeaseGroup): Bson =
+    /** The checkpoints of [group] in every incarnation: its service and name, the key's first. */
+    internal fun leaseFilter(group: LeaseGroup): Bson =
         Filters.and(Filters.eq(SERVICE, group.service), Filters.eq(GROUP, group.name))
 
     /** The checkpoints of [group]: its three fields, the key's first. */
@@ -378,13 +331,9 @@ class MongoCheckpointStore(
     private companion object {
         const val COLLECTION = "wow_checkpoint"
 
-        /** The incarnations of a topic recorded for a lease group ([recordIncarnation]). */
-        const val INCARNATIONS = "wow_topic_incarnation"
-
-        /** The layout version of the collections. */
+        /** The layout version of the collection. */
         const val FORMAT = 1
         const val CHECKPOINT_KEY = "checkpoint_key"
-        const val INCARNATION_KEY = "topic_incarnation_key"
         const val SERVICE = "service"
         const val GROUP = "lease_group"
         const val INCARNATION = "incarnation"
@@ -392,7 +341,6 @@ class MongoCheckpointStore(
         const val PARTITION = "partition"
         const val POSITION = "position"
         const val LEADER_EPOCH = "leader_epoch"
-        const val RECORDED_AT = "recorded_at"
 
         /**
          * The key: one checkpoint a (service, group, incarnation, subscription, partition), so a lower save changes
@@ -401,12 +349,6 @@ class MongoCheckpointStore(
         val CHECKPOINT_INDEX = MongoIndexDefinition(
             Indexes.ascending(SERVICE, GROUP, INCARNATION, SUBSCRIPTION, PARTITION),
             IndexOptions().unique(true).name(CHECKPOINT_KEY),
-        )
-
-        /** The key: one record a (service, group, incarnation), so the first time recorded stands. */
-        val INCARNATION_INDEX = MongoIndexDefinition(
-            Indexes.ascending(SERVICE, GROUP, INCARNATION),
-            IndexOptions().unique(true).name(INCARNATION_KEY),
         )
 
         /** Each checkpoint of a [saveAll] is saved whatever happens to the others. */

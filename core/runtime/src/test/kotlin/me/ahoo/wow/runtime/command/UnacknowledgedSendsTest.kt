@@ -131,19 +131,19 @@ class UnacknowledgedSendsTest {
 
     /** The order saga's checkpoint in the partition of [ref]: the entries it passed there. */
     private suspend fun ServiceNode.sagaCheckpoint(ref: AggregateRef): Long =
-        salesBackends.backends(SALES).checkpoints.load(
+        salesBackends.backends(SALES).checkpoints.loadCheckpoint(
             CheckpointGroup.of(context(SALES).group),
             SAGA,
             Partitioner.partitionOf(ref, PARTITIONS),
-        ) ?: 0L
+        )?.position ?: 0L
 
     /** The stock intake's checkpoint in the partition of [ref]: the commands it passed there. */
     private suspend fun ServiceNode.intakeCheckpoint(ref: AggregateRef): Long =
-        stockBackends.backends(STOCK).checkpoints.load(
+        stockBackends.backends(STOCK).checkpoints.loadCheckpoint(
             CheckpointGroup.of(context(STOCK).group.let { intakeGroup(it.service, it.name) }),
             CommandIntake.NAME,
             Partitioner.partitionOf(ref, PARTITIONS),
-        ) ?: 0L
+        )?.position ?: 0L
 
     @Test
     fun `a saga's command the transport does not acknowledge should hold its entry until it is sent`(): Unit =

@@ -6,7 +6,7 @@
       "name" : "board",
       "state" : {
         "schema" : "#/$defs/shapes.board",
-        "fingerprint" : "c080fe8c0d4b4b09"
+        "fingerprint" : "8f6f5af7e99ca3cf"
       },
       "snapshot" : {
         "enabled" : true

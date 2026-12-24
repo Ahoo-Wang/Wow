@@ -216,7 +216,7 @@ class SubscriptionRetryTest {
             )
             fatals.count.assert().isEqualTo(1)
             // The partition's next owner handles the entry again, from the checkpoint.
-            checkpoints.load(testGroup("group"), "fatal", partition)!!.assert().isLessThan(first)
+            checkpoints.loadCheckpoint(testGroup("group"), "fatal", partition)?.position!!.assert().isLessThan(first)
         }
 
     @Test
@@ -294,7 +294,7 @@ class SubscriptionRetryTest {
 
     private suspend fun reachedEnd(subscription: String): Boolean = setOf(0, 1).all { partition ->
         val end = appender.ends[partition] ?: 0L
-        end == 0L || checkpoints.load(testGroup("group"), subscription, partition) == end
+        end == 0L || checkpoints.loadCheckpoint(testGroup("group"), subscription, partition)?.position == end
     }
 
     @Test

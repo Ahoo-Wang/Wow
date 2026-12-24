@@ -371,13 +371,7 @@ class SubscriptionRuntime internal constructor(
         restart?.cancelAndJoin()
     }
 
-    private fun open(
-        run: Running,
-        partition: Int,
-        starts: Map<String, WorkerStart>,
-        life: String?,
-        reads: Job? = null,
-    ) {
+    private fun open(run: Running, partition: Int, starts: Map<String, WorkerStart>, life: String?, reads: Job? = null) {
         run.restarting.remove(partition)
         // Told by its stop already, unless that was cancelled midway.
         val opened = setOf(partition)
@@ -403,7 +397,11 @@ class SubscriptionRuntime internal constructor(
             subscription.memberNames.forEach { memberToSubscription.remove(it, subscription.name) }
             throw failure
         }
-        run.partitions.values.forEach { part -> part.runner.attach(worker(run, part, starts.getValue(part.partition))) }
+        run.partitions.values.forEach { part ->
+            val start = starts.getValue(part.partition)
+            val attached = worker(run, part, start)
+            part.runner.attach(attached, workerStarts.placing(run, part.partition, attached, start))
+        }
     }
 
     /**

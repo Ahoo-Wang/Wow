@@ -205,7 +205,7 @@ class TopicSubscriptions internal constructor(
     val group: LeaseGroup = topicGroup(service, topic)
 
     /** The topic's incarnations: each one's checkpoint group, and the guard of its reads. */
-    private val incarnations = TopicIncarnations(topic, group, checkpoints, clock = clock)
+    private val incarnations = TopicIncarnations(topic, group, checkpoints)
 
     val subscriptions: List<Subscription> = subscriptions.toList()
 
@@ -370,7 +370,6 @@ class TopicSubscriptions internal constructor(
      * checkpoints are its own group's ([TopicIncarnations.groupOf]) and whose reads are guarded against another one.
      */
     private suspend fun joinOver(partitions: Int, incarnation: String?): Running {
-        incarnations.record(incarnation)
         val earlierReaders = incarnations.earlierReaders(incarnation)
         val runtime = SubscriptionRuntime(
             incarnations.groupOf(incarnation),

@@ -309,7 +309,7 @@ class KernelSnapshotTest {
         val failing = Kernel(log, codec, snapshots = down, observer = observer)
         failing.execute(cartModel, Command("c-down", "r-down", ref, AddItem("apple", 10))).cart()
         // A state consumer reads the store as the kernel's cache-miss load does.
-        val tolerant = failing.tolerant(down)
+        val tolerant = failing.tolerant(down) { cartModel }
         tolerant.load(ref).assert().isNull()
         tolerant.load(ref).assert().isNull()
         fallbacks.map { Triple(it.context, it.capability, it.reason) }.assert().containsExactly(
@@ -328,7 +328,7 @@ class KernelSnapshotTest {
             override suspend fun load(ref: AggregateRef): SnapshotRecord? =
                 if (down) throw IllegalStateException("store down") else null
         }
-        val tolerant = Kernel(log, codec).tolerant(store)
+        val tolerant = Kernel(log, codec).tolerant(store) { cartModel }
         val logged = loggedLoads {
             // One outage: three failures, one warning.
             repeat(3) { tolerant.load(ref).assert().isNull() }

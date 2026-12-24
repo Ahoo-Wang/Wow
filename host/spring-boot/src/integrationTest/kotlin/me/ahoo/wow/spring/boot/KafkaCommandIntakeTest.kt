@@ -74,7 +74,6 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
-import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import me.ahoo.wow.tck.containers.WowContainers
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
@@ -411,29 +410,17 @@ class KafkaCommandIntakeTest {
 
     /** A checkpoint store that never saves: the node crashes before each save. */
     private object DroppedCheckpoints : CheckpointStore {
-        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? = null
-
         override suspend fun list(group: CheckpointGroup): List<Checkpoint> = emptyList()
 
         override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
             null
 
-        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) = Unit
+        override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> = emptyMap()
 
-        override suspend fun save(
-            group: CheckpointGroup,
-            subscription: String,
-            partition: Int,
-            position: Long,
-            leaderEpoch: Int?,
-        ) = Unit
+        override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) = Unit
 
         override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> =
             checkpoints
-
-        override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) = Unit
-
-        override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = emptyList()
     }
 
     /** Each context's stores in memory, opened once. */

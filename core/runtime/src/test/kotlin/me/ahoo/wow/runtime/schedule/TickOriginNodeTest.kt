@@ -39,6 +39,7 @@ import me.ahoo.wow.runtime.timer.TimerOptions
 import me.ahoo.wow.runtime.timer.orderModel
 import me.ahoo.wow.runtime.timer.shopManifest
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -241,11 +242,9 @@ class TickOriginNodeTest {
         // the historical tick committed at T0 is now delivered as REPLAYED and stale.
         nowMillis.addAndGet(10.minutes.inWholeMilliseconds)
         val partition = Partitioner.partitionOf(ref, backends.backends(SHOP).log.partitions)
-        backends.backends(SHOP).checkpoints.save(
+        backends.backends(SHOP).checkpoints.saveAll(
             CheckpointGroup.of(LeaseGroup.of(SHOP_SERVICE, SHOP)),
-            "Jobs.onReplay",
-            partition,
-            0L,
+            listOf(Checkpoint.of("Jobs.onReplay", partition, 0L)),
         )
         val replayHandler = ProcessorBinding.schedule("Jobs", "onReplay", job) { tick, _ ->
             seen += tick

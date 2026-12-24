@@ -149,7 +149,6 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.subscription.CheckpointStore` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.CheckpointGroup` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.Checkpoint` | class | `wow-spi` |
-| `me.ahoo.wow.spi.subscription.RecordedIncarnation` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.FailureClass` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.FailureClassifier` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.FailureDescriber` | interface | `wow-spi` |

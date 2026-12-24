@@ -143,11 +143,11 @@ abstract class CommandIntakeFixtures {
         Command(id, "r-$id", ITEM.ref(TENANT, item), Reserve(quantity)).also { sender.send(it) }
 
     protected suspend fun checkpoint(node: ServiceNode, ref: AggregateRef): Long =
-        stockBackends.backends(STOCK).checkpoints.load(
+        stockBackends.backends(STOCK).checkpoints.loadCheckpoint(
             CheckpointGroup.of(node.context(STOCK).group.let { intakeGroup(it.service, it.name) }),
             CommandIntake.NAME,
             Partitioner.partitionOf(ref, PARTITIONS),
-        ) ?: 0L
+        )?.position ?: 0L
 
     protected companion object {
         const val PARTITIONS = 4
@@ -173,7 +173,7 @@ internal suspend fun receiptsRead(
 ) {
     val group = CheckpointGroup.of(topicGroup(service, topic))
     eventually {
-        topics.partitions(topic).sumOf { checkpoints.load(group, Receipts.nameOf(context), it) ?: 0L } ==
+        topics.partitions(topic).sumOf { checkpoints.loadCheckpoint(group, Receipts.nameOf(context), it)?.position ?: 0L } ==
             topics.messages(topic).size.toLong()
     }
 }

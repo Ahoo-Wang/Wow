@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -205,12 +206,12 @@ class SubscriptionHoldTest {
         val gate = CompletableDeferred<Unit>()
         val loading = AtomicBoolean()
 
-        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? {
+        override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? {
             if (partition == 0) {
                 loading.set(true)
                 gate.await()
             }
-            return recorded.load(group, subscription, partition)
+            return recorded.loadCheckpoint(group, subscription, partition)
         }
     }
 

@@ -152,11 +152,11 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
     private suspend fun logCheckpoints(group: CheckpointGroup): List<Checkpoint> =
         stockBackends.backends(STOCK).checkpoints.list(group).filter { it.subscription != CommandIntake.NAME }
 
-    private suspend fun checkpointIn(group: CheckpointGroup): Long = stockBackends.backends(STOCK).checkpoints.load(
+    private suspend fun checkpointIn(group: CheckpointGroup): Long = stockBackends.backends(STOCK).checkpoints.loadCheckpoint(
         group,
         CommandIntake.NAME,
         Partitioner.partitionOf(ITEM.ref(TENANT, "i-1"), PARTITIONS),
-    ) ?: 0L
+    )?.position ?: 0L
 
     /** A stock node whose intake reads [commands], its receipts on the fixture's topics. */
     private fun reading(name: String): ServiceNode = ServiceNode(

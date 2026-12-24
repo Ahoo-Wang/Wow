@@ -264,11 +264,11 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
     }
 
     private suspend fun checkpointOf(partition: Int): Long =
-        stockBackends.backends(STOCK).checkpoints.load(
+        stockBackends.backends(STOCK).checkpoints.loadCheckpoint(
             CheckpointGroup.of(nodes.single().context(STOCK).group.let { intakeGroup(it.service, it.name) }),
             CommandIntake.NAME,
             partition,
-        ) ?: 0L
+        )?.position ?: 0L
 
     private fun receiptIds(): List<String> =
         topics.messages(RECEIPTS).map { CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value)).commandId }

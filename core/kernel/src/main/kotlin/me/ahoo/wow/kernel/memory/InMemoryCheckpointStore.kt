@@ -18,13 +18,11 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
-import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A [CheckpointStore] in memory, for tests and samples: per group, the checkpoints of each subscription by partition,
- * so a subscription's are read by the prefix of the key, as the backends read theirs; and the incarnations recorded of
- * each lease group, apart from them.
+ * so a subscription's are read by the prefix of the key, as the backends read theirs.
  *
  * A group's checkpoints are read and written under the group's own monitor, so a [begin] is stored whole or not at all
  * for every reader too; groups never wait for one another.
@@ -32,10 +30,6 @@ import java.util.concurrent.ConcurrentHashMap
 @InternalWowApi
 class InMemoryCheckpointStore : CheckpointStore {
     private val groups = ConcurrentHashMap<CheckpointGroup, GroupCheckpoints>()
-    private val incarnations = ConcurrentHashMap<LeaseGroup, ConcurrentHashMap<String, Long>>()
-
-    override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
-        loadCheckpoint(group, subscription, partition)?.position
 
     override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
         groups[group]?.load(subscription, partition)
@@ -45,34 +39,23 @@ class InMemoryCheckpointStore : CheckpointStore {
     override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> =
         groups[group]?.list(subscription).orEmpty()
 
-    override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
-        save(group, subscription, partition, position, null)
-    }
+    override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> = groups
+        .filterKeys { it.group == group }
+        .map { (each, kept) -> each.incarnation to kept.list() }
+        .toMap()
 
-    override suspend fun save(
-        group: CheckpointGroup,
-        subscription: String,
-        partition: Int,
-        position: Long,
-        leaderEpoch: Int?,
-    ) {
-        of(group).save(Checkpoint.of(subscription, partition, position, leaderEpoch))
+    override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+        if (checkpoints.isEmpty()) return
+        groups.compute(group) { _, kept -> (kept ?: GroupCheckpoints()).also { it.save(checkpoints) } }
     }
 
     override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
         val first = Checkpoint.inKeyOrder(checkpoints)
-        return if (first.isEmpty()) emptyList() else of(group).begin(first)
+        if (first.isEmpty()) return emptyList()
+        var standing: List<Checkpoint> = emptyList()
+        groups.compute(group) { _, kept -> (kept ?: GroupCheckpoints()).also { standing = it.begin(first) } }
+        return standing
     }
-
-    override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) {
-        incarnations.computeIfAbsent(group) { ConcurrentHashMap() }.putIfAbsent(incarnation, at)
-    }
-
-    override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = incarnations[group].orEmpty()
-        .map { (incarnation, at) -> RecordedIncarnation.of(incarnation, at) }
-        .sortedWith(compareBy({ it.recordedAt }, { it.incarnation }))
-
-    private fun of(group: CheckpointGroup): GroupCheckpoints = groups.computeIfAbsent(group) { GroupCheckpoints() }
 
     /** One group's checkpoints, by subscription, then partition; its monitor guards them. */
     private class GroupCheckpoints {
@@ -88,7 +71,7 @@ class InMemoryCheckpointStore : CheckpointStore {
         fun list(subscription: String): List<Checkpoint> = stored[subscription]?.values?.toList().orEmpty()
 
         @Synchronized
-        fun save(next: Checkpoint) {
+        fun save(checkpoints: List<Checkpoint>) = checkpoints.forEach { next ->
             val partitions = stored.getOrPut(next.subscription) { HashMap() }
             Checkpoint.advance(partitions[next.partition], next)?.let { partitions[next.partition] = it }
         }

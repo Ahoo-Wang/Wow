@@ -34,7 +34,9 @@ class TopicRetiredOnlyTest : TopicSubscriptionsFixtures() {
             val retired = orderRecord("o-1", 2).copyWith(events = emptyList())
             topics.publish(orderRecord("o-1", 1), retired, orderRecord("o-1", 3))
             eventually { handled.versionsOf("o-1") == listOf(1, 3) }
-            eventually { checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partition) == 3L }
+            eventually {
+                checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partition)?.position == 3L
+            }
             ledger.parked(BOARD_ID, order("o-1")).assert().isNull()
             undecodable.assert().isEmpty()
         }

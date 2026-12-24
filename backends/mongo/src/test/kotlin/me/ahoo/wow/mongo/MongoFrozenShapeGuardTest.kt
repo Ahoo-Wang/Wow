@@ -13,11 +13,15 @@
 
 package me.ahoo.wow.mongo
 
+import com.mongodb.bulk.BulkWriteResult
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
+import com.mongodb.client.model.BulkWriteOptions
 import com.mongodb.client.model.FindOneAndUpdateOptions
+import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
+import com.mongodb.client.model.WriteModel
 import com.mongodb.client.result.InsertOneResult
 import com.mongodb.client.result.UpdateResult
 import io.mockk.every
@@ -73,6 +77,7 @@ import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -98,12 +103,11 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Golden fail-on-change guard for every frozen MongoDB storage shape (#8631):
  * - Collection naming, `shard_key` name, and every index definition (key lists, unique/sparse flags, partial filters)
- *   across log, claims, snapshots, timers, reservations, checkpoints, incarnations, leases, members, and failure ledger.
+ *   across log, claims, snapshots, timers, reservations, checkpoints, leases, members, and failure ledger.
  * - Extended JSON (BSON-typed) write-side documents for the log's partition counters (created at sequence 0, then with
  *   the block a reservation adds, `{node, from, to, collections}`), log streams, void documents, creation claims
  *   (`_id {t, r}`), `access_walk`, snapshots (with `stale_version`, `state_revision`, `schedules`, `access_null`),
- *   snapshot registry, timers, reservations, checkpoints, topic incarnations, leases, lease members, and failure ledger
- *   entries.
+ *   snapshot registry, timers, reservations, checkpoints, leases, lease members, and failure ledger entries.
  *
  * Run with `-Dwow-test.snapshot.update=true` to intentionally rewrite the golden files after a deliberate format change.
  */
@@ -118,6 +122,7 @@ class MongoFrozenShapeGuardTest {
             captureShardIndex { client, db, col -> MongoShards.shardReservations(client, db, col) },
         )
         val checkpointIndexes = captureCheckpointIndexes()
+        checkpointIndexes.keys.assert().containsExactly("wow_checkpoint")
         val leaseIndexes = captureLeaseIndexes()
         val ledgerIndexes = captureLedgerIndexes()
 
@@ -144,7 +149,6 @@ class MongoFrozenShapeGuardTest {
                 "timers" to timerIndexes,
                 "reservations" to reservationIndexes,
                 "checkpoints" to checkpointIndexes["wow_checkpoint"],
-                "topic_incarnations" to checkpointIndexes["wow_topic_incarnation"],
                 "leases" to leaseIndexes["wow_lease"],
                 "lease_members" to leaseIndexes["wow_lease_member"],
                 "failure_ledger" to ledgerIndexes,
@@ -175,7 +179,7 @@ class MongoFrozenShapeGuardTest {
             "snapshot" to captureSnapshotDocuments(),
             "timer" to captureTimerWrite(),
             "reservation" to captureReservationWrite(),
-            "checkpoint_and_incarnation" to captureCheckpointWrites(),
+            "checkpoint" to captureCheckpointWrites(),
             "lease_and_member" to captureLeaseWrites(),
             "failure_ledger" to captureLedgerWrite(),
         )
@@ -518,51 +522,32 @@ class MongoFrozenShapeGuardTest {
     }
 
     private fun captureCheckpointWrites(): Map<String, Any?> {
-        val checkpointCaptures = mutableListOf<Pair<Bson, Bson>>()
-        val incarnationCaptures = mutableListOf<Pair<Bson, Bson>>()
-        val cpCol = checkpointCollectionMock(
-            indexName = "checkpoint_key",
-            keys = Document("service", 1).append("lease_group", 1).append("incarnation", 1)
-                .append("subscription", 1).append("partition", 1),
-            captures = checkpointCaptures,
-        )
-        val incCol = checkpointCollectionMock(
-            indexName = "topic_incarnation_key",
-            keys = Document("service", 1).append("lease_group", 1).append("incarnation", 1),
-            captures = incarnationCaptures,
-        )
-        val (client, _) = mockClientWithCollections(
-            mapOf("wow_checkpoint" to cpCol, "wow_topic_incarnation" to incCol),
-        )
+        val captured = mutableListOf<UpdateOneModel<Document>>()
+        val keys = Document("service", 1).append("lease_group", 1).append("incarnation", 1)
+            .append("subscription", 1).append("partition", 1)
+        val collection = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { listIndexes() } returns listIndexesOf(
+                listOf(Document("name", "checkpoint_key").append("unique", true).append("key", keys)),
+            )
+            every { bulkWrite(any<List<WriteModel<Document>>>(), any<BulkWriteOptions>()) } answers {
+                captured += firstArg<List<UpdateOneModel<Document>>>()
+                BulkWriteResult.unacknowledged()
+            }
+        }
+        val (client, _) = mockClientWithCollections(mapOf("wow_checkpoint" to collection))
         val store = MongoCheckpointStore(client, DB, dispatcher = Dispatchers.Unconfined, ddl = Ddl.NONE)
-        val leaseGroup = LeaseGroup("shop-service", "shop.log")
+        val group = CheckpointGroup(LeaseGroup("shop-service", "shop.log"), "inc-1")
         runBlocking {
-            store.save(CheckpointGroup(leaseGroup, "inc-1"), "shop.projector", 2, 42L)
-            store.save(CheckpointGroup(leaseGroup, "inc-1"), "shop.projector", 2, 43L, leaderEpoch = 7)
-            store.recordIncarnation(leaseGroup, "inc-1", 1_760_950_800_000L)
+            store.saveAll(group, listOf(Checkpoint.of("shop.projector", 2, 42L)))
+            store.saveAll(group, listOf(Checkpoint.of("shop.projector", 2, 43L, leaderEpoch = 7)))
         }
+        val (save, epochSave) = captured
         return linkedMapOf(
-            "checkpoint_filter" to extendedJson(checkpointCaptures[0].first),
-            "checkpoint_update" to extendedJson(checkpointCaptures[0].second),
-            "checkpoint_epoch_filter" to extendedJson(checkpointCaptures[1].first),
-            "checkpoint_epoch_update" to extendedJson(checkpointCaptures[1].second),
-            "incarnation_filter" to extendedJson(incarnationCaptures[0].first),
-            "incarnation_update" to extendedJson(incarnationCaptures[0].second),
+            "checkpoint_filter" to extendedJson(save.filter),
+            "checkpoint_update" to extendedJson(checkNotNull(save.update)),
+            "checkpoint_epoch_filter" to extendedJson(epochSave.filter),
+            "checkpoint_epoch_update" to extendedJson(checkNotNull(epochSave.update)),
         )
-    }
-
-    private fun checkpointCollectionMock(
-        indexName: String,
-        keys: Document,
-        captures: MutableList<Pair<Bson, Bson>>,
-    ): MongoCollection<Document> = mockk(relaxed = true) {
-        every { listIndexes() } returns listIndexesOf(
-            listOf(Document("name", indexName).append("unique", true).append("key", keys)),
-        )
-        every { updateOne(any<Bson>(), any<Bson>(), any<UpdateOptions>()) } answers {
-            captures += firstArg<Bson>() to secondArg<Bson>()
-            UpdateResult.acknowledged(1L, 1L, null)
-        }
     }
 
     private fun captureLeaseWrites(): Map<String, Any?> {

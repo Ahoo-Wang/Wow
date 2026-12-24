@@ -35,6 +35,7 @@ import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -216,8 +217,7 @@ class LateSharedMemberTakeoverTest {
         runBlocking {
             val refs = appendOrders()
             // onA and onB already share the subscription, which read the partition to its end; onC stood alone at 2.
-            checkpoints.save(group, SHARED, 0, 5L)
-            checkpoints.save(group, ON_C, 0, 2L)
+            checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 5L), Checkpoint.of(ON_C, 0, 2L)))
             ledger.park(parking(onCId, refs[1]))
             log.append(orderStream(refs[1], 2))
 
@@ -236,8 +236,7 @@ class LateSharedMemberTakeoverTest {
         runBlocking {
             val refs = appendOrders()
             // onA and onB stand alone at 1 and at 3, and onA holds o-1; both move into a new shared subscription.
-            checkpoints.save(group, ON_A, 0, 1L)
-            checkpoints.save(group, ON_B, 0, 3L)
+            checkpoints.saveAll(group, listOf(Checkpoint.of(ON_A, 0, 1L), Checkpoint.of(ON_B, 0, 3L)))
             ledger.park(parking(onAId, refs[0]))
 
             val runtime = runtime(listOf(ON_A, ON_B), mapOf(sharedId to SubscriptionStart.End))
@@ -245,7 +244,7 @@ class LateSharedMemberTakeoverTest {
 
             ledger.parked(sharedId, refs[0])?.fromVersion.assert().isEqualTo(1)
             ledger.parked(onAId, refs[0]).assert().isNull()
-            checkpoints.load(group, SHARED, 0).assert().isEqualTo(5L)
+            checkpoints.loadCheckpoint(group, SHARED, 0)?.position.assert().isEqualTo(5L)
         }
 
     @Test
@@ -253,9 +252,9 @@ class LateSharedMemberTakeoverTest {
         runBlocking {
             val refs = appendOrders()
             // onC stands alone at 5 and moves in: the shared subscription's first start takes it over there.
-            checkpoints.save(group, ON_C, 0, 5L)
+            checkpoints.saveAll(group, listOf(Checkpoint.of(ON_C, 0, 5L)))
             runtime().apply { start(setOf(0)) }.stop()
-            checkpoints.load(group, SHARED, 0).assert().isEqualTo(5L)
+            checkpoints.loadCheckpoint(group, SHARED, 0)?.position.assert().isEqualTo(5L)
 
             // Meanwhile a node of the release before, which still runs onC alone, parks o-2 under onC's name.
             ledger.park(parking(onCId, refs[1]))
@@ -272,7 +271,7 @@ class LateSharedMemberTakeoverTest {
     @Test
     fun `an entry parked under the member name while the partition runs is taken by a scan`(): Unit = runBlocking {
         val refs = appendOrders()
-        checkpoints.save(group, SHARED, 0, 5L)
+        checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 5L)))
         val runtime = runtime()
         runtime.start(setOf(0))
 
@@ -290,8 +289,7 @@ class LateSharedMemberTakeoverTest {
     @Test
     fun `an adopted entry is retried under the shared name, its later commit after it`(): Unit = runBlocking {
         val refs = appendOrders()
-        checkpoints.save(group, SHARED, 0, 5L)
-        checkpoints.save(group, ON_C, 0, 2L)
+        checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 5L), Checkpoint.of(ON_C, 0, 2L)))
         ledger.park(parking(onCId, refs[1]))
         log.append(orderStream(refs[1], 2))
         val runtime = runtime()
@@ -310,7 +308,7 @@ class LateSharedMemberTakeoverTest {
         runBlocking {
             val refs = appendOrders()
             log.append(orderStream(refs[1], 2))
-            checkpoints.save(group, SHARED, 0, 6L)
+            checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 6L)))
             ledger.park(parking(sharedId, refs[1], fromVersion = 2))
             ledger.park(parking(onCId, refs[1], fromVersion = 1))
 
@@ -324,7 +322,7 @@ class LateSharedMemberTakeoverTest {
     fun `an adoption a crash cut between its park and its resolve converges on one entry at the next start`(): Unit =
         runBlocking {
             val refs = appendOrders()
-            checkpoints.save(group, SHARED, 0, 5L)
+            checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 5L)))
             // The park under the shared name was written; the resolve under onC's was not.
             ledger.park(parking(sharedId, refs[1]))
             ledger.park(parking(onCId, refs[1]))
@@ -340,7 +338,7 @@ class LateSharedMemberTakeoverTest {
         runBlocking {
             val refs = appendOrders()
             log.append(orderStream(refs[1], 2))
-            checkpoints.save(group, SHARED, 0, 6L)
+            checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 6L)))
             // The shared subscription parked o-2 from its second version (position 6); its retry is due.
             ledger.park(dueParking(sharedId, refs[1], fromVersion = 2))
             holdAt.set(6L)
@@ -367,7 +365,7 @@ class LateSharedMemberTakeoverTest {
         runBlocking {
             val refs = appendOrders()
             log.append(orderStream(refs[1], 2))
-            checkpoints.save(group, SHARED, 0, 6L)
+            checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 6L)))
             // The shared subscription parked o-2 from its second version (position 6); its retry is due.
             ledger.park(dueParking(sharedId, refs[1], fromVersion = 2))
             holdAt.set(6L)
@@ -392,7 +390,7 @@ class LateSharedMemberTakeoverTest {
         runBlocking {
             val refs = appendOrders()
             log.append(orderStream(refs[1], 2))
-            checkpoints.save(group, SHARED, 0, 6L)
+            checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 6L)))
             // onC parked o-2 from its second version. While the start takes it, a node of the release before parks o-2
             // under onC's name from its first version, a later failure.
             ledger.park(parking(onCId, refs[1], fromVersion = 2))
@@ -410,7 +408,7 @@ class LateSharedMemberTakeoverTest {
     @Test
     fun `a scan tells the worker of an entry it adopted though no retry permit is free`(): Unit = runBlocking {
         val refs = appendOrders()
-        checkpoints.save(group, SHARED, 0, 5L)
+        checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 5L)))
         // The one retry permit is taken by a retry of o-3 that waits.
         ledger.park(dueParking(sharedId, refs[2]))
         holdAt.set(3L)
@@ -431,7 +429,7 @@ class LateSharedMemberTakeoverTest {
     @Test
     fun `an adoption a scan fails to make leaves the scan's retries running`(): Unit = runBlocking {
         val refs = appendOrders()
-        checkpoints.save(group, SHARED, 0, 5L)
+        checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 5L)))
         runtime().start(setOf(0))
         refusingMemberReads.set(true)
 
@@ -497,7 +495,7 @@ class LateSharedMemberTakeoverTest {
     @Test
     fun `a scan whose read of the ledger fails leaves the entry to the next scan`(): Unit = runBlocking {
         val refs = appendOrders()
-        checkpoints.save(group, SHARED, 0, 5L)
+        checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 5L)))
         runtime().start(setOf(0))
         refusingSharedReads.set(true)
         ledger.park(dueParking(sharedId, refs[2]))
@@ -515,7 +513,7 @@ class LateSharedMemberTakeoverTest {
         Unit = runBlocking {
         val refs = appendOrders()
         log.append(orderStream(refs[1], 2))
-        checkpoints.save(group, SHARED, 0, 6L)
+        checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 6L)))
         val sameTime = clock.millis()
         ledger.park(parking(sharedId, refs[1], fromVersion = 2, failedAt = sameTime))
         ledger.amend(sharedId, refs[1], ParkedAmendment.Request(LedgerRequest.SKIP, sameTime))!!
@@ -544,7 +542,7 @@ class LateSharedMemberTakeoverTest {
         runBlocking {
             val refs = appendOrders()
             log.append(orderStream(refs[1], 2))
-            checkpoints.save(group, SHARED, 0, 6L)
+            checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 6L)))
             val sameTime = clock.millis() - 2.hours.inWholeMilliseconds
             ledger.park(parking(sharedId, refs[1], fromVersion = 2, failedAt = sameTime))
             holdAt.set(6L)
@@ -566,7 +564,7 @@ class LateSharedMemberTakeoverTest {
     fun `an adopted claimed request keeps its claim TTL and is not run twice before it lapses (#8961)`(): Unit =
         runBlocking {
             val refs = appendOrders()
-            checkpoints.save(group, SHARED, 0, 5L)
+            checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 5L)))
             val until = clock.millis() + 2.minutes.inWholeMilliseconds
             // A previous owner claimed an operator RETRY request on the member's entry until `until`.
             ledger.park(
@@ -597,7 +595,7 @@ class LateSharedMemberTakeoverTest {
         Unit = runBlocking {
         val refs = appendOrders()
         log.append(orderStream(refs[1], 2))
-        checkpoints.save(group, SHARED, 0, 6L)
+        checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 6L)))
         val customSpec = ParkedRetrySpec(maxRetries = 5, initialBackoff = 10.minutes, claimTtl = 3.minutes)
         // Shared already parks o-2 at version 1, scheduled at NEVER, with no operator metadata.
         ledger.park(parking(sharedId, refs[1], fromVersion = 1))

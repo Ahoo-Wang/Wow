@@ -416,13 +416,9 @@ class EventCheckpoints(
     private val events: MutableList<String>,
     private val delegate: CheckpointStore = me.ahoo.wow.kernel.memory.InMemoryCheckpointStore(),
 ) : CheckpointStore by delegate {
-    override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
-        delegate.save(group, subscription, partition, position)
-        events += "checkpoint $partition $position"
-    }
-
     override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<me.ahoo.wow.spi.subscription.Checkpoint>) {
-        checkpoints.forEach { save(group, it.subscription, it.partition, it.position) }
+        delegate.saveAll(group, checkpoints)
+        events += checkpoints.map { "checkpoint ${it.partition} ${it.position}" }
     }
 
     override suspend fun begin(

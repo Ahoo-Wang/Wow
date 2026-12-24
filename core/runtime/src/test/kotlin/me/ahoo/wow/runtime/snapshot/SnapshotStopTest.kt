@@ -106,7 +106,7 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
         withTimeout(10.seconds) { stopping.await() }
         val prefix = writtenPrefix()
         prefix.assert().isLessThan(WINDOW.toLong())
-        checkpoints.load(testGroup("shop"), small.subscription.name, 0).assert().isEqualTo(prefix)
+        checkpoints.loadCheckpoint(testGroup("shop"), small.subscription.name, 0)?.position.assert().isEqualTo(prefix)
     }
 
     @Test

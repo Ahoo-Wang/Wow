@@ -18,17 +18,11 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import org.junit.jupiter.api.Test
 
-/**
- * The defaults a backend gets when it overrides only what a [CheckpointStore] must have, the leader epoch's two
- * members among them (#9787).
- */
+/** The default a backend gets when it overrides only what a [CheckpointStore] must have, and [Checkpoint]'s rules. */
 class CheckpointStoreTest {
     /** A store of the required members alone, its checkpoints in a list. */
     private val store = object : CheckpointStore {
         val saved = mutableListOf<Pair<CheckpointGroup, Checkpoint>>()
-
-        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
-            loadCheckpoint(group, subscription, partition)?.position
 
         override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int) = saved
             .lastOrNull { (of, it) -> of == group && it.subscription == subscription && it.partition == partition }
@@ -37,28 +31,17 @@ class CheckpointStoreTest {
         override suspend fun list(group: CheckpointGroup): List<Checkpoint> =
             saved.filter { it.first == group }.map { it.second }
 
-        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
-            saved += group to Checkpoint.of(subscription, partition, position)
-        }
+        override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> =
+            saved.filter { it.first.group == group }.groupBy({ it.first.incarnation }, { it.second })
 
-        override suspend fun save(
-            group: CheckpointGroup,
-            subscription: String,
-            partition: Int,
-            position: Long,
-            leaderEpoch: Int?,
-        ) {
-            saved += group to Checkpoint.of(subscription, partition, position, leaderEpoch)
+        override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+            saved += checkpoints.map { group to it }
         }
 
         override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> =
             Checkpoint.inKeyOrder(checkpoints).map { first ->
                 loadCheckpoint(group, first.subscription, first.partition) ?: first.also { saved += group to it }
             }
-
-        override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) = Unit
-
-        override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = emptyList()
     }
 
     private val g = CheckpointGroup.of(LeaseGroup.of("svc", "g"))
@@ -67,20 +50,17 @@ class CheckpointStoreTest {
     fun `a subscription's checkpoints default to the group's list, filtered to it`(): Unit = runBlocking {
         val saved = listOf(Checkpoint.of("saga", 0, 3), Checkpoint.of("saga", 1, 5), Checkpoint.of("other", 0, 7))
         store.saveAll(g, saved)
-        store.save(CheckpointGroup.of(LeaseGroup.of("svc", "h")), "saga", 0, 9)
+        store.saveAll(CheckpointGroup.of(LeaseGroup.of("svc", "h")), listOf(Checkpoint.of("saga", 0, 9)))
         store.list(g, "saga").assert()
             .containsExactlyInAnyOrder(Checkpoint.of("saga", 0, 3), Checkpoint.of("saga", 1, 5))
         store.list(g, "none").assert().isEmpty()
     }
 
     @Test
-    fun `saveAll saves a checkpoint with a leader epoch with its epoch, and one with none without`(): Unit =
-        runBlocking {
-            store.saveAll(g, listOf(Checkpoint.of("saga", 0, 12L, leaderEpoch = 4), Checkpoint.of("saga", 1, 3L)))
-            store.loadCheckpoint(g, "saga", 0).assert().isEqualTo(Checkpoint.of("saga", 0, 12L, leaderEpoch = 4))
-            store.loadCheckpoint(g, "saga", 1).assert().isEqualTo(Checkpoint.of("saga", 1, 3L))
-            assertThrownBy<IllegalArgumentException> { Checkpoint.of("saga", 0, 1L, leaderEpoch = -1) }
-        }
+    fun `a checkpoint's leader epoch is never negative`() {
+        assertThrownBy<IllegalArgumentException> { Checkpoint.of("saga", 0, 1L, leaderEpoch = -1) }
+            .hasMessageContaining("never negative")
+    }
 
     @Test
     fun `first checkpoints are written by subscription, then partition, whatever order they are asked in`() {

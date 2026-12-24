@@ -47,7 +47,8 @@ class SubscriptionCheckpointTest {
     private fun runtime(subscription: Subscription, options: SubscriptionOptions = testOptions()) =
         SubscriptionRuntime(testGroup("group"), log, checkpoints, ledger, listOf(subscription), options)
 
-    private suspend fun checkpoint(subscription: String): Long? = checkpoints.load(testGroup("group"), subscription, 0)
+    private suspend fun checkpoint(subscription: String): Long? =
+        checkpoints.loadCheckpoint(testGroup("group"), subscription, 0)?.position
 
     @Test
     fun `the checkpoint is the contiguous low watermark and only moves forward`(): Unit = runBlocking {
@@ -94,7 +95,7 @@ class SubscriptionCheckpointTest {
             )
             runtime.progress("unknown", 2).assert().isNull()
             runtime.progress("progress", 2).assert().isEqualTo(0L)
-            checkpoints.save(testGroup("group"), "progress", 1, 7)
+            checkpoints.saveAll(testGroup("group"), listOf(Checkpoint.of("progress", 1, 7)))
             runtime.progress("progress", 2).assert().isEqualTo(7L)
 
             runtime.start(setOf(0))
@@ -102,7 +103,7 @@ class SubscriptionCheckpointTest {
             val end = checkNotNull(appender.ends[0])
             // Partition 0's watermark, not yet saved, and partition 1's saved checkpoint.
             eventually { runtime.progress("progress", 2) == end + 7 }
-            checkpoints.load(testGroup("group"), "progress", 0).assert().isEqualTo(0L)
+            checkpoints.loadCheckpoint(testGroup("group"), "progress", 0)?.position.assert().isEqualTo(0L)
             runtime.stop()
             runtime.progress("progress", 2).assert().isEqualTo(end + 7)
         }
@@ -112,9 +113,14 @@ class SubscriptionCheckpointTest {
         runBlocking {
             // RT-15: a node that runs a third of 64 partitions, as on three nodes; a count query asks for this.
             val counted = ReadCounting(checkpoints)
-            checkpoints.save(testGroup("group"), "progress", 40, 7)
-            checkpoints.save(testGroup("group"), "progress", 63, 5)
-            checkpoints.save(testGroup("group"), "other", 41, 100)
+            checkpoints.saveAll(
+                testGroup("group"),
+                listOf(
+                    Checkpoint.of("progress", 40, 7),
+                    Checkpoint.of("progress", 63, 5),
+                    Checkpoint.of("other", 41, 100),
+                ),
+            )
             val runtime = SubscriptionRuntime(
                 testGroup("group"),
                 withHeads(InMemoryEventLog(partitions = 64), mapOf(40 to 7L, 63 to 5L)),
@@ -199,9 +205,6 @@ class SubscriptionCheckpointTest {
             subscriptionLists.set(0)
         }
 
-        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
-            delegate.load(group, subscription, partition).also { loads.incrementAndGet() }
-
         override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
             delegate.loadCheckpoint(group, subscription, partition).also { loads.incrementAndGet() }
 
@@ -267,7 +270,7 @@ class SubscriptionCheckpointTest {
                     listOf(
                         "one",
                         "two"
-                    ).all { checkpoints.load(testGroup("group"), it, partition) == appender.ends[partition] }
+                    ).all { checkpoints.loadCheckpoint(testGroup("group"), it, partition)?.position == appender.ends[partition] }
                 }
             }
             runtime.stop()
@@ -368,11 +371,6 @@ class SubscriptionCheckpointTest {
             @Volatile
             var killed = false
 
-            override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
-                if (!killed) checkpoints.save(group, subscription, partition, position)
-            }
-
-            // A stop saves its checkpoints in one call.
             override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
                 if (!killed) this@SubscriptionCheckpointTest.checkpoints.saveAll(group, checkpoints)
             }
@@ -449,7 +447,7 @@ class SubscriptionCheckpointTest {
         Unit = runBlocking {
         repeat(4) { appender.append("old") }
         // An earlier subscription of the service read the stream, even one since removed from the code.
-        checkpoints.save(testGroup("group"), "removed", 0, 4)
+        checkpoints.saveAll(testGroup("group"), listOf(Checkpoint.of("removed", 0, 4)))
         val added = Handled()
         val runtime = runtime(Subscription("added", SubscriptionFilter("shop"), StartFrom.JOIN) { added.record(it) })
         runtime.start(setOf(0))
@@ -467,7 +465,7 @@ class SubscriptionCheckpointTest {
         val appender = Appender(log)
         repeat(10) { appender.append("old-$it") }
         // Another subscription read partition 0 alone: partition 1 was added since, or no node has started it yet.
-        checkpoints.save(testGroup("group"), "other", 0, checkNotNull(appender.ends[0]))
+        checkpoints.saveAll(testGroup("group"), listOf(Checkpoint.of("other", 0, checkNotNull(appender.ends[0]))))
         val joining = Handled()
         val runtime = SubscriptionRuntime(
             testGroup("group"),
