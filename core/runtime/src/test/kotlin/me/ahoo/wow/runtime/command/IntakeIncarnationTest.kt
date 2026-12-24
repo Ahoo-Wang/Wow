@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
@@ -206,6 +207,8 @@ class IntakeIncarnationTest {
             store.saveAll(CheckpointGroup.of(INTAKE), listOf(Checkpoint.of(CommandIntake.NAME, 0, 3)))
             val intake = IntakeIncarnation(told, TOPIC, GROUP, store).also { it.reads = { false } }
             intake.resolve().assert().isEqualTo(A)
+            intake.guarded.offsets(TOPIC, 0).assert().isEqualTo(PartitionOffsets.of(0L, 0L))
+            intake.guarded.offsets(TOPIC, listOf(0)).assert().isEqualTo(mapOf(0 to PartitionOffsets.of(0L, 0L)))
         }
 
     private companion object {

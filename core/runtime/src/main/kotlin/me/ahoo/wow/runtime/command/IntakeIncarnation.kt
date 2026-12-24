@@ -14,6 +14,9 @@
 package me.ahoo.wow.runtime.command
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.runtime.cluster.intakeGroup
@@ -24,7 +27,9 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.SourceMessage
 
 /**
  * The incarnation of a context's command [topic] its intake reads ([PartitionedSource.incarnation]): a topic deleted
@@ -96,11 +101,24 @@ internal class IntakeIncarnation(
         return incarnation
     }
 
+    private val base: PartitionedSource = incarnations.guarded(source, JOINS) { resolve() }
+
     /**
      * [source] as the intake reads it: each read it places is checked against the incarnation resolved, and one of
      * another incarnation is refused, its refusal saying the intake joins it when its node starts again ([JOINS]).
+     * When [reads] is false (a ledger-only node whose command topic is not ready), reads and offset queries do not
+     * touch the broker (#10655).
      */
-    val guarded: PartitionedSource = incarnations.guarded(source, JOINS) { resolve() }
+    val guarded: PartitionedSource = object : PartitionedSource by base {
+        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> =
+            if (reads()) base.read(topic, partition, from) else flow { awaitCancellation() }
+
+        override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
+            if (reads()) base.offsets(topic, partition) else PartitionOffsets.of(0L, 0L)
+
+        override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
+            if (reads()) base.offsets(topic, partitions) else partitions.associateWith { PartitionOffsets.of(0L, 0L) }
+    }
 
     /** The intake's entries of [topic], of a log of [partitions] partitions: read [guarded], parked with [incarnation]. */
     fun entries(partitions: Int, observer: Observer): MessageEntries =

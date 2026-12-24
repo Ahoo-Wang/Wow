@@ -63,6 +63,7 @@ import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -192,16 +193,16 @@ class CommandIntake internal constructor(
     private val maxScheduleWait: Duration = DEFAULT_MAX_SCHEDULE_WAIT,
     private val clock: Clock = Clock.systemUTC(),
     /**
-     * Whether it runs the ledger's system commands alone ([LEDGER_NAME]): the intake of a node that publishes its
-     * failure ledger but takes no other command from its topic, so the operators' actions on its parked entries reach it.
-     * It passes over every other command, which the node does not take, and starts at the end of the
-     * topic: an action sent before it first ran is not run long after, on an entry parked again since.
+     * Whether it runs the ledger's system commands alone ([LEDGER_NAME]): for a node publishing its failure ledger
+     * without full intake. Passes over non-ledger commands (counted as [FrameworkCodes.COMMAND_UNHANDLED], warned once
+     * per type, no receipt or signal, #10655), starting at the topic's end.
      */
     private val ledgerOnly: Boolean = false,
     private val observer: Observer = Observer.NONE,
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val producer: TopicProducer = requireNotNull(topics.producer) { "An intake sends receipts." }
+    private val passedOver: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The intake's subscription, of every message of the command topic. */
     val subscription: Subscription = if (ledgerOnly) {
@@ -227,9 +228,7 @@ class CommandIntake internal constructor(
             executeLedger(wire, at)
             return HandledEntry.NOTHING
         }
-        if (ledgerOnly) {
-            return HandledEntry.NOTHING
-        }
+        if (ledgerOnly) return passOver(wire)
         val model = models[wire.ref.type]
             ?: return unhandled(wire, wait, at, "Context $context has no aggregate ${wire.ref.type}.")
         // A caller's request a relaying node marked as one, for an internal command, is one this context does not have
@@ -292,6 +291,21 @@ class CommandIntake internal constructor(
     // A relayed caller request never carries a decision clock override.
     private fun sanitizeDecidedAt(wire: CommandWire, command: Command<*>): Command<*> =
         if (wire.relayed && command.decidedAt != null) command.copyWith(decidedAt = null) else command
+
+    /** Passes over a non-ledger command on a ledger-only intake: warns once per type and counts it as refused. */
+    private fun passOver(wire: CommandWire): HandledEntry {
+        if (passedOver.size < MAX_PASSED_OVER && passedOver.add(wire.type)) {
+            val sender = wire.replyTo?.let { " from ${it.context}" }.orEmpty()
+            logger.warn {
+                "Commands ${wire.type}$sender on ${topics.commandsOf(context)} are passed over: this node takes the " +
+                    "ledger's commands alone. If this service should run them, set wow.kafka.command-intake.enabled " +
+                    "to true: it then also runs those the topic still holds. Warned once per command type; " +
+                    "wow.command.refusals counts each."
+            }
+        }
+        observer.observed(ObservedEvent.Refused(wire.ref.type, FrameworkCodes.COMMAND_UNHANDLED))
+        return HandledEntry.NOTHING
+    }
 
     /** Runs the `wow.ledger.*` record [wire]: its refusal is settled as any other's ([settleRefused], #8133). */
     private suspend fun executeLedger(wire: CommandWire, at: LogPosition?) {
@@ -555,6 +569,7 @@ class CommandIntake internal constructor(
         const val LEDGER_NAME: String = "wow.ledger.commands"
 
         private const val LEDGER_PREFIX: String = "${Ledger.NAMESPACE}."
+        private const val MAX_PASSED_OVER: Int = 1_024
 
         private val logger = KotlinLogging.logger {}
 
@@ -570,9 +585,10 @@ class CommandIntake internal constructor(
             topic: String,
             source: PartitionedSource,
             context: String,
-            partitions: Int
+            partitions: Int,
+            admin: TopicAdmin? = null,
         ) {
-            val count = source.partitions(topic).size
+            val count = admin?.partitions(setOf(topic))?.let { it[topic] ?: 0 } ?: source.partitions(topic).size
             check(count == partitions) {
                 val found = if (count == 0) "does not exist" else "has $count partitions"
                 "The command topic $topic of context $context $found: it must have $partitions partitions, as many " +

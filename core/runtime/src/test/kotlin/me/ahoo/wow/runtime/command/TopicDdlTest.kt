@@ -22,9 +22,11 @@ import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.ledger.LedgerPublishing
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
@@ -52,7 +54,11 @@ class TopicDdlTest {
         nodes.forEach { it.stop() }
     }
 
-    private fun stockNode(ddl: Ddl, intake: Boolean = true): ServiceNode = ServiceNode(
+    private fun stockNode(
+        ddl: Ddl,
+        intake: Boolean = true,
+        ledger: LedgerPublishing? = null,
+    ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         "stock-1",
         "stock-1.internal:9090",
@@ -60,7 +66,7 @@ class TopicDdlTest {
         stockManifest(),
         InMemoryBackends(PARTITIONS),
         channel,
-        options = fastNodeOptions(),
+        options = fastNodeOptions().copyWith(ledger = ledger),
         topics = SourceTopics(topics, PREFIX, topics, intake = intake, admin = topics, ddl = ddl),
     ).also { nodes += it }
 
@@ -255,6 +261,57 @@ class TopicDdlTest {
         assertThrows<IllegalArgumentException> { TopicRequirement("t", 0, TopicRequirement.Count.ANY, "nothing") }
         SourceTopics(topics).ddl.assert().isEqualTo(Ddl.NONE)
     }
+
+    @Test
+    fun `validate allows a ledger-only node publishing by auto to start without its command topic and warns`(): Unit =
+        runBlocking {
+            val autoLedger = LedgerPublishing(automatic = true)
+            val node = stockNode(Ddl.VALIDATE, intake = false, ledger = autoLedger)
+            node.topicRequirements.assert().isEmpty()
+
+            LoggedEvents.of<ServiceNode>().use { logged ->
+                node.start()
+                node.isReady.assert().isTrue()
+                logged.messages.any {
+                    it.contains("takes no ledger command of $STOCK") &&
+                        it.contains(COMMANDS) &&
+                        it.contains("does not exist")
+                }.assert().isTrue()
+            }
+            topics.partitions(setOf(COMMANDS)).assert().isEmpty()
+            checkNotNull(node.context(STOCK).intake).subscriptionIds.assert().isEmpty()
+
+            // Once the command topic exists with the log's partitions, the ledger intake starts on it.
+            topics.create(COMMANDS, PARTITIONS)
+            val withTopic = stockNode(Ddl.VALIDATE, intake = false, ledger = autoLedger)
+            withTopic.start()
+            withTopic.isReady.assert().isTrue()
+            checkNotNull(withTopic.context(STOCK).intake).subscriptionIds.map { it.name }.assert()
+                .containsExactly(CommandIntake.LEDGER_NAME)
+        }
+
+    @Test
+    fun `validate still refuses missing command topic when ledger publishing is explicit or intake is enabled`(): Unit =
+        runBlocking {
+            val explicit = stockNode(Ddl.VALIDATE, intake = false, ledger = LedgerPublishing(automatic = false))
+            explicit.topicRequirements.map { it.topic to it.count }.assert()
+                .containsExactly(COMMANDS to TopicRequirement.Count.ANY)
+            assertThrows<WowConfigurationException> { runBlocking { explicit.start() } }.message.assert()
+                .contains("$COMMANDS does not exist")
+
+            val fullWithAuto = stockNode(Ddl.VALIDATE, intake = true, ledger = LedgerPublishing(automatic = true))
+            fullWithAuto.topicRequirements.map { it.topic to it.count }.assert()
+                .containsExactly(COMMANDS to TopicRequirement.Count.EXACT)
+            assertThrows<WowConfigurationException> { runBlocking { fullWithAuto.start() } }.message.assert()
+                .contains("$COMMANDS does not exist")
+
+            // Under ddl: auto, ledger-only with automatic publishing still creates the command topic.
+            val created = stockNode(Ddl.AUTO, intake = false, ledger = LedgerPublishing(automatic = true))
+            created.topicRequirements.map { it.topic to it.count }.assert()
+                .containsExactly(COMMANDS to TopicRequirement.Count.ANY)
+            created.start()
+            topics.partitions(setOf(COMMANDS)).assert().isEqualTo(mapOf(COMMANDS to PARTITIONS))
+        }
 
     private companion object {
         const val PARTITIONS = 4

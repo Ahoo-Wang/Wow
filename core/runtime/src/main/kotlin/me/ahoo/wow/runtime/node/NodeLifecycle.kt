@@ -276,6 +276,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 topics.source,
                 context.context,
                 context.backends.log.partitions,
+                topics.admin.takeIf { topics.ddl.checks },
             )
         }
         if (takesCommands(context.context)) {
