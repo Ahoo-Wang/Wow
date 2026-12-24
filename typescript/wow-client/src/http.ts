@@ -522,6 +522,9 @@ function checkHeaderValues(headers: Readonly<Record<string, string>>): void {
   }
 }
 
+const UNWRITABLE_BODY =
+  'The request body cannot be written as JSON (a bigint, or an object that holds itself): nothing was sent.';
+
 /**
  * Refuses, before anything is sent, a body JSON cannot write (a `bigint`
  * no text number marks, a cycle): the fetcher would throw on it after the
@@ -531,9 +534,21 @@ function checkBodyWrites(body: unknown): void {
   try {
     JSON.stringify(body);
   } catch {
-    throw new WowRequestError(
-      'The request body cannot be written as JSON (a bigint, or an object that holds itself): nothing was sent.',
-    );
+    throw new WowRequestError(UNWRITABLE_BODY);
+  }
+}
+
+/**
+ * Writes an exact-number body as JSON before sending, wrapping any
+ * serialization failure other than `WowRequestError` as {@link WowRequestError}
+ * so the caller knows nothing was sent (#10573).
+ */
+function writeExactBody(body: unknown, marks: TextNumbers | undefined): string {
+  try {
+    return stringifyJson(body, marks);
+  } catch (error) {
+    if (error instanceof WowRequestError) throw error;
+    throw new WowRequestError(UNWRITABLE_BODY);
   }
 }
 
@@ -632,7 +647,7 @@ export function prepareCall(
     call.body === undefined
       ? undefined
       : exact
-        ? stringifyJson(call.body, call.numbers.body)
+        ? writeExactBody(call.body, call.numbers.body)
         : (call.body as object);
   const fetchOptions =
     options.attributes === undefined
