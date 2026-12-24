@@ -61,11 +61,12 @@ import kotlin.time.Duration.Companion.seconds
  *   group's other nodes. On a node on standby
  *   ([ServiceNode.standby]), which joins no lease group until it is activated, a group that does not run
  *   is `UP`, marked `standby`: the node serves reads.
- * - `stores`: each event log (one per log group), from the node's own calls and a probe of its head
- *   every [HealthOptions.sampleInterval], and each store instance the write path needs (one holding a log, a type's
- *   primary snapshot store) from its probe ([me.ahoo.wow.spi.store.Store.probe]): the last success, the failures
- *   lately and since when they fail. `DOWN` when its calls have failed (or its probe has not answered) for
- *   [HealthOptions.storeDownAfter] with no success since.
+ * - `stores`: each event log (one per log group), from the node's own calls, [NodeSampler]'s reads of its heads, and a
+ *   fallback probe of partition 0's head every [HealthOptions.sampleInterval] when the sample did not read it (standby,
+ *   no owned partitions, or unread) or its activity is failing, plus each store instance the write path needs (one
+ *   holding a log, a type's primary snapshot store) from its probe ([me.ahoo.wow.spi.store.Store.probe]): the last
+ *   success, the failures lately and since when they fail. `DOWN` when its calls have failed (or its probe has not
+ *   answered) for [HealthOptions.storeDownAfter] with no success since.
  * - `secondaryStores`: each other placed store instance (an additional snapshot store, a query or search store), from
  *   its probe, as `stores` shows one; never part of readiness: its outage degrades the reads it serves, not the node.
  * - `topics`: each topic the node reads, by where it is in joining its lease group:
@@ -209,15 +210,20 @@ class NodeHealth(
     }
 
     /**
-     * Each sample, while the node runs: probes each log's head and each context's lease store, so a store the node is
-     * not calling (an idle node, one that recovered) still shows how it is, keeps the sample for the subscriptions,
-     * and checks the ownerships' hand-overs.
+     * Each sample, while the node runs: probes each log's head when the sample did not already read it (a standby or
+     * partitionless node, or an unread group) or its activity is failing, probes each context's lease store and placed
+     * stores so a store the node is not calling still shows how it is, keeps the sample for the subscriptions, and
+     * checks the ownerships' hand-overs.
      */
     private suspend fun sampled(sample: NodeSample) {
         if (node.state != ServiceNode.State.RUNNING) {
             return
         }
-        stores.logs.forEach { store -> probe(store.activity) { store.log.head(0) } }
+        stores.logs.forEach { store ->
+            if (!sample.answered(store.group) || store.activity.failingSince != StoreActivity.NONE) {
+                probe(store.activity) { store.log.head(0) }
+            }
+        }
         stores.leases.forEach { store ->
             val group = node.contexts[store.context]?.group ?: return@forEach
             probe(store.activity) { store.leases.members(group.service) }

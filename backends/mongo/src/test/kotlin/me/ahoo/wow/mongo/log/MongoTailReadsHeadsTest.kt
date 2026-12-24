@@ -43,11 +43,11 @@ import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 
 /**
- * Unit tests for counter-first [MongoTailReads.headsOf] and [MongoTailReads.headOf] (#9550, #9591): verifies
- * empty-partition skipping, missing-counter refusal, unknown-collection discovery, covered `distinct` active-partition
- * pruning, Step A exact reserved-ID shard-targeted batch probing with immediate ceiling short-circuit, Step B
- * single-partition shard-targeted `_id`-hinted tail-window and fallback probing, missing-sequence counter handling,
- * and zero `$unionWith` / `aggregate` calls on both replica sets and mongos.
+ * Unit tests for counter-first [MongoLogHeads] via [MongoTailReads.headsOf] and [MongoTailReads.headOf]
+ * (#9550, #9591, #10715): verifies empty-partition skipping, missing-counter refusal, unknown-collection discovery,
+ * single bounded `_id`-hinted `$or` tail-window finds with zero `distinct` / `aggregate`, ceiling short-circuit,
+ * warm-sweep lower-bound narrowing (and deletion fallback), 64-partition chunking, below-window fallback, and
+ * missing-sequence counter handling.
  */
 class MongoTailReadsHeadsTest {
     private val context = "wms"
@@ -84,20 +84,22 @@ class MongoTailReadsHeadsTest {
     }
 
     @Test
-    fun `non-empty partitions with no known collections or no active partitions return null`() {
+    fun `non-empty partitions with no known collections or empty tail windows return null without extra fallback when reserved fits in one block`() {
         val emptyKnown = Harness(count = 0)
         emptyKnown.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
         emptyKnown.registryResponses.add(emptyList())
         emptyKnown.reads.headsOf(listOf(0)).assert().isEqualTo(mapOf(0 to null))
         emptyKnown.registryFinds.assert().isEqualTo(1)
 
-        val noActive = Harness(count = 2)
-        noActive.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 256L))
-        noActive.registryResponses += listOf(Document(ID, noActive.names[0]))
-        noActive.reads.headsOf(listOf(0)).assert().isEqualTo(mapOf(0 to null))
-        noActive.distinctCalls.assert().containsExactly(noActive.names[0], noActive.names[1])
-        noActive.collectionFinds.assert().isEmpty()
-        noActive.collectionAggregates.assert().isEmpty()
+        // reserved = 256 -> tail window already covers [0, 256], so empty window needs zero distinct fallback.
+        val noStreams = Harness(count = 2)
+        noStreams.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 256L))
+        noStreams.registryResponses += listOf(Document(ID, noStreams.names[0]))
+        noStreams.reads.headsOf(listOf(0)).assert().isEqualTo(mapOf(0 to null))
+        noStreams.distinctCalls.assert().isEmpty()
+        noStreams.collectionFinds[noStreams.names[0]]!!.assert().hasSize(1)
+        noStreams.collectionFinds[noStreams.names[1]]!!.assert().hasSize(1)
+        noStreams.collectionAggregates.assert().isEmpty()
     }
 
     @Test
@@ -109,14 +111,13 @@ class MongoTailReadsHeadsTest {
             Document(ID, discovered.names[0]),
             Document(ID, discovered.names[1]),
         )
-        discovered.distinctResponses[discovered.names[1]] = mutableListOf(listOf(0))
         discovered.collectionFindResponses[discovered.names[1]] = mutableListOf(
-            emptyList(),
-            listOf(Document(SEQUENCE, 7L)),
+            listOf(Document(PARTITION, 0).append(SEQUENCE, 7L)),
         )
 
         discovered.reads.headOf(0).assert().isEqualTo(7L)
         discovered.registerCalls.assert().isEqualTo(1)
+        discovered.distinctCalls.assert().isEmpty()
 
         // Case 2: registry lists an unknown id (or null id) that register() does not return -> falls back to known.
         val stale = Harness(count = 1, initiallyKnown = 1)
@@ -125,10 +126,8 @@ class MongoTailReadsHeadsTest {
             Document(ID, null),
             Document(ID, "wow_log__wms__vanished"),
         )
-        stale.distinctResponses[stale.names[0]] = mutableListOf(listOf(0))
         stale.collectionFindResponses[stale.names[0]] = mutableListOf(
-            emptyList(),
-            listOf(Document(SEQUENCE, 4L)),
+            listOf(Document(PARTITION, 0).append(SEQUENCE, 4L)),
         )
 
         stale.reads.headOf(0).assert().isEqualTo(4L)
@@ -136,103 +135,167 @@ class MongoTailReadsHeadsTest {
     }
 
     @Test
-    fun `step A exact reserved-ID batch probe resolves hits, skips remaining collections, and issues zero aggregates`() {
+    fun `tail-window scan issues one _id-hinted $or find per collection, skips collections after ceiling, and issues zero distinct or aggregate`() {
         val harness = Harness(count = 3)
         harness.counterFindResponses += listOf(
             Document(ID, 0).append(SEQUENCE, 512L),
             Document(ID, 1).append(SEQUENCE, 300L),
         )
         harness.registryResponses.add(emptyList())
-        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0, 1))
-        harness.distinctResponses[harness.names[1]] = mutableListOf(listOf(0, 1))
-        harness.distinctResponses[harness.names[2]] = mutableListOf(listOf(0, 1))
-        // Collection 0 hits exact ceiling 512 for partition 0 -> collection 1 probes ONLY partition 1,
-        // and once partition 1 hits 300 in collection 1, collection 2 and Step B are skipped completely.
+        // Collection 0 hits exact ceiling 512 for p0 and finds 290 for p1 -> collection 1 probes ONLY p1 over (290, 300],
+        // hits 300 (ceiling), and collection 2 is skipped completely!
         harness.collectionFindResponses[harness.names[0]] = mutableListOf(
-            listOf(Document(PARTITION, 0).append(SEQUENCE, 512L)),
+            listOf(
+                Document(PARTITION, 0).append(SEQUENCE, 512L),
+                Document(PARTITION, 1).append(SEQUENCE, 290L),
+            ),
         )
         harness.collectionFindResponses[harness.names[1]] = mutableListOf(
             listOf(Document(PARTITION, 1).append(SEQUENCE, 300L)),
         )
 
         harness.reads.headsOf(listOf(0, 1)).assert().isEqualTo(mapOf(0 to 512L, 1 to 300L))
+        harness.distinctCalls.assert().isEmpty()
         harness.collectionAggregates.assert().isEmpty()
         harness.collectionFinds[harness.names[0]]!!.assert().hasSize(1)
         harness.collectionFinds[harness.names[1]]!!.assert().hasSize(1)
         harness.collectionFinds[harness.names[2]].assert().isNull()
 
-        val expectedBatch = Filters.and(
-            Filters.`in`(PARTITION, listOf(0, 1)),
-            Filters.`in`(ID, listOf(positionId(0, 512L), positionId(1, 300L))),
-            Filters.exists(VERSION),
+        val expectedColl0 = Filters.or(
+            Filters.and(
+                Filters.eq(PARTITION, 0),
+                Filters.gt(ID, positionId(0, 256L)),
+                Filters.lte(ID, positionId(0, 512L)),
+                Filters.exists(VERSION),
+            ),
+            Filters.and(
+                Filters.eq(PARTITION, 1),
+                Filters.gt(ID, positionId(1, 44L)),
+                Filters.lte(ID, positionId(1, 300L)),
+                Filters.exists(VERSION),
+            ),
         )
-        toBson(harness.collectionFinds[harness.names[0]]!!.single()).assert().isEqualTo(toBson(expectedBatch))
+        toBson(harness.collectionFinds[harness.names[0]]!!.single()).assert().isEqualTo(toBson(expectedColl0))
         toBson(harness.collectionHints[harness.names[0]]!!.single()).assert().isEqualTo(toBson(Document(ID, 1)))
+        harness.collectionBatchSizes[harness.names[0]]!!.single().assert()
+            .isEqualTo(2 * (MongoEventLog.BLOCK.toInt() + 1))
 
-        val expectedSingle = Filters.and(
+        val expectedColl1 = Filters.and(
             Filters.eq(PARTITION, 1),
-            Filters.eq(ID, positionId(1, 300L)),
+            Filters.gt(ID, positionId(1, 290L)),
+            Filters.lte(ID, positionId(1, 300L)),
             Filters.exists(VERSION),
         )
-        toBson(harness.collectionFinds[harness.names[1]]!!.single()).assert().isEqualTo(toBson(expectedSingle))
+        toBson(harness.collectionFinds[harness.names[1]]!!.single()).assert().isEqualTo(toBson(expectedColl1))
         toBson(harness.collectionHints[harness.names[1]]!!.single()).assert().isEqualTo(toBson(Document(ID, 1)))
     }
 
     @Test
-    fun `step B falls back to shard-routed _id-hinted finds for tail window and below tail window with zero aggregates`() {
+    fun `warm sweep narrows lower bound to previous head minus one and recovers cleanly if that stream disappears`() {
+        val harness = Harness(count = 1)
+        // Cold sweep: reserved = 256 -> scans [0, 256], discovers head = 150.
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 256L))
+        harness.registryResponses.add(emptyList())
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            listOf(Document(PARTITION, 0).append(SEQUENCE, 150L)),
+        )
+        harness.reads.headOf(0).assert().isEqualTo(150L)
+
+        // Warm sweep: reserved still 256 -> narrows lowerExclusive to 149 (inclusive of 150).
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 256L))
+        harness.registryResponses.add(emptyList())
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            listOf(Document(PARTITION, 0).append(SEQUENCE, 150L)),
+        )
+        harness.reads.headOf(0).assert().isEqualTo(150L)
+        val expectedWarm = Filters.and(
+            Filters.eq(PARTITION, 0),
+            Filters.gt(ID, positionId(0, 149L)),
+            Filters.lte(ID, positionId(0, 256L)),
+            Filters.exists(VERSION),
+        )
+        toBson(harness.collectionFinds[harness.names[0]]!![1]).assert().isEqualTo(toBson(expectedWarm))
+        harness.distinctCalls.assert().isEmpty()
+
+        // If doc 150 were removed, warm window (149, 256] returns empty and fallback searches [0, 149] -> recovers 120.
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 256L))
+        harness.registryResponses.add(emptyList())
+        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            emptyList(),
+            listOf(Document(SEQUENCE, 120L)),
+        )
+        harness.reads.headOf(0).assert().isEqualTo(120L)
+        harness.distinctCalls.assert().containsExactly(harness.names[0])
+        val expectedFallback = Filters.and(
+            Filters.eq(PARTITION, 0),
+            Filters.gte(ID, positionId(0, 0L)),
+            Filters.lte(ID, positionId(0, 149L)),
+            Filters.exists(VERSION),
+        )
+        toBson(harness.collectionFinds[harness.names[0]]!![3]).assert().isEqualTo(toBson(expectedFallback))
+    }
+
+    @Test
+    fun `falls back below trailing empty block via covered distinct and _id-hinted descending finds`() {
         val harness = Harness(count = 2)
-        // reserved = 768 -> Step A misses 768; Step B Pass 1 searches (512, 768] and finds p1 = 600;
-        // Step B Pass 2 falls back to [0, 512] for p0 alone, advancing lowerExclusive from 0 to 300 to find 420.
+        // reserved = 768 -> tail window (512, 768] finds p1 = 600 in coll0, misses p0 in both collections;
+        // fallback runs distinct ONLY for p0 and probes [0, 512] advancing lowerExclusive from 300 to 420.
         harness.counterFindResponses += listOf(
             Document(ID, 0).append(SEQUENCE, 768L),
             Document(ID, 1).append(SEQUENCE, 768L),
         )
         harness.registryResponses.add(emptyList())
-        // Partition 0 active in coll0 + coll1; partition 1 active only in coll0 and resolved in Step B Pass 1.
-        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0, 1))
+        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
         harness.distinctResponses[harness.names[1]] = mutableListOf(listOf(0))
-        // coll0 finds: [0] Step A batch exact probe (miss), [1] Pass 1 p0 (miss), [2] Pass 1 p1 (600), [3] Pass 2 p0 (300).
         harness.collectionFindResponses[harness.names[0]] = mutableListOf(
-            emptyList(),
-            emptyList(),
-            listOf(Document(SEQUENCE, 600L)),
+            listOf(Document(PARTITION, 1).append(SEQUENCE, 600L)),
             listOf(Document(SEQUENCE, 300L)),
         )
-        // coll1 finds: [0] Step A single exact probe (miss), [1] Pass 1 p0 (miss), [2] Pass 2 p0 (420).
         harness.collectionFindResponses[harness.names[1]] = mutableListOf(
-            emptyList(),
             emptyList(),
             listOf(Document(SEQUENCE, 420L)),
         )
 
         harness.reads.headsOf(listOf(0, 1)).assert().isEqualTo(mapOf(0 to 420L, 1 to 600L))
         harness.collectionAggregates.assert().isEmpty()
-        // Pass 1 on coll0 checked p0 with partition shard key, gt 512, lte 768.
-        val expectedPass1P0 = Filters.and(
-            Filters.eq(PARTITION, 0),
-            Filters.gt(ID, positionId(0, 512L)),
-            Filters.lte(ID, positionId(0, 768L)),
-            Filters.exists(VERSION),
-        )
-        toBson(harness.collectionFinds[harness.names[0]]!![1]).assert().isEqualTo(toBson(expectedPass1P0))
-        // coll1 Pass 2 filter narrowed lowerExclusive to 300 and upper to 512, still carrying partition shard key.
-        val expectedPass2 = Filters.and(
+        harness.distinctCalls.assert().containsExactly(harness.names[0], harness.names[1])
+        val expectedFallbackColl1 = Filters.and(
             Filters.eq(PARTITION, 0),
             Filters.gt(ID, positionId(0, 300L)),
             Filters.lte(ID, positionId(0, 512L)),
             Filters.exists(VERSION),
         )
-        toBson(harness.collectionFinds[harness.names[1]]!![2]).assert().isEqualTo(toBson(expectedPass2))
-        // Every single find across both collections carried the _id index hint.
-        harness.collectionHints[harness.names[0]]!!.assert().hasSize(4)
-        harness.collectionHints[harness.names[1]]!!.assert().hasSize(3)
+        toBson(harness.collectionFinds[harness.names[1]]!![1]).assert().isEqualTo(toBson(expectedFallbackColl1))
         harness.collectionHints.values.flatten().forEach { hint ->
             toBson(hint).assert().isEqualTo(toBson(Document(ID, 1)))
         }
     }
 
     @Test
-    fun `counter without sequence skips step A and probes full partition range without pass 2 fallback`() {
+    fun `chunks tail-window finds at 64 partitions per collection`() {
+        val harness = Harness(count = 1)
+        val partitions = (0 until 70).toList()
+        harness.counterFindResponses += partitions.map { Document(ID, it).append(SEQUENCE, 10L) }
+        harness.registryResponses.add(emptyList())
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            (0 until 64).map { Document(PARTITION, it).append(SEQUENCE, 5L) },
+            (64 until 70).map { Document(PARTITION, it).append(SEQUENCE, 6L) },
+        )
+
+        val result = harness.reads.headsOf(partitions)
+        result[0].assert().isEqualTo(5L)
+        result[69].assert().isEqualTo(6L)
+        harness.collectionFinds[harness.names[0]]!!.assert().hasSize(2)
+        harness.collectionBatchSizes[harness.names[0]]!!.assert().containsExactly(
+            64 * (MongoEventLog.BLOCK.toInt() + 1),
+            6 * (MongoEventLog.BLOCK.toInt() + 1),
+        )
+        harness.distinctCalls.assert().isEmpty()
+    }
+
+    @Test
+    fun `counter without sequence skips tail window and probes full partition range via fallback`() {
         val harness = Harness(count = 1)
         harness.counterFindResponses += listOf(Document(ID, 0))
         harness.registryResponses.add(emptyList())
@@ -257,29 +320,22 @@ class MongoTailReadsHeadsTest {
             val harness = Harness(count = 1, mongos = mongos)
             harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
             harness.registryResponses.add(emptyList())
-            harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
             harness.collectionFindResponses[harness.names[0]] = mutableListOf(
-                emptyList(),
-                listOf(Document(SEQUENCE, 5L)),
+                listOf(Document(PARTITION, 0).append(SEQUENCE, 5L)),
             )
 
             harness.reads.headOf(0).assert().isEqualTo(5L)
+            harness.distinctCalls.assert().isEmpty()
             harness.collectionAggregates.assert().isEmpty()
             val finds = harness.collectionFinds[harness.names[0]]!!
-            finds.assert().hasSize(2)
-            val expectedExact = Filters.and(
-                Filters.eq(PARTITION, 0),
-                Filters.eq(ID, positionId(0, 10L)),
-                Filters.exists(VERSION),
-            )
+            finds.assert().hasSize(1)
             val expectedWindow = Filters.and(
                 Filters.eq(PARTITION, 0),
                 Filters.gte(ID, positionId(0, 0L)),
                 Filters.lte(ID, positionId(0, 10L)),
                 Filters.exists(VERSION),
             )
-            toBson(finds[0]).assert().isEqualTo(toBson(expectedExact))
-            toBson(finds[1]).assert().isEqualTo(toBson(expectedWindow))
+            toBson(finds.single()).assert().isEqualTo(toBson(expectedWindow))
             harness.collectionHints[harness.names[0]]!!.forEach { hint ->
                 toBson(hint).assert().isEqualTo(toBson(Document(ID, 1)))
             }
@@ -306,6 +362,7 @@ class MongoTailReadsHeadsTest {
         val distinctResponses = HashMap<String, MutableList<List<Int>>>()
         val collectionFinds = HashMap<String, MutableList<Bson>>()
         val collectionHints = HashMap<String, MutableList<Bson>>()
+        val collectionBatchSizes = HashMap<String, MutableList<Int>>()
         val collectionFindResponses = HashMap<String, MutableList<List<Document>>>()
         val collectionAggregates = HashMap<String, MutableList<List<Bson>>>()
         val collectionAggregateResponses = HashMap<String, MutableList<List<Document>>>()
@@ -335,9 +392,11 @@ class MongoTailReadsHeadsTest {
                     every { find(any<Bson>()) } answers {
                         collectionFinds.getOrPut(colName) { ArrayList() } += firstArg<Bson>()
                         val docs = collectionFindResponses[colName]?.removeFirstOrNull().orEmpty()
-                        findIterableOf(docs) { hint ->
-                            collectionHints.getOrPut(colName) { ArrayList() } += hint
-                        }
+                        findIterableOf(
+                            docs = docs,
+                            onHint = { hint -> collectionHints.getOrPut(colName) { ArrayList() } += hint },
+                            onBatchSize = { size -> collectionBatchSizes.getOrPut(colName) { ArrayList() } += size },
+                        )
                     }
                     every { aggregate(any<List<Bson>>()) } answers {
                         collectionAggregates.getOrPut(colName) { ArrayList() } += firstArg<List<Bson>>()
@@ -380,6 +439,7 @@ class MongoTailReadsHeadsTest {
     private fun findIterableOf(
         docs: List<Document>,
         onHint: ((Bson) -> Unit)? = null,
+        onBatchSize: ((Int) -> Unit)? = null,
     ): FindIterable<Document> {
         fun cursor(): MongoCursor<Document> {
             val inner = docs.iterator()
@@ -394,6 +454,10 @@ class MongoTailReadsHeadsTest {
             every { limit(any()) } returns this
             every { hint(any<Bson>()) } answers {
                 onHint?.invoke(firstArg())
+                this@mockk
+            }
+            every { batchSize(any()) } answers {
+                onBatchSize?.invoke(firstArg())
                 this@mockk
             }
             every { first() } answers { docs.firstOrNull() }

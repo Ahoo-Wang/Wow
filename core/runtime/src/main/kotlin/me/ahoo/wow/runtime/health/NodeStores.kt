@@ -18,6 +18,7 @@ import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.store.Store
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.ConcurrentHashMap
 
@@ -41,8 +42,14 @@ internal class NodeStores(
      */
     class PlacedStore(val store: Store, val writePath: Boolean, val activity: StoreActivity)
 
-    /** One event log of [context], on the store instance [store], called through the record of its [activity]. */
-    class LogStore(val context: String, val store: String, val log: EventLog, val activity: StoreActivity)
+    /** One event log of [context], on the store instance [store], in checkpoint [group], called through its [activity]. */
+    class LogStore(
+        val context: String,
+        val store: String,
+        val group: CheckpointGroup,
+        val log: EventLog,
+        val activity: StoreActivity,
+    )
 
     /** The lease store of [context], called through the record of its [activity]. */
     class LeaseStoreOf(val context: String, val leases: LeaseStore, val activity: StoreActivity)
@@ -90,10 +97,13 @@ internal class NodeStores(
             val contexts = node.contexts.values
             val logs = contexts.flatMap { context ->
                 val backends = context.backends
-                (listOf(backends.store to backends.log) + backends.groups.map { it.store to it.log })
-                    .mapNotNull { (store, log) ->
-                        activityOf(log)?.let { LogStore(context.context, store, log, it) }
+                val groups = listOf(backends.store to backends.log) + backends.groups.map { it.store to it.log }
+                groups.zip(context.logGroups).mapNotNull { (entry, logGroup) ->
+                    val (store, log) = entry
+                    activityOf(log)?.let {
+                        LogStore(context.context, store, logGroup.subscriptions.shown(), log, it)
                     }
+                }
             }
             val leases = contexts.mapNotNull { context ->
                 activityOf(context.backends.leases)?.let { LeaseStoreOf(context.context, context.backends.leases, it) }

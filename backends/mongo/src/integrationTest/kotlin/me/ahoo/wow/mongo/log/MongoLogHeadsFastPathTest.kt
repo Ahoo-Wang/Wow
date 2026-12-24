@@ -21,7 +21,6 @@ import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.CountedMongo
-import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
@@ -33,13 +32,14 @@ import java.util.UUID
 import kotlin.time.TimeSource
 
 /**
- * Integration tests against real Docker MongoDB verifying counter-first [MongoTailReads.headsOf] (#9550, #9591):
+ * Integration tests against real Docker MongoDB verifying counter-first [MongoLogHeads] (#9550, #9591, #10715):
  * - empty partitions (`sequence == 0`) issue zero registry or aggregate collection queries;
- * - non-empty 64-partition multi-collection reads issue zero `aggregate` / `$unionWith` commands, resolve exact-ceiling
- *   partitions in O(active collections) batch primary-key lookups, and execute zero blocking `SORT` (`scanAndOrder`)
- *   plans while carrying `partition` shard keys and `_id` index hints on every `find`;
+ * - non-empty 64-partition and open-block 32-partition multi-collection reads issue zero `distinct`, zero `aggregate` /
+ *   `$unionWith`, zero `getMore`, and zero blocking `SORT` (`scanAndOrder`) plans, issuing at most one bounded
+ *   `_id`-hinted, shard-routed `find` per collection per 64-partition chunk;
  * - partitions whose trailing block holds only sealed/closed/uncommitted slots or whose counter lacks `sequence` fall
- *   back to shard-targeted `_id`-hinted descending finds and return the exact highest committed stream;
+ *   back to covered `DISTINCT_SCAN` + shard-targeted `_id`-hinted descending finds and return the exact highest
+ *   committed stream;
  * - collections registered by another node are discovered on the next `heads` call.
  */
 class MongoLogHeadsFastPathTest : MongoLogFixtures() {
@@ -87,13 +87,12 @@ class MongoLogHeadsFastPathTest : MongoLogFixtures() {
             val elapsed = mark.elapsedNow()
 
             heads.assert().isEqualTo(expected)
-            // Zero `aggregate` / `$unionWith` commands on counters or log collections.
+            // Zero `distinct`, `aggregate` / `$unionWith`, or `getMore` commands on counters or log collections.
+            commands.none { it.name == "distinct" }.assert().isTrue()
             commands.none { it.name == "aggregate" }.assert().isTrue()
-            // Idle collections were checked only via covered `distinct` and never probed with `find` or `aggregate`.
-            val idleCollections = idleNames.mapTo(HashSet()) { collection(context, it) }
-            commands.none { it.collection in idleCollections && it.name in setOf("find", "aggregate") }.assert().isTrue()
-            // Step A resolves all exact-ceiling partitions in at most 1 find per active collection.
-            commands.size.assert().isLessThanOrEqualTo(activeNames.size * 2 + idleNames.size + 4)
+            commands.none { it.name == "getMore" }.assert().isTrue()
+            // At most 1 counter find + 1 registry find + 1 bounded window find per collection (64 partitions = 1 chunk).
+            commands.size.assert().isLessThanOrEqualTo(activeNames.size + idleNames.size + 2)
             elapsed.inWholeMilliseconds.assert().isLessThan(5_000L)
 
             // Another node registers a brand new aggregate collection and commits an open-block stream; reader discovers it.
@@ -106,7 +105,9 @@ class MongoLogHeadsFastPathTest : MongoLogFixtures() {
             )
             val (afterNewcomer, newcomerCommands) = CountedMongo.commandsOf { reader.heads(partitions) }
             afterNewcomer.assert().isEqualTo(expected)
+            newcomerCommands.none { it.name == "distinct" }.assert().isTrue()
             newcomerCommands.none { it.name == "aggregate" }.assert().isTrue()
+            newcomerCommands.none { it.name == "getMore" }.assert().isTrue()
         }
 
     @Test
@@ -152,7 +153,7 @@ class MongoLogHeadsFastPathTest : MongoLogFixtures() {
         }
 
     @Test
-    fun `heads uses covered DISTINCT_SCAN and shard-routed _id IXSCAN finds with zero aggregates and zero SORT stages`(): Unit =
+    fun `heads uses shard-routed _id IXSCAN finds with zero distinct, zero aggregates, and zero SORT stages`(): Unit =
         runBlocking {
             assumeFalse(MongoLogFixture.sharded, "A mongos has no profiler.")
             val dbName = "wow_log_heads_plan_${UUID.randomUUID().toString().take(8)}"
@@ -163,7 +164,7 @@ class MongoLogHeadsFastPathTest : MongoLogFixtures() {
                 val order = AggregateType(context, "order")
                 val sku = AggregateType(context, "sku")
                 val all = (0 until 8).toList()
-                // Phase 1: exact-sequence appends (every active partition hits Step A batch primary-key lookup).
+                // Phase 1: exact-sequence appends (bounded tail-window finds hit exact ceilings).
                 for (i in 1..10) {
                     withContext(ExecutionLease.NOT_HELD) {
                         log.append(stream("o-$i", 1, aggregate = order))
@@ -177,7 +178,7 @@ class MongoLogHeadsFastPathTest : MongoLogFixtures() {
                         log.heads(all).assert().isEqualTo(all.associateWith { log.head(it) })
                     }
                 }
-                // Phase 2: open-block appends (Step A misses and Step B runs shard-routed descending _id finds).
+                // Phase 2: open-block appends (cold + warm bounded tail-window finds, zero distinct, zero SORT).
                 for (i in 11..20) {
                     log.append(stream("o-$i", 1, aggregate = order))
                         .assert().isInstanceOf(AppendOutcome.Committed::class.java)
@@ -189,7 +190,18 @@ class MongoLogHeadsFastPathTest : MongoLogFixtures() {
                         log.heads(all).assert().isEqualTo(all.associateWith { log.head(it) })
                     }
                 }
-                assertHeadsProfiles(dbName, context, exactProfiles, openBlockProfiles)
+                assertHeadsProfiles(dbName, exactProfiles, openBlockProfiles)
+                // Warm sweep after open-block commits examines at most one document per partition (lastHeads lower bound).
+                val warmProfiles = profiled(database, dbName) {
+                    runBlocking {
+                        log.heads(all).assert().isEqualTo(all.associateWith { log.head(it) })
+                    }
+                }
+                val warmDocs = warmProfiles
+                    .filter { it.getString("op") == "query" && it.getString("ns")?.startsWith("$dbName.${MongoEventLog.PREFIX}__") == true }
+                    .sumOf { it.getInteger("docsExamined") ?: 0 }
+                // 1 heads(all) + 8 head(it) = at most 1 doc per active partition per read, never scanning earlier history.
+                warmDocs.assert().isLessThanOrEqualTo(all.size * 2)
             } finally {
                 database.runCommand(Document("profile", 0))
                 database.drop()
@@ -198,55 +210,44 @@ class MongoLogHeadsFastPathTest : MongoLogFixtures() {
 
     private fun assertHeadsProfiles(
         dbName: String,
-        context: String,
         exactProfiles: List<Document>,
         openBlockProfiles: List<Document>,
     ) {
         val profiles = exactProfiles + openBlockProfiles
-        val orderNs = "$dbName.${MongoNames.of(MongoEventLog.PREFIX, context, "order")}"
+        // Zero `distinct` and zero `aggregate` / `$unionWith` commands across both exact-hit and open-block sweeps.
         val distinctProfiles = profiles.filter {
             it.getString("op") == "command" &&
-                it.get("command", Document::class.java)?.containsKey("distinct") == true &&
-                it.getString("ns") == orderNs
+                it.get("command", Document::class.java)?.containsKey("distinct") == true
         }
-        distinctProfiles.isNotEmpty().assert().isTrue()
-        distinctProfiles.forEach { profile ->
-            profile.getString("planSummary").assert().contains("DISTINCT_SCAN")
-            profile.getInteger("docsExamined").assert().isEqualTo(0)
-        }
-        // Zero aggregate / $unionWith commands across both exact-hit and open-block fallback executions.
+        distinctProfiles.assert().isEmpty()
         val aggregateProfiles = profiles.filter {
             it.getString("op") == "command" &&
                 it.get("command", Document::class.java)?.containsKey("aggregate") == true
         }
         aggregateProfiles.assert().isEmpty()
-        // Every `find` on a log collection must carry `partition` shard key, use `_id` IXSCAN, and zero SORT.
+        // Every `find` on a log collection must carry `partition` shard key in every branch, use `_id` IXSCAN, and zero SORT.
         val logFindProfiles = profiles.filter {
             it.getString("op") == "query" &&
                 it.getString("ns")?.startsWith("$dbName.${MongoEventLog.PREFIX}__") == true
         }
         logFindProfiles.isNotEmpty().assert().isTrue()
-        // Phase 1 must include a multi-partition `$in` exact-ID batch find, and Phase 2 a descending range find.
-        exactProfiles.any { profile ->
-            val clauses = filterClauses(profile)
-            clauses.any { it[MongoEventLog.PARTITION] is Document } && clauses.any { it[MongoEventLog.ID] is Document }
-        }.assert().isTrue()
-        openBlockProfiles.any { profile ->
-            profile.get("command", Document::class.java)?.containsKey("sort") == true
-        }.assert().isTrue()
         logFindProfiles.forEach { profile ->
-            filterClauses(profile).any { it.containsKey(MongoEventLog.PARTITION) }.assert().isTrue()
+            val branches = filterBranches(profile)
+            branches.isNotEmpty().assert().isTrue()
+            branches.forEach { clauses ->
+                clauses.any { it.containsKey(MongoEventLog.PARTITION) }.assert().isTrue()
+            }
             (profile.getBoolean("hasSortStage") ?: false).assert().isFalse()
             profile.getString("planSummary").assert().contains("IXSCAN { _id: 1 }")
         }
     }
 
-    private fun filterClauses(profile: Document): List<Document> {
+    private fun filterBranches(profile: Document): List<List<Document>> {
         val command: Document? = profile.get("command", Document::class.java)
-        val filter: Document? = command?.get("filter", Document::class.java)
-        return when (filter) {
-            null -> emptyList()
-            else -> filter.getList("\$and", Document::class.java) ?: listOf(filter)
+        val filter: Document = command?.get("filter", Document::class.java) ?: return emptyList()
+        val branches: List<Document> = filter.getList("\$or", Document::class.java)?.filterNotNull() ?: listOf(filter)
+        return branches.map { branch ->
+            branch.getList("\$and", Document::class.java)?.filterNotNull() ?: listOf(branch)
         }
     }
 
@@ -275,7 +276,47 @@ class MongoLogHeadsFastPathTest : MongoLogFixtures() {
             .toList()
     }
 
+    @Test
+    fun `open-block multi-collection heads issues one bounded _id find per collection with zero distinct, aggregate, or getMore`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext("heads-open-blocks")
+            val activeNames = (0 until 6).map { "active$it" }
+            val idleNames = (0 until 14).map { "idle$it" }
+            val reader = countedLog(PARTITIONS_32, context, activeNames + idleNames)
+            val writer = MongoLogFixture.log(PARTITIONS_32, context)
+
+            val expected = (0 until PARTITIONS_32).associateWithTo(HashMap<Int, Long?>()) { null }
+            // Open-block appends (default with lease) across all 32 partitions so counter.sequence > committed head.
+            for (name in activeNames) {
+                val type = AggregateType(context, name)
+                for (i in 1..40) {
+                    val committed = writer.append(stream("$name-$i", 1, aggregate = type)) as AppendOutcome.Committed
+                    val partition = committed.position.partition
+                    expected[partition] = maxOf(
+                        expected[partition] ?: committed.position.sequence,
+                        committed.position.sequence,
+                    )
+                }
+            }
+            val partitions = (0 until PARTITIONS_32).toList()
+
+            val (coldHeads, coldCommands) = CountedMongo.commandsOf { reader.heads(partitions) }
+            coldHeads.assert().isEqualTo(expected)
+            coldCommands.none { it.name == "distinct" }.assert().isTrue()
+            coldCommands.none { it.name == "aggregate" }.assert().isTrue()
+            coldCommands.none { it.name == "getMore" }.assert().isTrue()
+            coldCommands.size.assert().isLessThanOrEqualTo(activeNames.size + idleNames.size + 2)
+
+            val (warmHeads, warmCommands) = CountedMongo.commandsOf { reader.heads(partitions) }
+            warmHeads.assert().isEqualTo(expected)
+            warmCommands.none { it.name == "distinct" }.assert().isTrue()
+            warmCommands.none { it.name == "aggregate" }.assert().isTrue()
+            warmCommands.none { it.name == "getMore" }.assert().isTrue()
+            warmCommands.size.assert().isLessThanOrEqualTo(activeNames.size + idleNames.size + 2)
+        }
+
     private companion object {
+        const val PARTITIONS_32 = 32
         const val PARTITIONS_64 = 64
     }
 }
