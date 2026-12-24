@@ -21,7 +21,7 @@ import {
   SortDirections,
   WindowFunctions,
 } from '../model/index.js';
-import { issue } from '../filter/index.js';
+import { issue, safeText } from '../filter/index.js';
 import { aliasesOf } from './validateAliases.js';
 
 /** The metric types a rank reads: a number of the group, not a derived one. */
@@ -75,14 +75,14 @@ export function validateTop(
   if (typeof top.within !== 'string' || !groups.has(top.within))
     issues.push(
       issue('analysis.top.unknown-within', ['top', 'within'], {
-        within: String(top.within),
+        within: safeText(top.within),
       }),
     );
   const metric = config.metrics.find(entry => entry.alias === top.metric);
   if (metric === undefined || !rankable(metric, moments))
     issues.push(
       issue('analysis.top.unknown-metric', ['top', 'metric'], {
-        metric: String(top.metric),
+        metric: safeText(top.metric),
       }),
     );
   if (!Number.isInteger(top.count) || top.count < 1 || top.count > config.limit)

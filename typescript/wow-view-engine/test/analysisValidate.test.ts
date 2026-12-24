@@ -921,46 +921,57 @@ describe('validateAnalysis', () => {
   });
 
   it('reports a DERIVED expression a config from a store may hold', () => {
-    // No expression at all, or one missing a side, is a finding rather than a
-    // crash: `derivedIssues` walks whatever the store returned.
-    expect(
-      check({
-        metrics: [
-          { type: AggregationMetricType.COUNT, alias: 'orders' },
-          { type: AggregationMetricType.DERIVED, alias: 'broken' } as never,
-        ],
-        sort: [],
-        chart: {
-          type: 'bar',
-          cartesian: { x: 'wh', series: [{ metric: 'broken' }] },
-        },
-      }),
-    ).toEqual(['analysis.expression.malformed']);
+    // No expression at all, or one missing a side — with or without a currency
+    // format — is a finding rather than a crash (#10543).
+    const half = {
+      type: DerivedExpressionType.BINARY,
+      operator: AggregationExpressionOperator.ADD,
+      left: { type: DerivedExpressionType.METRIC_REF, metric: 'orders' },
+    };
+    const cases = [
+      { type: AggregationMetricType.DERIVED, alias: 'broken' },
+      {
+        type: AggregationMetricType.DERIVED,
+        alias: 'broken',
+        expression: half,
+      },
+      {
+        type: AggregationMetricType.DERIVED,
+        alias: 'broken',
+        format: { style: 'currency' },
+      },
+      {
+        type: AggregationMetricType.DERIVED,
+        alias: 'broken',
+        format: { style: 'currency' },
+        expression: half,
+      },
+    ];
+    for (const metric of cases)
+      expect(
+        check({
+          metrics: [
+            { type: AggregationMetricType.COUNT, alias: 'orders' },
+            metric as never,
+          ],
+          sort: [],
+          chart: {
+            type: 'bar',
+            cartesian: { x: 'wh', series: [{ metric: 'broken' }] },
+          },
+        }),
+      ).toEqual(['analysis.expression.malformed']);
 
     expect(
       check({
-        metrics: [
-          { type: AggregationMetricType.COUNT, alias: 'orders' },
-          {
-            type: AggregationMetricType.DERIVED,
-            alias: 'broken',
-            expression: {
-              type: DerivedExpressionType.BINARY,
-              operator: AggregationExpressionOperator.ADD,
-              left: {
-                type: DerivedExpressionType.METRIC_REF,
-                metric: 'orders',
-              },
-            } as never,
-          },
-        ],
+        metrics: [{ type: { toString: 1, valueOf: 1 }, alias: 'bad' } as never],
         sort: [],
         chart: {
           type: 'bar',
-          cartesian: { x: 'wh', series: [{ metric: 'broken' }] },
+          cartesian: { x: 'wh', series: [{ metric: 'bad' }] },
         },
       }),
-    ).toEqual(['analysis.expression.malformed']);
+    ).toEqual(['analysis.metric.type-unknown']);
   });
 
   it('lets having reach only non-ANY metrics', () => {

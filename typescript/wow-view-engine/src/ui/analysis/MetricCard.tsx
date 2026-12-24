@@ -150,7 +150,7 @@ export function MetricCard({
     !analysis.moments?.has(metric.alias) &&
     (metric.type === AggregationMetricTypes.PERCENTILE ||
       (metric.type === AggregationMetricTypes.NUMERIC &&
-        metric.expression.type === AggregationExpressionTypes.FIELD));
+        metric.expression?.type === AggregationExpressionTypes.FIELD));
   // A field with an opening and a closing value, a highest and a lowest can
   // be drawn as a candle, and the four are added in one go (N1).
   const candled =
@@ -162,7 +162,7 @@ export function MetricCard({
     (metric.type === AggregationMetricTypes.FIRST ||
       metric.type === AggregationMetricTypes.LAST ||
       (metric.type === AggregationMetricTypes.NUMERIC &&
-        metric.expression.type === AggregationExpressionTypes.FIELD &&
+        metric.expression?.type === AggregationExpressionTypes.FIELD &&
         (metric.function === AggregationFunctions.MIN ||
           metric.function === AggregationFunctions.MAX)));
   const choice = summaryOf(metric);

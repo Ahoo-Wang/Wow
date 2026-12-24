@@ -199,7 +199,7 @@ export class DashboardViewRuntime
         this.state.panels.find(entry => entry.id === panelId) ?? null,
       handOver: panelId => this.handOver(panelId),
       reference: async id => {
-        await this.references.fetch(id);
+        await this.references.fetch(id, true);
         return this.references.get(id) ?? null;
       },
       unregistered: id => this.references.unregistered(id),
