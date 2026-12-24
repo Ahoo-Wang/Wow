@@ -37,7 +37,7 @@ import {
 import { buildAnalysisInspect } from '../../src/view/inspectAnalysis.js';
 import { REDACTED_VALUE } from '../../src/view/redact.js';
 import { buildTextResolver } from '../../src/view/text.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition } from '../fixtures.js';
 
 function makeBaseDefinition(
@@ -439,7 +439,7 @@ describe('inspectAnalysis alias redaction & topAllowed (#9663 #3, #9664 #4a)', (
         store: new MemoryViewStore(),
       });
       const rt = (await engine.open('system:orders:v1')) as AnalysisViewRuntime;
-      await waitForRuntimeQuery(rt, () => rt.apply(), {
+      await waitForRuntimeQueryOutcome(rt, () => rt.apply(), {
         signal: new AbortController().signal,
       });
 

@@ -35,7 +35,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import { collectDefinitionFields } from './definitionFields.js';
 import { panelTimeField } from './panelTimeField.js';
-import { isSensitiveFieldDefinition, qualifiedFields } from './redact.js';
+import { isSensitiveFieldDefinition } from './redact.js';
 
 /** Valid `mode` values accepted by `field_lookup_values`. */
 export type FieldLookupMode =
@@ -117,7 +117,7 @@ export function resolveFieldLookupModes(
 
 /** Whether the field at `path`, or an array ancestor it belongs to, is withheld. */
 function isPathWithheld(definition: DataViewDefinition, path: string): boolean {
-  const byPath = qualifiedFields(definition.fields);
+  const byPath = collectDefinitionFields(definition.fields);
   const segments = path.split('.');
   return segments.some((_segment, at) => {
     const here = segments.slice(0, at + 1).join('.');

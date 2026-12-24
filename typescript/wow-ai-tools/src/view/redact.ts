@@ -48,11 +48,6 @@ export interface RedactFormValueResult {
   readonly redactedPaths: readonly string[];
 }
 
-/** Returns `true` when a field name or path matches common secret/credential naming heuristics. */
-export function isSensitiveKeyName(name: string): boolean {
-  return isSensitiveFieldName(name);
-}
-
 /**
  * Returns `true` when a `FieldDefinition` carries confidential sensitivity
  * metadata (`FieldDefinition.sensitivity`) or matches sensitive name heuristics.
@@ -63,7 +58,7 @@ export function isSensitiveFieldDefinition(
 ): boolean {
   if (isWithheldField(field)) return true;
   const name = field?.name ?? fallbackName ?? '';
-  return name !== '' && isSensitiveKeyName(name);
+  return name !== '' && isSensitiveFieldName(name);
 }
 
 /**
@@ -77,7 +72,7 @@ export function isSensitiveFormField(
 ): boolean {
   if (field.sensitive === true) return true;
   if (field.type === 'secret' || field.widget === 'password') return true;
-  return field.type !== 'boolean' && isSensitiveKeyName(field.path);
+  return field.type !== 'boolean' && isSensitiveFieldName(field.path);
 }
 
 /**
@@ -269,23 +264,6 @@ export function hasFormValue(value: unknown): boolean {
   return true;
 }
 
-/**
- * Every field of a definition by its qualified path, element fields too
- * (`items.cost` under `items`), as the record redactor reads them.
- */
-export function qualifiedFields(
-  fields: readonly FieldDefinition[],
-  prefix = '',
-  out: Map<string, FieldDefinition> = new Map(),
-): Map<string, FieldDefinition> {
-  for (const field of fields) {
-    const path = prefix === '' ? field.name : `${prefix}.${field.name}`;
-    if (!out.has(path)) out.set(path, field);
-    if (field.elements) qualifiedFields(field.elements, path, out);
-  }
-  return out;
-}
-
 /** A sensitive value as shown: masked, or `null` where there is none. */
 export function maskedOrNull(raw: unknown): ToolJsonValue {
   return raw === undefined || raw === null || raw === ''
@@ -293,19 +271,8 @@ export function maskedOrNull(raw: unknown): ToolJsonValue {
     : REDACTED_VALUE;
 }
 
-/** Either a field-definition lookup map or a canonical withholding predicate. */
-export type RedactMatcher =
-  ReadonlyMap<string, FieldDefinition> | ((path: string) => boolean);
-
-function matchesWithheld(
-  path: string,
-  key: string,
-  matcher: RedactMatcher,
-): boolean {
-  if (typeof matcher === 'function') return matcher(path);
-  const field = matcher.get(path) ?? matcher.get(key);
-  return isSensitiveFieldDefinition(field, path);
-}
+/** A canonical path-withholding predicate. */
+export type RedactMatcher = (path: string) => boolean;
 
 /**
  * `raw` at `path` as a tool may show it: a value at a withheld field (by
@@ -317,11 +284,10 @@ function matchesWithheld(
 function redactAt(
   raw: unknown,
   path: string,
-  key: string,
   matcher: RedactMatcher,
   depth: number,
 ): ToolJsonValue {
-  if (matchesWithheld(path, key, matcher)) return maskedOrNull(raw);
+  if (matcher(path)) return maskedOrNull(raw);
   if (Array.isArray(raw)) {
     return redactList(raw, path, matcher, depth);
   }
@@ -368,20 +334,12 @@ function redactInside(
         key,
         holdsNamedCredential(raw as Record<string, unknown>, key)
           ? maskedOrNull(entry)
-          : redactAt(entry, full, key, matcher, depth),
+          : redactAt(entry, full, matcher, depth),
       );
     }
     return out;
   }
   return toToolJson(raw);
-}
-
-/** Redacts withheld cells from a projected row object according to a canonical withholding predicate or field map, inside nested values and arrays too. */
-export function redactRecordCells(
-  cells: Readonly<Record<string, unknown>>,
-  matcher: RedactMatcher,
-): ToolJsonObject {
-  return redactObjectFields(cells, matcher);
 }
 
 /** Redacts withheld entries in a nested record or detail object, inside arrays too. */

@@ -234,17 +234,6 @@ export function buildNextFilterWithWarnings(
   return { filter: { op, children: nodes }, warnings: [] };
 }
 
-/** Builds an updated filter tree (merge or replace) without modifying host `scopeFilter`. */
-export function buildNextFilter(
-  current: FilterTree,
-  clearFilter: boolean,
-  filterArg: Record<string, unknown> | null,
-  fields: readonly FieldDefinition[] = [],
-): FilterTree {
-  return buildNextFilterWithWarnings(current, clearFilter, filterArg, fields)
-    .filter;
-}
-
 function normalizeSortEntries(raw: unknown): unknown {
   if (!Array.isArray(raw)) return raw;
   return raw.map((entry: unknown) => {

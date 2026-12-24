@@ -20,8 +20,8 @@ import {
 } from '../core/confirmationContent.js';
 import {
   isFormPathDeclaredSensitive,
+  isSensitiveFieldName,
   isSensitiveFormField,
-  isSensitiveKeyName,
   redactFormValue,
 } from './redact.js';
 import { stableFingerprint } from '../core/fingerprint.js';
@@ -101,7 +101,7 @@ function shownSentValue(
   const secret =
     (field !== undefined
       ? isSensitiveFormField(field)
-      : isSensitiveKeyName(path)) ||
+      : isSensitiveFieldName(path)) ||
     isFormPathDeclaredSensitive(path, snap.sensitivePaths);
   if (secret || deeperThanRedaction(value)) return labels.secret;
   const nested = redactFormValue(field ?? { path }, value, snap.sensitivePaths);

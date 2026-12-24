@@ -44,7 +44,7 @@ import type {
   FormToolHandle,
   WorkbenchActionProvider,
 } from '../../src/view/types.js';
-import { waitForRuntimeQuery } from '../../src/view/wait.js';
+import { waitForRuntimeQueryOutcome } from '../../src/view/wait.js';
 import { analysisConfig, ordersDefinition, recordConfig } from '../fixtures.js';
 
 function callCtx(extra: Partial<ToolCallContext> = {}): ToolCallContext {
@@ -269,7 +269,7 @@ describe('#9664: view_run_action declaredActions dispatch & surface error hints'
       store: new MemoryViewStore(),
     });
     const rt = (await engine.open('system:orders:all')) as RecordViewRuntime;
-    await waitForRuntimeQuery(rt, () => rt.apply(), {
+    await waitForRuntimeQueryOutcome(rt, () => rt.apply(), {
       signal: new AbortController().signal,
     });
 
@@ -587,7 +587,7 @@ describe('#9664: exploreDrill cross_dataset_drill navigate check & catalog route
     });
     const anaRt = await engine.open('system:orders:byWh');
     if (anaRt.kind !== 'analysis') throw new Error('expected analysis');
-    await waitForRuntimeQuery(anaRt, () => anaRt.apply(), {
+    await waitForRuntimeQueryOutcome(anaRt, () => anaRt.apply(), {
       signal: new AbortController().signal,
     });
 
