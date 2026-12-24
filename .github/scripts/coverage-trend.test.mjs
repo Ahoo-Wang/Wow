@@ -59,6 +59,29 @@ test('a week within the limits passes', () => {
   assert.equal(result.rows[0].change.toFixed(2), '-0.40');
 });
 
+test('a drop of exactly the limit passes even when float subtraction drifts (#9981)', () => {
+  // 82.34 - 82.84 === -0.5000000000000071 and 82.34 - 83.34 === -1.0000000000000142 in IEEE-754.
+  const exact = compareTotals({
+    now: {
+      overall: 82.34,
+      flags: { 'jvm-unit': 82.34 },
+    },
+    then: {
+      overall: 82.84,
+      flags: { 'jvm-unit': 83.34 },
+    },
+  });
+  assert.equal(exact.state, 'passed', exact.message);
+  assert.equal(exact.rows[0].change, -0.5);
+  assert.equal(exact.rows[1].change, -1);
+
+  const over = compareTotals({
+    now: { overall: 82.33, flags: { 'jvm-unit': 82.33 } },
+    then: { overall: 82.84, flags: { 'jvm-unit': 83.34 } },
+  });
+  assert.equal(over.state, 'failed');
+});
+
 test('more than half a point overall, or a point on a flag, fails and names it', () => {
   assert.equal(OVERALL_DROP, 0.5);
   assert.equal(FLAG_DROP, 1);

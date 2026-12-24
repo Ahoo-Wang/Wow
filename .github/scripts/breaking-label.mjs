@@ -259,24 +259,53 @@ export function breakingSurfaceFiles(files) {
     .filter(({ lines }) => lines.length > 0);
 }
 
-function pullRequestFiles(repo, number) {
-  // At most 3000 files, 100 per page (the endpoint's limits).
+export const PR_FILES_PER_PAGE = 100;
+export const PR_FILES_MAX_PAGES = 30;
+export const PR_FILES_LIMIT = PR_FILES_PER_PAGE * PR_FILES_MAX_PAGES;
+
+/**
+ * Collects changed files from GitHub's "list pull request files" pages up to
+ * the API's 3,000-file cap and reports whether the file list was truncated.
+ */
+export function collectPullRequestFiles(readPage, totalFiles) {
   const files = [];
-  for (let page = 1; page <= 30; page++) {
-    const batch = JSON.parse(
-      execFileSync(
-        'gh',
-        [
-          'api',
-          `repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`,
-        ],
-        { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
-      ),
-    );
+  let fullLastPage = false;
+  for (let page = 1; page <= PR_FILES_MAX_PAGES; page++) {
+    const batch = readPage(page);
     files.push(...batch);
-    if (batch.length < 100) break;
+    if (batch.length < PR_FILES_PER_PAGE) break;
+    if (page === PR_FILES_MAX_PAGES) fullLastPage = true;
   }
-  return files;
+  const truncated =
+    typeof totalFiles === 'number' ? totalFiles > files.length : fullLastPage;
+  return {
+    files,
+    truncated,
+    totalFiles: typeof totalFiles === 'number' ? totalFiles : files.length,
+  };
+}
+
+function pullRequestFiles(repo, number) {
+  const totalText = execFileSync(
+    'gh',
+    ['api', `repos/${repo}/pulls/${number}`, '--jq', '.changed_files'],
+    { encoding: 'utf8' },
+  ).trim();
+  const totalFiles = /^\d+$/.test(totalText) ? Number(totalText) : undefined;
+  return collectPullRequestFiles(
+    page =>
+      JSON.parse(
+        execFileSync(
+          'gh',
+          [
+            'api',
+            `repos/${repo}/pulls/${number}/files?per_page=${PR_FILES_PER_PAGE}&page=${page}`,
+          ],
+          { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
+        ),
+      ),
+    totalFiles,
+  );
 }
 
 if (
@@ -292,19 +321,37 @@ if (
   if (!/^\d+$/.test(number ?? '') || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? ''))
     throw new Error('PR_NUMBER and GITHUB_REPOSITORY are required');
   let breaking = isBreakingTitle(title) || isBreakingBody(body);
+  let truncated = false;
+  let totalFiles = 0;
+  let inspectedFiles = 0;
   if (!breaking) {
-    const removals = breakingSurfaceFiles(pullRequestFiles(repo, number));
+    const result = pullRequestFiles(repo, number);
+    truncated = result.truncated;
+    totalFiles = result.totalFiles;
+    inspectedFiles = result.files.length;
+    const removals = breakingSurfaceFiles(result.files);
     for (const { file, lines } of removals)
       console.log(
         `${file}: ${lines.length} removed line(s), first: ${lines[0]}`,
       );
     breaking = removals.length > 0;
   }
+  if (!breaking && truncated) {
+    console.error(
+      `::error::#${number}: pull request file list was truncated at ${inspectedFiles} of ${totalFiles} files (GitHub API limit ${PR_FILES_LIMIT}); cannot verify remaining files for breaking surface changes`,
+    );
+    process.exit(1);
+  }
   if (!breaking) {
     console.log(
       `#${number}: neither title, description nor a surface record is breaking; no label`,
     );
   } else {
+    if (truncated) {
+      console.warn(
+        `::warning::#${number}: pull request file list was truncated at ${inspectedFiles} of ${totalFiles} files (GitHub API limit ${PR_FILES_LIMIT}); breaking change already detected in inspected files`,
+      );
+    }
     execFileSync(
       'gh',
       [
