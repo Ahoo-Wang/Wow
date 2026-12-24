@@ -67,14 +67,11 @@ function audienceRefusal(
 
 /** The refusal of a `resolve_conflict` that sends its pending write again. */
 function resendRefusal(
-  effect: ManageEffect,
+  effect: Extract<ManageEffect, { readonly action: 'resolve_conflict' }>,
   policy: ViewManagePolicy,
 ): EffectRefusal | undefined {
   const write = effect.write;
-  if (
-    write === undefined ||
-    (effect.resolution !== 'retry' && effect.resolution !== 'overwrite')
-  ) {
+  if (effect.resolution !== 'retry' && effect.resolution !== 'overwrite') {
     return undefined;
   }
   const viewScope = effect.view?.scope;
@@ -165,46 +162,51 @@ export function effectRefusal(
   policy: ViewManagePolicy,
   engine?: ViewEngine,
 ): EffectRefusal | undefined {
-  const scope = effect.view?.scope;
   switch (effect.action) {
     case 'rename':
-      return audienceRefusal(scope, policy, `Renaming a ${scope} view`);
+      return audienceRefusal(
+        effect.view.scope,
+        policy,
+        `Renaming a ${effect.view.scope} view`,
+      );
     case 'delete':
-      return audienceRefusal(scope, policy, `Deleting a ${scope} view`);
+      return audienceRefusal(
+        effect.view.scope,
+        policy,
+        `Deleting a ${effect.view.scope} view`,
+      );
     case 'change_audience':
       return audienceRefusal(
-        scope,
+        effect.view.scope,
         policy,
-        `Changing the audience of a ${scope} view`,
+        `Changing the audience of a ${effect.view.scope} view`,
       );
     case 'add_to_dashboard':
       return audienceRefusal(
-        effect.board?.scope,
+        effect.board.scope,
         policy,
-        `Adding a view to a ${effect.board?.scope} dashboard`,
+        `Adding a view to a ${effect.board.scope} dashboard`,
       );
     case 'publish_as_system':
       return createPermissionRefusal(
-        effect.view?.definitionId,
+        effect.view.definitionId,
         'system',
         engine,
       );
     case 'duplicate':
       return createPermissionRefusal(
-        effect.view?.definitionId ?? effect.panel?.definitionId,
-        effect.audience ?? 'personal',
+        effect.view.definitionId ?? effect.panel?.definitionId,
+        effect.audience,
         engine,
       );
     case 'save_owned_view':
       return createPermissionRefusal(
-        effect.panel?.definitionId,
-        effect.audience ?? 'personal',
+        effect.panel.definitionId,
+        effect.audience,
         engine,
       );
     case 'set_default':
-      return effect.view &&
-        effect.definition &&
-        effect.view.definitionId !== effect.definition.id
+      return effect.view && effect.view.definitionId !== effect.definition.id
         ? {
             reason: `Saved view "${effect.view.id}" belongs to definition "${effect.view.definitionId}", not "${effect.definition.id}"; it cannot be its default.`,
             hint: 'Pass a definitionId and an instanceId of a view of that definition (view_inspect(include: ["views"]) lists each view with its definition).',

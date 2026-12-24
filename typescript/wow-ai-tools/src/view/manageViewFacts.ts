@@ -42,20 +42,24 @@ function isDanger(effect: ManageEffect): boolean {
       // delete deletes, and one to or into shared work writes over it.
       return (
         effect.resolution !== 'retry' ||
-        effect.write?.action === 'delete' ||
+        effect.write.action === 'delete' ||
         isCommon(effect.view?.scope) ||
-        isCommon(effect.write?.scope) ||
-        isCommon(effect.write?.audience) ||
+        isCommon(effect.write.scope) ||
+        isCommon(effect.write.audience) ||
         // A write to a view that cannot be read any more: its audience is not known.
-        (effect.write?.viewId != null && effect.view === undefined)
+        (effect.write.viewId != null && effect.view === undefined)
       );
     case 'save':
-      return effect.runtime?.savedId != null && isCommon(effect.runtime.scope);
+      return effect.runtime.savedId != null && isCommon(effect.runtime.scope);
     case 'rename':
-      return isCommon(effect.view?.scope);
+      return isCommon(effect.view.scope);
     case 'add_to_dashboard':
-      return isCommon(effect.board?.scope);
-    default:
+      return isCommon(effect.board.scope);
+    case 'set_default':
+      return false;
+    case 'save_as':
+    case 'duplicate':
+    case 'save_owned_view':
       return effect.audience === 'shared';
   }
 }
@@ -70,26 +74,34 @@ export function promptFacts(
   const say = (text: string) => resolveText(text, resolver);
   const named = (view: { readonly title: string; readonly id: string }) =>
     `${say(view.title)} (${view.id})`;
-  const runtime = effect.runtime;
+  const runtime = 'runtime' in effect ? effect.runtime : undefined;
+  const shownView = 'view' in effect ? effect.view : undefined;
+  const shownBoard = 'board' in effect ? effect.board : undefined;
+  const shownPanel = 'panel' in effect ? effect.panel : undefined;
+  const shownDef = 'definition' in effect ? effect.definition : undefined;
+  const shownNewTitle = 'newTitle' in effect ? effect.newTitle : undefined;
+  const shownAudience = 'audience' in effect ? effect.audience : undefined;
+  const shownWrite = 'write' in effect ? effect.write : undefined;
+  const shownResolution =
+    'resolution' in effect ? effect.resolution : undefined;
   const onScreen = runtime
     ? `${say(runtime.title)} (${runtime.savedId ?? words.unsaved})`
     : undefined;
   // A panel's action names the board it is on; any other names the view
   // on screen when it acts on no saved view of its own.
-  const board = effect.board
-    ? named(effect.board)
-    : effect.panel
+  const board = shownBoard
+    ? named(shownBoard)
+    : shownPanel
       ? onScreen
       : undefined;
   const view =
-    effect.view !== undefined && effect.view !== null
-      ? named(effect.view)
-      : effect.panel
+    shownView !== undefined && shownView !== null
+      ? named(shownView)
+      : shownPanel
         ? undefined
         : onScreen;
-  const scope =
-    effect.view?.scope ?? (effect.panel ? undefined : runtime?.scope);
-  const stored = effect.write ? describeStored(effect.write, say) : undefined;
+  const scope = shownView?.scope ?? (shownPanel ? undefined : runtime?.scope);
+  const stored = shownWrite ? describeStored(shownWrite, say) : undefined;
   return {
     action: effect.action,
     ...(effect.action === 'set_default'
@@ -98,21 +110,19 @@ export function promptFacts(
         ? { view }
         : {}),
     ...(scope !== undefined ? { audience: words.audience(scope) } : {}),
-    ...(effect.definition ? { definition: named(effect.definition) } : {}),
-    ...(effect.panel ? { panel: named(effect.panel) } : {}),
-    ...(effect.newTitle !== undefined ? { newTitle: effect.newTitle } : {}),
-    ...(effect.audience !== undefined
-      ? { newAudience: words.audience(effect.audience) }
+    ...(shownDef ? { definition: named(shownDef) } : {}),
+    ...(shownPanel ? { panel: named(shownPanel) } : {}),
+    ...(shownNewTitle !== undefined ? { newTitle: shownNewTitle } : {}),
+    ...(shownAudience !== undefined
+      ? { newAudience: words.audience(shownAudience) }
       : {}),
     ...(board !== undefined ? { dashboard: board } : {}),
-    ...(effect.board
-      ? { dashboardAudience: words.audience(effect.board.scope) }
+    ...(shownBoard
+      ? { dashboardAudience: words.audience(shownBoard.scope) }
       : {}),
-    ...(effect.write ? { pendingWrite: describeWrite(effect.write, say) } : {}),
+    ...(shownWrite ? { pendingWrite: describeWrite(shownWrite, say) } : {}),
     ...(stored !== undefined ? { stored } : {}),
-    ...(effect.resolution !== undefined
-      ? { resolution: effect.resolution }
-      : {}),
+    ...(shownResolution !== undefined ? { resolution: shownResolution } : {}),
     danger: isDanger(effect),
   };
 }
