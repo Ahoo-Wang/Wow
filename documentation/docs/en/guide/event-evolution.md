@@ -30,7 +30,7 @@ Only a field is told. An older node also reads some values otherwise without a w
 - a new field of a class that takes any field (`@JsonAnySetter`) or lists the ones it reads (`@JsonIncludeProperties`), or that has an `@JsonUnwrapped` member and is read through its constructor, as a data class is;
 - a field the older class has a property for that it does not read: a computed one, or one under `@JsonIgnore` or `@JsonProperty(access = READ_ONLY)`.
 
-`checkWowManifest` fails a field added at the same revision to a class with an `@JsonIncludeProperties` list, or beside an `@JsonUnwrapped` member however its class is read, in the event itself and in every class it holds. It sees neither such a list on the property that holds a class nor the other changes above: there, raise the revision yourself.
+`checkWowManifest` fails each of these at the same revision, in the event itself and in every class it holds, and a field beside an `@JsonUnwrapped` member however its class is read. It sees only what the older class's schema says, which is nothing of a property under `@JsonIgnore`, and of a class whose schema the module declares what that schema holds: there, raise the revision yourself.
 
 Nor is a field told that an upgrade leaves over in a record of an earlier revision, such as the old name of a renamed one. The records are there already, so a new revision of the event does not help: a release that reads such a field again [raises the state's revision](#change-the-state-s-structure), which has the snapshots computed again.
 

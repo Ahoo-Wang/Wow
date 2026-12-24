@@ -27,6 +27,14 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 const val CLASS_KEYWORD: String = "x-wow-class"
 
 /**
+ * The schema keyword saying that the JVM class of an object lists the properties Wow's JSON reads of it
+ * (`@JsonIncludeProperties`): a build asks it of the baseline, to tell which fields a node of the release before leaves
+ * out without knowing. The service's internals as [CLASS_KEYWORD] is, so the public port's documents leave it out too.
+ */
+@InternalWowApi
+const val LISTED_KEYWORD: String = "x-wow-json-include-properties"
+
+/**
  * What to do about two classes of a context whose schemas would have one key of `$defs`, which a module's build and the
  * merge of two modules refuse alike: a key says what its definition is, so nothing numbers the second.
  */
@@ -45,13 +53,17 @@ fun classNameOf(key: String, defs: Map<String, Any?>): String? =
 fun schemaClassName(ref: String, defs: Map<String, Any?>): String? =
     if (Manifest.isSchemaRef(ref)) classNameOf(Manifest.schemaKey(ref), defs) else null
 
-/** This Manifest without [CLASS_KEYWORD] in any schema of its `$defs`: what the public port serves. */
+/**
+ * This Manifest without what the schemas of its `$defs` say of the JVM classes, [CLASS_KEYWORD] and [LISTED_KEYWORD]:
+ * what the public port serves.
+ */
 @InternalWowApi
 fun Manifest.withoutClassNames(): Manifest =
     copyWith(defs = defs.mapValues { (_, schema) -> withoutClassNames(schema) })
 
 private fun withoutClassNames(node: Any?): Any? = when (node) {
-    is Map<*, *> -> node.filterKeys { it != CLASS_KEYWORD }.mapValues { (_, value) -> withoutClassNames(value) }
+    is Map<*, *> -> node.filterKeys { it != CLASS_KEYWORD && it != LISTED_KEYWORD }
+        .mapValues { (_, value) -> withoutClassNames(value) }
     is List<*> -> node.map(::withoutClassNames)
     else -> node
 }

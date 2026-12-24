@@ -70,7 +70,7 @@ import me.ahoo.wow.manifest.tools.schema.WireTypes
  * | a required property added, or an optional one made required | breaking |
  * | an optional property added, or a required one made optional | additive |
  * | a command body's optional property added whose schema admits no `null`, at any depth | breaking |
- * | an event's optional property added where an older node leaves it out unheard ([UnheardFields]), at the same revision | breaking |
+ * | an optional property an older node leaves out unheard ([UnheardFields]), a `readOnly` one made a field among them, added to a command's body, or to an event at the same revision | breaking |
  * | a `readOnly` property added (a computed property: written, never read back) | additive |
  * | a `readOnly` property made a field the schema requires / a required field made `readOnly` | breaking / additive |
  * | a type narrowed (`["string","null"]` to `"string"`, `number` to `integer`, any to a type) | breaking |
@@ -396,6 +396,7 @@ internal class SchemaCompatibility(
                 val targetPath = "$path.$target"
                 if (target in newRequired && name !in oldRequired) narrowed(targetPath, "field made required")
                 if (target !in newRequired && name in oldRequired) widened(targetPath, "field made optional")
+                madeField(targetPath, schema, newProperties[target], target in newRequired)
                 // A property write-only on both sides is never given to a reader: below it, its readers compare nothing.
                 if (compareWriteOnly(targetPath, schema, newProperties[target])) return@forEach
                 compareAliases(targetPath, schema, newProperties[target])
@@ -417,6 +418,22 @@ internal class SchemaCompatibility(
             commandBody -> narrowed(path, "required field added: $REQUIRED_ROLLOUT")
             rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
             else -> narrowed(path, "required field added")
+        }
+
+        /**
+         * A `readOnly` property ([old]) that is one no more ([new]): an older node reads none of it ([UnheardFields]). One
+         * now [required] is reported as that.
+         */
+        private fun madeField(path: String, old: Any?, new: Any?, required: Boolean) = when {
+            required || !isReadOnly(old, baselineDefs, source = baselineSource, path = path) ||
+                isReadOnly(new, currentDefs, source = currentSource, path = path) -> Unit
+            commandBody -> breaksRollout(path, UnheardFields.rollout(UnheardFields.COMPUTED))
+            direction == SchemaDirection.STORED -> additive(path, UnheardFields.COMPUTED)
+            else -> Unit
+        }
+
+        private fun breaksRollout(path: String, description: String) {
+            rollouts += ManifestChange(ChangeKind.BREAKING, path, description)
         }
 
         /**
@@ -453,21 +470,17 @@ internal class SchemaCompatibility(
         }
 
         /**
-         * Optional [property] added at [path]: breaks command-body rollouts beside an unwrapped member (#7793) or non-null
-         * (#7534). Snapshots that stay without one that is never null, or computed, are told of: a query takes it as null
-         * there, as only a nullable field nobody has set is (#10332). Of a stored record's it says [unheard], which an
-         * event may not have ([UnheardFields.refused]).
+         * Optional [property] added at [path]: breaks command-body rollouts [unheard] (#7793, #10399) or non-null (#7534).
+         * Snapshots that stay without one that is never null, or computed, are told of: a query takes it as null there,
+         * as only a nullable field nobody has set is (#10332). Of a stored record's it says [unheard], which an event may
+         * not have ([UnheardFields.refused]).
          */
         private fun rollout(path: String, property: Any?, unheard: String?) {
             val computed = { isReadOnly(property, currentDefs, source = currentSource, path = path) }
             when {
                 commandBody && !computed() -> when {
-                    unheard == UnheardFields.UNWRAPPED ->
-                        rollouts += ManifestChange(ChangeKind.BREAKING, path, UNWRAPPED_ROLLOUT)
-                    !admitsNull(
-                        path,
-                        property
-                    ) -> rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
+                    unheard != null -> breaksRollout(path, UnheardFields.rollout(unheard))
+                    !admitsNull(path, property) -> breaksRollout(path, DEFAULTED_ROLLOUT)
                     else -> additive(path, "optional field added")
                 }
                 rewriteRevision != null && (computed() || !admitsNull(path, property)) ->
@@ -557,13 +570,6 @@ internal class SchemaCompatibility(
             "refuses a command a newer node admitted, which carries the default, as an unknown property " +
             "(wow.command.malformed) until every node runs this release; declare it nullable with no default but " +
             "null (Int? = null), and a later release, once every node reads it, may give it a default (Int? = 0)"
-
-        /** An optional property added beside an unwrapped member of a command's body ([Comparison.rollout]). */
-        const val UNWRAPPED_ROLLOUT = "field added beside a @JsonUnwrapped member: a node of the earlier release " +
-            "whose class is read through its constructor refuses even an unknown null there " +
-            "(wow.command.malformed) until every node runs this release; wait for the next major, drop " +
-            "@JsonUnwrapped in an earlier release, or record the break with -Pwow.manifest.allowBreaking if the " +
-            "class is not read through its constructor"
 
         /** What a required property added to a command's body breaks besides an old client's body without it. */
         const val REQUIRED_ROLLOUT = "a node of the earlier release also refuses a command a newer node admitted, " +

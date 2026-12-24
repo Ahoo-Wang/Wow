@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -40,7 +42,7 @@ import org.junit.jupiter.api.TestFactory
 
 /**
  * Compatibility checks for `@JsonUnwrapped` (`allOf`) object composition and command-body rollout (#7793), and for a
- * field an older node does not hear that it leaves out of an event (#10399).
+ * field an older node does not hear that it leaves out of an event or a command (#10399).
  */
 class UnwrappedCompatibilityTest {
     data class Home(val street: String, val zip: String, val note: String? = null)
@@ -172,6 +174,9 @@ class UnwrappedCompatibilityTest {
         val summary: String get() = "$sku!"
     }
 
+    @JsonIncludeProperties("sku", "count")
+    data class ListedWithCount(val sku: String, val count: Int = 0)
+
     data class ListedAll(val lines: List<Listed>)
 
     data class ListedAllWithNote(val lines: List<ListedWithNote>)
@@ -199,6 +204,52 @@ class UnwrappedCompatibilityTest {
     data class ListedPaidBefore(val payment: ListedPolyBefore)
 
     data class ListedPaidAfter(val payment: ListedPolyAfter)
+
+    @JsonIncludeProperties("sku", "home", "home_street", "home_zip", "home_note")
+    data class ListedHome(val sku: String, @get:JsonUnwrapped(prefix = "home_") val home: Home)
+
+    @JsonIncludeProperties("sku", "home", "home_street", "home_zip", "home_note", "note")
+    data class ListedHomeWithNote(
+        val sku: String,
+        @get:JsonUnwrapped(prefix = "home_") val home: Home,
+        val note: String? = null,
+    )
+
+    /** Takes any field, beside those of the class that extends it. */
+    abstract class TakesAny {
+        private val others = linkedMapOf<String, String>()
+
+        @JsonAnyGetter
+        fun others(): Map<String, String> = others
+
+        @JsonAnySetter
+        fun other(name: String, value: String) {
+            others[name] = value
+        }
+    }
+
+    class Open(val sku: String) : TakesAny()
+
+    class OpenWithNote(val sku: String, val note: String? = null) : TakesAny()
+
+    class OpenWithCount(val sku: String, val count: Int = 0) : TakesAny()
+
+    data class OpenByName(val lines: Map<String, Open>)
+
+    data class OpenByNameWithNote(val lines: Map<String, OpenWithNote>)
+
+    data class Priced(val price: Int) {
+        val memo: String? get() = null
+        val total: Int get() = price
+    }
+
+    data class PricedWithMemo(val price: Int, val memo: String? = null) {
+        val total: Int get() = price
+    }
+
+    data class PricedWithTotal(val price: Int, val total: Int = price) {
+        val memo: String? get() = null
+    }
 
     data class PolyCommandBefore(val payment: PolyBefore)
 
@@ -250,6 +301,8 @@ class UnwrappedCompatibilityTest {
 
     companion object {
         private const val LISTED = "@JsonIncludeProperties"
+
+        private const val OPEN = "@JsonAnySetter"
 
         private const val UNWRAPPED = "field added beside a @JsonUnwrapped member: a node of the earlier release " +
             "whose class is read through its constructor refuses even an unknown null there " +
@@ -404,13 +457,56 @@ class UnwrappedCompatibilityTest {
         ),
     )
 
-    private val inAClassThatListsItsProperties = listOf(
+    /** Where an older node takes a command with the field as well, and decides it without the field's value. */
+    private val passedOver = listOf(
         AddedField(
             "to a list of the properties read",
             Listed::class.java,
             ListedWithNote::class.java,
             listOf(".note"),
             says = LISTED,
+        ),
+        AddedField(
+            "with a default to a list of the properties read",
+            Listed::class.java,
+            ListedWithCount::class.java,
+            listOf(".count"),
+            says = LISTED,
+        ),
+        AddedField(
+            "to such a list, beside an unwrapped member",
+            ListedHome::class.java,
+            ListedHomeWithNote::class.java,
+            listOf(".note"),
+            says = LISTED,
+        ),
+        AddedField(
+            "to a class that takes any",
+            Open::class.java,
+            OpenWithNote::class.java,
+            listOf(".note"),
+            says = OPEN,
+        ),
+        AddedField(
+            "with a default to a class that takes any",
+            Open::class.java,
+            OpenWithCount::class.java,
+            listOf(".count"),
+            says = OPEN,
+        ),
+        AddedField(
+            "to such a class in a map's objects",
+            OpenByName::class.java,
+            OpenByNameWithNote::class.java,
+            listOf(".lines{}.note"),
+            says = OPEN,
+        ),
+        AddedField(
+            "a computed property the class reads now",
+            Priced::class.java,
+            PricedWithMemo::class.java,
+            listOf(".memo"),
+            says = "read-only property",
         ),
         AddedField(
             "to such a list in a list's objects",
@@ -448,9 +544,9 @@ class UnwrappedCompatibilityTest {
 
     @TestFactory
     fun `a field an older node does not hear that it leaves out of an event asks for a new revision`() =
-        (besideAnUnwrappedMember + inAClassThatListsItsProperties).map { row -> dynamicTest(row.name) { row.check() } }
+        (besideAnUnwrappedMember + passedOver).map { row -> dynamicTest(row.name) { row.checkEvent() } }
 
-    private fun AddedField.check() {
+    private fun AddedField.checkEvent() {
         val schema = "$CART.events[Moved].schema"
         val baseline = manifestOf(event = before)
         val report = ManifestCompatibility.compare(baseline, manifestOf(event = after))
@@ -463,6 +559,34 @@ class UnwrappedCompatibilityTest {
         // An older node stops at a revision it does not know, so the way out is no break.
         val raised = manifestOf(event = after, revision = 2)
         ManifestCompatibility.compare(baseline, raised).breaking.assert().isEmpty()
+    }
+
+    /** `UnknownNullBodiesTest` holds that an older node reads such a command, value and all. */
+    @TestFactory
+    fun `a field an older node does not hear that it leaves out of a command breaks its rollout`() =
+        passedOver.map { row -> dynamicTest(row.name) { row.checkCommand() } }
+
+    private fun AddedField.checkCommand() {
+        val schema = "$CART.commands[Move].schema"
+        val report = ManifestCompatibility.compare(manifestOf(command = before), manifestOf(command = after))
+        report.changes.map { "${it.kind} ${it.path}" }.assert().containsExactlyInAnyOrderElementsOf(
+            unheard.map { "BREAKING $schema$it" } + heard.map { "ADDITIVE $schema$it" },
+        )
+        // Not the default's reason: the older node does not refuse the command.
+        report.breaking.forEach {
+            it.description.assert().contains(says, "decides it without the value, refusing nothing", "next major")
+                .doesNotContain("refuses")
+        }
+    }
+
+    /** Its readers lose a computed value that was always there, which no revision mends: both are said. */
+    @Test
+    fun `a computed property never null that an event reads now asks for a new revision and breaks its readers`() {
+        val before = manifestOf(event = Priced::class.java)
+        val report = ManifestCompatibility.compare(before, manifestOf(event = PricedWithTotal::class.java))
+        report.breaking.assert().hasSize(2).allMatch { it.path == "$CART.events[Moved].schema.total" }
+        report.breaking.joinToString { it.description }.assert()
+            .contains("Raise the event's @Revision", "field made optional: the state trace's clients read it")
     }
 
     /** The state's fingerprint is of what it writes, unwrapped members included: such a snapshot is not gone on from. */

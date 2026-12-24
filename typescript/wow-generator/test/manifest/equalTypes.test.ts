@@ -299,14 +299,18 @@ describe('equal definitions of one simple name', () => {
       }),
     });
     const contexts = { shop: ['cart'], billing: ['invoice'] };
-    // The public port's document, and a contract's, which names each class.
+    // The public port's document, and a contract's, which names each class and
+    // says which of them list the properties they read.
     const open = shop(
       contexts,
       definitions(() => ({})),
     );
     const contract = shop(
       contexts,
-      definitions(type => ({ 'x-wow-class': `com.acme.${type}` })),
+      definitions(type => ({
+        'x-wow-class': `com.acme.${type}`,
+        ...(type === 'shop.Money' && { 'x-wow-json-include-properties': true }),
+      })),
     );
     const { model } = analyzeManifest(open);
     expect(analyzeManifest(contract).model).toEqual(model);

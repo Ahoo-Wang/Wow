@@ -40,7 +40,10 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  *      matching `@JsonDeserialize(keyUsing = …)` or single-String creator); also checked on read-only service route
  *      requests (#9321), which skip the write-side round-trip rules (1–3);
  *   5. an unwrapped member that may be null and that Jackson's own readers read back ([UnwrappedWalk], #10409);
- *   6. a member marked unwrapped that is written in one place and read in another ([UnwrappedPlaces], #10530).
+ *   6. a member marked unwrapped that is written in one place and read in another ([UnwrappedPlaces], #10530);
+ *   7. a class held by a property that lists what is read of it (`@JsonIncludeProperties` on the property): a field a
+ *      later release adds to the class is passed over by a node of this one without a word (#10399). The class's own
+ *      list is said in its schema, so the compatibility check refuses such a field there.
  */
 internal object WrittenModelRefusals {
     private val FREE_SHAPE_TYPES: Set<Class<*>> = setOf(
@@ -184,7 +187,8 @@ internal object WrittenModelRefusals {
             "${problems.joinToString("; ")}. Change the type so its written JSON and reader agree (add @JsonValue " +
             "or a property-based creator, remove @JsonFormat(shape = OBJECT) from enums, pair @JsonAnyGetter with " +
             "@JsonAnySetter, add a KeyDeserializer via @JsonDeserialize(keyUsing = …) or a single-String creator " +
-            "for map keys, or make an inner class a nested one: Kotlin's without inner, Java's static)."
+            "for map keys, make an inner class a nested one: Kotlin's without inner, Java's static, or take a " +
+            "property's @JsonIncludeProperties to the class it holds)."
 
     private fun unwrappedNullProblem(problems: List<String>): String =
         "Unwrapped members that may be null: ${problems.joinToString("; ")}. Jackson writes no name of a null one, " +
@@ -395,6 +399,10 @@ internal object WrittenModelRefusals {
             if (owner.open?.anyGetter != null && owner.anySetter == null && owner.readerKind != Node.ReaderKind.CUSTOM) {
                 found += "$path (${raw.name}): declares @JsonAnyGetter without @JsonAnySetter, so flattened entries " +
                     "cannot be read back"
+            }
+            if (owner.holderIncluded != null) {
+                found += "$path (${raw.name}): the property that holds it lists what is read of it " +
+                    "(@JsonIncludeProperties), so a field a later release writes there is dropped without a word"
             }
         }
     }

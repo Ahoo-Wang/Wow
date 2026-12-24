@@ -418,7 +418,7 @@ private fun Changes.compareEvent(
 
         else -> schemaChanges.map {
             when (it.kind) {
-                ChangeKind.ADDITIVE -> UnheardFields.refused(it, current)
+                ChangeKind.ADDITIVE -> it
                 ChangeKind.UNREADABLE -> it.copy(
                     description = "${it.description}: its records stored at revision ${baseline.revision} no " +
                         "longer read as written. Raise the event's @Revision, with its @Upgrade from revision " +
@@ -437,6 +437,7 @@ private fun Changes.compareEvent(
     // An unreadable change is the service's own; what the same change breaks for its readers is reported beside it.
     readerBreaks("$path.schema", baseline.schema, current.schema, own, exposure.events)
     if (current.revision == baseline.revision) {
+        list.replaceAll { if (it.path.isUnder("$path.schema")) UnheardFields.refused(it, current) else it }
         sensitiveAdded(path, baseline, current, exposure.topics)
         writeOnlyRemoved(path, baseline, current, exposure.topics)
     }

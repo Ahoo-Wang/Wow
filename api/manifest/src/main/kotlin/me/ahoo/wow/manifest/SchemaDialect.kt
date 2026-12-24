@@ -103,7 +103,7 @@ object SchemaDialect {
         "deprecated" to Role.ANNOTATION,
         "readOnly" to Role.ANNOTATION,
         "writeOnly" to Role.ANNOTATION,
-        "x-wow-json-include-properties" to Role.ANNOTATION,
+        LISTED_KEYWORD to Role.ANNOTATION,
         "minLength" to Role.LOWER_BOUND,
         "minItems" to Role.LOWER_BOUND,
         "minProperties" to Role.LOWER_BOUND,

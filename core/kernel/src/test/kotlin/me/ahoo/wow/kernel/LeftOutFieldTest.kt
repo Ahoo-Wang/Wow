@@ -17,6 +17,8 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonSubTypes
@@ -63,6 +65,18 @@ class LeftOutFieldTest {
 
     @JsonIncludeProperties("price")
     data class Listing(val price: Int)
+
+    data class TakingAny(val price: Int) {
+        private val others = linkedMapOf<String, Any?>()
+
+        @JsonAnyGetter
+        fun others(): Map<String, Any?> = others
+
+        @JsonAnySetter
+        fun other(name: String, value: Any?) {
+            others[name] = value
+        }
+    }
 
     class MutableUnwrapping {
         @JsonUnwrapped
@@ -294,13 +308,15 @@ class LeftOutFieldTest {
                 """{"amount":1,"by":"x","tax":1}""",
                 "MutableUnwrapping.tax",
             ),
-            // Jackson asks no one in the last two; checkWowManifest asks for a new revision of the event instead.
+            // Jackson asks no one in the last three, nor of the computed property above; checkWowManifest asks for a new
+            // revision of the event instead.
             row(
                 "beside an unwrapped member of a class read through its constructor",
                 Unwrapping::class.java,
                 """{"amount":1,"currency":"USD","by":"x","tax":1}""",
             ),
             row("beside the properties a class lists", Listing::class.java, """{"price":1,"tax":1}"""),
+            row("of a class that takes any", TakingAny::class.java, """{"price":1,"tax":1}"""),
         )
     }
 }

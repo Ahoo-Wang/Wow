@@ -21,8 +21,11 @@ import {
 import { holdsSchemaValues, SCHEMA_NAMED_MAP_KEYS } from './schemaTypes';
 import { packagesOf, qualifiedName } from './typeNames';
 
-/** The keyword that names the class a definition is written from, which a public port's document leaves out. */
-const CLASS_KEYWORD = 'x-wow-class';
+/** The keywords that tell of the class a definition is written from, which a public port's document leaves out. */
+const CLASS_KEYWORDS: ReadonlySet<string> = new Set([
+  'x-wow-class',
+  'x-wow-json-include-properties',
+]);
 
 /** The keyword a definition describes itself by, a command's as its aggregate's entry does. */
 const DESCRIPTION = 'description';
@@ -35,7 +38,7 @@ const DESCRIPTION = 'description';
  * would otherwise be told apart by their aggregates' names (#8671).
  *
  * Definitions are compared with their words, which document the type, and
- * without the class each is written from, so a contract and the public port's
+ * without what tells of the class each is written from, so a contract and the public port's
  * document of one service generate the same. One without a description of its
  * own is one with those that share one, and takes it: only an aggregate's entry
  * describes a command, not the class a value holds (`shop.Close`).
@@ -163,7 +166,7 @@ function withoutOwnWords(schema: unknown): string {
   return JSON.stringify(
     { ...(schema as JsonSchema), [DESCRIPTION]: undefined },
     (keyword, value: unknown) =>
-      keyword === CLASS_KEYWORD ? undefined : value,
+      CLASS_KEYWORDS.has(keyword) ? undefined : value,
   );
 }
 

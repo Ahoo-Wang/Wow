@@ -120,7 +120,8 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  * - Schemas follow [SchemaCompatibility]: a removed field, a narrowed type, a newly required field or a removed enum
  *   value break; an optional field or an enum value added does not, but for one added to a command's body, or to a
  *   value type it reaches, whose schema admits no `null`: the node that admits the command writes its default, which
- *   a node of the release before refuses during a rollout (#7534). A state and an event are outputs as well
+ *   a node of the release before refuses during a rollout (#7534), and for one such a node leaves out without knowing,
+ *   added to a command's body or to an event at the same revision (#10399). A state and an event are outputs as well
  *   ([SchemaDirection.OUTPUT]): their readers (the state read's and the state trace's clients, the query models',
  *   the published stream's subscribers) read what the service writes now, so a field made optional or nullable, a
  *   type widened or an enum value added breaks, whatever the revision, which only rebuilds or upgrades the service's
@@ -135,12 +136,13 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   rebuilds the stored snapshots from the log. Likewise an event schema that breaks breaks the state trace's clients
  *   (`GET …/{id}/state/trace`), the events query's and the published stream's subscribers, which read events at their
  *   current revision: raising the revision (with an `@Upgrade` from each earlier one) only reads the service's own old
- *   records. So no revision turns a breaking change additive. A lowered revision leaves the records stored at the
- *   higher one unreadable, and so does an event's shape at the same revision that its class refuses a stored record
- *   of (a type or a range narrowed, an enum value removed, a field made required): no version reads them again. A
- *   field removed or an object closed is not one, since Wow's JSON ignores a name the class does not have: it breaks
- *   the event's readers alone. A state's shape never leaves anything unreadable: a snapshot that no longer reads is
- *   dropped and the state replayed from the log.
+ *   records. So no revision turns a change that breaks a reader additive. What breaks the older nodes of a rollout
+ *   alone, a `@Sensitive` value or an unheard field added, a raised one does: they stop at it. A lowered revision
+ *   leaves the records stored at the higher one unreadable, and so does an event's shape at the same revision that its
+ *   class refuses a stored record of (a type or a range narrowed, an enum value removed, a field made required): no
+ *   version reads them again. A field removed or an object closed is not one, since Wow's JSON ignores a name the class
+ *   does not have: it breaks the event's readers alone. A state's shape never leaves anything unreadable: a snapshot
+ *   that no longer reads is dropped and the state replayed from the log.
  * - A service route ([ServiceRouteManifest]) is matched by its name: removing it, or changing its method or path,
  *   breaks. The paths are compared with their variables unnamed, and a path variable is matched by its position in the
  *   path: one renamed there breaks, since a caller that fills the path by name and the OpenAPI document use its name,

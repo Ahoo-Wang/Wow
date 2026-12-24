@@ -184,6 +184,23 @@ class S4CustomReadAnyGetter(val id: String) {
     fun extra(): Map<String, Int> = emptyMap()
 }
 
+// #10399: a property that lists what is read of the class it holds, itself, in a container or as a subtype.
+class S4Line(val sku: String)
+
+class S4ListsLine(@field:JsonIncludeProperties("sku") val line: S4Line?)
+
+class S4ListsLines(@get:JsonIncludeProperties("sku") val lines: List<S4Line>)
+
+class S4ListsNamedLines(@field:JsonIncludeProperties("sku") val lines: Map<String, S4Line>)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+@JsonSubTypes(JsonSubTypes.Type(S4Cash::class, name = "cash"))
+sealed interface S4Payment
+
+class S4Cash(val amount: Int) : S4Payment
+
+class S4ListsPayment(@field:JsonIncludeProperties("amount") val payment: S4Payment)
+
 // D504 Q1/Q2 shapes: view, filter, managed/back reference, query-protocol CUSTOM exemption.
 class S4ViewMarker
 
@@ -351,6 +368,28 @@ class ContractShapesStep4Test {
         complete(response = S4UnpairedAnyGetterProp::class.java)
         complete(response = S4UnpairedAnyGetterComputed::class.java)
         complete(state = S4CustomReadAnyGetter::class.java, event = S4CustomReadAnyGetter::class.java)
+    }
+
+    /** Each builds without the check, which leaves a field a later release adds there unread and untold (#10399). */
+    @Test
+    fun `refuses a property that lists what is read of the class it holds, but in a response, which nothing reads`() {
+        mapOf(
+            S4ListsLine::class.java to "line (${S4Line::class.java.name})",
+            S4ListsLines::class.java to "lines[] (${S4Line::class.java.name})",
+            S4ListsNamedLines::class.java to "lines{} (${S4Line::class.java.name})",
+            S4ListsPayment::class.java to "payment<S4Cash> (${S4Cash::class.java.name})",
+        ).forEach { (type, place) ->
+            listOf(
+                { complete(state = type) },
+                { complete(event = type) },
+                { complete(command = type) },
+            ).forEach { build ->
+                assertThrows<IllegalStateException> { build() }.message.orEmpty().assert()
+                    .contains("${type.name}.$place: the property that holds it lists what is read of it")
+                    .contains("take a property's @JsonIncludeProperties to the class it holds")
+            }
+            complete(response = type)
+        }
     }
 
     @Test

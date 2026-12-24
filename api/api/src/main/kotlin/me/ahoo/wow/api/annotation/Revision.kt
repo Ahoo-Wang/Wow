@@ -20,7 +20,9 @@ package me.ahoo.wow.api.annotation
  * records do not fit, raise the revision and give an upgrade from each earlier revision to the next one: records of
  * an older revision are read through that chain of [Upgrade] functions, written on the event's class or in the
  * aggregate's module (see [Upgrade] for the difference). Adding an optional field with a
- * default is not such a change and needs no new revision. The revision and its upgrades cover the service's own records
+ * default is not such a change and needs no new revision, but where a node of the release before leaves the field out
+ * without a word during a rolling upgrade: `checkWowManifest` then asks for one (the guide's "What an older node does
+ * with a new field" in "Evolve Events"). The revision and its upgrades cover the service's own records
  * only: the events query and the published stream give the event at its current revision, so the Manifest
  * compatibility gate still reports a field removed, retyped or made required as breaking for their readers.
  *

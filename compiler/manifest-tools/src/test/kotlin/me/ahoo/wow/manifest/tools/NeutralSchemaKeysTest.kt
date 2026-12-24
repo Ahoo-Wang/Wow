@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
 import com.tschuchort.compiletesting.configureKsp
@@ -28,6 +29,7 @@ import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.FunctionManifest
+import me.ahoo.wow.manifest.LISTED_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.ManifestTree
@@ -148,6 +150,30 @@ class NeutralSchemaKeysTest {
 
         // Compatibility sees zero changes from moving classes between packages.
         ManifestCompatibility.compare(alpha, beta).changes.assert().isEmpty()
+    }
+
+    @JsonIncludeProperties("code")
+    data class ListedVoid(val code: String) {
+        val label: String get() = "$code!"
+    }
+
+    class VoidState(val id: String)
+
+    /** Which Jackson annotation a class carries is the service's internals, as its name is (#10399). */
+    @Test
+    fun `the contract says that a class lists its properties, and the public documents do not`() {
+        val invoice = AggregateManifest(
+            name = "invoice",
+            state = StateManifest(schemaRef(VoidState::class.java.name)),
+            commands = listOf(CommandManifest(name = "Void", schema = schemaRef(ListedVoid::class.java.name))),
+        )
+        val contract = SchemaIntrospector(javaClass.classLoader)
+            .complete(Manifest(contexts = listOf(ContextManifest(name = "shop", aggregates = listOf(invoice)))))
+
+        (contract.defs.getValue("shop.invoice.Void") as Map<*, *>)[LISTED_KEYWORD].assert().isEqualTo(true)
+        listOf(ManifestTree.write(contract.withoutClassNames()), ManifestOpenApi.write(contract)).forEach {
+            ManifestJson.pretty(it).assert().contains("shop.invoice.Void").doesNotContain(LISTED_KEYWORD, CLASS_KEYWORD)
+        }
     }
 
     data class SharedMoney(val cents: Long)

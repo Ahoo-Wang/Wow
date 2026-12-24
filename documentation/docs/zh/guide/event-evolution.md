@@ -30,7 +30,7 @@ outline: deep
 - 给这几种类新增字段：接收任何字段的（`@JsonAnySetter`）、列出要读哪些字段的（`@JsonIncludeProperties`），以及带有 `@JsonUnwrapped` 成员、又像 data class 那样经构造函数读取的；
 - 旧的类有同名属性、却不读取它的字段：计算属性，或标了 `@JsonIgnore`、`@JsonProperty(access = READ_ONLY)` 的属性。
 
-在同一修订号下，给带有 `@JsonIncludeProperties` 列表的类增加字段，或在 `@JsonUnwrapped` 成员旁边增加字段（不论这个类怎样读取），`checkWowManifest` 会失败，事件本身和它持有的每个类都算。这样的列表写在持有某个类的属性上时，它看不到；上面的其他改变，它也看不到：这些情况要自己提高修订号。
+在同一修订号下做出以上任何一种改变，`checkWowManifest` 都会失败，事件本身和它持有的每个类都算；`@JsonUnwrapped` 成员旁边的字段，不论这个类怎样读取都算。它只看得到旧类的 schema 写明的内容：标了 `@JsonIgnore` 的属性，schema 里没有；由模块声明 schema 的类，它只知道那份 schema 所写的。这些情况要自己提高修订号。
 
 升级函数在较早修订号的记录里留下的字段，例如改名字段的旧名，也不会说明。这些记录已经在日志里，提高事件的修订号没有用：以后的版本要重新读取这样的字段时，[提高状态的修订号](#change-the-state-s-structure)，让快照重新计算。
 

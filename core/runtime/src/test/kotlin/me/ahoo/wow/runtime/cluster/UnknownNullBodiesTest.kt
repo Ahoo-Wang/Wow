@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.cluster
 
+import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
@@ -25,6 +27,7 @@ import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.admission.CommandBodies
 import me.ahoo.wow.runtime.admission.CommandBody
+import me.ahoo.wow.runtime.admission.Decoded
 import me.ahoo.wow.runtime.admission.Undecodable
 import org.junit.jupiter.api.Test
 
@@ -52,6 +55,22 @@ class UnknownNullBodiesTest {
     data class Move(val name: String, @JsonUnwrapped val address: Address)
 
     data class Placed(val sku: String)
+
+    @JsonIncludeProperties("sku")
+    data class Listed(val sku: String)
+
+    data class Computed(val sku: String) {
+        val note: String get() = "$sku!"
+    }
+
+    data class Open(val sku: String) {
+        val others = mutableMapOf<String, Any?>()
+
+        @JsonAnySetter
+        fun other(name: String, value: Any?) {
+            others[name] = value
+        }
+    }
 
     class Order
 
@@ -104,6 +123,22 @@ class UnknownNullBodiesTest {
             .assert().containsExactly(unknown("lines[0].note"))
         (read("""{"line":{"sku":"s"},"gift":{"note":null}}""") as WireCommand.Malformed).error.violations
             .assert().containsExactly(unknown("gift"))
+    }
+
+    /**
+     * Jackson tells no one of a property such a class passes over, so its command is decided without the value a newer
+     * node's command holds: `checkWowManifest` refuses a release that adds one (#10399).
+     */
+    @Test
+    fun `a value a class passes over without telling is taken, where a plain class refuses it`() {
+        val bodies = CommandBodies(ClusterCodec.mapper, unknownNullIsAbsent = true)
+        val body = CommandBody.Bytes("""{"sku":"s","note":"for you"}""".toByteArray())
+
+        (bodies.decode(body, Placed::class.java) as Undecodable).violations.assert().containsExactly(unknown("note"))
+        (bodies.decode(body, Listed::class.java) as Decoded).value.assert().isEqualTo(Listed("s"))
+        (bodies.decode(body, Computed::class.java) as Decoded).value.assert().isEqualTo(Computed("s"))
+        val open = (bodies.decode(body, Open::class.java) as Decoded).value as Open
+        open.others.assert().isEqualTo(mapOf("note" to "for you"))
     }
 
     @Test
