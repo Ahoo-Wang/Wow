@@ -507,7 +507,6 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
       }
       return resolved;
     },
-    fallbackKey: (_args, plan) => `effect#${plan.fingerprint}`,
     freeze: plan => plan.fingerprint,
     callerEpochOf: plan =>
       typeof plan.engine.callerEpoch === 'number'

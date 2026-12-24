@@ -34,7 +34,6 @@ import {
   exportPayloadOf,
   type BuiltExport,
 } from './exportFile.js';
-import { stableFingerprint } from '../core/snapshots.js';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
 import { buildTextResolver } from './text.js';
 import type { ToolLocale } from './titles.js';
@@ -296,10 +295,6 @@ export function createViewExportTool(deps: ExportViewDeps): WowTool {
         },
       };
     },
-    fallbackKey: (args, _plan, ctx) =>
-      `${ctx.turnId ?? ''}#export#${stableFingerprint(args)}`,
-    fallbackKeyWithoutPlan: (args, ctx) =>
-      `${ctx.turnId ?? ''}#export#${stableFingerprint(args)}`,
     freeze: plan => ({ payload: exportPayloadOf(plan.built) }),
     callerEpochOf: plan => plan.callerEpoch,
     liveCallerEpoch: callerEpochFor,

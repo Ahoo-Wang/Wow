@@ -14,7 +14,6 @@
 import type { RouteParameterManifest } from '@ahoo-wang/wow-client';
 import type { ToolJsonValue, ToolSchemaObject } from '../core/contract.js';
 import { setOwnKey } from '../core/ownKeys.js';
-import { snapshotKeyOf } from '../core/snapshots.js';
 import { normalizeModelName } from './registryErrors.js';
 
 export interface RouteConfirmationSnapshot {
@@ -132,19 +131,6 @@ export function normalizeRouteName(context: string, route: string): string {
     return trimmedRoute.slice(colonPrefix.length);
   }
   return normalizeModelName(trimmedContext, trimmedRoute);
-}
-
-export function routeSnapshotKey(
-  ctx: { readonly turnId?: string; readonly callId?: string },
-  service: string,
-  context: string,
-  route: string,
-  payloadFingerprint: string,
-): string {
-  return snapshotKeyOf(
-    ctx,
-    `${service}:${context}:${route}:${payloadFingerprint}`,
-  );
 }
 
 /**

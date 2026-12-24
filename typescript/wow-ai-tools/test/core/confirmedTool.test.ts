@@ -82,7 +82,6 @@ describe('defineConfirmedTool', () => {
         }
         return { ok: true, plan: { id: args.id, version: liveVersion } };
       },
-      fallbackKey: (_args, plan) => `demo#${plan.id}#${plan.version}`,
       freeze: plan => ({ ...plan }),
       callerEpochOf: () => epoch,
       prompt: plan => ({ title: `Write ${plan.id}`, lines: [] }),
@@ -215,7 +214,9 @@ describe('defineConfirmedTool', () => {
       message: 'missing snapshot',
     });
 
-    // No-callId bounded shownByArgs tracking and discard even after version drift
+    // No-callId bounded keying by (turnId, name, stableFingerprint(args)):
+    // discard clears it even after version drift, and changing args or turnId
+    // without a callId yields stale_confirmation even if the effect is identical.
     for (let i = 0; i < 18; i++) {
       await tool.confirmation!({ id: `item-${i}` }, ctx());
     }
@@ -229,6 +230,35 @@ describe('defineConfirmedTool', () => {
       code: 'stale_confirmation',
       message: 'missing snapshot',
     });
+
+    // No-callId: same args + same turn succeeds; changed turn or changed args fails stale_confirmation
+    await tool.confirmation!({ id: 'same-effect' }, ctx({ turnId: 'turn-1' }));
+    expect(
+      await tool.execute(
+        { id: 'same-effect' },
+        ctx({ turnId: 'turn-2', confirmedAt: 2005 }),
+      ),
+    ).toMatchObject({
+      ok: false,
+      code: 'stale_confirmation',
+      message: 'missing snapshot',
+    });
+    expect(
+      await tool.execute(
+        { id: 'same-effect', extra: true },
+        ctx({ turnId: 'turn-1', confirmedAt: 2005 }),
+      ),
+    ).toMatchObject({
+      ok: false,
+      code: 'stale_confirmation',
+      message: 'missing snapshot',
+    });
+    expect(
+      await tool.execute(
+        { id: 'same-effect' },
+        ctx({ turnId: 'turn-1', confirmedAt: 2005 }),
+      ),
+    ).toEqual({ ok: true, ran: 'same-effect@v2' });
   });
 
   it('supports replanOnExecute: false with liveCallerEpoch invalidation and fallback discard', async () => {
@@ -247,8 +277,6 @@ describe('defineConfirmedTool', () => {
       staleChangedMessage: 'caller changed',
       staleHint: 're-export',
       plan: () => ({ ok: true, plan: 'csv-data' }),
-      fallbackKey: () => 'export#key',
-      fallbackKeyWithoutPlan: () => 'export#key',
       freeze: plan => plan,
       callerEpochOf: () => epoch,
       liveCallerEpoch: () => epoch,
