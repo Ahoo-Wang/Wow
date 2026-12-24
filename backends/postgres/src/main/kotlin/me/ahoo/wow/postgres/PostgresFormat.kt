@@ -80,7 +80,12 @@ object PostgresFormat {
      * [CREATION_LOCK]); otherwise creating them claims them, runs [statements] through [PostgresSchema.execute], then
      * [create], in one transaction ([creating]); validating checks that each is recorded at its version and exists
      * ([validate]), and that `wow_format` and the tables have the keys, columns, defaults, `CHECK` constraints and
-     * indexes [statements] declare ([PostgresKeys.check]): `auto` validates what it created or found too.
+     * indexes [statements] declare ([PostgresKeys.check]): `auto` validates what it created or found too. Under
+     * [Ddl.NONE] it checks the formats alone ([validateRegistered]).
+     *
+     * Answers whether each structure's format is checked for good, always under a ddl that checks: a caller that
+     * remembers what it made sure of remembers only then. Under `none` a structure that does not exist yet is not: a
+     * later version of Wow may make it in another format.
      */
     fun schema(
         connection: Connection,
@@ -89,7 +94,7 @@ object PostgresFormat {
         statements: List<String>,
         wait: PostgresSchema.LockWait = PostgresSchema.LockWait.DEFAULT,
         create: () -> Unit = NO_CREATE,
-    ) = schemaCreated(
+    ): Boolean = schemaCreated(
         connection,
         ddl,
         structures,
@@ -110,11 +115,8 @@ object PostgresFormat {
         statements: List<String>,
         wait: PostgresSchema.LockWait = PostgresSchema.LockWait.DEFAULT,
         create: ((created: Set<String>) -> Unit)? = null,
-    ) {
-        if (!ddl.checks) {
-            checkRecorded(connection, structures)
-            return
-        }
+    ): Boolean {
+        if (!ddl.checks) return validateRegistered(connection, ddl, structures).size == structures.size
         ensure(
             ddl,
             structures.joinToString { it.first },
@@ -142,6 +144,7 @@ object PostgresFormat {
             }
             exists
         }
+        return true
     }
 
     /**
@@ -174,31 +177,13 @@ object PostgresFormat {
             statements.none { PostgresSchema.missing(connection, it) }
 
     /**
-     * Checks that each of [structures] that has a record in [TABLE] is recorded at its expected format version: used
-     * under [Ddl.NONE] so skipping DDL never lets this version read or write a structure recorded in an unsupported
-     * format, while still allowing structures that do not yet exist or were created without [TABLE]. Returns the
-     * structure names whose format record was present and matched.
-     */
-    internal fun checkRecorded(connection: Connection, structures: List<Pair<String, Int>>): Set<String> {
-        if (structures.isEmpty() || !tableOrMissing(connection, TABLE)) return emptySet()
-        val stored = recordedAll(connection, structures.map { it.first })
-        val verified = HashSet<String>(stored.size)
-        for ((structure, version) in structures) {
-            val actual = stored[structure] ?: continue
-            check(actual == version) {
-                "$structure is stored in format $actual; this version of Wow reads format $version. " +
-                    "Open it with the version of Wow that wrote it, or start from an empty store."
-            }
-            verified.add(structure)
-        }
-        return verified
-    }
-
-    /**
-     * Checks dynamically discovered registry [structures] (name to expected format version): under a [ddl] that checks,
-     * refuses any existing table lacking a format record or any structure recorded at another version; under
-     * [Ddl.NONE], refuses any structure recorded at another version. Returns the structure names whose format record
-     * was present and matched so callers can cache them.
+     * Checks [structures] (name to expected format version), those a registry lists among them, before a store reads or
+     * writes them: one recorded at another version is refused under every [ddl], so skipping DDL never lets this
+     * version read or write a format it does not know, and an existing table without a record is refused under a ddl
+     * that checks. Returns the structures the caller need not check again: those whose record was present and matched,
+     * and under [Ddl.NONE], whose schema is someone else's, the tables that exist without one. Wow records a table's
+     * format in the transaction that creates it, so such a table is not its own and gets no record later. A structure
+     * that does not exist yet is not among them: it may be made in another format.
      */
     internal fun validateRegistered(
         connection: Connection,
@@ -206,7 +191,6 @@ object PostgresFormat {
         structures: List<Pair<String, Int>>,
     ): Set<String> {
         if (structures.isEmpty()) return emptySet()
-        if (!ddl.checks) return checkRecorded(connection, structures)
         val stored = if (tableOrMissing(connection, TABLE)) {
             recordedAll(connection, structures.map { it.first })
         } else {
@@ -218,9 +202,11 @@ object PostgresFormat {
                 // Re-read wow_format after observing the table so a concurrent schema-creation transaction that
                 // committed both between recordedAll and tableOrMissing is not mistaken for an unrecorded table.
                 val reread = if (tableOrMissing(connection, TABLE)) recorded(connection, structure) else null
-                checkNotNull(reread) {
-                    "$structure exists without a format record: Wow did not record its layout, so it is not read. " +
-                        "Drop it, or restore its record with it."
+                reread ?: version.also {
+                    check(!ddl.checks) {
+                        "$structure exists without a format record: Wow did not record its layout, so it is not " +
+                            "read. Drop it, or restore its record with it."
+                    }
                 }
             } else {
                 continue

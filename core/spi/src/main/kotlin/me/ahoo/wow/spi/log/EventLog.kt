@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 
 /**
@@ -106,51 +107,44 @@ interface EventLog {
      * outcomes do not depend on another's: a stream that does not commit stops only its own aggregate's later streams.
      *
      * By default the streams are appended one by one, an aggregate's later streams skipped once one did not commit, and
-     * every later stream once the store could not be reached, so that a group waits for it once. What [append] throws
-     * is thrown on only while no stream before it may have committed; then, as [append]'s, it says nothing of any
-     * stream of the call. Once one may have, an outcome is returned for every stream: the stream whose append threw (a
-     * cancellation the store throws while the caller's coroutine stays active included), and the other aggregates'
-     * streams after it, which were not tried, are [AppendOutcome.Unknown], so that no committed stream's outcome is
-     * lost. The caller's own cancellation is always rethrown.
+     * every later stream once the store could not be reached, or did not answer: the other aggregates' are then
+     * [AppendOutcome.Unwritable] with that [StorageUnavailableException], surely not appended, so that a group waits
+     * for the store once. What [append] throws is thrown on only while no stream before it may have committed; then,
+     * as [append]'s, it says nothing of any stream of the call. Once one may have, an outcome is returned for every
+     * stream, so that no committed stream's outcome is lost: the stream whose append threw (a cancellation the store
+     * throws while the caller's coroutine stays active included) is [AppendOutcome.Unknown], and so are the other
+     * aggregates' streams after it, which were not tried, unless what was thrown says that the store is out of reach.
+     * They were not appended either, but a failure that is no answer of the store is no cause to fail them with: their
+     * caller looks them up, and may send them again. The caller's own cancellation, and an error fatal to the JVM, are
+     * always rethrown.
      */
     suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         requireGroup(streams)
         val failed = HashMap<AggregateRef, AppendOutcome>()
         var written = false
-        var stopped: Exception? = null
-        var unreachable: AppendOutcome.Unwritable? = null
+        // What a stream is that is not tried, once the store is out of reach or an append threw.
+        var untried: AppendOutcome? = null
         return streams.map { next ->
             val stream = next.stream
             failed[stream.ref]?.let { return@map it }
-            stopped?.let { cause ->
-                // Not tried: its aggregate's later streams, which no write carries either, follow it.
-                return@map AppendOutcome.Unknown(cause).also { failed[stream.ref] = notAppendedAfter(stream, it) }
-            }
-            unreachable?.let { return@map it }
-            val outcome = try {
+            val outcome = untried ?: try {
                 append(stream, next.transport)
             } catch (cancelled: CancellationException) {
                 currentCoroutineContext().ensureActive()
                 if (!written) throw cancelled
-                stopped = cancelled
-                AppendOutcome.Unknown(cancelled)
+                AppendOutcome.Unknown(cancelled).also { untried = it }
             } catch (
                 @Suppress("TooGenericExceptionCaught") // Whatever the store threw, what it committed stands.
-                failure: Exception,
+                failure: Throwable,
             ) {
-                if (!written) throw failure
-                stopped = failure
-                AppendOutcome.Unknown(failure)
+                if (!written || Fatals.isFatal(failure)) throw failure
+                AppendOutcome.Unknown(failure).also { untried = it }
             }
             written = written || outcome.mayHaveCommitted
-            when (outcome) {
-                is AppendOutcome.Committed -> Unit
-                is AppendOutcome.Unwritable -> {
-                    failed[stream.ref] = outcome
-                    if (outcome.cause is StorageUnavailableException) unreachable = outcome
-                }
-
-                else -> failed[stream.ref] = notAppendedAfter(stream, outcome)
+            // The store did not answer, or was not reached: the next stream would wait for it as long.
+            outcome.outage?.let { untried = it }
+            if (outcome !is AppendOutcome.Committed) {
+                failed[stream.ref] = outcome as? AppendOutcome.Unwritable ?: notAppendedAfter(stream, outcome)
             }
             outcome
         }
@@ -327,6 +321,14 @@ interface EventLog {
 /** Whether the stream answered so may stand in the log. */
 private val AppendOutcome.mayHaveCommitted: Boolean
     get() = this is AppendOutcome.Committed || this is AppendOutcome.Unknown
+
+/** What a stream not tried is behind this outcome, when it tells of a store out of reach. */
+private val AppendOutcome.outage: AppendOutcome.Unwritable?
+    get() = when (this) {
+        is AppendOutcome.Unknown -> AppendOutcome.Unwritable(cause)
+        is AppendOutcome.Unwritable -> this
+        else -> null
+    }?.takeIf { it.cause is StorageUnavailableException }
 
 /** Refuses [streams] of several contexts, or whose streams of one aggregate are no chain: the caller's defect. */
 private fun requireGroup(streams: List<Append>) {

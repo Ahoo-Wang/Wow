@@ -104,7 +104,7 @@ class PostgresStoreDdlTest {
     }
 
     @Test
-    fun `none creates and checks nothing`() {
+    fun `none creates nothing, and passes over what does not exist`() {
         val context = PostgresFixture.newContext("ddl")
         PostgresTimerStore(dataSource, context, ddl = Ddl.NONE).createSchema()
         PostgresEventLog(dataSource, context, 2, options = PostgresEventLogOptions(ddl = Ddl.NONE)).createTable("order")

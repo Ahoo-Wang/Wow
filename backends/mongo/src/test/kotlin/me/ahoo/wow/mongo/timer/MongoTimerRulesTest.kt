@@ -35,6 +35,7 @@ import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.UnknownStoredValues
+import me.ahoo.wow.mongo.recordedFormats
 import me.ahoo.wow.spi.Ddl
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -169,6 +170,7 @@ class MongoTimerRulesTest {
             every { withWriteConcern(any()) } returns this
             every { withReadPreference(any()) } returns this
             every { withTimeout(any(), any()) } returns this
+            every { getCollection(MongoFormat.COLLECTION) } returns recordedFormats("wow_timer__shop__order")
             every { getCollection(MongoTimerStore.REGISTRY) } returns registry
             every { getCollection("wow_timer__shop__order") } returns timerCollection
         }
@@ -256,12 +258,7 @@ class MongoTimerRulesTest {
         val knownStatusDoc = timerDoc("t-ok", rule, "pending", 40L)
         var currentDoc: Document = unknownStatusDoc
 
-        val emptyFind = mockk<FindIterable<Document>>(relaxed = true) {
-            every { first() } returns null
-        }
-        val formatCollection = mockk<MongoCollection<Document>>(relaxed = true) {
-            every { find(any<Bson>()) } returns emptyFind
-        }
+        val formatCollection = recordedFormats("wow_timer__shop__order")
         val registryDoc = Document(MongoTimerStore.REGISTRY_ID, "wow_timer__shop__order")
             .append(MongoTimerStore.CONTEXT, "shop")
             .append(MongoTimerStore.AGGREGATE, "order")

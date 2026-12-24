@@ -24,6 +24,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.postgres.PostgresBatches
+import me.ahoo.wow.postgres.PostgresEnsuredTables
 import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
@@ -40,7 +41,6 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.schema.EnsuredOnce
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -114,7 +114,7 @@ class PostgresSnapshotStore(
      */
     override val catchUpWritesInFlight: Int get() = catchUpOf(dataSource.maximumPoolSize(), writesInFlight)
 
-    private val created = EnsuredOnce<String, PostgresSnapshotTables>()
+    private val created = PostgresEnsuredTables<String, PostgresSnapshotTables>()
 
     /** The aggregate types whose table was removed under its record: served no more ([SnapshotTable.removed]). */
     private val removed = PostgresRemovedTables(dataSource, context, ddl, store, ::tables)
@@ -135,21 +135,14 @@ class PostgresSnapshotStore(
 
     /**
      * The tables of [aggregateName], created on [connection] when this store has not yet made sure they are: once,
-     * however many first uses ask at once ([EnsuredOnce]).
+     * however many first uses ask at once ([PostgresEnsuredTables]). Under `ddl: none` tables that do not exist yet are
+     * not remembered, so their format is checked once they do.
      */
     private fun tables(connection: Connection, aggregateName: String): PostgresSnapshotTables =
-        created.get(aggregateName) {
-            PostgresSnapshotTables(context, aggregateName).also { tables ->
-                // The registry first, with its columns: the check below reads them.
-                tables.registry(connection, ddl)
-                // A table missing under its record was removed, and is not created again.
-                if (ddl.checks && tables.removedUnder(connection, store)) {
-                    removed.found(aggregateName)
-                    return@also
-                }
-                tables.schema(connection, ddl)
-            }
-        }
+        created.getIfPresent(aggregateName) {
+            PostgresSnapshotTables(context, aggregateName)
+                .takeIf { it.ensure(connection, ddl, store) { removed.found(aggregateName) } }
+        } ?: PostgresSnapshotTables(context, aggregateName)
 
     /**
      * [failure], making sure of one aggregate type's tables in a batch ([saveAll]), translated ([PostgresFailures]), as

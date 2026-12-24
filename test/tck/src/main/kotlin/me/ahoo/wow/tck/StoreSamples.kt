@@ -103,14 +103,17 @@ private const val TIME = 1_700_000_000_000L
 
 /**
  * A stream, a voided request and, for a log that [claims], a creation's claim: a log whose request key spans the
- * aggregate type needs none and may answer each attempt its own.
+ * aggregate type needs none and may answer each attempt its own. Beside them a stream of another type ([beside]).
  */
 private class LogSample(type: AggregateType, private val claims: Boolean) : StoreSample(StorePort.LOG, type) {
     private val stream = stream("kept", 1)
     private val voided = type.ref(TENANT, "voided")
     private val claim = CreationClaim.of("claimed", Scope("owner", "space"))
 
-    private fun stream(id: String, version: Int) = EventStreamRecord.of(
+    /** The first stream of a group whose second is the sample's: its type's structure stays in its own format. */
+    private val beside = stream("beside", 1, AggregateType(type.context, "beside_${type.name}"))
+
+    private fun stream(id: String, version: Int, type: AggregateType = this.type) = EventStreamRecord.of(
         ref = type.ref(TENANT, id),
         version = version,
         commandId = "command-$id-$version",
@@ -127,7 +130,9 @@ private class LogSample(type: AggregateType, private val claims: Boolean) : Stor
 
     override suspend fun write(store: Store) {
         val log = log(store)
-        log.append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        listOf(stream, beside).forEach {
+            log.append(it).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
         log.voidRequest(voided, VOIDED).assert().isEqualTo(RequestLookup.Voided)
         log.claimCreation(type, TENANT, CREATED, claim).assert().isEqualTo(claim)
     }
@@ -146,9 +151,9 @@ private class LogSample(type: AggregateType, private val claims: Boolean) : Stor
 
     override val uses = listOfNotNull(
         StoreUse("append") { log(it).append(stream("kept", 2)).orRefusal() },
+        // A group is refused for any of its streams' types, not for its first one's alone.
         StoreUse("appendAll") { store ->
-            val streams = listOf(stream("a", 1), stream("b", 1))
-            log(store).appendAll(streams.map { Append.of(it) }).forEach { it.orRefusal() }
+            log(store).appendAll(listOf(beside, stream("grouped", 1)).map { Append.of(it) }).last().orRefusal()
         },
         StoreUse("read") { log(it).read(stream.ref, 1, 1).toList().single().assertSameAs(stream) },
         StoreUse("findByRequestId") { log(it).findByRequestId(stream.ref, stream.requestId).assert().isNotNull() },

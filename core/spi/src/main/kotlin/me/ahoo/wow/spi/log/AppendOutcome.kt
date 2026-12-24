@@ -106,9 +106,12 @@ sealed interface AppendOutcome {
     }
 
     /**
-     * The stream was surely not appended, and [cause] says why. Either of two:
+     * The stream was surely not appended, and [cause] says why. One of three:
      * - the store was not reached before the stream was sent: no connection, or the time to append it had passed.
      *   [cause] is then a [StorageUnavailableException], and the same append may be taken once the store is back;
+     * - the stream was sent, and the store's answer proves that it applied nothing: MongoDB's error label
+     *   `NoWritesPerformed`, or PostgreSQL's cancel at its bound of the append's first statement, which rolled back
+     *   before anything committed. The same append may be taken again, as after the first;
      * - the store, as it now stands, cannot take the stream: its aggregate's collection or table is one the store
      *   cannot make sure of (one missing where the schema is not made, a grant missing, keys or a format that do not
      *   match). A group ([EventLog.appendAll]) answers each stream of such an aggregate type with it, and goes on with
@@ -116,7 +119,7 @@ sealed interface AppendOutcome {
      *
      * A caller fails with [cause], and nothing is read back. A caller that does not know the case may read it as
      * [Unknown], which is safe ([AppendOutcome]), but never does so when it can tell. A backend answers it only for
-     * what it knows: a stream that was sent and not answered is [Unknown].
+     * what it knows: a stream that was sent is [Unknown], unless the store's answer proves that it applied nothing.
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */

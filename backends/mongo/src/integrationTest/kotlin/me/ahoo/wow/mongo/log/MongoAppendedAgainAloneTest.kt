@@ -46,7 +46,7 @@ class MongoAppendedAgainAloneTest : MongoLogFixtures() {
         runBlocking {
             val outcomes = refusedBetween(IllegalStateException(CLIENT_CLOSED))
             outcomes[2].unwritten<StorageUnavailableException>()
-            outcomes[3].assert().isSameAs(outcomes[2])
+            outcomes[3].assert().isEqualTo(outcomes[2])
         }
 
     /**

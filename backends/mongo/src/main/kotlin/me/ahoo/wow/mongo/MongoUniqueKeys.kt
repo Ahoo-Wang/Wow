@@ -32,13 +32,13 @@ import kotlin.time.Duration
  * created. One per store and kind of collection, keyed by the collection's name (the log's and the timers' are one per
  * aggregate type).
  *
- * Under `none` the store creates and checks nothing as it starts ([Ddl.NONE]), and MongoDB creates a collection that
- * does not exist on its first insert with the `_id` index alone: a write would then stand on no key, and two appends at
+ * Under `none` the store creates nothing and checks formats alone as it starts ([Ddl.NONE]), and MongoDB creates a
+ * collection that does not exist on its first insert with the `_id` index alone: a write would then stand on no key, and two appends at
  * one version, a timer put twice or two acquisitions of one lease would all succeed. So that a missing structure fails
  * at its first write there too, as a missing table does on PostgreSQL, [beforeWrite] lists the collection's indexes
  * once and refuses, naming the collection, one that does not exist, and, naming the key, one without a unique key or
  * that holds it under another name or with another definition ([MongoFormat.holds], as `ddl: validate` refuses them).
- * Reads, updates without upsert, deletes and a node's start check nothing: none of them can create a collection.
+ * Reads, updates without upsert, deletes and a node's start look for no key: none of them can create a collection.
  *
  * The check is one `listIndexes` a collection a process, within the bound of the collection it is given: the caller's
  * (a lease call's deadline), or the store's operation timeout. Once it passed, [beforeWrite] reads a map and sends

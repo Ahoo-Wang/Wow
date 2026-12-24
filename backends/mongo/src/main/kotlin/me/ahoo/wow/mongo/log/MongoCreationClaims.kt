@@ -55,7 +55,7 @@ internal class MongoCreationClaims(
     /** [claim] when the request has none, inserted; else the request's claim. One single-document write. */
     suspend fun claim(type: AggregateType, tenantId: String, requestId: String, claim: CreationClaim): CreationClaim =
         dispatcher.mongo {
-            val claims = collections.of(type).claims
+            val claims = collections.claimsOf(type)
             // The `_id` with the shard key's two fields, so the write routes to the one shard the claim lives on.
             val key = Filters.and(
                 Filters.eq(ID, Document(TENANT, tenantId).append(REQUEST, requestId)),

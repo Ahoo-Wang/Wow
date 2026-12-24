@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.log.TransportCodec
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.observe
+import kotlin.coroutines.CoroutineContext
 
 /**
  * How the [Kernel] appends a decided stream and settles what the append answered: the append observed, with what it
@@ -51,15 +52,21 @@ internal class Appends(
         commandType: CommandType,
         requests: RequestCheck,
     ): CommandOutcome? {
-        val appended = withContext(NonCancellable) { appendObserved(stream, attempt) }
+        val caller = currentCoroutineContext()
+        val appended = withContext(NonCancellable) { appendObserved(stream, attempt, caller) }
         return settleAppend(appended, stream, evolved, attempt, commandType, requests)
     }
 
     /**
      * Appends [stream] of [attempt], observed: what it carries for delivery holds the append's trace. When that cannot
-     * be encoded, nothing was sent: the stream is [AppendOutcome.Unwritable].
+     * be encoded, nothing was sent: the stream is [AppendOutcome.Unwritable]. [caller] is the context the command runs
+     * in, which this is not: its cancellation does not reach here ([unknownOf]).
      */
-    private suspend fun appendObserved(stream: EventStreamRecord, attempt: AttemptScope): AppendOutcome {
+    private suspend fun appendObserved(
+        stream: EventStreamRecord,
+        attempt: AttemptScope,
+        caller: CoroutineContext,
+    ): AppendOutcome {
         val appending = observer.appending(stream)
         return appending.observe {
             val transport = try {
@@ -72,7 +79,7 @@ internal class Appends(
                 appending.failed(failure)
                 return@observe AppendOutcome.Unwritable(failure)
             }
-            append(stream, transport).also {
+            append(stream, transport, caller).also {
                 if (it is AppendOutcome.Unwritable) appending.failed(it.cause) else appending.outcome(it.observedName)
             }
         }
@@ -132,8 +139,10 @@ internal class Appends(
             requests.failed(appended.cause)
         }
 
-        // Surely not appended: the command fails with its cause, a duplicate instead when its request is committed.
+        // Surely not appended: the command fails with its cause, a duplicate instead when its request is committed. A
+        // cause fatal to the JVM is the node's: thrown, and nothing compensated, as in a batch.
         is AppendOutcome.Unwritable -> {
+            if (isFatal(appended.cause)) throw appended.cause
             attempt.compensate(appended.cause)
             requests.failed(appended.cause)
         }
@@ -152,7 +161,6 @@ internal class Appends(
     internal suspend fun settledUncancelled(stream: EventStreamRecord, outcome: AppendOutcome): AppendOutcome = try {
         settled(stream, outcome)
     } catch (backend: CancellationException) {
-        currentCoroutineContext().ensureActive()
         logger.debug(backend) { "Settling the append of ${stream.ref}@${stream.version} was cancelled by its backend." }
         if (outcome is AppendOutcome.AlreadyCommitted) AppendOutcome.Unknown(backend) else outcome
     }
@@ -177,26 +185,32 @@ internal class Appends(
      *
      * A log that throws has said nothing of [stream], which may stand in it: an unknown outcome ([unknownOf]).
      */
-    private suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+    private suspend fun append(
+        stream: EventStreamRecord,
+        transport: ByteArray?,
+        caller: CoroutineContext,
+    ): AppendOutcome {
         val outcome = try {
             log.append(stream, transport)
         } catch (
             @Suppress("TooGenericExceptionCaught") // Whatever it threw, the stream may be in the log.
             failure: Throwable,
         ) {
-            unknownOf(failure)
+            unknownOf(failure, caller)
         }
         return settledUncancelled(stream, outcome)
     }
 
     /**
      * What the log's throw of [failure] says of an append: nothing, so it is unknown, as a write a store threw may have
-     * been written ([me.ahoo.wow.spi.store.Store]). A fatal error of the JVM and the caller's own cancellation are
-     * thrown on; a cancellation the backend throws while the caller is active is such a failure.
+     * been written ([me.ahoo.wow.spi.store.Store]). A fatal error of the JVM is thrown on, and so is the caller's own
+     * cancellation, which only [caller] tells, the context the command runs in: an append runs where no cancellation
+     * reaches it, so its own context is always active. A cancellation the backend throws while the caller is active is
+     * such a failure.
      */
-    internal suspend fun unknownOf(failure: Throwable): AppendOutcome.Unknown {
+    internal fun unknownOf(failure: Throwable, caller: CoroutineContext): AppendOutcome.Unknown {
         if (isFatal(failure)) throw failure
-        if (failure is CancellationException) currentCoroutineContext().ensureActive()
+        if (failure is CancellationException) caller.ensureActive()
         return AppendOutcome.Unknown(failure)
     }
 

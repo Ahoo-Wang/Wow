@@ -46,7 +46,8 @@ internal class PostgresLogAppender(
      *   or that still does not exist ([PostgresTypeRefusals.missingRefusal]), or one the store's account may not insert
      *   into or read, once PostgreSQL refused the statement for a privilege (`42501`) and ran nothing
      *   ([PostgresTypeRefusals.ungrantedRefusal]);
-     * - its statement was never sent, whatever failed before it ([unsentOrOutcome]);
+     * - its statement was never sent, whatever failed before it, or the one sent ran nothing (`42P01`, `42501`) and
+     *   the store failed before it sent another ([unsentOrOutcome]);
      * - the server cancelled it at its bound, and it was the append's first ([PostgresAppendDeadline.cancelledFirst]):
      *   it rolled back.
      *
@@ -70,6 +71,8 @@ internal class PostgresLogAppender(
                     try {
                         appendIn(connection, table, partition, stream, transport, marks, deadline) { sent = true }
                     } catch (failure: PSQLException) {
+                        // It ran nothing: until it is sent again, nothing of the stream was.
+                        if (isRefusedUnrun(failure)) sent = false
                         val one = AppendOne(partition, stream, transport, marks, deadline)
                         appendAgain(connection, table, one, failure) { sent = true }
                     }
@@ -178,7 +181,7 @@ internal class PostgresLogAppender(
                 sent = true
                 sending()
                 marks?.sent()
-                PostgresAppendDeadline.query(append).use { rows -> if (rows.next()) rows.getLong(1) else null }
+                deadline.query(append).use { rows -> if (rows.next()) rows.getLong(1) else null }
                     .also { marks?.read() }
             }
         } catch (failure: PSQLException) {
@@ -208,8 +211,12 @@ internal class PostgresLogAppender(
      * whether that is definite); or it was not [sent], and not for a value of the stream.
      */
     private fun ranNothing(failure: PSQLException, sent: Boolean): Boolean =
-        failure.sqlState == UNDEFINED_TABLE || failure.sqlState == INSUFFICIENT_PRIVILEGE ||
-            PostgresAppendDeadline.isCancelled(failure) || !sent && !PostgresFailures.isRefused(failure)
+        isRefusedUnrun(failure) || PostgresAppendDeadline.isCancelled(failure) ||
+            !sent && !PostgresFailures.isRefused(failure)
+
+    /** Whether PostgreSQL refused a statement for a table it does not have or a privilege: it ran nothing of it. */
+    fun isRefusedUnrun(failure: SQLException): Boolean =
+        failure.sqlState == UNDEFINED_TABLE || failure.sqlState == INSUFFICIENT_PRIVILEGE
 
     private fun uniqueKeyOf(connection: Connection, table: AggregateLogTable, failure: PSQLException): LogUniqueKey {
         if (failure.sqlState != UNIQUE_VIOLATION) return LogUniqueKey.OTHER

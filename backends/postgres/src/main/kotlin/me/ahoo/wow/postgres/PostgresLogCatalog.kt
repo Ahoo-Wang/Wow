@@ -211,7 +211,7 @@ internal class PostgresLogCatalog(
      * Returns `null` when [ddl] creates nothing and [table] does not exist, so [ensured] never caches it.
      */
     private fun ensure(connection: Connection, table: AggregateLogTable): AggregateLogTable? {
-        PostgresFormat.schemaCreated(
+        val checked = PostgresFormat.schemaCreated(
             connection,
             ddl,
             listOf(table.base to PostgresEventLogTables.FORMAT),
@@ -219,7 +219,7 @@ internal class PostgresLogCatalog(
         ) { created ->
             record(connection, table, created = table.base in created)
         }
-        return if (!ddl.creates && !ensureRecord(connection, table)) null else table
+        return table.takeIf { checked && (ddl.creates || ensureRecord(connection, table)) }
     }
 
     /**
@@ -260,7 +260,7 @@ internal class PostgresLogCatalog(
     /**
      * Under a [ddl] that creates nothing, the registry record of [table], which the tails read to find it: written when
      * missing, since a record is data an account without DDL rights may still insert, as `auto` writes it when it
-     * creates the table. A table that does not exist (`none` checks nothing) is not recorded: its first use fails on
+     * creates the table. A table that does not exist, which `none` lets pass, is not recorded: its first use fails on
      * it, where a record would fail every tail of the context. A record that cannot be written is refused, naming it,
      * rather than leaving the table's entries to no tail; a transient failure is thrown as it is.
      */
@@ -299,9 +299,17 @@ internal class PostgresLogCatalog(
      */
     fun existing(connection: Connection, type: AggregateType): AggregateLogTable? {
         require(type.context == context) { "$type is not in context $context." }
-        return (ensured.values + registered.orEmpty()).firstOrNull { it.aggregate == type.name }
+        return ensured.values.firstOrNull { it.aggregate == type.name }
+            ?: known(connection).firstOrNull { it.aggregate == type.name }
             ?: register(connection).firstOrNull { it.aggregate == type.name }
     }
+
+    /**
+     * The aggregate tables of the context as the registry was last read, read again while the format of one of them is
+     * not checked for good: a table that did not exist then may be made in a format this version does not read.
+     */
+    fun known(connection: Connection): List<AggregateLogTable> =
+        registered?.takeIf { listed -> listed.all { it.base in formatVerified } } ?: register(connection)
 
     /** Reads the registry again: the aggregate tables of the context, in registry order. */
     fun register(connection: Connection): List<AggregateLogTable> {

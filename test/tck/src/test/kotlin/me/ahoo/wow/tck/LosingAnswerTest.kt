@@ -33,17 +33,19 @@ import java.lang.reflect.Proxy
 
 /**
  * The kit's case of a write whose answer is lost: it passes a log that throws, or says the stream is committed or
- * unknown, and fails one that says anything a caller reads as "not written", or whose hook wrote nothing.
+ * unknown, and fails one that says anything a caller reads as "not written", or whose hook wrote or lost nothing.
  */
 class LosingAnswerTest {
-    /** A log that stores what it is given, when it [writes], and then answers as [answer] says. */
+    /** A log that stores what it is given, when it [writes], and then answers as [answer] says, [lost] told first. */
     private class FakeLog(
         private val stored: MutableList<EventStreamRecord>,
         private val writes: Boolean = true,
+        private val lost: () -> Unit = {},
         private val answer: (EventStreamRecord) -> AppendOutcome,
     ) : EventLog by unused {
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
             if (writes) stored += stream
+            lost()
             return answer(stream)
         }
 
@@ -54,12 +56,13 @@ class LosingAnswerTest {
             stored.filter { it.ref == ref }.asFlow()
     }
 
-    private fun case(writes: Boolean = true, answer: (EventStreamRecord) -> AppendOutcome) {
+    private fun case(writes: Boolean = true, loses: Boolean = true, answer: (EventStreamRecord) -> AppendOutcome) {
         val stored = ArrayList<EventStreamRecord>()
         val spec = object : HooklessLogSpec() {
             override fun createLog(context: String, partitions: Int): EventLog = FakeLog(stored) { error("Not used.") }
 
-            override fun losingAnswer(context: String, partitions: Int): EventLog = FakeLog(stored, writes, answer)
+            override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog =
+                FakeLog(stored, writes, if (loses) lost else ({}), answer)
         }
         spec.`a stream whose write lost its answer stands, and is never answered as not written`()
     }
@@ -93,6 +96,12 @@ class LosingAnswerTest {
     fun `a hook whose write is not carried out should fail`() {
         assertThrows<Throwable> { case(writes = false) { AppendOutcome.Unknown(lost) } }
             .assert().isNotInstanceOf(TestAbortedException::class.java)
+    }
+
+    @Test
+    fun `a hook that loses no answer should fail, though its write commits`() {
+        assertThrows<AssertionError> { case(loses = false) { AppendOutcome.Committed(LogPosition(0, 1)) } }
+            .message.assert().contains("lost the answer")
     }
 
     @Test

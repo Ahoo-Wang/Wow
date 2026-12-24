@@ -14,9 +14,11 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -231,6 +233,36 @@ class KernelThrownAppendTest {
             }
         undone.assert().isEmpty()
         versions().assert().containsExactly(1, 2, 3, 4)
+    }
+
+    @Test
+    fun `the caller's own cancellation is thrown on, alone and in a batch, and nothing is compensated`() = runTest {
+        create()
+        listOf<suspend () -> Any>({ kernel.execute(model, command("a")) }, { batch("a", "b") }).forEach { run ->
+            var result: Result<Any>? = null
+            val caller = launch(start = CoroutineStart.LAZY) { result = runCatching { run() } }
+            // The append itself runs where no cancellation reaches it: only the caller's context tells whose this is.
+            log.answer = {
+                caller.cancel()
+                throw CancellationException("The driver's, interrupted with its caller.")
+            }
+            caller.join()
+            result?.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        }
+        undone.assert().isEmpty()
+        log.reads.assert().describedAs("nobody waits for what the slot holds").isZero()
+    }
+
+    @Test
+    fun `an unwritable stream whose cause is fatal to the JVM throws it, and nothing is compensated`() = runTest {
+        create()
+        log.answer = { streams -> streams.map { AppendOutcome.Unwritable.of(OutOfMemoryError("not really")) } }
+        // Not the same instance: a coroutine's boundary copies what it rethrows, for its stack trace.
+        listOf<suspend () -> Any>({ kernel.execute(model, command("a")) }, { batch("b", "c") }).forEach { run ->
+            runCatching { run() }.exceptionOrNull().assert()
+                .isInstanceOf(OutOfMemoryError::class.java).hasMessage("not really")
+        }
+        undone.assert().isEmpty()
     }
 
     @Test

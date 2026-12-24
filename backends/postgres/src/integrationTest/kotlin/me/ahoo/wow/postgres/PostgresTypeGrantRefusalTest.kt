@@ -103,8 +103,9 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
     fun `under ddl none a re-read of a missing table that fails leaves the chunk and an append alone unknown`() =
         withAccount(mapOf(ORDER to ALL)) { account ->
             runBlocking {
-                // Once a statement met no table, the third existence read on: past the two of the tables' check again,
-                // the ones that would refuse the missing table. The call sends again once, then answers as main.
+                // Once a statement met no table, the third existence read on: past the check of the other type's table
+                // again and the read that finds it there, the one that would refuse the missing table. The call sends
+                // again once, and its statement refused again leaves the outcome unknown.
                 var armed = false
                 var reads = 0
                 val failing = onPrepare(account.dataSource) { sql ->
@@ -119,10 +120,10 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                 val outcomes = log.appendAll(group.map { Append.of(it) })
 
                 outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Unknown::class.java) }
-                // Alone, armed again by its own statement: a failure before that one is sent leaves it unwritable. One
-                // existence read of the table's check comes before the one that would refuse it.
+                // Alone, armed again by its own statement: a failure before that one is sent leaves it unwritable. The
+                // first existence read after it is the one that would refuse the table.
                 armed = false
-                reads = 1
+                reads = 2
                 log.append(stream(refund.ref("t", "z"), 1)).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
                 log.read(group[0].ref).toList().assert().isEmpty()
             }

@@ -182,6 +182,7 @@ class MongoSnapshotStore(
                 ensure(aggregate)
             }
         }
+        tables.formats.check(collection.namespace.collectionName)
         return collection.takeIf { aggregate !in removed }
     }
 

@@ -48,8 +48,13 @@ class PostgresEventLogArraysTest : EventLogSpec() {
     /** [PostgresEventLogTest] fails the read after a group's statement; the arrays bind that statement alone. */
     override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
-    /** [PostgresEventLogTest] loses the answer; the arrays bind the same statement. */
-    override fun losingAnswer(context: String, partitions: Int): EventLog? = null
+    /** As [PostgresEventLogTest]'s: a group's statement, which binds arrays here, runs unanswered. */
+    override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog = PostgresEventLog(
+        losingFirstAnswer(PostgresFixture.dataSource, lost),
+        context,
+        partitions,
+        options = PostgresEventLogOptions(arraysAbove = 0),
+    ).also { it.createSchema() }
 
     override fun createSnapshots(context: String): SnapshotStore =
         PostgresSnapshotStore(PostgresFixture.dataSource, context, arraysAbove = 0)

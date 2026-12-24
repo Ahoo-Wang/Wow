@@ -55,10 +55,12 @@ class MongoPartitionCountersTest : MongoLogFixtures() {
             other.placeholders.seal(0, other.blocks().single())
             counters(context).deleteOne(Filters.eq("_id", 0))
 
-            listOf(stream("held", 2, aggregate = order), stream("alone", 1, aggregate = order)).forEach { stream ->
-                log.append(stream).unwritten<IllegalStateException>()
-                    .message.assert().contains("Partition 0 has no counter")
-            }
+            // The first is sent once, into the sealed block, so nothing after it calls it unwritable; the block given
+            // up, the others are never sent.
+            (log.append(stream("held", 2, aggregate = order)) as AppendOutcome.Unknown)
+                .cause.message.assert().contains("Partition 0 has no counter")
+            log.append(stream("alone", 1, aggregate = order)).unwritten<IllegalStateException>()
+                .message.assert().contains("Partition 0 has no counter")
             log.appendAll(group(context, "a", "b")).assert().hasSize(2).allSatisfy {
                 it.unwritten<IllegalStateException>().message.assert().contains("Partition 0 has no counter")
             }

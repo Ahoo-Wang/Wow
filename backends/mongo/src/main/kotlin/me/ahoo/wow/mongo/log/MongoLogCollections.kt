@@ -32,6 +32,7 @@ import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoUniqueKeys
+import me.ahoo.wow.mongo.MongoVerifiedFormats
 import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_WALK
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE
@@ -53,7 +54,6 @@ import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import org.bson.Document
 import org.bson.conversions.Bson
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -102,7 +102,8 @@ internal class AggregateCollection(
  * The aggregate collections of one context's log on MongoDB and their registry ([MongoEventLog.REGISTRY]): each
  * collection is made sure of (format claimed, indexes created, sharded on a sharded cluster, registered) once, on its
  * first use, and the log reads across the ones it knows. Under `ddl: none` a collection's unique keys are looked for
- * before its first write ([writable]), not at its first use: a read or a node's start checks nothing.
+ * before its first write ([writable]), not at its first use: a read or a node's start checks its format alone, which
+ * is checked under every `ddl`, and again at each use until the collection exists ([MongoVerifiedFormats]).
  */
 internal class MongoLogCollections(
     private val client: MongoClient,
@@ -130,8 +131,8 @@ internal class MongoLogCollections(
     @Volatile
     private var registered: List<AggregateCollection>? = null
 
-    /** The names of the collections whose format this log has checked, each once ([ensure], [register]). */
-    private val formatVerified = ConcurrentHashMap.newKeySet<String>()
+    /** The collections whose format this log has checked, those the registry lists and the claims' among them. */
+    private val formats = MongoVerifiedFormats(database, FORMAT, ddl)
 
     fun of(type: AggregateType): AggregateCollection {
         require(type.context == context) { "$type is not in context $context." }
@@ -139,7 +140,15 @@ internal class MongoLogCollections(
     }
 
     /** The collection of [aggregate], created and registered when this log has not yet made sure it is. */
-    fun of(aggregate: String): AggregateCollection = ensured.get(aggregate) { ensure(aggregate) }
+    fun of(aggregate: String): AggregateCollection =
+        ensured.get(aggregate) { ensure(aggregate) }.also { formats.check(it.name) }
+
+    /** The claims of [type]'s creations, a collection of its own beside [of]'s, whose format is checked as its is. */
+    fun claimsOf(type: AggregateType): MongoCollection<Document> {
+        val collection = of(type)
+        formats.check(collection.claimsName)
+        return collection.claims
+    }
 
     /**
      * The collection of [type] for an append: [of], after its unique keys are made sure of under `ddl: none`
@@ -225,12 +234,11 @@ internal class MongoLogCollections(
         val collection =
             AggregateCollection(aggregate, MongoNames.of(PREFIX, context, aggregate), database, appendMillis, context)
         val created = ddl.creates && !MongoFormat.collectionExists(database, collection.name)
-        MongoFormat.claim(database, collection.name, FORMAT, ddl)
-        formatVerified += collection.name
+        formats.claim(collection.name)
         val log = collection.log
         INDEXES.forEach { MongoFormat.index(log, it, ddl) }
         // The claims: the `_id`'s index alone, created with the collection by the first claim, after its record.
-        MongoFormat.claim(database, collection.claimsName, FORMAT, ddl)
+        formats.claim(collection.claimsName)
         if (sharded) {
             // Sharded by partition, one chunk each, spread over the shards while the collection is new; the claims by
             // the request.
@@ -340,9 +348,13 @@ internal class MongoLogCollections(
     /** Whether a placeholder may be inserted into the collection named [name] ([insertRefusal]). */
     fun mayInsert(name: String): Boolean = insertRefusal(name) == null
 
-    /** The aggregate collections this log knows: the registry as last read, and the ones it made sure of since. */
+    /**
+     * The aggregate collections this log knows: the registry as last read, and the ones it made sure of since. One that
+     * did not exist as its format was checked is checked again, so none is read once it is made in another format.
+     */
     fun known(): List<AggregateCollection> =
         ((registered ?: register()) + ensured.values).distinctBy { it.name }
+            .also { known -> formats.checkAll(known.map { it.name }) }
 
     /** The aggregate collection named [name], reading the registry again when this log does not know it. */
     fun named(name: String): AggregateCollection =
@@ -400,15 +412,14 @@ internal class MongoLogCollections(
     /**
      * Reads the registry again: the aggregate collections of the context, in registry order. Each is checked once,
      * under every `ddl`, before the log reads it, since a tail reads the collections of types this node does not serve
-     * too: one stored in a format this version does not read is refused ([MongoFormat.validateRegistered]).
+     * too: one stored in a format this version does not read is refused ([MongoVerifiedFormats.checkAll]).
      */
     fun register(): List<AggregateCollection> {
         val listed = registry.find(Filters.eq(CONTEXT, context)).sort(Sorts.ascending(AGGREGATE))
             .mapClosing {
                 AggregateCollection(it.getString(AGGREGATE), it.getString(ID), database, appendMillis, context)
             }
-        val unverified = listed.filter { it.name !in formatVerified }.map { it.name to FORMAT }
-        formatVerified += MongoFormat.validateRegistered(database, ddl, unverified)
+        formats.checkAll(listed.map { it.name })
         registered = listed
         return listed
     }

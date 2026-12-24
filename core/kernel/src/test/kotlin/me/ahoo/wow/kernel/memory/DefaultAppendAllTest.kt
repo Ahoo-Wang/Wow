@@ -42,7 +42,7 @@ class DefaultAppendAllTest : EventLogSpec() {
     override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
     /** The log below is in memory: there is no answer to lose. */
-    override fun losingAnswer(context: String, partitions: Int): EventLog? = null
+    override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
 
     /** [log], but for its own [EventLog.appendAll], which cannot take [unwritable]. */
     private class Refusing(private val log: InMemoryEventLog, private val unwritable: AggregateType) : EventLog by log {

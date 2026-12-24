@@ -72,6 +72,30 @@ internal class FakeStorage {
     val members = ArrayList<Member>()
     val parked = HashMap<Pair<SubscriptionId, AggregateRef>, ParkedAggregate>()
     val reservations = HashMap<Pair<String, String>, Reservation>()
+
+    /** Holds what [other] holds, and nothing else. */
+    fun become(other: FakeStorage) {
+        formats.become(other.formats)
+        entries.clear()
+        entries += other.entries
+        voids.clear()
+        voids += other.voids
+        claims.become(other.claims)
+        snapshots.become(other.snapshots)
+        timers.become(other.timers)
+        checkpoints.become(other.checkpoints)
+        incarnations.become(other.incarnations)
+        leases.become(other.leases)
+        members.clear()
+        members += other.members
+        parked.become(other.parked)
+        reservations.become(other.reservations)
+    }
+
+    private fun <K, V> MutableMap<K, V>.become(other: Map<K, V>) {
+        clear()
+        putAll(other)
+    }
 }
 
 /** What a [FakeStore] gets wrong. */
@@ -82,11 +106,20 @@ internal enum class Flaw {
     /** It never looks at a structure's recorded format under `ddl: none`. */
     READS_ANY_FORMAT_UNDER_NONE,
 
+    /** It never looks at a structure's recorded format under `ddl: validate`. */
+    VALIDATE_UNCHECKED,
+
+    /** Its `appendAll` looks at the first stream's type alone. */
+    APPENDS_CHECK_THE_FIRST_ALONE,
+
     /** Its reads across a partition take each type's structure as it is, whatever format it is recorded in. */
     READS_PARTITIONS_UNCHECKED,
 
     /** It checks a structure once, and holds it for checked when the check refused it. */
     REFUSES_ONCE,
+
+    /** It keeps what its calls wrote to itself, and writes it to the storage only as it closes. */
+    FLUSHES_ON_CLOSE,
 }
 
 /**
@@ -96,15 +129,23 @@ internal enum class Flaw {
  */
 internal class FakeStore(
     config: StoreConfig,
-    private val storage: FakeStorage,
+    private val database: FakeStorage,
     private val flaw: Flaw = Flaw.NONE,
 ) : Store(config) {
-    override val location: Any = storage
+    /** What its ports read and write: the database, or what the store has read of it and not written back yet. */
+    private val storage: FakeStorage =
+        if (flaw == Flaw.FLUSHES_ON_CLOSE) FakeStorage().apply { become(database) } else database
+
+    override val location: Any = database
     override val durable: Boolean = true
 
     private val checked = HashSet<String>()
 
     override suspend fun probe() = Unit
+
+    override fun closeStore() {
+        if (flaw == Flaw.FLUSHES_ON_CLOSE) database.become(storage)
+    }
 
     /** Records [structure] in format 1 when it is new; refuses one recorded in another. */
     private fun made(structure: String) {
@@ -114,6 +155,7 @@ internal class FakeStore(
 
     private fun check(structure: String) {
         if (flaw == Flaw.READS_ANY_FORMAT_UNDER_NONE && config.ddl == Ddl.NONE) return
+        if (flaw == Flaw.VALIDATE_UNCHECKED && config.ddl == Ddl.VALIDATE) return
         if (flaw == Flaw.REFUSES_ONCE && !checked.add(structure)) return
         val format = storage.formats[structure] ?: return
         check(format == FORMAT) { "$structure is stored in format $format, not $FORMAT." }
@@ -137,6 +179,10 @@ internal class FakeStore(
             } catch (refused: IllegalStateException) {
                 return AppendOutcome.Unwritable(refused)
             }
+            return stored(stream, transport)
+        }
+
+        private fun stored(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
             val version = storage.entries.filter { it.stream.ref == stream.ref }.maxOfOrNull { it.stream.version } ?: 0
             if (stream.version != version + 1) return AppendOutcome.Conflict(version)
             val position = LogPosition(0, storage.entries.size + 1L)
@@ -145,7 +191,13 @@ internal class FakeStore(
         }
 
         override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
-            streams.map { append(it.stream, it.transport) }
+            streams.mapIndexed { at, append ->
+                if (at > 0 && flaw == Flaw.APPENDS_CHECK_THE_FIRST_ALONE) {
+                    stored(append.stream, append.transport)
+                } else {
+                    append(append.stream, append.transport)
+                }
+            }
 
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
             made(ref.type)

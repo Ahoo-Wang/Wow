@@ -71,7 +71,7 @@ class MongoLogAppenderTest : MongoLogFixtures() {
         }
 
     @Test
-    fun `a group member appended again alone that meets a closed client is unwritable, its committed member committed`(): Unit =
+    fun `a group member appended again alone that meets a closed client is unknown, its committed member committed`(): Unit =
         runBlocking {
             // Another node seals the second member's position before the group's insert reaches it, so it is appended
             // again alone, after the first committed; its reservation meets this node's client closed (a shutdown
@@ -106,7 +106,8 @@ class MongoLogAppenderTest : MongoLogFixtures() {
             val outcomes = log.appendAll(group(context, "a", "b"))
 
             outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            outcomes[1].unwritten<StorageUnavailableException>()
+            // The group's insert was sent with it: no failure after that says that it is not in the log (#10880).
+            (outcomes[1] as AppendOutcome.Unknown).cause.assert().isInstanceOf(StorageUnavailableException::class.java)
         }
 
     @Test

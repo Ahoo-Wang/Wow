@@ -35,7 +35,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * #7622: a group whose one aggregate type's log collection the store refuses (missing under `ddl: none`) answers each
- * stream of that type [AppendOutcome.Unwritable], carrying what its append alone throws, and commits the other
+ * stream of that type [AppendOutcome.Unwritable], with the cause its append alone answers, and commits the other
  * types'; a group of refused streams alone is answered so too. MongoDB out of reach is every stream's failure.
  */
 class MongoAppendAllRefusedTypeTest {

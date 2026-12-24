@@ -152,7 +152,7 @@ class MongoTimerStore(
     /** The collection of [type]'s timers, created and registered when this store has not yet made sure it is. */
     private fun collectionOf(type: AggregateType): TimerCollection {
         require(type.context == context) { "$type keeps its timers in its own context, not $context." }
-        return ensured.get(type.name) { ensure(type.name) }
+        return ensured.get(type.name) { ensure(type.name) }.also(registry::check)
     }
 
     /**

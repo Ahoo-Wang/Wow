@@ -35,13 +35,14 @@ internal fun holdingWrites(target: DataSource, hold: () -> Unit): DataSource = i
 
 /**
  * [target], whose first statement that appends streams runs, and commits with it, and then fails as a statement does
- * whose connection is lost before the server's reply (`08006`): what the TCK's `losingAnswer` asks for.
+ * whose connection is lost before the server's reply (`08006`), [lost] told: what the TCK's `losingAnswer` asks for.
  */
-internal fun losingFirstAnswer(target: DataSource): DataSource {
-    val lost = AtomicBoolean()
+internal fun losingFirstAnswer(target: DataSource, lost: () -> Unit): DataSource {
+    val first = AtomicBoolean(true)
     return interceptingWrites(target) { statement ->
-        if (!lost.compareAndSet(false, true)) return@interceptingWrites null
+        if (!first.compareAndSet(true, false)) return@interceptingWrites null
         statement.execute()
+        lost()
         throw PSQLException("An I/O error occurred while sending to the backend.", PSQLState.CONNECTION_FAILURE)
     }
 }

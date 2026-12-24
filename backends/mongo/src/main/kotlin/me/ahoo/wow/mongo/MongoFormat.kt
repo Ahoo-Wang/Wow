@@ -44,17 +44,17 @@ object MongoFormat {
     /**
      * Makes sure of [structure] as [ddl] says ([ensure]): creating it [record]s it, validating it checks its record
      * ([validate]). Under [Ddl.NONE], DDL is skipped, but any existing format record for [structure] is still
-     * checked ([checkRecorded]) so a structure recorded at another format version is refused.
+     * checked ([checkRecorded]) so a structure recorded at another format version is refused. Answers whether the
+     * record was there and matched: always under a ddl that checks. A caller that remembers what it checked remembers
+     * only then ([MongoVerifiedFormats]).
      */
-    fun claim(database: MongoDatabase, structure: String, version: Int, ddl: Ddl) {
+    fun claim(database: MongoDatabase, structure: String, version: Int, ddl: Ddl): Boolean {
         val bounded = MongoTimeouts.ddl(database)
-        if (!ddl.checks) {
-            checkRecorded(bounded, structure, version)
-            return
-        }
+        if (!ddl.checks) return checkRecorded(bounded, structure, version)
         ensure(ddl, structure, create = { record(bounded, structure, version) }) {
             validate(bounded, structure, version)
         }
+        return true
     }
 
     /**
@@ -76,11 +76,13 @@ object MongoFormat {
     /**
      * Refuses [structure] when [COLLECTION] records it at another [version]: used under [Ddl.NONE] so skipping DDL
      * never lets this version read or write a structure recorded in an unsupported format, while still allowing a
-     * structure that does not yet exist or was created without a format record.
+     * structure that does not yet exist or was created without a format record. Answers whether it is recorded: one
+     * that is not may be made later, in another format, so its caller asks again.
      */
-    internal fun checkRecorded(database: MongoDatabase, structure: String, version: Int) {
-        val stored = recorded(database, structure) ?: return
+    internal fun checkRecorded(database: MongoDatabase, structure: String, version: Int): Boolean {
+        val stored = recorded(database, structure) ?: return false
         checkVersion(structure, stored, version)
+        return true
     }
 
     /**
@@ -99,10 +101,11 @@ object MongoFormat {
     }
 
     /**
-     * Checks the collections a store's registry lists before the store reads them, [structures] being the name and the
-     * format version it reads of each: one recorded at another version is refused under every [ddl], and one that
-     * exists without a record under a ddl that checks, as [validate] refuses it. Answers the names whose record was
-     * there and matched, for the caller to check each once; a collection that does not exist yet is not among them.
+     * Checks collections before a store reads or writes them, those its registry lists among them, [structures] being
+     * the name and the format version it reads of each: one recorded at another version is refused under every [ddl],
+     * and one that exists without a record under a ddl that checks, as [validate] refuses it. Answers the names the
+     * caller need not check again: those whose record was there and matched, and under `none` those that exist without
+     * one ([recordedSince]). A collection that does not exist yet is not among them: it may be made in another format.
      */
     internal fun validateRegistered(
         database: MongoDatabase,
@@ -113,7 +116,7 @@ object MongoFormat {
         val stored = database.getCollection(COLLECTION).find(Filters.`in`(ID, structures.map { it.first }))
             .mapClosing { it.getString(ID) to it.getInteger(VERSION) }.toMap()
         return structures.mapNotNullTo(HashSet()) { (structure, version) ->
-            val actual = stored[structure] ?: recordedSince(database, ddl, structure)
+            val actual = stored[structure] ?: recordedSince(database, ddl, structure, version)
             actual?.let {
                 checkVersion(structure, it, version)
                 structure
@@ -122,13 +125,22 @@ object MongoFormat {
     }
 
     /**
-     * The version of [structure], which had no record: null when it does not exist, or under a [ddl] that checks
-     * nothing. A collection's record is written before the collection ([record]), so one that exists has its record by
-     * now, which another node may have just made; else it is refused.
+     * The version of [structure], which had no record: null when it does not exist. A collection's record is written
+     * before the collection ([record]), so one that exists has its record by now, which another node may have just made.
+     * One that has none even then was not made by Wow, and gets no record later: it is refused under a [ddl] that
+     * checks, and under `none`, whose schema is someone else's, taken at the [version] this store reads.
      */
-    private fun recordedSince(database: MongoDatabase, ddl: Ddl, structure: String): Int? {
-        if (!ddl.checks || !exists(database, structure)) return null
-        return checkNotNull(recorded(database, structure)) { unrecorded(structure) }
+    private fun recordedSince(database: MongoDatabase, ddl: Ddl, structure: String, version: Int): Int? {
+        if (!seen(database, ddl, structure)) return null
+        return recorded(database, structure) ?: version.also { check(!ddl.checks) { unrecorded(structure) } }
+    }
+
+    /** [exists]; under `none`, an account that may not list the collections has not seen it. */
+    private fun seen(database: MongoDatabase, ddl: Ddl, structure: String): Boolean = try {
+        exists(database, structure)
+    } catch (denied: MongoCommandException) {
+        if (ddl.checks || denied.code != MongoFailures.UNAUTHORIZED) throw denied
+        false
     }
 
     /** The version [structure] is recorded at, null when it has no record. */

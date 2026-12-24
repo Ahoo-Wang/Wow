@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresLogAccess.Companion.INSUFFICIENT_PRIVILEGE
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNIQUE_VIOLATION
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -86,10 +87,12 @@ internal class PostgresLogGroupAppender(
      *
      * A group of more than [MAX_GROUP] streams is committed about [MAX_GROUP] at a time, keeping an aggregate's
      * streams together up to [MAX_STATEMENT_STREAMS] so every statement's parameters stay within the wire protocol's
-     * 65,535 limit (#7916). A chunk whose statement was not sent, whatever failed before it, ends the call: each of its
-     * streams, and of the chunks after it, which are not tried, is [AppendOutcome.Unwritable] with that failure
-     * ([PostgresLogAppender.unsentOrOutcome]), so a group waits for a store it cannot reach once. What the chunks
-     * before it answered stands. Behind a chunk that was sent, the later ones go on, whatever its outcome.
+     * 65,535 limit (#7916). A chunk whose statement was not sent answers each of its streams
+     * [AppendOutcome.Unwritable] with what failed before it ([PostgresLogAppender.unsentOrOutcome]). When that is the
+     * store out of reach, a connection the pool did not lend or a [StorageUnavailableException], it ends the call: the
+     * chunks after it are not tried and answer the same, so a group waits for such a store once. Any other failure is
+     * the chunk's own, a type's perhaps, and behind it, as behind a chunk that was sent, the later ones go on. What the
+     * chunks before it answered stands.
      *
      * **Unwritable**. A stream whose aggregate's table the store, as it now stands, cannot make sure of (the
      * [IllegalStateException] of [PostgresLogCatalog.tableOf]: a table missing under `ddl: validate`, a format or a
@@ -125,8 +128,8 @@ internal class PostgresLogGroupAppender(
     ): List<AppendOutcome> {
         val outcomes = arrayOfNulls<AppendOutcome>(streams.size)
         val failed = HashMap<AggregateRef, AppendOutcome>()
-        // Why a chunk was not sent: the later ones are not tried.
-        var unsent: AppendOutcome.Unwritable? = null
+        // The store out of reach: the later chunks are not tried.
+        var outage: AppendOutcome.Unwritable? = null
         chunksOf(streams, MAX_GROUP, MAX_STATEMENT_STREAMS).forEach { chunk ->
             val active = ArrayList<IndexedValue<Append>>(chunk.size)
             chunk.forEach { entry ->
@@ -137,9 +140,9 @@ internal class PostgresLogGroupAppender(
             val group = ArrayList<Append>(active.size).apply {
                 for (i in active.indices) add(active[i].value)
             }
-            val chunkOutcomes = unsent?.let { untried -> group.map { untried } } ?: run {
+            val chunkOutcomes = outage?.let { untried -> group.map { untried } } ?: run {
                 val chunkParts = IntArray(active.size) { parts[active[it].index] }
-                appendChunk(chunkParts, group, marks, deadline).also { unsent = it.unsent }.outcomes
+                appendChunk(chunkParts, group, marks, deadline).also { outage = it.outage }.outcomes
             }
             recordChunkOutcomes(active, chunkOutcomes, outcomes, failed)
         }
@@ -157,16 +160,17 @@ internal class PostgresLogGroupAppender(
             outcomes[entry.index] = outcome
             if (outcome !is AppendOutcome.Committed) {
                 val stream = entry.value.stream
-                failed.putIfAbsent(
-                    stream.ref,
-                    if (outcome is AppendOutcome.Unwritable) outcome else notAppendedAfter(stream, outcome),
-                )
+                failed.putIfAbsent(stream.ref, behind(stream, outcome))
             }
         }
     }
 
-    /** What [appendChunk] answers: its streams' [outcomes], and why its statement was not sent, when it failed before. */
-    private class Chunk(val outcomes: List<AppendOutcome>, val unsent: AppendOutcome.Unwritable? = null)
+    /** What a later stream of [stream]'s aggregate is once [stream] did not commit, by its [outcome]. */
+    private fun behind(stream: EventStreamRecord, outcome: AppendOutcome): AppendOutcome =
+        outcome as? AppendOutcome.Unwritable ?: notAppendedAfter(stream, outcome)
+
+    /** What [appendChunk] answers: its streams' [outcomes], and the [outage] that kept its statement from being sent. */
+    private class Chunk(val outcomes: List<AppendOutcome>, val outage: AppendOutcome.Unwritable? = null)
 
     /**
      * One statement's [group], each stream of the partition in [parts] beside it: their outcomes, every one the same
@@ -179,16 +183,18 @@ internal class PostgresLogGroupAppender(
         marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
     ): Chunk {
+        var lent = false
         var sent = false
         // Outside the connection's block, so that a statement that fails keeps each refused stream's own answer.
         val refusals = HashMap<AggregateType, IllegalStateException>()
         val outcome = try {
             return Chunk(
                 dataSource.autoCommitted { connection ->
+                    lent = true
                     marks?.acquired()
                     deadline.within(connection) {
                         typeRefusals.refuseIn(connection, group, refusals)
-                        appendRefusing(connection, parts, group, refusals, marks, deadline) { sent = true }
+                        appendRefusing(connection, parts, group, refusals, marks, deadline) { sent = it }
                     }
                 },
             )
@@ -202,7 +208,8 @@ internal class PostgresLogGroupAppender(
         ) {
             if (sent) AppendOutcome.Unknown(failure) else AppendOutcome.Unwritable(failure)
         }
-        return Chunk(group.map { unwritableOf(it, refusals) ?: outcome }, outcome as? AppendOutcome.Unwritable)
+        val outage = (outcome as? AppendOutcome.Unwritable)?.takeIf { !lent || it.cause is StorageUnavailableException }
+        return Chunk(group.map { unwritableOf(it, refusals) ?: outcome }, outage)
     }
 
     /**
@@ -221,6 +228,9 @@ internal class PostgresLogGroupAppender(
      * no type is refused by [PostgresTypeRefusals.missingRefusal] or [PostgresTypeRefusals.ungrantedRefusal] after it,
      * and a `42P01` makes the tables sure of again, once, with the re-check ([PostgresTypeRefusals.refuseIn]), as
      * before: a privilege the re-check lacks is thrown, not read as a refusal.
+     *
+     * [sending] is told whether a statement that may have committed was sent: not while a round before any partition
+     * ran makes sure of the tables again, so a store that fails there answers the chunk as one never sent.
      */
     private fun appendRefusing(
         connection: Connection,
@@ -229,19 +239,27 @@ internal class PostgresLogGroupAppender(
         refusals: MutableMap<AggregateType, IllegalStateException>,
         marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
-        sending: () -> Unit,
+        sending: (Boolean) -> Unit,
     ): List<AppendOutcome> {
         val rounds = PostgresTypeRefusals.Rounds()
+        var sent = false
         while (true) {
             try {
                 // Once a partition ran, a stream sent again may be one it committed: no privilege is read as refused.
-                return appendTaken(connection, parts, group, refusals, marks, deadline, grants = !rounds.ran, sending)
+                return appendTaken(connection, parts, group, refusals, marks, deadline, grants = !rounds.ran) {
+                    sent = true
+                    sending(true)
+                }
             } catch (failure: AfterCommits) {
                 rounds.ran = true
                 rounds.ranTypes += failure.ranTypes
                 if (!typeRefusals.refusedAgain(connection, group, refusals, failure.refused, rounds)) throw failure
             } catch (failure: PSQLException) {
-                if (!typeRefusals.refusedAgain(connection, group, refusals, failure, rounds)) throw failure
+                if (!rounds.ran && single.isRefusedUnrun(failure)) sending(false)
+                if (!typeRefusals.refusedAgain(connection, group, refusals, failure, rounds)) {
+                    sending(sent)
+                    throw failure
+                }
             }
         }
     }
@@ -383,7 +401,8 @@ internal class PostgresLogGroupAppender(
             }
             return runGroupArrays(
                 connection,
-                deadline.prefixed(sql),
+                deadline,
+                sql,
                 across,
                 shape.branches,
                 parts,
@@ -398,7 +417,7 @@ internal class PostgresLogGroupAppender(
             across -> this.tables.appendGroupAcross(shape.tables, shape.branches!!)
             else -> this.tables.appendGroup(parts[0], shape.tables, shape.branches!!)
         }
-        return runGroup(connection, deadline.prefixed(sql), across, parts, group, marks, sending)
+        return runGroup(connection, deadline, sql, across, parts, group, marks, sending)
     }
 
     private fun buildGroupOutcomes(
@@ -489,15 +508,17 @@ internal class PostgresLogGroupAppender(
     }
 
     /** [group]'s statement [sql], its streams bound, run: each stream's version, and its sequence when appended. */
+    @Suppress("LongParameterList")
     private fun runGroup(
         connection: Connection,
+        deadline: PostgresAppendDeadline,
         sql: String,
         across: Boolean,
         parts: IntArray,
         group: List<Append>,
         marks: StoreCallMarks?,
         sending: () -> Unit,
-    ): GroupRows = connection.prepareStatement(sql).use { statement ->
+    ): GroupRows = connection.prepareStatement(deadline.prefixed(sql)).use { statement ->
         for (index in group.indices) {
             val entry = group[index]
             if (across) {
@@ -515,9 +536,7 @@ internal class PostgresLogGroupAppender(
         }
         sending()
         marks?.sent()
-        PostgresAppendDeadline.query(statement).use { rows ->
-            readGroupRows(rows, group.size)
-        }.also { marks?.read() }
+        deadline.query(statement).use { rows -> readGroupRows(rows, group.size) }.also { marks?.read() }
     }
 
     /**
@@ -540,6 +559,7 @@ internal class PostgresLogGroupAppender(
     @Suppress("LongParameterList")
     private fun runGroupArrays(
         connection: Connection,
+        deadline: PostgresAppendDeadline,
         sql: String,
         across: Boolean,
         branches: IntArray?,
@@ -547,7 +567,7 @@ internal class PostgresLogGroupAppender(
         group: List<Append>,
         marks: StoreCallMarks?,
         sending: () -> Unit,
-    ): GroupRows = connection.prepareStatement(sql).use { statement ->
+    ): GroupRows = connection.prepareStatement(deadline.prefixed(sql)).use { statement ->
         val size = group.size
         val branchArray = if (branches == null) Array(size) { 0 } else Array(size) { branches[it] }
         statement.setArray(1, connection.createArrayOf("int4", branchArray))
@@ -561,9 +581,7 @@ internal class PostgresLogGroupAppender(
         }
         sending()
         marks?.sent()
-        PostgresAppendDeadline.query(statement).use { rows ->
-            readGroupRows(rows, size)
-        }.also { marks?.read() }
+        deadline.query(statement).use { rows -> readGroupRows(rows, size) }.also { marks?.read() }
     }
 
     /**
@@ -612,8 +630,9 @@ internal class PostgresLogGroupAppender(
     /**
      * [group] appended one by one, after its statement aborted for one of them: an aggregate's later streams are not
      * appended once one did not commit ([EventLog.appendAll]). With [grants], a stream refused for a privilege refuses
-     * its type ([PostgresTypeRefusals.ungrantedRefusal]); without, when a statement of the chunk may have committed it
-     * already ([appendRefusing]), it is unknown, as before.
+     * its type ([PostgresTypeRefusals.ungrantedRefusal]), and one whose statement was never sent is
+     * [AppendOutcome.Unwritable] with what failed before it ([PostgresLogAppender.unsentOrOutcome]); without, when a
+     * statement of the chunk may have committed it already ([appendRefusing]), either is unknown.
      */
     private fun appendAlone(
         connection: Connection,
@@ -630,6 +649,7 @@ internal class PostgresLogGroupAppender(
         return group.mapIndexed { index, entry ->
             val stream = entry.stream
             val transport = entry.transport
+            var sent = !grants
             refused[stream.ref.type] ?: failed[stream.ref] ?: try {
                 single.appendIn(
                     connection,
@@ -639,7 +659,7 @@ internal class PostgresLogGroupAppender(
                     transport,
                     marks,
                     deadline,
-                )
+                ) { sent = true }
             } catch (alone: SQLException) {
                 val refusal = if (grants && alone.sqlState == INSUFFICIENT_PRIVILEGE) {
                     typeRefusals.ungrantedRefusal(connection, stream.ref.type)
@@ -647,8 +667,8 @@ internal class PostgresLogGroupAppender(
                     null
                 }
                 refusal?.let { AppendOutcome.Unwritable(it).also { refused[stream.ref.type] = it } }
-                    ?: single.outcomeOf(alone)
-            }.also { if (it !is AppendOutcome.Committed) failed[stream.ref] = notAppendedAfter(stream, it) }
+                    ?: single.unsentOrOutcome(alone, sent)
+            }.also { if (it !is AppendOutcome.Committed) failed[stream.ref] = behind(stream, it) }
         }
     }
 

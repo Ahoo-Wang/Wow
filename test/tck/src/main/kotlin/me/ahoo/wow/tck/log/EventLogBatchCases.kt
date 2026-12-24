@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The batch cases of the [EventLog] contract: what `appendAll` commits, sequences and refuses, stream by stream and
@@ -164,7 +165,8 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         streams: List<EventStreamRecord>,
         write: suspend (EventLog, List<EventStreamRecord>) -> List<AppendOutcome>,
     ) {
-        val probe = losingAnswer(context, partitions = 4)
+        val lost = AtomicBoolean()
+        val probe = losingAnswer(context, partitions = 4) { lost.set(true) }
         Assumptions.assumeTrue(
             probe != null,
             "losingAnswer is null: this backend has no answer to lose, or the kit cannot reach its writes."
@@ -174,10 +176,11 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         } catch (
             // Whatever it throws, a throw is allowed: only a value can be wrong.
             @Suppress("TooGenericExceptionCaught", "SwallowedException")
-            lost: Exception,
+            thrown: Exception,
         ) {
             null
         }
+        lost.get().assert().describedAs("losingAnswer's log lost the answer of its first write").isTrue()
         val stored = createLog(partitions = 4)
         stored.read(streams.first().ref).toList().single().assertSameAs(streams.first())
         outcomes?.forEachIndexed { at, outcome ->

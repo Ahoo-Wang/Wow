@@ -109,10 +109,11 @@ abstract class EventLogFixtures internal constructor() {
     /**
      * A log of [context] with [partitions] partitions, on the store [createLog] opens, whose next write of streams is
      * carried out and loses its answer: the statement runs, and the driver then fails as it does on a connection lost
-     * before the reply. Null for a backend that has no answer to lose, being in memory, or that cannot reach its
-     * writes, which skips the case.
+     * before the reply. It calls [lost] as it loses the answer, so that a log whose write met no fault fails the case
+     * rather than passing it for a write that was answered. Null for a backend that has no answer to lose, being in
+     * memory, or that cannot reach its writes, which skips the case.
      */
-    protected abstract fun losingAnswer(context: String, partitions: Int): EventLog?
+    protected abstract fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog?
 
     /**
      * Whether [createLog] called again with one context opens the same log, as another node of the service does: each

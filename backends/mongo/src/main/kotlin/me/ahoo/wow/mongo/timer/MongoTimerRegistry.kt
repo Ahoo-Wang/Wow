@@ -21,6 +21,7 @@ import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.MongoVerifiedFormats
 import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.timer.MongoTimerStore.Companion.AGGREGATE
@@ -31,13 +32,13 @@ import me.ahoo.wow.mongo.timer.MongoTimerStore.Companion.REGISTRY_ID
 import me.ahoo.wow.mongo.timer.MongoTimerStore.TimerCollection
 import me.ahoo.wow.spi.Ddl
 import org.bson.Document
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The registry of timer collections, [REGISTRY], as the [MongoTimerStore] of one [context] writes and reads it: each
  * collection the store makes sure of has its record there ([record]), and a read across the context's aggregate types
- * (due, parked) reads the collections it lists ([current]), each once its format was checked ([verified]).
+ * (due, parked) reads the collections it lists ([current]), each once its format was checked
+ * ([MongoVerifiedFormats]).
  */
 internal class MongoTimerRegistry(
     private val database: MongoDatabase,
@@ -49,8 +50,8 @@ internal class MongoTimerRegistry(
     /** The timer collections of the context, as of the last read of the registry (keeping collections in hand). */
     private val registered = AtomicReference<List<TimerCollection>?>(null)
 
-    /** The names of the collections whose format this store has checked, each once ([claim], [verified]). */
-    private val formatVerified = ConcurrentHashMap.newKeySet<String>()
+    /** The timer collections whose format this store has checked, those the registry lists among them. */
+    private val formats = MongoVerifiedFormats(database, FORMAT, ddl)
 
     /** Claims the registry's own format, and forgets what was read of it. */
     fun claim() {
@@ -59,10 +60,10 @@ internal class MongoTimerRegistry(
     }
 
     /** Claims the format of [collection], which this store makes sure of. */
-    fun claim(collection: TimerCollection) {
-        MongoFormat.claim(database, collection.name, FORMAT, ddl)
-        formatVerified += collection.name
-    }
+    fun claim(collection: TimerCollection) = formats.claim(collection.name)
+
+    /** Checks the format of [collection], made sure of before, unless it was found readable ([MongoVerifiedFormats]). */
+    fun check(collection: TimerCollection) = formats.check(collection.name)
 
     /** Refuses a timer collection of the context that has no record here ([MongoTimerDiscovery]). */
     fun checkUnregistered() = MongoTimerDiscovery.checkUnregistered(database, registry, context)
@@ -128,23 +129,21 @@ internal class MongoTimerRegistry(
         TimerCollection(record.getString(AGGREGATE), database.getCollection(record.getString(REGISTRY_ID)))
 
     /**
-     * [collections], as the registry lists them, each checked once, under every `ddl`, before the store reads it, since
-     * a due read reads those of types this node does not serve too: one stored in a format this version does not read
-     * is refused ([MongoFormat.validateRegistered]).
+     * [collections], their formats checked, under every `ddl`, before the store reads them, since a due read reads those
+     * of types this node does not serve too: one stored in a format this version does not read is refused
+     * ([MongoVerifiedFormats.checkAll]).
      */
-    private fun verified(collections: List<TimerCollection>): List<TimerCollection> {
-        val unverified = collections.filter { it.name !in formatVerified }.map { it.name to FORMAT }
-        formatVerified += MongoFormat.validateRegistered(database, ddl, unverified)
-        return collections
-    }
+    private fun verified(collections: List<TimerCollection>): List<TimerCollection> =
+        collections.also { listed -> formats.checkAll(listed.map { it.name }) }
 
     /**
      * The collections the store knows, [ensured] (those it has made sure of) among them, discovering any unseen
-     * registry entries for this context in one query.
+     * registry entries for this context in one query. A known one that did not exist as its format was checked is
+     * checked again, so none is read once it is made in another format.
      */
     fun current(ensured: Collection<TimerCollection>): List<TimerCollection> {
-        val cached = registered.get() ?: return (register() + ensured).distinctBy { it.name }
-        val current = (cached + ensured).distinctBy { it.name }
+        val cached = registered.get() ?: return verified((register() + ensured).distinctBy { it.name })
+        val current = verified((cached + ensured).distinctBy { it.name })
         val knownNames = current.map { it.name }
         val filter = if (knownNames.isEmpty()) {
             Filters.eq(CONTEXT, context)

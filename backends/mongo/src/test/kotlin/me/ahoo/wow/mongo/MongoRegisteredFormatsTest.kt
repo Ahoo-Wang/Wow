@@ -99,7 +99,31 @@ class MongoRegisteredFormatsTest {
                     .startsWith("${store.nameOf("refund")} exists without a format record")
             } else {
                 store.read()
+                // Made by hand, it gets no record later: it is not asked for at each read.
+                val reads = store.collections.formatReads
+                repeat(2) { store.read() }
+                store.collections.formatReads.assert().describedAs(name).isEqualTo(reads)
             }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Ddl::class)
+    fun `a registered collection that did not exist at a read is checked once it does, however known it is`(ddl: Ddl) {
+        readers(ddl).forEach { (name, store) ->
+            // A node under `none` records a type at its first use, before anybody made its collection.
+            store.register("order", null)
+            store.collections.existing.clear()
+            repeat(2) { store.read() }
+
+            store.register("order", LATER)
+            repeat(2) { store.refusal().assert().describedAs(name).contains(store.nameOf("order")) }
+
+            store.register("order", 1)
+            store.read()
+            val reads = store.collections.formatReads
+            repeat(2) { store.read() }
+            store.collections.formatReads.assert().describedAs("$name, once it was found readable").isEqualTo(reads)
         }
     }
 

@@ -270,7 +270,7 @@ abstract class StoreTck {
 
         override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
-        override fun losingAnswer(context: String, partitions: Int): EventLog? = null
+        override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
     }
 
     @Nested
@@ -367,43 +367,47 @@ abstract class StoreTck {
 
     /**
      * The first rule of a [Store]: what a call wrote is there once it returned, whatever becomes of the instance that
-     * wrote it. Each case writes through one store, closes it, and reads through another over the same storage. A store
-     * that is not [durable][Store.durable] is exempt.
+     * wrote it. Each case writes through one store and reads through another over the same storage, first while the
+     * writer is still open, so that a store that writes only as it closes fails, and again, through a third, once both
+     * are closed. A store that is not [durable][Store.durable] is exempt.
      */
     @Nested
     inner class Durability {
         @Test
-        fun `a log keeps its streams, voids and creation claims once its store is closed`() = kept(StorePort.LOG)
+        fun `a log keeps its streams, voids and creation claims for another store, its own open or closed`() =
+            kept(StorePort.LOG)
 
         @Test
-        fun `snapshots are kept once their store is closed`() = kept(StorePort.SNAPSHOTS)
+        fun `snapshots are kept for another store, their own open or closed`() = kept(StorePort.SNAPSHOTS)
 
         @Test
-        fun `timers are kept once their store is closed`() = kept(StorePort.TIMERS)
+        fun `timers are kept for another store, their own open or closed`() = kept(StorePort.TIMERS)
 
         @Test
-        fun `checkpoints are kept once their store is closed`() = kept(StorePort.CHECKPOINTS)
+        fun `checkpoints are kept for another store, their own open or closed`() = kept(StorePort.CHECKPOINTS)
 
         @Test
-        fun `leases are kept once their store is closed`() = kept(StorePort.LEASES)
+        fun `leases are kept for another store, their own open or closed`() = kept(StorePort.LEASES)
 
         @Test
-        fun `parked aggregates are kept once their store is closed`() = kept(StorePort.LEDGER)
+        fun `parked aggregates are kept for another store, their own open or closed`() = kept(StorePort.LEDGER)
 
         @Test
-        fun `reservations are kept once their store is closed`() = kept(StorePort.RESERVATIONS)
+        fun `reservations are kept for another store, their own open or closed`() = kept(StorePort.RESERVATIONS)
 
         private fun kept(port: StorePort): Unit = runBlocking {
             val sample = sample(port)
             openStore().use { writer ->
                 sample.start(writer)
                 sample.write(writer)
-                sample.assertKept(writer)
+                readByAnother(sample)
             }
-            openStore().use { reader ->
-                sample.start(reader)
-                sample.assertKept(reader)
-            }
+            readByAnother(sample)
+        }
+
+        private suspend fun readByAnother(sample: StoreSample) = openStore().use { reader ->
+            sample.start(reader)
+            sample.assertKept(reader)
         }
     }
 

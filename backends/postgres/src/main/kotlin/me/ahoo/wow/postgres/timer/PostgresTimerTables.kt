@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres.timer
 
 import me.ahoo.wow.postgres.PostgresIdentifiers
+import java.sql.Connection
 
 /**
  * The timer tables of one context: one per aggregate type, `wow_timer__<context>__<aggregate>`,
@@ -73,6 +74,32 @@ internal class PostgresTimerTables(private val context: String) {
         "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition " +
         "AND starts_with(c.relname, ?) " +
         "AND NOT EXISTS (SELECT 1 FROM $REGISTRY r WHERE r.timer_table = c.relname) ORDER BY c.relname"
+
+    /**
+     * Refuses startup when any timer table of [context] exists in the current schema without a record in
+     * `wow_timer_aggregate`, naming every such table (#8748): without its record, `due` and `parked` would never read
+     * it.
+     */
+    fun checkUnregistered(connection: Connection) {
+        val missing = connection.prepareStatement(unregistered).use { query ->
+            query.setString(1, scanPrefix)
+            query.executeQuery().use { rows ->
+                buildList {
+                    while (rows.next()) {
+                        val name = rows.getString(1)
+                        if (matchesContext(name)) {
+                            add(name)
+                        }
+                    }
+                }
+            }
+        }
+        check(missing.isEmpty()) {
+            "The timer store of $context found timer table(s) not listed in $REGISTRY: " +
+                "${missing.joinToString(", ")}. Their timers would not be read as due or parked. Restore a complete " +
+                "backup, which holds $REGISTRY with its tables, or drop unused table(s)."
+        }
+    }
 
     /**
      * The due timers across [tables], in one statement: how many tables the registry holds for the context that are

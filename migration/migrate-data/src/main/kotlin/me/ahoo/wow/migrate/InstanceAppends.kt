@@ -103,10 +103,11 @@ internal class InstanceAppends(
         val outcomes = stats.timed(stats.append) {
             logOf(plan.target.context).appendAll(records.flatten().map { Append.of(it) })
         }
-        // The group's first stream the log cannot take, as it cannot take any of the type, or could not be reached for:
-        // nothing of the group is there, so the import fails with the cause before it claims the type's walk. Behind a
-        // first stream that was tried, a store that could not be reached stops nothing here: what it committed is
-        // counted, and the instance goes on one stream at a time, which meets the cause itself while it lasts.
+        // The group's first stream surely was not appended: the log cannot take its type, which is the whole group's,
+        // or could not be reached, or cancelled it before anything committed. The import fails with the cause before it
+        // claims the type's walk; run again, it takes up what the log holds. Behind a first stream with any other
+        // outcome, an unwritable one stops nothing here: what committed is counted, and its instance goes on one stream
+        // at a time, which meets the cause itself while it lasts.
         (outcomes.firstOrNull() as? AppendOutcome.Unwritable)?.let { throw it.cause }
         claimImport(plan.target)
         var at = 0

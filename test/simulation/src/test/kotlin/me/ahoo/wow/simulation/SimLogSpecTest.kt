@@ -70,5 +70,5 @@ class SimLogSpecTest : EventLogSpec() {
     override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
     /** Its answers are lost by a simulation, at random, not by a hook. */
-    override fun losingAnswer(context: String, partitions: Int): EventLog? = null
+    override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
 }

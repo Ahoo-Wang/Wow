@@ -61,7 +61,13 @@ internal class MongoLogGroupAppender(
         val collection: AggregateCollection,
         val document: Document,
         val sequence: Long,
-    )
+    ) {
+        /**
+         * Whether an insert that was sent carried it and left it without an outcome: its position was taken, or its
+         * batch failed and it was not read as landed. From then on it is never [AppendOutcome.Unwritable].
+         */
+        var sent = false
+    }
 
     /**
      * [streams] encoded and sequenced, each in its partition, then inserted with one ordered `insertMany` per
@@ -89,19 +95,20 @@ internal class MongoLogGroupAppender(
         marks?.sent()
         insertMembers(members, outcomes, deadline)
         marks?.read()
+        val sent = members.filter { it.sent }.mapTo(HashSet()) { it.index }
         // A member whose position was taken (its block sealed), one after it of its aggregate, or one a too-large
         // document's insert did not reach, has no outcome yet: it is appended again, alone, in order, unless one of
         // its aggregate's did not commit. Once one of them finds the store out of reach, those after it are not tried:
         // each would wait for the store again.
         val failed = HashMap<AggregateRef, AppendOutcome>()
-        var outage: AppendOutcome.Unwritable? = null
+        var outage: StorageUnavailableException? = null
         return outcomes.mapIndexed { index, outcome ->
             val stream = streams[index].stream
             // Behind a stream that did not commit, one the same write may have carried keeps its own outcome (#8038).
             failed[stream.ref]?.let { if (!outcome.mayHaveCommitted()) return@mapIndexed it }
-            val settled = outcome ?: outage ?: single.appendNow(stream, streams[index].transport, exact, deadline).also {
-                if (it is AppendOutcome.Unwritable && it.cause is StorageUnavailableException) outage = it
-            }
+            val settled = outcome ?: outage?.let { failedWith(it, index in sent) }
+                ?: single.appendNow(stream, streams[index].transport, exact, deadline, sentBefore = index in sent)
+                    .also { outage = outageOf(it) }
             if (settled is AppendOutcome.Committed) {
                 // Committed behind one of its aggregate left unknown: the next follows it, not the one before.
                 failed.remove(stream.ref)
@@ -174,6 +181,17 @@ internal class MongoLogGroupAppender(
         return members
     }
 
+    /** What a member with no outcome is once [cause] ends the call's tries: unknown when an insert of it was [sent]. */
+    private fun failedWith(cause: Throwable, sent: Boolean): AppendOutcome =
+        if (sent) AppendOutcome.Unknown(cause) else AppendOutcome.Unwritable(cause)
+
+    /** The store out of reach that [outcome] says, if any. */
+    private fun outageOf(outcome: AppendOutcome): StorageUnavailableException? = when (outcome) {
+        is AppendOutcome.Unwritable -> outcome.cause
+        is AppendOutcome.Unknown -> outcome.cause
+        else -> null
+    } as? StorageUnavailableException
+
     /** Whether this outcome's stream may be in the log. */
     private fun AppendOutcome?.mayHaveCommitted(): Boolean =
         this is AppendOutcome.Committed || this is AppendOutcome.Unknown
@@ -182,7 +200,8 @@ internal class MongoLogGroupAppender(
      * Inserts [members] into [outcomes], each collection's with [insertAll]. The placeholders are written once the
      * inserts are done. An insert that fails having written nothing ends them: the members not tried by then are
      * [AppendOutcome.Unwritable] with that failure, and so is every other without an outcome while none may have
-     * committed; what the inserts before it answered stands.
+     * committed, or unknown when an insert before it was sent with it ([Member.sent]); what the inserts before it
+     * answered stands.
      */
     private fun insertMembers(members: List<Member>, outcomes: Array<AppendOutcome?>, deadline: AppendDeadline) {
         val gaps = Gaps(deadline)
@@ -209,8 +228,8 @@ internal class MongoLogGroupAppender(
             } else {
                 untried.intersect(without.distinctBy { it.stream.ref }.toSet())
             }
-            val unwritable = AppendOutcome.Unwritable(MongoFailures.translate(failure))
-            failed.forEach { outcomes[it.index] = unwritable }
+            val cause = MongoFailures.translate(failure)
+            failed.forEach { outcomes[it.index] = failedWith(cause, it.sent) }
         }
         gaps.write()
     }
@@ -304,7 +323,14 @@ internal class MongoLogGroupAppender(
         deadline: AppendDeadline,
         failure: RuntimeException,
     ): List<Pair<Member, AppendOutcome?>> {
-        if (maySplit(collection, members)) return landedOf(collection, members, gaps, deadline, thrown = failure)
+        if (maySplit(collection, members)) {
+            val outcomes = landedOf(collection, members, gaps, deadline, thrown = failure)
+            // One that is not there went in the batch that failed, or after it: the read alone tells of it.
+            if (!MongoFailures.wroteNothing(failure)) {
+                outcomes.forEach { (member, outcome) -> if (outcome == null) member.sent = true }
+            }
+            return outcomes
+        }
         if (MongoFailures.wroteNothing(failure)) throw failure
         return members.map { it to unknown(it, failure, gaps) }
     }
@@ -409,6 +435,7 @@ internal class MongoLogGroupAppender(
             return AppendOutcome.Committed(LogPosition(partition, member.sequence))
         }
         if (error.category == ErrorCategory.DUPLICATE_KEY && isPositionTaken(error.message)) {
+            member.sent = true
             sequencer.abandon(partition, member.sequence)
             // Settled once a majority holds what took it, a seal's placeholder that may yet be rolled back (#6745).
             placeholders.taken(collection, partition, member.sequence, deadline)

@@ -46,7 +46,7 @@ class InMemoryEventLogTest : EventLogSpec() {
     override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
     /** It answers as it returns: there is no answer to lose. */
-    override fun losingAnswer(context: String, partitions: Int): EventLog? = null
+    override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
 
     @Test
     fun `a log of one context refuses to void a request of another's, which none of its appends could meet`() {

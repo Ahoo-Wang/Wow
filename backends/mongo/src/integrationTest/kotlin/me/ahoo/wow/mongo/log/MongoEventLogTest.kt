@@ -102,10 +102,11 @@ class MongoEventLogTest : EventLogSpec() {
     }
 
     /** Its first insert of streams, a group's or one alone, is applied, and the reply never read. */
-    override fun losingAnswer(context: String, partitions: Int): EventLog {
-        val lost = AtomicBoolean()
+    override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog {
+        val first = AtomicBoolean(true)
         fun loseOnce(streams: Boolean) {
-            if (streams && lost.compareAndSet(false, true)) {
+            if (streams && first.compareAndSet(true, false)) {
+                lost()
                 throw MongoSocketReadException("the reply was lost", ServerAddress(), IOException("connection reset"))
             }
         }

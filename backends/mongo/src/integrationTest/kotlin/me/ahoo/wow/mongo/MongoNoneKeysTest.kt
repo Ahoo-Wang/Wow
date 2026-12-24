@@ -58,7 +58,7 @@ class MongoNoneKeysTest {
         log(database, context, Ddl.AUTO, listOf(ORDER))
         val mark = CountedMongo.begin()
         val log = log(database, context, Ddl.NONE, on = counted)
-        // Nothing is checked as the store starts.
+        // No key is looked for as the store starts.
         listed(mark).assert().isEmpty()
         checkedOnce(logName(context)) {
             log.append(stream(AggregateType(context, ORDER).ref("t", "a-$it")))

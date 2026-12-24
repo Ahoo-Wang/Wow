@@ -69,13 +69,13 @@ class StoreTckRulesTest {
     private fun kit(flaw: Flaw = Flaw.NONE, forgetful: Boolean = false): Kit = object : Kit(flaw, forgetful) {}
 
     private val durability: Map<String, (StoreTck.Durability) -> Unit> = mapOf(
-        "log" to { it.`a log keeps its streams, voids and creation claims once its store is closed`() },
-        "snapshots" to { it.`snapshots are kept once their store is closed`() },
-        "timers" to { it.`timers are kept once their store is closed`() },
-        "checkpoints" to { it.`checkpoints are kept once their store is closed`() },
-        "leases" to { it.`leases are kept once their store is closed`() },
-        "ledger" to { it.`parked aggregates are kept once their store is closed`() },
-        "reservations" to { it.`reservations are kept once their store is closed`() },
+        "log" to { it.`a log keeps its streams, voids and creation claims for another store, its own open or closed`() },
+        "snapshots" to { it.`snapshots are kept for another store, their own open or closed`() },
+        "timers" to { it.`timers are kept for another store, their own open or closed`() },
+        "checkpoints" to { it.`checkpoints are kept for another store, their own open or closed`() },
+        "leases" to { it.`leases are kept for another store, their own open or closed`() },
+        "ledger" to { it.`parked aggregates are kept for another store, their own open or closed`() },
+        "reservations" to { it.`reservations are kept for another store, their own open or closed`() },
     )
 
     private val formats: Map<String, (StoreTck.Formats) -> Unit> = mapOf(
@@ -106,6 +106,12 @@ class StoreTckRulesTest {
         }
 
     @TestFactory
+    fun `a store that writes only as it closes should fail them`(): List<DynamicTest> =
+        durability.map { (port, case) ->
+            dynamicTest(port) { assertThrows<Throwable> { case(kit(Flaw.FLUSHES_ON_CLOSE).Durability()) }.isAFinding() }
+        }
+
+    @TestFactory
     fun `a store that checks its formats should pass the format cases, each structure restored`(): List<DynamicTest> =
         (formats + sinceStart.mapKeys { "${it.key} since the start" }).map { (port, case) ->
             dynamicTest(port) {
@@ -117,13 +123,26 @@ class StoreTckRulesTest {
 
     @TestFactory
     fun `a store that reads any format under ddl none should fail them, each structure restored`(): List<DynamicTest> =
+        failsTheFormatCasesUnder(Ddl.NONE, Flaw.READS_ANY_FORMAT_UNDER_NONE)
+
+    @TestFactory
+    fun `a store that validates no format under ddl validate should fail them`(): List<DynamicTest> =
+        failsTheFormatCasesUnder(Ddl.VALIDATE, Flaw.VALIDATE_UNCHECKED)
+
+    private fun failsTheFormatCasesUnder(ddl: Ddl, flaw: Flaw): List<DynamicTest> =
         (formats + sinceStart.mapKeys { "${it.key} since the start" }).map { (port, case) ->
             dynamicTest(port) {
-                val kit = kit(Flaw.READS_ANY_FORMAT_UNDER_NONE)
-                assertThrows<AssertionError> { case(kit.Formats()) }.message.assert().contains("${Ddl.NONE}")
+                val kit = kit(flaw)
+                assertThrows<AssertionError> { case(kit.Formats()) }.message.assert().contains("$ddl")
                 kit.restored().assert().isTrue()
             }
         }
+
+    @Test
+    fun `a store whose appendAll looks at the first stream's type alone should fail the case of the log`() {
+        assertThrows<AssertionError> { formats.getValue("log")(kit(Flaw.APPENDS_CHECK_THE_FIRST_ALONE).Formats()) }
+            .message.assert().contains("appendAll")
+    }
 
     @TestFactory
     fun `a store whose partition reads take any format should fail the cases of the log and the timers`():

@@ -157,7 +157,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 
    这些测试套件带来的是 JUnit 的 API，不是它的引擎：构建要像上面那样在 JUnit Platform 上运行这些 spec，用 `./gradlew test`（或放置它们的那个源码集）运行。
 
-2. **通过 `StoreTck` 运行整个存储。** 给它一个存储的配置，测试工具会通过你的 `StoreProvider` 打开它（按类型经 `ServiceLoader` 找到，和宿主的做法一样），并对存储打开的每个端口运行对应的 spec：存储保存日志时运行 `EventLogSpec`，保存快照时运行 `SnapshotStoreSpec`，只要保存日志就运行控制面（定时器、检查点、租约、失败账本、预留）。不保存日志的存储必须以一个点出它名字的 `UnsupportedOperationException` 拒绝日志和控制面，测试工具会检查这一点。提供者忘记打开或打开错的端口会在这里失败，而以后端自己的类来喂的单端口 spec 看不到这种错误。对 `durable` 的存储，测试工具还检查单个实例显示不出来的东西：每个端口写下的内容，在第一个存储关闭之后由第二个存储读回；以更新的格式记录的结构，在每种 `ddl` 下都会被拒绝并点出它的名字，或在启动时，或在每次使用它时。测试工具通过存储读取时间（`StoreConfig.clock`），所以要把 `config.clock` 传给每个读取当前时间的端口。报告以后端的类和端口命名，例如 `PostgresStoreTck > EventLog > ...`。
+2. **通过 `StoreTck` 运行整个存储。** 给它一个存储的配置，测试工具会通过你的 `StoreProvider` 打开它（按类型经 `ServiceLoader` 找到，和宿主的做法一样），并对存储打开的每个端口运行对应的 spec：存储保存日志时运行 `EventLogSpec`，保存快照时运行 `SnapshotStoreSpec`，只要保存日志就运行控制面（定时器、检查点、租约、失败账本、预留）。不保存日志的存储必须以一个点出它名字的 `UnsupportedOperationException` 拒绝日志和控制面，测试工具会检查这一点。提供者忘记打开或打开错的端口会在这里失败，而以后端自己的类来喂的单端口 spec 看不到这种错误。对 `durable` 的存储，测试工具还检查单个实例显示不出来的东西：每个端口写下的内容，在第一个存储仍然打开时由第二个存储读回，在两者都关闭之后再由第三个存储读回；以更新的格式记录的结构，在每种 `ddl` 下都会被拒绝并点出它的名字，或在启动时，或在每次使用它时。测试工具通过存储读取时间（`StoreConfig.clock`），所以要把 `config.clock` 传给每个读取当前时间的端口。报告以后端的类和端口命名，例如 `PostgresStoreTck > EventLog > ...`。
 
    <!-- sample: fragment -->
 
@@ -207,7 +207,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
    }
    ```
 
-3. **继承各端口的 spec。** 每个 spec 都是一个抽象的 JUnit 5 类：实现它的抽象成员，把一个全新的存储交给 spec，别的什么都不用做。它的测试是 final 的，所以后端不能修改或关闭其中某个测试。spec 与端口一样是 `@WowSpi`：次版本可能给某个 spec 加一个钩子。端口是 `@WowSpi`，编译器会对这种选择加入给出警告，所以测试类用 `@OptIn(WowSpi::class)`（或由测试源码集）选择加入，让构建没有警告。PostgreSQL 日志的测试就是一个日志所需的全部。`EventLogSpec` 中凡是可能跳过用例的钩子都是抽象的，所以后端要逐一回答，没有时回答 `null` 或 `false`，被跳过的用例会在原因里点出这个钩子：同一上下文的第二次 `createLog` 是否像另一个节点那样打开同一个存储（`false` 时跳过需要两个节点的用例，把写入者分到各节点的用例只用一个节点运行）、另一个节点的日志，它的写入会调用一个钩子并在那里被卡住（`holdingLog`，用于一个写入者在途被卡住、其他写入者照常提交的用例）、它拒绝的流、它无法写入的类型、写入后读取失败一次的日志、下一次写入落地却丢了答复的日志（`losingAnswer`）、一个请求 ID 是在整个聚合类型里还是只在其中一个分区里找得到，以及读取它尾部时所用的快照存储。一次往返读取快照和尾部的方式仍是可选的：
+3. **继承各端口的 spec。** 每个 spec 都是一个抽象的 JUnit 5 类：实现它的抽象成员，把一个全新的存储交给 spec，别的什么都不用做。它的测试是 final 的，所以后端不能修改或关闭其中某个测试。spec 与端口一样是 `@WowSpi`：次版本可能给某个 spec 加一个钩子。端口是 `@WowSpi`，编译器会对这种选择加入给出警告，所以测试类用 `@OptIn(WowSpi::class)`（或由测试源码集）选择加入，让构建没有警告。PostgreSQL 日志的测试就是一个日志所需的全部。`EventLogSpec` 中凡是可能跳过用例的钩子都是抽象的，所以后端要逐一回答，没有时回答 `null` 或 `false`，被跳过的用例会在原因里点出这个钩子：同一上下文的第二次 `createLog` 是否像另一个节点那样打开同一个存储（`false` 时跳过需要两个节点的用例，把写入者分到各节点的用例只用一个节点运行）、另一个节点的日志，它的写入会调用一个钩子并在那里被卡住（`holdingLog`，用于一个写入者在途被卡住、其他写入者照常提交的用例）、它拒绝的流、它无法写入的类型、写入后读取失败一次的日志、下一次写入落地却丢了答复的日志（`losingAnswer`，丢掉答复时调用交给它的 `lost`）、一个请求 ID 是在整个聚合类型里还是只在其中一个分区里找得到，以及读取它尾部时所用的快照存储。一次往返读取快照和尾部的方式仍是可选的：
 
    <!-- sample: fragment -->
 
@@ -231,8 +231,8 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
        // failingReadAfterWrite: a connection proxy that fails the first query after a group's statement, once.
 
        /** Another node's log, whose first insert commits and then fails as a cut connection does. */
-       override fun losingAnswer(context: String, partitions: Int): EventLog =
-           PostgresEventLog(losingFirstAnswer(PostgresFixture.dataSource), context, partitions)
+       override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog =
+           PostgresEventLog(losingFirstAnswer(PostgresFixture.dataSource, lost), context, partitions)
                .also { it.createSchema() }
 
        override fun createSnapshots(context: String): SnapshotStore =
@@ -259,7 +259,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 | `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`、`createGatedStore(context, beforeRecordWrite)`、`refusedTypeStore(context, made)`、`writeRecordField(aggregate, field, value)` 与 `recordField(aggregate, field)` |
 =======
 | `StoreTck` | `wow-tck` | `config()`：后端类型的一个存储；`refused(stream)` 与 `laterFormat(port, type)`：后端没有时回答 `null` | `provider(type)`、`facets`、`requestKeySpansType` |
-| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`、`opensOneStorePerContext`、`holdingLog(context, partitions, hold)`、`refused(stream)`、`unwritableType(context, partitions, unwritable)`、`failingReadAfterWrite(context, partitions)`、`losingAnswer(context, partitions)`、`requestKeySpansType`、`createSnapshots(context)`：后端没有时回答 `null` 或 `false` | `snapshotTailsOf(log, snapshots)`、`tailTimeout` |
+| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`、`opensOneStorePerContext`、`holdingLog(context, partitions, hold)`、`refused(stream)`、`unwritableType(context, partitions, unwritable)`、`failingReadAfterWrite(context, partitions)`、`losingAnswer(context, partitions, lost)`、`requestKeySpansType`、`createSnapshots(context)`：后端没有时回答 `null` 或 `false` | `snapshotTailsOf(log, snapshots)`、`tailTimeout` |
 | `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`、`createGatedStore(context, beforeRecordWrite)`、`writeRecordField(aggregate, field, value)` 与 `recordField(aggregate, field)` |
 >>>>>>> c5aff54c7e (fix(spi,kernel,runtime,postgres,mongo,tck)!: treat thrown appends as unknown, answer Unwritable when unsent, and enforce store rules)
 | `CheckpointStoreSpec` | `wow-tck` | `createStore()` | |
@@ -291,7 +291,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 - **提供者。** `SinkSpec` 和 `TopicTransportSpec` 里的 `provided()` 通过提供者、按它声明的选项打开 Sink 或传输，并运行「提供者只读取这些选项」的测试；没有它时跳过这个测试（`No provider opens this sink.`）。
 - **存储拒绝什么。** `refused` 返回一个后端的存储无法保存的流，比如 PostgreSQL `jsonb` 字符串中的 NUL，spec 期望它的追加被拒绝（`AppendOutcome.Rejected`），并且在 `appendAll` 中只有它单独失败；没有它时，spec 跳过这个测试。
 - **存储无法接收的类型。** 当存储以现有状态无法接收某个聚合类型（在不建表的模式下其表或集合缺失、缺少授权、键或格式不符），且在流的任何部分写入之前就已知道时，该类型的每个流都回答为 `AppendOutcome.Unwritable`，携带这个拒绝，`append` 与 `appendAll` 都是如此，后者继续处理其他类型。无论存储是在确认该类型时发现，还是在写入时才发现（比如 PostgreSQL 因缺少权限拒绝该语句），都是如此。可能掩盖了一次已落地写入的拒绝（比如重试后的 MongoDB 插入得到 `Unauthorized`）仍是 `AppendOutcome.Unknown`。SPI 默认的 `appendAll` 也守住这一点，所以由 `append` 回答它的后端不必重写 `appendAll`：重写只为省往返。
-- **抛出异常说明不了什么。** 抛出异常的 `append` 或 `appendAll` 可能已经写成：内核把它读作 `AppendOutcome.Unknown`，去看这个流本该占的版本，那里仍然空着时回答 `wow.command.unknown`，并保留命令预留的唯一键。所以日志把它知道的作为值回答：什么都没有发出时，回答携带该失败的 `AppendOutcome.Unwritable`，访问不到的存储携带 `StorageUnavailableException`，调用方看到的是 `wow.storage.unavailable`。只有另一个上下文的流和断开的版本链，即调用方自己的错误，才以 `IllegalArgumentException` 抛出。`losingAnswer` 给 spec 一个写入落地而答复丢失的日志：这个流必须留在日志里，而调用要么抛出异常，要么回答 `Committed` 或 `Unknown`；没有它时，spec 跳过这个测试。
+- **抛出异常说明不了什么。** 抛出异常的 `append` 或 `appendAll` 可能已经写成：内核把它读作 `AppendOutcome.Unknown`，去看这个流本该占的版本，那里仍然空着时回答 `wow.command.unknown`，并保留命令预留的唯一键。所以日志把它知道的作为值回答：什么都没有发出时，回答携带该失败的 `AppendOutcome.Unwritable`，访问不到的存储携带 `StorageUnavailableException`，调用方看到的是 `wow.storage.unavailable`。只有另一个上下文的流和断开的版本链，即调用方自己的错误，才以 `IllegalArgumentException` 抛出。`losingAnswer` 给 spec 一个写入落地而答复丢失的日志：这个流必须留在日志里，而调用要么抛出异常，要么回答 `Committed` 或 `Unknown`。在丢掉答复的地方调用 `lost`：从不调用它的日志不能通过这个测试。没有这个钩子时，spec 跳过这个测试。
 - **查询后端的存储。** 绑定的存储事实（`StorageSupport`）说明存储对哪些特性是原生支持、部分支持还是不支持，声明为 `NONE` 的特性，spec 会跳过它的测试，并说明是哪个事实、取什么值：`Skipped: the storage declares storage.paging.keyset = NONE (keyset pages).` spec 读取的事实有 keyset 分页、无界流、`having`、展开元素后在记录根上的分组，以及去重计数。
 - **查询后端的字段。** 字段的绑定说明存储能对它做什么（`QueryCapability`），字段没有绑定某项能力时，spec 跳过这项能力的测试：`Skipped: the storage binds no AGGREGATE_TEMPORAL to state.createdAt (…)`。对排序或 `terms` 分组，spec 不跳过：它期望准入以 `unsupported-capability` 拒绝查询，这正是调用方会得到的回答。
 - **已知差异。** 与过滤语义或日期分桶规则之间的差异按用例 ID 列在 `semanticDivergences` 中。该用例照样运行：仍有差异时，它以 `Known divergence from the canonical semantics: <id>.`（或 `the bucket rule`）报告为跳过，而不是隐藏起来；一旦符合标准，它就以 `[<id>] is declared as a divergence, but it meets the standard: remove it from the list.` 失败，所以任何列表都不会留着过时的条目。有一个 ID 说明后端如何计算普通字段的聚合：`decimal.plain-aggregate`：列出它的后端按双精度计算，并按双精度的答案校验；没有列出的，按十进制数的答案校验。计算值没有 ID：它在每个后端上都是双精度。查询语言参考写明了哪个后端列出了它（[检索与表达式](../reference/query-language#search-and-expressions)），并有测试让该页与这些列表保持一致。

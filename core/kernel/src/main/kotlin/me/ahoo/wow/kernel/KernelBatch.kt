@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.TraceContext
 import me.ahoo.wow.spi.wait.WaitContext
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
@@ -284,23 +285,30 @@ internal class Batching(
      * observed in its command's execution, from before the batch's append until its outcome is settled, the outcome
      * it is told, as a command alone's is.
      */
-    internal suspend fun commitBatch(members: BatchMembers): List<BatchOutcome> = withContext(NonCancellable) {
+    internal suspend fun commitBatch(members: BatchMembers): List<BatchOutcome> {
+        val caller = currentCoroutineContext()
+        return withContext(NonCancellable) { commitUncancelled(members, caller) }
+    }
+
+    /** [commitBatch], where no cancellation reaches it; [caller] is the context the batch runs in. */
+    private suspend fun commitUncancelled(members: BatchMembers, caller: CoroutineContext): List<BatchOutcome> {
         val batch = members.streams
         val observations = batch.map { member -> member.executing.within { observer.appending(member.stream) } }
         val appended = try {
-            appendedOf(batch, observations)
+            appendedOf(batch, observations, caller)
         } catch (
-            @Suppress("TooGenericExceptionCaught") // A fatal error leaves the batch, its observations ended.
-            fatal: Throwable,
+            @Suppress("TooGenericExceptionCaught") // It leaves the batch, whose observations end with it.
+            aborting: Throwable,
         ) {
-            abortedAppend(members, observations, fatal)
+            aborted(batch, observations, aborting)
+            throw aborting
         }
         // Whether a stream before did not commit, and whether surely not: then none after it was appended either.
         var stopped = false
         var surely = false
         // The lookups of the commands whose stream is unwritable, made when the first one is ([FailedLookups]).
         var lookups: FailedLookups? = null
-        batch.mapIndexed { at, member ->
+        return batch.mapIndexed { at, member ->
             // Surely not appended: it fails its own command with its cause, wherever it stands.
             (appended[at] as? AppendOutcome.Unwritable)?.let { unwritable ->
                 stopped = true
@@ -372,10 +380,14 @@ internal class Batching(
     /**
      * What the log answered for the streams of [batch], each append observed by [observations]. A log that throws said
      * nothing of any of them, so each is unknown ([Appends.unknownOf]); when what they carry for delivery cannot be
-     * encoded, none was sent, so each is [AppendOutcome.Unwritable]. A fatal error of the JVM is thrown, thrown by the
-     * log or answered.
+     * encoded, none was sent, so each is [AppendOutcome.Unwritable]. Thrown are a fatal error of the JVM, thrown by the
+     * log or answered, and the cancellation of the [caller].
      */
-    private suspend fun appendedOf(batch: List<BatchMember>, observations: List<Observation>): List<AppendOutcome> {
+    private suspend fun appendedOf(
+        batch: List<BatchMember>,
+        observations: List<Observation>,
+        caller: CoroutineContext,
+    ): List<AppendOutcome> {
         val streams = try {
             batch.mapIndexed { at, member ->
                 val transport = member.attempt.transport(observations[at].trace)
@@ -394,28 +406,21 @@ internal class Batching(
             @Suppress("TooGenericExceptionCaught") // Whatever it threw, the streams may be in the log.
             failure: Throwable,
         ) {
-            val unknown = appends.unknownOf(failure)
+            val unknown = appends.unknownOf(failure, caller)
             return List(batch.size) { unknown }
         }
         outcomes.forEach { if (it is AppendOutcome.Unwritable && isFatal(it.cause)) throw it.cause }
         return outcomes
     }
 
-    /** Ends every started observation of [members] when the append fails with a fatal [error] of the JVM (#8325). */
-    private suspend fun abortedAppend(
-        members: BatchMembers,
-        observations: List<Observation>,
-        error: Throwable,
-    ): Nothing {
-        val batch = members.streams
-        try {
-            abandon(members, error)
-        } finally {
-            observations.forEach { it.ended(error) }
-            batch.forEach { it.executing.ended(error) }
-            states.take(batch.first().stream.ref)
-        }
-        throw error
+    /**
+     * Ends every started observation of [batch] with [error], which leaves its append: a fatal error of the JVM
+     * (#8325), or the caller's cancellation. Nothing is compensated: the streams may be in the log.
+     */
+    private fun aborted(batch: List<BatchMember>, observations: List<Observation>, error: Throwable) {
+        observations.forEach { it.ended(error) }
+        batch.forEach { it.executing.ended(error) }
+        states.take(batch.first().stream.ref)
     }
 }
 

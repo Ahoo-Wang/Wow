@@ -168,12 +168,46 @@ class AppendAllTest {
             log.appended.assert().containsExactly("a", "b")
         }
 
+    @Test
+    fun `once the store did not answer no later stream is tried, and the other aggregates' are surely not appended`(): Unit =
+        runBlocking {
+            val hung = StorageUnavailableException("The store did not answer.", IOException("timed out"))
+            val streams = listOf(stream("a"), stream("b"), stream("c"), stream("b", 2), stream("c", 2))
+            mapOf(
+                "answered" to Scripted(emptyMap(), unknown = mapOf("b" to hung)),
+                "thrown" to Scripted(mapOf("b" to hung)),
+            ).forEach { (how, log) ->
+                val outcomes = log.appendAll(streams)
+                outcomes[0].assert().describedAs(how).isInstanceOf(AppendOutcome.Committed::class.java)
+                (outcomes[1] as AppendOutcome.Unknown).cause.assert().describedAs(how).isSameAs(hung)
+                // Behind the stream that may be there, its aggregate's next is no stream the store refused.
+                outcomes[3].assert().describedAs(how).isEqualTo(notAppendedAfter(stream("b").stream, outcomes[1]))
+                listOf(2, 4).forEach {
+                    (outcomes[it] as AppendOutcome.Unwritable).cause.assert().describedAs(how).isSameAs(hung)
+                }
+                log.appended.assert().describedAs("$how: each later stream would wait as long")
+                    .containsExactly("a", "b")
+            }
+        }
+
+    @Test
+    fun `an error short of fatal after a commit is unknown, and one fatal to the JVM is thrown`(): Unit = runBlocking {
+        val error = NoClassDefFoundError("A driver's class.")
+        val outcomes = Scripted(mapOf("b" to error)).appendAll(listOf(stream("a"), stream("b")))
+        outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        (outcomes[1] as AppendOutcome.Unknown).cause.assert().isSameAs(error)
+
+        val fatal = OutOfMemoryError("not really")
+        runCatching { Scripted(mapOf("b" to fatal)).appendAll(listOf(stream("a"), stream("b"))) }.exceptionOrNull()
+            .assert().isSameAs(fatal)
+    }
+
     /**
      * A log whose append fails for the ids in [failures], conflicts for [conflicts], is unknown for [unknown] and
      * unwritable for [unwritable], and commits the others.
      */
     private class Scripted(
-        private val failures: Map<String, Exception>,
+        private val failures: Map<String, Throwable>,
         private val conflicts: Set<String> = emptySet(),
         private val unknown: Map<String, Exception> = emptyMap(),
         private val unwritable: Map<String, Exception> = emptyMap(),

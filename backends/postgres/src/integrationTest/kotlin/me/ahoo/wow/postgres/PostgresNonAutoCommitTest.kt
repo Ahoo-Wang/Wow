@@ -131,7 +131,7 @@ class PostgresNonAutoCommitTest {
         override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
         /** `PostgresEventLogTest` loses the answer; what the pool lends says nothing of it. */
-        override fun losingAnswer(context: String, partitions: Int): EventLog? = null
+        override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
 
         @AfterEach
         fun restored() = returned.assertRestored()
