@@ -1219,12 +1219,25 @@ interface DatasetFieldSpec extends FieldSpec {
 }
 
 // @public
-interface DatasetMissing {
-    catalog: number;
-    // (undocumented)
+type DatasetMissing = {
     kind: 'upstream';
+    catalog: number;
     upstream: string;
-}
+} | {
+    kind: 'dataset';
+    catalog: number;
+    id: string;
+    entry: DatasetDirectoryEntry;
+    reason: unknown;
+} | {
+    kind: 'catalog';
+    catalog: number;
+    reason: unknown;
+} | {
+    kind: 'wordings';
+    catalog: number;
+    reason: unknown;
+};
 
 // @public
 type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
@@ -1875,6 +1888,10 @@ const enCatalogue: {
     'label.dataset.none-hint': string;
     'label.dataset.missing': string;
     'label.dataset.resolved-with-missing': string;
+    'label.dataset.missing-datasets': string;
+    'label.dataset.missing-catalogs': string;
+    'label.dataset.missing-catalogs-one': string;
+    'label.dataset.missing-wordings': string;
     'label.dataset.loading': string;
     'label.dataset.refresh': string;
     'label.dataset.view.overview': string;

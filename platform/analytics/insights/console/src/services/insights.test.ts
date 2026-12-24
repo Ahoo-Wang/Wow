@@ -105,7 +105,7 @@ describe("createInsightsServices", () => {
           });
         }
         if (url.includes("/view-store/") && url.includes("wording")) {
-          return jsonResponse([]);
+          return jsonResponse({ list: [], nextCursor: null });
         }
         if (url.endsWith("/wow/dataset")) {
           return jsonResponse({ datasets: [] });

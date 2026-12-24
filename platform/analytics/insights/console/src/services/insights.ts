@@ -12,7 +12,10 @@
  */
 
 import { Fetcher } from "@ahoo-wang/fetcher";
-import type { DashboardDefinition } from "@ahoo-wang/wow-view-engine";
+import type {
+  DashboardDefinition,
+  DatasetWordingStore,
+} from "@ahoo-wang/wow-view-engine";
 import {
   createWowViewApp,
   type WowViewApp,
@@ -75,11 +78,24 @@ export function createInsightsServices(
       })
     : undefined;
 
-  const wordings = config.viewStore.enabled
+  const remoteWordings = config.viewStore.enabled
     ? new WowDatasetWordings({
         fetcher,
         ...(viewStoreBasePath ? { basePath: viewStoreBasePath } : {}),
       })
+    : undefined;
+
+  // When the view-store capabilities probe falls back to the local browser
+  // store, no remote view-store service is available to read wordings from.
+  const wordings: DatasetWordingStore | undefined = remoteWordings
+    ? {
+        list: (readOptions) =>
+          app.engine.store.local
+            ? Promise.resolve(new Map())
+            : remoteWordings.list(readOptions),
+        set: (dataset, wording, revision, writeOptions) =>
+          remoteWordings.set(dataset, wording, revision, writeOptions),
+      }
     : undefined;
 
   const app = createWowViewApp({

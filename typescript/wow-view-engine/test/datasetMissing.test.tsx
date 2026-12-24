@@ -180,6 +180,89 @@ describe('what a refresh misses', () => {
     bff.down.clear();
     expect((await app.refreshDatasets()).missing).toEqual([]);
   });
+
+  it('ready() names a 500 descriptor, a failed catalog of three, a duplicate id, and unread wordings (#10476)', async () => {
+    const bff = datasetBff({
+      ordering: [ID, 'shop.broken'],
+    });
+    const baseFetcher = bff.fetcher;
+    const catalogErr = new Error('extra catalog down');
+    const wordingErr = new Error('wordings unavailable');
+
+    const fetcher = {
+      fetch: vi.fn((url: string, init?: RequestInit) => {
+        if (url.includes('/shop/broken/query'))
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ title: 'Internal Server Error', status: 500 }),
+              { status: 500, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        return baseFetcher.fetch(url, init as never);
+      }),
+    } as unknown as typeof baseFetcher;
+
+    const app = createWowViewApp({
+      fetcher,
+      store: 'ephemeral',
+      datasets: {
+        wordings: {
+          list: vi.fn(() => Promise.reject(wordingErr)),
+          set: vi.fn(() => Promise.resolve('1')),
+        },
+        extraCatalogs: [
+          {
+            list: () => Promise.reject(catalogErr),
+            source: () => {
+              throw new Error('unused');
+            },
+          },
+          {
+            list: () =>
+              Promise.resolve({
+                datasets: [
+                  {
+                    context: 'shop',
+                    dataset: 'orders',
+                    title: 'Duplicate orders',
+                  },
+                ],
+              }),
+            source: () => {
+              throw new Error('unused');
+            },
+          },
+        ],
+      },
+    });
+
+    const ready = await app.ready();
+    expect(ready.datasets.map(d => d.id)).toEqual([ID]);
+    expect(ready.duplicates).toEqual([
+      {
+        id: ID,
+        entry: {
+          context: 'shop',
+          dataset: 'orders',
+          title: 'Duplicate orders',
+        },
+        dropped: 2,
+        kept: 0,
+      },
+    ]);
+    expect(ready.missing).toEqual(
+      expect.arrayContaining([
+        { kind: 'catalog', catalog: 1, reason: catalogErr },
+        { kind: 'wordings', catalog: 0, reason: wordingErr },
+        expect.objectContaining({
+          kind: 'dataset',
+          catalog: 0,
+          id: 'shop.broken',
+        }),
+      ]),
+    );
+    expect(ready.missing).toHaveLength(3);
+  });
 });
 
 describe('the screen over a listing that misses an upstream', () => {

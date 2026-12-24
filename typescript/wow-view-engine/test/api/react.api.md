@@ -1413,12 +1413,25 @@ interface DatasetFieldSpec extends FieldSpec {
 }
 
 // @public
-interface DatasetMissing {
-    catalog: number;
-    // (undocumented)
+type DatasetMissing = {
     kind: 'upstream';
+    catalog: number;
     upstream: string;
-}
+} | {
+    kind: 'dataset';
+    catalog: number;
+    id: string;
+    entry: DatasetDirectoryEntry;
+    reason: unknown;
+} | {
+    kind: 'catalog';
+    catalog: number;
+    reason: unknown;
+} | {
+    kind: 'wordings';
+    catalog: number;
+    reason: unknown;
+};
 
 // @public
 type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
