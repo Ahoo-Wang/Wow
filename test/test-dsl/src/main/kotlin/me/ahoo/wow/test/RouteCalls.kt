@@ -58,8 +58,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * A command it sends with no request id of its own takes one derived from [requestId], as a node's call does (#8973):
  * a call is one `routeCall`, so a test that calls a handler again under the same request id, as a retrying caller
- * would, builds another with that id, and sees its commands to the same aggregates sent under the same ids, and one to
- * an aggregate it finds only now under another (#10899).
+ * would, builds another with that id, and sees each command sent under the same id while its request names the
+ * aggregate it named in the first call, or again names none, and sends the same command type. Any other takes another
+ * id, with which a node commits on two aggregates, or on one aggregate twice, such as when the first call named none
+ * and created the aggregate the retry names (#10899).
  *
  * Left at a default: the anonymous caller ([Caller.ANONYMOUS]), its own tenant and scope, the request id
  * `request-1`, and neither queries nor commands. A handler that reads or sends then fails the test, naming what to
@@ -138,8 +140,9 @@ private class TestRouteCall(
 
     /**
      * The request ids of the commands the call sends with none of their own, derived from [requestId] as a node derives
-     * them (#8973): a test calling a handler twice with one request id sees it send the same ids to the same
-     * aggregates. The call names no route, so they are not the ids a node gives the same call.
+     * them (#8973): a test calling a handler twice with one request id sees it send the same ids while each request
+     * names the same aggregate, or again none (#10899). The call names no route, so they are not the ids a node gives
+     * the same call.
      */
     private val requests = RouteCallRequests("", caller, target, requestId)
 

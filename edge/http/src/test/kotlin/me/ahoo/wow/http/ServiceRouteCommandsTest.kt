@@ -404,7 +404,7 @@ class ServiceRouteCommandsTest {
 
     /**
      * The id the call [requestId] of [route] by [subject], acting in [target], derives for its [index]-th `AddItem` to
-     * the cart [cart], or naming none when it is null, which names [own] as its target.
+     * one target. That `AddItem` names the cart [cart], or no cart when [cart] is null, and [own] as its target scope.
      */
     @Suppress("LongParameterList")
     private fun routeId(
@@ -442,12 +442,17 @@ class ServiceRouteCommandsTest {
         node.commands.size.assert().isEqualTo(2)
     }
 
-    /** Calls `add` under one request id, as a caller whose answer was lost does again, and asserts what it answers. */
-    private fun HttpNode.add(how: String, cart: String, duplicate: Boolean) {
+    /**
+     * Calls `add` under one request id, as a caller whose answer was lost does again, asserts that it answers [cart]
+     * (any when null) and [duplicate], and returns the cart it answers.
+     */
+    private fun HttpNode.add(how: String, cart: String?, duplicate: Boolean): String {
         val answer = post("/$CONTEXT/add/$how", null, headers = mapOf(WowHeaders.REQUEST_ID to "r-6"))
         answer.status.assert().describedAs(answer.body.toString()).isEqualTo(200)
-        answer.body!!["cart"].asString().assert().isEqualTo(cart)
+        val answered = answer.body!!["cart"].asString()
+        answered.assert().isEqualTo(cart ?: answered)
         answer.body["duplicate"].asBoolean().assert().isEqualTo(duplicate)
+        return answered
     }
 
     /** The commits in the log of [cart]. */
@@ -467,6 +472,19 @@ class ServiceRouteCommandsTest {
         node.commands.map { it.requestId }.assert()
             .containsExactly(routeId("add", "r-6", "c-1"), routeId("add", "r-6", "c-2"))
         listOf("c-1", "c-2").map { node.commits(it) }.assert().containsExactly(1, 1)
+    }
+
+    /** Naming none and naming the cart that made are two ids too, so the one cart commits twice (#10899). */
+    @Test
+    fun `a retry whose handler finds the aggregate its first call created commits on it twice`() {
+        openCart = null
+        val created = node.add("named", cart = null, duplicate = false)
+        openCart = created
+        node.add("named", cart = created, duplicate = false)
+        node.commands.map { it.requestId }.assert()
+            .containsExactly(routeId("add", "r-6", cart = null), routeId("add", "r-6", created))
+        node.commands.map { it.ref.id }.assert().containsExactly(created, created)
+        node.commits(created).assert().isEqualTo(2)
     }
 
     @Test
