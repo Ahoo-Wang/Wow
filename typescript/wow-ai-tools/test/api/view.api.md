@@ -224,6 +224,7 @@ export type ExportCsvHandler = (payload: ExportCsvPayload) => void | boolean | P
 
 // @public
 export interface ExportCsvPayload {
+    readonly changed?: boolean;
     readonly columns: readonly ExportCsvColumn[];
     readonly csv: string;
     readonly filename: string;

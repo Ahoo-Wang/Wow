@@ -566,8 +566,8 @@ export function parseRetryAfter(
   return date === undefined ? undefined : Math.max(0, date - now);
 }
 
-/** The `CommandResult` format version this client reads (`CommandResult.FORMAT`). */
-const COMMAND_RESULT_FORMAT = 1;
+/** The `CommandResult` format version this client reads (`CommandResult.FORMAT`, internal). */
+export const COMMAND_RESULT_FORMAT = 1;
 
 /** Whether `value` is a JSON object that names no format but {@link COMMAND_RESULT_FORMAT} (internal). */
 export function isReadableResult(value: unknown): value is RefusedResult {

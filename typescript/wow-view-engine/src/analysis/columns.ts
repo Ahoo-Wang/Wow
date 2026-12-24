@@ -133,6 +133,13 @@ export interface AnalysisColumnView {
    */
   unfinished?: unknown;
   /**
+   * For a date histogram group: the keys of the periods the question's dates
+   * cut short — an ended period cut at either end, or the period under way
+   * cut at its start — including an empty bucket an axis fills in over
+   * `knownWindow`. A period that has not begun is never listed.
+   */
+  cutPeriods?: readonly unknown[];
+  /**
    * For a calendar part group: which part its keys are (the ISO weekday 1 to
    * 7, the hour 0 to 23…), so a key reads 「周一」 or 「20时」 rather than a
    * bare integer, and an axis runs through the part's whole domain

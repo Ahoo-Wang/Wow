@@ -197,12 +197,12 @@ export const viewMessages = {
     'runtime.query.failed',
     QueryErrorCodes.FIRST_LAST_REQUIRES_SINGLE_VALUE,
   )]:
-    '“First value” and “Last value” need a field that holds a single value; {field} may hold several.',
+    '“Opening value” and “Closing value” need a field that holds a single value; {field} may hold several.',
   [wireKey(
     'runtime.query.failed',
     QueryErrorCodes.FIRST_LAST_REQUIRES_ORDER_BY,
   )]:
-    '“First value” and “Last value” of {field} need a field to order by here: this data has no event time in that place.',
+    '“Opening value” and “Closing value” of {field} need a field to order by here: this data has no event time in that place.',
   [wireKey('runtime.query.failed', QueryErrorCodes.INVALID_CURSOR)]:
     'This page can no longer be continued; start again from the first page.',
   [wireKey('runtime.query.failed', QueryErrorCodes.STREAM_NOT_RESUMABLE)]:

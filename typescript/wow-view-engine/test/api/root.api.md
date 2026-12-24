@@ -184,6 +184,7 @@ export interface AnalysisColumnView {
     cell?: string;
     condition?: MetricCondition;
     currency?: ColumnCurrency;
+    cutPeriods?: readonly unknown[];
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
     dense?: true;
@@ -521,6 +522,7 @@ export interface CachedDatasetEntry {
     readonly dataset: string;
     // (undocumented)
     readonly description?: string | null;
+    readonly missing?: readonly string[];
     // (undocumented)
     readonly name: string;
     // (undocumented)
@@ -1209,12 +1211,25 @@ export interface DatasetFieldSpec extends FieldSpec {
 }
 
 // @public
-export interface DatasetMissing {
-    catalog: number;
-    // (undocumented)
+export type DatasetMissing = {
     kind: 'upstream';
+    catalog: number;
     upstream: string;
-}
+} | {
+    kind: 'dataset';
+    catalog: number;
+    id: string;
+    entry: DatasetDirectoryEntry;
+    reason: unknown;
+} | {
+    kind: 'catalog';
+    catalog: number;
+    reason: unknown;
+} | {
+    kind: 'wordings';
+    catalog: number;
+    reason: unknown;
+};
 
 // @public
 export type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
@@ -1573,6 +1588,7 @@ export interface ExportColumn {
 // @public
 export interface ExportedRows {
     capped: boolean;
+    changed?: boolean;
     // (undocumented)
     rows: RecordData[];
     total?: number;
@@ -1638,6 +1654,7 @@ export interface FieldDefinition {
     kind: FieldKindId;
     // (undocumented)
     label: string;
+    list?: boolean;
     name: string;
     numberFormat?: NumberFormat;
     numeric?: FieldNumeric;
@@ -1762,10 +1779,6 @@ export type FieldNumeric = DecimalNumeric | FixedMoneyNumeric | RowMoneyNumeric;
 
 // @public
 export interface FieldOption {
-    // (undocumented)
-    disabled?: boolean;
-    // (undocumented)
-    group?: string;
     // (undocumented)
     label: string;
     tone?: FieldTone;
@@ -2763,9 +2776,6 @@ export interface ParallelSpec {
     category: string;
     metrics: string[];
 }
-
-// @public
-export function permissionsForRolePreset(rolePreset: ViewRolePreset): ViewPermissions;
 
 // @public
 export type Picked = ChartType | 'table';

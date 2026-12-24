@@ -253,6 +253,12 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
       ).toBe('Order ord-1');
     });
 
+    // viewer rolePreset hides write and manage affordances over a local store (#10471)
+    expect(screen.queryByRole('button', { name: /^save$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /save as/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /new view/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /manage views/i })).toBeNull();
+
     app.dispose();
   });
 

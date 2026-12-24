@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import { WowRequestError } from './requestError.js';
+
 // What a browser drops from an address, or reads as a slash, before it looks
 // for a host: `/\t/host` and `/\\host` are `//host`.
 // eslint-disable-next-line no-control-regex
@@ -24,9 +26,9 @@ const HIDDEN = /[\\\u0000-\u001f\u007f]/;
  */
 export function servicePath(path: unknown, name: string): string {
   if (typeof path !== 'string' || path.trim() === '')
-    throw new TypeError(`${name} must be a non-empty string.`);
+    throw new WowRequestError(`${name} must be a non-empty string.`);
   if (!path.startsWith('/') || path.startsWith('//') || HIDDEN.test(path))
-    throw new TypeError(
+    throw new WowRequestError(
       `${name} must be a path of the service, starting with a single "/": nothing was sent.`,
     );
   return path;

@@ -29,6 +29,8 @@ import { gaugeText, reachedShare } from './gaugeOption.js';
 import { drawnFlow, drawnParts } from './hierarchyOption.js';
 import type { ReadingContext } from './reading.js';
 import {
+  axisClauses,
+  axisPartial,
   candlestickSentence,
   fittedDirection,
   highLow,
@@ -38,7 +40,6 @@ import {
   standing,
   oneWhole,
   partialClauses,
-  unfinishedClause,
   type Named,
 } from './sentenceParts.js';
 
@@ -232,15 +233,21 @@ export function sankeySentence(
     : undefined;
 }
 
-/** A calendar: its ended days and their extremes, and the day still under way. */
+/** A calendar: its whole ended days and their extremes, leaving cut and ongoing days out. */
 export function calendarSentence(
   data: Extract<ChartData, { type: 'calendar' }>,
   spec: ChartSpec | undefined,
   ctx: ReadingContext,
 ): string | undefined {
+  const { cut, open, excluded } = axisPartial(
+    ctx,
+    spec?.calendar?.date,
+    data.days.map(day => day.at),
+    data.unfinished,
+  );
   const days = data.days
     .map((day, index) => ({ day, index }))
-    .filter(({ day }) => !ongoing(data, day.at));
+    .filter(({ day }) => !excluded.has(day.at));
   const line = extremes(
     ctx,
     days.length,
@@ -251,10 +258,10 @@ export function calendarSentence(
       currency: calendarCurrencyAt(data, index),
     })),
   );
-  return line && line + unfinishedClause(ctx, data, spec?.calendar?.date);
+  return line && line + axisClauses(ctx, cut, open, spec?.calendar?.date);
 }
 
-/** A theme river: its span, its streams and which way the whole went. */
+/** A theme river: its whole span, its streams and which way the whole went. */
 export function riverSentence(
   data: Extract<ChartData, { type: 'themeRiver' }>,
   spec: ChartSpec | undefined,
@@ -262,8 +269,14 @@ export function riverSentence(
 ): string | undefined {
   if (hasNegativeThemeRiver(data)) return undefined;
   const river = spec?.themeRiver;
+  const { cut, open, excluded } = axisPartial(
+    ctx,
+    river?.x,
+    data.times,
+    data.unfinished,
+  );
   const times = data.times.flatMap((at, index) =>
-    ongoing(data, at) ? [] : [{ at, index }],
+    excluded.has(at) ? [] : [{ at, index }],
   );
   const count = times.length;
   if (count < 2) return undefined;
@@ -283,7 +296,7 @@ export function riverSentence(
           ? 'label.chart.sentence.uncertain'
           : `label.chart.sentence.${fittedDirection(times.map(whole))}`,
       ),
-    }) + unfinishedClause(ctx, data, river?.x)
+    }) + axisClauses(ctx, cut, open, river?.x)
   );
 }
 
@@ -318,15 +331,21 @@ export function trendSentence(
   ctx: ReadingContext,
 ): string | undefined {
   const card = spec?.metric;
-  // The period under way, which the headline skipped, is read for nothing
-  // here either: half a day is no lowest and no fall (#9939).
+  // The period under way, which the headline skipped, and any period cut
+  // short by the question's dates are read for nothing here (#9939, #10310).
   const skipped =
     data.period?.skipped === undefined
       ? undefined
       : { at: data.period.skipped };
+  const { cut, open, excluded } = axisPartial(
+    ctx,
+    card?.trend?.x,
+    (data.trend ?? []).map(point => point.x),
+    skipped,
+  );
   const points = (data.trend ?? [])
     .map((point, index) => ({ point, index }))
-    .filter(({ point }) => skipped === undefined || point.x !== skipped.at);
+    .filter(({ point }) => !excluded.has(point.x));
   if (points.length < 2) return undefined;
   const bounds = highLow(
     points.map(({ point, index }) => ({
@@ -351,7 +370,7 @@ export function trendSentence(
         )}`,
       ),
       ...said(ctx, bounds),
-    }) + unfinishedClause(ctx, { unfinished: skipped }, card?.trend?.x)
+    }) + axisClauses(ctx, cut, open, card?.trend?.x)
   );
 }
 

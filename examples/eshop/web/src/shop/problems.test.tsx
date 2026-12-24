@@ -16,9 +16,11 @@ import {
   CommandRejectedError,
   CommandResultStatus,
   WowProblemError,
+  requestIdOf,
 } from "@ahoo-wang/wow-client";
 import { describe, expect, it } from "vitest";
-import { result } from "@/test/fakeShop";
+import { shopClients } from "@/shop/clients";
+import { ALICE, result } from "@/test/fakeShop";
 import { ProblemAlert, problemOf } from "./problems";
 
 describe("a problem", () => {
@@ -117,6 +119,34 @@ describe("a problem", () => {
       detail: "The query took too long.",
     });
     expect(problemOf(timeout, "catalog").title).toBe("Gateway Timeout");
+  });
+
+  it("warns that a command answered with a bare 502, 503 or 504 may have been carried out (#10691)", async () => {
+    for (const [status, title] of [
+      [502, "Bad Gateway"],
+      [503, "Service Unavailable"],
+      [504, "Gateway Timeout"],
+    ] as const) {
+      const transport: typeof fetch = async () =>
+        new Response(title, {
+          status,
+          statusText: title,
+          headers: { "Content-Type": "text/plain" },
+        });
+      const clients = shopClients(ALICE, transport);
+      const error = await clients.basket.basket.commands
+        .addBasketItemOwn({ productId: "mug", unitPrice: "10", quantity: 1 })
+        .catch((thrown: unknown) => thrown);
+      expect(requestIdOf(error)).toBeTruthy();
+      const shown = problemOf(error, "basket");
+      expect(shown).toMatchObject({
+        title: "Service unavailable",
+        status,
+      });
+      expect(shown.detail).toContain("unknown");
+      expect(shown.detail).toMatch(/check before sending it again/i);
+      expect(shown.detail).not.toContain("Try again in a moment");
+    }
   });
 
   it("is anything else's message", () => {

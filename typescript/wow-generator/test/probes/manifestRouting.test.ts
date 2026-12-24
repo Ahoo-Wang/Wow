@@ -185,7 +185,7 @@ console.log(JSON.stringify(requests.at(-1).body));`,
       ['/probe/thing/wow.lifecycle.DeleteAggregate', '{}'],
       ['/probe/thing/wow.snapshot.RebuildSnapshot', '{}'],
       ['/probe/schedule/nightly/wow.schedule.enable-job', '{}'],
-      'TypeError: The Manifest lists no command wow.probe.Sweep of probe.thing.',
+      'WowRequestError: The Manifest lists no command wow.probe.Sweep of probe.thing.',
     ]);
     expect(generation.read('probe/manifest.ts')).toContain(
       "{ name: 'Pay', aliases: ['Settle'], routes:",

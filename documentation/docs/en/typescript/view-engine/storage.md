@@ -205,7 +205,7 @@ Every rejection is a [`ViewStoreError`](../../reference/typescript/wow-view-engi
 | `NOT_FOUND` | `wow.aggregate.not-found`, `wow.aggregate.deleted`; 404, 410 | The view is gone, or is not the caller's to see |
 | `FORBIDDEN` | `wow.auth.*`, `wow.aggregate.forbidden`, a read-only system view; 401, 403 | Not this caller's to change |
 | `INVALID` | The view store's validation, a missing application; 400, 422; a decision of the service that threw, a 500 | The request is wrong as built, or the service cannot carry it out |
-| `UNAVAILABLE` | A retryable problem, a timeout, no answer | Unknown outcome: a retry with the same request id is safe |
+| `UNAVAILABLE` | A retryable problem (unless it settles the command), a timeout, no answer | Unknown outcome: a retry with the same request id is safe |
 | `UNSUPPORTED` | A 404 with no error code of the service's; a gateway's own is none | The server offers no view store |
 
 The service's own code stays in `detail.code`; `WowViewStoreErrorCodes` names the view store's codes. The engine handles all of these; do not wrap them.
@@ -234,7 +234,7 @@ Not for a Wow backend: `WowViewStore` already handles replays, audience moves, s
 - Answer `list` a page at a time: `{ items, nextCursor }`, the first page without a `cursor` and each next one with the `nextCursor` before it, `null` after the last. Keep the order across pages (system, shared, personal, each oldest first). Every read takes `{ signal }` and every write `{ requestId, signal }`; hand the signal on to the request.
 - Never issue an id starting with `system:`, nor the id of a deleted view: boards and preferences keep naming it, and would show the new view in its place.
 - Refuse a list cursor or a revision you did not issue as `INVALID`: it is malformed, not stale.
-- Map the backend's failures onto the codes the engine knows, and set `undecided: true` on a refusal given before the backend looked the request id up, such as a gateway's 400 or a 401, and on an answer that says this attempt committed nothing, such as a 429 or a read before the write: on a retry, the engine then keeps the write unknown instead of refused, where an earlier attempt may have been carried out. Have the backend say when it did, by sending the id back with its answer. Where it had looked the id up and refused the write, and a read after that failed, set `undecided: false`: no attempt is open any more. After any other refusal set `true`. A write that landed and cannot be read back is `UNAVAILABLE`, whatever refused the read:
+- Map the backend's failures onto the codes the engine knows, and set `undecided: true` on a refusal given before the backend looked the request id up, such as a gateway's 400 or a 401, and on an answer that says this attempt committed nothing, such as a 429 or a read before the write: on a retry, the engine then keeps the write unknown instead of refused, where an earlier attempt may have been carried out. Have the backend say when it did, by sending the id back with its answer. Where it had looked the id up and refused the write, and a read after that failed, set `undecided: false`: no attempt is open any more; if that read fails after any other refusal, set `true`. A write that landed and cannot be read back is `UNAVAILABLE`, whatever refused the read:
 
 <!-- typecheck: file=storeErrors.ts -->
 

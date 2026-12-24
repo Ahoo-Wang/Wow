@@ -40,6 +40,7 @@ import {
   type FilterNode,
 } from '../src/index.js';
 import { AUTO_APPLY_DELAY_MS } from '../src/runtime/autoApply.js';
+import { panelAnchor } from '../src/runtime/dashboard/anchor.js';
 import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
 import {
   analysisConfig,
@@ -426,4 +427,76 @@ describe('a ratio of sums on a board card (D38 on a board)', () => {
     );
     expect(source.aggregate).toHaveBeenCalled();
   });
+
+  it.each([
+    [
+      'February',
+      AggregationDateUnit.MONTH,
+      '2026-02-01T00:00:00.000Z',
+      '2026-02-28T23:59:59.999Z',
+      '2026-01-01T00:00:00.000Z',
+    ],
+    [
+      'September',
+      AggregationDateUnit.MONTH,
+      '2026-09-01T00:00:00.000Z',
+      '2026-09-30T23:59:59.999Z',
+      '2026-08-01T00:00:00.000Z',
+    ],
+    [
+      'Q2',
+      AggregationDateUnit.QUARTER,
+      '2026-04-01T00:00:00.000Z',
+      '2026-06-30T23:59:59.999Z',
+      '2026-01-01T00:00:00.000Z',
+    ],
+    [
+      'Q3',
+      AggregationDateUnit.QUARTER,
+      '2026-07-01T00:00:00.000Z',
+      '2026-09-30T23:59:59.999Z',
+      '2026-04-01T00:00:00.000Z',
+    ],
+  ])(
+    'starts %s one whole period earlier without cutting the period before (#10310)',
+    (_label, unit, from, to, expectedFrom) => {
+      const config = analysisConfig({
+        filter: { op: 'and', children: [] },
+        groups: [
+          {
+            alias: 'period',
+            field: 'createdAt',
+            type: AggregationGroupType.DATE_HISTOGRAM,
+            unit,
+          },
+        ],
+        sort: [{ alias: 'period', direction: SortDirection.ASC }],
+        chart: {
+          type: 'metric',
+          metric: { metric: 'orders', trend: { x: 'period' } },
+        },
+      });
+      const board = {
+        applied: dashboardConfig({
+          fields: [{ name: 'date', label: 'Date', kind: 'datetime' }],
+        }),
+        filters: {
+          values: {
+            date: { type: 'absolute' as const, from, to },
+          },
+        },
+      };
+      const anchored = panelAnchor(
+        config,
+        [{ dashboardField: 'date', panelField: 'createdAt' }],
+        board,
+        { now: new Date('2026-10-15T10:00:00Z'), timeZone: 'UTC' },
+      );
+      expect(anchored?.leaf.value).toEqual({
+        type: 'absolute',
+        from: expectedFrom,
+        to,
+      });
+    },
+  );
 });

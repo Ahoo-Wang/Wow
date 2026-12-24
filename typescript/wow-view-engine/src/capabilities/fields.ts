@@ -11,7 +11,10 @@
  * limitations under the License.
  */
 
-import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
+import {
+  QueryValueKind,
+  type QueryModelDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 import {
   DEFAULT_SEARCH_MODE,
   includesValue,
@@ -201,6 +204,7 @@ function narrowField(
   }
   if (context.emptyIsMissing.has(path))
     next = { ...next, emptyIsMissing: true };
+  if (described.kind === QueryValueKind.ARRAY) next = { ...next, list: true };
   const numeric = numericOf(described.semantic);
   if (numeric && next.numeric === undefined) next = { ...next, numeric };
   const duration = durationOf(described.semantic);

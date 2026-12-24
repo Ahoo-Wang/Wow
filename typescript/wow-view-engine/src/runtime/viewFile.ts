@@ -187,21 +187,30 @@ export function amountCell(
 }
 
 /**
- * `cell` as what it says of a period still under way: 「2026年9月（进行中）」, as
- * a chart marks the end of its axis, not half a month read as a month.
+ * `cell` as what it says of a period still under way or cut short by the
+ * question's dates (#10310): 「2026年9月（进行中）」, 「2026年7月（只含一段）」, or
+ * 「2026年9月（只含一段，进行中）」 when both hold.
  */
 export function ongoingCell(
   cell: CsvCell,
-  column: Pick<AnalysisColumnView, 'unfinished'>,
+  column: Pick<AnalysisColumnView, 'unfinished' | 'cutPeriods'>,
   words: TitleWords,
 ): CsvCell {
-  return column.unfinished !== undefined && cell.value === column.unfinished
-    ? {
-        value: cell.value,
-        text: words.label('label.chart.ongoing', { period: cell.text }),
-        numeric: false,
-      }
-    : cell;
+  const ongoing =
+    column.unfinished !== undefined && cell.value === column.unfinished;
+  const cut = column.cutPeriods?.includes(cell.value) === true;
+  if (!ongoing && !cut) return cell;
+  const key =
+    ongoing && cut
+      ? 'label.chart.cut-ongoing'
+      : ongoing
+        ? 'label.chart.ongoing'
+        : 'label.chart.cut-period';
+  return {
+    value: cell.value,
+    text: words.label(key, { period: cell.text }),
+    numeric: false,
+  };
 }
 
 /** What a file written without a surface is read with (`plainFile`). */

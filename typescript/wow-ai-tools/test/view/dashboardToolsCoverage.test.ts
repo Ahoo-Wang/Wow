@@ -373,7 +373,12 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
     const searchSpy = vi.fn(
       async (req: { query: string; cursor?: string }) => ({
         items: [
-          { value: 'c1', label: `Found:${req.query}:${req.cursor ?? ''}` },
+          {
+            value: 'c1',
+            label: `Found:${req.query}:${req.cursor ?? ''}`,
+            // Untyped runtime extras must not be forwarded by dashboard remote_options (#10472)
+            ...({ group: 'VIP', disabled: true } as Record<string, unknown>),
+          },
         ],
         nextCursor: null as string | null,
       }),
@@ -450,6 +455,7 @@ describe('dashboard_control, controlDashboardDraft, and lookupDashboard coverage
     );
     expect(remoteRes.ok).toBe(true);
     expect(remoteRes.mode).toBe('remote_options');
+    expect(remoteRes.items).toEqual([{ value: 'c1', label: 'Found:ac:cur-2' }]);
     expect(remoteRes.nextCursor).toBeNull();
     expect(searchSpy).toHaveBeenCalledWith(
       { query: 'ac', cursor: 'cur-2' },

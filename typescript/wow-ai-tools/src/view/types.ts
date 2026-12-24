@@ -578,6 +578,8 @@ export interface ExportCsvPayload {
   readonly rowCount: number;
   /** Whether exported rows were capped or truncated at the runtime's export or group limit. */
   readonly truncated: boolean;
+  /** Whether records changed while pages were fetched, so some rows may be missing. */
+  readonly changed?: boolean;
 }
 
 /**

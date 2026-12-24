@@ -63,4 +63,5 @@ export {
   toWowProblemError,
   WowProblemError,
 } from './problem.js';
+export { isWowRequestError, WowRequestError } from './requestError.js';
 export type { ErrorInfo, RefusedResult, Violation } from './wire.js';

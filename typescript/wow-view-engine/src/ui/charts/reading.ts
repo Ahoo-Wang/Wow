@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { ChartData } from '../../analysis/index.js';
+import type { AnalysisColumnView, ChartData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import type { FilledNote, SeriesName, ValueLabel } from './family.js';
@@ -63,6 +63,11 @@ export interface ReadingContext {
    * the table says the same 「0（这一天没有记录）」 the tooltip does.
    */
   filled?: FilledNote;
+  /**
+   * The result's columns, so time-axis sentences can read date-column cut
+   * periods (`AnalysisColumnView.cutPeriods`, #10310).
+   */
+  columns?: readonly AnalysisColumnView[];
 }
 
 export function readChart(

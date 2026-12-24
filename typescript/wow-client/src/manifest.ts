@@ -13,6 +13,7 @@
 
 import { type RequestOptions, send, type WowClientOptions } from './http.js';
 import { WowProblemError } from './problem.js';
+import { WowRequestError } from './requestError.js';
 import { sanitizeCause } from './sanitizeError.js';
 import type {
   AggregateManifest,
@@ -79,7 +80,7 @@ export const MANIFEST_FEATURES: ReadonlySet<string> = new Set<string>();
  */
 export function checkManifest<M extends RoutingManifest>(manifest: M): M {
   if (manifest.format !== MANIFEST_FORMAT) {
-    throw new TypeError(
+    throw new WowRequestError(
       `The Manifest is of format ${manifest.format}; this client reads format ${MANIFEST_FORMAT}.`,
     );
   }
@@ -107,7 +108,7 @@ function checkRequires(
     ),
   ].sort();
   if (unknown.length > 0) {
-    throw new TypeError(
+    throw new WowRequestError(
       `${where} requires ${unknown.join(', ')}, which this client does not understand: use a newer @ahoo-wang/wow-client.`,
     );
   }

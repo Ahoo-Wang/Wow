@@ -82,6 +82,8 @@ export function Cartesian({
   zoomGestures,
   zoomFor,
   cutShort,
+  columns,
+  periodNotes,
 }: FamilyProps<CartesianData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -153,6 +155,7 @@ export function Cartesian({
         join,
         filled,
         hidden,
+        columns,
         against,
         zoomGestures,
         brushes,
@@ -174,6 +177,7 @@ export function Cartesian({
       join,
       filled,
       hidden,
+      columns,
       against,
       zoomGestures,
       brushes,
@@ -190,7 +194,8 @@ export function Cartesian({
         : []),
       ...estimateNotes(messages, untitled(plan, spec).map(column)),
       ...basisNotes(messages, plan, cutShort),
-      ...cutPeriodNotes(messages, data, x => label(spec?.cartesian?.x, x)),
+      ...(periodNotes ??
+        cutPeriodNotes(messages, data, x => label(spec?.cartesian?.x, x))),
       ...gapNotes(messages, data, column),
       ...(missingParts(plan.stacks, data.points).some(parts => parts.size > 0)
         ? [messages.label('label.chart.stack.missing-part')]
@@ -205,7 +210,18 @@ export function Cartesian({
         referenceOutsideNote(messages, plan, line, locale),
       ),
     ],
-    [messages, drawn, data, column, plan, locale, spec, label, cutShort],
+    [
+      messages,
+      drawn,
+      data,
+      column,
+      plan,
+      locale,
+      spec,
+      label,
+      cutShort,
+      periodNotes,
+    ],
   );
   const option = useCallback(
     (theme: ChartTheme) => faded(optionOf(plan, theme), lit),

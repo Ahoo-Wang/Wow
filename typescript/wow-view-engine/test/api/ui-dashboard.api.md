@@ -165,6 +165,7 @@ interface AnalysisColumnView {
     cell?: string;
     condition?: MetricCondition;
     currency?: ColumnCurrency;
+    cutPeriods?: readonly unknown[];
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
     dense?: true;
@@ -1594,6 +1595,7 @@ const enCatalogue: {
     'definition.field.string-comparison-invalid': string;
     'definition.field.kind-unregistered': string;
     'definition.field.name-invalid': string;
+    'definition.id-duplicate': string;
     'definition.id.separator': string;
     'definition.record.layouts-empty': string;
     'definition.record.kanban-lane-withheld': string;
@@ -1697,6 +1699,11 @@ const enCatalogue: {
     'label.dataset.none': string;
     'label.dataset.none-hint': string;
     'label.dataset.missing': string;
+    'label.dataset.resolved-with-missing': string;
+    'label.dataset.missing-datasets': string;
+    'label.dataset.missing-catalogs': string;
+    'label.dataset.missing-catalogs-one': string;
+    'label.dataset.missing-wordings': string;
     'label.dataset.loading': string;
     'label.dataset.refresh': string;
     'label.dataset.view.overview': string;
@@ -2373,7 +2380,8 @@ const enCatalogue: {
     'label.chart.sentence.flat': string;
     'label.chart.sentence.uncertain': string;
     'label.chart.ongoing.band': string;
-    'label.chart.cut-period': string;
+    'label.chart.ongoing.note': string;
+    'label.chart.ongoing.note-one': string;
     'label.chart.cut-period.note': string;
     'label.chart.cut-period.note-one': string;
     'label.chart.sentence.partial': string;
@@ -3528,6 +3536,7 @@ const enCatalogue: {
     'label.export.done-one': string;
     'label.export.done-capped': string;
     'label.export.done-capped-unknown': string;
+    'label.export.done-changed': string;
     'label.export.retry': string;
     'label.export.groups': string;
     'label.export.groups-one': string;
@@ -3555,6 +3564,8 @@ const enCatalogue: {
     'label.analysis.missing-group': string;
     'label.value.blank': string;
     'label.chart.ongoing': string;
+    'label.chart.cut-period': string;
+    'label.chart.cut-ongoing': string;
     'label.summary.of': string;
     'label.analysis.row-count': string;
     "label.summary.fn.sum": string;
@@ -3861,6 +3872,7 @@ type EpochTimeUnit = `${typeof TimeUnit.MILLISECONDS | typeof TimeUnit.SECONDS}`
 // @public
 interface ExportedRows {
     capped: boolean;
+    changed?: boolean;
     // (undocumented)
     rows: RecordData[];
     total?: number;
@@ -3923,6 +3935,7 @@ interface FieldDefinition {
     kind: FieldKindId;
     // (undocumented)
     label: string;
+    list?: boolean;
     name: string;
     numberFormat?: NumberFormat;
     numeric?: FieldNumeric;
@@ -4047,10 +4060,6 @@ type FieldNumeric = DecimalNumeric | FixedMoneyNumeric | RowMoneyNumeric;
 
 // @public
 interface FieldOption {
-    // (undocumented)
-    disabled?: boolean;
-    // (undocumented)
-    group?: string;
     // (undocumented)
     label: string;
     tone?: FieldTone;

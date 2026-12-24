@@ -42,6 +42,8 @@ import {
 import {
   FilterOperator,
   QueryConstraintTypes,
+  QueryValueKind,
+  QueryValueTypes,
   SensitivityLevel,
   SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
@@ -271,5 +273,91 @@ describe('the storage facts of #3515', () => {
       expect(builtinFieldKindRegistry.get(id)?.operators).not.toEqual(
         expect.arrayContaining([FilterOperator.EQ]),
       );
+  });
+
+  it('marks paths whose descriptor kind is array, not scalar, even when every operator is admitted (#10510)', () => {
+    const allOperators = Object.values(FilterOperator);
+    const declared = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields,
+        { name: 'products', label: 'Products', kind: 'reference', remote: 'p' },
+        { name: 'customer', label: 'Customer', kind: 'reference', remote: 'c' },
+        {
+          name: 'flags',
+          label: 'Flags',
+          kind: 'enum',
+          options: [{ value: 'VIP', label: 'VIP' }],
+        },
+        { name: 'attrs.tags', label: 'Attr tags', kind: 'string' },
+        { name: 'meta.note', label: 'Meta note', kind: 'string' },
+        { name: 'mixed.key', label: 'Mixed', kind: 'string' },
+      ],
+    });
+    const base = ordersDescriptor();
+    const { definition } = narrowDefinition(
+      declared,
+      {
+        ...base,
+        fields: [
+          ...base.fields,
+          describedField('products', {
+            kind: QueryValueKind.ARRAY,
+            filter: { operators: allOperators },
+          }),
+          describedField('customer', {
+            kind: QueryValueKind.SCALAR,
+            filter: { operators: allOperators },
+          }),
+          describedField('flags', {
+            kind: QueryValueKind.ARRAY,
+            filter: { operators: allOperators },
+          }),
+        ],
+        dynamic: [
+          {
+            pattern: 'attrs.{key}',
+            types: [QueryValueTypes.STRING],
+            kind: QueryValueKind.ARRAY,
+            nullable: true,
+            filter: { operators: allOperators },
+            sort: { paged: false, cursor: false },
+          },
+          {
+            pattern: 'meta.{key}',
+            types: [QueryValueTypes.STRING],
+            kind: QueryValueKind.SCALAR,
+            nullable: true,
+            filter: { operators: allOperators },
+            sort: { paged: false, cursor: false },
+          },
+          {
+            pattern: 'mixed.{key}',
+            types: [QueryValueTypes.STRING],
+            kind: QueryValueKind.ARRAY,
+            nullable: true,
+            filter: { operators: allOperators },
+            sort: { paged: false, cursor: false },
+          },
+          {
+            pattern: 'mixed.{key}',
+            types: [QueryValueTypes.STRING],
+            kind: QueryValueKind.SCALAR,
+            nullable: true,
+            filter: { operators: allOperators },
+            sort: { paged: false, cursor: false },
+          },
+        ],
+      },
+      builtinFieldKindRegistry,
+    );
+    const listOf = (name: string) =>
+      definition.fields.find(field => field.name === name)?.list;
+    expect(listOf('products')).toBe(true);
+    expect(listOf('flags')).toBe(true);
+    expect(listOf('attrs.tags')).toBe(true);
+    expect(listOf('customer')).toBeUndefined();
+    expect(listOf('warehouse')).toBeUndefined();
+    expect(listOf('meta.note')).toBeUndefined();
+    expect(listOf('mixed.key')).toBeUndefined();
   });
 });

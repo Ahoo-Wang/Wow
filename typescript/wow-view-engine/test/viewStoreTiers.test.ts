@@ -17,13 +17,13 @@ import {
   emptyPreferences,
   ephemeralViewStore,
   localViewStore,
-  permissionsForRolePreset,
   probeRemoteViewStoreCapabilities,
   systemInstanceId,
   viewPermissionsFromCapabilities,
   type ViewInstance,
   type ViewStoreCapabilitiesSnapshot,
 } from '../src/index.js';
+import { permissionsForRolePreset } from '../src/runtime/viewStoreCapabilities.js';
 import { dashboardConfig, ordersDefinition } from './fixtures.js';
 
 function fakeStorage() {

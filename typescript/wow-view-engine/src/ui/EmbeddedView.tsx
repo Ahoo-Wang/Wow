@@ -149,6 +149,21 @@ const DATA_KINDS: readonly ViewKind[] = ['record', 'analysis'];
  * both are compositions over the same controllers.
  */
 export function EmbeddedView(given: EmbeddedViewProps) {
+  return <EmbeddedViewWithNotice props={given} />;
+}
+
+/**
+ * Internal composition allowing L1 quick embeds (`QuickDataset`) to inject a
+ * surface-scoped notice (such as missing dataset upstreams, #10822) without
+ * widening the public `EmbeddedViewProps` surface.
+ */
+export function EmbeddedViewWithNotice({
+  props: given,
+  notice,
+}: {
+  props: EmbeddedViewProps;
+  notice?: ReactNode;
+}) {
   const engine = useEngine(given.engine);
   const onNavigate = useRoutedNavigate(given.onNavigate);
   const props = { ...given, engine, onNavigate };
@@ -166,7 +181,9 @@ export function EmbeddedView(given: EmbeddedViewProps) {
         kinds={DATA_KINDS}
         props={props}
       >
-        {runtime => <EmbeddedData runtime={runtime} props={props} />}
+        {runtime => (
+          <EmbeddedData runtime={runtime} props={props} notice={notice} />
+        )}
       </EmbedFrame>
     </StartingWords>
   );
@@ -180,9 +197,11 @@ export function EmbeddedView(given: EmbeddedViewProps) {
 function EmbeddedData({
   runtime,
   props,
+  notice,
 }: {
   runtime: AnyViewRuntime;
   props: EmbeddedViewProps;
+  notice?: ReactNode;
 }) {
   const {
     instanceId,
@@ -342,6 +361,7 @@ function EmbeddedData({
     return (
       <>
         {head(null)}
+        {notice}
         {removal}
         <ErrorStrip issues={errors} />
         <WarningStrip issues={findings} />
@@ -350,6 +370,7 @@ function EmbeddedData({
   const notices = (
     <>
       {trimmedNote}
+      {notice}
       <DatasetAccessStrip
         access={data.definition.access}
         fields={data.definition.fields}

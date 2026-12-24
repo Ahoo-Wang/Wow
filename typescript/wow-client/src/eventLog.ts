@@ -15,6 +15,7 @@ import type { FilterExpression } from './dsl/filter/types.js';
 import type { PagedList, PagedQuery, TotalMode } from './dsl/queryable.js';
 import type { FieldSort, SortDirection } from './dsl/sort.js';
 import type { RequestOptions } from './http.js';
+import { WowRequestError } from './requestError.js';
 import type {
   CommittedEvent,
   EventStream,
@@ -32,7 +33,7 @@ const DEFAULT_EVENT_LOG_SIZE = 20;
 function requireText(name: string, value: string): string {
   const text = value.trim();
   if (text === '') {
-    throw new TypeError(
+    throw new WowRequestError(
       `${name} cannot be blank: for no condition give none, nor a default.`,
     );
   }
@@ -42,7 +43,7 @@ function requireText(name: string, value: string): string {
 /** The distinct texts of a list that is given, which is never empty. */
 function requireTexts(name: string, values: readonly string[]): string[] {
   if (values.length === 0) {
-    throw new TypeError(
+    throw new WowRequestError(
       `${name} cannot be empty: for no condition give none, nor a default.`,
     );
   }
@@ -51,7 +52,7 @@ function requireTexts(name: string, values: readonly string[]): string[] {
 
 function requireTime(name: string, value: number): void {
   if (!Number.isFinite(value)) {
-    throw new TypeError(
+    throw new WowRequestError(
       `${name} must be finite: for no bound give none, nor a default.`,
     );
   }

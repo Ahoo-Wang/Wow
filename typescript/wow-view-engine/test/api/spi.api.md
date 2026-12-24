@@ -223,6 +223,7 @@ interface AnalysisColumnView {
     cell?: string;
     condition?: MetricCondition;
     currency?: ColumnCurrency;
+    cutPeriods?: readonly unknown[];
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
     dense?: true;
@@ -1348,6 +1349,7 @@ interface FieldDefinition {
     kind: FieldKindId;
     // (undocumented)
     label: string;
+    list?: boolean;
     name: string;
     numberFormat?: NumberFormat;
     numeric?: FieldNumeric;
@@ -1472,10 +1474,6 @@ type FieldNumeric = DecimalNumeric | FixedMoneyNumeric | RowMoneyNumeric;
 
 // @public
 interface FieldOption {
-    // (undocumented)
-    disabled?: boolean;
-    // (undocumented)
-    group?: string;
     // (undocumented)
     label: string;
     tone?: FieldTone;

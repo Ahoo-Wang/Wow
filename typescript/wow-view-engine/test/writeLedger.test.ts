@@ -31,7 +31,7 @@ import {
   type WriteLedgerHost,
 } from '../src/runtime/writeLedger.js';
 import type { ViewChange } from '../src/runtime/viewChanges.js';
-import { recordConfig } from './fixtures.js';
+import { dashboardConfig, recordConfig } from './fixtures.js';
 
 const mine: ViewInstance = {
   id: 'orders-1',
@@ -100,7 +100,10 @@ interface Harness {
   changes: ViewChange[];
 }
 
-function harness(holders: ManagedViewRuntime[] = []): Harness {
+function harness(
+  holders: ManagedViewRuntime[] = [],
+  options: { referenceOf?: WriteLedgerHost['referenceOf'] } = {},
+): Harness {
   const store = {
     create: vi.fn(async () => ({ ...mine, id: 'created-1', revision: '1' })),
     save: vi.fn(async () => ({ ...mine, revision: '2' })),
@@ -129,7 +132,7 @@ function harness(holders: ManagedViewRuntime[] = []): Harness {
     },
     holders: () => holders,
     noteChange: change => void changes.push(change),
-    referenceOf: () => Promise.resolve(undefined),
+    referenceOf: options.referenceOf ?? (() => Promise.resolve(undefined)),
   };
 
   return {
@@ -257,11 +260,22 @@ describe('WriteLedger unknown outcomes', () => {
     expect(requestIds(store.save)).toEqual(['request-1', 'request-2']);
   });
 
-  it.each(['INVALID', 'FORBIDDEN', 'UNSUPPORTED', 'CONFLICT'] as const)(
-    'stays unknown when its retry is refused by what is not the store: %s (#10541)',
+  it.each([
+    'INVALID',
+    'FORBIDDEN',
+    'NOT_FOUND',
+    'UNSUPPORTED',
+    'CONFLICT',
+  ] as const)(
+    'stays unknown when its retry is refused by what is not the store: %s (#10541, #10972)',
     async code => {
       const { ledger, store } = harness();
-      const refused = new ViewStoreError(code, 'Blocked', { undecided: true });
+      const refused = new ViewStoreError(code, 'Blocked', {
+        undecided: true,
+        ...(code === 'CONFLICT'
+          ? { instance: { ...mine, revision: '2' } }
+          : {}),
+      });
       store.create
         .mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'Timeout'))
         .mockRejectedValueOnce(refused);
@@ -860,5 +874,133 @@ describe('WriteLedger settled outcomes and blocking create lookup (#8179)', () =
     expect(blockingCreateOf(ledger.pendingWrites(), 'orders', 'Shared')).toBe(
       unowned.state,
     );
+  });
+
+  it('keeps the conflict pending when overwrite is refused before send (#9904)', async () => {
+    const runtime = fakeRuntime();
+    const { ledger, store } = harness([runtime]);
+
+    // 1) Refused by a write in flight on the same target.
+    store.save.mockRejectedValueOnce(
+      new ViewStoreError('CONFLICT', 'moved', {
+        instance: { ...mine, revision: '2' },
+      }),
+    );
+    const conflict = await expectWriteError(
+      ledger.dispatch(savePayload(), runtime),
+    );
+    let releaseRename!: (value: ViewInstance) => void;
+    store.rename.mockImplementationOnce(
+      () => new Promise(resolve => (releaseRename = resolve)),
+    );
+    const renamePromise = ledger.dispatch(
+      { action: 'rename', id: mine.id, title: 'Next', revision: '2' },
+      runtime,
+    );
+    await expect(
+      ledger.resolveConflict(conflict.handle, 'overwrite'),
+    ).rejects.toMatchObject({ issue: { code: 'view.write.in-flight' } });
+    expect(ledger.pendingWrites().has(conflict.handle.id)).toBe(true);
+    expect(runtime.getSnapshot().write?.requestId).toBe(conflict.handle.id);
+
+    releaseRename({ ...mine, title: 'Next', revision: '3' });
+    await renamePromise;
+
+    // 2) Refused by an unknown pending write on the same target.
+    store.rename.mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'down'),
+    );
+    const unknown = await expectWriteError(
+      ledger.dispatch(
+        { action: 'rename', id: mine.id, title: 'Later', revision: '3' },
+        runtime,
+      ),
+    );
+    await expect(
+      ledger.resolveConflict(conflict.handle, 'overwrite'),
+    ).rejects.toMatchObject({ issue: { code: 'view.write.unknown-pending' } });
+    expect(ledger.pendingWrites().has(conflict.handle.id)).toBe(true);
+    expect(runtime.getSnapshot().write?.requestId).toBe(conflict.handle.id);
+
+    // Abandon the unknown write; now the still-pending conflict overwrites cleanly.
+    ledger.abandonWrite(unknown.handle);
+    await ledger.resolveConflict(conflict.handle, 'overwrite');
+    expect(ledger.pendingWrites().has(conflict.handle.id)).toBe(false);
+    expect(runtime.getSnapshot().write).toBeNull();
+  });
+
+  it('keeps the conflict pending when overwrite fails a system board panel rule or is abandoned mid-check (#9904)', async () => {
+    const runtime = fakeRuntime();
+    let allowPanel = false;
+    const referenceOf = vi.fn(async () => ({
+      scope: allowPanel ? ('system' as const) : ('personal' as const),
+      title: 'Panel view',
+    }));
+    const { ledger, store } = harness([runtime], { referenceOf });
+    const boardConfig = dashboardConfig({
+      panels: [
+        {
+          id: 'p1',
+          kind: 'view',
+          instanceId: 'panel-view',
+          bindings: [],
+          layout: { x: 0, y: 0, w: 12, h: 4 },
+        },
+      ],
+    });
+    const systemSave = {
+      action: 'save' as const,
+      id: 'sys-board',
+      config: boardConfig,
+      revision: '1',
+    };
+
+    allowPanel = true;
+    store.save.mockRejectedValueOnce(
+      new ViewStoreError('CONFLICT', 'moved', {
+        instance: {
+          ...mine,
+          id: 'sys-board',
+          scope: 'system',
+          revision: '2',
+          config: boardConfig,
+        },
+      }),
+    );
+    const conflict = await expectWriteError(
+      ledger.dispatch(systemSave, runtime, { scope: 'system' }),
+    );
+
+    // Panel became personal before overwrite: system board rule refuses before send.
+    allowPanel = false;
+    await expect(
+      ledger.resolveConflict(conflict.handle, 'overwrite'),
+    ).rejects.toMatchObject({
+      issue: { code: 'dashboard.system.non-system-panels' },
+    });
+    expect(ledger.pendingWrites().has(conflict.handle.id)).toBe(true);
+    expect(runtime.getSnapshot().write?.requestId).toBe(conflict.handle.id);
+
+    // If the conflict is abandoned while the async panel check is awaiting, nothing is sent.
+    allowPanel = true;
+    const callsBefore = store.save.mock.calls.length;
+    let resume!: () => void;
+    referenceOf.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resume = () => resolve({ scope: 'system', title: 'Panel view' });
+        }),
+    );
+    const pendingOverwrite = ledger.resolveConflict(
+      conflict.handle,
+      'overwrite',
+    );
+    await Promise.resolve();
+    ledger.abandonWrite(conflict.handle);
+    resume();
+    await expect(pendingOverwrite).rejects.toMatchObject({
+      issue: { code: 'view.write.not-pending' },
+    });
+    expect(store.save).toHaveBeenCalledTimes(callsBefore);
   });
 });

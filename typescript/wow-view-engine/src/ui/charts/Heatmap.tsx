@@ -44,6 +44,7 @@ export function Heatmap({
   name,
   onPick,
   highlight,
+  periodNotes,
 }: FamilyProps<HeatmapData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -56,6 +57,7 @@ export function Heatmap({
     ...(heatmapLogRefused(data, spec)
       ? [messages.label('label.chart.scale.not-positive')]
       : []),
+    ...(periodNotes ?? []),
   ];
   // The cell pressed, when a press set the board's filter (D22 I): the
   // cells are drawn in the order the option lists them, empty ones left out.

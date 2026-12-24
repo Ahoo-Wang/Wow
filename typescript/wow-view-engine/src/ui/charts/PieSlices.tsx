@@ -65,6 +65,7 @@ export function PieSlices({
   onPick,
   cutShort,
   highlight,
+  periodNotes,
 }: FamilyProps<PieData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -176,7 +177,7 @@ export function PieSlices({
     ...estimateNotes(messages, [measure]),
     ...(partBasis ? [basis] : []),
   ];
-  const notes = [...(leadSays ? [] : lead), ...leftOut];
+  const notes = [...(leadSays ? [] : lead), ...leftOut, ...(periodNotes ?? [])];
   const at = listed ?? (notes.length > 0 ? 'top' : undefined);
   const entries = slices.map(slice => ({
     key: slice.key,

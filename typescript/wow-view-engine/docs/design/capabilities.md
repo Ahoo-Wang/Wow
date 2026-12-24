@@ -319,6 +319,7 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 - **两边都标了敏感**：取严的一边。定义没写时照描述；描述带 `mask` 而定义没有时补上；描述的级别该隐去、定义的不该时，级别照描述。定义可能写在规则之前。
 - **弃用**（`deprecated.message`；wow-client 的 `QueryDeprecation.message` 按 #3522 收窄为 `message?: string`）：收窄把它写进 `FieldDefinition.deprecated`（定义也可以自己写），报 warning `capability.field.deprecated`／`deprecated-because`；已保存视图的查询用到它时，准入报 warning `view.field.deprecated`／`deprecated-because`，不挡查询；条件拾取在字段旁标「已弃用」，原因放在徽标的 `title`。
 - **`NULL_OR_EMPTY_AS_MISSING`**（#3515）：约束里的字段收窄为 `FieldDefinition.emptyIsMissing`；在这些字段上写判空（`IS_NULL`、`IS_NOT_NULL`、`EXISTS`、`NOT_EXISTS`、`IS_EMPTY`）时，筛选准入报 note `filter.presence.empty-is-missing`——判空问的是「有没有非空的值」，说出来免得读成「有没有这个键」。
+- **列表路径（`kind: 'array'`）**（#10510）：`describedField` 带出描述符的 `kind`（含动态模式），`narrowField` 与 `defineView` 把 `kind === 'array'` 的路径写进 `FieldDefinition.list`，供分析追问区分列表与标量。
 - **`PARALLEL_ARRAY_SORT`**（#3504）：收窄写进 `RecordCapability.parallelArrays`；排序同时点名同一组里两个数组时，准入在第二个上报 `record.sort.parallel-arrays`。
 - **`ARRAY_EQUALITY`**（#3515）：引擎不会写出——数组与元素匹配两个种类都不提供 `EQ`／`NE`，数组按元素比较（`IN`、`CONTAINS_ALL`、`ELEMENT_MATCH`）；测试守着这一点，不需要收窄。
 

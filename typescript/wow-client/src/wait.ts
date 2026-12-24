@@ -12,6 +12,7 @@
  */
 
 import { Stage } from './wire.js';
+import { WowRequestError } from './requestError.js';
 
 /** The name of the built-in subscription that writes snapshots. */
 export const SNAPSHOT_SUBSCRIPTION = 'wow.snapshot';
@@ -27,7 +28,7 @@ const NAME = /^[A-Za-z0-9_.-]+$/;
 
 function checkName(kind: string, value: string): string {
   if (!NAME.test(value)) {
-    throw new TypeError(`Not a ${kind} name: '${value}'.`);
+    throw new WowRequestError(`Not a ${kind} name: '${value}'.`);
   }
   return value;
 }
@@ -115,7 +116,7 @@ export function formatHop(value: Hop): string {
       : checkName('subscription', rawSubscription);
   if (value.stage === Stage.HANDLED) {
     if (subscription === undefined) {
-      throw new TypeError('A handled hop names its subscription.');
+      throw new WowRequestError('A handled hop names its subscription.');
     }
     if (subscription === SNAPSHOT_SUBSCRIPTION) {
       return context === undefined ? 'snapshot' : `snapshot(${context})`;
@@ -128,7 +129,7 @@ export function formatHop(value: Hop): string {
       : `handled(${context}/${subscription})`;
   }
   if (subscription !== undefined) {
-    throw new TypeError(`Only a handled hop names a subscription.`);
+    throw new WowRequestError(`Only a handled hop names a subscription.`);
   }
   const keyword = value.stage.toLowerCase();
   return context === undefined ? keyword : `${keyword}(${context})`;
@@ -190,7 +191,7 @@ export class WaitPlan {
     isDefault = false,
   ) {
     if (hops.length === 0) {
-      throw new TypeError('A wait plan has at least one hop.');
+      throw new WowRequestError('A wait plan has at least one hop.');
     }
     checkTimeout(timeout);
     this.hops = Object.freeze([...hops]);
@@ -235,16 +236,16 @@ const MAX_PLAN_HOPS = 32;
  */
 export function parseWaitPlan(value: string): WaitPlan {
   if (value.length > MAX_PLAN_LENGTH) {
-    throw new TypeError(
+    throw new WowRequestError(
       `A wait plan is at most ${MAX_PLAN_LENGTH} characters; this one has ${value.length}.`,
     );
   }
   if (value.trim() === '') {
-    throw new TypeError('A wait plan has at least one hop.');
+    throw new WowRequestError('A wait plan has at least one hop.');
   }
   const parts = value.split('>');
   if (parts.length > MAX_PLAN_HOPS) {
-    throw new TypeError(
+    throw new WowRequestError(
       `A wait plan has at most ${MAX_PLAN_HOPS} hops; this one has ${parts.length}.`,
     );
   }
@@ -282,7 +283,7 @@ export function parseHop(value: string): Hop {
   const open = value.indexOf('(');
   const keyword = trimSpaceEnd(open < 0 ? value : value.slice(0, open));
   if (keyword === '' || !/^[A-Za-z]+$/.test(keyword)) {
-    throw new TypeError(`Not a hop: '${value}'.`);
+    throw new WowRequestError(`Not a hop: '${value}'.`);
   }
   const argument = open < 0 ? undefined : argumentOf(value, open);
   switch (keyword.toLowerCase()) {
@@ -296,13 +297,13 @@ export function parseHop(value: string): Hop {
       return Hop.queryable(argument);
     case 'handled': {
       if (argument === undefined) {
-        throw new TypeError(
+        throw new WowRequestError(
           `A handled hop names its subscription: '${value}'.`,
         );
       }
       const parts = argument.split('/');
       if (parts.length > 2) {
-        throw new TypeError(
+        throw new WowRequestError(
           `A handled hop is (subscription) or (context/subscription): '${argument}'.`,
         );
       }
@@ -311,7 +312,7 @@ export function parseHop(value: string): Hop {
         : Hop.handled(parts[1].trim(), parts[0].trim());
     }
     default:
-      throw new TypeError(`Not a stage: '${keyword.toLowerCase()}'.`);
+      throw new WowRequestError(`Not a stage: '${keyword.toLowerCase()}'.`);
   }
 }
 
@@ -326,7 +327,7 @@ function argumentOf(value: string, open: number): string {
     value[close] !== ')' ||
     value.slice(open + 1, close).search(/[()]/) >= 0
   ) {
-    throw new TypeError(`Not a hop: '${value}'.`);
+    throw new WowRequestError(`Not a hop: '${value}'.`);
   }
   return trimSpace(value.slice(open + 1, close));
 }
@@ -360,7 +361,7 @@ export function formatWaitTimeout(timeout: number): string {
 
 function checkTimeout(timeout: number): void {
   if (!Number.isSafeInteger(timeout) || timeout <= 0) {
-    throw new TypeError(
+    throw new WowRequestError(
       `A wait timeout is a positive whole number of milliseconds: ${timeout}.`,
     );
   }

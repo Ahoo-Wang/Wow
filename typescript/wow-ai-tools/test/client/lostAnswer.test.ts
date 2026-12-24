@@ -21,6 +21,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Manifest } from '@ahoo-wang/wow-client';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import { createWowClientTools } from '../../src/client.js';
+import { SentWrites } from '../../src/client/sentWrites.js';
+import { DEFAULT_SNAPSHOT_TTL_MS } from '../../src/core/snapshots.js';
 import {
   hangUntilAborted,
   jsonResponse,
@@ -137,7 +139,9 @@ const resultOf = (requestId: string) => ({
 });
 
 /** The service, and the tools over it: `ask` confirms a call and runs it. */
-function serve(options: { canExecute?: () => Promise<boolean> } = {}) {
+function serve(
+  options: { canExecute?: () => Promise<boolean>; now?: () => number } = {},
+) {
   /** The request ids whose write was applied. */
   const applied: string[] = [];
   const sent: string[] = [];
@@ -165,6 +169,7 @@ function serve(options: { canExecute?: () => Promise<boolean> } = {}) {
       other: { fetcher: testFetcher(), manifest: MANIFEST },
     },
     defaultService: 'crm',
+    ...(options.now === undefined ? {} : { now: options.now }),
     commandPolicy: {
       enabled: true,
       allowedCommands: [
@@ -173,7 +178,9 @@ function serve(options: { canExecute?: () => Promise<boolean> } = {}) {
         DELETE,
       ],
       allowDestructive: true,
-      ...options,
+      ...(options.canExecute === undefined
+        ? {}
+        : { canExecute: options.canExecute }),
     },
     routePolicy: {
       enabled: true,
@@ -203,7 +210,7 @@ function serve(options: { canExecute?: () => Promise<boolean> } = {}) {
     executing = true;
     return (await tool.execute(args, {
       ...ctx,
-      confirmedAt: Date.now() + 1,
+      confirmedAt: (options.now?.() ?? Date.now()) + 1,
     })) as ToolJsonObject;
   };
   /** Stops the call between its confirmation and its sending. */
@@ -829,5 +836,147 @@ describe('a write the service did decide, or that never left', () => {
         answer: cut,
       }),
     ).toMatchObject({ code: 'failed' });
+  });
+
+  it('tells a non-query service route answered 503 wow.storage.unavailable as unknown, while commands and read routes stay failed (#10973)', async () => {
+    const storageUnavailable: Answer = () =>
+      problemOf(503, { code: 'wow.storage.unavailable' });
+
+    const routeService = serve();
+    const routeLost = await routeService.ask(ROUTE, {
+      answer: storageUnavailable,
+    });
+    expect(routeLost).toMatchObject({
+      ok: false,
+      code: 'outcome_unknown',
+      requestId: routeService.sent[0],
+      retry: 'same-request',
+      details: { status: 503, problemCode: 'wow.storage.unavailable' },
+      hints: [expect.stringContaining('look at the state first')],
+    });
+    const routeRetry = await routeService.ask(ROUTE);
+    expect(routeRetry).toMatchObject({
+      ok: true,
+      requestId: routeService.sent[0],
+    });
+    expect((routeRetry.warnings as string[])[0]).toContain(
+      `under the request id ${routeService.sent[0]}`,
+    );
+
+    const commandService = serve();
+    expect(
+      await commandService.ask(COMMAND, { answer: storageUnavailable }),
+    ).toMatchObject({
+      ok: false,
+      code: 'failed',
+      retry: 'same-request',
+    });
+
+    const readService = serve();
+    expect(
+      await readService.ask(READ, { answer: storageUnavailable }),
+    ).toMatchObject({
+      ok: false,
+      code: 'failed',
+    });
+  });
+
+  it('bounds remembered unanswered writes to 16 entries and gives evicted ones a new request id (#10723)', async () => {
+    const service = serve();
+    const callOf = (index: number): Call => ({
+      tool: 'wow_command_execute',
+      args: {
+        ...COMMAND.args,
+        aggregateId: `cust-${index}`,
+      },
+    });
+
+    const firstLost = await service.ask(callOf(0), { answer: cut });
+    expect(firstLost).toMatchObject({
+      ok: false,
+      code: 'outcome_unknown',
+      hints: [expect.stringContaining('look at the state first')],
+    });
+    for (let index = 1; index < 17; index += 1) {
+      await service.ask(callOf(index), { answer: cut });
+    }
+
+    // Entry 0 was evicted when entry 16 arrived: a like call takes a new id.
+    const evictedRetry = await service.ask(callOf(0));
+    expect(evictedRetry.requestId).not.toBe(service.sent[0]);
+    expect(evictedRetry.warnings).toBeUndefined();
+
+    // Entry 1 is still within the 16 retained entries: it reuses its original id.
+    const retainedRetry = await service.ask(callOf(1));
+    expect(retainedRetry.requestId).toBe(service.sent[1]);
+    expect((retainedRetry.warnings as string[])[0]).toContain(
+      `under the request id ${service.sent[1]}`,
+    );
+  });
+
+  it('expires remembered unanswered writes after 10 minutes and gives a later like call a new request id (#10723)', async () => {
+    let clock = 1_000_000;
+    const service = serve({ now: () => clock });
+
+    const lostA = await service.ask(COMMAND, { answer: cut });
+    expect(lostA).toMatchObject({
+      ok: false,
+      code: 'outcome_unknown',
+      hints: [expect.stringContaining('look at the state first')],
+    });
+    const idA = service.sent[0];
+
+    // Just before the 10-minute lifetime, the remembered id is still reused.
+    clock += DEFAULT_SNAPSHOT_TTL_MS - 1;
+    const withinLifetime = await service.ask(COMMAND);
+    expect(withinLifetime.requestId).toBe(idA);
+
+    // Past the 10-minute lifetime, the entry expires and a like call takes a new id.
+    const lostB = await service.ask(COMMAND, { answer: cut });
+    expect(lostB).toMatchObject({
+      ok: false,
+      code: 'outcome_unknown',
+      hints: [expect.stringContaining('look at the state first')],
+    });
+    const idB = service.sent[service.sent.length - 1];
+    clock += DEFAULT_SNAPSHOT_TTL_MS;
+    const afterExpiry = await service.ask(COMMAND);
+    expect(afterExpiry.requestId).not.toBe(idB);
+    expect(afterExpiry.warnings).toBeUndefined();
+  });
+
+  it('keys open writes by a compact digest instead of holding full bodies in memory (#10723)', async () => {
+    const writes = new SentWrites();
+    const signal = new AbortController().signal;
+    const marker = `SECRET_BODY_MARKER_${'x'.repeat(10_000)}`;
+    const sentIds: string[] = [];
+
+    await writes.send({
+      kind: 'route',
+      identity: { a: 1, b: { payload: marker } },
+      signal,
+      call: requestId => {
+        sentIds.push(requestId);
+        return cut();
+      },
+    });
+
+    expect(writes.size).toBe(1);
+    const snapshot = JSON.stringify(writes);
+    expect(snapshot).not.toContain('SECRET_BODY_MARKER_');
+    expect(snapshot.length).toBeLessThan(500);
+
+    // Same payload with reversed key order matches the same digest and reuses requestId.
+    await writes.send({
+      kind: 'route',
+      identity: { b: { payload: marker }, a: 1 },
+      signal,
+      call: async requestId => {
+        sentIds.push(requestId);
+        return { output: { ok: true, requestId }, decided: true };
+      },
+    });
+    expect(sentIds[1]).toBe(sentIds[0]);
+    expect(writes.size).toBe(0);
   });
 });

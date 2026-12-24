@@ -77,6 +77,10 @@ const ZH_MESSAGES: PortalMessages = {
     countSummary: (shown, total) => `共展示 ${shown} / ${total} 个数据视图`,
   },
   missingDatasets: "这里可能少了数据集：{services} 没有给出清单。",
+  missingDatasetDetails: "部分数据集未能读取：{datasets}。",
+  missingDatasetCatalogs: "有 {count} 个数据集目录未能读取，部分数据集可能未显示。",
+  missingDatasetWordings:
+    "未能读取自定义数据集文案，当前显示默认或此前读取的名称。",
   explore: {
     heading: "分析探索",
     subtitle: "自由筛选、切换图表与明细、下钻记录详情并保存常用分析视图。",
@@ -182,6 +186,11 @@ const EN_MESSAGES: PortalMessages = {
     countSummary: (shown, total) => `Showing ${shown} of ${total} datasets`,
   },
   missingDatasets: "Datasets may be missing here: {services} gave no listing.",
+  missingDatasetDetails: "Some datasets could not be read: {datasets}.",
+  missingDatasetCatalogs:
+    "{count} dataset catalog(s) could not be listed; some datasets may be missing.",
+  missingDatasetWordings:
+    "Custom dataset wordings could not be read; showing default or earlier names.",
   explore: {
     heading: "Analysis Explorer",
     subtitle:

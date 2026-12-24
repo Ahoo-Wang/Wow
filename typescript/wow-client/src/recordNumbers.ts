@@ -19,6 +19,7 @@ import {
   undeclaredNumbers,
   type TextNumbers,
 } from './exactJson.js';
+import { isJsonNumber } from './jsonNumber.js';
 import type { AggregateType } from './wire.js';
 
 /** The marks of an object's members, by name. */
@@ -35,6 +36,35 @@ export function recordNumbers(
     (entry): entry is [string, TextNumbers] => entry[1] !== undefined,
   );
   return marked.length === 0 ? undefined : Object.fromEntries(marked);
+}
+
+/** The mark of an operand that goes on the wire as the number it spells. */
+export function exactOperand(operand: unknown): true | undefined {
+  return typeof operand === 'string' && isJsonNumber(operand)
+    ? true
+    : undefined;
+}
+
+/** The marks of each item of `items` by its index, those that mark something. */
+export function indexedNumbers<T>(
+  items: readonly T[] | undefined,
+  marks: (item: T, index: number) => TextNumbers | undefined,
+): TextNumbers | undefined;
+export function indexedNumbers(
+  items: unknown,
+  marks: (item: unknown, index: number) => TextNumbers | undefined,
+): TextNumbers | undefined;
+export function indexedNumbers(
+  items: unknown,
+  marks: (item: unknown, index: number) => TextNumbers | undefined,
+): TextNumbers | undefined {
+  return Array.isArray(items)
+    ? recordNumbers(
+        Object.fromEntries(
+          items.map((item, index) => [String(index), marks(item, index)]),
+        ),
+      )
+    : undefined;
 }
 
 /**

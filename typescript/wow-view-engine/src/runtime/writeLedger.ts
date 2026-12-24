@@ -32,7 +32,7 @@ import type { ViewStore, WriteOptions } from '../store/ViewStore.js';
 import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
 import type { ViewChange } from './viewChanges.js';
 import { requireSystemPanels, type ReferenceOf } from './publish.js';
-import { applyWriteEffect } from './writeEffects.js';
+import { applyWriteEffect, writeKey } from './writeEffects.js';
 import {
   ViewCommandError,
   ViewWriteError,
@@ -174,7 +174,16 @@ export class WriteLedger {
   async dispatch(
     payload: WritePayload,
     runtime: ManagedViewRuntime | undefined,
+    options: DispatchOptions = {},
+  ): Promise<WriteResult> {
+    return this.dispatchWrite(payload, runtime, options);
+  }
+
+  private dispatchWrite(
+    payload: WritePayload,
+    runtime: ManagedViewRuntime | undefined,
     { target, scope }: DispatchOptions = {},
+    resolves?: string,
   ): Promise<WriteResult> {
     // Every write of a config into the system scope — a first save, a
     // 另存为, a publish, a save in place of a system board, a panel added
@@ -197,6 +206,7 @@ export class WriteLedger {
         ? () =>
             requireSystemPanels(into.config, this.host.referenceOf, into.scope)
         : undefined,
+      resolves,
     );
   }
 
@@ -270,12 +280,15 @@ export class WriteLedger {
 
     const runtime = this.owners.get(requestId);
     const options = this.options.get(requestId);
-    this.settle(requestId, 'resolved');
-    if (choice === 'reload') return this.reload(state, runtime);
-    return this.dispatch(
+    if (choice === 'reload') {
+      this.settle(requestId, 'resolved');
+      return this.reload(state, runtime);
+    }
+    return this.dispatchWrite(
       withRevision(state.payload, state.remote),
       runtime,
       options,
+      requestId,
     );
   }
 
@@ -293,6 +306,7 @@ export class WriteLedger {
     runtime: ManagedViewRuntime | undefined,
     options: DispatchOptions,
     before?: () => Promise<void>,
+    resolves?: string,
   ): Promise<WriteResult> {
     // One write at a time per target. Two saves of one view would carry the
     // same expected revision, so the second reports a conflict the user caused
@@ -313,6 +327,11 @@ export class WriteLedger {
       if (before) {
         await before();
         this.requireCalling(calls);
+      }
+      if (resolves !== undefined) {
+        if (!this.writes.has(resolves))
+          throw new ViewCommandError(issue('view.write.not-pending', []));
+        this.settle(resolves, 'resolved');
       }
       const requestId = retryId ?? this.nextRequestId();
       const context: WriteOptions = { requestId };
@@ -641,26 +660,6 @@ function refusalIssue(payload: WritePayload, error: ViewStoreError): Issue {
 
 function isRuntime(target: WriteTarget): target is ViewRuntime {
   return typeof (target as ViewRuntime).getSnapshot === 'function';
-}
-
-/**
- * What a write contends for. A runtime is its own target — the design allows
- * one in-flight write per open view, whatever the command — and a write with
- * no runtime behind it contends for the instance or the preferences it names.
- */
-function writeKey(
-  payload: WritePayload,
-  runtime: ManagedViewRuntime | undefined,
-): string {
-  if (runtime) return `runtime:${runtime.id}`;
-  switch (payload.action) {
-    case 'preferences':
-      return `preferences:${payload.definitionId}`;
-    case 'create':
-      return `create:${payload.input.definitionId}:${payload.input.title}`;
-    default:
-      return `instance:${payload.id}`;
-  }
 }
 
 /** The same intent, expecting the revision a conflict reported instead. */

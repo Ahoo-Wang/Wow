@@ -372,7 +372,7 @@ describe("the basket", () => {
     expect(screen.queryByText(/cancelled/)).not.toBeInTheDocument();
   });
 
-  it("keeps the hops reached when the stream is lost, and checks out again as the same request (#9974)", async () => {
+  it("keeps the hops reached when the stream is lost, and checks out again as the same request (#9974, #10691)", async () => {
     // Three hops, the order's among them, and no `end`: the outcome is unknown.
     const lost = hops(3)
       .map(
@@ -382,7 +382,9 @@ describe("the basket", () => {
       .join("");
     let sent = 0;
     const { transport, received } = basket(() =>
-      sent++ === 0 ? { stream: lost } : { events: hops(15) },
+      sent++ === 0
+        ? { stream: lost }
+        : { events: [{ ...hops(1)[0], duplicate: true }] },
     );
     renderShop("/basket", ALICE, transport);
     await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
@@ -393,12 +395,42 @@ describe("the basket", () => {
     expect(screen.getByRole("link", { name: ORDER })).toBeInTheDocument();
     expect(screen.getByText(/3 of 15 hops/)).toBeInTheDocument();
     await userEvent.click(again);
-    expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent(/already checked out/i);
+    expect(within(status).getByRole("link", { name: /orders/i })).toHaveAttribute(
+      "href",
+      "/orders",
+    );
     const checkouts = received.filter((r) => r.path.endsWith("checkout-basket"));
     expect(checkouts).toHaveLength(2);
     expect(checkouts[1].headers["wow-request-id"]).toBe(
       checkouts[0].headers["wow-request-id"],
     );
+  });
+
+  it("offers the same request when the connection is lost before the checkout response begins (#10691)", async () => {
+    let attempts = 0;
+    const base = basket(() => ({ events: hops(15) }));
+    const transport: typeof fetch = async (input, init = {}) => {
+      const url = new URL(
+        String(input instanceof Request ? input.url : input),
+        "http://shop",
+      );
+      if (init.method === "POST" && /checkout-basket$/.test(url.pathname)) {
+        attempts += 1;
+        if (attempts === 1) throw new TypeError("Failed to fetch");
+      }
+      return base.transport(input, init);
+    };
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    const again = await screen.findByRole("button", {
+      name: "Check out again as the same request",
+    });
+    expect(screen.getByText("wow.command.unknown")).toBeInTheDocument();
+    await userEvent.click(again);
+    expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
+    expect(attempts).toBe(2);
   });
 
   it.each([

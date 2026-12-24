@@ -458,7 +458,6 @@ value issue
 value listDatasetsCached
 value localStorageSnapshot
 value localViewStore
-value permissionsForRolePreset
 value probeRemoteViewStoreCapabilities
 value projectAnalysis
 value projectRecord

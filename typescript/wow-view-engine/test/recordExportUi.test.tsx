@@ -602,4 +602,93 @@ describe('DataWorkbench export', () => {
     expect(reopened.textContent).toContain('The result leaves as a CSV file.');
     expect(reopened.textContent).not.toContain('records exported');
   });
+
+  it('notes in the done dialog when records changed while exporting, and omits it when they stood still (#10699)', async () => {
+    stubObjectUrls();
+    // Stable export: no changed line.
+    const stable = setup(testSource());
+    render(
+      <DataWorkbench
+        engine={stable.engine}
+        definitionId="orders"
+        instanceId="orders-1"
+      />,
+    );
+    const stableDialog = await openWindow();
+    fireEvent.click(
+      within(stableDialog).getByRole('button', { name: 'Export' }),
+    );
+    await within(stableDialog).findByText('2 records exported');
+    expect(
+      stableDialog.querySelector('[data-slot="export-changed"]'),
+    ).toBeNull();
+    cleanup();
+
+    // Changing export: page 2 shifts so o-2 repeats, giving changed: true.
+    let opened = false;
+    const all = orders(3);
+    const changingSource = testSource({
+      paged: vi.fn((query: { pagination?: { index?: number } }) => {
+        if (!opened) {
+          opened = true;
+          return Promise.resolve({
+            total: 3,
+            exact: true,
+            list: all.slice(0, 2),
+          });
+        }
+        const index = query.pagination?.index ?? 1;
+        if (index === 1) {
+          return Promise.resolve({
+            total: 3,
+            exact: true,
+            list: [all[0]!, all[1]!],
+          });
+        }
+        if (index === 2) {
+          return Promise.resolve({
+            total: 4,
+            exact: true,
+            list: [all[1]!, all[2]!],
+          });
+        }
+        return Promise.resolve({ total: 4, exact: true, list: [] });
+      }),
+    });
+    const changingEngine = new ViewEngine({
+      resources: resourcesOf(
+        [
+          ordersDefinition({
+            views: [
+              {
+                id: 'all',
+                title: 'All orders',
+                config: recordConfig({ pageSize: 2 }),
+              },
+            ],
+          }),
+        ],
+        () => changingSource,
+      ),
+      store: new MemoryViewStore({
+        instances: [{ ...mine, config: recordConfig({ pageSize: 2 }) }],
+      }),
+      limits: { ...DEFAULT_RUNTIME_LIMITS, maxPageSize: 2, maxExportRows: 10 },
+    });
+    render(
+      <DataWorkbench
+        engine={changingEngine}
+        definitionId="orders"
+        instanceId="orders-1"
+      />,
+    );
+    const dialog = await openWindow();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await within(dialog).findByText('3 records exported');
+    expect(
+      dialog.querySelector('[data-slot="export-changed"]')?.textContent,
+    ).toBe(
+      'The records changed while the file was written, so some may be missing; export again for a whole one.',
+    );
+  });
 });

@@ -101,8 +101,14 @@ export function admit(
   const declared = new Map(
     entries.map(({ definition }) => [definition.id, definition]),
   );
-  return entries.flatMap(({ definition, resource }) =>
-    [
+  const seen = new Set<string>();
+  return entries.flatMap(({ definition, resource }) => {
+    const duplicate = seen.has(definition.id);
+    seen.add(definition.id);
+    return [
+      ...(duplicate
+        ? [issue('definition.id-duplicate', ['id'], { id: definition.id })]
+        : []),
       ...sayDefinition(definition, text).findings,
       ...(checksSources &&
       resource &&
@@ -122,8 +128,8 @@ export function admit(
         limits,
         definitions: id => declared.get(id),
       }),
-    ].map(found => ({ ...found, definitionId: definition.id })),
-  );
+    ].map(found => ({ ...found, definitionId: definition.id }));
+  });
 }
 
 /**

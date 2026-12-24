@@ -30,8 +30,8 @@ import {
   wholeReader,
 } from './chartRows.js';
 import {
-  appliedWindow,
   bucketSpan,
+  configWindow,
   knownWindow,
   forwardInTime,
   timeGroup,
@@ -386,7 +386,7 @@ function askedWindow(
   context: MetricContext,
 ): { from: number | null; to: number | null } | undefined {
   return context.now
-    ? appliedWindow(config.filter, field, context.now, context.timeZone)
+    ? configWindow(config, field, context.now, context.timeZone)
     : undefined;
 }
 

@@ -13,33 +13,19 @@
 
 import type { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
 import { AGGREGATION_LIMITS } from '@ahoo-wang/wow-client/dsl';
-import {
-  DATE_PART_DOMAINS,
-  AggregationGroupTypes,
-  FilterOperators,
-} from '../model/index.js';
-import type {
-  AnalysisGroup,
-  AnalysisViewConfig,
-  FilterNode,
-  FilterTree,
-} from '../model/index.js';
-import {
-  isFilterGroup,
-  isFilterLeaf,
-  readInstant,
-  resolveDateTimeBound,
-  resolveDateTimeRange,
-  type DateInstant,
-  type DateTimeFilterValue,
-} from '../filter/index.js';
+import { DATE_PART_DOMAINS, AggregationGroupTypes } from '../model/index.js';
+import type { AnalysisGroup, AnalysisViewConfig } from '../model/index.js';
+import { readInstant, type DateInstant } from '../filter/index.js';
 import {
   bucketRange,
   bucketStart,
   canReadTimeZone,
   wallClockAt,
 } from './buckets.js';
+import { appliedWindow, bucketSpan, configWindow } from './periodWindow.js';
 import { narrowsGroups } from './top.js';
+
+export { appliedWindow, bucketSpan, configWindow };
 
 /**
  * A time axis as the chart projection draws one: earliest first whatever
@@ -298,163 +284,16 @@ export function knownWindow(
 ): TimeWindow | undefined {
   if (!now || narrowsGroups(config)) return undefined;
   if (!Number.isInteger(config.limit) || rows >= config.limit) return undefined;
-  const { from, to } = appliedWindow(config.filter, axis.field, now, timeZone);
+  const { from, to } = configWindow(config, axis.field, now, timeZone);
   if (from === null) return undefined;
   const asked = now.getTime() + 1;
   return { from, to: to === null ? asked : Math.min(to, asked) };
 }
 
 /**
- * The window the applied conditions pin on `field`: the latest lower bound
- * and the earliest upper bound among the conditions the tree ANDs together
- * at any depth — a condition under an OR is one alternative, not a bound —
- * as instants `[from, to)`, each `null` where nothing bounds that side.
- * Relative and named dates resolve at `now` in `timeZone`, as they did when
- * the question compiled.
- */
-export function appliedWindow(
-  filter: FilterTree,
-  field: string,
-  now: Date,
-  timeZone: string,
-): { from: number | null; to: number | null } {
-  let from: number | null = null;
-  let to: number | null = null;
-  const narrow = (lower: number | null, upper: number | null) => {
-    if (lower !== null) from = from === null ? lower : Math.max(from, lower);
-    if (upper !== null) to = to === null ? upper : Math.min(to, upper);
-  };
-  // An edge read as `end` is the last moment inside it; `to` is the first
-  // moment past the window.
-  const bound = (value: DateTimeFilterValue, edge: 'start' | 'end') =>
-    instant(resolveDateTimeBound(value, now, timeZone, edge));
-  const past = (at: number | null) => (at === null ? null : at + 1);
-  for (const leaf of andedLeaves(filter)) {
-    if (leaf.field !== field) continue;
-    const value = leaf.value as DateTimeFilterValue | null | undefined;
-    if (!value || typeof value !== 'object' || !('type' in value)) continue;
-    switch (leaf.operator) {
-      case FilterOperators.BETWEEN: {
-        const range = resolveDateTimeRange(value, now, timeZone);
-        narrow(
-          instant(range.from),
-          range.to === undefined ? null : past(instant(range.to)),
-        );
-        break;
-      }
-      // "After the 1st" starts where the 1st ends; "before the 1st" ends
-      // where it starts. The inclusive operators take the day whole.
-      case FilterOperators.GT:
-        narrow(past(bound(value, 'end')), null);
-        break;
-      case FilterOperators.GTE:
-        narrow(bound(value, 'start'), null);
-        break;
-      case FilterOperators.LT:
-        narrow(null, bound(value, 'start'));
-        break;
-      case FilterOperators.LTE:
-        narrow(null, past(bound(value, 'end')));
-        break;
-      default:
-        break;
-    }
-  }
-  return { from, to };
-}
-
-/** The leaves the tree ANDs together at any depth; an OR or a NOR is skipped whole. */
-function* andedLeaves(
-  node: FilterNode,
-): Generator<Extract<FilterNode, { field: string }>> {
-  if (isFilterGroup(node)) {
-    if (node.op !== 'and') return;
-    for (const child of node.children) yield* andedLeaves(child);
-    return;
-  }
-  if (isFilterLeaf(node)) yield node;
-}
-
-function instant(iso: string): number | null {
-  const at = Date.parse(iso);
-  return Number.isFinite(at) ? at : null;
-}
-
-/**
- * The bucket `key` starts, as the moments it runs from and to, stepped in
- * the zone `withoutHoles` steps in: a wall-clock key at UTC, where
- * `readInstant` reads it, anything else in the group's zone or the engine's
- * — the zone its `from` and `to` read in (`zone`).
- * `ended` says whether it was over at `now`: a wall-clock key names a day
- * and no zone, so it is over once the clock in that zone has passed its end;
- * `left` is how long it still ran from `now`, where it had not ended.
- *
- * With a `window` — the instants the question's conditions pin on the
- * axis's field (`appliedWindow`) — the span is the part of the bucket inside
- * it, and `clipped` says the window cut the bucket short: a month bucket
- * under a filter of one day holds that day, and is over when the day is.
- * A window that misses the bucket altogether cuts nothing; no row of the
- * answer stands there.
- *
- * Undefined for a key that names no moment — the missing-value sentinel.
- */
-export function bucketSpan(
-  group: DateGroup,
-  key: unknown,
-  timeZone: string,
-  now?: Date,
-  window?: { from: number | null; to: number | null },
-):
-  | {
-      from: number;
-      to: number;
-      ended: boolean;
-      left?: number;
-      clipped?: true;
-      zone: string;
-    }
-  | undefined {
-  const instant = readInstant(key);
-  if (!instant) return undefined;
-  const cut = group.timeZone ?? timeZone;
-  if (!canReadTimeZone(cut)) return undefined;
-  const zone = instant.wallClock ? 'UTC' : cut;
-  const onAxis = (ms: number) =>
-    instant.wallClock ? wallClockAt(ms, cut) : ms;
-  const whole = {
-    from: instant.ms,
-    to: bucketRange(group.unit, instant.ms, zone).to,
-  };
-  const lower =
-    window?.from == null
-      ? whole.from
-      : Math.max(whole.from, onAxis(window.from));
-  const at = now === undefined ? undefined : onAxis(now.getTime());
-  // A window that ends where the clock stood when it was asked — 「本月至
-  // 今」 — ends nothing: the bucket is under way, and says so, rather than
-  // cut at a time of day.
-  const upTo = window?.to == null ? null : onAxis(window.to);
-  const endsNow = upTo !== null && at !== undefined && Math.abs(upTo - at) <= 1;
-  const upper = upTo === null || endsNow ? whole.to : Math.min(whole.to, upTo);
-  const inside = upper > lower;
-  const from = inside ? lower : whole.from;
-  const to = inside ? upper : whole.to;
-  const clipped = from !== whole.from || to !== whole.to;
-  const span = {
-    from,
-    to,
-    ...(clipped ? { clipped: true as const } : {}),
-    zone,
-  };
-  return at === undefined || at >= to
-    ? { ...span, ended: true }
-    : { ...span, ended: false, left: to - at };
-}
-
-/**
  * The period still under way at the end of a time axis: the first of `keys`
  * whose bucket — as much of it as the applied conditions hold
- * (`appliedWindow`) — had not ended at `now`; records dated ahead may put
+ * (`configWindow`) — had not ended at `now`; records dated ahead may put
  * others after it (#10247). A chart draws
  * it and marks it, and reads nothing from it (second review R2-P1-7): the
  * nine days of a month so far are no month, and a line that ends in them
@@ -469,7 +308,7 @@ export function unfinishedBucket(
 ): { at: unknown } | undefined {
   const group = timeGroup(config, alias);
   if (!group || !now) return undefined;
-  const window = appliedWindow(config.filter, group.field, now, timeZone);
+  const window = configWindow(config, group.field, now, timeZone);
   let open: { at: unknown; from: number } | undefined;
   for (const at of keys) {
     const span = bucketSpan(group, at, timeZone, now, window);
@@ -497,7 +336,7 @@ export function partialBuckets(
   const group = timeGroup(config, alias);
   if (!group) return [];
   const window = now
-    ? appliedWindow(config.filter, group.field, now, timeZone)
+    ? configWindow(config, group.field, now, timeZone)
     : undefined;
   return keys.filter(key => {
     const span = bucketSpan(group, key, timeZone, now, window);
@@ -521,12 +360,45 @@ export function ongoingBucket(
 ): { at: unknown } | undefined {
   const group = timeGroup(config, alias);
   if (!group || !now) return undefined;
-  const window = appliedWindow(config.filter, group.field, now, timeZone);
+  const window = configWindow(config, group.field, now, timeZone);
   const at = keys.find(key => {
     const span = bucketSpan(group, key, timeZone, now, window);
-    return span !== undefined && !span.ended && span.from <= now.getTime();
+    return span !== undefined && !span.ended && !span.future;
   });
   return at === undefined ? undefined : { at };
+}
+
+/**
+ * The buckets of a time group the question's dates cut short (#10310),
+ * earliest first, including any cut period with no row that an axis fills
+ * over `knownWindow`:
+ * - an ended period counts when either end is cut;
+ * - a period still under way counts only when its start is cut (so "last 90
+ *   days" ending tonight never marks the month under way as cut, while "last
+ *   7 days" read mid-month marks it both cut and in progress);
+ * - a period that has not begun never counts.
+ */
+export function cutPeriodBuckets(
+  config: AnalysisViewConfig,
+  alias: string,
+  keys: readonly unknown[],
+  rowCount: number,
+  timeZone: string,
+  now: Date | undefined,
+): unknown[] {
+  const group = timeGroup(config, alias);
+  if (!group || !now) return [];
+  const window = configWindow(config, group.field, now, timeZone);
+  if (window.from === null && window.to === null) return [];
+  const same = (key: unknown) => key;
+  const unique = forwardInTime([...new Set(keys)], same);
+  const known = knownWindow(group, config, rowCount, now, timeZone);
+  const stepped = withoutHoles(unique, same, group, timeZone, same, known);
+  return stepped.filter(key => {
+    const span = bucketSpan(group, key, timeZone, now, window);
+    if (!span || span.future) return false;
+    return span.ended ? span.clipped === true : span.startCut === true;
+  });
 }
 
 /**

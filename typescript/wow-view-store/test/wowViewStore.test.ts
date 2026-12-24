@@ -26,6 +26,7 @@ import {
   Stage,
   WowHeaders,
 } from '@ahoo-wang/wow-client';
+import { developmentCaller } from '@ahoo-wang/wow-client/testing';
 import {
   emptyDashboardConfig,
   isViewWriteError,
@@ -765,20 +766,32 @@ describe('the V10 WowViewStore', () => {
     });
 
     it('that cannot be reached is UNAVAILABLE, and not reachable', async () => {
+      installFake();
+      const store = storeOf();
+      const made = await personal(store);
       vi.stubGlobal(
         'fetch',
         vi.fn(async () => {
           throw new TypeError('Failed to fetch');
         }),
       );
-      const refused = await storeOf()
+      const listRefused = await store
         .list('orders')
         .catch((error: unknown) => error);
-      expect(refused).toMatchObject({
+      expect(listRefused).toMatchObject({
         code: 'UNAVAILABLE',
         message: expect.stringContaining('could not be reached'),
       });
-      expect(refused).not.toHaveProperty('reachable');
+      expect(listRefused).not.toHaveProperty('reachable');
+
+      const saveRefused = await store
+        .save(made.id, config, made.revision, write())
+        .catch((error: unknown) => error);
+      expect(saveRefused).toMatchObject({
+        code: 'UNAVAILABLE',
+        detail: { code: 'wow.command.unknown' },
+      });
+      expect(saveRefused).not.toHaveProperty('reachable');
     });
 
     it('that fails on its side is UNAVAILABLE and reachable', async () => {
@@ -1017,6 +1030,39 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
       { code: 'UNAVAILABLE' },
       undefined,
     ],
+    [
+      'rejected by a handler after commit',
+      () =>
+        Response.json(refusedAt(Stage.HANDLED, 'view-store.invalid'), {
+          status: 400,
+        }),
+      { code: 'UNAVAILABLE', reachable: true },
+      undefined,
+    ],
+    [
+      'rejected by a derived command',
+      () => {
+        const refused = refusedAt(Stage.COMMITTED, 'wow.auth.forbidden');
+        return Response.json(
+          {
+            ...refused,
+            result: { ...refused.result, correlationId: 'command-0' },
+          },
+          { status: 403 },
+        );
+      },
+      { code: 'UNAVAILABLE', reachable: true },
+      undefined,
+    ],
+    [
+      'refused at a later stage',
+      () =>
+        Response.json(refusedAt('settled' as Stage, 'view-store.invalid'), {
+          status: 400,
+        }),
+      { code: 'UNAVAILABLE', reachable: true },
+      undefined,
+    ],
   ])(
     'keeps what settled a write when it is sent on to where the view is now, and %s there (#10749)',
     async (_what, answer, error, undecided) => {
@@ -1090,6 +1136,7 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
       message: expect.stringContaining('Signed out.'),
       detail: { code: 'wow.auth.unauthenticated' },
       undecided: true,
+      instance: expect.objectContaining({ id: made.id, scope: 'shared' }),
     });
     await expect(share()).resolves.toMatchObject({ scope: 'shared' });
   });
@@ -1125,6 +1172,441 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
       detail: { code: 'wow.aggregate.deleted' },
     });
     expect(refused).not.toHaveProperty('undecided');
+  });
+
+  it('keeps a lost delete of a shared view unknown when a configured system view shares its id and the role is taken, then reaches the duplicate once restored (#10972)', async () => {
+    installFake({
+      systemViews: [
+        {
+          id: 'view-1',
+          definitionId: 'other',
+          title: 'Configured',
+          config: config as unknown as Record<string, unknown>,
+        },
+      ],
+    });
+    let roles: readonly string[] = WRITER_ROLES;
+    const fetcher = new Fetcher({ baseURL: BASE_URL });
+    fetcher.interceptors.request.use(
+      developmentCaller(() => ({
+        user: 'alice',
+        owner: 'alice',
+        tenant: SYSTEM_TENANT_ID,
+        app: 'console',
+        roles,
+      })),
+    );
+    const store = new WowViewStore({ fetcher });
+    const definition = { id: 'orders', title: 'Orders', kind: 'record' };
+    const engine = new ViewEngine({
+      resources: [{ definition } as ViewResource],
+      store,
+    });
+    const made = await store.create(
+      { definitionId: 'orders', title: 'Shared', scope: 'shared', config },
+      write(),
+    );
+    expect(made.id).toBe('view-1');
+    await engine.list('orders');
+
+    // The delete lands, and its answer is lost.
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+      const answer = await fetch(...asked);
+      if (asked[1]?.method !== 'DELETE') return answer;
+      vi.stubGlobal('fetch', fetch);
+      throw new TypeError('Failed to fetch');
+    });
+    const lost = await failedWrite(engine.delete(made.id));
+    expect(lost.state.kind).toBe('unknown');
+
+    // Role is taken: retry gets 403 at admission, read finds the configured
+    // system view, refusal stands in its own words and keeps the write unknown.
+    roles = [];
+    const again = await failedWrite(engine.retryWrite(lost.handle));
+    expect(again.state).toMatchObject({
+      kind: 'unknown',
+      requestId: lost.handle.id,
+      issue: {
+        params: {
+          reason: expect.stringContaining('view-store.shared-writer'),
+        },
+      },
+    });
+
+    // Role restored: the next retry reaches the duplicate.
+    roles = WRITER_ROLES;
+    await engine.retryWrite(lost.handle);
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+
+  it('keeps a lost system-view rename unknown when the store forgot its revision, instead of reporting a conflict (#10972)', async () => {
+    installFake();
+    const store = storeOf();
+    const definition = { id: 'orders', title: 'Orders', kind: 'record' };
+    const engine = new ViewEngine({
+      resources: [{ definition } as ViewResource],
+      store: Object.assign(store, {
+        permissions: (): ViewPermissions => ({
+          createPersonal: true,
+          createShared: true,
+          editSystem: true,
+          reorder: true,
+          setDefault: true,
+          instance: () => ({
+            save: true,
+            rename: true,
+            delete: true,
+            changeAudience: false,
+          }),
+        }),
+      }),
+    });
+    const made = await store.create(
+      { definitionId: 'orders', title: 'Before', scope: 'system', config },
+      write(),
+    );
+    await engine.list('orders');
+
+    // Rename lands and answer is lost.
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+      const answer = await fetch(...asked);
+      if (!String(asked[0]).endsWith('/rename-view')) return answer;
+      vi.stubGlobal('fetch', fetch);
+      throw new TypeError('Failed to fetch');
+    });
+    const lost = await failedWrite(engine.rename(made.id, 'After'));
+    expect(lost.state.kind).toBe('unknown');
+
+    // Store forgets the version of `made.revision` on its own.
+    store.forgetCaller();
+    const again = await failedWrite(engine.retryWrite(lost.handle));
+    expect(again.state.kind).toBe('unknown');
+    expect(again.state.requestId).toBe(lost.handle.id);
+
+    // If the original content hash is observed again, a later retry reaches the duplicate.
+    const other = storeOf();
+    const current = await other.get(made.id);
+    expect(current.title).toBe('After');
+    await other.rename(made.id, 'Before', current.revision, write());
+    await engine.retryWrite(lost.handle);
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+
+  it('keeps a lost shared-view rename unknown when claimed in another tab and role is taken, preserving sentFrom for the duplicate (#10972)', async () => {
+    installFake();
+    let roles: readonly string[] = WRITER_ROLES;
+    const fetcher = new Fetcher({ baseURL: BASE_URL });
+    fetcher.interceptors.request.use(
+      developmentCaller(() => ({
+        user: 'alice',
+        owner: 'alice',
+        tenant: SYSTEM_TENANT_ID,
+        app: 'console',
+        roles,
+      })),
+    );
+    const store = new WowViewStore({ fetcher });
+    const definition = { id: 'orders', title: 'Orders', kind: 'record' };
+    const engine = new ViewEngine({
+      resources: [{ definition } as ViewResource],
+      store,
+    });
+    const made = await store.create(
+      { definitionId: 'orders', title: 'Shared', scope: 'shared', config },
+      write(),
+    );
+    await engine.list('orders');
+
+    // Rename lands at (shared) and answer is lost.
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+      const answer = await fetch(...asked);
+      if (!String(asked[0]).endsWith('/rename-view')) return answer;
+      vi.stubGlobal('fetch', fetch);
+      throw new TypeError('Failed to fetch');
+    });
+    const lost = await failedWrite(engine.rename(made.id, 'Renamed'));
+    expect(lost.state.kind).toBe('unknown');
+
+    // Another tab claims the view to personal, then Alice loses SHARED_WRITER.
+    const other = storeOf();
+    const afterRename = await other.get(made.id);
+    await other.changeAudience(
+      made.id,
+      'personal',
+      afterRename.revision,
+      write(),
+    );
+    roles = [];
+
+    // Retry gets 403 at admission from (shared), relocates to personal, gets
+    // 404 wow.aggregate.not-found at committed: stays unknown and keeps sentFrom = shared.
+    const again = await failedWrite(engine.retryWrite(lost.handle));
+    expect(again.state.kind).toBe('unknown');
+    expect(again.state.requestId).toBe(lost.handle.id);
+
+    // Role restored: retry goes to (shared) again and reaches the duplicate.
+    roles = WRITER_ROLES;
+    await engine.retryWrite(lost.handle);
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+
+  it('closes a settled system-view conflict when the stored view is replaced by a configured one of the same hash (#10972)', async () => {
+    installFake({
+      systemViews: [
+        {
+          id: 'view-1',
+          definitionId: 'orders',
+          title: 'Same',
+          config: config as unknown as Record<string, unknown>,
+        },
+      ],
+    });
+    const store = storeOf();
+    const other = storeOf();
+    const made = await store.create(
+      { definitionId: 'orders', title: 'Same', scope: 'system', config },
+      write(),
+    );
+    expect(made.id).toBe('view-1');
+    const updated = await other.rename(
+      made.id,
+      'Changed',
+      made.revision,
+      write(),
+    );
+
+    // After the settled 412 on send 1, delete the stored view before readAgain
+    // so readAgain sees the configured view of the same hash and retries systemVersion.
+    const { fetch } = globalThis;
+    let deletedBeforeRead = false;
+    vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+      if (
+        !deletedBeforeRead &&
+        String(asked[0]).endsWith(`/view-store/views/${made.id}`)
+      ) {
+        deletedBeforeRead = true;
+        vi.stubGlobal('fetch', fetch);
+        await other.delete(made.id, updated.revision, write());
+        return fetch(...asked);
+      }
+      return fetch(...asked);
+    });
+
+    const refused = await store
+      .rename(made.id, 'Next', made.revision, write())
+      .catch((thrown: unknown) => thrown);
+    expect(refused).toMatchObject({
+      code: 'FORBIDDEN',
+      message: 'Configured system views are read-only',
+      undecided: false,
+    });
+  });
+
+  it('answers a retried save of a stored system view at the version it left when another writer saved in between, so the next save conflicts (#10689)', async () => {
+    installFake();
+    const mine = storeOf();
+    const other = storeOf();
+    const made = await mine.create(
+      { definitionId: 'orders', title: 'Sys', scope: 'system', config },
+      write(),
+    );
+    expect(made.stored).toBe(true);
+
+    const mineConfig = { ...config, pageSize: 50 } as ViewConfig;
+    const otherConfig = { ...config, pageSize: 80 } as ViewConfig;
+    const saving = write();
+
+    // First save lands as version 2, answer is lost.
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+      const answer = await fetch(...asked);
+      if (!String(asked[0]).endsWith('/save-view')) return answer;
+      vi.stubGlobal('fetch', fetch);
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(
+      mine.save(made.id, mineConfig, made.revision, saving),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    // Second store loads the view and saves version 3.
+    const loadedByOther = await other.get(made.id);
+    const savedByOther = await other.save(
+      made.id,
+      otherConfig,
+      loadedByOther.revision,
+      write(),
+    );
+
+    // First store retries under the same requestId: gets its own config back,
+    // editable (`stored: true`), with the version it left as its revision.
+    const retried = await mine.save(made.id, mineConfig, made.revision, saving);
+    expect(retried).toMatchObject({
+      id: made.id,
+      scope: 'system',
+      stored: true,
+      config: { pageSize: 50 },
+      revision: '2',
+    });
+
+    // Next save expects version 2 and conflicts with the other store's version 3.
+    await expect(
+      mine.save(
+        made.id,
+        { ...config, pageSize: 60 } as ViewConfig,
+        retried.revision,
+        write(),
+      ),
+    ).rejects.toMatchObject({
+      code: 'CONFLICT',
+      instance: expect.objectContaining({
+        id: made.id,
+        scope: 'system',
+        stored: true,
+        config: otherConfig,
+        revision: savedByOther.revision,
+      }),
+    });
+  });
+
+  it('keeps the write’s version as the revision when reading a stored system view at that version fails (#10689)', async () => {
+    const fake = installFake();
+    const mine = storeOf();
+    const other = storeOf();
+    const made = await mine.create(
+      { definitionId: 'orders', title: 'Sys', scope: 'system', config },
+      write(),
+    );
+
+    const mineConfig = { ...config, pageSize: 50 } as ViewConfig;
+    const otherConfig = { ...config, pageSize: 80 } as ViewConfig;
+    const saving = write();
+
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+      const answer = await fetch(...asked);
+      if (!String(asked[0]).endsWith('/save-view')) return answer;
+      vi.stubGlobal('fetch', fetch);
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(
+      mine.save(made.id, mineConfig, made.revision, saving),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    const loadedByOther = await other.get(made.id);
+    const savedByOther = await other.save(
+      made.id,
+      otherConfig,
+      loadedByOther.revision,
+      write(),
+    );
+
+    fake.failNext(/\/state$/, () =>
+      problem(503, 'wow.storage.unavailable', 'Down.'),
+    );
+    const retried = await mine.save(made.id, mineConfig, made.revision, saving);
+    expect(retried).toMatchObject({
+      id: made.id,
+      scope: 'system',
+      stored: true,
+      revision: '2',
+    });
+
+    await expect(
+      mine.save(
+        made.id,
+        { ...config, pageSize: 60 } as ViewConfig,
+        retried.revision,
+        write(),
+      ),
+    ).rejects.toMatchObject({
+      code: 'CONFLICT',
+      instance: expect.objectContaining({
+        id: made.id,
+        config: otherConfig,
+        revision: savedByOther.revision,
+      }),
+    });
+  });
+
+  it('keeps the write’s version as the revision when reading a shared view at that version fails, so the next save conflicts (#10689)', async () => {
+    const fake = installFake();
+    const mine = storeOf();
+    const other = storeOf();
+    const made = await mine.create(
+      { definitionId: 'orders', title: 'Shared', scope: 'shared', config },
+      write(),
+    );
+
+    const mineConfig = { ...config, pageSize: 50 } as ViewConfig;
+    const otherConfig = { ...config, pageSize: 80 } as ViewConfig;
+    const saving = write();
+
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (...asked: Parameters<typeof fetch>) => {
+      const answer = await fetch(...asked);
+      if (!String(asked[0]).endsWith('/save-view')) return answer;
+      vi.stubGlobal('fetch', fetch);
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(
+      mine.save(made.id, mineConfig, made.revision, saving),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    const loadedByOther = await other.get(made.id);
+    const savedByOther = await other.save(
+      made.id,
+      otherConfig,
+      loadedByOther.revision,
+      write(),
+    );
+
+    fake.failNext(/\/state$/, () =>
+      problem(503, 'wow.storage.unavailable', 'Down.'),
+    );
+    const retried = await mine.save(made.id, mineConfig, made.revision, saving);
+    expect(retried).toMatchObject({
+      id: made.id,
+      scope: 'shared',
+      revision: '2',
+    });
+
+    await expect(
+      mine.save(
+        made.id,
+        { ...config, pageSize: 60 } as ViewConfig,
+        retried.revision,
+        write(),
+      ),
+    ).rejects.toMatchObject({
+      code: 'CONFLICT',
+      instance: expect.objectContaining({
+        id: made.id,
+        config: otherConfig,
+        revision: savedByOther.revision,
+      }),
+    });
+  });
+
+  it('keeps a stored system view’s content hash as its revision when nobody wrote in between (#10689)', async () => {
+    installFake();
+    const mine = storeOf();
+    const made = await mine.create(
+      { definitionId: 'orders', title: 'Sys', scope: 'system', config },
+      write(),
+    );
+    const saved = await mine.save(
+      made.id,
+      { ...config, pageSize: 50 } as ViewConfig,
+      made.revision,
+      write(),
+    );
+    const current = await mine.get(made.id);
+    expect(saved.revision).toBe(current.revision);
+    expect(saved.revision).not.toBe('2');
+    expect(saved.stored).toBe(true);
   });
 
   it('lands a write at a stored system view’s current revision after another tab changed it and changed it back, its content hash the same at a later version (#6916)', async () => {

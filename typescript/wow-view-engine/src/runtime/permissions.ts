@@ -258,6 +258,38 @@ export class PermissionGuard {
 }
 
 /**
+ * What both answers allow: silence allows, but for what reaches everyone.
+ * Preserves `local` when either side is a browser-local store so shared views
+ * kept locally remain savable (#10471).
+ */
+export function bothAllow(
+  left: ViewPermissions,
+  right: ViewPermissions,
+): ViewPermissions {
+  return {
+    ...(left.local === true || right.local === true ? { local: true } : {}),
+    createPersonal: left.createPersonal && right.createPersonal,
+    createShared: left.createShared && right.createShared,
+    reorder: left.reorder && right.reorder,
+    setDefault: left.setDefault && right.setDefault,
+    editSystem: left.editSystem === true && right.editSystem === true,
+    editDatasetWording:
+      left.editDatasetWording === true && right.editDatasetWording === true,
+    instance: id => {
+      const one = left.instance(id);
+      const other = right.instance(id);
+      return {
+        save: one.save && other.save,
+        rename: one.rename && other.rename,
+        delete: one.delete && other.delete,
+        changeAudience:
+          one.changeAudience !== false && other.changeAudience !== false,
+      };
+    },
+  };
+}
+
+/**
  * Whether a view may be created in `scope`: the audience's create
  * permission, and for a system view `editSystem`, whose silence refuses.
  */

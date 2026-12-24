@@ -27,8 +27,6 @@ export {
   callerHeaders,
   callerKey,
   forgetOnChange,
-  isSharedViewWriter,
-  isSystemViewWriter,
   parseRoles,
   readCaller,
   type SignedOut,

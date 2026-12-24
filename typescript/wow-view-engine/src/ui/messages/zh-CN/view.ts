@@ -143,12 +143,12 @@ export const viewZhCN = {
   [wireKey(
     'runtime.query.failed',
     QueryErrorCodes.FIRST_LAST_REQUIRES_SINGLE_VALUE,
-  )]: '「首个值」「最后一个值」只能用于单值字段，「{field}」可能有多个值。',
+  )]: '「期初值」「期末值」只能用于单值字段，「{field}」可能有多个值。',
   [wireKey(
     'runtime.query.failed',
     QueryErrorCodes.FIRST_LAST_REQUIRES_ORDER_BY,
   )]:
-    '「{field}」的「首个值」「最后一个值」在这里要指定排序字段：这个位置没有事件时间可排。',
+    '「{field}」的「期初值」「期末值」在这里要指定排序字段：这个位置没有事件时间可排。',
   [wireKey('runtime.query.failed', QueryErrorCodes.INVALID_CURSOR)]:
     '这一页没法接着往下翻了，请从第一页重新开始。',
   [wireKey('runtime.query.failed', QueryErrorCodes.STREAM_NOT_RESUMABLE)]:

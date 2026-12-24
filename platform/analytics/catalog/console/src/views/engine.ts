@@ -12,8 +12,8 @@
  */
 
 import type { Fetcher } from "@ahoo-wang/fetcher";
+import { consoleViewStorePermissions } from "@ahoo-wang/wow-console-kit";
 import {
-  isSystemInstanceId,
   localStorageSnapshot,
   MemoryViewStore,
   ViewEngine,
@@ -28,11 +28,7 @@ import {
   DatasetSnapshotQueryClient,
   SourceSnapshotQueryClient,
 } from "@/generated/index.ts";
-import {
-  isSharedViewWriter,
-  isSystemViewWriter,
-  type CatalogCaller,
-} from "@/services/caller.ts";
+import type { CatalogCaller } from "@/services/caller.ts";
 import { boards } from "./boards.ts";
 import { datasets } from "./datasets.ts";
 import { sources } from "./sources.ts";
@@ -86,28 +82,7 @@ export function browserViewStore(): ViewStore {
 export function catalogViewStorePermissions(
   caller: () => CatalogCaller | null,
 ): (definitionId: string) => ViewPermissions {
-  return () => {
-    const current = caller();
-    const sharedWriter = isSharedViewWriter(current);
-    const systemWriter = isSystemViewWriter(current);
-    return {
-      createPersonal: true,
-      createShared: sharedWriter,
-      reorder: true,
-      setDefault: true,
-      editSystem: systemWriter,
-      editDatasetWording: sharedWriter,
-      instance: (id) => {
-        const editable = !isSystemInstanceId(id);
-        return {
-          save: editable,
-          rename: editable,
-          delete: editable,
-          changeAudience: editable && sharedWriter,
-        };
-      },
-    };
-  };
+  return consoleViewStorePermissions(caller);
 }
 
 /** Remote view store backed by the Wow view store service. */

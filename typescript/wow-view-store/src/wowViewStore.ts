@@ -209,6 +209,8 @@ export class WowViewStore implements ViewStore {
       read: (id, signal) => this.read(id, signal),
       systemVersion: (id, revision, signal) =>
         this.systemVersion(id, revision, signal),
+      rememberSystemVersion: (id, revision, version) =>
+        this.systemVersions.set(revisionKey(id, revision), version),
       commandOptions: (place, options, more) =>
         this.commandOptions(place, options, more),
     });
@@ -475,7 +477,7 @@ export class WowViewStore implements ViewStore {
   private async read(
     id: string,
     signal: AbortSignal | undefined,
-  ): Promise<{ place: Place; instance: ViewInstance }> {
+  ): Promise<{ place: Place; instance: ViewInstance; version: number | null }> {
     // Ids in `system:` are the views a host declares in code: the service
     // issues none, and the engine drops one an import brought. Nor does it
     // issue an empty id, `.` or `..`, which a path cannot carry: the URL
@@ -486,7 +488,11 @@ export class WowViewStore implements ViewStore {
     const place: Place = toViewScope(entry.scope);
     this.places.set(id, place);
     if (place === 'system') this.rememberSystem(entry);
-    return { place, instance: viewInstance(entry) };
+    return {
+      place,
+      instance: viewInstance(entry),
+      version: typeof entry.version === 'number' ? entry.version : null,
+    };
   }
 
   /** Keeps the version of a stored system view at its revision; a configured one as read-only. */

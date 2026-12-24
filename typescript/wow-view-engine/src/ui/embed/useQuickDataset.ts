@@ -52,6 +52,7 @@ export interface QuickDatasetState {
   readonly engine: ViewEngine | null;
   readonly instanceId: string | null;
   readonly error: Issue | null;
+  readonly missing: readonly string[];
   readonly retry: () => void;
 }
 
@@ -83,7 +84,8 @@ export function useQuickDataset({
     engine: ViewEngine | null;
     instanceId: string | null;
     error: Issue | null;
-  }>({ key: '', engine: null, instanceId: null, error: null });
+    missing: readonly string[];
+  }>({ key: '', engine: null, instanceId: null, error: null, missing: [] });
 
   // The load is keyed by what the inputs say, not by their identity: a
   // parent that passes an equal `dataset` or `config` written inline on each
@@ -123,6 +125,7 @@ export function useQuickDataset({
     let createdEngine: ViewEngine | null = null;
 
     const load = async () => {
+      let entryMissing: readonly string[] = [];
       try {
         const entry = await resolveDatasetEntry(fetcher, dataset, {
           ...(basePath === undefined ? {} : { basePath }),
@@ -141,9 +144,11 @@ export function useQuickDataset({
                   ? dataset
                   : `${dataset.context}.${dataset.dataset}`,
             }),
+            missing: [],
           });
           return;
         }
+        entryMissing = entry.missing ?? [];
 
         const client = new DatasetClient({
           fetcher,
@@ -188,6 +193,7 @@ export function useQuickDataset({
               definition: id,
               kind,
             }),
+            missing: entryMissing,
           });
           return;
         }
@@ -202,6 +208,7 @@ export function useQuickDataset({
           engine,
           instanceId: systemInstanceId(id, chosen.id),
           error: null,
+          missing: entryMissing,
         });
       } catch (error: unknown) {
         if (cancelled || controller.signal.aborted) return;
@@ -212,6 +219,7 @@ export function useQuickDataset({
           engine: null,
           instanceId: null,
           error: quickOpenIssue(error, failure),
+          missing: entryMissing,
         });
       }
     };
@@ -235,6 +243,7 @@ export function useQuickDataset({
       engine: null,
       instanceId: null,
       error: null,
+      missing: [],
       retry,
     };
   }
@@ -244,6 +253,7 @@ export function useQuickDataset({
       engine: null,
       instanceId: null,
       error: resolved.error,
+      missing: resolved.missing,
       retry,
     };
   }
@@ -252,6 +262,7 @@ export function useQuickDataset({
     engine: resolved.engine,
     instanceId: resolved.instanceId,
     error: null,
+    missing: resolved.missing,
     retry,
   };
 }

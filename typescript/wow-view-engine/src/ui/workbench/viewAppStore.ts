@@ -29,7 +29,7 @@ import {
   type ViewInstance,
   type ViewScope,
 } from '../../model/index.js';
-import { ALLOW_ALL } from '../../runtime/permissions.js';
+import { ALLOW_ALL, bothAllow } from '../../runtime/permissions.js';
 import {
   probeRemoteViewStoreCapabilities,
   viewPermissionsFromCapabilities,
@@ -86,33 +86,6 @@ const UNDECIDED: ViewPermissions = Object.freeze({
   editDatasetWording: false,
   instance: () => NO_WRITES,
 });
-
-/** What both answers allow: silence allows, but for what reaches everyone. */
-function bothAllow(
-  left: ViewPermissions,
-  right: ViewPermissions,
-): ViewPermissions {
-  return {
-    createPersonal: left.createPersonal && right.createPersonal,
-    createShared: left.createShared && right.createShared,
-    reorder: left.reorder && right.reorder,
-    setDefault: left.setDefault && right.setDefault,
-    editSystem: left.editSystem === true && right.editSystem === true,
-    editDatasetWording:
-      left.editDatasetWording === true && right.editDatasetWording === true,
-    instance: id => {
-      const one = left.instance(id);
-      const other = right.instance(id);
-      return {
-        save: one.save && other.save,
-        rename: one.rename && other.rename,
-        delete: one.delete && other.delete,
-        changeAudience:
-          one.changeAudience !== false && other.changeAudience !== false,
-      };
-    },
-  };
-}
 
 /**
  * `promise`, left by whoever's `signal` aborts: the work goes on for the

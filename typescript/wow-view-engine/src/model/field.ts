@@ -194,8 +194,6 @@ export const FIELD_TONES: readonly FieldTone[] = [
 export interface FieldOption {
   value: string | number;
   label: string;
-  group?: string;
-  disabled?: boolean;
   /** How a badge for this choice reads; neutral when the option names none. */
   tone?: FieldTone;
 }
@@ -535,6 +533,15 @@ export interface FieldDefinition {
    * "has a non-empty value", not "has the key", and says so.
    */
   emptyIsMissing?: boolean;
+  /**
+   * Whether the path holds a list on the source (`FieldDescriptor.kind === 'array'`,
+   * #10510), written by narrowing from the descriptor. A `TERMS` group without
+   * a value counts records with an empty list beside those with an absent or
+   * `null` list, so following it up asks `IS_EMPTY` where the field takes it,
+   * and offers nothing where only `IS_NULL` is offered and `emptyIsMissing` is
+   * not set.
+   */
+  list?: boolean;
   /**
    * Whether a page may ask its source for this field. Left out, it may; a
    * source whose descriptor says it cannot be projected answers `false`

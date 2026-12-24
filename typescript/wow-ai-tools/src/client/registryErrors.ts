@@ -86,7 +86,19 @@ export interface ListedModel {
   readonly entry?: DatasetEntry;
   /** Why the names were not held to a list: its read failed. */
   readonly unchecked?: UncheckedLookup;
+  /**
+   * Upstreams of a dataset listing that gave no listing when this dataset was
+   * resolved: another upstream's dataset of the same name may have been opened
+   * (#10822).
+   */
+  readonly missingUpstreams?: readonly string[];
 }
+
+/** Warning metadata carried from model lookup onto tool answers. */
+export type ModelLookupWarnings = Pick<
+  ListedModel,
+  'unchecked' | 'missingUpstreams'
+>;
 
 /** A Manifest or dataset list read that failed, so a model's names went unchecked. */
 export interface UncheckedLookup {
@@ -105,17 +117,33 @@ export interface UncheckedLookup {
  */
 export const LASTING_LOOKUP_REFUSALS: ReadonlySet<number> = new Set([404, 501]);
 
-/** `answer` with the warning of a model whose names went unchecked, if they did. */
+/**
+ * `answer` with any lookup warnings carried on `model` (unchecked names after
+ * a failed listing read, or missing upstreams on a partial dataset listing).
+ */
 export function withUncheckedWarning(
   answer: ToolJsonObject,
-  model: Pick<ListedModel, 'unchecked'>,
+  model: ModelLookupWarnings,
 ): ToolJsonObject {
-  if (model.unchecked === undefined) return answer;
+  const extra: string[] = [];
+  if (model.unchecked !== undefined) {
+    extra.push(uncheckedWarning(model.unchecked));
+  }
+  if (model.missingUpstreams?.length) {
+    extra.push(missingUpstreamsWarning(model.missingUpstreams));
+  }
+  if (extra.length === 0) return answer;
   const warnings = Array.isArray(answer.warnings) ? answer.warnings : [];
   return {
     ...answer,
-    warnings: [...warnings, uncheckedWarning(model.unchecked)],
+    warnings: [...warnings, ...extra],
   };
+}
+
+/** The warning a read carries when its dataset came from a listing missing upstreams (#10822). */
+function missingUpstreamsWarning(missing: readonly string[]): string {
+  const names = missing.map(name => `"${name}"`).join(', ');
+  return `This dataset was resolved while ${names} gave no listing: another upstream's dataset of the same name may have been opened instead.`;
 }
 
 /** The warning a read whose model's names went unchecked carries. */

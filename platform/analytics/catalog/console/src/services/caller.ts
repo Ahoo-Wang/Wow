@@ -28,8 +28,6 @@ export {
   callerKey,
   forgetOnChange,
   hasRole,
-  isSharedViewWriter,
-  isSystemViewWriter,
   parseRoles,
   readCaller,
   type SignedOut,

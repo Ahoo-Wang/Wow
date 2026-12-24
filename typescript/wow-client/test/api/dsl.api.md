@@ -330,19 +330,6 @@ export interface CursorPage<T> {
 }
 
 // @public
-type CursorProjectionFields<P extends CursorProjectionInput> = (P extends {
-    readonly include: readonly (infer I extends string)[];
-} ? I : never) | (P extends {
-    readonly exclude: readonly (infer E extends string)[];
-} ? E : never);
-
-// @public
-type CursorProjectionInput = {
-    readonly include?: readonly string[];
-    readonly exclude?: readonly string[];
-};
-
-// @public
 export interface CursorQuery<FIELDS extends string = string> {
     cursor?: string | null;
     filter: FilterExpression<FIELDS>;
@@ -352,12 +339,9 @@ export interface CursorQuery<FIELDS extends string = string> {
 }
 
 // @public
-export function cursorQuery<FIELDS extends string = string, const P extends CursorProjectionInput = CursorProjectionInput>(input?: Omit<CursorQueryOptions<FIELDS>, 'projection'> & {
+export function cursorQuery<FIELDS extends string = string, const P extends ProjectionInput = ProjectionInput>(input?: Omit<CursorQueryOptions<FIELDS>, 'projection'> & {
     projection?: P;
-}): NarrowedCursorQuery<FIELDS, P>;
-
-// @public
-type CursorQueryFields<FIELDS extends string, P extends CursorProjectionInput> = string extends FIELDS ? [CursorProjectionFields<P>] extends [never] ? string : CursorProjectionFields<P> : FIELDS | CursorProjectionFields<P>;
+}): NarrowedQuery<CursorQuery<QueryFields<FIELDS, P>>, P>;
 
 // @public
 export type CursorQueryOptions<FIELDS extends string = string> = Omit<CursorQuery<FIELDS>, 'filter'> & {
@@ -1014,15 +998,6 @@ const metricBuilders: {
     distinctCount<FIELDS extends string>(expression: AggregationExpression<FIELDS>, alias: string, input?: AggregationMetricOptions<FIELDS>): DistinctCountAggregationMetric<FIELDS>;
     percentile<FIELDS extends string>(expression: AggregationExpression<FIELDS>, alias: string, input: PercentileAggregationOptions<FIELDS>): PercentileAggregationMetric<FIELDS>;
 };
-
-// @public
-type NarrowedCursorQuery<FIELDS extends string, P extends CursorProjectionInput> = P extends {
-    readonly include: readonly (infer INCLUDE extends string)[];
-} ? CursorQuery<CursorQueryFields<FIELDS, P>> & {
-    readonly projection: {
-        readonly include: readonly INCLUDE[];
-    };
-} : CursorQuery<CursorQueryFields<FIELDS, P>>;
 
 // @public
 type NarrowedQuery<Q, P extends ProjectionInput> = P extends {
