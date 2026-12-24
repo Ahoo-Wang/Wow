@@ -451,7 +451,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                         quietly("leave the snapshot maintenance of ${context.context}") {
                             context.snapshotMaintenance?.stop()
                         }
-                        quietly("leave the access walks of ${context.context}") { context.accessWalking?.stop() }
+                        quietly("stop the access walks of ${context.context}") { context.accessWalking?.stop() }
                     }
                 }
             }
@@ -610,8 +610,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     }
 
     /**
-     * Hands off every context's partitions and every topic's, concurrently, and leaves the snapshot state revisions and
-     * the access schemas: each context's and each topic's stop runs to its end whatever another one's does, and the
+     * Hands off every context's partitions and every topic's, concurrently, leaves the snapshot state revisions and
+     * stops the access walks: each context's and each topic's stop runs to its end whatever another one's does, and the
      * first failure is thrown once all ended ([stopEach]).
      */
     private suspend fun handOff() {

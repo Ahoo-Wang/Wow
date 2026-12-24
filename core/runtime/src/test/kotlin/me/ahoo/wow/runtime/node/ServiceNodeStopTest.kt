@@ -34,6 +34,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.runtime.access.AccessStampOptions
 import me.ahoo.wow.runtime.binding.SHOP
 import me.ahoo.wow.runtime.binding.SHOP_SERVICE
 import me.ahoo.wow.runtime.binding.cartModel
@@ -219,7 +220,7 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
         }
 
     @Test
-    fun `a context's stop should run past a part that failed, its access walks left after its snapshots failed`(): Unit =
+    fun `a context's stop should run past a part that failed, its access walks stopped after its snapshots failed`(): Unit =
         runBlocking {
             val inMemory = InMemoryBackends(partitions = 4)
             val backends = BackendFactory { context ->
@@ -233,7 +234,7 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
                 shopManifest(),
                 backends,
                 channel,
-                options = fastNodeOptions(),
+                options = briefWalkMembers(),
             ).also { nodes["node-1"] = it }
             node.start()
             val leases = inMemory.opened.getValue(SHOP).leases
@@ -243,8 +244,8 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
             val thrown = runCatching { node.stop() }.exceptionOrNull()
 
             thrown.assert().isInstanceOf(StopFailed::class.java)
-            // The access walks, stopped after the snapshots, were stopped all the same: they left their members.
-            leases.members(SHOP_SERVICE, walkers).map { it.node }.assert().doesNotContain("node-1")
+            // The access walks, stopped after the snapshots, were stopped all the same: their membership expires.
+            eventually { leases.members(SHOP_SERVICE, walkers).none { it.node == "node-1" } }
         }
 
     @Test
@@ -270,11 +271,11 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
             thrown!!.cause.assert().isInstanceOf(CancellationException::class.java)
             reached.assert().containsExactly(*ServiceNode.Step.entries.toTypedArray())
             node.state.assert().isEqualTo(ServiceNode.State.STOPPED)
-            leases.members(SHOP_SERVICE, walkers).map { it.node }.assert().doesNotContain("node-1")
+            eventually { leases.members(SHOP_SERVICE, walkers).none { it.node == "node-1" } }
         }
 
     @Test
-    fun `a step-out should run past a part that ends with a cancellation of its own, its access walks left`(): Unit =
+    fun `a step-out should run past a part that ends with a cancellation of its own, its access walks stopped`(): Unit =
         runBlocking {
             val inMemory = InMemoryBackends(partitions = 4)
             val backends = BackendFactory { context ->
@@ -333,7 +334,7 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
     }
 
     @Test
-    fun `a step-out should leave the access walks after a release that ends with a cancellation of its own`(): Unit =
+    fun `a step-out should stop the access walks after a release that ends with a cancellation of its own`(): Unit =
         runBlocking {
             // #9778: the hand-off rethrew a release's own cancellation, and the context's step-out ended there.
             val inMemory = InMemoryBackends(partitions = 4)
@@ -375,6 +376,11 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
         }
     }
 
+    /** The fast options, a member of the access walks one for 300 ms after its last heartbeat. */
+    private fun briefWalkMembers(): ServiceNodeOptions = fastNodeOptions().copyWith(
+        access = AccessStampOptions(interval = 100.milliseconds, memberTtl = 300.milliseconds),
+    )
+
     /** A node of the shop's two contexts on [backends], which walk access and maintain snapshots. */
     private fun shopNode(
         backends: BackendFactory,
@@ -387,7 +393,7 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
         shopManifest(),
         backends,
         channel,
-        options = fastNodeOptions(),
+        options = briefWalkMembers(),
         listener = listener,
     ).also { nodes["node-1"] = it }
 

@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.onEach
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -42,6 +43,7 @@ import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -58,15 +60,16 @@ import kotlin.time.TimeSource
  *
  * - **Claims**: the type's log records one walk of the type ([AccessWalks.walk]), of an access schema, with the log's
  *   frontiers when it was claimed as its heads ([EventLog.frontier], #8429). A node claims its own schema's when
- *   none is recorded, and in place of another schema's once no node of that one is left (each node is a member of `<context>#access`, serving `<aggregate>@<schema hash>`
- *   for its schema of each type, heartbeated on a timer of its own from [enter] until [stop] whatever a run takes,
- *   [AccessMembership]): a rolling deployment that changes the schema starts the walk once the last node of
- *   the old one stopped, so the walk reaches what that node wrote. A walk of this node's schema, once completed, is
- *   not read again from [AccessStampOptions.memberTtl] after the node's first run on ([unsettled]). A type whose log
- *   holds no store of its history yet ([AccessWalks.holds]) is not claimed, and its store is not created. The step
- *   that creates it records the walk completed for this node's schema, which the node's assembly tells each log
- *   ([serve]), since every stream it then holds was committed with its attributes; a store another writer created (an
- *   import, a tool) records none, and the first run after its first append claims its walk.
+ *   none is recorded, and in place of another schema's once no node of that one is left (each node is a member of
+ *   `<context>#access`, serving `<aggregate>@<schema hash>` for its schema of each type, heartbeated on a timer of its
+ *   own from [enter] until [stop] whatever a run takes, and for up to [AccessStampOptions.memberTtl] after it,
+ *   [AccessMembership]): a rolling deployment that changes the schema starts the walk once the last node of the old one
+ *   is gone, so the walk reaches what that node wrote. A walk of this node's schema, once completed, is not read again
+ *   from [AccessStampOptions.memberTtl] after the node's first run on ([unsettled]). A type whose log holds no store
+ *   of its history yet ([AccessWalks.holds]) is not claimed, and its store is not created. The step that creates it
+ *   records the walk completed for this node's schema, which the node's assembly tells each log ([serve]), since every
+ *   stream it then holds was committed with its attributes; a store another writer created (an import, a tool) records
+ *   none, and the first run after its first append claims its walk.
  * - **The walk**: the node that holds the type's walk lease (`<group>#access-walk/<aggregate>`) pages its aggregates
  *   ([AccessWalks.aggregates], at most [AccessStampOptions.walkBatch] a page) and stamps each one's whole history with
  *   its current attributes ([stampCurrent]), one aggregate after another, each in statements of its own. After a
@@ -88,7 +91,6 @@ import kotlin.time.TimeSource
  *   when it reads it ([covers]).
  * - **Behind a parking**: what a parking of `wow.access` or of a stamping Sink holds back does not hold the walk
  *   ([AccessWalkWriters]); its retry stamps the aggregate once more ([stampRetried]).
- *
  * - **An aggregate it cannot read**: one whose history does not replay, or whose read or stamps fail in a way no retry
  *   changes, is parked under `wow.access.walk` ([skips]) and the walk goes on; any other failure stops the run, which
  *   resumes at the cursor. A skipped aggregate's history keeps the attributes it was stamped with before, or none, and
@@ -257,15 +259,14 @@ class AccessWalking(
     }
 
     /**
-     * Stops the runs and the membership's heartbeats, releases the walk leases this node holds and leaves its schema
-     * memberships. A stop cut short before it leaves heartbeats no more, so the membership expires.
+     * Stops the runs and the membership's heartbeats, and releases the walk leases this node holds. Its membership
+     * expires, however the node stops ([AccessMembership]).
      */
     suspend fun stop() {
         loop?.cancelAndJoin()
         loop = null
         membership.endHeartbeats()
         schemas.keys.forEach { leases.release(walkGroup(it), 0, node) }
-        membership.leave()
     }
 
     /**
@@ -309,35 +310,39 @@ class AccessWalking(
     suspend fun stampCurrent(
         model: AggregateModel<*>,
         ref: AggregateRef,
-        cause: ObservedEvent.AccessStamped.Cause,
-    ): Stamped? = stampCurrent(model, ref, cause, walked = false, snapshots)
+        cause: Cause,
+    ): Stamped? = stampCurrent(model, ref, cause, skipped = false, snapshots)
 
     /**
      * [stampCurrent], streaming [ref]'s whole history from its log under [gate], its snapshot rewritten through
-     * [rewrites]; a failure of its replay [walked] is the walk's to skip ([replaying]), else thrown as it is, the
-     * follower's to classify. When [targetStamps] is given (a walk page), stamps for [targets] are appended there so
-     * the page flushes them together through [AccessStamps.stampAllIn] (#8916).
+     * [rewrites]; a failure of its replay is the caller's to skip when it is [skipped] ([replaying]), else thrown as it
+     * is, the follower's to classify. When [targetStamps] is given (a walk page), stamps for [targets] are appended
+     * there so the page flushes them together through [AccessStamps.stampAllIn] (#8916). A catch-up, whose writes no
+     * pace bounds, writes nothing over a log whose streams all hold the attributes already.
      */
     private suspend fun stampCurrent(
         model: AggregateModel<*>,
         ref: AggregateRef,
-        cause: ObservedEvent.AccessStamped.Cause,
-        walked: Boolean,
+        cause: Cause,
+        skipped: Boolean,
         rewrites: AccessSnapshots,
         targetStamps: MutableList<AccessStamp>? = null,
     ): Stamped? {
         val log = logOf(ref.type) ?: return null
         val stamps = log as? AccessStamps ?: return null
         val started = time.markNow()
-        val fold: (() -> CachedState) -> CachedState = if (walked) ({ replaying(ref, it) }) else ({ it() })
-        val replayed = gate.replay(ref) { kernel.replay(model, ref, log.read(ref), fold) } ?: return null
+        val fold: (() -> CachedState) -> CachedState = if (skipped) ({ replaying(ref, it) }) else ({ it() })
+        val held = HashSet<Map<String, Any?>?>()
+        val streams = log.read(ref).onEach { held += it.access }
+        val replayed = gate.replay(ref) { kernel.replay(model, ref, streams, fold) } ?: return null
         val deriveAccess = {
             AccessValues.ofStream(kernel.accessOf(model, replayed.state.state), replayed.state.scope)
         }
-        val access = if (walked) replaying(ref, deriveAccess) else deriveAccess()
+        val access = if (skipped) replaying(ref, deriveAccess) else deriveAccess()
         val head = replayed.last.version
         onRefStamped.forEach { it(ref) }
-        val written = stamps.stampIn(ref, access, head, 1, head + 1, options.stampBatch)
+        val holds = cause == Cause.CATCH_UP && held.singleOrNull() == access
+        val written = if (holds) 0 else stamps.stampIn(ref, access, head, 1, head + 1, options.stampBatch)
         val stamp = AccessStamp(ref, access, head, 1, head + 1)
         if (targetStamps != null) {
             targetStamps += stamp
@@ -355,13 +360,16 @@ class AccessWalking(
      * came meanwhile ([walkPage]): what a subscription that stamps does once a retry handled the entries a parking held
      * back ([Subscription.retried][me.ahoo.wow.runtime.subscription.Subscription.retried]). Its checkpoint passed them
      * ([AccessWalkWriters]), so a walk may have stamped the history since the retry read them: every copy ends with the
-     * attributes of the latest version all the same.
+     * attributes of the latest version all the same. An aggregate whose own data fails it, a history that no longer
+     * replays or a stamp a store refuses, is parked for the walk's operator ([skips]), as the walk parks it: the
+     * entries the retry handled need neither.
      */
     internal suspend fun stampRetried(ref: AggregateRef) {
         val model = models[ref.type] ?: return
-        stampedLast(ref) {
-            stampCurrent(model, ref, ObservedEvent.AccessStamped.Cause.CATCH_UP, walked = false, AccessSnapshots.NONE)
+        val stamp = suspend {
+            stampedLast(ref) { stampCurrent(model, ref, Cause.CATCH_UP, skipped = true, AccessSnapshots.NONE) }
         }
+        skips?.attemptPart(ref, stamp) ?: stamp()
     }
 
     /**
@@ -382,7 +390,7 @@ class AccessWalking(
      */
     suspend fun enter(scope: CoroutineScope) {
         membership.heartbeat()
-        membership.keep(scope, "access walk membership of $context")
+        membership.keep(scope, "access walk membership of $context", claims::look)
     }
 
     /**
@@ -539,7 +547,7 @@ class AccessWalking(
         rewrites: AccessSnapshots = snapshots,
         targetStamps: MutableList<AccessStamp>? = null,
     ): Stamped? =
-        stampCurrent(model, ref, ObservedEvent.AccessStamped.Cause.WALK, walked = true, rewrites, targetStamps)
+        stampCurrent(model, ref, Cause.WALK, skipped = true, rewrites, targetStamps)
 
     /** Runs [work] on [ref], skipped as [skips] says; true when it ran. */
     private suspend fun attempt(ref: AggregateRef, work: suspend () -> Unit): Boolean =

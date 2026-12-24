@@ -122,9 +122,9 @@ class AccessStampOptions @InternalWowApi constructor(
  *   [AccessWalking.covers]); after them (a node of an earlier version still running, an import), the follower stamps
  *   its aggregate's whole history with the attributes of its current state ([AccessWalking.stampCurrent]), once, and
  *   passes over its streams up to that version.
- * - **A retry**: once one handled what a parking held back, the aggregate's whole history is stamped with the attributes
- *   of its current state ([AccessWalking.stampRetried]): the retry read those streams before a walk may have stamped
- *   them.
+ * - **A retry**: once one handled what a parking held back, the aggregate's whole history is read, and stamped with the
+ *   attributes of its current state where a stream holds others ([AccessWalking.stampRetried]): the retry read those
+ *   streams before a walk may have stamped them.
  * - **Run as [FunctionKind.SYSTEM]**, as every built-in subscription is: its name, `wow.access`, says which one.
  */
 @InternalWowApi

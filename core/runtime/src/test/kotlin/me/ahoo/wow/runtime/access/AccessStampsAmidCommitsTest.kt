@@ -34,6 +34,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.runtime.sink.SinkSubscription
@@ -46,6 +47,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
@@ -59,6 +61,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.TreeMap
 
@@ -82,6 +85,17 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                 else -> it.department
             }
         }
+    }
+
+    /** The document of the fixtures as a version that no longer reads the department `closed` declares it. */
+    private val unreadable = aggregate<Document>("office", "document") {
+        initial { Document(it.id) }
+        decide<Move>(Creation.ALLOWED) { _, command -> Decision.events(Moved(command.department)) }
+        evolve<Moved> {
+            check(it.department != "closed") { "No department is closed any more." }
+            department = it.department
+        }
+        access(department) { it.department }
     }
 
     /**
@@ -144,14 +158,18 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         }
     }
 
-    /** A service at revision [raised] over one [log] and one [index], its subscriptions driven by hand. */
-    private inner class Service {
+    /** A service of [serves] over one [log] and one [index], its subscriptions driven by hand. */
+    private inner class Service(serves: AggregateModel<Document> = raised) {
         val log = InMemoryEventLog()
+        val snapshots = InMemorySnapshotStore()
         val index = Index()
         val ledger = InMemoryFailureLedger()
 
         /** What comes right before the next stamp of the walk, a retry or a catch-up on the log. */
         val beforeLog = Meanwhile()
+
+        /** The stamps of the walk, a retry or a catch-up on the log, with the version they are of. */
+        val logStamps = ArrayList<String>()
 
         /** The streams the walk looked for past the versions it had stamped. */
         val looks = ArrayList<String>()
@@ -168,6 +186,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                 until: Int,
             ): Int {
                 beforeLog.comes()
+                logStamps += "${ref.id}@$asOf"
                 return log.stamp(ref, access, asOf, from, until)
             }
 
@@ -178,13 +197,13 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             }
         }
         private val codec = EventCodec()
-        private val kernel = Kernel(log, codec = codec)
+        private val kernel = Kernel(log, codec = codec, snapshots = snapshots)
         val leases = InMemoryLeaseStore()
         val walking = AccessWalking(
             "office",
             LeaseGroup.of("service", "office"),
             "n-1",
-            listOf(raised),
+            listOf(serves),
             Kernel(walked, codec = codec),
             { walked },
             leases,
@@ -193,12 +212,19 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             time = walkTime,
             skips = MaintenanceSkips("office", Work.ACCESS_WALK, { SkipLedger(ledger, 4) }),
         ).also { it.target(type, index) }
-        val stamping = AccessStamping("office", listOf(raised), kernel, { log }, options, walking).subscription
+        val stamping = AccessStamping("office", listOf(serves), kernel, { log }, options, walking).subscription
         val sink = SinkSubscription(
             SINK,
             type,
             index,
-            SharedStateReader(SINK, listOf(raised), kernel, codec, SharedStates(codec, mapOf(SINK to setOf(type)))),
+            SharedStateReader(
+                SINK,
+                listOf(serves),
+                kernel,
+                codec,
+                SharedStates(codec, mapOf(SINK to setOf(type))),
+                snapshots,
+            ),
             masks = null,
             retried = walking::stampRetried,
         ).subscription
@@ -247,16 +273,29 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             }
         }
 
+        /** Whether [id] is parked for the walk, which an operator retries. */
+        suspend fun walkSkips(id: String) =
+            ledger.parked(SubscriptionId("office", MaintenanceSkips.ACCESS_WALK), ref(id)) != null
+
         /**
-         * [subscription], which holds [id] back from its first stream on, runs and retries it: it reads the streams,
+         * [subscription], which holds [id] back from its stream [from] on, runs and retries it: it reads the streams,
          * then [meanwhile] comes, then it handles what it read.
          */
-        suspend fun retries(subscription: Subscription, id: String, meanwhile: suspend () -> Unit) {
-            ledger.park(ParkedAggregate(subscription.id, ref(id), 0, 1, "It failed.", 1)).assert().isTrue()
+        suspend fun retries(subscription: Subscription, id: String, from: Int = 1, meanwhile: suspend () -> Unit = {}) {
+            ledger.park(ParkedAggregate(subscription.id, ref(id), 0, from, "It failed.", 1)).assert().isTrue()
             val runs = SubscriptionRuntime(
                 testGroup("office"),
                 reading(Meanwhile().also { it += meanwhile }),
-                InMemoryCheckpointStore(),
+                InMemoryCheckpointStore().also {
+                    if (from > 1) {
+                        it.save(
+                            testGroup("office"),
+                            subscription.name,
+                            0,
+                            entry(id, from - 1).position.sequence
+                        )
+                    }
+                },
                 ledger,
                 listOf(subscription),
                 testOptions(),
@@ -271,6 +310,39 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             } finally {
                 runs.stop()
             }
+        }
+
+        /** Commits of [id] to each of [departments], handled by a version before, whose Sink wrote them to the index. */
+        suspend fun wroteBefore(id: String, vararg departments: String) = departments.forEach { department ->
+            val entry = commit(id, department, model)
+            follow(entry)
+            val stream = entry.stream
+            index.write(
+                listOf(
+                    StateEventRecord.of(
+                        stream.ref, stream.version, stream.commandId, stream.requestId, stream.commandType,
+                        stream.commitTime, events = emptyList(), scope = stream.scope, access = stream.access,
+                        accessVersion = stream.accessVersion,
+                    ),
+                ),
+            )
+        }
+
+        /** Keeps the snapshot of [id] at [version], where it is in [department]. */
+        suspend fun keepsSnapshot(id: String, version: Int, department: String) {
+            val streams = log.read(ref(id)).toList().take(version)
+            val state = Document(id).also { it.department = department }
+            snapshots.save(
+                codec.snapshotOf(
+                    model,
+                    ref(id),
+                    state,
+                    version,
+                    Scope("alice"),
+                    streams.first().commitTime,
+                    streams.last().commitTime,
+                ),
+            )
         }
 
         /** The walk of the model before is completed, with two commits of each of [ids] moved to `sales`. */
@@ -480,9 +552,74 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             repeat(2) { service.follow(service.commit("d-1", "sales", model)) }
             service.walkedAs(model)
             service.beforeLog += { service.follow(service.commit("d-1", "eng")) }
-            service.retries(service.sink, "d-1") {}
+            service.retries(service.sink, "d-1")
             service.index(service.entry("d-1", 3))
             service.holds("d-1", "sales", "sales", "sales")
+        }
+
+    @Test
+    fun `a retry resolves its parking though the aggregate's whole history no longer replays, and parks it for the walk`(): Unit =
+        runBlocking {
+            for (behindSink in listOf(false, true)) {
+                val service = Service(unreadable)
+                service.wroteBefore("d-1", "closed", "finance")
+                service.walkedAs(unreadable)
+                service.keepsSnapshot("d-1", 2, "finance")
+                val third = service.commit("d-1", "finance", model)
+                if (behindSink) service.follow(third) else service.index(third)
+                service.retries(if (behindSink) service.sink else service.stamping, "d-1", from = 3)
+                service.walkSkips("d-1").assert().isTrue()
+                // Nothing holds the next commit back.
+                service.followed("d-1", "legal", model)
+                service.holds("d-1", "legal", "legal", "legal", "legal")
+            }
+        }
+
+    @Test
+    fun `a retry of wow access resolves its parking though the index refuses the aggregate, which is parked for the walk`(): Unit =
+        runBlocking {
+            val service = Service()
+            service.walkedBefore("d-1")
+            service.index.before += { throw StorageRefusedException("The document is refused.") }
+            service.retries(service.stamping, "d-1")
+            service.walkSkips("d-1").assert().isTrue()
+            history(service.log, "d-1").assert().isEqualTo(List(2) { access("eng") })
+            // An operator's retry of what the walk skips stamps the index too, and resolves it.
+            service.walking.retry(ref("d-1")).assert().isTrue()
+            service.walkSkips("d-1").assert().isFalse()
+            service.holds("d-1", "eng", "eng")
+        }
+
+    @Test
+    fun `a retry leaves the aggregate parked for the walk when it was, whose snapshot only the walk rewrites`(): Unit =
+        runBlocking {
+            val service = Service()
+            service.walkedBefore("d-1")
+            val walk = SubscriptionId("office", MaintenanceSkips.ACCESS_WALK)
+            service.ledger.park(ParkedAggregate(walk, ref("d-1"), 0, 1, "Its snapshot was refused.", 1))
+            service.retries(service.stamping, "d-1")
+            service.holds("d-1", "eng", "eng")
+            service.walkSkips("d-1").assert().isTrue()
+        }
+
+    @Test
+    fun `a retry writes the log only when one of its streams holds other attributes than the latest version's`(): Unit =
+        runBlocking {
+            for (subscription in listOf(Service::stamping, Service::sink)) {
+                val service = Service()
+                repeat(3) { service.followed("d-1", "sales") }
+                service.walkedAs(raised)
+                service.retries(subscription(service), "d-1")
+                service.logStamps.assert().isEmpty()
+                // Once more for each time the retry read on.
+                service.index.stamps.distinct().assert().containsExactly(listOf("d-1@3"))
+                service.holds("d-1", "eng", "eng", "eng")
+
+                service.followed("d-1", "sales", model)
+                service.retries(subscription(service), "d-1")
+                service.logStamps.assert().containsExactly("d-1@4")
+                service.holds("d-1", "eng", "eng", "eng", "eng")
+            }
         }
 
     @Test

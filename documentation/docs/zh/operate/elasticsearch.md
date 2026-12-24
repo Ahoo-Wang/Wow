@@ -216,9 +216,10 @@ wow:
 
 两种副本都来自日志。快照索引通过重建聚合的快照来重写（[重建与重放](./replay)）。被删除的快照索引是在记录之下被删除的表，任何重建都不向它写入：提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`）会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。事件索引由它的 Sink 的新一代重新填充，新一代从日志开头开始：
 
-1. 清空索引：删除它的具体索引 `<name>--1`，因为 Elasticsearch 不经由别名删除索引。若保留文档就重放，每次写入都可能重新读取聚合的整段历史。
-2. 把存储的 Sink 代数加一：`wow.stores.<name>.sink.generation`，默认 1。
-3. 滚动重启节点。
+1. 等到该 Sink 所写的聚合没有一个的 `wow.access.walk.pending` 为 `1`。等不了时，先停下所有节点，在第 4 步把它们全部启动，不要滚动重启（[访问属性](./replay#access-attributes)）。
+2. 清空索引：删除它的具体索引 `<name>--1`，因为 Elasticsearch 不经由别名删除索引。若保留文档就重放，每次写入都可能重新读取聚合的整段历史。
+3. 把存储的 Sink 代数加一：`wow.stores.<name>.sink.generation`，默认 1。
+4. 滚动重启节点。
 
 Sink 随后作为新的订阅 `wow.elasticsearch-sink@<n>.<aggregate>` 运行，该存储的 Sink 写入的每个聚合一个，各自从日志开头写起；在 `ddl: auto` 下，它的第一次写入会重新建出这一对。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，这无害，因为一个提交的文档只有一个 id。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。 两者都不需要自己的备份（[备份与恢复](./backup)）。
 

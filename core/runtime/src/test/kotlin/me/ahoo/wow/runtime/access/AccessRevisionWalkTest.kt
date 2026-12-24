@@ -23,6 +23,7 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
@@ -44,6 +45,9 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
         access(department) { it.department?.uppercase() }
         accessRevision(revision)
     }
+
+    /** The clock of a lease store whose memberships expire as the test moves it. */
+    private val clock = TestClock()
 
     private fun node(
         log: InMemoryEventLog,
@@ -111,7 +115,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
     @Test
     fun `two revisions up at once walk nothing, and the walk starts once the earlier revision's last node stopped`(): Unit =
         runBlocking {
-            val leases = InMemoryLeaseStore()
+            val leases = InMemoryLeaseStore(clock)
             val log = walkedAsWritten(leases)
             val earlier = node(log, model, "n-1", leases)
             val later = node(log, upperCased(revision = 2), "n-2", leases)
@@ -125,6 +129,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
 
             earlier.stop()
+            clock.advance(options.memberTtl)
             later.maintain()
             log.walk(type)!!.let {
                 it.schema.assert().isEqualTo("department:string;revision=2")
@@ -137,7 +142,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
     fun `a rollback to the earlier revision walks the history again once the later revision's last node stopped`(): Unit =
         runBlocking {
             val log = walkedAsWritten()
-            val leases = InMemoryLeaseStore()
+            val leases = InMemoryLeaseStore(clock)
             val later = node(log, upperCased(revision = 2), "n-2", leases)
             later.enter(noHeartbeats)
             later.maintain()
@@ -150,6 +155,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             history(log, "d-1").assert().containsExactly(access("LEGAL"), access("LEGAL"))
 
             later.stop()
+            clock.advance(options.memberTtl)
             rolledBack.maintain()
             log.walk(type)!!.let {
                 it.schema.assert().isEqualTo("department:string")

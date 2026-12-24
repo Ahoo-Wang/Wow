@@ -83,6 +83,22 @@ class MaintenanceSkips(
      * the work stops there. A failure is not skipped without its entry: one the ledger does not take stops the work.
      */
     suspend fun attempt(ref: AggregateRef, work: suspend () -> Unit): Boolean {
+        if (!attemptPart(ref, work)) {
+            return false
+        }
+        ledgers(ref.type)?.let { target ->
+            if (parkedIn(target.ledger).has(ref)) {
+                resolved(target.ledger, ref)
+            }
+        }
+        return true
+    }
+
+    /**
+     * Runs [work] on [ref], a part of what this work does, as [attempt] does, save that an entry parking [ref] stays:
+     * it waits for the whole of it.
+     */
+    internal suspend fun attemptPart(ref: AggregateRef, work: suspend () -> Unit): Boolean {
         try {
             work()
         } catch (cancelled: CancellationException) {
@@ -97,11 +113,6 @@ class MaintenanceSkips(
             }
             park(target, ref, reasonOf(failure), failure)
             return false
-        }
-        ledgers(ref.type)?.let { target ->
-            if (parkedIn(target.ledger).has(ref)) {
-                resolved(target.ledger, ref)
-            }
         }
         return true
     }

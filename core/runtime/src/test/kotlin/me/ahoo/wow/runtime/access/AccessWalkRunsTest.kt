@@ -140,7 +140,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
     }
 
     @Test
-    fun `a run that fails is logged and the next one runs, and stopping leaves the membership`(): Unit = runBlocking {
+    fun `a run that fails is logged and the next one runs, and stopping ends the heartbeats`(): Unit = runBlocking {
         val log = InMemoryEventLog()
         unstamped(log, listOf("d-1"), "sales")
         val leases = InMemoryLeaseStore()
@@ -156,7 +156,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
             Kernel(log),
             { if (broken) error("The log is down.") else log },
             leases,
-            AccessStampOptions(walkRate = 1_000_000, interval = 50.milliseconds),
+            AccessStampOptions(walkRate = 1_000_000, interval = 50.milliseconds, memberTtl = 150.milliseconds),
             observer = observer,
         )
         broken = true
@@ -169,9 +169,9 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         log.walk(type).assert().isNull()
         broken = false
         eventually(5.seconds) { log.walk(type)?.completed == true }
-        leases.members("service", "office#access").map { it.node }.assert().containsExactly("n-1")
+        eventually { leases.members("service", "office#access").map { it.node } == listOf("n-1") }
         walking.stop()
-        leases.members("service", "office#access").assert().isEmpty()
+        eventually { leases.members("service", "office#access").isEmpty() }
         scope.cancel()
         walking.toString().assert().isEqualTo("AccessWalking(office)")
     }

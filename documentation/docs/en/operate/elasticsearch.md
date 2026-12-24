@@ -216,9 +216,10 @@ Each aggregate type picks its stores: its log on PostgreSQL or MongoDB, its snap
 
 Both copies come from the log. A snapshot index is rewritten by rebuilding the aggregates' snapshots ([Rebuild and Replay](./replay)). A deleted one is a table removed under its record, which no rebuild writes: raising its generation (`snapshot.generation`, or `query.snapshot.generation` for a query copy) makes it again and fills it from the beginning of the log ([A snapshot table removed under its record](./replay#fill-it-again-raise-its-generation)). An events index is filled again by a new generation of its sink, which starts from the beginning of the log:
 
-1. Empty the index: delete its concrete index, `<name>--1`, since Elasticsearch deletes no index through an alias. A replay over documents that are kept can read each aggregate's history again at every write.
-2. Raise the store's sink generation by one: `wow.stores.<name>.sink.generation`, 1 by default.
-3. Roll the nodes.
+1. Wait until `wow.access.walk.pending` reads `1` for none of the aggregates the sink writes. When that cannot wait, stop every node and start them all in step 4 instead of rolling them ([Access attributes](./replay#access-attributes)).
+2. Empty the index: delete its concrete index, `<name>--1`, since Elasticsearch deletes no index through an alias. A replay over documents that are kept can read each aggregate's history again at every write.
+3. Raise the store's sink generation by one: `wow.stores.<name>.sink.generation`, 1 by default.
+4. Roll the nodes.
 
 The sink then runs as new subscriptions, `wow.elasticsearch-sink@<n>.<aggregate>`, one for every aggregate that store's sink writes, and writes each from the beginning of the log; under `ddl: auto` its first write creates the pair again. Only raise the generation: a lower one resumes that generation's checkpoints, and what was deleted is not written again. While the nodes roll, the old generation and the new one both write; that is harmless, since a commit's document has one id. The old generation's checkpoints stay, and so do the entries it parked: each node warns of them at its first start under the old name, and `GET /wow/ops/subscriptions` lists them as `orphans` ([Rename and rewind](./ops-console#rename-and-rewind)). Those parked entries belong to a destination that was emptied: skip them in the ops console. A lowered generation shows the higher one as an orphan the same way, which is why the generation is only raised. Neither copy needs a backup of its own ([Backup and Recovery](./backup)).
 
