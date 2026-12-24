@@ -16,10 +16,13 @@ package me.ahoo.wow.spring.boot.query
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spring.boot.node.TopologySyncer
+import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 
 /**
  * Persists and loads Last-Known-Good (LKG) catalog publication snapshots atomically using a sibling temp file and
@@ -57,7 +60,23 @@ internal class DatasetCatalogLkgStore(val path: Path) {
         }
     }
 
-    private companion object {
-        val logger = KotlinLogging.logger {}
+    internal companion object {
+        private const val DIGEST_BYTES = 8
+        private val logger = KotlinLogging.logger {}
+
+        /**
+         * Resolves `<basePath>.<digest>` for [options], where `<digest>` is the first 16 hex digits of the SHA-256 of
+         * the selection address (endpoint without user info, `app`, `contexts`, `tags`, and `channel`, never `since`
+         * or `headers`).
+         */
+        internal fun pathFor(basePath: Path, options: HostDatasetCatalogOptions): Path {
+            val fileName = requireNotNull(basePath.fileName) { "LKG snapshot path [$basePath] has no file name." }
+            val uri = TopologySyncer.stripUserInfo(HttpCatalogFeedClient.buildUri(options, since = null))
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(uri.toString().toByteArray(StandardCharsets.UTF_8))
+                .take(DIGEST_BYTES)
+                .joinToString("") { "%02x".format(it) }
+            return basePath.resolveSibling("$fileName.$digest")
+        }
     }
 }

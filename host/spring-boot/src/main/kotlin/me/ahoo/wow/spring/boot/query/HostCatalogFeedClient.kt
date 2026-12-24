@@ -146,27 +146,28 @@ internal class HttpCatalogFeedClient private constructor(
         }
     }
 
-    internal fun buildUri(since: Long?): URI {
-        val base = options.endpoint.trimEnd('/')
-        val params = buildList {
-            options.app?.trim()?.takeIf(String::isNotEmpty)?.let { add("app=${encode(it)}") }
-            val contexts = options.contexts.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
-            if (contexts.isNotEmpty()) add("contexts=${encode(contexts.joinToString(","))}")
-            val tags = options.tags.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
-            if (tags.isNotEmpty()) add("tags=${encode(tags.joinToString(","))}")
-            add("channel=${encode(options.channel)}")
-            since?.let { add("since=$it") }
+    internal fun buildUri(since: Long?): URI = buildUri(options, since)
+
+    companion object {
+        private const val PUBLICATIONS_PATH = "/analytics-catalog/publications"
+        private const val HTTP_OK = 200
+        private const val HTTP_NOT_MODIFIED = 304
+        private const val MAX_FEED_BYTES = 16 * 1024 * 1024
+
+        internal fun buildUri(options: HostDatasetCatalogOptions, since: Long?): URI {
+            val base = options.endpoint.trimEnd('/')
+            val params = buildList {
+                options.app?.trim()?.takeIf(String::isNotEmpty)?.let { add("app=${encode(it)}") }
+                val contexts = options.contexts.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+                if (contexts.isNotEmpty()) add("contexts=${encode(contexts.joinToString(","))}")
+                val tags = options.tags.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+                if (tags.isNotEmpty()) add("tags=${encode(tags.joinToString(","))}")
+                add("channel=${encode(options.channel)}")
+                since?.let { add("since=$it") }
+            }
+            return URI.create("$base$PUBLICATIONS_PATH?${params.joinToString("&")}")
         }
-        val query = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
-        return URI.create("$base$PUBLICATIONS_PATH$query")
-    }
 
-    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
-
-    private companion object {
-        const val PUBLICATIONS_PATH = "/analytics-catalog/publications"
-        const val HTTP_OK = 200
-        const val HTTP_NOT_MODIFIED = 304
-        const val MAX_FEED_BYTES = 16 * 1024 * 1024
+        private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
     }
 }

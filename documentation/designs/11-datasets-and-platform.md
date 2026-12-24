@@ -65,7 +65,7 @@ flowchart LR
 
 ### 查询不经过分析目录，目录停了照常查
 
-管定义的服务停了，看板不该跟着停。节点自己存着已发布的定义，拉不到更新就接着用手里的。配了 `wow.query.dataset.catalog.lkg-path`，取到的也写在本地盘，重启时连不上目录就先用它；没配，重启后要等目录回来才有它的数据集。每次拉不到，健康检查的 `datasetCatalog` 都报 `catalog-unreachable`：靠本地盘的是 `DEGRADED`，其余是 `DOWN`，都不影响就绪。来源的策略写成代码的，查询时仍要拥有它的服务在。
+管定义的服务停了，看板不该跟着停。节点自己存着已发布的定义，拉不到更新就接着用手里的。配了 `wow.query.dataset.catalog.lkg-path`，每份筛选各写一份 `<lkg-path>.<摘要>`，重启时连不上目录就先用它；没配或换了筛选，要等目录回来。拉不到时 `datasetCatalog` 报 `catalog-unreachable`：已同步或靠本地盘是 `DEGRADED`，其余是 `DOWN`，都不影响就绪。来源的策略写成代码的，查询时仍要拥有它的服务在。
 
 - 没取：查询时向目录要定义，目录一停，数据集全都查不了；由 Wow 跨数仓引擎做关联：一个数据集只属于一个引擎，要跨引擎，把联邦引擎（如 Trino）当作一个引擎接进来
 - 守住：`HostDatasetCatalogSubscriberTest` `DatasetCatalogHostIntegrationTest` `DatasetBinderTest`

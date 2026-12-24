@@ -177,16 +177,17 @@ class HealthAutoConfiguration {
         /** The `sinks` component of `wow` when the node configures sinks. */
         internal const val SINKS: String = SinkPreparationLifecycle.SINKS
 
-        /** Health of the host dataset catalog subscriber, surfacing `degraded=catalog-unreachable` during LKG serving. */
+        /** Health of the host dataset catalog subscriber, surfacing `degraded=catalog-unreachable` when polls fail. */
         fun datasetCatalogHealth(subscriber: HostDatasetCatalogSubscriber): Health {
             val degraded = subscriber.degraded
             if (degraded != null) {
-                val status = if (subscriber.servingLkg) DEGRADED else Status.DOWN
-                return Health.status(status)
+                val status = if (subscriber.servingLkg || subscriber.synced) DEGRADED else Status.DOWN
+                val builder = Health.status(status)
                     .withDetail("degraded", degraded)
                     .withDetail("servingLkg", subscriber.servingLkg)
                     .withDetail("datasets", subscriber.appliedCount)
-                    .build()
+                subscriber.lkgSavedAt?.let { builder.withDetail("savedAt", it) }
+                return builder.build()
             }
             if (!subscriber.synced) {
                 return Health.outOfService().withDetail("reason", "initial catalog sync pending").build()
@@ -194,7 +195,7 @@ class HealthAutoConfiguration {
             val builder = Health.up().withDetail("datasets", subscriber.appliedCount)
             val refused = subscriber.refused
             if (refused.isNotEmpty()) {
-                builder.withDetail("refused", refused.mapKeys { (name, _) -> name.toString() })
+                builder.withDetail("refused", refused.keys.map { it.toString() })
             }
             return builder.build()
         }

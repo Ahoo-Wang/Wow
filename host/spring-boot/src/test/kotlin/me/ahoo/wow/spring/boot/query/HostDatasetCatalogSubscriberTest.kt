@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.springframework.boot.health.contributor.Status
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -39,6 +40,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -87,11 +89,12 @@ class HostDatasetCatalogSubscriberTest {
             )
             seenRequests.last().second.assert().isEqualTo("\"1000-v1\"")
 
-            // Cold-start with unreachable endpoint loads LKG snapshot and surfaces degraded=catalog-unreachable.
+            // Cold-start with unreachable catalog loads LKG snapshot and surfaces degraded=catalog-unreachable.
             val coldDatasets = QueryDatasets()
             val coldSubscriber = HostDatasetCatalogSubscriber(
                 coldDatasets,
-                options.copy(endpoint = "http://127.0.0.1:1"),
+                options,
+                client = CatalogFeedClient { _, _ -> throw IOException("catalog down") },
             )
             coldSubscriber.initialSync()
             coldSubscriber.servingLkg.assert().isTrue()
@@ -213,12 +216,10 @@ class HostDatasetCatalogSubscriberTest {
         @TempDir tempDir: Path,
     ): Unit = runBlocking {
         val lkgPath = tempDir.resolve("corrupt-lkg.json")
-        Files.writeString(lkgPath, "{not-valid-json")
+        val corruptOptions = HostDatasetCatalogOptions(endpoint = "http://127.0.0.1:1", lkgPath = lkgPath)
+        Files.writeString(DatasetCatalogLkgStore.pathFor(lkgPath, corruptOptions), "{not-valid-json")
         val datasets = QueryDatasets()
-        val subscriber = HostDatasetCatalogSubscriber(
-            datasets,
-            HostDatasetCatalogOptions(endpoint = "http://127.0.0.1:1", lkgPath = lkgPath),
-        )
+        val subscriber = HostDatasetCatalogSubscriber(datasets, corruptOptions)
         HealthAutoConfiguration.datasetCatalogHealth(subscriber).status.assert().isEqualTo(Status.OUT_OF_SERVICE)
 
         // Unreachable + corrupt LKG -> DOWN with degraded=catalog-unreachable.
@@ -230,7 +231,8 @@ class HostDatasetCatalogSubscriberTest {
 
         // Valid LKG + unreachable -> DEGRADED with degraded=catalog-unreachable and servingLkg=true.
         val validLkg = tempDir.resolve("valid-lkg.json")
-        DatasetCatalogLkgStore(validLkg).save(
+        val validOptions = HostDatasetCatalogOptions(endpoint = "http://127.0.0.1:1", lkgPath = validLkg)
+        DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(validLkg, validOptions)).save(
             CatalogDatasetPublications.LkgSnapshot(
                 channel = "stable",
                 cursor = 500L,
@@ -262,15 +264,13 @@ class HostDatasetCatalogSubscriberTest {
                 ),
             ),
         )
-        val lkgSubscriber = HostDatasetCatalogSubscriber(
-            QueryDatasets(),
-            HostDatasetCatalogOptions(endpoint = "http://127.0.0.1:1", lkgPath = validLkg),
-        )
+        val lkgSubscriber = HostDatasetCatalogSubscriber(QueryDatasets(), validOptions)
         lkgSubscriber.initialSync()
         val degraded = HealthAutoConfiguration.datasetCatalogHealth(lkgSubscriber)
         degraded.status.assert().isEqualTo(HealthAutoConfiguration.DEGRADED)
         degraded.details["degraded"].assert().isEqualTo(HostDatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
         degraded.details["servingLkg"].assert().isEqualTo(true)
+        degraded.details["savedAt"].assert().isEqualTo(500L)
         degraded.details["datasets"].assert().isEqualTo(1)
     }
 
@@ -297,14 +297,15 @@ class HostDatasetCatalogSubscriberTest {
         )
         val fetched = java.util.concurrent.CopyOnWriteArrayList<Pair<Long?, String?>>()
         val lkg = tempDir.resolve("catalog-lkg.json")
+        val options = HostDatasetCatalogOptions(
+            endpoint = "http://catalog",
+            precedence = DatasetPrecedence.REJECT_CONFLICT,
+            lkgPath = lkg,
+        )
         val datasets = QueryDatasets(listOf(fileDataset("orders")))
         val subscriber = HostDatasetCatalogSubscriber(
             datasets,
-            HostDatasetCatalogOptions(
-                endpoint = "http://catalog",
-                precedence = DatasetPrecedence.REJECT_CONFLICT,
-                lkgPath = lkg,
-            ),
+            options,
             client = CatalogFeedClient { since, ifNoneMatch ->
                 fetched += since to ifNoneMatch
                 CatalogDatasetPublications.Feed(
@@ -320,7 +321,8 @@ class HostDatasetCatalogSubscriberTest {
         datasets[AggregateType("shop", "items")].assert().isNotNull()
         datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("From File")
         subscriber.refused.keys.assert().containsExactly(AggregateType("shop", "orders"))
-        java.nio.file.Files.readString(lkg).assert().contains("shop.items").doesNotContain("shop.orders")
+        Files.readString(DatasetCatalogLkgStore.pathFor(lkg, options)).assert()
+            .contains("shop.items").doesNotContain("shop.orders")
         HealthAutoConfiguration.datasetCatalogHealth(subscriber).status.assert().isEqualTo(Status.UP)
         // The next poll is incremental: the full feed is not fetched again at every poll.
         subscriber.sync()
@@ -447,7 +449,7 @@ class HostDatasetCatalogSubscriberTest {
         conflictSub.sync().assert().isEqualTo(0)
         val upWithRefused = HealthAutoConfiguration.datasetCatalogHealth(conflictSub)
         upWithRefused.status.assert().isEqualTo(Status.UP)
-        (upWithRefused.details["refused"] as Map<*, *>).keys.assert().containsExactly("shop.orders")
+        upWithRefused.details["refused"].assert().isEqualTo(listOf("shop.orders"))
     }
 
     @Test
@@ -466,14 +468,16 @@ class HostDatasetCatalogSubscriberTest {
         val initial = CatalogDatasetPublications.Feed(cursor = 1L, datasets = listOf(d1, d2, retiredUnknown))
         val nextFeed = AtomicReference(initial)
         val datasets = QueryDatasets()
-        val lkgDir = tempDir.resolve("dir-as-file").also { Files.createDirectories(it) }
+        val lkgBase = tempDir.resolve("dir-as-file")
+        val options = HostDatasetCatalogOptions(
+            endpoint = "http://catalog",
+            reconcileInterval = Duration.ofSeconds(10),
+            lkgPath = lkgBase,
+        )
+        Files.createDirectories(DatasetCatalogLkgStore.pathFor(lkgBase, options))
         val subscriber = HostDatasetCatalogSubscriber(
             datasets,
-            HostDatasetCatalogOptions(
-                endpoint = "http://catalog",
-                reconcileInterval = Duration.ofSeconds(10),
-                lkgPath = lkgDir,
-            ),
+            options,
             client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(nextFeed.get(), "\"etag\"") },
             clock = clock,
         )
@@ -593,6 +597,52 @@ class HostDatasetCatalogSubscriberTest {
             val subscriber = host.context.getBean(HostDatasetCatalogSubscriber::class.java)
             subscriber.isRunning.assert().isTrue()
             subscriber.degraded.assert().isEqualTo(HostDatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+        }
+    }
+
+    @Test
+    fun `a failed background poll after a good sync should report DEGRADED with servingLkg false and recover to UP`():
+        Unit = runBlocking {
+        val allowRecovery = AtomicBoolean(false)
+        val firstSync = AtomicBoolean(true)
+        val datasets = QueryDatasets()
+        val feed = CatalogDatasetPublications.Feed(cursor = 10L, datasets = listOf(simpleDescriptor("orders")))
+        val subscriber = HostDatasetCatalogSubscriber(
+            datasets,
+            HostDatasetCatalogOptions(endpoint = "http://catalog", pollInterval = Duration.ofMillis(20)),
+            client = CatalogFeedClient { _, _ ->
+                when {
+                    firstSync.compareAndSet(true, false) -> CatalogFeedResult.Updated(feed, "\"e1\"")
+                    !allowRecovery.get() -> throw IOException("catalog restarting")
+                    else -> CatalogFeedResult.NotModified
+                }
+            },
+        )
+        subscriber.start()
+        try {
+            HealthAutoConfiguration.datasetCatalogHealth(subscriber).status.assert().isEqualTo(Status.UP)
+            val failDeadline = System.currentTimeMillis() + 5_000L
+            while (subscriber.degraded == null && System.currentTimeMillis() < failDeadline) {
+                kotlinx.coroutines.delay(10)
+            }
+            val degraded = HealthAutoConfiguration.datasetCatalogHealth(subscriber)
+            degraded.status.assert().isEqualTo(HealthAutoConfiguration.DEGRADED)
+            degraded.details["degraded"].assert().isEqualTo(HostDatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+            degraded.details["servingLkg"].assert().isEqualTo(false)
+            degraded.details["datasets"].assert().isEqualTo(1)
+            degraded.details.containsKey("savedAt").assert().isFalse()
+            datasets[AggregateType("shop", "orders")].assert().isNotNull()
+
+            allowRecovery.set(true)
+            val recoverDeadline = System.currentTimeMillis() + 5_000L
+            while (subscriber.degraded != null && System.currentTimeMillis() < recoverDeadline) {
+                kotlinx.coroutines.delay(10)
+            }
+            val recovered = HealthAutoConfiguration.datasetCatalogHealth(subscriber)
+            recovered.status.assert().isEqualTo(Status.UP)
+            recovered.details["datasets"].assert().isEqualTo(1)
+        } finally {
+            subscriber.stop()
         }
     }
 }

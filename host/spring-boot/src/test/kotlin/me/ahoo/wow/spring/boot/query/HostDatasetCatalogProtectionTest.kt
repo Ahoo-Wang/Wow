@@ -135,13 +135,14 @@ class HostDatasetCatalogProtectionTest {
         val parent = tempDir.resolve("lkg")
         java.nio.file.Files.writeString(parent, "a file where the directory goes")
         val lkg = parent.resolve("lkg.json")
+        val options = HostDatasetCatalogOptions(
+            endpoint = "http://catalog",
+            lkgPath = lkg,
+            reconcileInterval = Duration.ofMinutes(5),
+        )
         val subscriber = HostDatasetCatalogSubscriber(
             datasets,
-            HostDatasetCatalogOptions(
-                endpoint = "http://catalog",
-                lkgPath = lkg,
-                reconcileInterval = Duration.ofMinutes(5)
-            ),
+            options,
             client = CatalogFeedClient { since, _ ->
                 val next = feeds.removeFirst()
                 if (next === UNMODIFIED) return@CatalogFeedClient CatalogFeedResult.NotModified
@@ -160,7 +161,7 @@ class HostDatasetCatalogProtectionTest {
         subscriber.refused.getValue(orders).assert().isEqualTo(reason)
         java.nio.file.Files.delete(parent)
         subscriber.sync()
-        java.nio.file.Files.readString(lkg).assert().contains("shop.orders")
+        java.nio.file.Files.readString(DatasetCatalogLkgStore.pathFor(lkg, options)).assert().contains("shop.orders")
         now += Duration.ofMinutes(6).toMillis()
         subscriber.sync()
         datasets[orders].assert().isNull()
