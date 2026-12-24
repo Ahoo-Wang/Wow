@@ -81,7 +81,7 @@ Because each subscription has a checkpoint, every read model can be rebuilt:
 
 A new subscription starts where its kind needs it to:
 
-- **A projection** starts at the beginning, of its own log or of another context's stream, so it fills in the history.
+- **A projection** starts at the beginning of its own log, or at the earliest record another context's topic still retains ([Rebuild and Replay](../operate/replay#a-read-model-a-new-subscription)), so it fills in the history available there.
 - **A saga or a reactor of its own context's log** starts at the end, so going live does not send commands or effects for the past.
 - **A saga's or a reactor's handler of another context's stream** starts where its service joins the stream: at the beginning when no other subscription of the service has read that stream yet, so a service that joins later still gets what was published before; at the end when one has, so a handler added to a service that already reads the stream does not act on its history again. The Manifest writes this start as `JOIN`.
 

@@ -13,11 +13,11 @@ The log is the only fact. Snapshots, read models, the warehouse and search index
 A projection's position is its subscription's checkpoint, so a read model is rebuilt by giving the projection a subscription without one:
 
 1. Deploy the changed projection under a new name (a new class, or `@Name`), writing to a new table or index. A projection without a checkpoint starts at the beginning of the log and fills its store with the history; `wow.subscriptions.[<context>.<processor.function>].start` can start it at an instant instead: at the first entry of each partition written at or after it, handling every entry after that one, whatever its written time. Finding it reads the partition from the beginning once, on the first start, without handling what it reads.
-2. Wait until it has caught up: its `wow.subscription.backlog` falls to zero and `wow.subscription.progress` reaches 1.
+2. Wait until it has caught up: its `wow.subscription.backlog` falls to zero, `wow.subscription.progress` reaches 1, and nothing of this subscription is parked (a parked aggregate is passed over on admit, so a backlog of zero alone does not say every commit was written).
 3. Switch the reads to the new store.
 4. Remove the old projection, and drop its store. Because a removed subscription is a breaking change in the Manifest, run `updateWowManifestBaseline -Pwow.manifest.allowBreaking` to record the removal once the listed breaks are that one alone.
 
-The old and the new read model run side by side until the switch, so the reads never see a half-built model. A reactor or a saga is never replayed this way: a new one starts at the end of the log, so deploying it does not repeat effects or commands for the past.
+The old and the new read model run side by side until the switch, so the reads never see a half-built model. A projection of another context's published stream starts at the earliest record that topic still retains rather than the whole history: the publisher sets the topic's retention ([Reading other contexts' streams](./kafka#reading-other-contexts-streams)), so compare the new store with the old one before you drop the old store. A reactor or a saga is never replayed this way: a new one starts at the end of the log, so deploying it does not repeat effects or commands for the past.
 
 ## Snapshots: raise the state revision
 
