@@ -18,13 +18,16 @@ import ch.qos.logback.classic.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -52,7 +55,10 @@ import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A projection's subscription made [Subscription.batching] (decision D413): its lane hands the run handler the run of
@@ -145,6 +151,7 @@ class SubscriptionRunsTest {
         subscription: Subscription = this.subscription,
         source: EntrySource = LogSource(watched),
         ledger: FailureLedger = this.ledger,
+        options: SubscriptionOptions = this.options,
     ) =
         SubscriptionRuntime(
             testGroup("group"),
@@ -401,6 +408,36 @@ class SubscriptionRunsTest {
             alone.assert().containsExactlyInAnyOrder("x@1", "y@1")
             ledger.isParked(id, cart("x")).assert().isFalse()
         }
+
+    @Test
+    fun `row 11 - a coroutine a run handler launched that fails is the run's failure, and the lane goes on`(): Unit =
+        runBlocking { childFailsRun(timeout = 5.minutes) }
+
+    @Test
+    fun `row 11 - a coroutine a run handler with no timeout launched that fails is the run's failure too`(): Unit =
+        runBlocking { childFailsRun(timeout = Duration.INFINITE) }
+
+    /** A run handler with [timeout] joins a coroutine it launched on its own context, which fails (#10761). */
+    private suspend fun childFailsRun(timeout: Duration) {
+        answers["x"] = { entries ->
+            CoroutineScope(currentCoroutineContext()).launch { error("The run's child failed.") }.join()
+            RunHandled(entries.size, null)
+        }
+        val runtime = runtime(options = options.copyWith(retry = options.retry.copyWith(timeout = timeout)))
+        val lines = runLines {
+            started = runtime.also { it.start(setOf(0)) }
+            val sequence = appender.append("x")
+            eventually(5.seconds) { watermark(runtime) == sequence }
+        }
+        // The run failed with the child's failure, and its entry was handled alone, in the observation the run started.
+        runs.assert().containsExactly(listOf("x@1"))
+        alone.assert().containsExactly("x@1")
+        lines.single().assert().contains("x@1", "java.lang.IllegalStateException: The run's child failed.")
+        ledger.isParked(id, cart("x")).assert().isFalse()
+        observer.opened.assert().containsExactly("x@1")
+        observer.ended.assert().containsExactly("x@1")
+        observer.failed.assert().isEmpty()
+    }
 
     @Test
     fun `a run holds at least one entry`() {
