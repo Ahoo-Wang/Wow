@@ -14,9 +14,11 @@
 package me.ahoo.wow.runtime.command
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
@@ -25,25 +27,46 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.TransformedFrom
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
+import me.ahoo.wow.api.wire.CallWire
+import me.ahoo.wow.api.wire.RequestWire
+import me.ahoo.wow.api.wire.TargetWire
+import me.ahoo.wow.api.wire.WaitWire
+import me.ahoo.wow.runtime.cluster.CallerWire
 import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.cluster.ClusterMembers
+import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.cluster.ForwardCommand
+import me.ahoo.wow.runtime.cluster.ForwardReply
+import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.Transport
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.EnvelopeHeaders
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.io.File
+import java.lang.reflect.Modifier
+import kotlin.reflect.KClass
+import kotlin.reflect.KVisibility
 
 /**
  * The wire forms the protocols reference page shows (`documentation/docs/{en,zh}/reference/protocols.md`, design 08):
@@ -152,6 +175,62 @@ class ProtocolSamplesTest {
         check("wait-signal", ClusterCodec.encode(WaitSignal(waitId = "w-7", result = result)))
     }
 
+    @Test
+    fun `every wire class field should appear in its section of the protocols page in both languages`() {
+        val root = File(requireNotNull(System.getProperty(ROOT)) { "System property $ROOT is not set." })
+        val missing = mutableListOf<String>()
+        for (language in LANGUAGES) {
+            val page = "documentation/docs/$language/reference/protocols.md"
+            val sections = sectionsOf(File(root, page).readText())
+            for (spec in DOCUMENTED_STRUCTURES) {
+                val tokens = spec.sections.flatMap { anchor ->
+                    val text = sections[anchor]
+                    if (text == null) {
+                        missing += "$page: missing section #$anchor for ${spec.type.simpleName}"
+                        emptySet()
+                    } else {
+                        codeTokensOf(text)
+                    }
+                }.toSet()
+                if (spec.sections.any { it !in sections }) continue
+                for (field in wireFieldsOf(spec.type)) {
+                    if (field !in tokens) {
+                        missing += "$page (#${spec.sections.joinToString("/")}): ${spec.type.simpleName}.$field"
+                    }
+                }
+            }
+        }
+        missing.assert().describedAs(missing.joinToString("\n")).isEmpty()
+    }
+
+    @Test
+    fun `every Kafka envelope header constant should appear in the Headers row in both languages`() {
+        val root = File(requireNotNull(System.getProperty(ROOT)) { "System property $ROOT is not set." })
+        val headers = EnvelopeHeaders::class.java.declaredFields
+            .filter { Modifier.isStatic(it.modifiers) && Modifier.isFinal(it.modifiers) && it.type == String::class.java }
+            .map { it.get(null) as String }
+        headers.assert().isNotEmpty()
+        val missing = mutableListOf<String>()
+        for ((language, rowLabel) in HEADER_ROW_LABELS) {
+            val page = "documentation/docs/$language/reference/protocols.md"
+            val section = requireNotNull(sectionsOf(File(root, page).readText())["kafka-envelope"]) {
+                "$page: missing #kafka-envelope"
+            }
+            val row = section.lineSequence().firstOrNull { it.startsWith("| $rowLabel |") }
+            if (row == null) {
+                missing += "$page (#kafka-envelope): missing row '| $rowLabel |'"
+                continue
+            }
+            val spans = INLINE_CODE.findAll(row).map { it.groupValues[1] }.toSet()
+            for (header in headers) {
+                if (header !in spans) {
+                    missing += "$page (#kafka-envelope, $rowLabel row): missing `$header`"
+                }
+            }
+        }
+        missing.assert().describedAs(missing.joinToString("\n")).isEmpty()
+    }
+
     private fun check(name: String, bytes: ByteArray) {
         val actual = pretty(WowJson.mapper.readTree(bytes)) + "\n"
         val file = File(SAMPLES, "$name.json")
@@ -164,8 +243,141 @@ class ProtocolSamplesTest {
 
     private fun tree(json: String): JsonNode = WowJson.mapper.readTree(json)
 
+    private data class DocumentedStructure(val type: KClass<*>, val sections: List<String>) {
+        constructor(type: KClass<*>, vararg sections: String) : this(type, sections.toList())
+    }
+
     private companion object {
+        const val ROOT = "wow-test.repository.root"
         const val UPDATE = "WOW_UPDATE_PROTOCOL_SAMPLES"
+        val LANGUAGES = listOf("en", "zh")
+        val HEADER_ROW_LABELS = mapOf("en" to "Headers", "zh" to "头")
+        val HEADING_ANCHOR = Regex("""\{#([a-z0-9-]+)\}\s*$""")
+        val INLINE_CODE = Regex("""`([^`]+)`""")
+        val IDENTIFIER = Regex("""[A-Za-z][A-Za-z0-9_-]*""")
+        val JSON_KEY = Regex(""""([A-Za-z][A-Za-z0-9_-]*)"\s*:""")
+
+        /**
+         * Every wire structure in design 08's first table and the nested structures whose fields the protocols page
+         * spells out, mapped to the section anchor(s) that hold their fields (#10384).
+         */
+        val DOCUMENTED_STRUCTURES = listOf(
+            // Common values
+            DocumentedStructure(AggregateType::class, "common-values"),
+            DocumentedStructure(AggregateRef::class, "common-values"),
+            DocumentedStructure(Scope::class, "common-values"),
+            DocumentedStructure(Causation::class, "common-values"),
+            DocumentedStructure(Operator::class, "common-values"),
+            DocumentedStructure(Hop::class, "common-values"),
+            // Event stream & transport
+            DocumentedStructure(EventStreamRecord::class, "event-stream"),
+            DocumentedStructure(EventRecord::class, "event-stream"),
+            DocumentedStructure(Transport::class, "event-stream"),
+            // State event (inherits Event stream fields; transport is carried in the Kafka envelope)
+            DocumentedStructure(StateEventRecord::class, "event-stream", "state-event", "kafka-envelope"),
+            DocumentedStructure(StateEventPayload::class, "event-stream", "state-event"),
+            DocumentedStructure(PublishedState::class, "state-event"),
+            // Kafka envelope
+            DocumentedStructure(Envelope::class, "kafka-envelope"),
+            // Commands on a topic
+            DocumentedStructure(CommandWire::class, "commands-on-a-topic"),
+            DocumentedStructure(ReplyTo::class, "commands-on-a-topic"),
+            DocumentedStructure(CallerWire::class, "commands-on-a-topic"),
+            DocumentedStructure(TargetScope::class, "commands-on-a-topic"),
+            DocumentedStructure(WaitContext::class, "commands-on-a-topic"),
+            DocumentedStructure(Origin::class, "commands-on-a-topic"),
+            // Receipts
+            DocumentedStructure(CommandReceipt.Rejected::class, "receipts"),
+            DocumentedStructure(CommandReceipt.Committed::class, "receipts"),
+            DocumentedStructure(ExecutionId::class, "receipts"),
+            // Command result
+            DocumentedStructure(CommandResult::class, "command-result"),
+            DocumentedStructure(FunctionInfo::class, "command-result"),
+            DocumentedStructure(ErrorInfo::class, "command-result"),
+            DocumentedStructure(Violation::class, "command-result"),
+            DocumentedStructure(TransformedFrom::class, "command-result"),
+            // Wait signal
+            DocumentedStructure(WaitSignal::class, "wait-signal"),
+            // Cluster channel
+            DocumentedStructure(ForwardCommand::class, "cluster-channel"),
+            DocumentedStructure(ForwardReply::class, "cluster-channel"),
+            DocumentedStructure(ParkedNotification::class, "cluster-channel"),
+            DocumentedStructure(ClusterMembers::class, "cluster-channel"),
+            DocumentedStructure(ClusterMembers.NodeEndpoint::class, "cluster-channel"),
+            // Service calls (Wow-Call)
+            DocumentedStructure(CallWire::class, "wow-call"),
+            DocumentedStructure(RequestWire::class, "wow-call"),
+            DocumentedStructure(TargetWire::class, "wow-call"),
+            DocumentedStructure(WaitWire::class, "wow-call"),
+            DocumentedStructure(WaitWire.Origin::class, "wow-call"),
+            // Snapshot
+            DocumentedStructure(SnapshotRecord::class, "snapshot"),
+        )
+
+        /** Parameter names of the non-private constructor of [type], so null-omitted fields stay guarded. */
+        fun wireFieldsOf(type: KClass<*>): List<String> {
+            val constructors = type.constructors.filter { it.visibility != KVisibility.PRIVATE }
+            val constructor = constructors.singleOrNull()
+                ?: error("${type.qualifiedName} has ${constructors.size} non-private constructors; expected 1.")
+            return constructor.parameters.map {
+                requireNotNull(it.name) { "Unnamed constructor parameter in ${type.qualifiedName}." }
+            }
+        }
+
+        /** Splits a Markdown page into `##` sections keyed by explicit `{#anchor}` or slugified heading. */
+        fun sectionsOf(markdown: String): Map<String, String> {
+            val sections = linkedMapOf<String, StringBuilder>()
+            var current: StringBuilder? = null
+            var inFence = false
+            for (line in markdown.lineSequence()) {
+                if (line.trimStart().startsWith("```")) {
+                    inFence = !inFence
+                } else if (!inFence && line.startsWith("## ")) {
+                    val heading = line.removePrefix("## ").trim()
+                    val anchor = HEADING_ANCHOR.find(heading)?.groupValues?.get(1)
+                        ?: heading.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                    current = sections.getOrPut(anchor) { StringBuilder() }
+                    continue
+                }
+                current?.appendLine(line)
+            }
+            return sections.mapValues { it.value.toString() }
+        }
+
+        /** Field names written as code in [section]: inline code spans, `{…}` forms, and JSON example keys. */
+        fun codeTokensOf(section: String): Set<String> {
+            val tokens = hashSetOf<String>()
+            var inJson = false
+            var inFence = false
+            for (line in section.lineSequence()) {
+                val trimmed = line.trimStart()
+                if (trimmed.startsWith("```")) {
+                    if (!inFence) {
+                        inFence = true
+                        inJson = trimmed.removePrefix("```").trim().startsWith("json")
+                    } else {
+                        inFence = false
+                        inJson = false
+                    }
+                    continue
+                }
+                if (inFence) {
+                    if (inJson) {
+                        JSON_KEY.findAll(line).forEach { tokens += it.groupValues[1] }
+                    }
+                    continue
+                }
+                for (match in INLINE_CODE.findAll(line)) {
+                    val code = match.groupValues[1].trim()
+                    if (code.startsWith("{") && code.endsWith("}")) {
+                        IDENTIFIER.findAll(code).forEach { tokens += it.value }
+                    } else {
+                        tokens += code
+                    }
+                }
+            }
+            return tokens
+        }
 
         /** A state schema fingerprint as the kernel computes it: the first 16 hex characters of a SHA-256. */
         const val FINGERPRINT = "43bfa906ccc015f9"
