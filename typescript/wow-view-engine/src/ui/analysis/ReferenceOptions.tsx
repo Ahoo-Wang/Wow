@@ -27,6 +27,7 @@ import {
   type ReferenceBand,
   type ReferenceLine,
 } from '../../model/index.js';
+import { measuredNumber } from '../../model/values.js';
 import { Button } from '../components/button.js';
 import { NumberInput } from '../filter/FilterValueEditor.js';
 import { IconButton } from '../kit/IconButton.js';
@@ -262,7 +263,12 @@ function ReferenceLines(props: SpecProps) {
         size="sm"
         className="fve:self-start"
         data-slot="add-reference-line"
-        onClick={() => setLines([...lines, { axis: 'left', value: 0 }])}
+        onClick={() =>
+          setLines([
+            ...lines,
+            { axis: spec.series[0]?.axis ?? 'left', value: 0 },
+          ])
+        }
       >
         <PlusIcon data-icon="inline-start" />
         {messages.label('label.chart.add-reference-line')}
@@ -327,12 +333,16 @@ function ReferenceBands(props: SpecProps) {
     setBands(bands.map((entry, at) => (at === index ? band : entry)));
   const first = spec.series[0]?.metric;
   const values = rows
-    .map(row => (first === undefined ? undefined : row[first]))
-    .filter((value): value is number => typeof value === 'number');
+    .map(row =>
+      first === undefined ? undefined : measuredNumber(row[first], true),
+    )
+    .filter((value): value is number => value !== undefined);
+  const from = values.length > 0 ? Math.min(0, ...values) : 0;
+  const high = values.length > 0 ? Math.max(...values) : 1;
   const fresh: ReferenceBand = {
     axis: spec.series[0]?.axis ?? 'left',
-    from: values.length > 0 ? Math.min(0, ...values) : 0,
-    to: values.length > 0 ? Math.max(...values) : 1,
+    from,
+    to: high > from ? high : from + 1,
   };
   return (
     <OptionsSection

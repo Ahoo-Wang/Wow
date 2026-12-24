@@ -1139,4 +1139,20 @@ describe('keeping groups by an exact-number metric past 2^53 (#9137)', () => {
       expect(switched.readOnly).toBe(false);
     });
   });
+
+  it('draws the clear control instead of looping when a stored having condition has a null value (#10671)', async () => {
+    const { engine } = await open({
+      having: {
+        type: HavingExpressionType.CONDITION,
+        metric: 'count',
+        operator: ComparisonOperator.GT,
+        value: null as unknown as number,
+      },
+    });
+    const clear = within(group()!).getByRole('button', {
+      name: defaultMessages['label.analysis.clear-having'],
+    });
+    fireEvent.click(clear);
+    await waitFor(() => expect('having' in json(draft(engine))).toBe(false));
+  });
 });
