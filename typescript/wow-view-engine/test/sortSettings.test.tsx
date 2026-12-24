@@ -604,3 +604,42 @@ describe('what a sort drag says out loud', () => {
     );
   });
 });
+
+describe('keyboard focus when removing a sort entry (#9930)', () => {
+  it('moves focus to the remaining entry and then to the add button', async () => {
+    const user = userEvent.setup();
+    function LiveSort() {
+      const [sort, setSort] = useState<RecordSort[]>([
+        { field: 'amount', direction: SortDirection.DESC },
+        { field: 'id', direction: SortDirection.ASC },
+      ]);
+      return (
+        <SortSettings
+          table={tableController({
+            sort,
+            setSort: next => setSort(next),
+          })}
+          fields={FIELDS}
+        />
+      );
+    }
+    render(<LiveSort />);
+    await user.click(trigger());
+
+    const removeAmount = screen.getByRole('button', {
+      name: 'Stop sorting by Amount',
+    });
+    removeAmount.focus();
+    await user.keyboard('{Enter}');
+
+    const removeOrder = screen.getByRole('button', {
+      name: 'Stop sorting by Order',
+    });
+    expect(document.activeElement).toBe(removeOrder);
+
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Sort by a field' }),
+    );
+  });
+});

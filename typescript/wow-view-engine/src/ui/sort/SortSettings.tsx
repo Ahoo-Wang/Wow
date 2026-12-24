@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { ReactElement } from 'react';
+import { useEffect, useRef, type ReactElement } from 'react';
 import { DragDropProvider } from '@dnd-kit/react';
 import { useSortable } from '@dnd-kit/react/sortable';
 import { PlusIcon, XIcon } from 'lucide-react';
@@ -145,6 +145,9 @@ export function SortSettings({
   const words = WORDS[of];
   const { say: announce, region: announcement } =
     useAnnouncer('sort-announcement');
+  const { listRef, addRef, rememberRemove } = useSortRemoveFocus(
+    table.sort.length,
+  );
   const sortable = fields.filter(field => field.sortable === true);
   // Nothing to offer *and* nothing to take back: a button that opens an
   // empty editor leads nowhere. A definition that stopped declaring a field
@@ -288,6 +291,7 @@ export function SortSettings({
             }}
           >
             <ul
+              ref={listRef}
               data-slot="sort-entries"
               aria-label={messages.label('label.sort.title')}
               className="fve:flex fve:flex-col fve:gap-1"
@@ -311,11 +315,12 @@ export function SortSettings({
                       ),
                     )
                   }
-                  onRemove={() =>
+                  onRemove={() => {
+                    rememberRemove(index);
                     table.setSort(
                       table.sort.filter((_other, at) => at !== index),
-                    )
-                  }
+                    );
+                  }}
                   onMove={move =>
                     moveTo(index, moveTarget(move, index, table.sort.length))
                   }
@@ -336,6 +341,9 @@ export function SortSettings({
           <DropdownMenuTrigger
             render={
               <Button
+                ref={node => {
+                  addRef.current = node;
+                }}
                 variant="outline"
                 size="sm"
                 disabled={full || available.length === 0}
@@ -461,6 +469,7 @@ function SortEntry({
         </Button>
         <IconButton
           type="button"
+          data-slot="sort-remove"
           label={messages.label('label.sort.none', { field: label })}
           variant="ghost"
           size="icon-xs"
@@ -471,6 +480,31 @@ function SortEntry({
       </ItemActions>
     </RowItem>
   );
+}
+
+function useSortRemoveFocus(sortLength: number) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const addRef = useRef<HTMLElement | null>(null);
+  const removedAtRef = useRef<number | null>(null);
+  useEffect(() => {
+    const at = removedAtRef.current;
+    if (at === null) return;
+    removedAtRef.current = null;
+    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>(
+      '[data-slot="sort-remove"]',
+    );
+    (buttons?.length
+      ? buttons[Math.min(at, buttons.length - 1)]
+      : addRef.current
+    )?.focus();
+  }, [sortLength]);
+  return {
+    listRef,
+    addRef,
+    rememberRemove: (index: number) => {
+      removedAtRef.current = index;
+    },
+  };
 }
 
 /** Flips one entry, reading an unreadable direction as ascending first. */
