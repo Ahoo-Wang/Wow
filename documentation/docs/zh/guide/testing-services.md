@@ -270,7 +270,7 @@ private val server = wowServer<OrderingServer>(
 
 ## 检查契约 {#check-the-contract}
 
-Gradle 插件 `me.ahoo.wow.service` 从服务的模块合并出它的 Manifest，并在 `checkWowManifest`（`check` 的一部分）中与提交的基线 `manifest/baseline.json` 比较。在基线的兼容线（服务的主版本号）之内破坏客户端的改变会让构建失败，并列出每个破坏性改变及其路径；基线尚未记录的改变、缺少基线也会让构建失败。让服务自己存储的历史不可读的改变（例如删除事件而不停用它）在每条兼容线、每个版本上都会失败。有意的改变之后，`updateWowManifestBaseline` 记录新的基线（记录兼容线而不是版本），并拒绝记录兼容线内的破坏，以及任何版本上的不可读改变，除非 `-Pwow.manifest.discardHistory` 声明放弃这段历史；改变[存储的事件读取什么](./event-evolution#a-field-given-up-or-renamed)则一律拒绝。把它与改变一起提交，这样评审时就能看到客户端会看到什么。什么算破坏性改变，见[一份契约](../concepts/contract#compatibility)。
+Gradle 插件 `me.ahoo.wow.service` 从服务的模块合并出它的 Manifest，并在 `checkWowManifest`（`check` 的一部分）中与提交的基线 `manifest/baseline.json` 比较。在基线的兼容线（服务的主版本号）之内破坏客户端的改变会让构建失败，并列出每个破坏性改变及其路径；基线尚未记录的改变、缺少基线也会让构建失败（未设置 `CI` 时，`checkWowManifest` 会写出缺失的文件但仍然失败，让你评审、提交后再运行一次；设置了 `CI` 时不写出文件直接失败）。让服务自己存储的历史不可读的改变（例如删除事件而不停用它）在每条兼容线、每个版本上都会失败。有意的改变之后，`updateWowManifestBaseline` 记录新的基线（记录兼容线而不是版本），并拒绝记录兼容线内的破坏，以及任何版本上的不可读改变，除非 `-Pwow.manifest.discardHistory` 声明放弃这段历史；改变[存储的事件读取什么](./event-evolution#a-field-given-up-or-renamed)则一律拒绝。把它与改变一起提交，这样评审时就能看到客户端会看到什么。什么算破坏性改变，见[一份契约](../concepts/contract#compatibility)。
 
 ## 跨服务测试 {#test-across-services}
 
