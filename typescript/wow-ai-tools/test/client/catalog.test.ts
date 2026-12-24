@@ -434,11 +434,14 @@ describe('createWowCatalogProvider & catalog_discover', () => {
     ).toMatchObject({ ok: true, command: 'crm.customer.CreateCustomer' });
 
     expect(
+      await discover.execute({ action: 'routes', context: 'crm' }, { signal }),
+    ).toMatchObject({ ok: true });
+    expect(
       await discover.execute(
         { action: 'list_routes', context: 'crm' },
         { signal },
       ),
-    ).toMatchObject({ ok: true });
+    ).toMatchObject({ ok: false, code: 'invalid_arguments' });
 
     expect(
       await discover.execute({ action: 'model_descriptor' }, { signal }),

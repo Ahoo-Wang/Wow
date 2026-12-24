@@ -92,7 +92,7 @@ async function shownOfRoute(
   key: string,
 ): Promise<{ requestSchema: Json; responseSchema: Json }> {
   const answer = (await toolsTaking(defs, key).catalog.execute(
-    { action: 'list_routes' },
+    { action: 'routes' },
     { signal },
   )) as {
     routes: { name: string; requestSchema: Json; responseSchema: Json }[];

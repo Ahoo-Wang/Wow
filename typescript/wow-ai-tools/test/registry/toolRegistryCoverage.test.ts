@@ -21,9 +21,11 @@ import {
   useRegisterSurface,
   useToolRegistry,
 } from '../../src/registry/hooks.js';
-import type {
-  PendingAction,
-  RecordActionsController,
+import {
+  ViewSurfaceHostContext,
+  type PendingAction,
+  type RecordActionsController,
+  type ViewSurfaceHost,
 } from '@ahoo-wang/wow-view-engine/react';
 import { createViewToolRegistry } from '../../src/view/index.js';
 import type {
@@ -169,6 +171,33 @@ describe('useToolRegistry, useRegisterSurface, and useRegisterForm guards', () =
       useRegisterSurface(null as SurfaceToolBinding | null, null),
     );
     unmount();
+
+    // Without an active tool registry, useRegisterSurface does not fall back to
+    // a plain ViewSurfaceHost inherited from ViewSurfaceHostContext (#10564).
+    const plainHost: ViewSurfaceHost = {
+      setHostContext: vi.fn(),
+      registerSurface: vi.fn(() => () => {}),
+      updateSurface: vi.fn(),
+    };
+    const fakeBinding = {
+      kind: 'record',
+      targetId: 'orphan',
+      surfaceRole: 'workbench',
+    } as unknown as SurfaceToolBinding;
+    const { unmount: unmountOrphan } = renderHook(
+      () => useRegisterSurface(fakeBinding),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(
+            ViewSurfaceHostContext.Provider,
+            { value: plainHost },
+            children,
+          ),
+      },
+    );
+    expect(plainHost.registerSurface).not.toHaveBeenCalled();
+    expect(plainHost.updateSurface).not.toHaveBeenCalled();
+    unmountOrphan();
   });
 });
 
