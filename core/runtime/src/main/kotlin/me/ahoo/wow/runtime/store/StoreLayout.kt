@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.LogGroupBackends
+import me.ahoo.wow.runtime.node.LogPlacements
 import me.ahoo.wow.runtime.node.PlacedStores
 import me.ahoo.wow.runtime.node.SnapshotTailReaders
 import me.ahoo.wow.runtime.snapshot.SnapshotPlacement
@@ -125,6 +126,7 @@ class StoreLayout(
             stores = PlacedStores(writePath, names.map(stores::getValue).toSet() - writePath),
             snapshotTails = snapshotTailsOf(context, stores),
             covering = covering,
+            placements = LogPlacements(stores.values, default, logs.mapValues { (_, store) -> stores.getValue(store) }),
         )
     }
 

@@ -274,7 +274,7 @@ A secondary may lag the primary; a read that must see a write asks for its versi
 
 ## Several databases
 
-Named store instances place aggregate types on different databases or clusters, as on PostgreSQL: `wow.stores.<name>.type: mongo`, with the `client` bean and the `database` each uses ([PostgreSQL](./postgresql#several-databases)). Two log stores may not share one database.
+Named store instances place aggregate types on different databases or clusters, as on PostgreSQL: `wow.stores.<name>.type: mongo`, with the `client` bean and the `database` each uses ([PostgreSQL](./postgresql#several-databases)). Two log stores may not share one database. [Choose a type's log store before its first commit](./postgresql#several-databases): a start is refused while another log store holds the type's commits, and to tell, it reads `wow_log_aggregate` and the type's log collection there (`find`), and the collection's UUID (`listCollections`), which the built-in `readWrite` role grants.
 
 ## Backups
 

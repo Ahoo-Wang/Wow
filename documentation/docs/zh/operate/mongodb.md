@@ -274,7 +274,7 @@ db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true 
 
 ## 多个数据库 {#several-databases}
 
-与 PostgreSQL 一样，命名的存储实例把各聚合类型放到不同的数据库或集群上：`wow.stores.<name>.type: mongo`，并指定每个实例使用的 `client` Bean 和 `database`（[PostgreSQL](./postgresql#several-databases)）。两个日志存储不能共用一个数据库。
+与 PostgreSQL 一样，命名的存储实例把各聚合类型放到不同的数据库或集群上：`wow.stores.<name>.type: mongo`，并指定每个实例使用的 `client` Bean 和 `database`（[PostgreSQL](./postgresql#several-databases)）。两个日志存储不能共用一个数据库。[在一个类型第一次提交之前选定它的日志存储](./postgresql#several-databases)：另一个日志存储里还有这个类型的提交时，节点拒绝启动；为此它读取那里的 `wow_log_aggregate` 和该类型的日志集合（`find`），以及集合的 UUID（`listCollections`），内置的 `readWrite` 角色包含这些权限。
 
 ## 备份 {#backups}
 

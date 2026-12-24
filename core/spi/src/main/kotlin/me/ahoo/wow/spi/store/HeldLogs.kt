@@ -1,0 +1,37 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.spi.store
+
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
+
+/**
+ * Which logs a store holds, asked without opening one there: a facet of a [Store] ([Store.facet]).
+ *
+ * A node asks it at its start of the stores a type's log is not on, to refuse a log store changed once the type had
+ * commits (#10783). It is no port's question: opening a log ([Store.log]) registers its schema to be created and asks
+ * of the store what a log needs, commits that wait for the disk or a replica set, where the store may hold snapshots
+ * alone. A store without the facet cannot be asked.
+ *
+ * Internal to Wow: its runtime and its own stores use it; a third-party store may ask for it later.
+ */
+@InternalWowApi
+fun interface HeldLogs {
+    /**
+     * Where the history of [type] is, when the store holds a stream of it; null when it holds none, whatever it
+     * recorded of the type before its first commit. Two stores' places are equal when both read the one table or
+     * collection, however each reaches it. It creates nothing, on a store that never held a log too.
+     */
+    suspend fun placeOf(type: AggregateType): Any?
+}

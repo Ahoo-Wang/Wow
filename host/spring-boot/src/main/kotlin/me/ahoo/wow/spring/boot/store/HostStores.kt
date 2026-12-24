@@ -30,6 +30,7 @@ import me.ahoo.wow.runtime.store.StoreLayout
 import me.ahoo.wow.runtime.store.StorePlacements
 import me.ahoo.wow.runtime.store.StoreTypes
 import me.ahoo.wow.spi.Closing
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
@@ -41,6 +42,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
@@ -78,9 +80,19 @@ internal class MemoryStore(
 
     private val memoryQueries = MemoryQueries(this, queries, scansEvents).takeIf { queries != null || scansEvents }
 
-    /** Its queries ([MemoryQueries]): its snapshots when they are queried ([queries]), its logs when it scans them. */
+    /** The place of a type's history is the store: each has its own memory. */
+    private val heldLogs = HeldLogs { type ->
+        val log = openedLog(type.context) as? AccessWalks
+        takeIf { log?.aggregates(type, after = null, limit = 1)?.refs.orEmpty().isNotEmpty() }
+    }
+
+    /**
+     * Its queries ([MemoryQueries]): its snapshots when they are queried ([queries]), its logs when it scans them. And
+     * the logs it holds ([HeldLogs]).
+     */
     override fun <F : Any> facet(type: Class<F>): F? = when (type) {
         StoreQueries::class.java -> memoryQueries?.let(type::cast)
+        HeldLogs::class.java -> type.cast(heldLogs)
         else -> null
     }
 

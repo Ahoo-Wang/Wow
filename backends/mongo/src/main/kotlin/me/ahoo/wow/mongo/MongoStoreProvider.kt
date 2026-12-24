@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import me.ahoo.wow.mongo.ledger.MongoFailureLedger
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.log.MongoEventLogOptions
+import me.ahoo.wow.mongo.log.MongoHeldLogs
 import me.ahoo.wow.mongo.query.MongoQueries
 import me.ahoo.wow.mongo.reservation.MongoReservationStore
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
@@ -32,6 +33,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
@@ -250,10 +252,11 @@ internal class MongoStore(
 
     override val durable: Boolean get() = true
 
-    /** Its queries ([MongoQueries]) and, when it has a [MongoPoolGauge], its pool ([MongoPool]). */
+    /** Its queries ([MongoQueries]), its held logs ([MongoHeldLogs]) and, with a [gauge], its pool ([MongoPool]). */
     override fun <F : Any> facet(type: Class<F>): F? = when (type) {
         StoreQueries::class.java -> type.cast(queries)
         StorePool::class.java -> pool?.let(type::cast)
+        HeldLogs::class.java -> type.cast(MongoHeldLogs(MongoDatabases.of(client, database, operationTimeout)))
         else -> null
     }
 

@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.CoveredSnapshots
 import me.ahoo.wow.spi.store.CoveringCheckpoints
+import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
@@ -175,11 +176,17 @@ internal class PostgresStore(
 
     override val durable: Boolean get() = true
 
-    /** Its pools ([PostgresPool]), its queries ([PostgresQueries]) and its covered snapshot writes ([covered]). */
+    private val heldLogs = PostgresHeldLogs(timed)
+
+    /**
+     * Its pools ([PostgresPool]), its queries ([PostgresQueries]), its covered snapshot writes ([covered]) and the logs
+     * it holds ([PostgresHeldLogs]).
+     */
     override fun <F : Any> facet(type: Class<F>): F? = when (type) {
         StorePool::class.java -> type.cast(pool)
         StoreQueries::class.java -> type.cast(queries)
         CoveredSnapshots::class.java -> type.cast(covering)
+        HeldLogs::class.java -> type.cast(heldLogs)
         else -> null
     }
 
