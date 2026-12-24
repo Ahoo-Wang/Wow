@@ -18,13 +18,16 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.access.AccessStamp
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.IOException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
@@ -436,4 +439,59 @@ class ClickHouseSinkTest {
         statements.inserts[1].third.assert().isEqualTo(records[2].id)
         statements.inserts[2].third.assert().isEqualTo(records[3].id)
     }
+
+    @Test
+    fun `none should refuse tables and views of another format for write and stampAll without writing wow_catalog`(): Unit =
+        runTest {
+            var commentReads = 0
+            var failComment = false
+            val tracked = object : ClickHouseStatements by statements {
+                override suspend fun comment(database: String, name: String): String? {
+                    commentReads++
+                    if (failComment) throw IOException("comment read failed")
+                    return statements.comment(database, name)
+                }
+            }
+            val sink = ClickHouseSinks(tracked, SinkFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.NONE))
+                .sinkOf("shop", "order")
+            statements.create(sink.schema)
+            statements.comments["default.shop__order__state"] = "wow-sink-format:2"
+            statements.comments["default.shop__order__state_flat"] = "wow-sink-format:2 wow-sink-flat:abc"
+            val stamp = AccessStamp(AggregateRef(ORDER, "t1", "order-1"), mapOf("region" to "eu"), 1, 1, 2)
+
+            val writeError = assertThrows<IllegalStateException> { sink.write(listOf(recordOf())) }
+            writeError.message.assert()
+                .contains("shop__order__state (format 2)")
+                .contains("shop__order__state_flat (format 2)")
+                .contains("format 1")
+                .doesNotContain("drop them")
+            val stampError = assertThrows<IllegalStateException> { sink.stampAll(listOf(stamp)) }
+            stampError.message.assert()
+                .contains("shop__order__state (format 2)")
+                .contains("shop__order__state_flat (format 2)")
+            statements.inserts.assert().isEmpty()
+            statements.catalog.assert().isEmpty()
+
+            // A failed comment read also fails the write and is not cached.
+            failComment = true
+            assertThrows<IOException> { sink.write(listOf(recordOf())) }
+            statements.inserts.assert().isEmpty()
+            statements.catalog.assert().isEmpty()
+            failComment = false
+
+            // Fixing the comments (leaving _events without any format comment) lets write and stampAll proceed once.
+            statements.comments["default.shop__order__state"] = ClickHouseSinkSchema.FORMAT_COMMENT
+            statements.comments["default.shop__order__state_flat"] =
+                "${ClickHouseSinkSchema.FORMAT_COMMENT} wow-sink-flat:abc"
+            statements.comments["default.shop__order__events"] = "operator note"
+            sink.write(listOf(recordOf()))
+            val readsAfterFirstSuccess = commentReads
+            statements.catalog.assert().isNotEmpty()
+            statements.inserts.any { it.first.endsWith(".`shop__order__state_events`") }.assert().isTrue()
+
+            // Subsequent write and stampAll do not re-read comments.
+            sink.write(listOf(recordOf(version = 2)))
+            sink.stampAll(listOf(stamp))
+            commentReads.assert().isEqualTo(readsAfterFirstSuccess)
+        }
 }

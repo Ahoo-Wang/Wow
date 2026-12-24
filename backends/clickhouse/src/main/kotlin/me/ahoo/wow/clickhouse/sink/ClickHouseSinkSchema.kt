@@ -333,11 +333,22 @@ class ClickHouseSinkSchema(
         /** The format of the Sink's tables and views; raised only by an incompatible change of them. */
         const val FORMAT: Int = 1
 
+        private const val FORMAT_PREFIX: String = "wow-sink-format:"
+
         /** What the comment of each of the Sink's tables and views says: their [FORMAT]. */
-        const val FORMAT_COMMENT: String = "wow-sink-format:$FORMAT"
+        const val FORMAT_COMMENT: String = "$FORMAT_PREFIX$FORMAT"
 
         /** Whether a table's or view's [comment] says it is of the Sink's [FORMAT], among its words. */
         fun hasFormat(comment: String?): Boolean = comment?.split(' ')?.contains(FORMAT_COMMENT) == true
+
+        /**
+         * The format number a table's or view's [comment] declares after `wow-sink-format:`, among its whitespace-
+         * separated words, or null when the comment declares no format.
+         */
+        internal fun formatOf(comment: String?): String? =
+            comment?.split(' ', '\t', '\n', '\r')
+                ?.firstOrNull { it.startsWith(FORMAT_PREFIX) && it.length > FORMAT_PREFIX.length }
+                ?.removePrefix(FORMAT_PREFIX)
 
         /** The columns of the base table, one row per commit ([ClickHouseRows]). */
         val BASE_COLUMNS: List<ClickHouseColumn> = listOf(
