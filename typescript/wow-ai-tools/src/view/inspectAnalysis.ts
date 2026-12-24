@@ -23,13 +23,21 @@ import {
 } from '@ahoo-wang/wow-view-engine/spi';
 import { drawnResultIssues } from '@ahoo-wang/wow-view-engine/spi';
 import type {
+  AnalysisColumnView,
+  AnalysisProjection,
   AnalysisViewRuntime,
   ViewEngine,
 } from '@ahoo-wang/wow-view-engine';
 import type { AnalysisInspectOutput, ViewInspectBase } from './inspectTypes.js';
-import { chartInsightsShown } from './insights.js';
+import {
+  chartInsightsShown,
+  PERIODS_WITHHELD,
+  withholdsPeriods,
+  type BoardAnswer,
+} from './insights.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { projectAnalysisView } from './projectedView.js';
+import { questionsOf, type WithholdsPath } from './withheldConditions.js';
 import { REDACTED_VALUE, redactObjectFields } from './redact.js';
 import { resolveAnalysisConfigLabels } from './resolveLabels.js';
 import {
@@ -84,6 +92,47 @@ function isEstimated(
   );
 }
 
+/**
+ * The key of a date column's period still under way: none where the column is
+ * withheld, as the key is one of its values.
+ */
+function unfinishedOf(
+  column: AnalysisColumnView,
+  withholdsAlias: WithholdsPath,
+): unknown {
+  return withholdsAlias(column.alias) ? undefined : column.unfinished;
+}
+
+/**
+ * In what an analysis's answer is not whole or not exact, for a summary that
+ * lists no columns: the estimated metrics by alias, and each date's period
+ * still under way, or that the periods are withheld.
+ */
+export function analysisMarks(
+  view: AnalysisProjection,
+  withholdsAlias: WithholdsPath,
+  answer: BoardAnswer | undefined,
+): ToolJsonObject {
+  const approximate = view.columns
+    .filter(column => isEstimated(column, view.approximate))
+    .map(column => column.alias);
+  const unfinished = view.columns.flatMap(column => {
+    const key = unfinishedOf(column, withholdsAlias);
+    return key === undefined ? [] : [[column.alias, key] as const];
+  });
+  return toToolJsonObject({
+    truncated: view.truncated,
+    atLimit: view.atLimit ?? null,
+    ...(view.narrowed ? { narrowed: true } : {}),
+    ...(approximate.length > 0 ? { approximate } : {}),
+    ...(withholdsPeriods(answer)
+      ? { periodsWithheld: PERIODS_WITHHELD }
+      : unfinished.length > 0
+        ? { unfinished: Object.fromEntries(unfinished) }
+        : {}),
+  });
+}
+
 function collectAnalysisWarnings(params: {
   readonly queryStatus: 'idle' | 'loading' | 'success' | 'error';
   readonly queryErrorCode?: string;
@@ -100,6 +149,7 @@ function collectAnalysisWarnings(params: {
     }[];
     readonly approximate?: readonly string[];
   } | null;
+  readonly arePeriodsWithheld: boolean;
   readonly redactedResult?: {
     readonly rows: readonly ToolJsonObject[];
     readonly totals: ToolJsonObject | null;
@@ -134,6 +184,7 @@ function collectAnalysisWarnings(params: {
     if (params.resultView.columns.some(col => isEstimated(col, approximate))) {
       warnings.push('One or more analysis metric columns are approximate.');
     }
+    if (params.arePeriodsWithheld) warnings.push(PERIODS_WITHHELD);
   }
   if (params.draftIssueCount > 0) {
     warnings.push(
@@ -166,6 +217,8 @@ export interface BuildAnalysisInspectOptions {
   readonly resolver: TextResolver;
   /** Fields carrying board-withheld scope values (`withheldOnPanel`). */
   readonly withheldScope?: ReadonlySet<string>;
+  /** What the answer of a board's panel ran as (`answerOnPanel`). */
+  readonly answer?: BoardAnswer;
 }
 
 /** Builds a polymorphic `AnalysisInspectOutput` snapshot for an `AnalysisViewRuntime`. */
@@ -176,6 +229,7 @@ export function buildAnalysisInspect({
   rowLimit,
   resolver,
   withheldScope,
+  answer,
 }: BuildAnalysisInspectOptions): AnalysisInspectOutput {
   const snap = runtime.getSnapshot();
   const draft = snap.draft;
@@ -188,6 +242,7 @@ export function buildAnalysisInspect({
     snap.result?.data.kind === 'analysis' ? snap.result.data.view : null;
 
   const projected = projectAnalysisView(runtime, { withheldScope });
+  const [asked] = questionsOf(snap);
   const unavailable = runtime.unavailable();
 
   const question = toToolJsonObject({
@@ -274,17 +329,17 @@ export function buildAnalysisInspect({
       }
     : undefined;
 
-  const drawn =
+  const insights =
     include.has('insights') && resultView?.chart
       ? chartInsightsShown(
           resultView.chart,
-          snap.applied,
+          asked,
           projected.withholdsAlias,
+          answer,
         )
       : undefined;
-  const insights =
-    drawn?.period && withheldScope?.size ? { ...drawn, period: null } : drawn;
 
+  const arePeriodsWithheld = withholdsPeriods(answer);
   const drawnIssues = drawnResultIssues(snap);
   const result =
     include.has('data') && resultView
@@ -298,6 +353,9 @@ export function buildAnalysisInspect({
                 col.role === 'metric'
                   ? isEstimated(col, resultView.approximate)
                   : undefined,
+              unfinished: arePeriodsWithheld
+                ? undefined
+                : unfinishedOf(col, projected.withholdsAlias),
             }),
           ),
           rowCount: resultView.rows.length,
@@ -345,6 +403,7 @@ export function buildAnalysisInspect({
     drawnIssueCount: drawnIssues.length,
     rowLimit,
     resultView,
+    arePeriodsWithheld,
     redactedResult: result,
   });
 
@@ -379,7 +438,7 @@ export async function attachAnalysisResolvedLabels(params: {
 
   const resolved = await resolveAnalysisConfigLabels(
     runtime.definition,
-    snap.applied,
+    questionsOf(snap)[0],
     rows,
     { engine, runtime, resolver, signal },
   );

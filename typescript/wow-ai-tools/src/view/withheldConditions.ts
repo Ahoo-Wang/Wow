@@ -25,6 +25,7 @@ import type {
   Issue,
   ViewEngine,
   ViewRuntime,
+  ViewRuntimeState,
 } from '@ahoo-wang/wow-view-engine';
 import {
   describeFilter,
@@ -90,6 +91,19 @@ export function withheldInView(definition: DataViewDefinition): Withholds {
   return field => isWithheldIn(definition, field);
 }
 
+/**
+ * The questions a view's answer on hand is masked by, where either masks it:
+ * first the one it ran as, which `applied` leaves behind as soon as the next is
+ * asked, for good where that fails; then `applied`, whose fields alone take the
+ * names a source's descriptor gives them.
+ */
+export function questionsOf<C>({
+  result,
+  applied,
+}: Pick<ViewRuntimeState<C>, 'result' | 'applied'>): readonly [C, C] {
+  return [result?.config ?? applied, applied];
+}
+
 /** Returns the path-level withholding predicate for `definition` (covering sensitivity, access `maskedColumns`/`joinMasks`, nested element paths, and search fields). */
 export function withheldPaths(
   definition: DataViewDefinition,
@@ -139,7 +153,7 @@ export function withheldAnalysisAliases(
 /**
  * Whether the currency an analysis's column is in is withheld, by its alias:
  * whether it reads, or is derived from, money kept beside such a field
- * (`FieldNumeric.currencyField`).
+ * (`FieldNumeric.currencyField`). A column `config` does not name is not its.
  */
 export function withheldCurrencies(
   definition: DataViewDefinition,
@@ -150,7 +164,7 @@ export function withheldCurrencies(
   const fields = new Map<string, FieldDefinition>();
   collectDefinitionFields(definition.fields, '', fields);
   for (const [name, field] of reachable) fields.set(name, field);
-  return withheldAliases(config, path => {
+  const isWithheld = withheldAliases(config, path => {
     const numeric = fields.get(path)?.numeric;
     const beside = path.slice(0, path.lastIndexOf('.') + 1);
     return (
@@ -159,6 +173,9 @@ export function withheldCurrencies(
       withholds(`${beside}${numeric.currencyField}`)
     );
   });
+  return alias =>
+    entriesOf(config.metrics).some(metric => metric.alias === alias) &&
+    isWithheld(alias);
 }
 
 /**

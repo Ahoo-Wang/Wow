@@ -12,16 +12,12 @@
  */
 
 import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
-import {
-  analysisScope,
-  boardWidth,
-  filterTypeOf,
-  stageValue,
-} from '@ahoo-wang/wow-view-engine/spi';
+import { boardWidth, filterTypeOf } from '@ahoo-wang/wow-view-engine/spi';
 import type {
   AnalysisViewConfig,
+  AnalysisViewRuntime,
   DataViewConfig,
-  PieData,
+  RecordViewRuntime,
   TextResolver,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
@@ -31,15 +27,17 @@ import type {
   ViewInspectBase,
 } from './inspectTypes.js';
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
-import { projectDashboardView } from './projectedView.js';
-import {
-  maskMetricLabel,
-  withheldAnalysisAliases,
-  withheldPaths,
-} from './withheldConditions.js';
+import { projectDashboardView, withheldInAnswer } from './projectedView.js';
+import { withheldPaths } from './withheldConditions.js';
 import { safePanelTitle, safeViewTitle } from './withheldTitles.js';
-import { isSensitiveKanban, LANES_WITHHELD } from './inspectRecord.js';
-import { chartShowsSensitive, WITHHELD } from './insights.js';
+import { answerOnPanel } from './withheldBoard.js';
+import { analysisMarks } from './inspectAnalysis.js';
+import { isClosedKanban, LANES_WITHHELD } from './inspectRecord.js';
+import {
+  chartInsightsShown,
+  chartShowsSensitive,
+  WITHHELD,
+} from './insights.js';
 import { REDACTED_VALUE, redactObjectFields } from './redact.js';
 import {
   formatBoundedList,
@@ -53,7 +51,6 @@ import type { DashboardSurfaceBinding } from './types.js';
 
 const MAX_PANEL_ANALYSIS_ROWS = 5;
 const MAX_PANEL_RECORD_ROWS = 3;
-const MAX_PANEL_SLICES = 5;
 const MAX_PANEL_LANES = 6;
 
 export interface BuildDashboardInspectOptions {
@@ -71,7 +68,45 @@ export interface BuildDashboardInspectOptions {
   ) => ToolJsonObject;
 }
 
+/** The charts a panel is told by, rather than by its rows. */
+const TOLD_BY_CHART: ReadonlySet<string> = new Set([
+  'metric',
+  'gauge',
+  'funnel',
+  'pie',
+]);
+
+/**
+ * What a panel leaves out of a chart's insights: the type, as `chartType` says
+ * it, and the figures of a listed value that the values beside it give.
+ */
+const LEFT_TO_DETAIL: ReadonlySet<string> = new Set(['type', 'share', 'drop']);
+
+/**
+ * A chart's insights as a panel tells them: of a funnel's stages, which are
+ * counted, the first five. A pie's slices are few, and its folded rest is of
+ * those not listed, so they are listed whole.
+ */
+function insightsOfPanel(insights: ToolJsonObject = {}): ToolJsonObject {
+  const short = (told: ToolJsonObject) =>
+    Object.fromEntries(
+      Object.entries(told).filter(([name]) => !LEFT_TO_DETAIL.has(name)),
+    );
+  return Object.fromEntries(
+    Object.entries(short(insights)).map(([name, value]) => [
+      name,
+      Array.isArray(value)
+        ? (value as readonly ToolJsonObject[])
+            .slice(0, name === 'stages' ? MAX_PANEL_ANALYSIS_ROWS : undefined)
+            .map(short)
+        : value,
+    ]),
+  );
+}
+
 function summarizeLoadedPanel(
+  binding: DashboardSurfaceBinding,
+  panelId: string,
   childRuntime: ViewRuntime<DataViewConfig>,
 ): ToolJsonObject | undefined {
   const childSnap = childRuntime.getSnapshot();
@@ -80,20 +115,8 @@ function summarizeLoadedPanel(
   if (childSnap.result.data.kind === 'analysis') {
     const view = childSnap.result.data.view;
     const draft = childSnap.draft as AnalysisViewConfig;
-    const applied = childSnap.applied as AnalysisViewConfig;
-    const appliedScope = childRuntime.definition.analysis
-      ? analysisScope(
-          childRuntime.definition,
-          childRuntime.definition.analysis,
-          applied,
-        )
-      : null;
-    // The rows are the applied question's: masked by its aliases.
-    const withholdsAlias = withheldAnalysisAliases(
-      childRuntime.definition,
-      applied,
-      appliedScope?.reachable,
-    );
+    const analysis = childRuntime as AnalysisViewRuntime;
+    const { config, withholdsAlias } = withheldInAnswer(analysis);
     const chart = view.chart;
     const totals = view.totals
       ? redactObjectFields(view.totals, withholdsAlias)
@@ -101,70 +124,43 @@ function summarizeLoadedPanel(
     const overall = view.overall
       ? redactObjectFields(view.overall, withholdsAlias)
       : undefined;
+    const answer = answerOnPanel(binding, panelId, analysis);
+    const marks = analysisMarks(view, withholdsAlias, answer);
 
     // A drawn chart's figures name its categories and values whole: none
     // where it shows a withheld field. Its masked table rows still are.
     if (
       chart !== undefined &&
       chart.type !== 'cartesian' &&
-      chartShowsSensitive(applied, withholdsAlias)
+      chartShowsSensitive(config, withholdsAlias)
     ) {
       return toToolJsonObject({
         kind: 'analysis',
         chartType: chart.type,
         withheld: WITHHELD,
+        ...marks,
         ...(totals ? { totals } : {}),
         ...(overall ? { overall } : {}),
       });
     }
 
-    if (chart?.type === 'metric') {
-      const firstMetric = draft.metrics[0];
-      const sensitive =
-        firstMetric !== undefined && withholdsAlias(firstMetric.alias);
+    if (chart && TOLD_BY_CHART.has(chart.type)) {
       return toToolJsonObject({
         kind: 'analysis',
-        chartType: 'metric',
-        headline: sensitive ? REDACTED_VALUE : toToolJson(chart.value),
-        ...(chart.target !== undefined
-          ? { target: toToolJson(chart.target) }
-          : {}),
-        ...(chart.compare !== undefined
-          ? { compare: toToolJson(chart.compare) }
-          : {}),
+        chartType: chart.type,
+        ...insightsOfPanel(
+          chartInsightsShown(chart, config, withholdsAlias, answer),
+        ),
+        ...marks,
       });
     }
-
-    if (chart?.type === 'gauge') {
-      return toToolJsonObject({
-        kind: 'analysis',
-        chartType: 'gauge',
-        value: chart.value,
-        target: chart.target ?? null,
-        reached: chart.reached ?? null,
-      });
-    }
-
-    if (chart?.type === 'funnel') {
-      return toToolJsonObject({
-        kind: 'analysis',
-        chartType: 'funnel',
-        stages: chart.stages.slice(0, MAX_PANEL_SLICES).map(stage => ({
-          label: maskMetricLabel(stage.label),
-          value: stageValue(stage),
-          conversion: stage.conversion ?? null,
-        })),
-      });
-    }
-
-    if (chart?.type === 'pie') return pieSummary(chart);
 
     return toToolJsonObject({
       kind: 'analysis',
       layout: draft.layout,
       chartType: draft.chart.type,
       rowCount: view.rows.length,
-      truncated: view.truncated,
+      ...marks,
       ...(totals ? { totals } : {}),
       ...(overall ? { overall } : {}),
       topRows: view.rows
@@ -177,8 +173,7 @@ function summarizeLoadedPanel(
   const view = rec.view;
   // Element fields too (`items.cost`): a row is masked at every depth.
   const withholdsPath = withheldPaths(childRuntime.definition);
-  const total =
-    view.paging.mode === 'paged' ? (view.paging.total ?? null) : null;
+  const paging = view.paging.mode === 'paged' ? view.paging : undefined;
 
   let summaries: Record<string, ToolJsonValue> | undefined;
   if (rec.summaries) {
@@ -189,28 +184,37 @@ function summarizeLoadedPanel(
       summaries[fieldName] = toToolJson({
         function: cell.function,
         value: sensitive ? REDACTED_VALUE : cell.value,
+        scope: rec.summaries.over,
       });
     }
   }
 
-  const sensitiveLane = isSensitiveKanban(childSnap.applied, withholdsPath);
-  const lanes = sensitiveLane
-    ? []
-    : view.lanes
-      ? view.lanes.slice(0, MAX_PANEL_LANES).map(lane => ({
-          id: lane.id,
-          label: lane.label || lane.id,
-          count: lane.total,
-        }))
-      : undefined;
+  const sensitiveLane = isClosedKanban(childRuntime as RecordViewRuntime);
+  const total = sensitiveLane ? null : (paging?.total ?? null);
+  const folded = rec.issues.find(
+    found => found.code === 'runtime.kanban.lanes-folded',
+  );
 
   return toToolJsonObject({
     kind: 'record',
-    total: sensitiveLane ? null : total,
+    total,
+    // The engine leaves `exact` out of a total that is: it writes `false` alone.
+    exact: total !== null && paging?.exact !== false,
     pageRowCount: sensitiveLane ? 0 : view.rows.length,
     ...(summaries ? { summaries } : {}),
-    ...(lanes ? { lanes } : {}),
-    ...(sensitiveLane ? { lanesWithheld: LANES_WITHHELD } : {}),
+    ...(sensitiveLane
+      ? { lanes: [], lanesWithheld: LANES_WITHHELD }
+      : view.lanes
+        ? {
+            laneCount: view.lanes.length,
+            ...(folded ? { foldedLaneCount: folded.params?.count } : {}),
+            lanes: view.lanes.slice(0, MAX_PANEL_LANES).map(lane => ({
+              id: lane.id,
+              label: lane.label || lane.id,
+              count: lane.total,
+            })),
+          }
+        : {}),
     sampleRows: (sensitiveLane ? [] : view.rows)
       .slice(0, MAX_PANEL_RECORD_ROWS)
       .map(row => redactObjectFields(row.data, withholdsPath)),
@@ -419,7 +423,7 @@ export function buildDashboardInspect({
           status === 'ready' &&
           panelState.runtime !== null &&
           panelState.runtime !== undefined
-            ? summarizeLoadedPanel(panelState.runtime)
+            ? summarizeLoadedPanel(binding, panel.id, panelState.runtime)
             : undefined;
         return toToolJsonObject({
           id: panel.id,
@@ -498,26 +502,4 @@ export function buildDashboardInspect({
     output as unknown as ToolJsonObject,
     resolver,
   ) as unknown as DashboardInspectOutput;
-}
-
-/**
- * A dashboard panel's pie: its slices above zero, their total, and how many
- * groups it left out — with no number (`omitted`), or with one not above
- * zero (`notAboveZero`, #9933) — so the summary never drops a group without
- * saying so.
- */
-export function pieSummary(chart: PieData): ToolJsonObject {
-  const total = chart.slices.reduce((sum, slice) => sum + slice.value, 0);
-  return toToolJsonObject({
-    kind: 'analysis',
-    chartType: 'pie',
-    sliceCount: chart.slices.length,
-    total,
-    omitted: chart.omitted ?? 0,
-    notAboveZero: chart.notAboveZero ?? 0,
-    topSlices: chart.slices.slice(0, MAX_PANEL_SLICES).map(slice => ({
-      category: toToolJson(slice.category),
-      value: slice.value,
-    })),
-  });
 }

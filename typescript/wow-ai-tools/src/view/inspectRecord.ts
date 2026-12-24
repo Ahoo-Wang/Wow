@@ -42,7 +42,11 @@ import {
   redactObjectFields,
   type RedactMatcher,
 } from './redact.js';
-import { withheldPaths, type WithholdsPath } from './withheldConditions.js';
+import {
+  questionsOf,
+  withheldPaths,
+  type WithholdsPath,
+} from './withheldConditions.js';
 import {
   containsMarkerValue,
   resolveJsonText,
@@ -134,6 +138,39 @@ export function isSensitiveKanban(
 }
 
 /**
+ * The question that makes a record view such a kanban, of {@link questionsOf}
+ * it: its lanes stay on hand until the next question answers.
+ */
+function closingQuestion(
+  runtime: RecordViewRuntime,
+): RecordViewConfig | undefined {
+  const withholds = withheldPaths(runtime.definition);
+  return questionsOf(runtime.getSnapshot()).find(config =>
+    isSensitiveKanban(config, withholds),
+  );
+}
+
+/** What helps where only the answer on hand is still that kanban's. */
+const LEFT_KANBAN_HINT =
+  'A view that has left the kanban already shows its records until its next query answers: call view_query(refresh: true) and try again.';
+
+/** Whether a record view asks for, or still shows, a kanban over a withheld lane field. */
+export function isClosedKanban(runtime: RecordViewRuntime): boolean {
+  return closingQuestion(runtime) !== undefined;
+}
+
+/** `view_query`'s refusal of a call that would lay such a kanban out, or read its lanes. */
+export function closedKanbanError(): ToolJsonObject {
+  return toolError(
+    'forbidden',
+    'This record view is, or would be, a kanban over a sensitive lane field; the tools neither lay one out nor read its lanes.',
+    {
+      hint: `Use a table or card layout, or a lane field that is not sensitive; or ask the user to use the kanban in the interface. ${LEFT_KANBAN_HINT}`,
+    },
+  );
+}
+
+/**
  * `view_run_action`'s refusal on a record view that is a kanban over a
  * withheld lane field: which rows it holds tells their lane.
  */
@@ -145,21 +182,13 @@ export function closedKanbanRefusal(binding: RecordSurfaceBinding):
       readonly hint: string;
     }
   | undefined {
-  const { runtime } = binding;
-  if (
-    !isSensitiveKanban(
-      runtime.getSnapshot().applied,
-      withheldPaths(runtime.definition),
-    )
-  ) {
-    return undefined;
-  }
+  if (!isClosedKanban(binding.runtime)) return undefined;
   return {
     ok: false,
     code: 'forbidden',
     message:
       'This record view is a kanban over a sensitive lane field; the tools run no action on its rows.',
-    hint: 'Ask the user to run the action in the interface, or switch the view to a table or card layout first.',
+    hint: `Ask the user to run the action in the interface, or switch the view to a table or card layout first. ${LEFT_KANBAN_HINT}`,
   };
 }
 
@@ -177,10 +206,8 @@ export function isClosedKanbanEntry(
       : entry.binding.kind === 'dashboard' && panelId
         ? entry.binding.runtime.panelRuntime(panelId)
         : null;
-  if (runtime?.kind !== 'record') return false;
-  return isSensitiveKanban(
-    runtime.getSnapshot().applied,
-    withheldPaths(runtime.definition),
+  return (
+    runtime?.kind === 'record' && isClosedKanban(runtime as RecordViewRuntime)
   );
 }
 
@@ -304,15 +331,17 @@ export function buildRecordInspect(options: {
 
   const summaries = summariesOf(resultRecord, projected.withholdsPath);
 
-  const kanban =
-    draft.layout === 'kanban' && view?.lanes
-      ? isSensitiveKanban(snap.applied, projected.withholdsPath)
+  const closed = closingQuestion(runtime);
+  const kanban = !view?.lanes
+    ? undefined
+    : closed
+      ? {
+          laneField: closed.kanban?.lane ?? '',
+          withheld: LANES_WITHHELD,
+          lanes: [],
+        }
+      : draft.layout === 'kanban'
         ? {
-            laneField: snap.applied.kanban?.lane ?? '',
-            withheld: LANES_WITHHELD,
-            lanes: [],
-          }
-        : {
             laneField: draft.kanban?.lane ?? '',
             lanes: view.lanes.map(lane => ({
               id: lane.id,
@@ -322,7 +351,7 @@ export function buildRecordInspect(options: {
               hasMore: lane.next !== null,
             })),
           }
-      : undefined;
+        : undefined;
 
   const selectionSet = new Set(snap.selection);
   const fields = include.has('schema')
@@ -352,7 +381,6 @@ export function buildRecordInspect(options: {
       })
     : undefined;
 
-  const closed = isSensitiveKanban(snap.applied, projected.withholdsPath);
   const listed = closed ? [] : (view?.rows ?? []);
   // Which rows a sensitive kanban keeps selected tells their lane.
   const shownSelection = closed ? [] : snap.selection;
