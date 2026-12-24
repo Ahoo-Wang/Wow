@@ -74,7 +74,9 @@ import me.ahoo.wow.api.result.WaitPlan
  *   node, a store or a broker that is down, a wait that timed out) or a failed result: a [WowProblemException], with
  *   its result when the peer sent one, and what a retry may do ([WowProblemException.retry]).
  *
- * [stream] emits every result, whatever its status. A request whose aggregate type the client cannot derive from its
+ * [stream] emits every result, whatever its status: of a command sent again after an unknown outcome, a rejection at
+ * ACCEPTED says nothing of the attempt before it. Where the client sent that attempt itself, the flow fails with its
+ * problem, still unknown, in place of such a result. A request whose aggregate type the client cannot derive from its
  * command's class fails before anything is sent.
  *
  * Wow implements it and an application calls it: implementing it needs an opt-in to [InternalWowApi], which an

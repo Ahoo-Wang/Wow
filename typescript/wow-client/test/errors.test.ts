@@ -40,6 +40,8 @@ describe('@ahoo-wang/wow-client/errors', () => {
     expect(errorsEntry.problemOf).toBe(rootEntry.problemOf);
     expect(errorsEntry.violationsMessage).toBe(rootEntry.violationsMessage);
     expect(errorsEntry.isNotFoundProblem).toBe(rootEntry.isNotFoundProblem);
+    expect(errorsEntry.settlesCommand).toBe(rootEntry.settlesCommand);
+    expect(errorsEntry.failedAfterCommand).toBe(rootEntry.failedAfterCommand);
     expect(errorsEntry.extractWowError).toBe(rootEntry.extractWowError);
     expect(errorsEntry.partitionViolations).toBe(rootEntry.partitionViolations);
   });

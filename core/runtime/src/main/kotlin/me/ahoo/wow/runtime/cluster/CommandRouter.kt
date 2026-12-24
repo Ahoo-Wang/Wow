@@ -483,7 +483,7 @@ class PartitionedRouter(
  * refuses a partition it neither holds nor is about to hold, a forward past its deadline, and a type it does not
  * know; the sender then runs the command itself. It never forwards again. A body that is not of its command type, a
  * property the type does not have among them, is the sender's mistake, which running it elsewhere would not mend: it
- * answers the command REJECTED at COMMITTED, as a port refuses such a body ([ClusterCodec.command]), and runs nothing.
+ * answers the command REJECTED at ACCEPTED, as a port refuses such a body ([ClusterCodec.command]), and runs nothing.
  * So is a field the command or its caller refuses (#8089), but a blank id, which no result can name: that forward is
  * refused as one it could not read ([Refusal.MALFORMED]).
  *
@@ -506,13 +506,13 @@ class ForwardEndpoint(
     }
 
     /**
-     * The reply to a forward of [wire], of [model], that is malformed with [error]: its refused result, as a port
+     * The reply to a forward of [wire] that is malformed with [error]: its refused result, as a port
      * refuses the command. A result names its command, so a wire whose own fields no result can be built from (a blank
      * id, #8089) is refused as a forward this node could not read ([Refusal.MALFORMED]), which it surely did not run.
      */
-    private fun malformed(wire: CommandWire, model: AggregateModel<*>, error: ErrorInfo): ForwardReply {
+    private fun malformed(wire: CommandWire, error: ErrorInfo): ForwardReply {
         val result = try {
-            wire.refused(Hop.committed(model.type.context), error, clock.millis())
+            wire.refused(error, clock.millis())
         } catch (_: IllegalArgumentException) {
             return ForwardReply.refused(Refusal.MALFORMED)
         }
@@ -527,7 +527,7 @@ class ForwardEndpoint(
         val command = when (val read = ClusterCodec.command(model, request.command)) {
             is WireCommand.Of -> read.command
             WireCommand.UnknownType -> return ForwardReply.refused(Refusal.UNKNOWN_TYPE)
-            is WireCommand.Malformed -> return malformed(request.command, model, read.error)
+            is WireCommand.Malformed -> return malformed(request.command, read.error)
         }
         val wait = request.transport?.wait
         val execute: suspend () -> Settlement = { coordinator.executeHere(model, command, wait) }

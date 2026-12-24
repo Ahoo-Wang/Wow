@@ -95,7 +95,8 @@ internal class InheritedWaits(
             return settlement
         }
         val hop = leading.firstOrNull { it.stage == Stage.COMMITTED } ?: Hop.committed(context)
-        val committed = settlement.committed.copyWith(hop = hop)
+        // The owner's refusal of a body it does not read stays at ACCEPTED: it looked no request id up (#10749).
+        val committed = settlement.committed.let { if (it.hop.stage == Stage.ACCEPTED) it else it.copyWith(hop = hop) }
         // A command that changed nothing, or a duplicate whose subscription is past it: no entry signals them. A
         // duplicate's goes before its commit, which ends its wait ([WaitState]); the waiting node buffers it until
         // then. They go together, so that across nodes the commit cannot overtake the hop (#7324).

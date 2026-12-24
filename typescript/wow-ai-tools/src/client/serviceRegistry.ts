@@ -498,28 +498,6 @@ export class ServiceRegistry {
       : datasets.fromEntry(model.entry);
   }
 
-  /**
-   * Fetches and caches the {@link QueryModelDescriptor} of the model
-   * `kind` / `context` / `name`, found first as the service lists it
-   * ({@link findModel}), via `ETag` / `If-None-Match`.
-   */
-  async getDescriptor(
-    serviceName: string,
-    kind: WowCatalogModelKind,
-    context: string,
-    name: string,
-    signal?: AbortSignal,
-  ): Promise<QueryModelDescriptor> {
-    const model = await this.findModel(
-      serviceName,
-      kind,
-      context,
-      name,
-      signal,
-    );
-    return this.describe(serviceName, model, signal);
-  }
-
   /** Fetches and caches the {@link QueryModelDescriptor} of a model the service lists. */
   async describe(
     serviceName: string,

@@ -168,7 +168,7 @@ object Refusals {
 - **完整错误码。** 本地名（不含点）会用拒绝它的聚合来限定，而路由不属于任何聚合：路由的错误码写成 `<context>.<code>`，像这里一样声明在聚合之外（[拒绝与错误码](./rejections#declare-the-codes)）。
 - **列出它们。** `@ServiceRoute(errors)` 列出路由拒绝时用的每个错误码：Manifest、OpenAPI 文档和客户端从这里读出路由的拒绝。服务合并后的 Manifest 拒绝列出了上下文未声明的错误码。处理函数抛出了路由未列出的错误码，照样答复，节点记录一次日志。
 - **答复。** 拒绝答以该错误码的 RFC 9457 problem，状态码取其 `@ErrorCode(status)`；上下文没有为它声明状态码时为 `422`。店面的 `limit=0` 答 `400 eshop-catalog.limit-out-of-range`。
-- **转发的答复。** 处理函数放行的 `WowProblemException`，即它调用另一个服务得到的答复，原样带着状态码、错误码与结果传出。
+- **转发的答复。** 处理函数放行的 `WowProblemException`，即它调用另一个服务得到的答复，原样带着状态码、错误码与结果传出。回答的是那个服务前面的网关时，错误码是 `http.<状态码>`，不管网关自己给了什么码。
 
 ## 谁可以调用 {#who-may-call-it}
 

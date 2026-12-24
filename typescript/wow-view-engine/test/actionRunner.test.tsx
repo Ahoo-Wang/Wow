@@ -24,6 +24,7 @@ import {
   CommandRejectedError,
   CommandResultStatus,
   FrameworkErrorCodes,
+  mayHaveCommitted,
   readProblem,
   type RefusedResult,
   Stage,
@@ -484,6 +485,18 @@ describe('an outcome nobody knows', () => {
       'unknown',
     ],
     [
+      'a newer service answered a status of its own',
+      { status: 'deferred' },
+      'shop.later',
+      'unknown',
+    ],
+    [
+      'a newer service rejected it at a stage of its own',
+      { status: REJECTED, hop: { stage: 'sealed' } },
+      'shop.later',
+      'unknown',
+    ],
+    [
       'it was rejected at the door',
       { status: REJECTED, hop: { stage: Stage.ACCEPTED } },
       FrameworkErrorCodes.COMMAND_INVALID,
@@ -526,12 +539,14 @@ describe('an outcome nobody knows', () => {
       );
       // Both ways the Wow client rejects, by the result's status and as is,
       // and each thrown on by a host as the cause of its own.
-      const rejected = [
-        new WowProblemError(problem),
-        result.status === REJECTED
-          ? new CommandRejectedError(result)
-          : new CommandFailedError(result),
-      ];
+      const rejected: Error[] = [new WowProblemError(problem)];
+      if (result.status === REJECTED)
+        rejected.push(new CommandRejectedError(result));
+      if (result.status === FAILED)
+        rejected.push(new CommandFailedError(result));
+      // The engine writes the rule again, importing nothing of the client's.
+      for (const error of rejected)
+        expect(mayHaveCommitted(error)).toBe(outcome === 'unknown');
       for (const error of [
         ...rejected,
         ...rejected.map(cause =>

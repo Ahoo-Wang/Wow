@@ -27,6 +27,7 @@ export const actionsZhCN = {
   'label.action.bulk': '{action} {count} 条',
   'label.action.bulk-able': '{action} {able}/{count} 条',
   'label.action.confirm': '对 {count} 条记录执行「{action}」？',
+  'label.action.confirm-one': '对 1 条记录执行「{action}」？',
   'label.action.confirm-record': '对 {record} 执行「{action}」？',
   'label.action.on-record': '{action}：{record}',
   'label.action.record': '记录 {record}',

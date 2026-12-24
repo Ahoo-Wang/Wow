@@ -1314,7 +1314,9 @@ describe('columnTitle', () => {
       // What 「自动」 writes over a stack: its 「合计」, the chart's own sum
       // of the segments drawn, as the waterfall's closing bar is.
       'label.chart.labels.auto.totals',
+      'label.chart.labels.auto.totals-one',
       'label.chart.labels.auto.totals.lines',
+      'label.chart.labels.auto.totals.lines-one',
       'label.chart.labels.auto.stacks',
       'label.chart.labels.auto.stacks.lines',
     ]);

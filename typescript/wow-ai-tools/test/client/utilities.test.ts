@@ -481,9 +481,13 @@ describe('tools/serviceRegistry helpers', () => {
 
     // Unexpected 304 when nothing is cached throws cleanly
     stubFetch(() => new Response(null, { status: 304 }));
-    await expect(
-      single.getDescriptor('crm', 'snapshot', 'crm', 'customer'),
-    ).rejects.toThrow('304');
+    const customerModel = await single.findModel(
+      'crm',
+      'snapshot',
+      'crm',
+      'customer',
+    );
+    await expect(single.describe('crm', customerModel)).rejects.toThrow('304');
 
     // allowManifestFetch: false skips network calls cleanly
     const { requests: noFetchRequests } = stubFetch(

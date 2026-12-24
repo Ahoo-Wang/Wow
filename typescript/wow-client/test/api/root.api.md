@@ -1039,6 +1039,9 @@ export interface ExtractedWowError {
 export function extractWowError(error: unknown, fallbackMessage?: string): ExtractedWowError;
 
 // @public
+export function failedAfterCommand(error: unknown): boolean;
+
+// @public
 export function fetchManifest(client?: WowClientOptions, options?: RequestOptions): Promise<Manifest>;
 
 // @public
@@ -1480,6 +1483,9 @@ const MAP: unique symbol;
 type MatchFilter = {
     op: typeof FilterOperator.MATCH_ALL | typeof FilterOperator.MATCH_NONE;
 };
+
+// @public
+export function mayHaveCommitted(error: unknown): boolean;
 
 // @public
 type MetadataFilter = MetadataValueFilter | MetadataValuesFilter;
@@ -2101,6 +2107,9 @@ export interface ServiceRouteManifest {
 export function setDefaultWowClientOptions(options?: WowClientDefaults): void;
 
 // @public
+export function settlesCommand(error: unknown): boolean;
+
+// @public
 export function setWowClientOptions(fetcher: Fetcher, options?: WowClientDefaults): void;
 
 // @public
@@ -2597,6 +2606,7 @@ export class WowProblemError extends Error {
     readonly result?: RefusedResult;
     readonly retry: RetryAdvice;
     readonly retryAfterMs?: number;
+    get serviceCode(): string | undefined;
     readonly status: number;
     // (undocumented)
     readonly violations: readonly Violation[];

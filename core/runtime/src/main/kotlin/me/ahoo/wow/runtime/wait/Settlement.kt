@@ -35,8 +35,9 @@ interface CommandRelay {
 }
 
 /**
- * What executing a command reached at once: its [committed] result, at its COMMITTED hop, then the
- * later hops it [reached] without waiting for a subscription. The hops after them are signalled to the wait's origin.
+ * What executing a command reached at once: its [committed] result, at its COMMITTED hop, or at ACCEPTED when its
+ * partition's owner refused a body it does not read, then the later hops it [reached] without waiting for a
+ * subscription. The hops after them are signalled to the wait's origin.
  * [outcome] is the kernel's when this node executed the command; null when another node did and replied, or when the
  * executor did not take it.
  */

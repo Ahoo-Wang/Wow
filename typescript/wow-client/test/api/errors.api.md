@@ -139,6 +139,9 @@ export interface ExtractedWowError {
 export function extractWowError(error: unknown, fallbackMessage?: string): ExtractedWowError;
 
 // @public
+export function failedAfterCommand(error: unknown): boolean;
+
+// @public
 export type FrameworkErrorCode = (typeof FrameworkErrorCodes)[keyof typeof FrameworkErrorCodes];
 
 // @public
@@ -265,6 +268,9 @@ export function isWowProblemError(error: unknown): error is WowProblemError;
 const MAP: unique symbol;
 
 // @public
+export function mayHaveCommitted(error: unknown): boolean;
+
+// @public
 const OR: unique symbol;
 
 // @public
@@ -316,6 +322,9 @@ export type RetryAdvice = 'none' | 'same-request' | 'new-request';
 
 // @public
 export function retryOf(problem: Problem): RetryAdvice;
+
+// @public
+export function settlesCommand(error: unknown): boolean;
 
 // @public
 const Stage: {
@@ -391,6 +400,7 @@ export class WowProblemError extends Error {
     readonly result?: RefusedResult;
     readonly retry: RetryAdvice;
     readonly retryAfterMs?: number;
+    get serviceCode(): string | undefined;
     readonly status: number;
     // (undocumented)
     readonly violations: readonly Violation[];

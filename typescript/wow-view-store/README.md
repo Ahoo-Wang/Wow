@@ -109,7 +109,8 @@ expected revision (`'0'` for one never written) and `clear` removes it.
   that moves it to its new owner.
 - **Errors** are read by the problem's `code`: a `ViewStoreError` carries it
   as `detail.code` (`WowViewStoreErrorCodes` lists the view store's own), and
-  a route the service does not serve (`404` without a code) is `UNSUPPORTED`.
+  a route the service does not serve (`404` without a code of the service's)
+  is `UNSUPPORTED`.
 - **A page's total** is the service's default `BOUNDED` count: the service
   refuses an exact total over HTTP.
 

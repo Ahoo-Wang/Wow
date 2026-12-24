@@ -29,6 +29,7 @@ import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.client.Problems
 import me.ahoo.wow.http.CART_EMPTY
 import me.ahoo.wow.http.CONTEXT
 import me.ahoo.wow.http.TENANT
@@ -51,6 +52,7 @@ import org.springframework.web.server.MissingRequestValueException
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.server.ServerWebInputException
 import reactor.netty.channel.AbortedException
+import java.net.http.HttpHeaders
 import java.util.concurrent.CompletionException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -342,6 +344,16 @@ class FailureProblemsTest {
         )
         authDown.status.assert().isEqualTo(503)
         authDown.code.assert().isEqualTo(FrameworkCodes.AUTH_UNAVAILABLE)
+    }
+
+    @Test
+    fun `a gateway's own code in a peer's answer is passed on as its status, never as a code of Wow's (#10541)`() {
+        // As the client reads it: beside a Wow type or a retry, the caller would take it for this service's decision.
+        val headers = HttpHeaders.of(emptyMap()) { _, _ -> true }
+        val answered = Problems.read(400, headers, """{"code":"Request.Invalid"}""".toByteArray())
+        val body = problems().problemOf(answered.exception("The command"), CONTEXT).body().decodeToString()
+        body.assert().contains(""""code":"http.400"""", "Request.Invalid")
+        body.assert().doesNotContain("urn:wow:error:Request.Invalid", """"code":"Request.Invalid"""")
     }
 
     @Test
