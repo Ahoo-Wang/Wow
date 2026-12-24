@@ -257,8 +257,9 @@ internal class ParkedRetryRun(
     }
 
     /**
-     * Persists a retry or replay that stopped at [stopped], restores its parked state, completes [item], and emits
-     * a live-park notice after state restoration when a replay created a new parking (#8119).
+     * Persists a retry or replay that stopped at [stopped], restores its parked state, completes [item], emits a
+     * live-park notice after state restoration when a replay created a new parking (#8119), and signals [stopped]'s
+     * wait hop with its failure or rejection (#10766).
      */
     private suspend fun finishStopped(
         ref: AggregateRef,

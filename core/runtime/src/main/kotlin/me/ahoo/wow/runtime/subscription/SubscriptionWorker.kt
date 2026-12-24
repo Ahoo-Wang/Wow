@@ -52,8 +52,8 @@ import kotlin.random.Random
  * State touched from several coroutines is guarded by this object's monitor; the sections under it never suspend.
  *
  * When an entry carries a wait context whose next hop is this subscription, whoever handles, passes over, or holds it
- * — live or in a parked retry — signals the waiting node once it is done with ([WaitHops.signal]). A skipped copy of
- * an entry already handled signals nothing, so it never answers with an empty success (#10766). The signal is a side
+ * — live or in a parked retry — signals the waiting node once done ([WaitHops.signal]). A skipped copy not held behind
+ * a park or active retry signals nothing, so it never answers with an empty success (#10766). The signal is a side
  * path: it never fails the entry nor holds the checkpoint.
  *
  * A handler that fails is retried, then parks its aggregate; one that fails with a [HandlingRejectedException], a

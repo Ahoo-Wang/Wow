@@ -359,6 +359,8 @@ class RetriedWaitTest {
 
         failing.set(false)
         runtime.retry(SAGA, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        // The retry itself signals the passed-over entry before the tail is released (#10766).
+        eventually { sent.any { it.waitId == "w-x2" } }
         gate.complete(Unit)
         appender.append("x", transport = waitTransport("w-x3", Hop.handled(SAGA, "shop")))
         eventually { sent.any { it.waitId == "w-x3" } }

@@ -107,7 +107,7 @@ internal class LaneRuns<I, L : AttemptSlot>(
      * Runs [first] and the live entries queued behind it in its [lane] as one batch, for a subscription that
      * [Subscription.coalesces]: the handler gets only the latest entry it does not skip. When it fails, the aggregate
      * is parked from the earliest such entry, since none of them is reflected. Then every entry of the batch
-     * completes and is signalled.
+     * completes, and every non-copy entry is signalled.
      */
     private suspend fun coalesced(first: I, lane: L) {
         val batch = ops.take(first, lane, Int.MAX_VALUE)
@@ -157,7 +157,7 @@ internal class LaneRuns<I, L : AttemptSlot>(
         }
         settled.forEach {
             if (!it.copy) {
-                hops.signal(it.entry, Result.success(HandledEntry.NOTHING), it.skipped && it.parked)
+                hops.signal(it.entry, Result.success(HandledEntry.NOTHING), it.parked)
             }
         }
         failing?.let { ops.handleAlone(it.item, lane) }
