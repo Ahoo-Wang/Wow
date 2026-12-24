@@ -7,7 +7,6 @@
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/ledger/MongoFailureLedger.kt": 820,
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/log/MongoEventLog.kt": 699,
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/log/MongoLogPlaceholders.kt": 630,
-    "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/snapshot/MongoSnapshotStore.kt": 677,
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/timer/MongoTimerStore.kt": 790,
     "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/PostgresEventLogTables.kt": 732,
     "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/PostgresLogGroupAppender.kt": 725,

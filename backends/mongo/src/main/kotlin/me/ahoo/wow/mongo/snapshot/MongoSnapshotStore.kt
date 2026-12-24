@@ -24,34 +24,27 @@ import com.mongodb.client.model.Filters
 import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
-import com.mongodb.client.model.Projections
 import com.mongodb.client.model.ReturnDocument
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
 import com.mongodb.client.model.Updates
-import com.mongodb.connection.ClusterType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoNames
-import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.MongoPoolGauge
-import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.MongoTimeouts
-import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.forEachClosing
 import me.ahoo.wow.mongo.mapClosing
@@ -61,7 +54,6 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
-import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotFill
@@ -73,13 +65,10 @@ import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.HeldStoreCallMarks
 import me.ahoo.wow.spi.store.StoreCallMarks
 import org.bson.BsonDocument
-import org.bson.BsonMaxKey
 import org.bson.BsonMaximumSizeExceededException
-import org.bson.BsonMinKey
 import org.bson.BsonString
 import org.bson.Document
 import org.bson.conversions.Bson
-import tools.jackson.core.JacksonException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 
@@ -223,7 +212,7 @@ class MongoSnapshotStore(
             // Refused: when the stored snapshot is of a higher state revision, the log has moved past it.
             snapshots.updateOne(
                 Filters.and(
-                    keyFilter(snapshot.ref),
+                    MongoSnapshotReads.keyFilter(snapshot.ref),
                     Filters.lt(VERSION, snapshot.version),
                     Filters.gt(STATE_REVISION, snapshot.stateRevision),
                 ),
@@ -359,7 +348,11 @@ class MongoSnapshotStore(
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
         val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo false
         MongoFailures.refusing("the snapshot of ${snapshot.ref}") {
-            upsert(snapshots, Filters.and(keyFilter(snapshot.ref), Filters.lte(VERSION, snapshot.version)), snapshot)
+            upsert(
+                snapshots,
+                Filters.and(MongoSnapshotReads.keyFilter(snapshot.ref), Filters.lte(VERSION, snapshot.version)),
+                snapshot,
+            )
         }
     }
 
@@ -378,7 +371,7 @@ class MongoSnapshotStore(
             val before = snapshots.findOneAndUpdate(
                 guarded,
                 update,
-                FindOneAndUpdateOptions().upsert(upsert).projection(STALE_PROJECTION)
+                FindOneAndUpdateOptions().upsert(upsert).projection(MongoSnapshotReads.STALE_PROJECTION)
                     .returnDocument(ReturnDocument.BEFORE),
             )
             marked = before?.get(STALE_VERSION) as Number?
@@ -398,7 +391,7 @@ class MongoSnapshotStore(
         val stale = Document("\$max", listOf("\$$STALE_VERSION", "\$$VERSION"))
         val snapshots = collectionOf(ref.type.name) ?: return@mongo false
         snapshots.updateOne(
-            keyFilter(ref),
+            MongoSnapshotReads.keyFilter(ref),
             listOf(Document("\$set", Document(STALE_VERSION, stale))),
         ).matchedCount > 0
     }
@@ -414,7 +407,7 @@ class MongoSnapshotStore(
             require(type.context == context) { "$type is not in context $context." }
             val snapshots = collectionOf(type.name) ?: return@mongo null
             snapshots.find(last?.let { Filters.gt(ID, keyOf(it)) } ?: Filters.empty())
-                .projection(PENDING_PROJECTION)
+                .projection(MongoSnapshotReads.PENDING_PROJECTION)
                 .sort(Sorts.ascending(ID))
                 .limit(keys).batchSize(keys).mapClosing {
                     val ref = type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID))
@@ -474,12 +467,13 @@ class MongoSnapshotStore(
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.mongoRead {
         require(ref.type.context == context) { "$ref is not in context $context." }
-        collectionOf(ref.type.name)?.find(loadFilter(ref))?.first()?.let { snapshotOf(ref.type, it) }
+        collectionOf(ref.type.name)?.find(loadFilter(ref))?.first()?.let { MongoSnapshotReads.snapshotOf(ref.type, it) }
     }
 
     /**
-     * The snapshots of [refs] with one `find` a type: `_id` in the batch's keys, each document kept only for a ref asked,
-     * as [load]'s filter checks its tenant and id.
+     * The snapshots of [refs] with one `find` a type: `_id` in the batch's keys, carrying `tenant_id` and `aggregate_id`
+     * on sharded topologies so `mongos` routes to the targeted shards instead of scatter-gathering (#10716), each
+     * document kept only for a ref asked.
      */
     override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
         dispatcher.mongoRead {
@@ -488,77 +482,21 @@ class MongoSnapshotStore(
                 require(type.context == context) { "$type is not in context $context." }
                 val collection = collectionOf(type.name) ?: return@forEach
                 val asked = theirs.toSet()
-                collection.find(Filters.`in`(ID, theirs.map(::keyOf))).forEachClosing { document ->
+                collection.find(loadAllFilter(theirs)).forEachClosing { document ->
                     val ref = type.ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID))
-                    if (ref in asked) snapshotOf(type, document)?.let { found[ref] = it }
+                    if (ref in asked) MongoSnapshotReads.snapshotOf(type, document)?.let { found[ref] = it }
                 }
             }
             found
         }
 
-    /**
-     * The filter of a single-snapshot [load]: `_id` alone on a replica set or standalone server so MongoDB takes its
-     * `_id` fast path instead of `IXSCAN` + `FETCH`, and with `tenant_id` and `aggregate_id` on a sharded cluster so
-     * `mongos` targets one shard (#8930).
-     */
-    internal fun loadFilter(ref: AggregateRef): Bson =
-        if (sharded || isShardedTopology()) keyFilter(ref) else Filters.eq(ID, keyOf(ref))
+    internal fun loadFilter(ref: AggregateRef): Bson = MongoSnapshotReads.loadFilter(ref, sharded, client)
 
-    private fun isShardedTopology(): Boolean {
-        val type = client.clusterDescription.type
-        return type == ClusterType.SHARDED || type == ClusterType.LOAD_BALANCED
-    }
-
-    private fun keyFilter(ref: AggregateRef): Bson = Filters.and(
-        Filters.eq(ID, keyOf(ref)),
-        Filters.eq(TENANT_ID, ref.tenantId),
-        Filters.eq(AGGREGATE_ID, ref.id),
-    )
-
-    /**
-     * The snapshot of [document], or null when its schedules hold a rule or misfire this version of Wow cannot read
-     * (a later version's): warned of once per value and skipped whole so the caller replays from the log instead of
-     * poisoning a batch or overwriting the schedule.
-     */
-    internal fun snapshotOf(type: AggregateType, document: Document): SnapshotRecord? {
-        val schedules = document.get(SCHEDULES, Document::class.java)?.let { stored ->
-            try {
-                stored.keys.associateWith { key ->
-                    val rule = stored.get(key) as? Document ?: run {
-                        unknown.warn(SCHEDULES, "unexpected")
-                        return null
-                    }
-                    MongoRules.of(rule)
-                }
-            } catch (failure: JacksonException) {
-                val (field, value) = MongoRules.unreadableForWarning(failure, SCHEDULES)
-                unknown.warn(field, value)
-                return null
-            }
-        }.orEmpty()
-        return SnapshotRecord(
-            ref = type.ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID)),
-            version = document.getInteger(VERSION),
-            schemaFingerprint = document.getString(SCHEMA_FINGERPRINT),
-            state = ExactBson.json(document.get(STATE, Document::class.java)),
-            scope = Scope(document.getString(OWNER_ID), document.getString(SPACE_ID)),
-            deleted = document.getBoolean(DELETED),
-            firstEventTime = document.getLong(FIRST_EVENT_TIME),
-            lastEventTime = document.getLong(LAST_EVENT_TIME),
-            access = AccessValues.normalized(document.get(ACCESS, Document::class.java)),
-            operator = MongoOperators.of(document.get(OPERATOR, Document::class.java)),
-            firstOperator = MongoOperators.of(document.get(FIRST_OPERATOR, Document::class.java)),
-            schedules = schedules,
-            stateRevision = document.getInteger(STATE_REVISION),
-        )
-    }
+    internal fun loadAllFilter(refs: List<AggregateRef>): Bson = MongoSnapshotReads.loadAllFilter(refs, sharded, client)
 
     internal companion object {
         /** The version of this layout. */
         const val FORMAT = 1
-
-        /** The schedule values of a later version this JVM's snapshot stores read, each warned of once. */
-        internal val unknown = UnknownStoredValues("the snapshots")
 
         /** [catchUpWritesInFlight] with a pool of 64 connections or more, or an unknown one. */
         const val CATCH_UP_WRITES_IN_FLIGHT = 16
@@ -602,12 +540,6 @@ class MongoSnapshotStore(
         /** The `_id` of the snapshot of [tenantId]'s aggregate [aggregateId]. */
         fun keyOf(tenantId: String, aggregateId: String): BsonDocument =
             BsonDocument(KEY_TENANT, BsonString(tenantId)).append(KEY_AGGREGATE, BsonString(aggregateId))
-
-        /** The keys of [tenantId]'s snapshots: one range of `_id`. */
-        fun tenantKeys(tenantId: String): Bson = Filters.and(
-            Filters.gt(ID, BsonDocument(KEY_TENANT, BsonString(tenantId)).append(KEY_AGGREGATE, BsonMinKey())),
-            Filters.lt(ID, BsonDocument(KEY_TENANT, BsonString(tenantId)).append(KEY_AGGREGATE, BsonMaxKey())),
-        )
 
         /**
          * Makes sure of the snapshot collection of [aggregate] in [context]: claims its format record ([MongoFormat]),
@@ -654,18 +586,6 @@ class MongoSnapshotStore(
         private val UNORDERED: BulkWriteOptions = BulkWriteOptions().ordered(false)
 
         private val UPSERT: UpdateOptions = UpdateOptions().upsert(true)
-
-        /** What a rebuild scan reads of each snapshot: its key without the redundant `_id`, and what makes it pending. */
-        private val PENDING_PROJECTION: Bson = Projections.fields(
-            Projections.include(TENANT_ID, AGGREGATE_ID, STATE_REVISION, STALE_VERSION),
-            Projections.excludeId(),
-        )
-
-        /** What a save reads of the document it replaces: the stale mark alone. */
-        private val STALE_PROJECTION: Bson = Projections.fields(
-            Projections.include(STALE_VERSION),
-            Projections.excludeId()
-        )
 
         /** The records of the snapshot collections' claimed state revisions. */
         const val TABLES = "wow_snapshot_table"

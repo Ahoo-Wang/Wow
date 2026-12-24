@@ -149,12 +149,45 @@ class MongoShardingTest {
     fun `a new snapshot collection is sharded by tenant and the aggregate id's hash`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext()
         val store = MongoSnapshotStore(client, MongoLogFixture.DATABASE, context).also { it.createCollection("order") }
-        val namespace = "${MongoLogFixture.DATABASE}.${MongoSnapshotStore.collectionName(context, "order")}"
+        val collectionName = MongoSnapshotStore.collectionName(context, "order")
+        val namespace = "${MongoLogFixture.DATABASE}.$collectionName"
         keyOf(namespace).assert().isEqualTo(Document("tenant_id", 1).append("aggregate_id", "hashed"))
-        val ref = AggregateType(context, "order").ref("tenant", "a")
-        store.save(snapshot(ref, 1)).assert().isTrue()
-        store.save(snapshot(ref, 1)).assert().isFalse()
-        store.load(ref)?.version.assert().isEqualTo(1)
+        val type = AggregateType(context, "order")
+        val refA1 = type.ref("tenant-a", "order-1")
+        val refA2 = type.ref("tenant-a", "order-2")
+        val refZ1 = type.ref("tenant-z", "order-1")
+        store.save(snapshot(refA1, 1)).assert().isTrue()
+        store.save(snapshot(refA1, 1)).assert().isFalse()
+        store.save(snapshot(refA2, 1)).assert().isTrue()
+        store.save(snapshot(refZ1, 1)).assert().isTrue()
+        store.load(refA1)?.version.assert().isEqualTo(1)
+
+        // Split the snapshot collection by tenant and move the upper chunk to the second shard so routing is non-vacuous.
+        val admin = client.getDatabase("admin")
+        val shards = admin.runCommand(Document("listShards", 1))
+            .getList("shards", Document::class.java)
+            .map { it.getString("_id") }
+        val initialShard = chunksOf(namespace).single().getString("shard")
+        val otherShard = shards.first { it != initialShard }
+        admin.runCommand(
+            Document("split", namespace)
+                .append("middle", Document("tenant_id", "tenant-m").append("aggregate_id", 0L)),
+        )
+        admin.runCommand(
+            Document("moveChunk", namespace)
+                .append("find", Document("tenant_id", "tenant-z").append("aggregate_id", 0L))
+                .append("to", otherShard),
+        )
+        chunksOf(namespace).mapTo(HashSet()) { it.getString("shard") }.assert().hasSize(2)
+
+        val collection = client.getDatabase(MongoLogFixture.DATABASE).getCollection(collectionName)
+        val sameShardRefs = listOf(refA1, refA2)
+        // Control: `_id: { $in: [...] }` alone scatter-gathers across both shards.
+        val idOnly = Filters.`in`(MongoSnapshotStore.ID, sameShardRefs.map(MongoSnapshotStore::keyOf))
+        shardsOf(collection.find(idOnly).explain()).assert().hasSize(2)
+        // Fix (#10716): `loadAllFilter` includes shard-key predicates so `mongos` targets only the owning shard.
+        shardsOf(collection.find(store.loadAllFilter(sameShardRefs)).explain()).assert().hasSize(1)
+        store.loadAll(sameShardRefs).keys.assert().containsExactlyInAnyOrder(refA1, refA2)
     }
 
     @Test

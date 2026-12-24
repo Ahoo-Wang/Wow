@@ -57,6 +57,7 @@ import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.mongo.MongoStore
 import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotReads
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
@@ -453,7 +454,7 @@ class MongoSnapshotQueryStorageTest {
         val collection = database.getCollection(storage(type).collection(type.name))
         val admitted = QueryAdmission.Trusted.list(ListQuery(TenantIdFilter("t3"), limit = 10), schema)
         val filter = Filters.and(
-            MongoSnapshotStore.tenantKeys("t3"),
+            MongoSnapshotReads.tenantKeys("t3"),
             MongoMatchCompiler.compile(admitted.query.filter, admitted)
         )
         val found = collection.find(filter).sort(Sorts.ascending("_id")).limit(10)
