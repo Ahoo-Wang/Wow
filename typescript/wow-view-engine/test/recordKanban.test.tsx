@@ -20,7 +20,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
@@ -29,10 +29,12 @@ import {
   type RecordViewConfig,
   type ViewInstance,
 } from '../src/index.js';
+import type { RecordKanbanController } from '../src/react/index.js';
 import { memorySource } from '../src/testing/index.js';
 import {
   DataWorkbench,
   EmbeddedView,
+  RecordKanban,
   type RecordViewOptions,
 } from '../src/ui/index.js';
 import {
@@ -50,7 +52,7 @@ import {
   manyStagesDefinition,
   manyStagesKanban,
 } from './fixtures/kanban.js';
-import { settle } from './fixtures/ui.js';
+import { recordTableController, settle } from './fixtures/ui.js';
 import { addConditions, editorToggle } from './fixtures/workbench.js';
 import { AggregationFunction, FilterOperator } from '@ahoo-wang/wow-client/dsl';
 
@@ -522,5 +524,56 @@ describe('a kanban outside the workbench', () => {
       container.querySelector('[data-slot="record-pagination"]'),
     ).toBeNull();
     runtime.dispose();
+  });
+
+  it('asks for a condition when the source requires one, and stays blank without filterRequired', () => {
+    const emptyKanban: RecordKanbanController = {
+      lanes: [],
+      folded: false,
+      loadingLane: null,
+      loadLane: () => {},
+      spec: { lane: 'stage' },
+      setKanban: () => {},
+      laneFields: [],
+      laneOptions: [],
+      maxLanes: 12,
+    };
+    const onEmptyAction = vi.fn();
+    const { rerender } = render(
+      <ViewSurface>
+        <RecordKanban
+          table={recordTableController({
+            rows: [],
+            hasResult: false,
+            status: 'idle',
+            filterRequired: true,
+          })}
+          kanban={emptyKanban}
+          emptyWayOut="add"
+          onEmptyAction={onEmptyAction}
+        />
+      </ViewSurface>,
+    );
+    expect(screen.getByText('Add a condition first')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a condition' }));
+    expect(onEmptyAction).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ViewSurface>
+        <RecordKanban
+          table={recordTableController({
+            rows: [],
+            hasResult: false,
+            status: 'idle',
+            filterRequired: false,
+          })}
+          kanban={emptyKanban}
+          emptyWayOut="add"
+          onEmptyAction={onEmptyAction}
+        />
+      </ViewSurface>,
+    );
+    expect(document.querySelector('[data-slot="record-empty"]')).toBeNull();
+    expect(document.querySelector('[data-slot="record-kanban"]')).toBeNull();
   });
 });

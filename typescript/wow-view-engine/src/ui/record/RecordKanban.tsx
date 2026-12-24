@@ -22,7 +22,7 @@ import { Button } from '../components/button.js';
 import { Skeleton } from '../components/skeleton.js';
 import { Spinner } from '../components/spinner.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
-import { EmptyResult, emptyWords } from './EmptyResult.js';
+import { EmptyResult, FilterRequiredEmpty, emptyWords } from './EmptyResult.js';
 import type { EmptyWayOut } from './emptyWayOut.js';
 import { useOpenRows } from './openRows.js';
 import { RecordCard } from './RecordCard.js';
@@ -148,7 +148,13 @@ export function RecordKanban({
     table.status === 'loading',
   );
   const lanes = withDroppedCard(kanban.lanes, held);
-  if (!table.hasResult && table.status !== 'loading') return null;
+  if (!table.hasResult && table.status !== 'loading')
+    return table.filterRequired ? (
+      <FilterRequiredEmpty
+        emptyWayOut={emptyWayOut}
+        onEmptyAction={onEmptyAction}
+      />
+    ) : null;
   // The lanes it will draw, already: the draft says which they are, so the
   // answer lands in the shape that is waiting for it rather than in a grid.
   // Also draw the skeleton when switching from a table or card answer that
