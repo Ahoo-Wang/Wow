@@ -544,3 +544,44 @@ test('configuration key ordering is deterministic under non-English locales such
     ],
   );
 });
+
+test('markedDeclarations reads declarations and enum entries on the same line as their marker (#9984)', () => {
+  const source = `package me.ahoo.wow.inline
+
+@WowSpi interface InlineSpi
+interface UnmarkedAfterInterface
+
+@WowSpi val inlineVal: Int = 0
+val unmarkedVal: Int = 1
+
+class InlineNotice(
+    @property:WowSpi val entry: Entry,
+    val plain: Long,
+)
+
+@WowSpi @InternalWowApi fun inlineBoth() = Unit
+fun unmarkedAfterBoth() = Unit
+
+@InternalWowApi class InlineSecret {
+    @WowSpi fun inner() = Unit
+}
+class PublicAfterSecret {
+    @WowSpi fun visible() = Unit
+}
+
+enum class InlineEnum {
+    @WowSpi FIRST,
+    SECOND,
+}
+
+@OptIn(WowSpi::class) @WowSpi fun optInAndMarked() = Unit
+`;
+  assert.deepEqual(markedDeclarations(source, 'WowSpi'), [
+    { name: 'me.ahoo.wow.inline.InlineSpi', kind: 'interface' },
+    { name: 'me.ahoo.wow.inline.inlineVal', kind: 'val' },
+    { name: 'me.ahoo.wow.inline.InlineNotice.entry', kind: 'val' },
+    { name: 'me.ahoo.wow.inline.PublicAfterSecret.visible', kind: 'fun' },
+    { name: 'me.ahoo.wow.inline.InlineEnum.FIRST', kind: 'enum entry' },
+    { name: 'me.ahoo.wow.inline.optInAndMarked', kind: 'fun' },
+  ]);
+});

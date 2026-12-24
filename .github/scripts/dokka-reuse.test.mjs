@@ -261,6 +261,29 @@ test('planDokka reuses previous Dokka artifact on docs-only push and rebuilds on
   });
   assert.equal(apiError.rebuild, true);
   assert.match(apiError.reason, /503/);
+
+  // Failing git diff -> fail closed to rebuild instead of crashing (#9984).
+  const diffError = await planDokka({
+    ...baseDeps,
+    diffFiles: () => {
+      throw new Error('fatal: bad object');
+    },
+  });
+  assert.equal(diffError.rebuild, true);
+  assert.equal(diffError.runId, '');
+  assert.match(diffError.reason, /bad object/);
+
+  // Failing ancestry check -> fail closed to rebuild (#9984).
+  const ancestorError = await planDokka({
+    ...baseDeps,
+    isAncestor: () => {
+      throw new Error('fatal: not a git repository');
+    },
+    diffFiles: () => [],
+  });
+  assert.equal(ancestorError.rebuild, true);
+  assert.equal(ancestorError.runId, '');
+  assert.match(ancestorError.reason, /not a git repository/);
 });
 
 test('formatGithubOutputs strips newlines and emits all four outputs', () => {
