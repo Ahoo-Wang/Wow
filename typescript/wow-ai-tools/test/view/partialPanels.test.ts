@@ -24,6 +24,7 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   ComparisonOperator,
+  FilterOperator,
   HavingExpressionType,
 } from '@ahoo-wang/wow-client/dsl';
 import {
@@ -439,7 +440,7 @@ describe('an analysis panel', () => {
       answers(MONTHS.slice(0, 1)),
     );
     expect(summary).toMatchObject({ truncated: false, atLimit: null });
-    for (const mark of ['narrowed', 'approximate', 'unfinished'])
+    for (const mark of ['narrowed', 'approximate', 'unfinished', 'cutPeriods'])
       expect(summary).not.toHaveProperty(mark);
   });
 
@@ -459,6 +460,54 @@ describe('an analysis panel', () => {
     const seen = await panelOf(byMonth('born'), answers(MONTHS));
     expect(seen.summary).toMatchObject({ rowCount: 2, truncated: false });
     expect(JSON.stringify(seen)).not.toContain('2026-0');
+  });
+
+  it('names a cut month in result.columns and panel summary, and never for a withheld date (#10310)', async () => {
+    const july = Date.UTC(2026, 6, 1);
+    const fromMidJuly = {
+      filter: {
+        op: 'and' as const,
+        children: [
+          {
+            field: 'createdAt',
+            operator: FilterOperator.GTE,
+            value: { type: 'absolute' as const, from: '2026-07-19' },
+          },
+        ],
+      },
+    };
+    const rows = [{ month: july, orders: 40 }, ...MONTHS];
+    const { summary, detail } = await panelOf(
+      byMonth('createdAt', fromMidJuly),
+      answers(rows),
+    );
+    expect(summary.cutPeriods).toEqual({ month: [july] });
+    expect((detail.result as ToolJsonObject).columns).toMatchObject([
+      { alias: 'month', unfinished: SEPTEMBER, cutPeriods: [july] },
+      { alias: 'orders' },
+    ]);
+
+    const withheld = await panelOf(
+      byMonth('born', {
+        filter: {
+          op: 'and',
+          children: [
+            {
+              field: 'born',
+              operator: FilterOperator.GTE,
+              value: { type: 'absolute', from: '2026-07-19' },
+            },
+          ],
+        },
+      }),
+      answers(rows),
+    );
+    expect(withheld.summary).not.toHaveProperty('cutPeriods');
+    expect(
+      (
+        (withheld.detail.result as ToolJsonObject).columns as ToolJsonObject[]
+      )[0],
+    ).not.toHaveProperty('cutPeriods');
   });
 
   it.each(['none', 'dates', 'a withheld warehouse'] as const)(

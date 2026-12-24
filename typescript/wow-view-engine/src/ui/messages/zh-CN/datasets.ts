@@ -53,6 +53,15 @@ export const datasetsZhCN = {
   'label.dataset.none': '还没有数据集',
   'label.dataset.none-hint': '目录提供数据集之后，它就出现在这里。',
   'label.dataset.missing': '这里可能少了数据集：{services} 没有给出清单。',
+  'label.dataset.resolved-with-missing':
+    '打开这个数据集时，{services} 没有给出清单；当前显示的可能是其他服务的同名数据集。',
+  'label.dataset.missing-datasets': '部分数据集未能读取：{datasets}。',
+  'label.dataset.missing-catalogs':
+    '有 {count} 个数据集目录未能读取，部分数据集可能未显示。',
+  'label.dataset.missing-catalogs-one':
+    '有 1 个数据集目录未能读取，部分数据集可能未显示。',
+  'label.dataset.missing-wordings':
+    '未能读取自定义数据集文案，当前显示默认或此前读取的名称。',
   'label.dataset.loading': '正在读取数据集…',
   'label.dataset.refresh': '重新读取数据集',
   'label.dataset.view.overview': '趋势概览',

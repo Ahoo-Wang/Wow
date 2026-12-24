@@ -20,6 +20,8 @@ import type {
 } from '../../runtime/index.js';
 import { lookedOnly, untouchedSince } from '../../runtime/navigation.js';
 import { instanceAbilities, mayCreate } from '../../runtime/permissions.js';
+import type { ViewPermissions } from '../../store/ViewStore.js';
+import { useBoundedPermissions } from '../rolePresetContext.js';
 import type { SaveCommands } from '../useSaveCommands.js';
 import { useViewRuntime } from '../useViewRuntime.js';
 import { blocksNewIntent } from '../writes.js';
@@ -67,7 +69,7 @@ function heldCostly(view: HeldView): boolean {
 
 /** Whether the view opened by id has edits worth asking about or an unknown write. */
 function byIdCostly(
-  engine: ViewEngine,
+  permissionsOf: (definitionId: string) => ViewPermissions,
   runtime: AnyViewRuntime | null,
   state: ViewRuntimeState<ViewConfig> | null,
   handedDraft: ViewConfig | null,
@@ -75,7 +77,7 @@ function byIdCostly(
   if (!runtime || !state) return false;
   if (blocksNewIntent(state.write)) return true;
   if (!state.dirty || untouchedSince(state.draft, handedDraft)) return false;
-  const permissions = engine.permissions(runtime.definition.id);
+  const permissions = permissionsOf(runtime.definition.id);
   const canSave = state.saved
     ? instanceAbilities(state.saved, permissions).save === true
     : mayCreate(permissions, state.scope);
@@ -118,6 +120,7 @@ export function useWorkbenchLeave({
   sent,
   guardUnload,
 }: WorkbenchLeaveInput): WorkbenchLeave {
+  const permissionsOf = useBoundedPermissions(engine);
   const byIdState = useViewRuntime(byIdRuntime);
   const underHeld = useMemo(() => heldChain(held?.from ?? null), [held]);
   const underRuntimes = useMemo(
@@ -143,14 +146,14 @@ export function useWorkbenchLeave({
   const topBlocking = held
     ? state !== null &&
       (!sameJson(state.draft, held.draft) || blocksNewIntent(state.write))
-    : byIdCostly(engine, byIdRuntime, byIdState, handedDraft);
+    : byIdCostly(permissionsOf, byIdRuntime, byIdState, handedDraft);
 
   // Views underneath `held`: every ancestor held view plus the by-id origin.
   const underneathBlocking =
     held !== null &&
     (underHeld.some(heldCostly) ||
       (idOrigin !== null &&
-        byIdCostly(engine, idOrigin, byIdState, handedDraft)));
+        byIdCostly(permissionsOf, idOrigin, byIdState, handedDraft)));
 
   const blocking = topBlocking || underneathBlocking;
   const abandonAll = useCallback(

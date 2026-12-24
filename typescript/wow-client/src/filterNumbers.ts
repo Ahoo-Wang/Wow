@@ -13,8 +13,12 @@
 
 import type { FilterOperator } from './dsl/filter/operator.js';
 import type { TextNumbers } from './exactJson.js';
-import { isJsonNumber } from './jsonNumber.js';
 import { marksNumberAt } from './numberPaths.js';
+import {
+  exactOperand,
+  indexedNumbers,
+  recordNumbers,
+} from './recordNumbers.js';
 
 /** The operators whose one operand is `value`. */
 export const ONE_OPERAND: ReadonlySet<string> = new Set<FilterOperator>([
@@ -46,21 +50,6 @@ export const ELEMENT_MATCH: FilterOperator = 'element-match';
 /** The operator whose operands are `lowerBound` and `upperBound`. */
 export const BETWEEN: FilterOperator = 'between';
 
-/** An operand that goes on the wire as the number it spells. */
-function exact(operand: unknown): boolean {
-  return typeof operand === 'string' && isJsonNumber(operand);
-}
-
-/** `marks` of the members named, those that are given. */
-function members(
-  entries: readonly (readonly [string, TextNumbers | undefined])[],
-): TextNumbers | undefined {
-  const marked = entries.filter(
-    (entry): entry is readonly [string, TextNumbers] => entry[1] !== undefined,
-  );
-  return marked.length === 0 ? undefined : Object.fromEntries(marked);
-}
-
 /**
  * The marks of a query's filter that write its operands as exact numbers
  * (internal, #7320): an operand of a comparison (`value`, each of
@@ -87,40 +76,32 @@ export function filterNumbers(
   const expression = filter as Record<string, unknown>;
   const { op, field } = expression;
   if (typeof op !== 'string') return undefined;
-  if (LOGICAL.has(op) && Array.isArray(expression.operands)) {
-    const operands = members(
-      expression.operands.map(
-        (operand, index) =>
-          [String(index), filterNumbers(operand, records, prefix)] as const,
+  if (LOGICAL.has(op))
+    return recordNumbers({
+      operands: indexedNumbers(expression.operands, operand =>
+        filterNumbers(operand, records, prefix),
       ),
-    );
-    return operands === undefined ? undefined : { operands };
-  }
+    });
   if (typeof field !== 'string') return undefined;
-  if (op === ELEMENT_MATCH) {
-    const predicate = filterNumbers(
-      expression.predicate,
-      records,
-      `${prefix}${field}.`,
-    );
-    return predicate === undefined ? undefined : { predicate };
-  }
+  if (op === ELEMENT_MATCH)
+    return recordNumbers({
+      predicate: filterNumbers(
+        expression.predicate,
+        records,
+        `${prefix}${field}.`,
+      ),
+    });
   if (!marksNumberAt(records, `${prefix}${field}`)) return undefined;
   if (ONE_OPERAND.has(op))
-    return exact(expression.value) ? { value: true } : undefined;
-  if (OPERAND_LIST.has(op) && Array.isArray(expression.values)) {
-    const values = members(
-      expression.values.map(
-        (operand, index) =>
-          [String(index), exact(operand) ? true : undefined] as const,
-      ),
-    );
-    return values === undefined ? undefined : { values };
-  }
+    return recordNumbers({ value: exactOperand(expression.value) });
+  if (OPERAND_LIST.has(op))
+    return recordNumbers({
+      values: indexedNumbers(expression.values, exactOperand),
+    });
   if (op === BETWEEN)
-    return members([
-      ['lowerBound', exact(expression.lowerBound) ? true : undefined],
-      ['upperBound', exact(expression.upperBound) ? true : undefined],
-    ]);
+    return recordNumbers({
+      lowerBound: exactOperand(expression.lowerBound),
+      upperBound: exactOperand(expression.upperBound),
+    });
   return undefined;
 }

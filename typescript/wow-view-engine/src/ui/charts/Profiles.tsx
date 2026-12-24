@@ -48,6 +48,7 @@ export function Profiles({
   name,
   onPick,
   highlight,
+  periodNotes,
 }: FamilyProps<RadarData | ParallelData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -114,6 +115,7 @@ export function Profiles({
           }),
         ]
       : []),
+    ...(periodNotes ?? []),
   ];
   // What was left out is said above the plot, and the key goes with it
   // there; without such a note the key stands where the spec puts it.

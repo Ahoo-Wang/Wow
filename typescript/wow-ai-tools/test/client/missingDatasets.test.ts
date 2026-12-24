@@ -151,3 +151,188 @@ describe('a dataset listing that misses an upstream', () => {
     expect(listings()).toEqual([null, '"whole"', '"whole"']);
   });
 });
+
+describe('a dataset resolved from a listing that misses an upstream (#10822)', () => {
+  const ORDERING_ORDERS = {
+    name: 'shop.orders',
+    context: 'shop',
+    dataset: 'orders',
+    path: '/api/datasets/ordering/wow/dataset/shop/orders/query',
+  };
+  const CATALOG_ORDERS = {
+    name: 'shop.orders',
+    context: 'shop',
+    dataset: 'orders',
+    path: '/api/datasets/catalog/wow/dataset/shop/orders/query',
+  };
+  const PARTIAL_SAME_NAME: DatasetList = {
+    datasets: [CATALOG_ORDERS],
+    missing: ['ordering'],
+  };
+  const WHOLE_SAME_NAME: DatasetList = {
+    datasets: [ORDERING_ORDERS, CATALOG_ORDERS],
+  };
+
+  for (const { what, read } of DATASET_READS) {
+    it(`${what} warns about missing upstreams when resolving a listed dataset, and stops once the listing is whole`, async () => {
+      const { answers } = bff(PARTIAL_SAME_NAME);
+      const tools = toolsOf(services());
+      const target = { kind: 'dataset', context: 'shop', name: 'orders' };
+
+      const whileDown = result(await read(tools, target));
+      expect(whileDown).toMatchObject({ ok: true });
+      expect(whileDown.warnings).toEqual([
+        expect.stringContaining('"ordering"'),
+      ]);
+
+      answers.listing = WHOLE_SAME_NAME;
+      const recovered = result(await read(tools, target));
+      expect(recovered).toMatchObject({ ok: true });
+      expect(recovered).not.toHaveProperty('warnings');
+    });
+  }
+
+  it('carries missingUpstreams on findModel and does not cache the fallback descriptor across upstream recovery', async () => {
+    let down = true;
+    const described: string[] = [];
+    stubFetch(request => {
+      const path = request.url.replace(BASE_URL, '');
+      if (path === '/wow/dataset') {
+        return jsonResponse(down ? PARTIAL_SAME_NAME : WHOLE_SAME_NAME);
+      }
+      described.push(
+        `${request.method} ${path} ${request.headers.get('If-None-Match') ?? 'none'}`,
+      );
+      if (path === CATALOG_ORDERS.path) {
+        return new Response(
+          JSON.stringify({ ...TEST_DESCRIPTOR, version: 'same-etag' }),
+          {
+            headers: {
+              'Content-Type': 'application/json',
+              ETag: '"same-etag"',
+            },
+          },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          ...TEST_DESCRIPTOR,
+          version: 'same-etag',
+          fields: [
+            ...TEST_DESCRIPTOR.fields,
+            {
+              path: 'orderingOnly',
+              types: ['string'],
+              kind: 'scalar',
+              aliases: [],
+            },
+          ],
+        }),
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            ETag: '"same-etag"',
+          },
+        },
+      );
+    });
+
+    const registry = new ServiceRegistry(services());
+    const partialModel = await registry.findModel(
+      'crm',
+      'dataset',
+      'shop',
+      'orders',
+    );
+    expect(partialModel.entry?.path).toBe(CATALOG_ORDERS.path);
+    expect(partialModel.missingUpstreams).toEqual(['ordering']);
+    const fallbackDesc = await registry.describe('crm', partialModel);
+    expect(fallbackDesc.fields.some(f => f.path === 'orderingOnly')).toBe(
+      false,
+    );
+
+    down = false;
+    const wholeModel = await registry.findModel(
+      'crm',
+      'dataset',
+      'shop',
+      'orders',
+    );
+    expect(wholeModel.entry?.path).toBe(ORDERING_ORDERS.path);
+    expect(wholeModel.missingUpstreams).toBeUndefined();
+    const realDesc = await registry.describe('crm', wholeModel);
+    expect(realDesc.fields.some(f => f.path === 'orderingOnly')).toBe(true);
+    // Ordering's describe must not reuse catalog's ETag.
+    expect(described[1]).toBe(`GET ${ORDERING_ORDERS.path} none`);
+  });
+
+  it('keeps the missing-upstream warning even when querying the fallback dataset fails', async () => {
+    stubFetch(request => {
+      const path = request.url.replace(BASE_URL, '');
+      if (path === '/wow/dataset') return jsonResponse(PARTIAL_SAME_NAME);
+      if (request.method === 'GET') return jsonResponse(TEST_DESCRIPTOR);
+      return new Response(JSON.stringify({ title: 'boom', status: 500 }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/problem+json' },
+      });
+    });
+
+    const tools = toolsOf(services());
+    const failed = result(
+      await tools.query.execute(
+        {
+          target: { kind: 'dataset', context: 'shop', name: 'orders' },
+          mode: 'list',
+        },
+        { signal },
+      ),
+    );
+    expect(failed).toMatchObject({ ok: false });
+    expect(failed.warnings).toEqual([expect.stringContaining('"ordering"')]);
+  });
+
+  it('keeps the missing-upstream warning on post-findModel validation_failed answers in wow_query and wow_aggregate', async () => {
+    bff(PARTIAL_SAME_NAME);
+    const tools = toolsOf(services());
+    const target = { kind: 'dataset', context: 'shop', name: 'orders' };
+
+    const badQuery = result(
+      await tools.query.execute(
+        {
+          target,
+          mode: 'list',
+          filter: {
+            field: 'orderingOnlyField',
+            operator: 'eq',
+            value: 'x',
+          },
+        },
+        { signal },
+      ),
+    );
+    expect(badQuery).toMatchObject({ ok: false, code: 'validation_failed' });
+    expect(badQuery.warnings).toEqual([expect.stringContaining('"ordering"')]);
+
+    const badAggregate = result(
+      await tools.aggregate.execute(
+        {
+          target,
+          filter: {
+            field: 'orderingOnlyField',
+            operator: 'eq',
+            value: 'x',
+          },
+          metrics: [{ type: 'count', alias: 'total' }],
+        },
+        { signal },
+      ),
+    );
+    expect(badAggregate).toMatchObject({
+      ok: false,
+      code: 'validation_failed',
+    });
+    expect(badAggregate.warnings).toEqual([
+      expect.stringContaining('"ordering"'),
+    ]);
+  });
+});

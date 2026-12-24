@@ -66,6 +66,7 @@ export function buildTextResolver(
 const RUNNER_WORDS: TextWords = {
   'label.action.timed-out': 'No answer in time',
   'label.action.abandoned': 'Stopped before it was answered',
+  'view.write.unavailable': 'The server could not be reached.',
 };
 
 /** Resolves marked `Text` (`\uE000...\uE001`) tokens in `value` into plain human-readable text. */

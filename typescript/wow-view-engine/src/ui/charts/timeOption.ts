@@ -17,7 +17,11 @@ import {
   hasNegativeThemeRiver,
   isThemeRiverPartial,
 } from '../../analysis/chartCurrencies.js';
-import type { CalendarData, ThemeRiverData } from '../../analysis/index.js';
+import type {
+  AnalysisColumnView,
+  CalendarData,
+  ThemeRiverData,
+} from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import type { ColumnTitle, SeriesName, ToneOf, ValueLabel } from './family.js';
 import { FADED_OPACITY } from './highlight.js';
@@ -59,19 +63,33 @@ interface TimeContext {
    * (second review R2-P1-7).
    */
   ongoing?: (period: string) => string;
+  /** A period the question's dates cut short (#10310): 「2026年7月（只含一段）」. */
+  cut?: (period: string) => string;
+  /** A period both cut and under way (#10310): 「2026年9月（只含一段，进行中）」. */
+  cutOngoing?: (period: string) => string;
+  columns?: readonly AnalysisColumnView[];
 }
 
-/** A time as the chart names it, marked when it is the period under way. */
+/** A time as the chart names it, marked when cut short and/or under way. */
 function timeName(
-  context: Pick<TimeContext, 'label' | 'ongoing'>,
+  context: Pick<
+    TimeContext,
+    'label' | 'ongoing' | 'cut' | 'cutOngoing' | 'columns'
+  >,
   alias: string | undefined,
   at: unknown,
   unfinished: { at: unknown } | undefined,
 ): string {
   const name = context.label(alias, at);
-  return context.ongoing && unfinished !== undefined && unfinished.at === at
-    ? context.ongoing(name)
-    : name;
+  const isOngoing = unfinished !== undefined && unfinished.at === at;
+  const isCut =
+    context.columns
+      ?.find(col => col.alias === alias)
+      ?.cutPeriods?.includes(at) === true;
+  if (isOngoing && isCut && context.cutOngoing) return context.cutOngoing(name);
+  if (isOngoing && context.ongoing) return context.ongoing(name);
+  if (isCut && context.cut) return context.cut(name);
+  return name;
 }
 
 /** How strong the palest day is against the ground, as a heatmap's cell. */

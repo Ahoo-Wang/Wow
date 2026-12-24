@@ -44,7 +44,10 @@ import { StartingWords, useViewMessages } from './kit/MessagesProvider.js';
 import { useEngine } from '../react/engineContext.js';
 import { InReachContext, workbenchReach } from './workbench/engineInReach.js';
 import { surfaceViews } from './workbench/surfaceViews.js';
-import { useRoutedNavigate } from './workbench/ViewEngineProvider.js';
+import {
+  useHostRolePreset,
+  useRoutedNavigate,
+} from './workbench/ViewEngineProvider.js';
 import {
   boardKey,
   useAddressedBoard,
@@ -276,6 +279,7 @@ function DashboardWorkbenchBody({
 }: DashboardWorkbenchProps) {
   const engine = useEngine(given);
   const onNavigate = useRoutedNavigate(route);
+  const hostRolePreset = useHostRolePreset();
   const messages = useViewMessages(wording, locale);
   // The host's tab and filters, asked as a board opens: of the board its
   // `instanceId` names, or — left uncontrolled — of the first board opened.
@@ -329,8 +333,8 @@ function DashboardWorkbenchBody({
   // board, so a system board (read-only, D4) offers 「另存为」 and nothing
   // else. The state is the runtime's, so this opening's — another view
   // opens read — and the board's timer waits on it (D26 Q39).
-  const editing = board !== null && dashboard.building;
   const canEdit = board !== null && workbench.commands.can.save;
+  const editing = canEdit && dashboard.building;
   useDashboardWorkbenchToolRegistration({
     engine,
     definitionId,
@@ -421,7 +425,7 @@ function DashboardWorkbenchBody({
       headerBelow={headerBelow}
       expandable={expandable}
       landmark={landmark}
-      manage={featuresOf(features).manage}
+      manage={hostRolePreset === 'viewer' ? false : featuresOf(features).manage}
       build={editButton}
       commitElsewhere={editing}
       onRenderFailure={onRenderFailure}

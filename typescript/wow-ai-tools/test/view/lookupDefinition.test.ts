@@ -102,11 +102,12 @@ function makeCrmPerformanceDef(): DataViewDefinition {
 }
 
 function makeMemberOptionSource(): OptionSource {
+  // Include extra runtime properties to verify remote_options strips them (#10472).
   const members = [
     { value: 'm1', label: 'Alice Chen', group: 'East', disabled: false },
     { value: 'm2', label: 'Bob Li', group: 'West', disabled: false },
     { value: 'm3', label: 'Carol Wu', group: 'North', disabled: true },
-  ];
+  ] as unknown as Array<{ value: string; label: string }>;
   return {
     search: ({ query }) =>
       Promise.resolve({
@@ -289,9 +290,7 @@ describe('field_lookup_values definitionId support and dashboard not_found hints
       callCtx(),
     )) as ToolJsonObject;
     expect(page2.ok).toBe(true);
-    expect(page2.items).toEqual([
-      { value: 'm3', label: 'Carol Wu', group: 'North', disabled: true },
-    ]);
+    expect(page2.items).toEqual([{ value: 'm3', label: 'Carol Wu' }]);
     expect(page2.nextCursor).toBeNull();
 
     // 5. Static options lookup via auto and remote_options modes

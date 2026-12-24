@@ -265,6 +265,9 @@ export function isProblem(value: unknown): value is Problem;
 export function isWowProblemError(error: unknown): error is WowProblemError;
 
 // @public
+export function isWowRequestError(error: unknown): error is WowRequestError;
+
+// @public
 const MAP: unique symbol;
 
 // @public
@@ -404,6 +407,12 @@ export class WowProblemError extends Error {
     readonly status: number;
     // (undocumented)
     readonly violations: readonly Violation[];
+}
+
+// @public
+export class WowRequestError extends TypeError {
+    // (undocumented)
+    readonly name = "WowRequestError";
 }
 
 // (No @packageDocumentation comment for this package)

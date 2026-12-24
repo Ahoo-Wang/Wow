@@ -384,6 +384,7 @@ export function MetricCard({
   column,
   name,
   filled,
+  periodNotes,
 }: FamilyProps<MetricCardData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -557,6 +558,16 @@ export function MetricCard({
           })}
         </span>
       )}
+      {periodNotes?.map(note => (
+        <span
+          key={note}
+          data-slot="metric-period-note"
+          role="note"
+          className="fve:text-muted-foreground fve:text-xs"
+        >
+          {note}
+        </span>
+      ))}
       {data.target !== undefined && aimed !== undefined && (
         <TargetBar
           value={aimed}

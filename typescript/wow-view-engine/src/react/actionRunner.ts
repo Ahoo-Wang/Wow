@@ -238,8 +238,16 @@ export function useActionRunner(
   const stopping = useRef(false);
   const abandon = useRef<(() => void) | null>(null);
   const alive = useRef(true);
+  // A command that finished while the surface was hidden (React `<Activity>`)
+  // waits here until the effect runs again; a true unmount never drains it.
+  const settledFinish = useRef<(() => void) | null>(null);
   useEffect(() => {
     alive.current = true;
+    const pending = settledFinish.current;
+    if (pending) {
+      settledFinish.current = null;
+      pending();
+    }
     return () => {
       alive.current = false;
       // The host that asked is gone, and with it the line that said how far
@@ -255,6 +263,7 @@ export function useActionRunner(
       // it — would have nobody to show it or stop it: nothing is started.
       if (!alive.current) return;
       if (busy.current || selection.keys.length === 0) return;
+      settledFinish.current = null;
       const keys = [...selection.keys];
       const succeeded: RecordKey[] = [];
       const failed: BulkFailure[] = [];
@@ -305,13 +314,7 @@ export function useActionRunner(
           report();
         }
       };
-      const finish = () => {
-        // Settled whatever came of the rest: the surface is free again.
-        busy.current = false;
-        abandon.current = null;
-        // The host may have gone while the command ran: the records under
-        // way took it, and the report simply has nobody to reach.
-        if (!alive.current) return;
+      const applyFinish = () => {
         const settled = new Set<RecordKey>([
           ...succeeded,
           ...[...failed, ...refused, ...unknown].map(each => each.key),
@@ -343,6 +346,19 @@ export function useActionRunner(
         } finally {
           selection.refresh();
         }
+      };
+      const finish = () => {
+        // Settled whatever came of the rest: the surface is free again.
+        busy.current = false;
+        abandon.current = null;
+        // The host may have gone — or been hidden under React `<Activity>` —
+        // while the command ran: the records under way took it, and the report
+        // waits until the effect runs again (never on a true unmount).
+        if (!alive.current) {
+          settledFinish.current = applyFinish;
+          return;
+        }
+        applyFinish();
       };
       setOutcome(null);
       setRecords(keys);

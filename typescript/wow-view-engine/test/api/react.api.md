@@ -182,6 +182,7 @@ interface AnalysisColumnView {
     cell?: string;
     condition?: MetricCondition;
     currency?: ColumnCurrency;
+    cutPeriods?: readonly unknown[];
     datePart?: AggregationDatePartName;
     dateUnit?: AggregationDateUnitName;
     dense?: true;
@@ -1412,12 +1413,25 @@ interface DatasetFieldSpec extends FieldSpec {
 }
 
 // @public
-interface DatasetMissing {
-    catalog: number;
-    // (undocumented)
+type DatasetMissing = {
     kind: 'upstream';
+    catalog: number;
     upstream: string;
-}
+} | {
+    kind: 'dataset';
+    catalog: number;
+    id: string;
+    entry: DatasetDirectoryEntry;
+    reason: unknown;
+} | {
+    kind: 'catalog';
+    catalog: number;
+    reason: unknown;
+} | {
+    kind: 'wordings';
+    catalog: number;
+    reason: unknown;
+};
 
 // @public
 type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
@@ -1728,6 +1742,7 @@ type EpochTimeUnit = `${typeof TimeUnit.MILLISECONDS | typeof TimeUnit.SECONDS}`
 // @public
 interface ExportedRows {
     capped: boolean;
+    changed?: boolean;
     // (undocumented)
     rows: RecordData[];
     total?: number;
@@ -1790,6 +1805,7 @@ interface FieldDefinition {
     kind: FieldKindId;
     // (undocumented)
     label: string;
+    list?: boolean;
     name: string;
     numberFormat?: NumberFormat;
     numeric?: FieldNumeric;
@@ -1914,10 +1930,6 @@ type FieldNumeric = DecimalNumeric | FixedMoneyNumeric | RowMoneyNumeric;
 
 // @public
 interface FieldOption {
-    // (undocumented)
-    disabled?: boolean;
-    // (undocumented)
-    group?: string;
     // (undocumented)
     label: string;
     tone?: FieldTone;
@@ -3401,6 +3413,7 @@ export interface RecordExportOptions {
 // @public
 export interface RecordExportOutcome {
     capped: boolean;
+    changed?: boolean;
     // (undocumented)
     extent: RecordExportExtent;
     rows: number;

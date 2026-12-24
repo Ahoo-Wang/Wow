@@ -129,6 +129,16 @@ export interface FamilyProps<D> {
    */
   cutShort?: boolean;
   /**
+   * The result's columns, so tooltips and plot notes can read date-column
+   * period marks (`AnalysisColumnView.cutPeriods`, `unfinished`).
+   */
+  columns?: readonly AnalysisColumnView[];
+  /**
+   * Quiet notes naming cut periods drawn across the chart's date dimensions
+   * and any ongoing period not marked elsewhere (`chartPeriodNotes`, #10310).
+   */
+  periodNotes?: readonly string[];
+  /**
    * The group a press set the board's filter to (D22 I): a family that can
    * say which of its marks stands for a group draws the others faint
    * (`faded`); left out, every mark as it is.

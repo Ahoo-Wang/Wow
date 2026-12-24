@@ -12,11 +12,9 @@
  */
 
 /**
- * The data and the builders of Wow's aggregation TCK, for the in-memory source's suites:
- * `SnapshotQueryBackendSpec` in `test/wow-tck/src/main/kotlin/me/ahoo/wow/tck/query/`,
- * which every backend (MongoDB, Elasticsearch) runs. Same data, same
- * queries, same expected answers; each case keeps the TCK test's name. The
- * lines' times are epoch milliseconds here, where MongoDB stores dates.
+ * Shared records and query builders for the in-memory source's aggregation
+ * suites (`test/testingAggregationTck.test.ts`, `test/testingMemoryAggregation*.test.ts`).
+ * Times are epoch milliseconds here, where MongoDB stores dates.
  */
 import { expect } from 'vitest';
 import {

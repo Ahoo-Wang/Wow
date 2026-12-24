@@ -38,6 +38,7 @@ export function Boxplot({
   name,
   onPick,
   highlight,
+  periodNotes,
 }: FamilyProps<BoxplotData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -71,6 +72,7 @@ export function Boxplot({
           }),
         ]
       : []),
+    ...(periodNotes ?? []),
   ];
   return (
     <EChart

@@ -24,7 +24,7 @@ import {
   type TextNumbers,
 } from './exactJson.js';
 import { numberMarkAt } from './numberPaths.js';
-import { recordNumbers } from './recordNumbers.js';
+import { indexedNumbers, recordNumbers } from './recordNumbers.js';
 import { filterNumbers } from './filterNumbers.js';
 import { havingNumbers } from './havingNumbers.js';
 
@@ -51,18 +51,6 @@ function innerScope(scopes: readonly string[]): string {
   return scopes[scopes.length - 1] ?? '';
 }
 
-/** The marks of each item of `items` by its index, those that mark something. */
-function indexed<T>(
-  items: readonly T[] | undefined,
-  marks: (item: T, index: number) => TextNumbers | undefined,
-): TextNumbers | undefined {
-  return recordNumbers(
-    Object.fromEntries(
-      (items ?? []).map((item, index) => [String(index), marks(item, index)]),
-    ),
-  );
-}
-
 /**
  * The marks of a query's body that write each filter's exact operands as
  * the numbers they spell (internal, #7320, #7499): the root filter's, read
@@ -84,12 +72,12 @@ export function bodyNumbers(
   const inner = innerScope(scopes);
   return recordNumbers({
     filter: filterNumbers(filter, records),
-    elements: indexed(elements, (element, index) =>
+    elements: indexedNumbers(elements, (element, index) =>
       recordNumbers({
         filter: filterNumbers(element.filter, records, scopes[index]),
       }),
     ),
-    metrics: indexed(metrics, metric =>
+    metrics: indexedNumbers(metrics, metric =>
       recordNumbers({
         filter: filterNumbers(
           'filter' in metric ? metric.filter : undefined,

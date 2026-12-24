@@ -429,7 +429,6 @@ export {
   type HttpResponseLike,
   type ViewRolePreset,
   type ViewStoreCapabilitiesSnapshot,
-  permissionsForRolePreset,
   probeRemoteViewStoreCapabilities,
   viewPermissionsFromCapabilities,
 } from './runtime/viewStoreCapabilities.js';

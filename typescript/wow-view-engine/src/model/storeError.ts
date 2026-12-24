@@ -87,8 +87,8 @@ export class ViewStoreError extends Error {
    * (a rate limit, a busy or closing node, a store out of reach). A retry
    * answered so leaves the write unknown where an attempt before it may have
    * been carried out, and opens none itself. `false`, with `UNAVAILABLE`: the
-   * backend had refused the write for good, and what failed is a read after
-   * it, so no attempt is open any more.
+   * backend had refused the write for good, and what failed after it is a read
+   * or a second send that committed nothing, so no attempt is open any more.
    */
   readonly undecided?: boolean;
   /**

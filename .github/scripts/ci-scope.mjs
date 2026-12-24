@@ -300,8 +300,9 @@ const RULES = [
   // test "every source a TypeScript test reads selects its job" finds them):
   // wow-client's query error codes and its register of query rules are held to
   // :query-api's sources and to the few beside them that state one, view-engine's
-  // in-memory answers to the query TCK's FilterSemantics.kt and its store limits
-  // to the view store service's ViewConfigs.kt, and
+  // in-memory answers to the query TCK's FilterSemantics.kt and
+  // SnapshotAggregationCases.kt and its store limits to the view store
+  // service's ViewConfigs.kt, and
   // wow-view-store's reserved ids to its ViewStoreContext.kt and to :api's
   // Caller.kt, whose platform tenant ViewStoreContext.kt names.
   [
@@ -313,7 +314,7 @@ const RULES = [
     [SDK],
   ],
   [
-    /^query\/query-tck\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/tck\/FilterSemantics\.kt$/,
+    /^query\/query-tck\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/tck\/(?:FilterSemantics|SnapshotAggregationCases)\.kt$/,
     [VIEW_ENGINE],
   ],
   [

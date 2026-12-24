@@ -493,4 +493,182 @@ describe('exporting every row the applied config matches', () => {
     expect(source.paged).not.toHaveBeenCalled();
     runtime.dispose();
   });
+
+  describe('when records change while pages are read (#10699)', () => {
+    it('keeps each record once (first read wins) and marks changed when a record is inserted in front', async () => {
+      const live = orders(5);
+      const source = testSource({
+        paged: vi.fn((query: PagedQuery) => {
+          const { index, size } = query.pagination ?? { index: 1, size: 3 };
+          if (index === 2) {
+            // A new order lands at the front between page 1 and page 2,
+            // pushing o-3 onto page 2 with a newer amount.
+            live.unshift({ id: 'o-0', amount: 0 });
+            live[3] = { id: 'o-3', amount: 999 };
+          }
+          const start = (index - 1) * size;
+          return Promise.resolve({
+            total: live.length,
+            exact: true,
+            list: live.slice(start, start + size),
+          });
+        }),
+      });
+      const runtime = openRecord({ source });
+
+      const exported = await runtime.exportRows();
+
+      expect(exported.rows.map(row => row.id)).toEqual([
+        'o-1',
+        'o-2',
+        'o-3',
+        'o-4',
+        'o-5',
+      ]);
+      // First one read stays.
+      expect(exported.rows.find(row => row.id === 'o-3')?.amount).toBe(30);
+      expect(exported.changed).toBe(true);
+      expect(exported.capped).toBe(false);
+    });
+
+    it('marks changed when a record is removed from an earlier page (exact total drops)', async () => {
+      const live = orders(5);
+      const source = testSource({
+        paged: vi.fn((query: PagedQuery) => {
+          const { index, size } = query.pagination ?? { index: 1, size: 3 };
+          if (index === 2) {
+            // o-1 leaves the filter between page 1 and page 2: page 2 shifts
+            // up so o-4 is skipped and exact total drops from 5 to 4.
+            live.shift();
+          }
+          const start = (index - 1) * size;
+          return Promise.resolve({
+            total: live.length,
+            exact: true,
+            list: live.slice(start, start + size),
+          });
+        }),
+      });
+      const runtime = openRecord({ source });
+
+      const exported = await runtime.exportRows();
+
+      expect(exported.rows.map(row => row.id)).toEqual([
+        'o-1',
+        'o-2',
+        'o-3',
+        'o-5',
+      ]);
+      expect(exported.changed).toBe(true);
+      expect(exported.capped).toBe(false);
+    });
+
+    it('does not end on a page of repeats alone', async () => {
+      const pages: Record<number, RecordData[]> = {
+        1: orders(3, 1),
+        2: orders(3, 1), // 3 records inserted in front: page 2 is all repeats
+        3: orders(2, 4), // page 3 still holds unseen rows
+      };
+      const source = testSource({
+        paged: vi.fn((query: PagedQuery) => {
+          const index = query.pagination?.index ?? 1;
+          return Promise.resolve({
+            total: 8,
+            exact: true,
+            list: pages[index] ?? [],
+          });
+        }),
+      });
+      const runtime = openRecord({ source });
+
+      const exported = await runtime.exportRows();
+
+      expect(source.paged).toHaveBeenCalledTimes(3);
+      expect(exported.rows.map(row => row.id)).toEqual([
+        'o-1',
+        'o-2',
+        'o-3',
+        'o-4',
+        'o-5',
+      ]);
+      expect(exported.changed).toBe(true);
+    });
+
+    it('counts rows read against maxWindow so a repeat never asks past the window', async () => {
+      const pages: Record<number, RecordData[]> = {
+        1: orders(3, 1),
+        2: [
+          { id: 'o-3', amount: 30 },
+          { id: 'o-4', amount: 40 },
+          { id: 'o-5', amount: 50 },
+        ],
+      };
+      const source = testSource({
+        paged: vi.fn((query: PagedQuery) => {
+          const index = query.pagination?.index ?? 1;
+          if (index > 2) throw new Error('past maxWindow');
+          return Promise.resolve({
+            total: 7,
+            exact: true,
+            list: pages[index] ?? [],
+          });
+        }),
+      });
+      const runtime = openRecord({
+        source,
+        definition: ordersDefinition({
+          record: {
+            rowKey: 'id',
+            paging: 'paged',
+            layouts: ['table'],
+            maxWindow: 6,
+          },
+        }),
+      });
+
+      const exported = await runtime.exportRows();
+
+      expect(source.paged).toHaveBeenCalledTimes(2);
+      expect(exported.rows.map(row => row.id)).toEqual([
+        'o-1',
+        'o-2',
+        'o-3',
+        'o-4',
+        'o-5',
+      ]);
+      expect(exported.capped).toBe(true);
+      expect(exported.changed).toBe(true);
+    });
+
+    it('leaves changed absent when rows stand still (paged, cursor, and capped)', async () => {
+      const paged = await openRecord({
+        source: pagedSource(orders(5)),
+      }).exportRows();
+      expect('changed' in paged).toBe(false);
+
+      const capped = await openRecord({
+        source: pagedSource(orders(9)),
+      }).exportRows({
+        max: 4,
+      });
+      expect(capped.capped).toBe(true);
+      expect('changed' in capped).toBe(false);
+
+      const cursorSource = testSource({
+        cursor: vi.fn((query: CursorQuery) =>
+          Promise.resolve({
+            list: query.cursor ? orders(2, 4) : orders(3, 1),
+            nextCursor: query.cursor ? null : 'c-2',
+          }),
+        ),
+      });
+      const cursor = await openRecord({
+        source: cursorSource,
+        definition: ordersDefinition({
+          record: { rowKey: 'id', paging: 'cursor', layouts: ['table'] },
+        }),
+      }).exportRows();
+      expect('changed' in cursor).toBe(false);
+    });
+  });
 });

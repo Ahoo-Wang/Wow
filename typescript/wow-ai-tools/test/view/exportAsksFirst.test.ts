@@ -814,4 +814,36 @@ describe('exports refuse stale rows when the current question has not settled (#
       ]),
     );
   });
+
+  it('notes changed records in view_export prompt and hands changed on in payload and answer (#10699)', async () => {
+    const { find, onExportCsv, runtime } = await setup();
+    vi.spyOn(runtime, 'exportRows').mockResolvedValue({
+      rows: ROWS,
+      capped: false,
+      changed: true,
+    });
+    const tool = find('view_export')!;
+    const prompt = await tool.confirmation!({ targetId: 'orders' }, ctx('c1'));
+    expect(line(prompt, 'Rows')).toContain('changed');
+    const out = (await tool.execute(
+      { targetId: 'orders' },
+      ctx('c1'),
+    )) as ToolJsonObject;
+    expect(out.ok).toBe(true);
+    expect(out.changed).toBe(true);
+    expect(onExportCsv.mock.calls[0][0].changed).toBe(true);
+
+    // Chinese prompt says so in Chinese too.
+    const zh = await setup({ locale: 'zh-CN' });
+    vi.spyOn(zh.runtime, 'exportRows').mockResolvedValue({
+      rows: ROWS,
+      capped: false,
+      changed: true,
+    });
+    const zhPrompt = await zh.find('view_export')!.confirmation!(
+      { targetId: 'orders' },
+      ctx('c2'),
+    );
+    expect(line(zhPrompt, '行数')).toContain('变化');
+  });
 });

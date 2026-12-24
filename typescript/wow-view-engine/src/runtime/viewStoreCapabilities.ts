@@ -247,7 +247,7 @@ export async function probeRemoteViewStoreCapabilities(
 
 /**
  * Maps a high-level {@link ViewRolePreset} (`'viewer' | 'analyst' | 'admin'`)
- * onto {@link ViewPermissions} when no remote capabilities override them.
+ * onto its {@link ViewPermissions} upper bound.
  */
 export function permissionsForRolePreset(
   rolePreset: ViewRolePreset,

@@ -26,7 +26,11 @@ import {
 } from '@ahoo-wang/wow-client';
 import { toToolJsonValue } from '../core/budget.js';
 import type { ToolJsonObject } from '../core/contract.js';
-import { stableFingerprint } from '../core/snapshots.js';
+import {
+  DEFAULT_MAX_SNAPSHOTS,
+  DEFAULT_SNAPSHOT_TTL_MS,
+  stableFingerprint,
+} from '../core/snapshots.js';
 import { enrichClientError } from './errorHints.js';
 import { formatClientError, toolError } from './registryErrors.js';
 import type { WowToolErrorOutput } from './types.js';
@@ -123,6 +127,31 @@ interface OpenWrite {
   maybeApplied: boolean;
   /** Whether an attempt under this id is on its way: a like call takes the next. */
   sending: boolean;
+  /** Epoch ms at which this remembered id expires. */
+  expiresAt: number;
+}
+
+/** Bounds configuring {@link SentWrites}, matching {@link ConfirmationSnapshotStore}. */
+export interface SentWritesOptions {
+  readonly maxEntries?: number;
+  readonly ttlMs?: number;
+  readonly now?: () => number;
+}
+
+/**
+ * Compact 64-bit digest (plus canonical length) of `value`, so open entries
+ * hold a fixed-size key rather than the full canonical JSON body (#10723).
+ */
+function digestOf(value: unknown): string {
+  const text = stableFingerprint(value) ?? '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x050c5d1f;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ code, 0x5bd1e995);
+  }
+  return `${text.length.toString(16)}:${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
 /**
@@ -130,9 +159,9 @@ interface OpenWrite {
  * an answer saying so, or that the service asks for again as the same
  * request, keeps its request id: the same write asked for again in the same
  * conversation goes out under it, so the service answers a command it did
- * apply as the duplicate it is. Its identity is the whole input, as a
- * service tells a request sent again by its id and does not compare the
- * body.
+ * apply as the duplicate it is. Its identity is a compact digest of the whole
+ * input, bounded in count (`16`) and lifetime (`10 minutes`) like confirmation
+ * snapshots (#10723): once evicted or expired, a like call takes a new id.
  *
  * A host that names no conversation has its writes told apart by their input
  * alone, and two conversations may meet on one id. The later is told so
@@ -143,10 +172,26 @@ interface OpenWrite {
 export class SentWrites {
   /** In the order they were left open, which is the order they are sent again in. */
   private open: OpenWrite[] = [];
+  private readonly maxEntries: number;
+  private readonly ttlMs: number;
+  private readonly now: () => number;
+
+  constructor(options?: SentWritesOptions) {
+    this.maxEntries = Math.max(0, options?.maxEntries ?? DEFAULT_MAX_SNAPSHOTS);
+    this.ttlMs = Math.max(1, options?.ttlMs ?? DEFAULT_SNAPSHOT_TTL_MS);
+    this.now = options?.now ?? Date.now;
+  }
+
+  /** Number of currently retained non-expired open writes. */
+  get size(): number {
+    this.prune();
+    return this.open.length;
+  }
 
   async send(write: SentWrite): Promise<ToolJsonObject> {
+    this.prune();
     const { signal, kind } = write;
-    const identity = stableFingerprint(write.identity);
+    const identity = digestOf(write.identity);
     const earlier = this.open.find(
       sent => sent.identity === identity && !sent.sending,
     );
@@ -167,6 +212,7 @@ export class SentWrites {
       requestId: newRequestId(),
       maybeApplied: false,
       sending: false,
+      expiresAt: 0,
     };
     const { requestId } = sent;
     sent.sending = true;
@@ -179,10 +225,14 @@ export class SentWrites {
       return sentAgain(output, requestId, decided ? like : undefined);
     } catch (error) {
       const past = failedAfterCommand(error);
+      // A service route handler may have sent a command before hitting an
+      // unavailable store, so 503 wow.storage.unavailable on a route is unknown (#10973).
       const unknown =
         !past &&
         (isAnswer(error)
-          ? mayHaveCommitted(error)
+          ? mayHaveCommitted(error) ||
+            (kind === 'route' &&
+              error.code === FrameworkErrorCodes.STORAGE_UNAVAILABLE)
           : signal.aborted || kind === 'route');
       const failed = unknown
         ? unknownOutcome(error, requestId, signal)
@@ -198,11 +248,29 @@ export class SentWrites {
     }
   }
 
+  /** Drops idle entries whose lifetime has elapsed. */
+  private prune(): void {
+    const current = this.now();
+    this.open = this.open.filter(
+      each => each.sending || each.expiresAt > current,
+    );
+  }
+
   /** Leaves `sent` open for the next call like it, in its place, or closes it. */
   private settle(sent: OpenWrite, open: boolean): void {
     sent.sending = false;
-    if (!open) this.open = this.open.filter(each => each !== sent);
-    else if (!this.open.includes(sent)) this.open.push(sent);
+    this.prune();
+    if (!open || this.maxEntries <= 0) {
+      this.open = this.open.filter(each => each !== sent);
+      return;
+    }
+    sent.expiresAt = this.now() + this.ttlMs;
+    if (!this.open.includes(sent)) this.open.push(sent);
+    while (this.open.length > this.maxEntries) {
+      const victim = this.open.findIndex(each => !each.sending);
+      if (victim < 0) break;
+      this.open.splice(victim, 1);
+    }
   }
 }
 

@@ -306,8 +306,6 @@ export async function lookupFromDashboardFilter(
         items: page.items.map(option => ({
           value: option.value,
           label: resolveText(option.label, words, hostWords, engine),
-          group: option.group,
-          disabled: option.disabled,
         })),
         nextCursor: page.nextCursor,
       });

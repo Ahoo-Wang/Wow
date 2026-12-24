@@ -130,6 +130,11 @@ function linesOf(
           ? '（结果已截断）'
           : ' (the result is truncated)'
         : '';
+  const changed = built.changed
+    ? zh
+      ? '（导出过程中记录发生变化，可能缺少部分记录）'
+      : ' (records changed while reading; some may be missing)'
+    : '';
   const lines: ToolConfirmationLine[] = [
     { label: zh ? '视图' : 'View', value: visibleText(built.title) },
     {
@@ -152,7 +157,7 @@ function linesOf(
           ? zh
             ? `${rows}（已选中）`
             : `${rows} (selected)`
-          : `${rows}${capped}`,
+          : `${rows}${capped}${changed}`,
     },
     {
       label: zh

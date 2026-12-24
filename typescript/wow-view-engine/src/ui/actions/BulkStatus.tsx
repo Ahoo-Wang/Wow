@@ -199,9 +199,9 @@ function reading(
     );
   if (notRun > 0)
     parts.push(messages.label('label.bulk.skipped', { skipped: notRun }));
-  // A reason is the source's words, or an action's refusal as the host
-  // wrote it — a key, said here.
-  const reasons = failureReasons([...failed, ...refused]);
+  // A reason is the source's words, or an action's refusal or unknown cause as
+  // written — a key, said here.
+  const reasons = failureReasons([...failed, ...refused, ...unknown]);
   for (const { reason, count } of reasons.slice(0, REASONS))
     parts.push(
       messages.label('label.bulk.reason', {
@@ -255,6 +255,7 @@ function one(
       'warning',
       messages.label('label.bulk.one-unknown', {
         record: nameOf(unknown[0].key),
+        reason: messages.say(unknown[0].reason),
       }),
     ];
   return [

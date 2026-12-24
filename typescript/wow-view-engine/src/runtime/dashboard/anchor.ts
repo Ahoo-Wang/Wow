@@ -13,7 +13,6 @@
 
 import {
   filterTypeOf,
-  AggregationDateUnits,
   AggregationGroupTypes,
   FilterOperators,
   type AggregationDateUnitName,
@@ -34,8 +33,8 @@ import {
   periodOf,
   resolveDateTimeBound,
   resolveDateTimeRange,
-  type RelativeDateUnit,
 } from '../../filter/index.js';
+import { bucketStart } from '../../analysis/buckets.js';
 import { filtersOf } from '../../dashboard/index.js';
 
 /** The moment and the zone a relative date is read at. */
@@ -135,42 +134,20 @@ export function panelAnchor(
   };
 }
 
-/** A clock unit's length; a calendar unit steps the zone's calendar. */
-const CLOCK_MS: Partial<Record<AggregationDateUnitName, number>> = {
-  [AggregationDateUnits.SECOND]: 1000,
-  [AggregationDateUnits.MINUTE]: 60_000,
-  [AggregationDateUnits.HOUR]: 3_600_000,
-};
-
-/** Each calendar unit as a relative window counts it. */
-const CALENDAR: Partial<Record<AggregationDateUnitName, RelativeDateUnit>> = {
-  [AggregationDateUnits.DAY]: 'day',
-  [AggregationDateUnits.WEEK]: 'week',
-  [AggregationDateUnits.MONTH]: 'month',
-  [AggregationDateUnits.QUARTER]: 'quarter',
-  [AggregationDateUnits.YEAR]: 'year',
-};
-
 /**
- * The first moment of the period right before `period`: the start of 「近
- * 2 期」 read at its last moment — a relative window of days or longer is
- * whole days (D39), so two months read at 8 月 31 日 start on 7 月 1 日 —
- * and a clock unit's length before it.
+ * The first moment of the period right before `period`: the start of the
+ * bucket of `unit` that holds the millisecond before `period.from` (#10310),
+ * so shorter months and quarters (February, September, Q2, Q3) never reach
+ * into the period before that.
  */
 function periodBefore(
   period: { from: string; to: string },
   unit: AggregationDateUnitName,
   timeZone: string,
 ): string {
-  const clock = CLOCK_MS[unit];
-  const calendar = CALENDAR[unit];
-  if (clock !== undefined || calendar === undefined)
-    return new Date(Date.parse(period.from) - (clock ?? 0)).toISOString();
-  return resolveDateTimeRange(
-    { type: 'relative', amount: 2, unit: calendar },
-    new Date(period.to),
-    timeZone,
-  ).from;
+  return new Date(
+    bucketStart(unit, Date.parse(period.from) - 1, timeZone),
+  ).toISOString();
 }
 
 /**

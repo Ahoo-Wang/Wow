@@ -26,10 +26,12 @@ describe('@ahoo-wang/wow-client/errors', () => {
     expect(errorsEntry.CommandRejectedError).toBe(
       rootEntry.CommandRejectedError,
     );
+    expect(errorsEntry.WowRequestError).toBe(rootEntry.WowRequestError);
     expect(errorsEntry.isWowProblemError).toBe(rootEntry.isWowProblemError);
     expect(errorsEntry.isCommandRejectedError).toBe(
       rootEntry.isCommandRejectedError,
     );
+    expect(errorsEntry.isWowRequestError).toBe(rootEntry.isWowRequestError);
     expect(errorsEntry.isProblem).toBe(rootEntry.isProblem);
     expect(errorsEntry.readProblem).toBe(rootEntry.readProblem);
     expect(errorsEntry.toWowProblemError).toBe(rootEntry.toWowProblemError);
@@ -102,7 +104,23 @@ describe('@ahoo-wang/wow-client/errors', () => {
     ]) {
       expect(errorsEntry.isWowProblemError(value)).toBe(false);
       expect(errorsEntry.isCommandRejectedError(value)).toBe(false);
+      expect(errorsEntry.isWowRequestError(value)).toBe(false);
     }
+
+    const requestError = new errorsEntry.WowRequestError('missing id');
+    expect(requestError).toBeInstanceOf(TypeError);
+    expect(requestError.name).toBe('WowRequestError');
+    expect(errorsEntry.isWowRequestError(requestError)).toBe(true);
+    expect(
+      errorsEntry.isWowRequestError(new TypeError('Failed to fetch')),
+    ).toBe(false);
+    expect(() => rootEntry.formatScope({})).toThrow(
+      errorsEntry.WowRequestError,
+    );
+    expect(() => rootEntry.WaitPlan.of()).toThrow(errorsEntry.WowRequestError);
+    expect(() => rootEntry.stringifyJson('not-a-number', true)).toThrow(
+      errorsEntry.WowRequestError,
+    );
   });
 
   it('shares the requestIdOf registry across root and /errors', () => {

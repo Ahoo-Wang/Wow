@@ -134,7 +134,7 @@ describe('ViewManager outcomes', () => {
     expect(engine.pendingWrites().size).toBe(0);
   });
 
-  it('says a Keep mine refused after the engine settled the conflict (#8104)', async () => {
+  it('keeps the conflict on its row when Keep mine is refused before send (#8104, #9904)', async () => {
     const { engine, store } = setup();
     const runtime = await engine.open('orders-1');
     await manage(engine);
@@ -149,8 +149,9 @@ describe('ViewManager outcomes', () => {
     const line = conflicted.closest<HTMLElement>(
       '[data-slot="view-manager-row"]',
     )!;
-    // The open view's own save of the instance is out, so the overwrite
-    // the conflict was settled for is refused before it leaves.
+    const [conflictId] = [...engine.pendingWrites().keys()];
+    // The open view's own save of the instance is out, so the overwrite is
+    // refused before send and the conflict stays pending on the row (#9904).
     const held = deferred<void>();
     const save = store.save.bind(store);
     const saved = vi
@@ -164,15 +165,21 @@ describe('ViewManager outcomes', () => {
 
     fireEvent.click(within(line).getByRole('button', { name: 'Keep mine' }));
 
+    await act(async () => {});
+    expect(engine.pendingWrites().has(conflictId)).toBe(true);
     expect(
-      await within(line).findByText(
-        'This view is already being saved; wait for that to finish.',
-      ),
+      within(line).getByText('Someone else saved this view first'),
     ).toBeTruthy();
+
     held.resolve();
     await act(async () => {
       await saving;
     });
+    // Once the in-flight save lands, the still-pending conflict can be resolved.
+    fireEvent.click(within(line).getByRole('button', { name: 'Keep mine' }));
+    await landed(store);
+    expect((await store.get('orders-1')).title).toBe('Renamed');
+    expect(engine.pendingWrites().has(conflictId)).toBe(false);
   });
 });
 

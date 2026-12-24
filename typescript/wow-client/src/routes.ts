@@ -32,6 +32,7 @@ import {
   type WowClientOptions,
 } from './http.js';
 import { ManifestSource, type RoutingManifest } from './manifest.js';
+import { WowRequestError } from './requestError.js';
 import type { RouteManifest } from './manifestTypes.js';
 import { routeRequest } from './routeRequest.js';
 
@@ -128,7 +129,7 @@ export class ServiceRoutes {
         .find(item => item.name === context)
         ?.routes?.find(item => item.name === name)?.route;
       if (route === undefined) {
-        throw new TypeError(
+        throw new WowRequestError(
           `The Manifest lists no service route ${name} of ${context}.`,
         );
       }

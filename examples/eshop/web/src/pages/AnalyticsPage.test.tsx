@@ -473,4 +473,30 @@ describe("eShop analytics view-engine integration", () => {
 
     expect(await screen.findByText("WEB")).toBeInTheDocument();
   });
+
+  it("shows on the page after first load when ready() misses a dataset descriptor (#10476)", async () => {
+    const services = fakeServices([
+      [
+        "GET",
+        /^\/view-store\/capabilities$/,
+        () => ({ status: 404, json: { title: "Not Found", status: 404 } }),
+      ],
+      [
+        "GET",
+        /^\/wow\/dataset$/,
+        () => ({ json: { datasets: [SALES_ENTRY] } }),
+      ],
+      [
+        "GET",
+        /^\/wow\/dataset\/eshop-ordering\/sales\/query$/,
+        () => ({ status: 500, json: { title: "Internal Server Error" } }),
+      ],
+    ]);
+
+    renderShop("/analytics", ERIN, services.transport);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Sales");
+    expect(screen.getByText("No dataset yet")).toBeInTheDocument();
+  });
 });

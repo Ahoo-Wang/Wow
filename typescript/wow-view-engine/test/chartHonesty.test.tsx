@@ -695,36 +695,168 @@ const months = (...at: number[]): RecordData[] =>
 
 /**
  * Whether a chart of each type says that the question's dates cut its first
- * period short. `false` is a type whose data do not carry it yet: naming it
- * takes a new member on them (#10310).
+ * period short. Only types that cannot draw a date dimension are `false`.
  */
 const CUT_PERIOD: Record<ChartType, boolean> = {
   bar: true,
   line: true,
   area: true,
   combo: true,
-  pie: false,
-  heatmap: false,
-  scatter: false,
+  pie: true,
+  heatmap: true,
+  scatter: true,
+  // Stages are metrics (no group) or `TERMS` only (`chart.funnel.stages-need-category`).
   funnel: false,
-  metric: false,
-  waterfall: false,
-  treemap: false,
-  boxplot: false,
-  candlestick: false,
+  metric: true,
+  waterfall: true,
+  treemap: true,
+  boxplot: true,
+  candlestick: true,
+  // Ungrouped (`chart.gauge.needs-no-group`).
   gauge: false,
-  radar: false,
-  parallel: false,
-  sunburst: false,
-  tree: false,
-  sankey: false,
-  calendar: false,
-  themeRiver: false,
+  radar: true,
+  parallel: true,
+  sunburst: true,
+  tree: true,
+  sankey: true,
+  calendar: true,
+  themeRiver: true,
+  // Regions are `TERMS` only (`chart.map.needs-region`).
   map: false,
 };
 const NAMING = CHART_TYPES.filter(type => CUT_PERIOD[type]);
 
-describe('a period the question’s dates cut short is named (#10247)', () => {
+const monthRows = (
+  extra: Record<string, unknown> = {},
+  ...at: number[]
+): RecordData[] =>
+  at.map(n => ({
+    month: month(n),
+    a: n * 10,
+    b: n * 5,
+    c: n * 7,
+    d: n * 8,
+    e: n * 9,
+    ...extra,
+  }));
+
+const CUT_SCENES: Partial<Record<ChartType, (from: string) => Answer>> = {
+  bar: from => ({
+    config: { groups: [MONTH], filter: since(from) },
+    chart: MONTHLY,
+    rows: months(7, 8, 9, 10, 11),
+  }),
+  line: from => ({
+    config: { groups: [MONTH], filter: since(from) },
+    chart: MONTHLY,
+    rows: months(7, 8, 9, 10, 11),
+  }),
+  area: from => ({
+    config: { groups: [MONTH], filter: since(from) },
+    chart: MONTHLY,
+    rows: months(7, 8, 9, 10, 11),
+  }),
+  combo: from => ({
+    config: { groups: [MONTH], filter: since(from) },
+    chart: MONTHLY,
+    rows: months(7, 8, 9, 10, 11),
+  }),
+  pie: from => ({
+    config: { groups: [MONTH], filter: since(from) },
+    chart: { pie: { category: 'month', value: 'a' } },
+    rows: months(7, 8, 9),
+  }),
+  heatmap: from => ({
+    config: { groups: [MONTH, REGION], filter: since(from) },
+    chart: { heatmap: { x: 'month', y: 'region', value: 'a' } },
+    rows: ['East', 'West'].flatMap(region => monthRows({ region }, 7, 8, 9)),
+  }),
+  scatter: from => ({
+    config: { groups: [MONTH], metrics: MANY, filter: since(from) },
+    chart: { scatter: { category: 'month', x: 'a', y: 'b' } },
+    rows: monthRows({}, 7, 8, 9),
+  }),
+  metric: from => ({
+    config: { groups: [MONTH], filter: since(from) },
+    chart: { metric: { metric: 'a', trend: { x: 'month' } } },
+    rows: months(7, 8, 9, 10, 11),
+  }),
+  waterfall: from => ({
+    config: { groups: [MONTH], filter: since(from) },
+    chart: { waterfall: { x: 'month', value: 'a' } },
+    rows: months(7, 8, 9),
+  }),
+  treemap: from => ({
+    config: { groups: [MONTH], filter: since(from) },
+    chart: { treemap: { category: 'month', value: 'a' } },
+    rows: months(7, 8, 9),
+  }),
+  boxplot: from => ({
+    config: { groups: [MONTH], metrics: FIVE, filter: since(from) },
+    chart: {
+      boxplot: {
+        category: 'month',
+        low: 'b',
+        q1: 'c',
+        median: 'd',
+        q3: 'e',
+        high: 'a',
+      },
+    },
+    rows: monthRows({}, 7, 8, 9),
+  }),
+  candlestick: from => ({
+    config: { groups: [MONTH], metrics: OHLC, filter: since(from) },
+    chart: {
+      candlestick: { x: 'month', open: 'c', high: 'a', low: 'b', close: 'd' },
+    },
+    rows: monthRows({}, 7, 8, 9),
+  }),
+  radar: from => ({
+    config: { groups: [MONTH], metrics: MANY, filter: since(from) },
+    chart: { radar: { category: 'month', metrics: ['a', 'b', 'c'] } },
+    rows: monthRows({}, 7, 8, 9),
+  }),
+  parallel: from => ({
+    config: { groups: [MONTH], metrics: MANY, filter: since(from) },
+    chart: { parallel: { category: 'month', metrics: ['a', 'b', 'c'] } },
+    rows: monthRows({}, 7, 8, 9),
+  }),
+  sunburst: from => ({
+    config: { groups: [MONTH, REGION], filter: since(from) },
+    chart: { sunburst: { levels: ['month', 'region'], value: 'a' } },
+    rows: ['East', 'West'].flatMap(region => monthRows({ region }, 7, 8, 9)),
+  }),
+  tree: from => ({
+    config: { groups: [MONTH, REGION], filter: since(from) },
+    chart: { tree: { levels: ['month', 'region'], value: 'a' } },
+    rows: ['East', 'West'].flatMap(region => monthRows({ region }, 7, 8, 9)),
+  }),
+  sankey: from => ({
+    config: { groups: [MONTH, REGION], filter: since(from) },
+    chart: { sankey: { levels: ['month', 'region'], value: 'a' } },
+    rows: ['East', 'West'].flatMap(region => monthRows({ region }, 7, 8, 9)),
+  }),
+  calendar: from => ({
+    config: {
+      groups: [DAY],
+      filter: since(
+        from === '2026-07-19' ? '2026-07-19T12:00:00.000Z' : '2026-07-19',
+      ),
+    },
+    chart: { calendar: { date: 'day', value: 'a' } },
+    rows: [19, 20, 21].map(d => ({ day: Date.UTC(2026, 6, d), a: d * 10 })),
+  }),
+  themeRiver: from => ({
+    config: { groups: [MONTH, STATUS], filter: since(from) },
+    chart: { themeRiver: { x: 'month', splitBy: 'status', value: 'a' } },
+    rows: ['paid', 'shipped'].flatMap(status =>
+      monthRows({ status }, 7, 8, 9, 10, 11),
+    ),
+  }),
+};
+
+describe('a period the question’s dates cut short is named (#10247, #10310)', () => {
   const drawn = (from: string, rows: RecordData[]): Answer => ({
     config: { groups: [MONTH], filter: since(from) },
     chart: MONTHLY,
@@ -733,21 +865,96 @@ describe('a period the question’s dates cut short is named (#10247)', () => {
   const NOTE = 'Only part of July 2026 is in the question’s dates';
 
   it.each(NAMING)('%s', async type => {
-    const screen = await screenOf(
-      type,
-      drawn('2026-07-19', months(7, 8, 9, 10, 11)),
+    const screen = await screenOf(type, CUT_SCENES[type]!('2026-07-19'));
+    expect(screen).toContain(
+      type === 'calendar'
+        ? 'Only part of Jul 19, 2026 is in the question’s dates'
+        : NOTE,
     );
-    expect(screen).toContain(NOTE);
     // The one under way is named as that, not as cut short.
-    expect(screen).not.toMatch(/November 2026.*question’s dates/);
+    expect(screen).not.toMatch(
+      /Only parts? of [^O]*November 2026[^O]*question’s dates/,
+    );
   });
 
   it.each(NAMING)('%s: whole periods are not', async type => {
-    const screen = await screenOf(
-      type,
-      drawn('2026-07-01', months(7, 8, 9, 10, 11)),
-    );
+    const screen = await screenOf(type, CUT_SCENES[type]!('2026-07-01'));
     expect(screen).not.toContain('question’s dates');
+  });
+
+  it('names both cut and ongoing months on a chart split by month (#10310)', async () => {
+    const screen = await screenOf('bar', {
+      config: { groups: [REGION, MONTH], filter: since('2026-07-19') },
+      chart: {
+        cartesian: { x: 'region', splitBy: 'month', series: [{ metric: 'a' }] },
+      },
+      rows: ['East', 'West'].flatMap(region => monthRows({ region }, 7, 8, 11)),
+    });
+    expect(screen).toContain(NOTE);
+    expect(screen).toContain('November 2026 is not over yet');
+  });
+
+  it('names a month both under way and cut at its start (#10310)', async () => {
+    const screen = await screenOf('line', {
+      config: {
+        groups: [MONTH],
+        filter: {
+          op: 'and',
+          children: [
+            {
+              field: 'paidAt',
+              operator: FilterOperator.BETWEEN,
+              value: { type: 'relative', amount: 7, unit: 'day' },
+            },
+          ],
+        },
+      },
+      chart: MONTHLY,
+      rows: months(11),
+    });
+    expect(screen).toContain(
+      'Only part of November 2026 is in the question’s dates',
+    );
+  });
+
+  it('calls neither the ongoing month of last 90 days nor a future month cut (#10310)', async () => {
+    const screen = await screenOf('line', {
+      config: {
+        groups: [MONTH],
+        filter: {
+          op: 'and',
+          children: [
+            {
+              field: 'paidAt',
+              operator: FilterOperator.BETWEEN,
+              value: { type: 'relative', amount: 90, unit: 'day' },
+            },
+          ],
+        },
+      },
+      chart: MONTHLY,
+      rows: months(8, 9, 10, 11, 12),
+    });
+    expect(screen).toContain(
+      'Only part of August 2026 is in the question’s dates',
+    );
+    expect(screen).not.toMatch(/November 2026.*question’s dates/);
+    expect(screen).not.toMatch(/December 2026.*question’s dates/);
+  });
+
+  it('names a cut month without a row on a line chart and on a heatmap (#10310)', async () => {
+    const lineScreen = await screenOf(
+      'line',
+      drawn('2026-07-19', months(8, 9, 10)),
+    );
+    expect(lineScreen).toContain(NOTE);
+    cleanup();
+    const heatmapScreen = await screenOf('heatmap', {
+      config: { groups: [MONTH, REGION], filter: since('2026-07-19') },
+      chart: { heatmap: { x: 'month', y: 'region', value: 'a' } },
+      rows: ['East', 'West'].flatMap(region => monthRows({ region }, 8, 9, 10)),
+    });
+    expect(heatmapScreen).toContain(NOTE);
   });
 
   it('is why a line over nothing else is not drawn', async () => {
@@ -846,6 +1053,97 @@ describe('the sentence counts whole periods alone (#10247)', () => {
   it('calls no period ahead of now cut short', () => {
     expect(sentenceOf('2026-08-01', months(8, 9, 10, 11, 12))).toBe(
       '3 periods from 2026-08 to 2026-10, rising overall; highest 2026-10, 100; lowest 2026-08, 80. 2026-11, 2026-12 are not over yet and are not counted.',
+    );
+  });
+
+  it('reads river trend, calendar lowest day and metric card trend without cut periods (#10310)', () => {
+    const readWith = (
+      groups: AnalysisGroup[],
+      from: string,
+      chart: ChartSpec,
+      rows: RecordData[],
+    ) => {
+      const view = projectAnalysis(
+        definition(false),
+        analysisConfig({
+          groups,
+          metrics: ONE,
+          layout: 'chart',
+          filter: since(from),
+          chart,
+        }),
+        rows,
+        { context: { timeZone: 'UTC', now: NOW } },
+      );
+      return readChart(view.chart!, chart, {
+        messages: EN,
+        label: (alias, value) =>
+          alias === 'month'
+            ? new Date(value as number).toISOString().slice(0, 7)
+            : alias === 'day'
+              ? new Date(value as number).toISOString().slice(0, 10)
+              : String(value),
+        column: alias => alias,
+        locale: 'en',
+        columns: view.columns,
+      }).sentence;
+    };
+
+    // Theme river: July is cut and tiny (10); Aug 300 -> Sep 200 -> Oct 100 is falling overall.
+    const river = readWith(
+      [MONTH, STATUS],
+      '2026-07-19',
+      {
+        type: 'themeRiver',
+        themeRiver: { x: 'month', splitBy: 'status', value: 'a' },
+      },
+      [
+        { month: month(7), status: 'paid', a: 10 },
+        { month: month(8), status: 'paid', a: 300 },
+        { month: month(9), status: 'paid', a: 200 },
+        { month: month(10), status: 'paid', a: 100 },
+      ],
+    );
+    expect(river).toContain(
+      '3 periods from 2026-08 to 2026-10, falling overall',
+    );
+    expect(river).toContain(
+      'Only part of 2026-07 is in the question’s dates, and it is not counted.',
+    );
+
+    // Calendar: July 19 is cut at noon and tiny (10); lowest whole day is July 20 (200).
+    const calendar = readWith(
+      [DAY],
+      '2026-07-19T12:00:00.000Z',
+      { type: 'calendar', calendar: { date: 'day', value: 'a' } },
+      [
+        { day: Date.UTC(2026, 6, 19), a: 10 },
+        { day: Date.UTC(2026, 6, 20), a: 200 },
+        { day: Date.UTC(2026, 6, 21), a: 300 },
+      ],
+    );
+    expect(calendar).toContain('lowest 2026-07-20, 200');
+    expect(calendar).toContain(
+      'Only part of 2026-07-19 is in the question’s dates, and it is not counted.',
+    );
+
+    // Metric card trend: July is cut and tiny (10); Aug 300 -> Sep 200 -> Oct 100 is falling overall.
+    const metric = readWith(
+      [MONTH],
+      '2026-07-19',
+      { type: 'metric', metric: { metric: 'a', trend: { x: 'month' } } },
+      [
+        { month: month(7), a: 10 },
+        { month: month(8), a: 300 },
+        { month: month(9), a: 200 },
+        { month: month(10), a: 100 },
+      ],
+    );
+    expect(metric).toContain(
+      '3 periods from 2026-08 to 2026-10, falling overall; highest 2026-08, 300; lowest 2026-10, 100.',
+    );
+    expect(metric).toContain(
+      'Only part of 2026-07 is in the question’s dates, and it is not counted.',
     );
   });
 });

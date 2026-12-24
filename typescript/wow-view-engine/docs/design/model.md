@@ -92,8 +92,6 @@ export type FieldTemporal =
 export interface FieldOption {
   value: string | number;
   label: string;
-  group?: string;
-  disabled?: boolean;
   tone?: 'neutral' | 'success' | 'warning' | 'danger'; // 徽章的语气，映射到主题 token
 }
 

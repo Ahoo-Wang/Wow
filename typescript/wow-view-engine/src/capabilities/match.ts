@@ -31,6 +31,8 @@ import { canonicalFieldPath } from '../model/index.js';
 export interface DescribedField {
   /** The path the source knows the field by, where it was named by an alias. */
   canonical?: string;
+  /** The structural shape of its value (`FieldDescriptor.kind`), when every matched entry agrees. */
+  kind?: FieldDescriptor['kind'];
   /**
    * The value types it holds: a field's own, or every type the patterns it
    * falls under hold, since its values are of one of them. Empty where the
@@ -111,6 +113,7 @@ export function describedField(
   if (field)
     return {
       ...(field.path === path ? {} : { canonical: field.path }),
+      ...(field.kind === undefined ? {} : { kind: field.kind }),
       types: field.types ?? [],
       operators: new Set(field.filter.operators),
       sort: field.sort,
@@ -148,10 +151,12 @@ export function describedField(
 
   const matched = dynamicFieldsOf(descriptor, resolved);
   if (matched.length === 0) return null;
+  const kind = commonKind(matched);
   const aggregate = commonAggregate(matched);
   const semantic = commonSemantic(matched);
   return {
     ...(resolved === path ? {} : { canonical: resolved }),
+    ...(kind === undefined ? {} : { kind }),
     types: [...new Set(matched.flatMap(entry => entry.types ?? []))],
     operators: new Set(matched.flatMap(entry => entry.filter.operators)),
     sort: commonSort(matched),
@@ -168,6 +173,17 @@ function descriptorAliases(
   for (const entry of descriptor.fields)
     for (const alias of entry.aliases ?? []) aliases[alias] = entry.path;
   return aliases;
+}
+
+/**
+ * The structural shape every matched pattern declares; absent when one says
+ * nothing or two disagree.
+ */
+function commonKind(
+  matched: readonly DynamicFieldDescriptor[],
+): FieldDescriptor['kind'] | undefined {
+  const first = matched[0].kind;
+  return matched.every(entry => entry.kind === first) ? first : undefined;
 }
 
 /**
