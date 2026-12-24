@@ -2965,6 +2965,8 @@ const enCatalogue: {
     'label.wording.save': string;
     'label.wording.saved': string;
     'label.wording.failed': string;
+    'label.wording.failed.unavailable': string;
+    'label.wording.failed.conflict': string;
     'label.manage.view-group': string;
     'label.manage.set-default': string;
     'label.manage.unset-default': string;
