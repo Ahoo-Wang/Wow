@@ -63,6 +63,7 @@ import {
   REDACTED_VALUE,
   redactToolValue,
 } from './redact.js';
+import { hasOwnKey } from '../core/ownKeys.js';
 import { type ToolArgRule, validateToolArgs } from './schemaIssues.js';
 import {
   formatClientError,
@@ -163,7 +164,15 @@ export function createWowAggregateTool(
       if (unread) return toToolJsonValue(unread);
 
       const argErr = validateToolArgs(args, WOW_AGGREGATE_PARAMETERS, {
-        passOverNull: true,
+        // Pass over `service: null` and unknown keys carrying `null` (already
+        // admitted as no-ops by `unreadAggregateArguments`), while refusing
+        // `null` on every read argument of the schema before I/O.
+        passOverNull: key =>
+          key === 'service' ||
+          !hasOwnKey(
+            WOW_AGGREGATE_PARAMETERS.properties as ToolJsonObject,
+            key,
+          ),
         ignoreUpperBound: AGGREGATE_CLAMPED,
         rules: AGGREGATE_ARG_RULES,
       });

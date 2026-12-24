@@ -106,6 +106,48 @@ const QUERY_MODES = new Set(
 );
 const TARGET_KINDS = new Set(['snapshot', 'events', 'dataset']);
 
+const COLLECTION_READ_KEYS = new Set([
+  'target',
+  'mode',
+  'filter',
+  'sort',
+  'projection',
+  'pagination',
+  'deletion',
+]);
+const STATE_OPTION_KEYS = new Set(['version', 'at', 'minVersion']);
+const TRACE_OPTION_KEYS = new Set(['fromVersion', 'toVersion', 'limit']);
+
+function queryNullOptions(mode: unknown): {
+  readonly passOverNull: readonly string[] | ((key: string) => boolean);
+  readonly stripNullIn?: Readonly<Record<string, (key: string) => boolean>>;
+} {
+  if (mode === 'state' || mode === 'own_state' || mode === 'trace') {
+    const readTop = new Set([
+      'target',
+      'mode',
+      'stateOptions',
+      ...(mode === 'own_state' ? [] : ['aggregateId']),
+      ...(mode === 'trace' ? ['includeState'] : []),
+    ]);
+    const readState = mode === 'trace' ? TRACE_OPTION_KEYS : STATE_OPTION_KEYS;
+    return {
+      passOverNull: key => !readTop.has(key),
+      stripNullIn: {
+        stateOptions: key => !readState.has(key),
+        pagination: () => true,
+      },
+    };
+  }
+  if (typeof mode === 'string' && QUERY_MODES.has(mode)) {
+    return {
+      passOverNull: key => !COLLECTION_READ_KEYS.has(key),
+      stripNullIn: { stateOptions: () => true },
+    };
+  }
+  return { passOverNull: ['service'] };
+}
+
 export function createWowQueryTool(
   registry: ServiceRegistry,
   options?: {
@@ -149,8 +191,7 @@ export function createWowQueryTool(
       }
 
       const argErr = validateToolArgs(args, WOW_QUERY_PARAMETERS, {
-        passOverNull: true,
-        stripNullIn: ['stateOptions', 'pagination'],
+        ...queryNullOptions(args.mode),
         ignoreUpperBound: QUERY_CLAMPED,
         rules: QUERY_ARG_RULES,
       });

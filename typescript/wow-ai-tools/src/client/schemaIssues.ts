@@ -38,10 +38,10 @@ export interface ToolArgRule {
 }
 
 export interface ValidateToolArgsOptions {
-  /** Top-level keys whose `null` value is passed over (`true` passes over any top-level `null`). */
-  readonly passOverNull?: readonly string[] | true;
-  /** Top-level object keys whose own `null` properties are passed over (e.g. `stateOptions`). */
-  readonly stripNullIn?: readonly string[];
+  /** Top-level keys whose `null` value is passed over instead of refused. */
+  readonly passOverNull?: readonly string[] | ((key: string) => boolean);
+  /** Top-level object keys whose selected `null` properties are passed over. */
+  readonly stripNullIn?: Readonly<Record<string, (key: string) => boolean>>;
   /** Paths whose schema upper bound (`maximum`/`maxLength`/`maxItems`) is clamped/truncated instead of refused. */
   readonly ignoreUpperBound?: ReadonlySet<string>;
   readonly defaultCode?: WowToolErrorCode;
@@ -51,22 +51,14 @@ export interface ValidateToolArgsOptions {
 
 function stripNullEntries(
   obj: ToolJsonObject,
-  allowed: ReadonlySet<string> | true,
+  allowed: (key: string) => boolean,
 ): ToolJsonObject {
   const entries = Object.entries(obj);
-  if (
-    !entries.some(
-      ([key, value]) =>
-        value === null && (allowed === true || allowed.has(key)),
-    )
-  ) {
+  if (!entries.some(([key, value]) => value === null && allowed(key))) {
     return obj;
   }
   return Object.fromEntries(
-    entries.filter(
-      ([key, value]) =>
-        !(value === null && (allowed === true || allowed.has(key))),
-    ),
+    entries.filter(([key, value]) => !(value === null && allowed(key))),
   );
 }
 
@@ -85,13 +77,18 @@ export function validateToolArgs(
       ? args
       : stripNullEntries(
           args,
-          options.passOverNull === true ? true : new Set(options.passOverNull),
+          typeof options.passOverNull === 'function'
+            ? options.passOverNull
+            : (
+                set => (key: string) =>
+                  set.has(key)
+              )(new Set(options.passOverNull)),
         );
   if (options.stripNullIn) {
-    for (const key of options.stripNullIn) {
+    for (const [key, allowed] of Object.entries(options.stripNullIn)) {
       const sub = ownValue(checked, key);
       if (isPlainObject(sub)) {
-        const cleaned = stripNullEntries(sub, true);
+        const cleaned = stripNullEntries(sub, allowed);
         if (cleaned !== sub) checked = { ...checked, [key]: cleaned };
       }
     }

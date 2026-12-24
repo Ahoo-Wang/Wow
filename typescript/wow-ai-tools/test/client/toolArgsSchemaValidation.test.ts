@@ -215,4 +215,46 @@ describe('client tools refuse arguments outside their parameters schema (#10567)
       message: expect.stringContaining('fromVersion (5) must not exceed'),
     });
   });
+
+  it('refuses null on read arguments of wow_query and wow_aggregate before I/O', async () => {
+    const { query, aggregate } = makeTools();
+    const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+    const metrics = [{ type: 'count', alias: 'c' }];
+
+    const badQueries: ToolJsonObject[] = [
+      { target, mode: 'state', aggregateId: 'c-1', stateOptions: null },
+      {
+        target,
+        mode: 'trace',
+        aggregateId: 'c-1',
+        stateOptions: { limit: null },
+      },
+      { target, mode: 'list', sort: null },
+      { target, mode: 'list', projection: null },
+      { target, mode: 'list', deletion: null },
+      { target, mode: 'list', filter: null },
+      { target, mode: 'list', pagination: null },
+    ];
+    for (const badQuery of badQueries) {
+      const res = (await query.execute(badQuery, ctx)) as ToolJsonObject;
+      expect(res).toMatchObject({ ok: false, code: 'validation_failed' });
+    }
+
+    for (const [key, expectedCode] of [
+      ['deletion', 'validation_failed'],
+      ['filter', 'validation_failed'],
+      ['elements', 'validation_failed'],
+      ['groupBy', 'validation_failed'],
+      ['having', 'validation_failed'],
+      ['sort', 'validation_failed'],
+      ['limit', 'validation_failed'],
+      ['suggestChart', 'invalid_arguments'],
+    ] as const) {
+      const res = (await aggregate.execute(
+        { target, metrics, [key]: null },
+        ctx,
+      )) as ToolJsonObject;
+      expect(res).toMatchObject({ ok: false, code: expectedCode });
+    }
+  });
 });
