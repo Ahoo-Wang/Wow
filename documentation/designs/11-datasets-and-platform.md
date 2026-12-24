@@ -100,11 +100,11 @@ flowchart LR
 
 ### 宽表的视图带着各个来源的访问属性，查询时直接比较
 
-策略比的是聚合现在的属性。编译视图时把它们作为 `__access_` 开头的隐藏列一起带出，过滤直接落在列上，不必另读一遍 `_state`。隐藏列不进字段表，数据集声明这种名字就被拒绝。带出隐藏列以后的耗时还没有单独量过，这不合[准则](principles.md)。
+编译视图时把来源的访问属性带作 `__access_` 隐藏列，过滤直接落在列上，不必另读 `_state`；隐藏列不进字段表，声明这种名字即拒。门槛：`access-dataset-ch-inlined` 同关联视图上比半连接至少省 15% 中位耗时（≤ 0.85 倍）；遮列视图必留，单源视图不到门槛则退回。目前尚未单独量过，这不合[准则](principles.md)。
 
-- 没取：查询时与 `_state FINAL` 半连接：带策略的耗时是不带的 2.22 倍（列表）、4.04 倍（计数）、3.72 倍（汇总），还随租户的聚合数增长（GCP 虚拟机上，[报告](../../test/benchmarks/results/reports/gcp-capacity.md)的 `access-dataset-ch`）；绑定聚合的文件读别的表时，仍用这个办法
-- 守住：`ClickHouseInlinedAccessSqlTest` `GovernedDatasetAccessTest`
-- 来历：D623
+- 没取：与 `_state FINAL` 半连接：耗时为不带策略的 2.22/4.04/3.72 倍（列表/计数/汇总），随聚合数增长（GCP [报告](../../test/benchmarks/results/reports/gcp-capacity.md) `access-dataset-ch`）；绑定文件读别表时仍用
+- 守住：`ClickHouseInlinedAccessSqlTest` `GovernedDatasetAccessTest` `BenchCallersTest`
+- 来历：D623 #10382
 
 ### 受策略管的来源汇总后一组一行，各行的访问记录收进一列
 
