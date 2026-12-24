@@ -2885,7 +2885,7 @@ interface SourceOptions {
 
 // @public
 export function splitBy(config: AnalysisViewConfig, conditions: readonly FilterNode[], group: AnalysisGroup,
-moments?: ReadonlySet<string>): Pick<AnalysisViewConfig, 'filter' | 'filterMode' | 'groups' | 'sort' | 'table' | 'chart'>;
+moments?: ReadonlySet<string>): Pick<AnalysisViewConfig, 'filter' | 'filterMode' | 'groups' | 'top' | 'sort' | 'table' | 'chart'>;
 
 // @public
 export function splitFor(action: RecordAction, keys: readonly RecordKey[], rowOf: (key: RecordKey) => RecordRow | undefined, context: ActionContext, newestOf?: (key: RecordKey) => RecordRow | undefined): ActionSplit;
