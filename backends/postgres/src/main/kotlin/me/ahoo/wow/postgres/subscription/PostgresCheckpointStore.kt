@@ -26,22 +26,19 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
-import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
-import java.sql.Types
 import javax.sql.DataSource
 
 /**
  * The [CheckpointStore] on PostgreSQL: one row per (service, group, incarnation, subscription, partition) in
- * `wow_checkpoint`, each part of the group a column of its own; and one row per (service, group, incarnation) recorded
- * in `wow_topic_incarnation`.
+ * `wow_checkpoint`, each part of the group a column of its own.
  *
- * A save is one autocommitted upsert whose update applies only when the new position is higher, so concurrent saves
- * leave the highest and a lower one changes nothing. First checkpoints are inserted all or none, by one statement
- * ([begin]). JDBC calls run on [dispatcher], virtual threads by default.
+ * A save moves a row only when the new position is higher, so concurrent saves leave the highest and a lower one
+ * changes nothing ([saveAll]). First checkpoints are inserted all or none, by one statement ([begin]). JDBC calls run
+ * on [dispatcher], virtual threads by default.
  */
 @InternalWowApi
 class PostgresCheckpointStore(
@@ -50,15 +47,12 @@ class PostgresCheckpointStore(
     /** How the table is managed: created when missing by default. */
     private val ddl: Ddl = Ddl.AUTO,
 ) : CheckpointStore {
-    /** Claims the tables' format ([PostgresFormat]) and creates them when missing. */
+    /** Claims the table's format ([PostgresFormat]) and creates it when missing. */
     fun createSchema() {
         dataSource.autoCommitted { connection ->
-            PostgresFormat.schema(connection, ddl, listOf(TABLE to FORMAT, INCARNATIONS to FORMAT), DDL)
+            PostgresFormat.schema(connection, ddl, listOf(TABLE to FORMAT), DDL)
         }
     }
-
-    override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
-        loadCheckpoint(group, subscription, partition)?.position
 
     override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
         dispatcher.jdbc {
@@ -116,69 +110,30 @@ class PostgresCheckpointStore(
         }
     }
 
-    override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
-        save(group, subscription, partition, position, null)
-    }
-
-    override suspend fun save(
-        group: CheckpointGroup,
-        subscription: String,
-        partition: Int,
-        position: Long,
-        leaderEpoch: Int?,
-    ) {
-        require(leaderEpoch == null || leaderEpoch >= 0) { "A leader epoch is never negative: $leaderEpoch." }
-        dispatcher.jdbc {
-            dataSource.autoCommitted { connection ->
-                connection.prepareStatement(SAVE).use { save ->
-                    bind(save, 1, group)
-                    save.setString(4, subscription)
-                    save.setInt(5, partition)
-                    save.setLong(6, position)
-                    if (leaderEpoch == null) save.setNull(7, Types.INTEGER) else save.setInt(7, leaderEpoch)
-                    save.executeUpdate()
-                }
-            }
-        }
-    }
-
-    /** One insert that leaves a row already there as it is: the first time recorded stands. */
-    override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) {
-        dispatcher.jdbc {
-            dataSource.autoCommitted { connection ->
-                connection.prepareStatement(RECORD).use { record ->
-                    record.setString(1, group.service)
-                    record.setString(2, group.name)
-                    record.setString(3, incarnation)
-                    record.setLong(4, at)
-                    record.executeUpdate()
-                }
-            }
-        }
-    }
-
-    override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = dispatcher.jdbc {
+    /** One read of the key's prefix (service, group), the primary key's leading columns. */
+    override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> = dispatcher.jdbc {
         dataSource.autoCommitted { connection ->
-            connection.prepareStatement(INCARNATIONS_OF).use { query ->
+            connection.prepareStatement(LIST_BY_INCARNATION).use { query ->
                 query.setString(1, group.service)
                 query.setString(2, group.name)
                 query.executeQuery().use { rows ->
-                    buildList { while (rows.next()) add(RecordedIncarnation.of(rows.getString(1), rows.getLong(2))) }
+                    buildMap<String, MutableList<Checkpoint>> {
+                        while (rows.next()) getOrPut(rows.getString(5)) { mutableListOf() }.add(checkpointOf(rows))
+                    }
                 }
             }
         }
     }
 
     /**
-     * The upserts [save] makes one by one, in one transaction and one commit, one WAL flush (in autocommit each upsert
-     * of a batch was a transaction of its own). A key saved twice keeps its furthest position, as one statement may
-     * touch a row once.
+     * One transaction and one commit, one WAL flush, whatever the rows. A key saved twice keeps its furthest position,
+     * as one statement may touch a row once.
      *
      * Two statements, each over the batch as three arrays in key order, no `ON CONFLICT DO UPDATE`:
      * 1. [ADD] inserts the rows not there yet (a subscription's first save in a partition), `ON CONFLICT DO
      *    NOTHING`: a row that exists is left as it is, unlocked, and nothing is written for it.
-     * 2. [MOVE] moves every row that is behind with one plain update, its guard the upsert's (`position < new`): it
-     *    locks and writes the rows it moves and no other, a row the guard refuses neither.
+     * 2. [MOVE] moves every row that is behind with one plain update, its guard [Checkpoint.advance]'s: it locks and
+     *    writes the rows it moves and no other, a row the guard refuses neither.
      *
      * So the common save, every row there and behind, writes each row once, a HOT update, with no lock record.
      * `ON CONFLICT DO UPDATE` locks each conflicting row and writes that lock to the WAL (41% of a checkpoint row's WAL
@@ -302,28 +257,25 @@ class PostgresCheckpointStore(
         bind(statement, 5, group)
     }
 
-    /** The checkpoints of [rows]: subscription, partition, position and leader epoch, in this order. */
-    private fun checkpointsOf(rows: ResultSet): List<Checkpoint> = buildList {
-        while (rows.next()) {
-            val epoch = rows.getInt(4).takeUnless { rows.wasNull() }
-            add(Checkpoint.of(rows.getString(1), rows.getInt(2), rows.getLong(3), epoch))
-        }
-    }
+    private fun checkpointsOf(rows: ResultSet): List<Checkpoint> =
+        buildList { while (rows.next()) add(checkpointOf(rows)) }
+
+    /** The checkpoint of [row]: its subscription, partition, position and leader epoch, the first four columns. */
+    private fun checkpointOf(row: ResultSet): Checkpoint = Checkpoint.of(
+        row.getString(1),
+        row.getInt(2),
+        row.getLong(3),
+        row.getInt(4).takeUnless { row.wasNull() },
+    )
 
     internal companion object {
         const val TABLE = "wow_checkpoint"
 
-        /** The incarnations of a topic recorded for a lease group ([recordIncarnation]). */
-        const val INCARNATIONS = "wow_topic_incarnation"
-
-        /** The layout version of the tables: their keys compare by code point (`COLLATE "C"`). */
+        /** The layout version of the table: its key compares by code point (`COLLATE "C"`). */
         const val FORMAT = 1
 
-        /** The group's columns, in key order. */
-        private const val GROUP_COLUMNS = "service, lease_group, incarnation"
-
         /** The key's columns. */
-        private const val KEY_COLUMNS = "$GROUP_COLUMNS, subscription, partition"
+        private const val KEY_COLUMNS = "service, lease_group, incarnation, subscription, partition"
 
         /** Where the group's three columns equal the next three parameters. */
         private const val OF_GROUP = "service = ? AND lease_group = ? AND incarnation = ?"
@@ -341,15 +293,6 @@ class PostgresCheckpointStore(
                 CONSTRAINT "${TABLE}__pkey" PRIMARY KEY ($KEY_COLUMNS)
             )
             """.trimIndent(),
-            """
-            CREATE TABLE IF NOT EXISTS $INCARNATIONS (
-                service text COLLATE "C" NOT NULL,
-                lease_group text COLLATE "C" NOT NULL,
-                incarnation text COLLATE "C" NOT NULL,
-                recorded_at bigint NOT NULL,
-                CONSTRAINT "${INCARNATIONS}__pkey" PRIMARY KEY ($GROUP_COLUMNS)
-            )
-            """.trimIndent(),
         )
 
         const val LOAD_CHECKPOINT =
@@ -359,22 +302,9 @@ class PostgresCheckpointStore(
 
         const val LIST_OF = "SELECT partition, position, leader_epoch FROM $TABLE WHERE $OF_GROUP AND subscription = ?"
 
-        /** Upserts one checkpoint ([save]), moving forward only and fencing lower leader epochs. */
-        const val SAVE = "INSERT INTO $TABLE AS c ($KEY_COLUMNS, position, leader_epoch) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT ($KEY_COLUMNS) " +
-            "DO UPDATE SET position = excluded.position, " +
-            "leader_epoch = COALESCE(excluded.leader_epoch, c.leader_epoch) " +
-            "WHERE (c.leader_epoch IS NULL OR excluded.leader_epoch IS NULL OR excluded.leader_epoch >= c.leader_epoch) " +
-            "AND (c.position < excluded.position OR (c.position = excluded.position AND " +
-            "excluded.leader_epoch IS NOT NULL AND (c.leader_epoch IS NULL OR c.leader_epoch < excluded.leader_epoch)))"
-
-        /** Records an incarnation ([recordIncarnation]), once: a row already there stays as it is. */
-        const val RECORD = "INSERT INTO $INCARNATIONS ($GROUP_COLUMNS, recorded_at) VALUES (?, ?, ?, ?) " +
-            "ON CONFLICT ($GROUP_COLUMNS) DO NOTHING"
-
-        /** The incarnations of a lease group, in the order they were recorded ([incarnations]). */
-        const val INCARNATIONS_OF = "SELECT incarnation, recorded_at FROM $INCARNATIONS " +
-            "WHERE service = ? AND lease_group = ? ORDER BY recorded_at, incarnation"
+        /** Every checkpoint of a lease group, with the incarnation it is kept under ([listByIncarnation]). */
+        const val LIST_BY_INCARNATION = "SELECT subscription, partition, position, leader_epoch, incarnation " +
+            "FROM $TABLE WHERE service = ? AND lease_group = ?"
 
         /** Binds [group]'s three columns, in key order, from parameter [first] on. */
         fun bind(statement: PreparedStatement, first: Int, group: CheckpointGroup) {

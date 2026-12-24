@@ -468,7 +468,7 @@
       }
     } ]
   },
-  "checkpoint_and_incarnation" : {
+  "checkpoint" : {
     "checkpoint_filter" : {
       "$and" : [ {
         "$and" : [ {
@@ -567,24 +567,6 @@
         },
         "leader_epoch" : {
           "$numberInt" : "7"
-        }
-      }
-    },
-    "incarnation_filter" : {
-      "$and" : [ {
-        "$and" : [ {
-          "service" : "shop-service"
-        }, {
-          "lease_group" : "shop.log"
-        } ]
-      }, {
-        "incarnation" : "inc-1"
-      } ]
-    },
-    "incarnation_update" : {
-      "$setOnInsert" : {
-        "recorded_at" : {
-          "$numberLong" : "1760950800000"
         }
       }
     }

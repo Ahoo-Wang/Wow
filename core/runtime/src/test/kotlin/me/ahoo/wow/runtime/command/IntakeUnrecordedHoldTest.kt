@@ -39,7 +39,6 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
-import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
@@ -673,30 +672,17 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         var lost = false
         val asked = CopyOnWriteArrayList<Long>()
 
-        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
-            inner.load(group, subscription, partition)
-
         override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int) =
             inner.loadCheckpoint(group, subscription, partition)
 
         override suspend fun list(group: CheckpointGroup): List<Checkpoint> = inner.list(group)
 
-        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) =
-            save(group, subscription, partition, position, leaderEpoch = null)
+        override suspend fun listByIncarnation(group: LeaseGroup) = inner.listByIncarnation(group)
 
-        override suspend fun save(
-            group: CheckpointGroup,
-            subscription: String,
-            partition: Int,
-            position: Long,
-            leaderEpoch: Int?,
-        ) {
-            if (subscription == CommandIntake.NAME) asked += position
-            when {
-                lost -> return
-                down && position > 0L -> error("The checkpoint store is unreachable.")
-                else -> inner.save(group, subscription, partition, position, leaderEpoch)
-            }
+        override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+            asked += checkpoints.filter { it.subscription == CommandIntake.NAME }.map { it.position }
+            check(lost || !down || checkpoints.none { it.position > 0L }) { "The checkpoint store is unreachable." }
+            if (!lost) inner.saveAll(group, checkpoints)
         }
 
         override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
@@ -704,11 +690,6 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
             check(lost || !down || checkpoints.none { it.position > 0L }) { "The checkpoint store is unreachable." }
             return if (lost) checkpoints else inner.begin(group, checkpoints)
         }
-
-        override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) =
-            inner.recordIncarnation(group, incarnation, at)
-
-        override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = inner.incarnations(group)
     }
 
     /**

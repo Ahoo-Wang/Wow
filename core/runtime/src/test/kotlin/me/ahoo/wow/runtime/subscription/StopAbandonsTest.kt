@@ -99,7 +99,7 @@ class StopAbandonsTest {
         eventually { first.positions().single().inFlight == 3 }
         withTimeout(10.seconds) { first.stop() }
         handled.versionsOf("a").assert().containsExactly(1)
-        checkpoints.load(testGroup("group"), NAME, 0).assert().isEqualTo(at)
+        checkpoints.loadCheckpoint(testGroup("group"), NAME, 0)?.position.assert().isEqualTo(at)
         // The next owner reads from the checkpoint: the two entries abandoned, the latest handled.
         val next = Handled()
         runtime(Subscription.coalescing(NAME, SubscriptionFilter("shop"), FunctionKind.SYSTEM) { next.record(it) })
@@ -127,7 +127,7 @@ class StopAbandonsTest {
         withTimeout(10.seconds) { first.stop() }
         attempts.get().assert().isEqualTo(1)
         ledger.list(SubscriptionId("group", NAME)).assert().isEmpty()
-        (checkpoints.load(testGroup("group"), NAME, 0) ?: 0L).assert().isEqualTo(0L)
+        (checkpoints.loadCheckpoint(testGroup("group"), NAME, 0)?.position ?: 0L).assert().isEqualTo(0L)
     }
 
     @Test
@@ -147,7 +147,7 @@ class StopAbandonsTest {
         eventually { first.paused().isNotEmpty() }
         withTimeout(10.seconds) { first.stop() }
         ledger.list(SubscriptionId("group", NAME)).assert().isEmpty()
-        (checkpoints.load(testGroup("group"), NAME, 0) ?: 0L).assert().isEqualTo(0L)
+        (checkpoints.loadCheckpoint(testGroup("group"), NAME, 0)?.position ?: 0L).assert().isEqualTo(0L)
     }
 
     @Test
@@ -179,7 +179,7 @@ class StopAbandonsTest {
         withTimeout(10.seconds) { started.await() }
         withTimeout(10.seconds) { first.stop() }
         ledger.list(SubscriptionId("group", NAME)).assert().isEmpty()
-        (checkpoints.load(testGroup("group"), NAME, 0) ?: 0L).assert().isEqualTo(0L)
+        (checkpoints.loadCheckpoint(testGroup("group"), NAME, 0)?.position ?: 0L).assert().isEqualTo(0L)
     }
 
     @Test

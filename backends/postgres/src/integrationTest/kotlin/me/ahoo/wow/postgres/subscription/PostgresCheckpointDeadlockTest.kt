@@ -62,7 +62,7 @@ class PostgresCheckpointDeadlockTest {
                 val genericStore = PostgresCheckpointStore(generic).also { it.createSchema() }
                 val customStore = PostgresCheckpointStore(custom)
                 val keys = (0 until SUBSCRIPTIONS).flatMap { s -> (0 until PARTITIONS).map { "s$s" to it } }
-                keys.reversed().forEach { (s, p) -> genericStore.save(GROUP, s, p, 1) }
+                keys.reversed().forEach { (s, p) -> genericStore.saveAll(GROUP, listOf(Checkpoint.of(s, p, 1))) }
                 val (gateSubscription, gatePartition) = keys[keys.size / 2]
                 execute(
                     generic,
@@ -86,7 +86,7 @@ class PostgresCheckpointDeadlockTest {
                 gate.createStatement().use { it.execute("SELECT pg_advisory_unlock($GATE)") }
                 first.await()
                 second.await()
-                keys.forEach { (s, p) -> customStore.load(GROUP, s, p).assert().isEqualTo(3L) }
+                keys.forEach { (s, p) -> customStore.loadCheckpoint(GROUP, s, p)?.position.assert().isEqualTo(3L) }
             } finally {
                 gate.close()
                 generic.close()

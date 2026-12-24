@@ -23,6 +23,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -80,13 +81,11 @@ class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
         topics.publish(*before.map { orderRecord(it, 1) }.toTypedArray())
         (0 until PARTITIONS).forEach { partition ->
             val end = topics.offsets(ORDER_TOPIC, partition).end
-            checkpoints.save(
+            checkpoints.saveAll(
                 if (partition < 2) CheckpointGroup.of(base, A) else CheckpointGroup.of(base),
-                BOARD,
-                partition,
-                end
+                listOf(Checkpoint.of(BOARD, partition, end)),
             )
-            checkpoints.save(CheckpointGroup.of(base), OTHER, partition, end)
+            checkpoints.saveAll(CheckpointGroup.of(base), listOf(Checkpoint.of(OTHER, partition, end)))
         }
         val read = mapOf(BOARD to CopyOnWriteArrayList<String>(), OTHER to CopyOnWriteArrayList<String>())
         val readers = read.keys.map { name ->
@@ -121,21 +120,19 @@ class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
     fun `on a recreated incarnation an earlier JOIN reader starts from beginning across every partition while a new JOIN starts at end`(): Unit =
         runBlocking {
             // Incarnation A had both BOARD and OTHER; incarnation B was created and has history across all partitions.
-            val incarnations = TopicIncarnations(ORDER_TOPIC, base, checkpoints)
-            incarnations.record(A)
             (0 until PARTITIONS).forEach { partition ->
-                checkpoints.save(CheckpointGroup.of(base, A), BOARD, partition, 5L)
-                checkpoints.save(CheckpointGroup.of(base, A), OTHER, partition, 5L)
+                checkpoints.saveAll(
+                    CheckpointGroup.of(base, A),
+                    listOf(Checkpoint.of(BOARD, partition, 5L), Checkpoint.of(OTHER, partition, 5L)),
+                )
             }
             val before = (0 until 16).map { "o-$it" }
             topics.publish(*before.map { orderRecord(it, 1) }.toTypedArray())
             // BOARD already checkpointed partitions 0 and 1 of B at their end (e.g. rolling deploy / partial start).
             (0 until 2).forEach { partition ->
-                checkpoints.save(
+                checkpoints.saveAll(
                     CheckpointGroup.of(base, B),
-                    BOARD,
-                    partition,
-                    topics.offsets(ORDER_TOPIC, partition).end
+                    listOf(Checkpoint.of(BOARD, partition, topics.offsets(ORDER_TOPIC, partition).end)),
                 )
             }
 
@@ -147,7 +144,7 @@ class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
             )
             // Also give OVERRIDE_END checkpoints in A, and verify explicit `start: end` still overrides to End.
             (0 until PARTITIONS).forEach { partition ->
-                checkpoints.save(CheckpointGroup.of(base, A), OVERRIDE_END, partition, 5L)
+                checkpoints.saveAll(CheckpointGroup.of(base, A), listOf(Checkpoint.of(OVERRIDE_END, partition, 5L)))
             }
             val warnings = LoggedEvents.of<TopicSubscriptions>().also { logged += it }
             val warnedBeforeFirstHandle = AtomicBoolean(false)
@@ -196,11 +193,11 @@ class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
     fun `partial unnamed adoption flags only missing subscription-partition pairs and keeps mixed flag on combined refusal`(): Unit =
         runBlocking {
             val incarnations = TopicIncarnations(ORDER_TOPIC, base, checkpoints)
-            checkpoints.save(CheckpointGroup.of(base), BOARD, 0, 3L)
-            checkpoints.save(CheckpointGroup.of(base), BOARD, 1, 5L)
-            checkpoints.save(CheckpointGroup.of(base), OTHER, 0, 2L)
-            incarnations.record(A)
-            checkpoints.save(CheckpointGroup.of(base, A), BOARD, 0, 9L)
+            checkpoints.saveAll(
+                CheckpointGroup.of(base),
+                listOf(Checkpoint.of(BOARD, 0, 3L), Checkpoint.of(BOARD, 1, 5L), Checkpoint.of(OTHER, 0, 2L)),
+            )
+            checkpoints.saveAll(CheckpointGroup.of(base, A), listOf(Checkpoint.of(BOARD, 0, 9L)))
 
             val refusal = assertThrows<UnadoptedCheckpointsException> { incarnations.requireAdopted(A) }
             refusal.mixed.assert().isTrue()
@@ -212,9 +209,27 @@ class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
             incarnations.earlierReaders(B).assert().containsExactly(BOARD)
         }
 
+    @Test
+    fun `distinct readers across two earlier incarnations are all reported, and adoption spans every earlier incarnation`(): Unit =
+        runBlocking {
+            val incarnations = TopicIncarnations(ORDER_TOPIC, base, checkpoints)
+            checkpoints.saveAll(
+                CheckpointGroup.of(base),
+                listOf(Checkpoint.of(BOARD, 0, 1L), Checkpoint.of(OTHER, 0, 2L)),
+            )
+            checkpoints.saveAll(CheckpointGroup.of(base, A), listOf(Checkpoint.of(BOARD, 0, 4L)))
+            checkpoints.saveAll(CheckpointGroup.of(base, B), listOf(Checkpoint.of(OTHER, 0, 7L)))
+            checkpoints.saveAll(CheckpointGroup.of(base, C), listOf(Checkpoint.of(NEW_SAGA, 0, 3L)))
+
+            incarnations.requireAdopted(C)
+            incarnations.earlierReaders(C).assert().containsExactlyInAnyOrder(BOARD, OTHER)
+            incarnations.earlier(C).keys.assert().containsExactly("", A, B)
+        }
+
     private companion object {
         const val A = "incarnation-a"
         const val B = "incarnation-b"
+        const val C = "incarnation-c"
         const val OTHER = "Payout.onOrder"
         const val NEW_SAGA = "Audit.onOrder"
         const val OVERRIDE_END = "Ledger.onOrder"

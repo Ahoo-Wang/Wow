@@ -164,7 +164,6 @@ class PostgresCollationTest {
             "wow_timer_aggregate",
             "wow_snapshot_table",
             "wow_checkpoint",
-            "wow_topic_incarnation",
             "wow_lease",
             "wow_lease_member",
             "wow_failure_ledger",

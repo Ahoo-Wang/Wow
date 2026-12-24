@@ -56,7 +56,7 @@ class PostgresTimeoutsTest {
         }
         // A store on the timed source creates its schema and reads as it did.
         val store = PostgresCheckpointStore(timed).also { it.createSchema() }
-        store.load(CheckpointGroup.of(LeaseGroup.of("svc", "timeouts")), "probe", 0).assert().isNull()
+        store.loadCheckpoint(CheckpointGroup.of(LeaseGroup.of("svc", "timeouts")), "probe", 0).assert().isNull()
     }
 
     @Test

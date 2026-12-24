@@ -167,7 +167,11 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
 
         stopping.gaps.toSet().assert().containsExactly(0L)
         handled.versionsOf(ADDED).assert().isEmpty()
-        checkpoints.load(CheckpointGroup.of(growing.group), BOARD, PARTITIONS - 1).assert().isEqualTo(0L)
+        checkpoints.loadCheckpoint(
+            CheckpointGroup.of(growing.group),
+            BOARD,
+            PARTITIONS - 1
+        )?.position.assert().isEqualTo(0L)
     }
 
     @Test
@@ -193,14 +197,18 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
             topics.send(topic, EnvelopeCodec.placed(orderRecord(ADDED, 1), PARTITIONS))
             // The fast node saves the added partitions' first checkpoints, reads partition 3 and moves its checkpoint on.
             eventually { handled.versionsOf(ADDED) == listOf(1) }
-            eventually { checkpoints.load(CheckpointGroup.of(fast.group), BOARD, PARTITIONS - 1) == 1L }
+            eventually { checkpoints.loadCheckpoint(CheckpointGroup.of(fast.group), BOARD, PARTITIONS - 1)?.position == 1L }
             // The slow node sees the growth now, and saves its own first checkpoints of the added partitions.
             shown.grown = true
             eventually {
                 checkpoints.savesOf(BOARD, PARTITIONS - 1).count { it == 0L } == 2 &&
                     slow.joinState == TopicSubscriptions.JoinState.READING
             }
-            checkpoints.load(CheckpointGroup.of(fast.group), BOARD, PARTITIONS - 1).assert().isEqualTo(1L)
+            checkpoints.loadCheckpoint(
+                CheckpointGroup.of(fast.group),
+                BOARD,
+                PARTITIONS - 1
+            )?.position.assert().isEqualTo(1L)
             handled.versionsOf(ADDED).assert().containsExactly(1)
         }
 

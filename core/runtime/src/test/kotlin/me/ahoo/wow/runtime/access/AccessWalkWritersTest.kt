@@ -314,7 +314,10 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                         .doesNotContain("p$empty=")
 
                     // Saving checkpoint only for the non-empty partition suffices (empty partition has no checkpoint row).
-                    checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, nonEmpty, head)
+                    checkpoints.saveAll(
+                        CheckpointGroup.of(OFFICE),
+                        listOf(Checkpoint.of(AccessStamping.NAME, nonEmpty, head)),
+                    )
                     walking.maintain().assert().isFalse()
                     walking.pending(type).assert().isFalse()
                     history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
@@ -363,7 +366,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                     }
 
                     // wow.access passes; only the Sink remains lagging -> updated warning logged once.
-                    checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, head)
+                    checkpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(Checkpoint.of(AccessStamping.NAME, 0, head)))
                     walking.maintain().assert().isFalse()
                     walking.pending(type).assert().isTrue()
                     synchronized(events) { events.list.filter { it.level == Level.WARN } }.let { warnings ->
@@ -374,7 +377,10 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                     }
 
                     // Sink passes -> walk stamps and completes.
-                    checkpoints.save(CheckpointGroup.of(OFFICE), "wow.events.search.document", 0, head)
+                    checkpoints.saveAll(
+                        CheckpointGroup.of(OFFICE),
+                        listOf(Checkpoint.of("wow.events.search.document", 0, head)),
+                    )
                     walking.maintain().assert().isFalse()
                     walking.pending(type).assert().isFalse()
                     history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
@@ -396,7 +402,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             checkpoints.listCalls.get().assert().isEqualTo(0)
 
             // Once passed, repeated checks for the same heads hit cache.
-            checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, 5L)
+            checkpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(Checkpoint.of(AccessStamping.NAME, 0, 5L)))
             val walk = AccessWalk("s", mapOf(0 to 5L))
             writers.ready(type, walk).assert().isTrue()
             val callsAfterPass = checkpoints.listCalls.get()
@@ -407,7 +413,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             // Registering a new target clears the cached ready heads so the new writer is checked.
             writers.register(type, "wow.events.search.document")
             writers.ready(type, walk).assert().isFalse()
-            checkpoints.save(CheckpointGroup.of(OFFICE), "wow.events.search.document", 0, 5L)
+            checkpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(Checkpoint.of("wow.events.search.document", 0, 5L)))
             writers.ready(type, walk).assert().isTrue()
 
             // A type with no LogProgress wired is immediately ready.
@@ -427,16 +433,19 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             // Claimed at a frontier below the head (MongoDB, #8429): the streams between them committed before the
             // claim, and a writer that has not written them yet must not write them after the walk stamps.
             val walk = AccessWalk("s", mapOf(0 to head - 2))
-            checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, head - 2)
+            checkpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(Checkpoint.of(AccessStamping.NAME, 0, head - 2)))
             writers.ready(type, walk).assert().isFalse()
             // The barrier is read once for the walk: a later commit does not move it on.
             unstamped(log, listOf("d-2"), "f")
-            checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, head)
+            checkpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(Checkpoint.of(AccessStamping.NAME, 0, head)))
             writers.ready(type, walk).assert().isTrue()
             // Claimed again at the same frontiers: the log moved on above them, and the barrier is read anew.
             writers.forget(type)
             writers.ready(type, walk).assert().isFalse()
-            checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, checkNotNull(log.head(0)))
+            checkpoints.saveAll(
+                CheckpointGroup.of(OFFICE),
+                listOf(Checkpoint.of(AccessStamping.NAME, 0, checkNotNull(log.head(0)))),
+            )
             writers.ready(type, walk).assert().isTrue()
             // Another walk's barrier is read for it, not taken from the one before.
             unstamped(log, listOf("d-3"), "g")
@@ -457,7 +466,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             // its history reads hold those streams.
             val walk = AccessWalk("s", mapOf(0 to 0L))
             writers.ready(type, walk).assert().isFalse()
-            checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, head)
+            checkpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(Checkpoint.of(AccessStamping.NAME, 0, head)))
             writers.ready(type, walk).assert().isTrue()
         }
 
@@ -497,7 +506,8 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
         val docCheckpoints = InMemoryCheckpointStore()
         val memoCheckpoints = InMemoryCheckpointStore()
         val memoGroup = LeaseGroup.of("service", "office#memo")
-        memoCheckpoints.save(CheckpointGroup.of(memoGroup), AccessStamping.NAME, 0, checkNotNull(memoLog.head(0)))
+        val atHead = Checkpoint.of(AccessStamping.NAME, 0, checkNotNull(memoLog.head(0)))
+        memoCheckpoints.saveAll(CheckpointGroup.of(memoGroup), listOf(atHead))
         val progressByType = mapOf(
             type to LogProgress(OFFICE, docLog, docCheckpoints, InMemoryFailureLedger()),
             memoModel.type to LogProgress(memoGroup, memoLog, memoCheckpoints, InMemoryFailureLedger()),

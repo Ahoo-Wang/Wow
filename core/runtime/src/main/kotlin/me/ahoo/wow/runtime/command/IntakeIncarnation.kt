@@ -24,7 +24,6 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
-import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import me.ahoo.wow.spi.transport.PartitionedSource
 
 /**
@@ -41,9 +40,8 @@ import me.ahoo.wow.spi.transport.PartitionedSource
  * Its checkpoints are offsets of the topic, not positions in the log, so they are kept in a group of the intake's own,
  * `intake:<context>` beside the log group `<context>` ([intakeGroup]), under the incarnation it reads, or under none for
  * a source that tells none (#8613): never among the log subscriptions' checkpoints of [group], where a subscription
- * that joins the stream would take them for a subscription that has read the log's partition. The incarnation is
- * recorded for the intake's group ([TopicIncarnations.record]), and the checkpoints of the incarnations before it are
- * told once, at that start.
+ * that joins the stream would take them for a subscription that has read the log's partition. The checkpoints of the
+ * incarnations before it are told once, at that start.
  */
 internal class IntakeIncarnation(
     private val source: PartitionedSource,
@@ -90,7 +88,6 @@ internal class IntakeIncarnation(
                 if (reads()) {
                     incarnations.requireAdopted(current)
                 }
-                incarnations.record(current)
                 incarnations.earlierReport(current, left = null)?.let { report -> logger.warn { report } }
                 incarnation = current
                 resolved = true
@@ -111,16 +108,12 @@ internal class IntakeIncarnation(
 
     /**
      * The intake's checkpoints: those its runtime keeps in [group] are kept in the intake's own group, under the
-     * incarnation it reads, or under none for a source that tells none; the incarnations recorded are [store]'s. Every
-     * member is forwarded, the leader epoch's too: a command topic's entries carry their leader epochs, and a member
-     * left to its default would drop the epoch and with it the fence a start reads (#9787).
+     * incarnation it reads, or under none for a source that tells none. Every member is forwarded, the one with a
+     * default too, which would list the whole group for one subscription.
      */
     val checkpoints: CheckpointStore = object : CheckpointStore {
         private suspend fun of(group: CheckpointGroup): CheckpointGroup =
             if (group == logGroup) incarnations.groupOf(resolve()) else group
-
-        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
-            store.load(of(group), subscription, partition)
 
         override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
             store.loadCheckpoint(of(group), subscription, partition)
@@ -130,27 +123,14 @@ internal class IntakeIncarnation(
         override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> =
             store.list(of(group), subscription)
 
-        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) =
-            store.save(of(group), subscription, partition, position)
-
-        override suspend fun save(
-            group: CheckpointGroup,
-            subscription: String,
-            partition: Int,
-            position: Long,
-            leaderEpoch: Int?,
-        ) = store.save(of(group), subscription, partition, position, leaderEpoch)
+        override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> =
+            store.listByIncarnation(if (group == logGroup.group) intake else group)
 
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) =
             store.saveAll(of(group), checkpoints)
 
         override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> =
             store.begin(of(group), checkpoints)
-
-        override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) =
-            store.recordIncarnation(group, incarnation, at)
-
-        override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = store.incarnations(group)
     }
 
     companion object {

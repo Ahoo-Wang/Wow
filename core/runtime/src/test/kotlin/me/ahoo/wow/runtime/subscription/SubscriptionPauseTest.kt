@@ -104,7 +104,7 @@ class SubscriptionPauseTest {
             delay(OUTAGE)
             down.set(false)
             eventually { handled.size == 3 }
-            eventually { checkpoints.load(testGroup("group"), "projection", 0) == appender.ends[0] }
+            eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
             runtime.stop()
 
             // More attempts than all three budgets together, and none parked.
@@ -161,7 +161,7 @@ class SubscriptionPauseTest {
         listOf("x", "y", "x", "y").forEach { appender.append(it) }
         runtime.start(setOf(0))
         eventually { ledger.isParked(SubscriptionId("shop", "projection"), cart("x")) && handled.size == 2 }
-        eventually { checkpoints.load(testGroup("group"), "projection", 0) == appender.ends[0] }
+        eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
         runtime.stop()
 
         attempts.get().assert().isEqualTo(1)
