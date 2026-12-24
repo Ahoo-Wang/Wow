@@ -302,6 +302,14 @@ data class GrowNullableOneHolder(val payment: GrowPropertyOne?)
 
 data class GrowNullableTwoHolder(val payment: GrowPropertyTwo?)
 
+data class GrowNullableObjectOneHolder(val payment: GrowObjectOne?)
+
+data class GrowNullableObjectTwoHolder(val payment: GrowObjectTwo?)
+
+data class GrowNullableArrayOneHolder(val payment: GrowArrayOne?)
+
+data class GrowNullableArrayTwoHolder(val payment: GrowArrayTwo?)
+
 data class GrowNullableFieldOneHolder(val payment: GrowFieldOne?)
 
 data class GrowNullableFieldLessHolder(val payment: GrowFieldLess?)
