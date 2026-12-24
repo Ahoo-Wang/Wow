@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -564,44 +565,20 @@ class PostgresSnapshotStore(
         }
     }
 
+    /** Each step a dispatcher call and a connection of its own, so a node that stops waits for one step only. */
     override suspend fun pending(
         type: AggregateType,
         revision: Int,
         after: AggregateRef?,
         limit: Int,
-    ): List<AggregateRef> = dispatcher.jdbc {
-        require(type.context == context) { "$type is not in context $context." }
-        require(limit >= 1) { "A page holds at least one ref." }
-        removed.unless(type.name, emptyList()) { connection, tables ->
-            pendingIn(connection, tables, type, revision, after, limit)
+    ): List<AggregateRef> = PendingSnapshots.scan(after, limit) { last, keys ->
+        dispatcher.jdbc {
+            require(type.context == context) { "$type is not in context $context." }
+            removed.unless(type.name, null) { connection, tables ->
+                tables.pendingStep(connection, type, revision, last, keys)
+            }
         }
     }
-
-    private fun pendingIn(
-        connection: Connection,
-        tables: PostgresSnapshotTables,
-        type: AggregateType,
-        revision: Int,
-        after: AggregateRef?,
-        limit: Int,
-    ): List<AggregateRef> =
-        connection.prepareStatement(if (after == null) tables.pendingFirst else tables.pendingAfter).use { query ->
-            query.setInt(1, revision)
-            if (after == null) {
-                query.setInt(2, limit)
-            } else {
-                query.setString(2, after.tenantId)
-                query.setString(3, after.id)
-                query.setInt(4, limit)
-            }
-            query.executeQuery().use { rows ->
-                buildList {
-                    while (rows.next()) {
-                        add(type.ref(rows.getString(1), rows.getString(2)))
-                    }
-                }
-            }
-        }
 
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }

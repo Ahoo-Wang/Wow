@@ -63,6 +63,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.schema.EnsuredOnce
+import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -403,25 +404,24 @@ class MongoSnapshotStore(
         ).matchedCount > 0
     }
 
+    /** Each step a dispatcher call and one `find` along `_id`, in one batch: a node that stops waits for one step only. */
     override suspend fun pending(
         type: AggregateType,
         revision: Int,
         after: AggregateRef?,
         limit: Int,
-    ): List<AggregateRef> = dispatcher.mongo {
-        require(type.context == context) { "$type is not in context $context." }
-        require(limit >= 1) { "A page holds at least one ref." }
-        val pending = Filters.or(Filters.ne(STATE_REVISION, revision), Filters.exists(STALE_VERSION))
-        val filter = if (after == null) {
-            pending
-        } else {
-            Filters.and(pending, Filters.gt(ID, keyOf(after)))
+    ): List<AggregateRef> = PendingSnapshots.scan(after, limit) { last, keys ->
+        dispatcher.mongo {
+            require(type.context == context) { "$type is not in context $context." }
+            val snapshots = collectionOf(type.name) ?: return@mongo null
+            snapshots.find(last?.let { Filters.gt(ID, keyOf(it)) } ?: Filters.empty())
+                .projection(PENDING_PROJECTION)
+                .sort(Sorts.ascending(ID))
+                .limit(keys).batchSize(keys).mapClosing {
+                    val ref = type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID))
+                    PendingSnapshots.Key(ref, it[STATE_REVISION] != revision || it[STALE_VERSION] != null)
+                }
         }
-        val snapshots = collectionOf(type.name) ?: return@mongo emptyList()
-        snapshots.find(filter)
-            .projection(PENDING_PROJECTION)
-            .sort(Sorts.ascending(ID))
-            .limit(limit).mapClosing { type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID)) }
     }
 
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.mongo {
@@ -656,9 +656,9 @@ class MongoSnapshotStore(
 
         private val UPSERT: UpdateOptions = UpdateOptions().upsert(true)
 
-        /** What a rebuild scan reads of each pending snapshot: tenant and aggregate id without redundant `_id`. */
+        /** What a rebuild scan reads of each snapshot: its key without the redundant `_id`, and what makes it pending. */
         private val PENDING_PROJECTION: Bson = Projections.fields(
-            Projections.include(TENANT_ID, AGGREGATE_ID),
+            Projections.include(TENANT_ID, AGGREGATE_ID, STATE_REVISION, STALE_VERSION),
             Projections.excludeId(),
         )
 

@@ -13,10 +13,14 @@
 
 package me.ahoo.wow.postgres.snapshot
 
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresIdentifiers
+import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.slf4j.LoggerFactory
@@ -196,14 +200,50 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         WHERE tenant_id = ? AND aggregate_id = ?
     """.trimIndent()
 
-    private val pendingRows = "SELECT tenant_id, aggregate_id FROM $snapshot " +
-        "WHERE (state_revision <> ? OR stale_version IS NOT NULL)"
+    private val keys =
+        "SELECT tenant_id, aggregate_id, (state_revision <> ? OR stale_version IS NOT NULL) FROM $snapshot"
 
-    /** The first page of the rows a rebuild at a revision has to rewrite, in key order. */
-    val pendingFirst = "$pendingRows ORDER BY tenant_id, aggregate_id LIMIT ?"
+    /** The table's first keys, in key order, each with whether a rebuild at a revision has to rewrite its row. */
+    private val keysFirst = "$keys ORDER BY tenant_id, aggregate_id LIMIT ?"
 
-    /** A next page of [pendingFirst], after a key. */
-    val pendingAfter = "$pendingRows AND (tenant_id, aggregate_id) > (?, ?) ORDER BY tenant_id, aggregate_id LIMIT ?"
+    /** The next keys of [keysFirst], after one. */
+    private val keysAfter =
+        "$keys WHERE (tenant_id, aggregate_id) > (?, ?) ORDER BY tenant_id, aggregate_id LIMIT ?"
+
+    /**
+     * One step of the scan for [type]'s pending snapshots at [revision] ([PendingSnapshots.scan]) on [connection]: the
+     * next [limit] keys after [after], in a transaction of its own.
+     *
+     * It reads them along the primary key, so no more rows than it asks for. The planner would rather read and sort the
+     * whole of a table of up to some tens of thousands of rows when they do not lie in key order; every such plan sorts,
+     * so the transaction rules sorting out ([KEY_ORDER_ONLY]).
+     */
+    fun pendingStep(
+        connection: Connection,
+        type: AggregateType,
+        revision: Int,
+        after: AggregateRef?,
+        limit: Int,
+    ): List<PendingSnapshots.Key> = inTransaction(connection, readOnly = true) { bound ->
+        bound.createStatement().use { it.execute(KEY_ORDER_ONLY) }
+        bound.prepareStatement(if (after == null) keysFirst else keysAfter).use { query ->
+            query.setInt(1, revision)
+            if (after == null) {
+                query.setInt(2, limit)
+            } else {
+                query.setString(2, after.tenantId)
+                query.setString(3, after.id)
+                query.setInt(4, limit)
+            }
+            query.executeQuery().use { rows ->
+                buildList {
+                    while (rows.next()) {
+                        add(PendingSnapshots.Key(type.ref(rows.getString(1), rows.getString(2)), rows.getBoolean(3)))
+                    }
+                }
+            }
+        }
+    }
 
     val load = "SELECT * FROM $snapshot WHERE tenant_id = ? AND aggregate_id = ?"
 
@@ -386,6 +426,9 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             removed = row.getBoolean("removed"),
             generation = row.getInt("generation"),
         )
+
+        /** Has the transaction read in an index's order whatever the planner's costs ([pendingStep]). */
+        private const val KEY_ORDER_ONLY = "SET LOCAL enable_sort = off"
 
         /** The version of this layout: the registry of the tables ([TABLES]) is keyed by code point (`COLLATE "C"`). */
         const val FORMAT = 1
